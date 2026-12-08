@@ -27,10 +27,21 @@ export function stripQuickCreatePrefix(title: string, identifier?: string): stri
   return normalized.replace(/^Created\s+[A-Z][A-Z0-9]*-\d+:\s*/i, "").trim();
 }
 
+// The issue's current title when the server sent one, else the snapshot the
+// notification was written with. Issue-backed notification titles are that
+// issue's title, so a rename must not wait for the next notification.
+function currentTitle(item: InboxItem): string {
+  return item.issue_title || item.title;
+}
+
 export function getInboxDisplayTitle(item: InboxItem): string {
   const details = item.details ?? {};
 
   if (item.type === "quick_create_done") {
+    // The live issue title never carries the "Created MUL-1:" wrapper; only
+    // the notification snapshot does, so clean just the fallback.
+    const issueTitle = singleLine(item.issue_title);
+    if (issueTitle) return issueTitle;
     const cleanedTitle = stripQuickCreatePrefix(item.title, details.identifier);
     if (cleanedTitle) return cleanedTitle;
 
@@ -43,7 +54,7 @@ export function getInboxDisplayTitle(item: InboxItem): string {
     if (prompt) return prompt;
   }
 
-  return item.title;
+  return currentTitle(item);
 }
 
 /**
@@ -57,6 +68,14 @@ export function isQuickCreateOutcome(type: InboxItem["type"]): boolean {
 
 export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded";
+}
+
+/**
+ * Limit notices whose stored title is English fallback copy; the reader's
+ * locale titles them from the type instead.
+ */
+export function isQuotaNotice(type: InboxItem["type"]): boolean {
+  return type === "autopilot_quota_exceeded" || type === "app_tool_calls_quota_exceeded";
 }
 
 export function getQuickCreateOutcomeDetail(item: InboxItem): string {

@@ -25,6 +25,17 @@ authorization. This does not add parsing, transcription or video frame extractio
   Existing marked-block merging preserves late attachments through stale or batch
   saves and respects explicit deletion after an editor adopts them.
 
+## Interactive cards
+
+Quoted and forwarded cards are read with `card_msg_content_type=user_card_content`,
+which returns the card JSON its sender posted, so a quote of the Bot's own Markdown
+reply (or a topic opened from it) carries the reply text instead of
+`[interactive card]`. Images in a card the installation's own app sent download
+through the image endpoint (`GET /im/v1/images/{image_key}`), because the
+message-resource endpoint rejects card messages. Images in another app's card keep
+an unavailable marker. Automatic recent context still drops Bot cards: their
+content is already in the session history.
+
 ## Deadlines and recovery
 
 Context metadata enrichment stays inline under the existing connector

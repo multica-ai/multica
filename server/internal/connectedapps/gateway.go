@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -148,6 +149,14 @@ func (s *Service) loadRun(ctx context.Context, taskID string) (*run, error) {
 	// initiator loses access. Recheck on every gateway request, not at enqueue.
 	if !s.mayRun(ctx, task, agent) {
 		return nil, ErrNoLongerAllowed
+	}
+	// The gateway authenticates with its own run token, not through the API
+	// auth middleware, so ACCESS_ALLOWED_EMAILS is applied to the person the
+	// run acts for here.
+	if task.OriginatorUserID.Valid {
+		if err := auth.CheckUserAccess(ctx, util.UUIDToString(task.OriginatorUserID), ""); err != nil {
+			return nil, err
+		}
 	}
 	apps, err := s.q.ListAgentApps(ctx, agent.ID)
 	if err != nil {
@@ -509,6 +518,10 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 	if refusal := s.refuseCall(ctx, rn, app, &call, policy); refusal != nil {
 		return refusal
 	}
+	// Last: it counts the call, which runs as soon as this returns nil.
+	if exceeded := s.overQuota(ctx, &call); exceeded != nil {
+		return textResult(exceeded.Message(), true)
+	}
 	resp, err := s.composio.ExecuteTool(ctx, acct.connectedAccountID, acct.composioUserID, *tool, args)
 	s.touch(ctx, rn.workspaceID, acct)
 	if err != nil {
@@ -529,7 +542,8 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 }
 
 // refuseCall applies what stands between an allowed policy and executing a
-// call: a blocking rule, the run losing access, and the account's rate limit.
+// call: a blocking rule, the run losing access and the account's rate limit.
+// Composio calls then check the workspace's monthly app call allowance.
 // It records and returns the refusal, or nil when the call may run.
 func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call *toolCall, policy string) map[string]any {
 	if policy == PolicyBlock {

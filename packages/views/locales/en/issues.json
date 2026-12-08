@@ -26,6 +26,7 @@
     "message": "Agent message",
     "error": "Error",
     "waiting_result": "Waiting for the tool result...",
+    "reply_pending_call": "Still running: waiting for {{step}} to finish",
     "supplement_failure_turn_ended": "the run ended before delivery",
     "supplement_failure_turn_not_started": "the agent was not ready",
     "supplement_failure_provider_rejected": "the agent rejected the message",
@@ -42,7 +43,34 @@
     "steer_step": "Message added by {{name}}",
     "steer_step_read": "Read",
     "show_earlier_one": "Show {{count}} earlier step",
-    "show_earlier_other": "Show {{count}} earlier steps"
+    "show_earlier_other": "Show {{count}} earlier steps",
+    "queued_offline": "Waiting for {{name}} to come online.",
+    "queued_busy_same_issue": "Waiting for {{name}}'s current run on this issue to finish.",
+    "queued_runtime_full": "Waiting for a free slot on {{name}}'s runtime.",
+    "queued_agent_busy": "Waiting for a free slot ({{name}} is busy on other tasks).",
+    "switch_agent": "Switch agent",
+    "switch_agent_short": "Switch",
+    "switching_agent": "Switching...",
+    "switch_search_placeholder": "Search agents...",
+    "switch_group_available": "Available now",
+    "switch_group_busy": "Busy (will still queue)",
+    "switch_group_offline": "Offline",
+    "switch_meta_available": "Idle",
+    "switch_meta_available_slots": "Idle · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Busy {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Runtime full",
+    "switch_meta_busy_on_issue": "Running here",
+    "switch_meta_offline": "Offline",
+    "switch_footer_run_only": "Switches only this queued run; comment and assignee stay unchanged.",
+    "switch_footer_updates_assignee": "Switches this run and updates the issue assignee.",
+    "switch_no_other_agents": "No other agents available.",
+    "switch_success": "Switched to {{name}}",
+    "switch_coalesced": "Merged into {{name}}'s queued run",
+    "switch_already_started": "{{name}} already started running",
+    "switch_target_pending": "{{name}} already has a run starting on this thread",
+    "switch_forbidden": "You don't have permission to run this agent.",
+    "switch_failed": "Could not switch agent.",
+    "reassigned_to_agent": "Switched to {{name}}"
   },
   "working_filter_error": {
     "title": "Couldn't load issues with working agents"
@@ -131,8 +159,6 @@
     "use_server": "Use the latest version"
   },
   "page": {
-    "breadcrumb_title": "Issues",
-    "breadcrumb_workspace_fallback": "Workspace",
     "empty_title": "No issues yet",
     "empty_description": "An issue is one concrete piece of work for a member or an agent. Assign it to an agent and it starts on your runtime.",
     "break_down_with_chat": "Break down with chat",
@@ -167,10 +193,8 @@
   },
   "scope": {
     "all_label": "All",
-    "all_description": "All issues in this workspace",
     "members_label": "Members",
     "members_description": "Issues assigned to team members",
-    "agents_label": "Agents",
     "agents_description": "Issues assigned to AI agents"
   },
   "filters": {
@@ -192,7 +216,7 @@
     "section_project": "Project",
     "section_project_status": "Project status",
     "section_label": "Label",
-    "section_relation": "Relation to me",
+    "section_relation": "Relationships",
     "relation_assigned": "Assigned to me",
     "relation_created": "Created by me",
     "relation_my_agents": "My agents' work",
@@ -280,7 +304,8 @@
     "advanced_group_match_trailing": "of these",
     "advanced_group_hint": "Conditions in this group are joined with “{{word}}”",
     "advanced_add_to_group": "Add to group",
-    "advanced_turn_into_group": "Turn into group"
+    "advanced_turn_into_group": "Turn into group",
+    "relation_blocked": "Blocked"
   },
   "display": {
     "tooltip": "Display settings",
@@ -348,8 +373,6 @@
     "toggle_sub_issues": "Toggle sub-issues",
     "rename_title": "Rename issue",
     "empty_value": "Empty",
-    "quick_create_placeholder": "Add an issue...",
-    "quick_create_submit": "Add",
     "quick_create_failed": "Failed to create issue",
     "no_value": "No value",
     "unassigned": "Unassigned",
@@ -367,7 +390,6 @@
     "hierarchy": "Hierarchy",
     "hierarchy_description": "Nest sub-issues beneath their parents",
     "group_label": "Group",
-    "group_active": "Group: {{group}}",
     "group_none": "No grouping",
     "export": "Export",
     "export_all": "Export all",
@@ -465,7 +487,11 @@
     "previous": "Previous issue",
     "next": "Next issue",
     "open_full_page": "Open full page",
-    "close": "Close preview"
+    "close": "Close preview",
+    "open": "Preview",
+    "click_key": "Click",
+    "conversation_scope": "In this chat",
+    "resize": "Resize preview"
   },
   "detail": {
     "metadata_close": "Close metadata",
@@ -496,7 +522,6 @@
     "section_parent_issue": "Parent issue",
     "section_pull_requests": "Pull requests",
     "section_metadata": "Metadata",
-    "section_details": "Details",
     "sidebar_settings": {
       "open": "Customize sidebar",
       "title": "Sidebar",
@@ -553,9 +578,6 @@
     "prop_project": "Project",
     "prop_labels": "Labels",
     "add_property_action": "Add property",
-    "prop_created_by": "Created by",
-    "prop_created": "Created",
-    "prop_updated": "Updated",
     "activity_section": "Activity",
     "subscribe": "Subscribe",
     "unsubscribe": "Unsubscribe",
@@ -582,9 +604,6 @@
     "quick_jump_label": "Quick navigation",
     "description_nav_label": "Issue description",
     "sub_issues_nav_progress": "{{done}}/{{total}} completed",
-    "sub_issues_show_more_one": "Show {{count}} more",
-    "sub_issues_show_more_other": "Show {{count}} more",
-    "sub_issues_show_less": "Collapse",
     "thread_nav_label": "Jump to comment thread",
     "thread_nav_resolved_label": "{{title}} (resolved)",
     "thread_nav_reply_label": "{{author}}: {{title}}",
@@ -611,13 +630,50 @@
     "workdir_path_unavailable": "No local working directory yet — this issue hasn't been run by a local agent",
     "pull_requests_empty_title": "No linked pull requests.",
     "guest_readonly_note": "Guests can view and comment, but cannot change issue properties.",
-    "open_issue_page": "Open issue page"
+    "open_issue_page": "Open issue page",
+    "add_row": {
+      "wakeups": "Add wakeup",
+      "pull_requests": "Add pull request",
+      "environments": "Add environment",
+      "relations": "Add relation",
+      "pair": "Add {{first}} or {{second}}",
+      "many": "Add...",
+      "noun": {
+        "wakeups": "wakeup",
+        "pull_requests": "pull request",
+        "environments": "environment",
+        "relations": "relation"
+      },
+      "menu": {
+        "wakeups": "Wakeup",
+        "pull_requests": "Pull request",
+        "environments": "Environment",
+        "relations": "Relations"
+      }
+    },
+    "footer": {
+      "created": "Created by {{creator}} · {{date}}",
+      "created_for": "Created by {{creator}} for {{requester}} · {{date}}",
+      "created_at": "Created {{time}}",
+      "updated_at": "Updated {{time}}"
+    }
   },
   "timeline": {
     "loading": "Loading...",
     "jump_to_latest": "Jump to latest",
     "new_comments_one": "{{count}} new comment",
-    "new_comments_other": "{{count}} new comments"
+    "new_comments_other": "{{count}} new comments",
+    "quiet_runs_one": "ran once without commenting",
+    "quiet_runs_other": "ran {{count}} times without commenting",
+    "quiet_runs_mixed_one": "{{count}} run without comments",
+    "quiet_runs_mixed_other": "{{count}} runs without comments",
+    "filter_label": "Filter timeline",
+    "filter_all": "All",
+    "filter_comments": "Comments",
+    "filter_activity": "Activity",
+    "quiet_run_single": "ran without commenting",
+    "quiet_runs_summary_one": "{{count}} quiet run",
+    "quiet_runs_summary_other": "{{count}} quiet runs"
   },
   "activity": {
     "created": "created this issue",
@@ -645,6 +701,13 @@
     "squad_leader_no_action_reason": "evaluated: no action needed ({{reason}})",
     "squad_leader_failed": "evaluation failed",
     "squad_leader_failed_reason": "evaluation failed: {{reason}}",
+    "squad_handoff_to": "handed off to {{name}}",
+    "squad_handoff_human": "asked {{name}} to decide",
+    "squad_handoff_leader": "handed back to {{name}}",
+    "squad_handoff_round": "round {{round}}",
+    "squad_handoff_reason_round_limit": "{{limit}}-round limit reached",
+    "squad_handoff_reason_daily_limit": "daily handoff limit reached",
+    "squad_handoff_reason_run_failed": "run failed",
     "coalesced_badge": "×{{count}}",
     "activity_count_one": "{{count}} activity",
     "activity_count_other": "{{count}} activities",
@@ -687,7 +750,10 @@
     "task_completed_single": "completed a run",
     "task_failed_single": "run failed",
     "wakeup_child_done_all_single": "The sub-issue finished",
-    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished"
+    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished",
+    "summary_status_to": "Status: {{status}}",
+    "summary_handed_off": "Handed off to {{name}}",
+    "summary_assigned_to": "Assigned to {{name}}"
   },
   "comment": {
     "add_reaction": "Add reaction",
@@ -712,6 +778,8 @@
     "edit_action": "Edit",
     "update_failed": "Failed to update comment",
     "send_failed": "Failed to send comment",
+    "too_long": "Comments can be up to {{max}} characters; this one has {{actual}}. Attach longer text as a file.",
+    "too_large": "This comment is too long to send. Attach longer text as a file.",
     "posted_partial_trigger_one": "Comment posted, but {{count}} mention wasn't triggered",
     "posted_partial_trigger_other": "Comment posted, but {{count}} mentions weren't triggered",
     "posted_partial_trigger_named": "Comment posted, but {{name}} wasn't triggered ({{reason}})",
@@ -743,20 +811,13 @@
     "trigger_source_mention_agent": "@mention",
     "trigger_source_mention_squad_leader": "squad",
     "trigger_source_unknown": "trigger",
-    "trigger_skipped_label": "Skipped",
     "trigger_wont_trigger": "Won't start this time",
     "trigger_none_will_trigger": "No agents will start",
     "all_members_notice": "Member broadcast · @all does not start agents",
-    "trigger_reason_mention_squad_leader": "Leads a squad mentioned here.",
-    "trigger_reason_unknown": "Will start from this comment.",
     "trigger_will_start": "Will start when sent",
-    "trigger_will_start_count_one": "{{count}} agent will start when sent",
-    "trigger_will_start_count_other": "{{count}} agents will start when sent",
     "trigger_starts_now": "Starts right away.",
     "trigger_starts_when_online": "Offline now — starts once online.",
-    "trigger_click_to_skip": "Click to skip this time.",
     "trigger_click_to_manage": "Click to choose what each agent does with this message.",
-    "trigger_click_to_restore": "Won't start this time. Click to restore.",
     "trigger_preview_title": "Recipients",
     "trigger_chip_aria": "{{name}} trigger: {{state}}",
     "resolve": {
@@ -775,6 +836,17 @@
       "bar_authors_more_other": "{{names}} and {{count}} others",
       "resolve_failed": "Failed to resolve thread",
       "unresolve_failed": "Failed to unresolve thread"
+    },
+    "pin": {
+      "pin_action": "Pin to top",
+      "unpin_action": "Unpin",
+      "limit_action": "Pin limit reached ({{max}})",
+      "pinned_marker": "Pinned",
+      "pinned_by": "Pinned by {{name}}",
+      "list_label": "Pinned comments",
+      "limit_reached": "An issue can have at most {{max}} pinned comments. Unpin one first.",
+      "pin_failed": "Failed to pin comment",
+      "unpin_failed": "Failed to unpin comment"
     },
     "recipient_steer": "Add to current run",
     "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task. Text only.",
@@ -796,7 +868,24 @@
     "actions_label": "Comment actions",
     "create_issue_from_selection": "Create sub-issue from selection",
     "guest_placeholder": "Reply... you can @ members",
-    "guest_hint": "Guests cannot @ agents or assign issues to them"
+    "guest_hint": "Guests cannot @ agents or assign issues to them",
+    "fold": {
+      "show_all": "Show all",
+      "collapse_body": "Collapse",
+      "collapse_short": "Collapse",
+      "approx_chars": "~{{value}} chars",
+      "approx_words": "~{{value}} words"
+    },
+    "reader": {
+      "open_button": "Reading mode",
+      "open_action": "Open in reading mode",
+      "dialog_label": "{{name}}’s comment — Reading mode",
+      "reading_minutes": "~{{minutes}} min read",
+      "go_to_reply": "Reply",
+      "find_action": "Find in comment",
+      "locate_action": "Jump to comment",
+      "close_action": "Close"
+    }
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",
@@ -841,7 +930,6 @@
     "unread_manual": "Marked as unread",
     "empty_hover": "No agents working right now",
     "unknown_hover": "Agents working: not loaded yet",
-    "filter_active_label": "Viewing issues with agents working",
     "tasks_count_one": "{{count}} run",
     "tasks_count_other": "{{count}} runs",
     "chip_agents_working_one": "{{count}} agent working",
@@ -868,14 +956,9 @@
   },
   "agent_live": {
     "is_working": "{{name}} is working",
+    "is_working_round": "{{label}} · round {{round}}",
     "is_queued": "{{name}} is queued",
-    "is_waiting_local_directory": "{{name}} is waiting for the local directory",
-    "queued_elapsed_prefix": "queued for {{elapsed}}",
     "fallback_name": "Agent",
-    "tool_count_one": "{{count}} tool",
-    "tool_count_other": "{{count}} tools",
-    "transcript_button": "View transcript",
-    "stop_button": "Stop",
     "stop_tooltip": "Stop agent",
     "cancel_failed": "Failed to stop run"
   },
@@ -931,8 +1014,6 @@
     "open_timeline": "Open timeline",
     "more_runs_one": "Show {{count}} more",
     "more_runs_other": "Show {{count}} more",
-    "strip_aria": "Cost per run — open the run timeline",
-    "strip_no_usage": "No usage recorded",
     "queued_count_one": "{{count}} queued",
     "queued_count_other": "{{count}} queued"
   },
@@ -940,7 +1021,6 @@
     "title": "Runs",
     "stat_spent": "Spent",
     "stat_agent_time": "Agent time",
-    "stat_elapsed": "Elapsed",
     "stat_runs": "Runs",
     "count_failed_one": "{{count}} failed",
     "count_failed_other": "{{count}} failed",
@@ -1114,6 +1194,8 @@
     "remove_parent_issue": "Remove parent issue",
     "remove_parent_issue_success": "Removed parent issue",
     "add_sub_issue": "Add sub-issue...",
+    "add_blocker": "Wait for another task...",
+    "add_blocking": "Block another task...",
     "delete_issue": "Delete issue",
     "mark_duplicate": "Mark as duplicate...",
     "open_in_new_window": "Open in new window"
@@ -1162,7 +1244,6 @@
       "trigger_label": "Add label",
       "search_placeholder": "Find or create a label...",
       "manage_action": "Manage labels...",
-      "manage_dialog_title": "Manage labels",
       "create_action": "Create",
       "create_failed": "Failed to create label"
     },
@@ -1174,33 +1255,21 @@
   "labels_panel": {
     "intro": "Create and manage labels to categorize issues across your workspace.",
     "new_placeholder": "New label name...",
-    "new_aria": "New label name",
     "add_action": "Add",
     "loading": "Loading...",
     "empty": "No labels yet.",
     "name_required": "Label name is required.",
     "color_label": "Color",
-    "pick_color_aria": "Pick a color",
     "edit_aria": "Edit {{name}}",
     "delete_aria": "Delete {{name}}",
-    "save_aria": "Save",
-    "cancel_aria": "Cancel",
     "delete_dialog_title": "Delete label?",
-    "delete_dialog_desc_prefix": "The label ",
-    "delete_dialog_desc_suffix": " will be removed from all issues. This cannot be undone.",
-    "delete_dialog_cancel": "Cancel",
-    "delete_dialog_confirm": "Delete",
     "create_failed": "Failed to create label",
     "update_failed": "Failed to update label",
     "delete_failed": "Failed to delete label"
   },
   "backlog_hint": {
     "title": "Agent is paused in Backlog",
-    "description": "This issue is parked, so the assigned agent will wait. Move it to Todo when you want the agent to start.",
-    "row_backlog_label": "Backlog",
-    "row_backlog_hint": "keeps the agent paused",
-    "row_todo_label": "Todo",
-    "row_todo_hint": "starts the agent"
+    "description": "This issue is parked, so the assigned agent will wait. Move it to Todo when you want the agent to start."
   },
   "save_view": {
     "scope_label_workspace": "Assignee type",
@@ -1219,8 +1288,6 @@
     "hook_succeeded": "{{name}} finished.",
     "hook_failed": "{{name}} failed.",
     "hook_refused": "{{name}} was not run.",
-    "hook_activity": "Recent calls",
-    "hook_never_run": "This hook has not run yet.",
     "surface_loading": "Loading {{name}}...",
     "surface_unavailable": "{{name}} could not load its interface. The installed version may not include it.",
     "surface_navigated": "{{name}} tried to replace its panel with a page loaded from elsewhere. It has been stopped and disconnected — tell your workspace admin."
@@ -1265,7 +1332,6 @@
     "at_time": "Wake at {{time}}",
     "wake_agent": "Wake {{agent}}",
     "needs_attention": "Needs attention",
-    "turn_off": "Turn off",
     "ended": "Wakeup history · {{count}}",
     "waiting_event": "Waiting for trigger",
     "triggered_by_wakeup": "Triggered by wakeup",
@@ -1280,7 +1346,6 @@
     "closed_hint": "Wakeups cannot be enabled while this issue is done or cancelled.",
     "completed": "Completed",
     "expired": "Expired",
-    "disabled_state": "Turned off",
     "agent_subject": "an agent",
     "unknown_event": "When event {{event}} occurs",
     "source_actor": "Person or agent being monitored",
@@ -1420,6 +1485,7 @@
       "cancel": "Cancel",
       "error": "Could not create the wakeup. Check the settings and try again.",
       "capacity_error": "This issue or workspace already has the maximum number of enabled wakeups.",
+      "agent_error": "You can't run this agent. Ask its owner for access, or choose another agent.",
       "missing_condition": "Choose a condition.",
       "missing_agent": "Choose an agent to wake.",
       "missing_events": "Choose at least one event.",
@@ -1472,13 +1538,6 @@
       "badge": "System",
       "title_stage": "When stage {{stage}}'s sub-issues all finish",
       "title_all": "When all sub-issues finish",
-      "wake_assignee": "Wake assignee {{name}}",
-      "remaining_one": "{{count}} to go",
-      "remaining_other": "{{count}} to go",
-      "blocked_backlog": "Issue is in backlog; no wakeup for now",
-      "blocked_member": "Assignee is a member; they get an inbox notification",
-      "blocked_none": "No agent assignee; nobody is woken",
-      "turned_off": "Turned off for this issue",
       "target_title": "Wakes",
       "target_current": "Assignee (currently {{name}})",
       "target_none": "The assignee: an agent or squad is woken, a member is notified",
@@ -1493,14 +1552,19 @@
       "save_error": "Could not save the system rule.",
       "default_on": "On by default in this workspace.",
       "default_off": "Off by default in this workspace.",
-      "notify_member": "Notify {{name}} in their inbox",
       "instruction": "What to do when woken",
       "instruction_edit": "Edit instruction",
       "instruction_default": "Not set on this issue; uses the default:",
       "instruction_placeholder": "Leave empty to use the default",
       "instruction_invalid": "Instructions must be under 4,000 bytes.",
       "paused": "Paused: {{reason}}",
-      "default_change": "Change the default"
+      "default_change": "Change the default",
+      "chip_wake": "Wakes {{name}} when all finish",
+      "chip_notify": "Notifies {{name}} when all finish",
+      "chip_assignee": "Wakes the assignee when all finish",
+      "chip_off": "Sub-issue wakeup off",
+      "blocked_backlog": "Issue is in backlog; no wakeup for now",
+      "blocked_none": "No agent assignee; nobody is woken"
     },
     "cond": {
       "status": "When this issue moves to {{status}}",
@@ -1575,7 +1639,14 @@
       "rate": "more than 12 runs in an hour"
     },
     "upcoming_one": "{{count}} enabled wakeup rule",
-    "upcoming_other": "{{count}} enabled wakeup rules"
+    "upcoming_other": "{{count}} enabled wakeup rules",
+    "short": {
+      "at_time": "{{time}}",
+      "scheduled_time": "At the scheduled time",
+      "hourly": "Every hour",
+      "every_hours": "Every {{hours}} hours",
+      "every_seconds": "Every {{seconds}} seconds"
+    }
   },
   "duplicates": {
     "banner_prefix": "Duplicate of",
@@ -1611,7 +1682,8 @@
     "not_merged_action": "Remove",
     "all_merged_to": "All PRs merged. The next merged PR moves this issue to {{status}}.",
     "issue_disabled": "PR merges won’t change this issue",
-    "issue_disabled_action": "Turn on"
+    "issue_disabled_action": "Turn on",
+    "on_merge_to": "On merge → {{status}}"
   },
   "deliverables": {
     "section_title": "Deliverables",
@@ -1671,7 +1743,6 @@
       "new": "New workflow",
       "projects_one": "{{count}} project",
       "projects_other": "{{count}} projects",
-      "default_projects": "Projects without a workflow",
       "no_projects": "Not used yet",
       "edit": "Edit",
       "delete": "Delete",
@@ -1685,7 +1756,6 @@
       "statuses_other": "{{count}} statuses",
       "handoffs_one": "{{count}} handoff step",
       "handoffs_other": "{{count}} handoff steps",
-      "no_handoffs": "No handoffs",
       "usage_default_one": "{{count}} project + no-project issues",
       "usage_default_other": "{{count}} projects + no-project issues",
       "usage_default_none": "Issues without a project",
@@ -1766,7 +1836,6 @@
       "issues_other": "{{count}} issues",
       "no_handoff": "Moving issues this way doesn't hand them off or start runs.",
       "confirm": "Move and switch",
-      "confirm_save": "Move and save",
       "cancel": "Cancel",
       "switch_title": "Switch “{{project}}” to “{{workflow}}”?",
       "switch_description_one": "{{project}} has {{count}} issue. Only issues on statuses “{{workflow}}” doesn’t have need a new status.",
@@ -2003,7 +2072,8 @@
       "pending": "Waiting",
       "approved": "Approved",
       "rejected": "Declined",
-      "rate_limited": "Rate limited"
+      "rate_limited": "Rate limited",
+      "quota_exceeded": "Monthly limit reached"
     }
   },
   "environments": {
@@ -2120,5 +2190,41 @@
     "focus_failed": "Couldn't switch to {{name}}",
     "retry": "Retry",
     "dismiss": "Dismiss"
+  },
+  "relations": {
+    "title": "Relations",
+    "add": "Add relation",
+    "wait_title": "Wait for another task",
+    "block_title": "Block another task",
+    "blocked_by": "Blocked by",
+    "blocking": "Blocking",
+    "change_stage": "Change stage",
+    "stage_of": "{{identifier}} is in {{stage}}",
+    "add_blocker_hint": "This task starts after it ends",
+    "add_blocking_hint": "It starts after this task ends",
+    "mark_duplicate_hint": "Cancels this task",
+    "blocking_picker_hint": "Select a task that can't start until this one ends."
+  },
+  "waiting": {
+    "remove": "Remove {{identifier}}",
+    "count": "Waiting for {{count}} tasks",
+    "hint": "After these tasks end, the assignee starts automatically or receives a notification.",
+    "hint_backlog": "Won't auto-start while in Backlog.",
+    "picker_hint": "Select a task that must end before this one can start.",
+    "restricted": "{{count}} restricted prerequisites",
+    "ended": "Waiting tasks ended",
+    "count_one": "Waiting for {{count}} task",
+    "count_other": "Waiting for {{count}} tasks",
+    "marker_title": "Blocked by {{count}} tasks",
+    "marker_title_one": "Blocked by {{count}} task",
+    "marker_title_other": "Blocked by {{count}} tasks",
+    "marker_ended": "{{finished}}/{{total}} ended",
+    "marker_more": "{{count}} more",
+    "marker_more_one": "{{count}} more",
+    "marker_more_other": "{{count}} more",
+    "marker_auto_start": "{{name}} starts automatically once these end.",
+    "marker_notify": "{{name}} is notified once these end.",
+    "marker_unavailable": "{{name}} can't run right now, so nothing starts when these end.",
+    "marker_unassigned": "No assignee, so nothing starts when these end."
   }
 }

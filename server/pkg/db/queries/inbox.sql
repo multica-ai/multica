@@ -12,7 +12,8 @@ SELECT i.*,
        iss.due_date AS issue_due_date,
        ARRAY(SELECT il.label_id::text FROM issue_to_label il
              WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
-             ORDER BY il.label_id)::text[] AS issue_label_ids
+             ORDER BY il.label_id)::text[] AS issue_label_ids,
+       iss.title AS issue_title
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
@@ -110,7 +111,8 @@ SELECT i.*,
        iss.due_date AS issue_due_date,
        ARRAY(SELECT il.label_id::text FROM issue_to_label il
              WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
-             ORDER BY il.label_id)::text[] AS issue_label_ids
+             ORDER BY il.label_id)::text[] AS issue_label_ids,
+       iss.title AS issue_title
 FROM inbox_item i
 JOIN selected_ids selected ON selected.id = i.id
 LEFT JOIN issue iss ON iss.id = i.issue_id
@@ -451,13 +453,16 @@ RETURNING item.*;
 -- The recipient's snoozed issues, soonest back first (MUL-9333). `updates` is
 -- how many rows arrived while snoozed; `item_id` is the issue's newest row,
 -- the one the snooze endpoints take. `issue_number` builds the identifier the
--- row links to.
+-- row links to; `issue_title` and `issue_status` let the row render without
+-- fetching each issue (MUL-10056).
 SELECT g.issue_id::uuid AS issue_id,
        newest.id AS item_id,
        g.snoozed_until::timestamptz AS snoozed_until,
        g.snoozed_at::timestamptz AS snoozed_at,
        g.updates::bigint AS updates,
-       iss.number AS issue_number
+       iss.number AS issue_number,
+       iss.title AS issue_title,
+       iss.status AS issue_status
 FROM (
     SELECT i.issue_id,
            max(i.snoozed_until) AS snoozed_until,

@@ -4,7 +4,6 @@
     "new_agent": "新規エージェント",
     "search": "エージェントを検索",
     "show_archived": "アーカイブ済みを表示 ({{count}}) →",
-    "of_total": "{{total}} 件中 {{visible}} 件",
     "list_load_failed": "エージェントを読み込めませんでした",
     "list_load_failed_default": "エージェント一覧の取得中に問題が発生しました。",
     "try_again": "再試行",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "自分のもの",
     "all": "すべて"
-  },
-  "sort": {
-    "label_recent": "最近のアクティビティ",
-    "label_name": "名前",
-    "label_runs": "実行回数の多い順",
-    "label_created": "最近作成"
   },
   "availability": {
     "all": "すべて",
@@ -41,7 +34,6 @@
     "overflow_aria_other": "他 {{count}} 件のエージェント"
   },
   "archived": {
-    "active_link": "アクティブなエージェント",
     "title": "アーカイブ済みエージェント"
   },
   "empty": {
@@ -60,16 +52,13 @@
     "search_active_filtered": "このフィルターで \"{{query}}\" に一致するエージェントがありません。",
     "no_archived": "まだアーカイブ済みのエージェントはありません。",
     "search_archived": "\"{{query}}\" に一致するアーカイブ済みエージェントがありません。",
-    "no_filter_match": "このフィルターに一致するエージェントがありません。",
-    "search_runtime_filtered": "\"{{machine}}\" 上に \"{{query}}\" に一致するエージェントがありません。",
-    "runtime_filtered": "\"{{machine}}\" 上にエージェントがありません。"
+    "no_filter_match": "このフィルターに一致するエージェントがありません。"
   },
   "columns": {
     "agent": "エージェント",
     "status": "ステータス",
     "workload": "作業量",
     "runtime": "ランタイム",
-    "activity_7d": "アクティビティ（7日）",
     "runs": "実行",
     "last_active": "最終アクティブ",
     "model": "モデル",
@@ -83,17 +72,12 @@
     "needs_runtime": "ランタイム未設定",
     "no_description": "説明なし",
     "fallback_runtime_cloud": "クラウド",
-    "fallback_runtime_local": "ローカル",
     "actions_aria": "行の操作",
     "task_count_other": "{{count}} 件の実行"
   },
   "activity_tooltip": {
-    "created_today": "今日作成",
-    "created_days_ago_other": "{{count}} 日前に作成",
     "last_7_days": "過去7日",
-    "no_activity": "アクティビティなし",
-    "runs_other": "{{count}} 回実行",
-    "failed_suffix": " · {{count}} 回失敗（{{percent}}%）"
+    "runs_other": "{{count}} 回実行"
   },
   "row_actions": {
     "cancel_all_tasks": "すべての実行をキャンセル",
@@ -101,6 +85,7 @@
     "restore": "復元",
     "archive": "アーカイブ",
     "set_access": "アクセス範囲を設定",
+    "set_env": "環境変数",
     "set_access_dialog_title": "アクセス範囲を設定",
     "set_access_skipped": "{{count}} 件スキップ(あなた所有ではありません)。",
     "set_access_dialog_confirm": "適用",
@@ -123,6 +108,7 @@
     "cancel_dialog_confirm": "すべての実行をキャンセル",
     "archive_dialog_title": "\"{{name}}\" をアーカイブしますか？",
     "archive_dialog_description": "このエージェントは割り当てやメンションができなくなり、アクティブな実行はすべてキャンセルされます。履歴はすべて保持され、後で復元できます。",
+    "archive_dialog_mika_note": "Mika を復元するまで「Mika と始める」は表示されなくなります。",
     "archive_dialog_cancel": "キャンセル",
     "archive_dialog_confirm": "アーカイブ",
     "set_access_applies_to_other": "{{count}} 件の agent に適用します。"
@@ -168,33 +154,22 @@
     "qoder_execution_note": "モデル、ツール、スキルは Qoder Cloud Agents のエージェントで設定します。",
     "section_access": "アクセス",
     "section_properties": "プロパティ",
-    "section_details": "詳細",
-    "section_details_hint": "所有者とライフサイクルに関する読み取り専用情報です。",
-    "section_integrations": "連携",
     "prop_runtime": "ランタイム",
     "prop_model": "モデル",
     "prop_thinking": "思考",
     "prop_speed": "速度",
-    "prop_visibility": "公開範囲",
     "prop_concurrency": "同時実行数",
     "prop_owner": "オーナー",
     "prop_created": "作成日",
-    "prop_updated": "更新日",
     "avatar_label": "アバター",
     "name_label": "名前",
     "description_label": "説明",
-    "change_avatar_aria": "アバターを変更",
-    "avatar_updated_toast": "アバターを更新しました",
-    "avatar_upload_failed_toast": "アバターをアップロードできませんでした",
     "rename_title": "エージェント名を変更",
-    "rename_placeholder": "エージェント名",
     "rename_required": "名前は必須です",
-    "edit_description_title": "説明を編集",
     "description_placeholder": "このエージェントは何をしますか？",
     "cancel": "キャンセル"
   },
   "overview": {
-    "attention_title": "対応が必要な実行",
     "attention_queued_other": "ランタイムが利用できないため、{{count}}件の実行が待機中です。"
   },
   "sections": {
@@ -295,12 +270,7 @@
     "description_placeholder": "このエージェントは何をしますか？",
     "access": {
       "private_title": "自分のみ",
-      "private_desc": "このエージェントを実行できるのはあなただけです",
-      "public_title": "共有",
-      "public_desc": "このエージェントを実行できる人を選択します",
-      "public_workspace_option": "ワークスペース全員",
-      "public_members_group": "特定のメンバー",
-      "public_targets_empty_hint": "以下から少なくとも1つを選択してください。そうでないとエージェントはプライベートのままになります。"
+      "private_desc": "このエージェントを実行できるのはあなただけです"
     },
     "runtime_label": "ランタイム",
     "runtime_filter_mine": "自分のもの",
@@ -314,7 +284,6 @@
     "runtime_no_results": "一致するマシンがありません",
     "runtime_group_online": "{{online}}/{{total}} オンライン",
     "duplicate_copy_suffix": " (コピー)",
-    "skill_attach_failed_toast": "エージェントは作成されましたが、スキルを追加できませんでした: {{error}}",
     "squad_join_failed_toast": "エージェント \"{{name}}\" は作成されましたが、スクワッドに参加できませんでした: {{error}}。メンバーから手動で追加できます。",
     "instructions": {
       "label": "指示",
@@ -333,10 +302,7 @@
     },
     "avatar": {
       "change_aria": "アバターを変更",
-      "upload_aria": "アバターをアップロード",
-      "remove_aria": "アバターを削除",
-      "select_image_toast": "画像ファイルを選択してください。",
-      "upload_failed_toast": "アバターのアップロードに失敗しました"
+      "remove_aria": "アバターを削除"
     }
   },
   "conversation_starters": {
@@ -384,8 +350,6 @@
       "char_count_other": "{{count}} 文字"
     },
     "env": {
-      "intro_readonly": "エージェントプロセスの起動時に注入されます。値の読み取りや編集ができるのはワークスペースのオーナーと admin のみで、すべての表示と編集はワークスペースの監査ログに記録されます。",
-      "empty_readonly": "設定された環境変数はありません。",
       "intro_prefix": "エージェントプロセスの起動時に注入されます（例: ",
       "intro_separator": ", ",
       "intro_suffix": "）。",
@@ -586,18 +550,13 @@
       "empty_title": "割り当てられたスキルがありません",
       "remove_failed_toast": "スキルを削除できませんでした",
       "add_dialog_title": "スキルを追加",
-      "add_dialog_search_placeholder": "スキルを検索",
       "add_dialog_empty": "すべてのワークスペースのスキルがすでに割り当てられています。",
-      "add_dialog_no_match": "検索条件に一致するスキルがありません。",
       "add_dialog_empty_partial": "追加できるスキルがありません。このエージェントにはすでにすべてのスキルが割り当てられています。",
       "add_dialog_saving": "追加中...",
       "add_dialog_confirm_default": "追加",
       "add_dialog_confirm_other": "スキル {{count}} 件を追加",
       "add_dialog_cancel": "キャンセル",
       "add_failed_toast": "スキルを追加できませんでした"
-    },
-    "integrations": {
-      "members_note": "エージェントのページでメッセージチャネルを確認・管理できます。"
     },
     "activity": {
       "status": {
@@ -627,11 +586,13 @@
       "source_issue": "タスク",
       "source_chat": "チャット",
       "source_autopilot": "オートパイロット",
+      "source_doc": "ドキュメント",
       "source_untracked": "未追跡",
       "source_quick_create": "クイック作成",
       "source_creating_issue": "タスクを作成中",
       "source_chat_session": "チャットセッション",
       "source_autopilot_run": "オートパイロット実行",
+      "source_doc_comment": "ドキュメントのコメント",
       "issue_short_fallback": "タスク {{prefix}}...",
       "triggered_by": "トリガーした人",
       "open_issue_aria": "タスクを開く",
@@ -682,33 +643,28 @@
   "access": {
     "section_title": "このエージェントを実行できるユーザー",
     "tooltip": "アクセス · 誰がこのエージェントを実行できるか",
-    "trigger_private": "自分のみ",
-    "trigger_workspace": "ワークスペース",
     "scope_labels": {
       "workspace": "ワークスペース",
       "specific_people": "特定のメンバー",
       "owner_only": "オーナーのみ"
     },
     "trigger_members_empty": "特定のメンバー",
-    "trigger_team": "チーム",
     "private_title": "プライベート",
     "private_desc": "あなただけがこのエージェントを実行できます",
-    "shared_title": "共有",
-    "shared_desc": "このエージェントを実行できるワークスペースまたはメンバーを選択します",
     "shared_target_required": "保存する前に、ワークスペースまたは1人以上のメンバーを選択してください。",
     "workspace_title": "ワークスペースに公開",
     "workspace_desc": "このワークスペースの全員がこのエージェントを実行できます",
     "members_title": "特定のメンバーに公開",
     "members_desc": "あなたと選択した人がこのエージェントを実行できます",
     "team_title": "チームに公開",
-    "team_desc": "チーム全体にアクセス権を付与します",
-    "team_coming_soon": "近日公開",
     "members_group": "メンバー",
-    "public_group": "公開アクセス",
     "owner_only_readonly": "このエージェントを実行できる相手は、オーナーのみが変更できます。",
     "members_empty": "選択できるワークスペースメンバーがいません",
     "composio_switch_hint": "注意: このエージェントでは連携アプリが有効になっています。共有すると、アクセス権を持つメンバーがこのエージェント経由でそれらのアプリを利用できるようになります。",
-    "trigger_members_count_other": "{{count}} 人"
+    "trigger_members_count_other": "{{count}} 人",
+    "run_logs_title": "実行ログ",
+    "restrict_tool_details_label": "ツールの詳細を制限",
+    "restrict_tool_details_desc": "実行中のツールの入力と出力は、エージェントのオーナーとワークスペース管理者のみが閲覧できます。他のメンバーには、実行されたツールと所要時間のみが表示されます。"
   },
   "profile_card": {
     "unavailable": "エージェントを利用できません",
@@ -759,6 +715,7 @@
     "trigger_retry": "再試行",
     "trigger_chat": "チャットから",
     "trigger_quick_create": "クイック作成",
+    "trigger_doc_comment": "ドキュメントのコメントから",
     "trigger_direct": "直接アサイン",
     "run_info": "実行の詳細",
     "details_runtime": "ランタイム",
@@ -772,7 +729,6 @@
     "copy_workdir": "作業ディレクトリをコピー",
     "copy_project_directory": "プロジェクトディレクトリをコピー",
     "close": "閉じる",
-    "fact_created": "作成 {{time}}",
     "fact_took": "所要 {{duration}}",
     "details_input": "入力",
     "details_output": "出力",
@@ -792,6 +748,14 @@
     "search_placeholder": "この実行を検索…",
     "no_matches": "一致するステップはありません。",
     "more_actions": "その他",
+    "purge_log": "実行ログを消去",
+    "purge_confirm_title": "この実行のログを消去しますか？",
+    "purge_confirm_body": "すべてのステップ、ツールの入力と出力、エージェントの最終出力が削除され、誰も閲覧できなくなります。実行のステータス、所要時間、使用量は残ります。この操作は元に戻せません。",
+    "purge_confirm_action": "ログを消去",
+    "purge_cancel": "キャンセル",
+    "purge_done": "実行ログを消去しました",
+    "purge_failed": "実行ログを消去できませんでした",
+    "purged_by": "{{name}} が実行ログを消去しました · {{time}}",
     "kind_text": "エージェント",
     "kind_tool": "ツール",
     "kind_thinking": "思考",
@@ -850,7 +814,12 @@
     "context_receipt_package": "パッケージ",
     "context_receipt_instruction_file_bytes": "指示ファイル：{{size}}",
     "context_receipt_skill_package_bytes": "スキルパッケージ：{{size}}",
-    "context_receipt_other_file_bytes": "その他のファイル：{{size}}"
+    "context_receipt_other_file_bytes": "その他のファイル：{{size}}",
+    "tool_details_hidden_value": "非表示",
+    "tool_details_hidden_title": "ツールの入力と出力は非表示です",
+    "tool_details_hidden_body": "このエージェントのオーナーとワークスペース管理者のみが閲覧できます。",
+    "tool_details_hidden_toolbar": "ツールの詳細は非表示",
+    "tool_details_restricted_toolbar": "ツールの詳細はオーナーと管理者のみに表示"
   },
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",
@@ -862,6 +831,8 @@
       "runtime_recovery": "デーモンが再起動しました",
       "runtime_access_revoked": "ランタイムへのアクセスが取り消されました",
       "timeout": "実行がタイムアウトしました",
+      "cleanup_unconfirmed": "エージェントプロセスの終了を確認できませんでした",
+      "cleanup_blocked": "前回の実行が未終了の可能性。手動で再実行",
       "iteration_limit": "反復回数の上限に達しました",
       "agent_blocked": "人による入力を待機中",
       "api_invalid_request": "モデル API に拒否されました",
@@ -875,6 +846,7 @@
       "agent_error_provider_capacity_or_rate_limit": "プロバイダーによるレート制限",
       "agent_error_provider_server_error": "プロバイダーのサーバーエラー",
       "agent_error_provider_network": "プロバイダーへの接続でネットワークエラー",
+      "agent_error_provider_content_filter": "プロバイダーのコンテンツフィルターによるブロック",
       "agent_error_process_failure": "エージェントプロセスがクラッシュしました",
       "agent_error_empty_or_unparseable_output": "エージェントから使用可能な出力がありません",
       "agent_error_agent_timeout": "エージェントがタイムアウトしました",
@@ -1102,5 +1074,42 @@
     "new_app": "このエージェントの新しいアプリ",
     "adds_app_note": "応答すると、今後の実行で {{agent}} が {{app}} を使えるようになります。",
     "add_to_agent": "{{app}} を {{agent}} に追加"
+  },
+  "lifecycle": {
+    "danger_zone": "危険な操作",
+    "restore_label": "エージェントを復元"
+  },
+  "bulk_env": {
+    "title_set_other": "{{count}} 件の agent に環境変数を設定",
+    "title_unset_other": "{{count}} 件の agent から環境変数を削除",
+    "mode_set": "設定",
+    "mode_unset": "削除",
+    "set_hint": ".env の内容を貼り付けると複数行をまとめて入力できます。入力していない変数はそのまま残ります。",
+    "add_row": "行を追加",
+    "invalid_key": "\"{{key}}\" は有効な名前ではありません。英字・数字・アンダースコアを使い、数字で始めないでください。",
+    "duplicate_key": "\"{{key}}\" が重複しています。",
+    "preview_heading": "適用後",
+    "preview_failed": "プレビューを読み込めませんでした。もう一度お試しください。",
+    "preview_retry": "再試行",
+    "chip_added": "追加",
+    "chip_overwritten": "上書き",
+    "chip_removed": "削除",
+    "unchanged": "変更なし",
+    "unchanged_unset": "対象の変数なし",
+    "skipped_forbidden": "スキップ · この agent を編集する権限がありません",
+    "skipped_runtime": "スキップ · この runtime は環境変数に対応していません",
+    "skipped_not_found": "スキップ · 見つかりません",
+    "skipped_error": "更新されませんでした",
+    "running_note": "実行中 · 次の実行から反映",
+    "summary_added_other": "追加 {{count}} 件",
+    "summary_overwritten_other": "上書き {{count}} 件",
+    "summary_removed_other": "削除 {{count}} 件",
+    "summary_skipped_other": "スキップ {{count}} 件",
+    "apply_set_other": "{{count}} 件の agent に適用",
+    "apply_unset_other": "{{count}} 件の agent から削除",
+    "applied_toast_other": "{{count}} 件の agent を更新しました",
+    "partial_toast": "{{updated}} 件を更新、{{failed}} 件は失敗しました。入力は残っているので再試行できます。",
+    "unconfirmed_toast": "結果を確認できませんでした。再試行する前に agent の環境変数を確認してください。",
+    "apply_failed_toast": "環境変数を更新できませんでした"
   }
 }

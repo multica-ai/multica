@@ -67,7 +67,7 @@ func TestSubIssueCreationSectionPresentForIssueRuns(t *testing.T) {
 				// three flags stay discoverable, MUL-3508 follow-up) plus the
 				// skill pointer; the skill side of the contract is asserted in
 				// internal/service (TestPlatformSkillCoversPlatformContracts).
-				"`--status todo` starts an agent-assigned child immediately",
+				"`--status todo` starts an agent-assigned child once everything it waits on",
 				"`--status backlog` parks it",
 				"`--stage <N>` groups children into ordered stages",
 				"read `references/sub-issues.md` in the `multica-platform` skill",
@@ -210,10 +210,10 @@ func TestStatusRuleIsFactJudgmentAtBothMoments(t *testing.T) {
 		"whoever the assignee is",
 		// Delivery lands in in_review and the ceiling keeps `done` human.
 		"`done` stays human",
-		// Assigned deliverables must not be misread as status-neutral
-		// research: stage barriers and parent notifications key off the
-		// delivery write.
-		"stage barriers and parent notifications depend on that signal",
+		// Delivery is in_review, but stage barriers and the parent's
+		// child_done wakeup only count done/closed sub-issues, so the
+		// brief must not claim in_review advances either (MUL-10465).
+		"`in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup",
 		// Invariant 1: conversation does not move the board. Ancillary is
 		// defined by OUTPUT (no part of the issue's own deliverable), not by
 		// activity words like "research" that also describe real work.
@@ -1135,7 +1135,8 @@ func TestInjectRuntimeConfigPreservesUserContent(t *testing.T) {
 		{"devin", "AGENTS.md"},
 		{"zeroclaw", "AGENTS.md"},
 		{"kiro", "AGENTS.md"},
-		{"antigravity", "AGENTS.md"},
+		// antigravity writes split rule files; runtime_config_rules_test.go
+		// covers its repository AGENTS.md.
 		{"museapp", "AGENTS.md"},
 		{"muse", "AGENTS.md"},
 		{"qwen", "QWEN.md"},
@@ -1529,7 +1530,8 @@ func TestCleanupRuntimeConfigByProvider(t *testing.T) {
 		{"devin", "AGENTS.md"},
 		{"zeroclaw", "AGENTS.md"},
 		{"kiro", "AGENTS.md"},
-		{"antigravity", "AGENTS.md"},
+		// antigravity writes split rule files; runtime_config_rules_test.go
+		// covers its repository AGENTS.md.
 		{"museapp", "AGENTS.md"},
 		{"muse", "AGENTS.md"},
 		{"qwen", "QWEN.md"},
@@ -2326,6 +2328,7 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 		"chat":         {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: "a-1", AgentName: "Eve"},
 		"quick-create": {QuickCreatePrompt: "make an issue", AgentID: "a-1", AgentName: "Eve"},
 		"autopilot":    {AutopilotRunID: "run-1", AutopilotID: "ap-1", AgentID: "a-1", AgentName: "Eve"},
+		"doc-comment":  {DocID: "doc-1", AgentID: "a-1", AgentName: "Eve"},
 		// WeCom is the channel a real deployment flips the file-delivery
 		// verdict on. The Slack row above catches the same leak today, but only
 		// because the brief's copy is channel-agnostic; scope that copy to
@@ -2448,7 +2451,7 @@ func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 		}
 	}
 	rule := strings.Index(out, "Default to one issue, one PR.")
-	flags := strings.Index(out, "`--status todo` starts an agent-assigned child immediately")
+	flags := strings.Index(out, "`--status todo` starts an agent-assigned child once everything it waits on")
 	if rule < 0 || flags < 0 || rule > flags {
 		t.Errorf("the split rule must come before the sub-issue flags it gates:\n%s", out)
 	}
@@ -2461,6 +2464,7 @@ func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 func TestBriefBatchesTheOpeningReads(t *testing.T) {
 	t.Parallel()
 
+	const lead = "The reads that steps 1–2 still require do not depend on each other — the per-turn message names the issue id and any triggering thread — "
 	const rule = "so issue them together in ONE turn, not one read per turn: prefer parallel tool calls, which keep each output whole, and chain them in one shell command only when parallel calls are unavailable. Never cut these reads short with `head -c` or similar"
 	for _, provider := range []string{"claude", "codex"} {
 		out := buildMetaSkillContent(provider, TaskContextForEnv{IssueID: "issue-1", TriggerCommentID: "comment-1"})
@@ -2470,6 +2474,11 @@ func TestBriefBatchesTheOpeningReads(t *testing.T) {
 		if at < 0 {
 			t.Errorf("%s brief lost the batched-read rule:\n%s", provider, out)
 			continue
+		}
+		// MUL-10028: assignment runs carry no triggering thread, so the rule
+		// must not promise one.
+		if !strings.Contains(out, lead+rule) {
+			t.Errorf("%s brief: batched-read rule lost its lead-in:\n%s", provider, out)
 		}
 		if step2 < 0 || step3 < 0 || at < step2 || at > step3 {
 			t.Errorf("%s brief: batched-read rule must sit between step 2 and step 3:\n%s", provider, out)
@@ -2525,7 +2534,7 @@ func TestBriefIssuePointerFollowsTheInstalledSkill(t *testing.T) {
 			// The flags themselves are unconditional: they stay discoverable
 			// with or without a skill to point at.
 			for _, always := range []string{
-				"`--status todo` starts an agent-assigned child immediately",
+				"`--status todo` starts an agent-assigned child once everything it waits on",
 				"`--stage <N>` groups children into ordered stages",
 			} {
 				if !strings.Contains(out, always) {
@@ -2672,6 +2681,26 @@ func TestEveryBriefThatTeachesJSONOutputAlsoWarnsAgainstMergingStderr(t *testing
 		}
 		if !strings.Contains(brief, wantWhy) {
 			t.Errorf("%s brief states %q without %q; a rule with no reason is the first one dropped under pressure", name, wantRule, wantWhy)
+		}
+	}
+}
+
+// A doc discussion run delivers into the discussion, not onto an issue
+// (MUL-9933): its brief must not send the agent to `multica issue comment add`.
+func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
+	t.Parallel()
+
+	brief := buildMetaSkillContentSlim("claude", TaskContextForEnv{DocID: "doc-1", AgentID: "a-1", AgentName: "Eve", DocsEnabled: true})
+	for _, want := range []string{"discussion on a Multica doc", "`multica doc comment add`", "## Mentions"} {
+		if !strings.Contains(brief, want) {
+			t.Fatalf("doc brief missing %q:\n%s", want, brief)
+		}
+	}
+	// "Read the doc and the whole discussion" lives only in the per-turn
+	// message, whose read steps carry the doc and discussion IDs.
+	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion"} {
+		if strings.Contains(brief, unwanted) {
+			t.Fatalf("doc brief must not contain %q", unwanted)
 		}
 	}
 }

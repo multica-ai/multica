@@ -153,12 +153,33 @@ func TestSearchIssues_CancelledIdentifierLookupStaysOnTop(t *testing.T) {
 		t.Fatalf("load seeded identifier: %v", err)
 	}
 
-	// A live decoy that also matches the identifier as free text, so the
-	// assertion is about ordering rather than about being the only result.
+	// A full identifier is a point lookup: a live issue that mentions it as
+	// free text is not a result, however it would rank.
 	identifier := fmt.Sprintf("%s-%d", prefix, number)
-	live := seedRankIssue(t, "notes about "+identifier+" "+token, "in_progress")
+	seedRankIssue(t, "notes about "+identifier+" "+token, "in_progress")
 
-	assertOrder(t, identifier, searchTitles(t, identifier), []string{cancelled, live})
+	assertOrder(t, identifier, searchTitles(t, identifier), []string{cancelled})
+}
+
+// A custom status in the closed category is cancelled work under another name,
+// so it sinks below live work exactly like the built-in key.
+func TestSearchIssues_CustomClosedStatusLosesToLiveWork(t *testing.T) {
+	token := fmt.Sprintf("mulrank%d", time.Now().UnixNano())
+	closedKey := fmt.Sprintf("wontfix_%d", time.Now().UnixNano())
+	if _, err := testPool.Exec(context.Background(), `
+		INSERT INTO issue_status (workspace_id, key, name, description, category, color, position)
+		VALUES ($1, $2, 'Won''t fix', '', 'closed', '#888888', 1)
+	`, testWorkspaceID, closedKey); err != nil {
+		t.Fatalf("create custom closed status: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_status WHERE workspace_id = $1 AND key = $2`, testWorkspaceID, closedKey)
+	})
+
+	closed := seedRankIssue(t, token+" leading match", closedKey)
+	live := seedRankIssue(t, "trailing "+token+" match", "in_progress")
+
+	assertOrder(t, token, searchTitles(t, token), []string{live, closed})
 }
 
 // Scope guard: 'done' is finished work worth referencing, and this change must

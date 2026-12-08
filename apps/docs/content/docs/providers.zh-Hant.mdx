@@ -34,7 +34,7 @@ Multica 支援 31 款 AI 程式設計工具。它不替代你在用的工具：�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 單次執行的 `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -96,8 +96,12 @@ Amp 還需要在守護行程或 AI 代理環境中設定 `AMP_API_KEY`，僅有�
 | Codex | 0.100.0 |
 | Cursor Agent | 2026.10.14 |
 | Grok | 1.0.14 |
+| Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity 和 Cursor Agent 的插話依賴 Multica 放在執行工作目錄中的掛鉤檔案（`.agents/hooks.json` 或 `.cursor/hooks.json`），執行結束時會刪除。它們還要求執行時不在 Windows 上，且工作目錄是守護程序管理的目錄，或 `worktree` 模式的本地目錄（掛鉤檔案不會進入執行交付的分支）。`in_place` 模式的本地目錄、指向儲存庫子目錄的本地目錄，以及已有自己掛鉤檔案的工作目錄，都無法插話。
 
 其他工具或更低版本不會出現"插話到當前執行"：回覆會在當前執行結束後作為新一輪處理，或者你停止當前執行、從頭開始。
 
@@ -115,9 +119,11 @@ Devin 優先讀取 `WINDSURF_API_KEY`，否則使用 `devin auth login` 儲存�
 
 使用 Kiro CLI 時，建立和設定 AI 代理頁面中的**思考**選項來自所選模型支援的 effort 檔位，選擇會套用到新建和恢復的會話。不選擇時沿用 Kiro 自身的 effort 設定。模型或 CLI 版本未返回 effort 選項時，不顯示該選擇器。
 
-QwenPaw、MiniMax Code 和 ZeroClaw 例外：它們不接受在 Multica 側選擇的模型，選擇框不可用，顯示為"由執行時管理"，模型要在工具自身的配置裡選。它們的模型列表為空是正常的，不表示執行時離線。
+QwenPaw 和 ZeroClaw 例外：它們不接受在 Multica 側選擇的模型，選擇框不可用，顯示為"由執行時管理"，模型要在工具自身的配置裡選。它們的模型列表為空是正常的，不表示執行時離線。
 
 Antigravity 會把 `agy models` 中的推理變體顯示為獨立模型。在模型選擇框中選用完整的變體名稱，包括後綴。Multica 不為 Antigravity 提供單獨的**思考**設定。如果在自定義參數中傳入 `--effort`，Antigravity 會檢查它能否與所選模型同時使用。
+
+智能體的自定義參數也可以透過 `--settings` 為本次執行傳入內聯 JSON 或設定檔路徑。只有所選命令的 `--help` 明確列出 `--settings` 時，Multica 才會轉發該參數；如果探測失敗或沒有此選項，則繼續過濾。daemon 全域附加參數仍不能注入設定，協定關鍵參數仍由 Multica 管理。
 
 DeepSeek Harness 的模型目錄由執行時自身提供（`dsh --profile multica --list-models`）。它的模型 id 採用 `provider/model` 形式（例如 `deepseek-official/deepseek-chat`），請從列表中選擇完整 id。
 
@@ -130,6 +136,10 @@ DeepSeek Harness 的模型目錄由執行時自身提供（`dsh --profile multic
 表格中標 ✓ 的工具支援在後續執行中繼續已有會話，前提是原會話還在，並且執行由能訪問它的執行時執行。MiniMax Code 0.1.2 尚未透過 ACP 宣告會話載入能力，因此後續執行會新建 MCode 會話。
 
 Multica 儲存工具返回的會話標識。下次在同一任務中繼續工作時，執行時先嚐試恢復這段會話，恢復不了就新建會話接著執行。Pi 儲存的是本地會話檔案路徑，所以更依賴原來的電腦和檔案。
+
+內建 Pi 執行時會在本機目錄資源建立新的工作樹後保留 Multica 管理的會話歷史。恢復同一會話前，Multica 會更新其中記錄的工作目錄。自訂命令和管理目錄之外的會話不會被遷移。
+
+對於 Claude Code 和內建 Qoder CLI 執行時，當本機目錄執行在新的工作樹路徑上繼續同一分支時，Multica 會在恢復會話前將先前的非空會話紀錄複製到新目錄對應的專案儲存位置（Qoder 配置目錄中，`custom_args` 裡的 `--config-dir` 優先於 `QODER_CONFIG_DIR`，皆未設定時使用 `~/.qoder`）。Qoder CN CLI、自訂 Qoder 命令以及空會話紀錄不會遷移，而是開啟新會話。
 
 有關重試和會話恢復的規則，見 [執行](/tasks#手動重試)。
 

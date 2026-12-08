@@ -3,7 +3,7 @@
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "./../utils/status-label";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -11,6 +11,7 @@ import {
   CornerLeftUp,
   GitPullRequest,
   ListTree,
+  PanelRight,
   Tag,
   UserRound,
   type IconComponent,
@@ -35,6 +36,7 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { LabelChip } from "../../labels/label-chip";
 import { selectIssueTasks } from "../surface/activity";
+import { useIsIssuePeeked, useIssuePeekActions, type IssuePeekOrigin } from "../surface/peek-context";
 import { descriptionPreview } from "./description-preview";
 import { PriorityIcon } from "./priority-icon";
 import { ProgressRing } from "./progress-ring";
@@ -82,6 +84,9 @@ interface IssueHoverCardProps {
  * until a card opens. Moving a query up into IssueHoverCard would fire one per
  * mention on render. (The chip inside the trigger has its own
  * unresolved-issue fetch; that is independent of this.)
+ *
+ * Inside a peek host the card's last line ends with Preview, the visible
+ * counterpart of Shift+Click on the mention: the peek grows out of the card.
  */
 export function IssueHoverCard({
   issueId,
@@ -89,15 +94,47 @@ export function IssueHoverCard({
   fallbackLabel,
   delay,
 }: IssueHoverCardProps) {
+  const peek = useIssuePeekActions();
+  // Controlled so Preview can dismiss the card it was chosen from. The peek
+  // takes the card's place, so the card goes at once instead of fading out
+  // beside it.
+  const [open, setOpen] = useState(false);
+  const [handedOff, setHandedOff] = useState(false);
+  const openPeek = peek
+    ? (origin: IssuePeekOrigin) => {
+        setHandedOff(true);
+        setOpen(false);
+        peek.open(issueId, { origin });
+      }
+    : undefined;
+  // Once the issue is open in the peek (Preview, or Shift+Click on the
+  // mention), the card has nothing to add; it stays away until the peek moves on.
+  const peeked = useIsIssuePeeked(issueId);
+  useEffect(() => {
+    if (!peeked) return;
+    setHandedOff(true);
+    setOpen(false);
+  }, [peeked]);
+
   return (
-    <HoverCard>
+    <HoverCard
+      open={open && !peeked}
+      onOpenChange={(next) => {
+        if (next && peeked) return;
+        if (next) setHandedOff(false);
+        setOpen(next);
+      }}
+    >
       {/* Rendered as a span, not the trigger's default anchor: the children are
           already an AppLink, and an anchor inside an anchor is invalid. */}
       <HoverCardTrigger delay={delay} render={<span />}>
         {children}
       </HoverCardTrigger>
-      <HoverCardContent align="start" className="w-85 max-w-[calc(100vw-1rem)] p-3">
-        <IssueHoverCardBody issueId={issueId} fallbackLabel={fallbackLabel} />
+      <HoverCardContent
+        align="start"
+        className={cn("w-85 max-w-[calc(100vw-1rem)] p-3", handedOff && "invisible animate-none!")}
+      >
+        <IssueHoverCardBody issueId={issueId} fallbackLabel={fallbackLabel} onPeek={openPeek} />
       </HoverCardContent>
     </HoverCard>
   );
@@ -106,9 +143,11 @@ export function IssueHoverCard({
 function IssueHoverCardBody({
   issueId,
   fallbackLabel,
+  onPeek,
 }: {
   issueId: string;
   fallbackLabel?: string;
+  onPeek?: (origin: IssuePeekOrigin) => void;
 }) {
   const wsId = useWorkspaceId();
   const detail = useQuery(issueDetailOptions(wsId, issueId));
@@ -146,7 +185,7 @@ function IssueHoverCardBody({
     );
   }
 
-  return <IssueHoverCardDetails issue={issue} />;
+  return <IssueHoverCardDetails issue={issue} onPeek={onPeek} />;
 }
 
 /** One `dt`/`dd` pair of the property list. */
@@ -184,7 +223,13 @@ function leadPullRequest(prs: GitHubPullRequest[]): GitHubPullRequest | undefine
  * The loaded card. Split from IssueHoverCardBody so the queries keyed on the
  * issue's own fields (project, parent) mount only after the detail settles.
  */
-function IssueHoverCardDetails({ issue }: { issue: Issue }) {
+function IssueHoverCardDetails({
+  issue,
+  onPeek,
+}: {
+  issue: Issue;
+  onPeek?: (origin: IssuePeekOrigin) => void;
+}) {
   const wsId = useWorkspaceId();
   const { t } = useT("issues");
   const locale = useLocale();
@@ -359,15 +404,30 @@ function IssueHoverCardDetails({ issue }: { issue: Issue }) {
           profileLink={false}
           className="shrink-0"
         />
-        <span className="min-w-0 truncate text-foreground">
+        {/* With Preview at the end of the line, the times give way first:
+            the name is the part worth reading. */}
+        <span className="max-w-32 shrink-0 truncate text-foreground">
           {getActorName(issue.creator_type, issue.creator_id)}
         </span>
-        <span className="shrink-0 whitespace-nowrap">
+        <span className="min-w-0 truncate whitespace-nowrap">
           {t(($) => $.hover_card.created_updated, {
             created: timeAgo(issue.created_at),
             updated: timeAgo(issue.updated_at),
           })}
         </span>
+        {onPeek && (
+          <button
+            type="button"
+            onClick={(event) => {
+              const card = event.currentTarget.closest("[data-slot=hover-card-content]") ?? event.currentTarget;
+              onPeek(card.getBoundingClientRect());
+            }}
+            className="-my-1 -mr-1.5 ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-1 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <PanelRight className="size-3.5 shrink-0" aria-hidden="true" />
+            {t(($) => $.peek.open)}
+          </button>
+        )}
       </div>
     </div>
   );

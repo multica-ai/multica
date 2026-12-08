@@ -8,6 +8,7 @@ import {
   inboxRowHref,
   isAutopilotQuotaNotice,
   isQuickCreateOutcome,
+  isQuotaNotice,
   resolveDetailItem,
   stripQuickCreatePrefix,
 } from "./inbox-display";
@@ -35,6 +36,44 @@ function item(overrides: Partial<InboxItem>): InboxItem {
 }
 
 describe("inbox display helpers", () => {
+  it("shows the issue's current title once it has been renamed", () => {
+    // `title` is the snapshot written with the notification; `issue_title`
+    // follows the issue, so a rename shows without a new notification.
+    expect(
+      getInboxDisplayTitle(item({ title: "Before rename", issue_title: "After rename" })),
+    ).toBe("After rename");
+    expect(getInboxDisplayTitle(item({ title: "Before rename" }))).toBe("Before rename");
+    expect(
+      getInboxDisplayTitle(item({ title: "Before rename", issue_title: null })),
+    ).toBe("Before rename");
+  });
+
+  it("cleans a renamed quick-create issue title too", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_done",
+          title: "Created MUL-1: Old",
+          issue_title: "New name",
+          details: { identifier: "MUL-1" },
+        }),
+      ),
+    ).toBe("New name");
+  });
+
+  it("keeps a current issue title that itself looks like a created prefix", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_done",
+          title: "Created MUL-1: Old",
+          issue_title: "Created MUL-1: migration",
+          details: { identifier: "MUL-1" },
+        }),
+      ),
+    ).toBe("Created MUL-1: migration");
+  });
+
   it("removes legacy quick-create created prefixes from list titles", () => {
     expect(
       stripQuickCreatePrefix(
@@ -110,6 +149,15 @@ describe("inbox display helpers", () => {
   it("keeps paused autopilot title and body on the same server fallback path", () => {
     expect(isAutopilotQuotaNotice("autopilot_paused")).toBe(false);
     expect(isAutopilotQuotaNotice("autopilot_quota_exceeded")).toBe(true);
+    expect(isAutopilotQuotaNotice("app_tool_calls_quota_exceeded")).toBe(false);
+  });
+
+  // Both limit notices are titled in the reader's locale, not by the stored
+  // English fallback.
+  it("titles both limit notices from their type", () => {
+    expect(isQuotaNotice("autopilot_quota_exceeded")).toBe(true);
+    expect(isQuotaNotice("app_tool_calls_quota_exceeded")).toBe(true);
+    expect(isQuotaNotice("autopilot_paused")).toBe(false);
   });
 });
 

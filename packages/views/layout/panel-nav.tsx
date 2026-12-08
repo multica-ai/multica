@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, type RefObject } from "react";
+import { createContext, useContext, useId, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronDown } from "@multica/ui/icons";
@@ -105,13 +105,25 @@ export function PanelBody({
   );
 }
 
+const PanelDisclosureSettledContext = createContext(true);
+
+/**
+ * False while an enclosing `PanelDisclosure` is still opening, when the rows
+ * inside are not at their final position and scrolling to one would miss it.
+ */
+export function usePanelDisclosureSettled() {
+  return useContext(PanelDisclosureSettledContext);
+}
+
 function PanelDisclosureInner({
   id,
   className,
+  onOpened,
   children,
 }: {
   id?: string;
   className?: string;
+  onOpened: () => void;
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
@@ -133,6 +145,9 @@ function PanelDisclosureInner({
         opacity: 0,
         overflow: "hidden",
         transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
+      onAnimationComplete={() => {
+        if (isPresent) onOpened();
       }}
       className={cn(!isPresent && "pointer-events-none", className)}
     >
@@ -158,6 +173,9 @@ export function PanelDisclosure({
   children: React.ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
+  const parentSettled = usePanelDisclosureSettled();
+  const [settled, setSettled] = useState(open);
+  if (settled !== open && (!open || reduceMotion)) setSettled(open);
   if (reduceMotion) {
     return open ? (
       <div id={id} className={className}>
@@ -166,13 +184,15 @@ export function PanelDisclosure({
     ) : null;
   }
   return (
-    <AnimatePresence initial={false}>
-      {open && (
-        <PanelDisclosureInner key="disclosure" id={id} className={className}>
-          {children}
-        </PanelDisclosureInner>
-      )}
-    </AnimatePresence>
+    <PanelDisclosureSettledContext.Provider value={parentSettled && settled}>
+      <AnimatePresence initial={false}>
+        {open && (
+          <PanelDisclosureInner key="disclosure" id={id} className={className} onOpened={() => setSettled(true)}>
+            {children}
+          </PanelDisclosureInner>
+        )}
+      </AnimatePresence>
+    </PanelDisclosureSettledContext.Provider>
   );
 }
 
@@ -232,7 +252,7 @@ export function PanelSection({
                   aria-controls={collapsed ? undefined : contentId}
                   onClick={() => onCollapsedChange(!collapsed)}
                   className={cn(
-                    "flex size-5 shrink-0 items-center justify-center rounded-md outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                    "flex size-5 shrink-0 items-center justify-center rounded-md outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                     // An open section leaves the row to its heading; the
                     // heading itself collapses it (the Inbox's open tab).
                     !collapsed && "sr-only focus-visible:not-sr-only",
@@ -251,7 +271,7 @@ export function PanelSection({
                 aria-expanded={!collapsed}
                 aria-controls={collapsed ? undefined : contentId}
                 onClick={() => onCollapsedChange(!collapsed)}
-                className="-mx-1 flex max-w-full items-center gap-0.5 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="-mx-1 flex max-w-full items-center gap-0.5 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
                 <span className="truncate">{label}</span>
                 {chevron}
@@ -283,7 +303,7 @@ export function PanelList({
 }
 
 export const PANEL_ROW_CLASS =
-  "flex min-h-[var(--nav-item-height,2rem)] w-full items-center gap-2.5 rounded-nav-item px-3 py-[var(--nav-item-padding-y,0.375rem)] text-left text-body transition-colors outline-none focus-visible:outline-2 focus-visible:outline-ring";
+  "flex min-h-[var(--nav-item-height,2rem)] w-full items-center gap-2.5 rounded-nav-item px-3 py-[var(--nav-item-padding-y,0.375rem)] text-left text-body transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
 
 /** The `nav-item` theme anchor; every row with an active state carries it. */
 export function panelRowAnchor(active: boolean) {

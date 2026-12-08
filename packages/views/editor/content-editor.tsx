@@ -42,13 +42,14 @@ import {
 } from "react";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import type { EditorProps } from "@tiptap/pm/view";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { cn } from "@multica/ui/lib/utils";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
-import { isIssueIdentifier } from "@multica/ui/markdown";
+import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
 import type { Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
@@ -99,9 +100,26 @@ function normalizeMarkdown(md: string): string {
   return md.trim();
 }
 
-/** `normalizeMarkdown` applied to the live editor's serialized content. */
-function normalizeEditorMarkdown(editor: Editor): string {
-  return normalizeMarkdown(editor.getMarkdown());
+// Serializing is a pure function of the document, and ProseMirror documents
+// are immutable, so each one is serialized at most once. A keystroke in a
+// controlled host used to serialize the same document up to four times — in
+// `onUpdate`, at the debounce fire, then twice while syncing the echoed
+// `value` — each a full pass over the doc (MUL-10424).
+const markdownByDoc = new WeakMap<PMNode, string>();
+
+/** `normalizeMarkdown` applied to the editor's serialized content: the live
+ *  document by default, or one it held earlier. */
+function normalizeEditorMarkdown(
+  editor: Editor,
+  doc: PMNode = editor.state.doc,
+): string {
+  let md = markdownByDoc.get(doc);
+  if (md === undefined) {
+    // What `editor.getMarkdown()` does, for any of the editor's documents.
+    md = normalizeMarkdown(editor.markdown!.serialize(doc.toJSON()));
+    markdownByDoc.set(doc, md);
+  }
+  return md;
 }
 
 /** True when any node in the document is mid-upload (`attrs.uploading`). The
@@ -204,6 +222,8 @@ interface ContentEditorBaseProps {
   mentionContextItems?: MentionItem[];
   /** Leave guests out of the @ list, for places guests cannot open (docs). */
   mentionHideGuests?: boolean;
+  /** Leave squads out of the @ list, for places a squad cannot be asked (doc discussions). */
+  mentionHideSquads?: boolean;
   /** Enable the `/` command picker. Defaults false. */
   enableSlashCommands?: boolean;
   /**
@@ -283,7 +303,8 @@ type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 interface ContentEditorRef {
   getMarkdown: () => string;
   clearContent: () => void;
-  focus: () => void;
+  /** Focus the editor; `"end"` also moves the caret past the last character. */
+  focus: (position?: "end") => void;
   /**
    * Focus and place the caret at the document position under the given
    * viewport coordinates. Used by readonly-first hosts so the click that
@@ -415,6 +436,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionMode = "default",
       mentionContextItems,
       mentionHideGuests = false,
+      mentionHideSquads = false,
       enableSlashCommands = false,
       slashCommandMode = "skill",
       showBlockHandles = false,
@@ -428,10 +450,11 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
-    // Markdown serialized at `onUpdate` time, awaiting its debounce fire. The
-    // unmount flush emits this cached copy — it runs mid-teardown and can't
-    // assume the editor instance is still readable.
-    const pendingFlushRef = useRef<string | null>(null);
+    // The document at `onUpdate` time, awaiting its debounce fire. The unmount
+    // flush serializes this copy — it runs mid-teardown and can't assume the
+    // editor instance is still readable. Holding the document rather than its
+    // Markdown keeps a full serialization off every keystroke.
+    const pendingFlushRef = useRef<{ editor: Editor; doc: PMNode } | null>(null);
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
     const onSubmitRef = useRef(onSubmit);
@@ -599,16 +622,24 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       return issue ? { id: issue.id, identifier: issue.identifier } : null;
     };
 
-    const initialMarkdown = collaboration ? "" : (value ?? defaultValue ?? "");
-    const initialContent = initialMarkdown
-      ? // One-shot read: the editor preprocesses its initial document once at
-        // load. Unlike the readonly renderer it does not need to re-run when
-        // the CDN config lands later — the user's own edits drive the document
-        // from here on.
-        preprocessMarkdown(initialMarkdown, {
-          cdnDomain: configStore.getState().cdnDomain,
-        })
-      : "";
+    // One-shot read: the editor preprocesses its initial document once, when
+    // it is created. Unlike the readonly renderer it does not need to re-run
+    // when the CDN config lands later — the user's own edits drive the
+    // document from here on. Computed in a state initializer, not on every
+    // render: preprocessing linkifies the whole text, which on a large doc
+    // cost hundreds of milliseconds per keystroke in a controlled host
+    // (MUL-10424).
+    const [{ initialMarkdown, initialContent }] = useState(() => {
+      const markdown = collaboration ? "" : (value ?? defaultValue ?? "");
+      return {
+        initialMarkdown: markdown,
+        initialContent: markdown
+          ? preprocessMarkdown(markdown, {
+              cdnDomain: configStore.getState().cdnDomain,
+            })
+          : "",
+      };
+    });
     // With `immediatelyRender: false` the Tiptap instance is created after
     // mount, so an imperative `focus()` fired on the same tick (e.g. chat
     // auto-focusing a brand-new conversation) would hit a null editor and no-op.
@@ -639,6 +670,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         mentionMode,
         getMentionContextItems: () => mentionContextItemsRef.current,
         mentionHideGuests,
+        mentionHideSquads,
         enableSlashCommands,
         slashCommandMode,
         quickActionMenu: {
@@ -740,7 +772,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // after typing `1.`) parses into a caretless, schema-invalid item;
         // repair it so the mounted editor has a real cursor in the list.
         repairEmptyListItems(ed);
-        lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        // The watermark only gates emitting and syncing `value`, which a
+        // shared document does without; serializing it here was a pass over
+        // the whole document on every open.
+        if (!collaboration) lastEmittedRef.current = normalizeEditorMarkdown(ed);
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
@@ -757,7 +792,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (!onUpdateRef.current) return;
         pendingBaseRef.current = documentBaseRef.current;
         if (flushPendingOnUnmountRef.current) {
-          pendingFlushRef.current = normalizeEditorMarkdown(ed);
+          pendingFlushRef.current = { editor: ed, doc: ed.state.doc };
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(() => {
@@ -844,11 +879,13 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         clearTimeout(debounceRef.current);
         debounceRef.current = undefined;
         if (!flushPendingOnUnmountRef.current) return;
-        const pending = pendingFlushRef.current;
+        const flush = pendingFlushRef.current;
         const base = pendingBaseRef.current ?? documentBaseRef.current;
         pendingFlushRef.current = null;
         pendingBaseRef.current = null;
-        if (pending === null || pending === lastEmittedRef.current) return;
+        if (flush === null) return;
+        const pending = normalizeEditorMarkdown(flush.editor, flush.doc);
+        if (pending === lastEmittedRef.current) return;
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
       };
@@ -1012,8 +1049,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // start (0 clamps to the first text position).
         editor.commands.setTextSelection(0);
       },
-      focus: () => {
-        if (editor) editor.commands.focus();
+      focus: (position?: "end") => {
+        if (editor) editor.commands.focus(position);
         // Editor not mounted yet — defer the focus to `onCreate`.
         else focusOnReadyRef.current = true;
       },

@@ -1,0 +1,625 @@
+---
+title: Usando a CLI
+description: Instale e faça login na CLI do Multica e gerencie espaços de trabalho, tarefas, agentes e runtimes pelo terminal.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+A CLI do Multica conecta runtimes locais e gerencia espaços de trabalho, tarefas, agentes e automações pelo terminal. Esta página cobre os fluxos mais comuns; as flags suportadas pela versão instalada são sempre definidas pelo `--help` de cada comando.
+
+## Instalação
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+```
+
+Com o Homebrew instalado, você também pode executar:
+
+```bash
+brew install multica-ai/tap/multica
+```
+
+</Tab>
+<Tab value="Windows">
+
+Execute no PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+```
+
+</Tab>
+</Tabs>
+
+Confirme a instalação:
+
+```bash
+multica version
+```
+
+## Primeira conexão
+
+Escolha o serviço ao qual está se conectando:
+
+<Tabs items={["Multica Cloud", "Instância self-hosted"]}>
+<Tab value="Multica Cloud">
+
+```bash
+multica setup
+```
+
+</Tab>
+<Tab value="Instância self-hosted">
+
+```bash
+multica setup self-host \
+  --server-url https://api.example.com \
+  --app-url https://app.example.com
+```
+
+</Tab>
+</Tabs>
+
+O `setup` salva o endereço do servidor, abre o navegador para concluir o login e inicia o daemon. Quando terminar, confira:
+
+```bash
+multica auth status
+multica daemon status
+```
+
+Se precisar apenas entrar novamente sem sobrescrever outras configurações, execute `multica login`. Em uma máquina sem navegador, crie primeiro um token de acesso pessoal nas configurações web e informe-o com:
+
+```bash
+multica login --token
+```
+
+O comando solicita que você cole o token no terminal, mantendo o valor completo fora do histórico do shell.
+
+## Escolhendo um espaço de trabalho
+
+Liste espaços de trabalho e troque o padrão:
+
+```bash
+multica workspace list
+multica workspace switch <slug>
+```
+
+Os comandos seguintes usam esse espaço de trabalho. Um comando isolado pode sobrescrevê-lo com `--workspace-id`, ou você pode definir `MULTICA_WORKSPACE_ID`.
+
+Convide membros:
+
+```bash
+multica workspace member invite teammate@example.com
+multica workspace member invite admin@example.com --role admin
+```
+
+## Operações comuns com tarefas
+
+```bash
+# Visualizar e buscar
+multica issue list
+multica issue get MUL-123
+multica issue search "login failure"
+
+# Criar e atualizar
+multica issue create --title "Fix login failure"
+multica issue status MUL-123 in_progress
+multica issue assign MUL-123 --to "Backend Agent"
+
+# Comentários e execuções
+multica issue comment list MUL-123
+multica issue comment add MUL-123 --content "Check the regression tests first"
+multica issue comment update <comment-id> --expected-revision 2 --content "Check the regression tests and release notes"
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
+multica issue runs MUL-123
+```
+
+Leia descrições ou comentários longos a partir do stdin para evitar lidar com quebras de linha e aspas:
+
+```bash
+multica issue create --title "Upgrade notes" --description-stdin < notes.md
+multica issue comment add MUL-123 --content-stdin < review.md
+multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
+```
+
+Um comentário tem no máximo 65.536 caracteres, contados da mesma forma em qualquer idioma. `issue comment add` recusa um conteúdo mais longo antes de enviá-lo; salve um log ou uma exportação longa em um arquivo e anexe com `--attachment <path>`.
+
+Inspecione, interrompa ou tente novamente uma única execução:
+
+```bash
+multica issue run-messages <task-id> --issue MUL-123
+multica issue cancel-task <task-id> --issue MUL-123
+multica issue rerun-task <run-id> --issue MUL-123
+multica issue rerun-task <run-id> --issue MUL-123 --fresh
+```
+
+Adicione um comentário a uma execução ainda em andamento em vez de enfileirar uma nova execução de acompanhamento (apenas em execuções que aceitam mensagens adicionais; você pode direcionar um agente exatamente quando seu comentário poderia iniciá-lo):
+
+```bash
+multica issue comment add MUL-123 --content-file note.md --steer <task-id>
+multica issue comment add MUL-123 --content-file note.md --steer-active
+```
+
+Um `@Nome` isolado no texto do comentário é texto simples. A CLI avisa em stderr sem resolver nomes, alterar o comentário ou fazer o comando falhar. Para mencionar um agente, membro ou squad, use o link canônico com o tipo e o ID do destino, como `[@Nome](mention://agent/<id>)`. Código, links, endereços de e-mail e nomes de pacotes ou caminhos ficam fora desse diagnóstico.
+
+Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo e dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
+
+Se já existir uma tarefa aberta com o mesmo título (sem distinção entre maiúsculas e minúsculas e ignorando espaços extras) no mesmo projeto e tarefa pai, `issue create` recusa a criação e aponta para essa tarefa. Para criar outra mesmo assim, adicione `--allow-duplicate`. Para marcar uma tarefa como duplicata de outra, execute `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
+
+Para entrega sequencial de PRs, use `issue create --title "..." --pr-auto-complete off` ou `issue update <id> --pr-auto-complete off` para manter o status da tarefa quando PRs fizerem merge. Use `--pr-auto-complete on` para restaurar a regra do espaço de trabalho; a mudança vale no próximo evento de PR. `issue pull-requests <id>` exibe a substituição da tarefa, a configuração do espaço de trabalho, o status de destino e o estado da decisão, mesmo sem PRs vinculados. Servidores suportados salvam a substituição na criação atomicamente; servidores mais antigos recebem um PUT em seguida. Se isso falhar, a CLI informa o ID da tarefa criada e um comando `update` para tentar novamente — portanto não repita o `create`.
+
+### Atualizações em lote
+
+Aplique a mesma alteração a várias tarefas, ou passe uma chave de tarefa ou UUID por linha com `--ids-stdin`:
+
+```bash
+multica issue batch update MUL-123 MUL-124 --priority high --add-label QA --dry-run
+multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
+multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
+```
+
+`--add-label` e `--remove-label` preservam as demais etiquetas; `--clear-labels` limpa todas antes de qualquer adição. `--property` define um valor e `--unset-property` limpa o campo; propriedades multivaloradas são substituídas por inteiro. Status, responsável, projeto, datas, tarefa pai e etapa também são suportados. Adicione `--no-start` para aplicar a alteração sem iniciar execuções de agentes.
+
+Cada tarefa recebe seu próprio resultado: `updated`, `unchanged` ou `skipped` com um motivo. Se alguma tarefa for ignorada (`skipped`), o comando imprime os resultados e sai com código diferente de zero; as alterações bem-sucedidas permanecem. Corrija e tente novamente apenas as tarefas ignoradas. `--dry-run` faz prévia das verificações e das alterações pretendidas sem gravar.
+
+### Excluindo tarefas
+
+Exclua uma tarefa ou passe várias chaves de tarefa ou UUIDs completos para excluí-las em um único lote:
+
+```bash
+multica issue delete MUL-123
+multica issue delete MUL-123 MUL-124 --yes --output json
+```
+
+A exclusão é permanente: remove comentários e anexos, cancela execuções em andamento, falha execuções de automação vinculadas, limpa marcações de duplicata apontando para as tarefas excluídas e desvincula subtarefas sem excluí-las. Todos os IDs são resolvidos antes da confirmação; uma tarefa desconhecida ou inacessível cancela o comando antes de excluir qualquer coisa.
+
+O comando pede confirmação. `--yes` pula a pergunta; sem ela, uma execução não interativa que não pode responder falha sem excluir nada.
+
+`--dry-run` verifica o que seria excluído, incluindo permissões de exclusão, sem gravar nem pedir confirmação:
+
+```bash
+multica issue delete MUL-123 MUL-124 --dry-run --output json
+```
+
+### Linha do tempo
+
+`issue get` mostra a tarefa como ela está agora. `issue timeline` lista, em ordem cronológica, as mudanças de status, prioridade, responsável, título e datas e os resultados de execuções intercalados com comentários, respondendo a perguntas como "quando ela foi para `in_review`" ou "há quanto tempo está parada nesse status":
+
+```bash
+multica issue timeline MUL-123 --action status_changed
+multica issue timeline MUL-123 --activity-only --output json
+multica issue timeline MUL-123 --since 2026-08-19T00:00:00Z
+```
+
+`--activity-only` omite comentários e mantém todos os registros de atividade; `--action` retorna apenas as ações informadas, pode ser repetida e implica `--activity-only`. O servidor limita quão longe no histórico ele lê; quando o resultado é truncado, um aviso vai para stderr, e durações não devem ser inferidas a partir dele.
+
+### Lendo tópicos longos de comentários
+
+Em uma tarefa com muitos comentários, ler um por um consome muitos tokens de um agente. Examine os tópicos primeiro e abra apenas o necessário:
+
+```bash
+multica issue comment list MUL-123 --roots-only --summary --output json --compact
+multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json --compact
+```
+
+- `--roots-only` retorna apenas os comentários de nível superior, cada um com sua contagem de respostas e horário da última atividade.
+- `--summary` recorta cada comentário em uma prévia curta.
+- `--compact` aplica-se à saída JSON e remove campos que não carregam informação (como `issue_id` repetido e arrays vazios).
+- `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
+- Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
+
+Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. A filtragem acontece na CLI, portanto reduz a saída e o contexto, não a requisição.
+
+Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.
+
+```bash
+multica issue list --updated-since 2026-11-05T10:00:00Z \
+  --updated-until 2026-11-05T10:01:00Z \
+  --sort created_at --direction asc --limit 100 --offset 0 \
+  --output json --fields id,workspace_id,project_id,title
+```
+
+### Despertares
+
+Um despertar inicia uma execução comum para um agente quando um evento acontece, uma condição se torna verdadeira ou um horário chega. As regras completas estão em [Despertar de tarefas](/issue-wakeups).
+
+```bash
+multica issue wakeup events
+multica issue wakeup create MUL-123 --agent-id <agent-id> \
+  --event comment.created --filter-actor-type member --filter-actor-id <user-id> \
+  --instruction "When they reply, update the quote from their answer"
+multica issue wakeup create MUL-123 --agent-id <agent-id> \
+  --kind every --every 1h --expires-in 72h \
+  --instruction "Check whether the supplier has replied"
+multica issue wakeup list MUL-123
+multica issue wakeup runs MUL-123 <wakeup-id>
+```
+
+Criar um despertar pelo terminal como membro exige `--agent-id`; um agente que cria um despertar dentro da própria execução desperta a si mesmo por padrão.
+
+## Despertar no chat [#chat-wakeups]
+
+Apenas um agente dentro de uma execução de chat pode usar `chat wakeup`; a conversa atual é implícita. Esses comandos não aceitam ID de sessão e não podem ser usados em um terminal comum de membro nem em uma execução de tarefa. Veja [Retomar depois](/chat#follow-up-later) para os controles do usuário.
+
+```bash
+multica chat wakeup create --title "Review ready" \
+  --until-issue MUL-123 --state in_review --expires-in 48h \
+  --instruction "Summarize the result in this conversation"
+multica chat wakeup create --title "Check back in two hours" \
+  --after 2h --instruction "Remind the user to review the result"
+multica chat wakeup list
+```
+
+Use exatamente uma condição `--until-*`, `--at` / `--after` ou `--every`. A criação e a atualização exigem `--title` e `--instruction` (ou `--instruction-file`). `update` substitui a configuração e reinicia prazos relativos; não é possível converter um despertar entre condição, lembrete e verificação periódica. Condições e verificações têm padrão de 24 horas e permitem no máximo 7 dias via `--expires-in` ou `--expires-at`; lembretes permitem no máximo 30 dias e não aceitam flags de expiração. Verificações rodam com intervalo mínimo de 10 minutos, e o prazo pode permitir no máximo 100 verificações: `--every 10m` com o padrão de 24 horas resultaria em 144 verificações e é rejeitado, então use um intervalo maior ou um prazo menor como `--expires-in 16h`.
+
+As condições suportam `--until-issue` com `--state` ou `--status`, `--until-children-done` com `--stage` opcional, `--until-pr`, `--until-run` e `--until-reply` com `--from <user-id>` opcional. Uma condição de PR usa um PR do GitHub espelhado neste espaço de trabalho: `owner/repo#N[:merged|closed|checks]`. `checks` aguarda os checks terminarem no head atual, passem ou falhem. Uma condição `checks` só pode ser criada quando o servidor lê status de CI do GitHub; um servidor self-hosted precisa de `GITHUB_APP_ID` e `GITHUB_APP_PRIVATE_KEY` (veja [Integração com GitHub](/github-integration)). Um resultado de check já concluído no momento da criação é gravado como linha de base e não desperta o agente imediatamente.
+
+Use `list`, `get <id>` ou `cancel <id>` para inspecionar ou cancelar um despertar. Durante uma verificação periódica, `checkin <id> --note "..."` registra uma atualização silenciosa sem enviar resposta; `finish <id>` encerra a verificação quando o objetivo é atingido. O turno final do prazo precisa responder de volta e não pode fazer check-in silencioso.
+
+## Agentes e skills
+
+```bash
+multica agent list
+multica agent get <agent-id>
+multica agent create --help
+multica agent update <agent-id> --help
+
+multica skill list
+multica skill get <skill-id>
+multica skill import --url <skill-url>
+multica agent skills add <agent-id> --skill-ids <skill-id>
+```
+
+Quando uma importação encontra uma skill com o mesmo nome, o comportamento padrão é parar sem modificar o conteúdo existente. Escolha conforme a intenção:
+
+```bash
+multica skill import --url <skill-url> --on-conflict overwrite
+multica skill import --url <skill-url> --on-conflict rename
+multica skill import --url <skill-url> --on-conflict skip
+```
+
+`overwrite` é permitido apenas para o criador da skill e preserva o ID original e os vínculos com agentes.
+
+Variáveis de ambiente e configurações MCP costumam conter tokens. Valores digitados na linha de comando ficam no histórico do shell e na saída de `ps`, portanto passe-os pelas opções `-file` ou `-stdin`:
+
+```bash
+multica agent create --name "Ops helper" --runtime-id <runtime-id> \
+  --custom-env-file ./agent-env.json \
+  --mcp-config-file ./mcp.json \
+  --custom-args '["--max-turns", "40"]'
+
+multica agent env set <agent-id> --custom-env-stdin < agent-env.json
+multica agent update <agent-id> --mcp-config-file ./mcp.json
+```
+
+- As flags `--custom-env` existem apenas em `agent create`. Altere variáveis depois com `agent env set`, que substitui todo o conjunto; chaves cujo valor é `****` mantêm o valor existente. `agent env get` e `agent env set` imprimem valores mascarados como `****`; adicione `--show-values` para vê-los, por exemplo para copiar variáveis para outro agente.
+- `agent update --mcp-config null` limpa a configuração MCP.
+- `--custom-args` é um array JSON colocado ao final dos argumentos de inicialização. Escolha o modelo com `--model`; algumas ferramentas rejeitam `--model` dentro dos argumentos personalizados.
+- `--permission-mode` controla quem pode acionar o agente: `private` apenas para o proprietário, ou `public_to` com `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` é a forma antiga e mapeia para `--permission-mode`; quando ambos são informados, `--permission-mode` prevalece.
+
+### Histórico de execuções de agentes
+
+`multica agent tasks <agent-id> --limit 200` retorna a página mais recente de execuções. O tamanho padrão e máximo da página é 200. Se existirem mais execuções, stderr imprime um cursor; passe-o inalterado em `--before '<cursor>'` para ler a próxima página. `--output json` mantém a saída como array e inclui o uso apenas daquela página.
+
+O endpoint correspondente `GET /api/agents/{id}/tasks` aceita `limit` e `before` e mantém a resposta como array JSON. O cabeçalho de resposta `X-Agent-Tasks-Next-Cursor` fornece o próximo cursor; sua ausência indica a página final. Os cursores preservam a ordem `(created_at, id)`, incluindo precisão de timestamp. Limites ou cursores inválidos retornam HTTP 400; limites acima de 200 são limitados a 200. Clientes que não seguem o cursor recebem apenas as 200 execuções mais recentes.
+
+## Daemon e runtimes
+
+```bash
+multica daemon start
+multica daemon stop
+multica daemon restart
+multica daemon status --output json
+multica daemon logs --follow
+
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"
+multica runtime usage <runtime-id>
+multica runtime activity <runtime-id>
+```
+
+```bash
+multica daemon autostart enable
+multica runtime usage <runtime-id> --days 30
+multica runtime update <runtime-id> --target-version <version> --wait
+multica runtime profile create --display-name "Internal Claude wrapper" \
+  --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
+```
+
+`daemon autostart` registra o perfil atual para iniciar no login; veja [Iniciar no login](/daemon-runtimes#autostart) para detalhes por plataforma. `runtime usage` cobre 90 dias por padrão, e `--days` vai até 365. `runtime update` pede ao daemon daquele computador para atualizar sua CLI para a versão informada. Diferente de clicar em **Atualizar** na página **Runtimes** (que [entra na fila enquanto ocupado](/daemon-runtimes#updating-cli)), esta solicitação não é enfileirada: se a máquina estiver executando tarefas, a atualização falha em vez de aguardar. `--wait` espera a conclusão e sai com código diferente de zero se a atualização falhar ou der timeout, ou se a própria espera der timeout. `runtime profile create` recebe a ferramenta compatível em `--runtime-type` (o antigo `--protocol-family` ainda funciona). `--command-name` recebe apenas o executável; defina os argumentos fixos com `--fixed-args`, um array JSON de strings como em `--custom-args`. No `update`, cada flag altera apenas o próprio campo: mudar `--command-name` mantém os argumentos fixos existentes, e `--fixed-args '[]'` os remove. `runtime profile create` vincula o perfil a esta máquina por padrão; use `--daemon-id <id>` para selecionar outra máquina local registrada. Vincule um perfil antigo sem escopo com `multica runtime profile update <profile-id> --daemon-id <id>`.
+
+Excluir um runtime que ainda tem agentes ativos vinculados é recusado por padrão. `multica runtime delete <id> --cascade` desvincula esses agentes, preserva a configuração e o histórico deles e cancela suas execuções ativas.
+
+Veja [Daemon e runtimes](/daemon-runtimes) para saber como funciona e como configurar perfis personalizados.
+
+## Ambientes [#environments]
+
+```bash
+multica env start web
+multica env start web --wait=false
+multica env list
+multica env stop web
+```
+
+`multica env` (forma longa `multica environment`) inicia os ambientes que um repositório declara em `.multica/environments.toml`. O daemon os supervisiona, então eles continuam rodando após o fim da execução, aparecem na barra lateral da tarefa e param ao atingir o TTL. `start` aguarda até o ambiente responder e imprime sua URL. Esses comandos usam a credencial da execução em andamento, portanto funcionam apenas dentro de uma execução de agente; no seu próprio computador, use a barra lateral da tarefa. Veja [Ambientes](/environments) para o formato do arquivo e exemplos.
+
+## Projetos, espaços de trabalho e automações
+
+```bash
+multica project create --title "Summer campaign" --lead "Lei Li" \
+  --repo https://github.com/acme/campaign-site
+multica project resource add <project-id> --type github_repo \
+  --url https://github.com/acme/brand-assets --default-branch-hint main
+
+multica workspace create --name "Operations" --slug ops --issue-prefix OPS
+multica workspace update --context-stdin < team-context.md
+
+multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
+  --mode create_issue --issue-title-template "Sales report {{date}}"
+multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/London
+```
+
+- `--lead` aceita o nome de um membro ou agente. `--default-branch-hint` apenas informa ao agente o branch padrão do repositório; não troca de branch.
+- O `--context` de um espaço de trabalho é fornecido a todos os agentes do espaço de trabalho. `--slug` não pode ser alterado após a criação. `--issue-prefix` é convertido para maiúsculas; alterá-lo renumera todas as tarefas existentes, e identificadores antigos em referências externas deixam de resolver.
+- `--issue-title-template` interpola apenas `{{date}}` (UTC, `YYYY-MM-DD`) e rejeita qualquer outro token `{{...}}`. O `--timezone` de um gatilho agendado usa UTC como padrão.
+
+### Filtros de eventos de webhook [#webhook-event-filters]
+
+Use `--event-filters-file` em `autopilot trigger-add` ou `trigger-update` para configurar os filtros de eventos e ações de um gatilho de webhook. Salve um array JSON não vazio como `filters.json`:
+
+```json
+[
+  {"event": "pull_request_review", "actions": ["submitted"]},
+  {"event": "push"}
+]
+```
+
+Cada item também pode incluir `conditions`, usando as mesmas regras de campo de payload do aplicativo. Por exemplo, este item aceita apenas pull requests que não sejam rascunho mirando `main`:
+
+```json
+{
+  "event": "pull_request",
+  "conditions": [
+    { "path": "pull_request.draft", "op": "equals", "value": false },
+    { "path": "pull_request.base.ref", "op": "equals", "value": "main" }
+  ]
+}
+```
+
+Cada regra suporta até 20 condições. Um caminho de campo pode ter no máximo 256 caracteres, e uma lista `in` pode conter no máximo 100 valores. Criar ou atualizar um gatilho com uma condição acima do limite retorna HTTP 400.
+
+O exemplo acima aceita envios de revisão de PR e todos os eventos de push. Omitir `actions` ou usar um array vazio aceita todas as ações daquele evento.
+
+```bash
+multica autopilot trigger-add <autopilot-id> --kind webhook --event-filters-file filters.json
+multica autopilot trigger-list <autopilot-id> --full-id
+multica autopilot trigger-update <autopilot-id> <trigger-id> --event-filters-file filters.json
+multica autopilot get <autopilot-id> --output json
+```
+
+O arquivo substitui toda a lista de filtros na atualização. Omitir ambas as opções de filtro preserva os filtros salvos, inclusive ao atualizar um rótulo ou ativar/desativar o gatilho. `autopilot get` retorna os filtros no array de nível superior `triggers`.
+
+Para remover todos os filtros e aceitar todos os eventos, use a flag exclusiva de atualização:
+
+```bash
+multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filters
+```
+
+`--clear-event-filters` e `--event-filters-file` não podem ser combinadas. `null` ou array vazio no nível superior, campos desconhecidos, JSON malformado e nomes de evento/ação em branco são rejeitados. Essas opções aplicam-se apenas a gatilhos de webhook; criar um sem arquivo de filtros aceita todos os eventos. Veja [Automações](/autopilots#event-filters) para saber como eventos recebidos são avaliados.
+
+## Visão geral dos comandos
+
+| Comando | Finalidade |
+| --- | --- |
+| `issue` | Criar, atualizar, atribuir e buscar tarefas; gerenciar comentários, inscritos, etiquetas, propriedades, despertares, linha do tempo e execuções |
+| `project` | Gerenciar projetos, seus recursos e o fluxo de trabalho que usam |
+| `inbox` | Ler e gerenciar suas notificações: listar, marcar como lida, arquivar, adiar |
+| `workflow` | Gerenciar fluxos de trabalho de tarefas: status e quem cuida de cada etapa |
+| `issue-status` | Gerenciar o catálogo de status do espaço de trabalho: status, cor e ícone |
+| `label`, `property` | Gerenciar etiquetas e propriedades personalizadas do espaço de trabalho |
+| `quick-action` | Gerenciar e executar ações rápidas do espaço de trabalho |
+| `view` | Ler visualizações salvas de tarefas e listar as tarefas que uma visualização exibe |
+| `doc` | Buscar, ler e editar documentos e pastas do espaço de trabalho; responder em discussões de documentos; ver e restaurar o histórico |
+| `agent`, `skill`, `squad` | Gerenciar agentes, skills e squads |
+| `autopilot` | Gerenciar automações, gatilhos e histórico de execuções |
+| `workspace` | Criar, visualizar e alternar espaços de trabalho, e convidar membros |
+| `repo` | Gerenciar repositórios do espaço de trabalho e fazer checkout localmente |
+| `daemon`, `runtime` | Iniciar e parar o daemon local; visualizar e gerenciar runtimes |
+| `env` | Iniciar, parar e listar os ambientes declarados por um repositório (apenas dentro de execuções de agente) |
+| `attachment` | Enviar ou baixar anexos |
+| `user profile` | Visualizar ou atualizar o perfil do usuário atual |
+| `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
+| `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
+| `update`, `version` | Atualizar a CLI ou imprimir a versão |
+
+`multica chat` lê **a sessão de chat externa que um agente está atendendo no momento**; destina-se principalmente a agentes em integrações de chat, não sendo um comando geral para navegar por conversas arbitrárias do espaço de trabalho.
+
+## IDs e formatos de saída
+
+Tarefas usam chaves como `MUL-123` ou UUIDs completos; prefixos curtos de UUID não são aceitos.
+
+Comandos `list` de outros recursos geralmente imprimem IDs curtos copiáveis e suportam `--full-id` para o UUID completo. Quando um ID curto é ambíguo, a CLI pede mais caracteres ou o UUID completo. IDs curtos de execução também exigem `--issue` para identificar a tarefa proprietária.
+
+Muitos comandos suportam saída estruturada:
+
+```bash
+multica issue list --output json
+multica agent list --output json
+```
+
+Scripts devem usar saída JSON em vez de interpretar as tabelas voltadas ao terminal. Os formatos de saída e flags de paginação suportados por cada comando são definidos por `multica <command> --help`.
+
+## Perfis e configuração
+
+A configuração padrão fica em `~/.multica/config.json`. Use `--profile <name>` para isolar um conjunto separado de endereço do servidor, token, espaço de trabalho padrão e estado do daemon:
+
+```bash
+multica setup self-host --profile staging \
+  --server-url https://api.staging.example.com \
+  --app-url https://app.staging.example.com
+
+multica issue list --profile staging
+```
+
+Perfis nomeados ficam em `~/.multica/profiles/<name>/config.json`. Inspecione os valores atuais:
+
+```bash
+multica config show
+multica config show --profile staging
+```
+
+Não defina `MULTICA_DAEMON_PORT` no shell do host, serviço Compose ou entrypoint de contêiner que inicia um daemon. O daemon do host normalmente deriva sua porta de saúde de `--profile`; se essa porta não puder ser vinculada, ele usa uma porta loopback disponível e injeta a porta real nas execuções de agente por conta própria. Remova a variável completamente de ambientes de inicialização antigos: as versões 0.4.22 e 0.4.23 caso contrário confundem esse shell com uma execução gerenciada e recusam o login. Versões mais novas permitem que o login humano protegido e `daemon status` se recuperem quando a porta é o único sinal de execução, mas comandos comuns de API e de resolução de perfil permanecem intencionalmente bloqueados (fail-closed) até a variável ser removida.
+
+Quando a CLI roda dentro de uma execução de agente gerenciada pelo daemon, ela não carrega nem modifica esses arquivos de perfil pertencentes ao usuário humano. Comandos da API do Multica autenticam-se com a credencial com escopo de execução injetada pelo daemon. `config show` e `config set` usam estado privado local da execução; comandos humanos/locais como `login`, `logout`, `setup`, `workspace switch`, alterações de caminho de perfil de runtime local, `daemon start` / `stop` / `restart`, `daemon logs` e `daemon probe-runtimes` ficam indisponíveis. `auth status` não imprime conteúdo de token nesse contexto.
+
+`daemon status` e `daemon disk-usage` permanecem disponíveis para que um agente possa inspecionar o runtime que o hospeda, limitados àquele runtime: `status` consulta a porta de saúde injetada pelo daemon, e `disk-usage` analisa a raiz de workspaces injetada pelo daemon. Nenhum deles aceita `--profile`; `disk-usage` também rejeita `--all-profiles` e `--workspaces-root`, e sua coluna STATUS fica em branco porque resolvê-la exigiria o token salvo do humano. Use `du` e `df` para qualquer coisa fora desse escopo.
+
+Isso protege a resolução implícita de perfis da CLI do Multica enquanto preserva as variáveis normais `HOME` e XDG usadas por outras ferramentas de provedores. Não é uma fronteira de sistema de arquivos do sistema operacional: processos rodando com o mesmo usuário do sistema ainda podem abrir um caminho explicitamente conhecido. Use um usuário dedicado, contêiner, VM ou isolamento equivalente quando essa garantia mais forte for necessária.
+
+<Callout type="warning">
+Arquivos de configuração da CLI contêm tokens que podem acessar o Multica como você. Não faça commit deles em repositórios, não os envie para logs nem os compartilhe com outras pessoas.
+</Callout>
+
+## Referência de comandos
+
+As tabelas abaixo cobrem todos os comandos de nível superior atuais, agrupados da mesma forma que a própria CLI os agrupa. Todos os comandos aceitam as flags globais `--server-url`, `--workspace-id`, `--profile` e `--debug`. `--output` é registrado por comando e o formato padrão varia: comandos `list` usam tabela por padrão, enquanto comandos `get` e `create` geralmente usam JSON. A lista completa de flags é definida por `multica <command> --help`.
+
+### Anexos de tarefas
+
+Em `issue create`, `issue update` e `issue comment add`, cada `--attachment` recebe um caminho literal de arquivo, incluindo vírgulas ou aspas duplas no nome do arquivo. Repita a flag para vários arquivos: `--attachment 'report,final.csv' --attachment notes.txt`. Omitir a flag não anexa nenhum arquivo; um caminho explicitamente vazio gera erro. Todos os caminhos locais são verificados antes de qualquer arquivo ser enviado.
+
+Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a --attachment b` para anexar dois arquivos. O primeiro formato agora seleciona um único arquivo chamado `a,b`. Remova aspas CSV extras da solução alternativa antiga `--attachment '"report,final.csv"'`; use `--attachment 'report,final.csv'`, a menos que o próprio nome do arquivo contenha essas aspas duplas.
+
+### Principais
+
+| Comando | Subcomando | Finalidade | Principais flags |
+| --- | --- | --- | --- |
+| `issue` | `list` | Listar tarefas | `--status`, `--include-closed` (inclui também as tarefas canceladas, ocultas por padrão), `--priority`, `--assignee`, `--project`, `--blocked` (apenas tarefas aguardando bloqueios não concluídos ou etapas anteriores), `--updated-since` / `--updated-until` (limites RFC3339 em par), `--metadata` (repetível), `--property` (repetível, `"Name=Value"` ou comparação como `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` casa valores não definidos), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (somente JSON; campos separados por vírgula a manter), `--resolve-properties` (somente JSON; linhas com nomes de propriedade, opção e membro ao lado dos IDs armazenados) |
+| | `get <id>` | Exibir uma única tarefa (inclui `pinned_comments`) | `--resolve-properties` (somente JSON; linhas com nomes de propriedade, opção e membro ao lado dos IDs armazenados) |
+| | `create` | Criar uma tarefa | `--title` (obrigatório), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repetível; chave da tarefa ou UUID para aguardar antes de iniciar), `--project`, `--start-date`, `--due-date`, `--attachment` (repetível), `--property` (repetível), `--allow-duplicate` (cria mesmo quando já existe tarefa aberta com o mesmo título) |
+| | `update <id>` | Atualizar campos da tarefa | Mesmos campos de `create`, mais `--remove-blocked-by` (repetível; remove bloqueio manual), `--description-base-revision` (de `issue get`; recusa sobrescritas desatualizadas da descrição), `--position`, `--no-start`, `--duplicate-of` |
+| | `edit-description <id>` | Substituir texto exato na descrição de uma tarefa sem reescrever o corpo inteiro | `--old` / `--old-file` (obrigatório), `--new` / `--new-file` (obrigatório), `--replace-all` |
+| | `batch update <id>...` | Aplicar uma alteração a várias tarefas | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
+| | `delete <id>...` | Excluir permanentemente uma ou mais tarefas | `--yes` pula confirmação; aceita chaves de tarefa ou UUIDs completos; `--dry-run` |
+| | `assign <id>` | Atribuir ou remover responsável | `--to` (busca aproximada por nome em membros, agentes e squads), `--to-id`, `--unassign`, `--no-start` |
+| | `status <id> <status>` | Alterar status | `--no-start`, `--duplicate-of` |
+| | `reorder <id>` | Mover dentro de uma coluna | |
+| | `search <query>` | Buscar tarefas | `--limit`, `--include-closed`, `--project` |
+| | `children <id>` | Listar subtarefas agrupadas por etapa | |
+| | `pull-requests <id>` | Listar PRs vinculados | |
+| | `pull-requests link <id> <pr-url>` | Vincular um PR sincronizado cujo título e branch não contêm a chave da tarefa | Também restaura um PR removido com `unlink` |
+| | `pull-requests unlink <id> <pr>` | Remover um PR vinculado e mantê-lo removido | `<pr>` é a URL, o número ou o ID do PR |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gerenciar comentários | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (obrigatório), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: no máximo 3 comentários fixados por tarefa |
+| | `timeline <id>` | Listar registros de atividade e comentários em ordem cronológica | `--action` (repetível), `--activity-only`, `--since`, `--tail` |
+| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gerenciar despertares de tarefas; veja [Despertar de tarefas](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, condições `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
+| | `subscriber list/add/remove <issue-id>` | Gerenciar inscritos | `--user`, `--user-id` (padrão: usuário atual) |
+| | `label list/add/remove <issue-id>` | Gerenciar etiquetas em uma tarefa | |
+| | `metadata list/get/set/delete <issue-id>` | Gerenciar metadados chave-valor da tarefa | |
+| | `property list/set/unset <issue-id>` | Definir valores de propriedades personalizadas | `set`: `--name`, `--value` (`actor` / `multi_actor` aceitam nome, e-mail ou ID de membro) |
+| | `runs <issue-id>` | Ver histórico de execuções | `--full-id` |
+| | `run-messages <task-id>` | Ver as mensagens de uma única execução | `--since`, `--issue` |
+| | `usage <issue-id>` | Ver uso agregado de tokens | |
+| | `rerun-task <run-id>` | Repetir uma execução específica com seu agente e contexto de disparo originais | `--issue`, `--fresh` |
+| | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue` |
+| `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--visibility`, `--member` (adiciona os membros esteja o projeto se tornando privado ou já sendo privado) |
+| | `list` | Listar e filtrar projetos | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
+| | `overview <id>` | Retornar o projeto, seu progresso, recursos, agentes em execução e atividade recente em uma única leitura | `--output` (`json` por padrão, ou `table`) |
+| | `progress <id>` | Exibir progresso do projeto, histórico semanal, previsão e detalhamento | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
+| | `activity <id>` | Listar alterações recentes nas tarefas do projeto, mais recentes primeiro | `--limit`, `--before` (`next_cursor` da saída JSON), `--output` (`table` ou `json`) |
+| | `status <id> <status>` | Alterar status do projeto | |
+| | `archive/restore <id>` | Arquivar ou restaurar um projeto. Projetos arquivados ficam ocultos de `list`, não aceitam novas tarefas e pausam as automações que criam tarefas neles | `list --archived` lista apenas projetos arquivados |
+| | `resource list/add/update/remove` | Gerenciar recursos do projeto | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` para diretório local) |
+| | `member list/add/remove` | Listar, adicionar ou remover membros de um projeto privado. Apenas `owner`/`admin` na lista e o gestor de acesso do projeto podem adicionar ou remover; agentes não podem alterar acesso | `add <project-id> <member>...`, `remove <project-id> <member>`; um membro é nome, e-mail ou ID de usuário |
+| | `workflow get/set <project-id>` | Mostrar o fluxo de trabalho efetivo do projeto ou trocá-lo | `set <project-id> <workflow\|default>`: `--map old=new` (repetível), `--dry-run` imprime o plano de migração de status; a troca não reatribui tarefas nem inicia execuções. Apenas administradores e o líder do projeto |
+| `workflow` | `list/get/create/update/delete` | Gerenciar fluxos de trabalho; `get` e outros comandos aceitam ID, prefixo de ID, nome exato ou `default`. Status declarados por um fluxo de trabalho são entradas do catálogo do espaço de trabalho, editadas com `issue-status` | `create` / `update`: `--name`, `--description`, `--steps-file` (array JSON de etapas; substitui todas as etapas); `update`: `--map old=new` (repetível), `--dry-run`. Edições e exclusões limitam-se ao criador do fluxo e administradores do espaço de trabalho; um fluxo ainda em uso por um projeto não pode ser excluído |
+| | `handoff set <workflow> <status-key>` | Definir o responsável, instruções e status seguinte/anterior de uma etapa; campos não alterados são mantidos | `--handler` (`none`, `project_lead`, `creator`, ou nome/UUID de membro, agente ou squad), `--instructions` / `--instructions-file`, `--next`, `--back`, `--copy-for-project` |
+| `issue-status` | `list/get/create/update/archive` | Gerenciar o catálogo de status do espaço de trabalho — os status dos quais todo fluxo de trabalho escolhe. Para mudar o status atual de uma tarefa, use `issue status` | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`; `update`: `--name`, `--description`, `--color`, `--icon` (vazio restaura o padrão da categoria), `--position`; `list`: `--include-archived`. Alterações exigem `owner`/`admin` do espaço de trabalho |
+| `label` | `list/get/create/update/delete` | Gerenciar etiquetas do espaço de trabalho | `list`: `--resource-type` (`issue` ou `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type` (`issue` ou `skill`), `--description` |
+| `property` | `list/get/create/update/archive/unarchive` | Gerenciar propriedades personalizadas do espaço de trabalho | `create`: `--name`, `--type` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option` (repetível, apenas tipos select); `list`: `--include-archived`; o tipo não pode ser alterado após a criação |
+| `quick-action` | `list/get/create/update/archive/restore/delete/run` | Gerenciar e executar [ações rápidas](/quick-actions). Referências aceitam UUID, prefixo de UUID ou nome exato; escritas de gestão exigem um membro humano (`public` exige `owner`/`admin` do espaço de trabalho) | `list`: `--include-archived`, `--full-id`; `create` / `update`: `--name`, `--description`, `--prompt` / `--prompt-file` / `--prompt-stdin`, `--agent` / `--squad` (ou `--clear-target` em `update`), `--visibility` (`private` ou `public`; padrão `private` em `create`), `--status` (`update`); `run <action> <issue>`: `--dry-run` faz prévia sem publicar |
+| `view` | `list/get/issues/create/update/duplicate/delete` | Ler visualizações salvas que você pode abrir (suas e compartilhadas do espaço de trabalho); `issues` lista o que a visualização exibe, na ordem salva, com todos os filtros aplicados pelo servidor. `create`, `update`, `duplicate` e `delete` gravam visualizações exatamente como o app salva, então aparecem na barra lateral e continuam editáveis lá; `update` altera apenas o que suas flags indicam e recusa sobrescrever uma visualização alterada desde a leitura. Apenas o proprietário, ou um `owner`/`admin` do espaço de trabalho em visualização compartilhada, pode alterar ou excluir. Em uma execução do seu próprio agente, as visualizações e quaisquer condições "minhas" são suas, independentemente de quem seja o proprietário do runtime; nas demais execuções, as condições "minhas" pertencem ao proprietário do runtime e apenas visualizações compartilhadas ficam visíveis | `<view>` aceita ID, prefixo de ID ou nome exato; `list`: `--scope` (`workspace`, `my`, `project`), `--project`, `--full-id`; `issues`: `--limit` (no máximo 100), `--cursor` (`next_cursor` da página anterior), `--today` (dia usado como referência para filtros de data relativos; padrão hoje), `--timezone` (fuso cujos dias de calendário os filtros de criação e atualização usam; padrão o desta máquina), `--fields` (somente JSON), `--full-id`; `create`: `--name`, `--scope`, `--project`, `--scope-variant`, `--visibility`; filtros de `create/update/duplicate`: `--status`, `--priority`, `--assignee`, `--creator`, `--label`, `--project-filter`, `--project-status`, `--relation`, `--due`, `--property "Name=Value"`, `--negate <filter>`, `--include-no-assignee`, `--include-no-project`, `--agent-running`, `--agent-idle`, `--unread`, `--created` / `--updated` (`today`, `last_3_days`, `last_7_days`, um dia ou `FROM..TO`; uma condição de data por visualização); exibição: `--view-mode`, `--grouping`, `--table-grouping`, `--swimlane-grouping`, `--gantt-zoom`, `--sort`, `--direction`, `--show-sub-issues`; `--definition-file` (JSON `query`/`display`, ex.: saída editada de `view get`), `--clear-filters` (update/duplicate), `--dry-run` |
+| `doc` | `list/search/get` | Listar documentos e pastas, buscar por título e conteúdo, ou ler um documento com a revisão atual. Veja [Documentos do espaço de trabalho](/workspace-docs) | `search`: `--limit`; `get`: `--output content` (só o Markdown) |
+| | `create/update/edit` | Criar um documento, substituir o título ou o conteúdo inteiro, ou substituir um trecho citado. `edit` não precisa de revisão e é seguro com outras pessoas editando | `create`: `--title`, `--folder`, `--content` / `--content-file` / `--content-stdin`, `--message`; `update`: `--base-revision` (obrigatório, vindo de `doc get`); `edit`: `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `move <doc-id>` | Mover um documento para uma pasta ou para o nível superior | `--folder` (ID da pasta ou `root`) |
+| | `history/restore <doc-id>` | Listar versões ou mostrar uma; restaurar uma versão anterior como nova versão | `history`: `--version`; `restore`: `--version`, `--base-revision` (ambos obrigatórios) |
+| | `comment list/add <doc-id>` | Ler as discussões de um documento e responder nelas. Iniciar, resolver e excluir discussões fica com as pessoas | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (obrigatório), `--content` / `--content-file` / `--content-stdin` |
+| | `folder list/create/update/move` | Gerenciar pastas de documentos; `update` renomeia | `create`: `--title`, `--parent`; `update`: `--title`; `move`: `--parent` (ID da pasta ou `root`) |
+| `agent` | `list/get/create/update/archive/restore` | Gerenciar agentes | `--name`, `--runtime-id` (obrigatório em `create`), `--instructions`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (somente `create`), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (forma antiga), `--max-concurrent-tasks` |
+| | `copy <agent-id>` | Copiar para um novo agente; o original permanece intacto | `--name` (padrão: nome original seguido de ` (copy)`), `--runtime-id` (copiar para outro runtime também exige `--model`), `--no-skills`; configurações secretas como `custom_env`, `mcp_config` e `runtime_config` não são copiadas — informe-as novamente com as mesmas flags de `create` |
+| | `tasks <id>` | Ver execuções de um agente | |
+| | `avatar <id>` | Enviar um avatar | |
+| | `env get/set <agent-id>` | Ler e gravar variáveis de ambiente personalizadas (proprietário do agente ou `owner`/`admin` do espaço de trabalho; toda leitura é registrada) | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`; substitui o conjunto inteiro, e chaves com valor `****` mantêm o valor existente. Valores são exibidos como `****`, salvo com `--show-values` |
+| | `skills list/set/add <agent-id>` | Gerenciar skills anexadas | `--skill-ids` (`set` substitui toda a lista, `add` acrescenta) |
+| | `mcp list/add/enable/disable/remove <agent-id>` | Atribuir servidores MCP do espaço de trabalho a este agente | Obtenha o ID do servidor em `workspace mcp list`. Uma entrada na biblioteca não tem efeito até ser adicionada aqui; `disable` deixa de enviá-la sem remover a atribuição |
+| `autopilot` | `list/get/create/update/delete` | Gerenciar automações | `create`: `--title`, `--mode` (ambos obrigatórios), exatamente um de `--agent` / `--squad` / `--squad-id` (obrigatório), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repetível) |
+| | `trigger <id>` | Disparar uma execução manualmente | |
+| | `runs <id>` | Ver histórico de execuções | |
+| | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Gerenciar gatilhos agendados e de webhook | `trigger-add`: `--kind` (`schedule` ou `webhook`), `--cron`, `--timezone` (padrão UTC), `--label` |
+| `workspace` | `list/get/create/update/switch` | Gerenciar espaços de trabalho; `switch` define o espaço de trabalho padrão do perfil atual; em uma execução de agente, `list` mostra apenas seu próprio espaço de trabalho | `create`: `--name`, `--slug` (ambos obrigatórios), `--issue-prefix`, `--description`, `--context` / `--context-stdin`; `update` altera os mesmos campos exceto o slug |
+| | `mcp list/add/update/remove` | Gerenciar a biblioteca de servidores MCP do espaço de trabalho | Escritas exigem `owner`/`admin`. Um servidor adicionado aqui não fica atribuído a nenhum agente — atribua-o com `multica agent mcp add`. `list` exibe apenas nomes e transportes; a entrada armazenada é somente escrita e nunca é retornada. `--server-config-file` / `--server-config-stdin` mantêm tokens fora do histórico do shell |
+| | `member list/invite <email>` | Ver membros e enviar convites | `invite`: `--role` (`member` ou `admin`, padrão `member`) |
+| `repo` | `list/add/remove/checkout` | Gerenciar repositórios do espaço de trabalho e fazer checkout localmente | `--url` (repetível); `checkout`: `--ref` |
+| `skill` | `list/get/create/update/delete` | Gerenciar skills | `get`: `--with-content` (retorna metadados e `revision` por padrão); `update`: `--base-revision` (de `skill get`; rejeita sobrescritas desatualizadas com HTTP 409) |
+| | `import` | Importar uma skill de uma URL ou arquivo local | `--url` / `--file`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; padrão `fail`) |
+| | `search <query>` | Buscar skills | |
+| | `files list/upsert/delete <skill-id>` | Gerenciar os arquivos dentro de uma skill | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` (rejeita sobrescritas desatualizadas com HTTP 409) |
+| | `label list/add/remove <skill-id>` | Gerenciar etiquetas em uma skill | `add` / `remove`: `<label-id>` aceita UUID completo ou prefixo curto |
+| `squad` | `list/get/create/update/delete` | Gerenciar squads (`delete` arquiva) | `update`: `--name`, `--description`, `--instructions`, `--leader`, `--avatar-url`, `--handoff-mode` (`leader` ou `direct`; veja [Modo de colaboração](/squads#collaboration-mode)) |
+| | `briefs <squad>` | Mostrar o contexto do squad recebido por cada agente membro; exige permissão para gerenciar o squad | `--agent` (nome ou ID) |
+| | `member list/add/set-role/remove` | Gerenciar membros do squad | |
+| | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
+| `chat` | `history`, `thread [id]` | Ler a sessão de chat externa que um agente está atendendo no momento | `--limit`, `--before` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
+| | `count` | Contagem de não lidas neste espaço de trabalho e em cada um dos seus espaços de trabalho; uma execução de agente vê apenas o próprio espaço de trabalho | `--output` |
+| | `read [<id>...]` | Marcar notificações como lidas (toda a tarefa para cada uma), ou todas as notificações de uma tarefa, ou todas | `--issue`, `--all` (exige `--yes`) |
+| | `unread <id>...` | Marcar notificações como não lidas | |
+| | `archive [<id>...]` | Arquivar notificações (toda a tarefa para cada uma) ou em massa | `--all`, `--read`, `--completed` (cada um exige `--yes`) |
+| | `unarchive <id>...` | Restaurar notificações arquivadas | |
+| | `snooze <id>...` | Tirar a tarefa de cada notificação da caixa de entrada até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
+| | `unsnooze <id>...` | Trazer tarefas adiadas de volta agora | |
+
+### Runtime
+
+| Comando | Subcomando | Finalidade | Principais flags |
+| --- | --- | --- | --- |
+| `daemon` | `start` | Iniciar o daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` significa sem limite), `--max-concurrent-tasks`, `--no-auto-update`; cada uma tem uma variável de ambiente `MULTICA_*` correspondente |
+| | `stop` / `status` / `restart` | Parar, verificar status, reiniciar (`restart` aceita as mesmas flags de `start`) | |
+| | `logs` | Ver logs do daemon | `--follow`, `--lines` |
+| | `disk-usage` | Ver uso de disco local | `--by-workspace`, `--by-task`, `--top` |
+| | `autostart enable/disable/status` | Registrar ou remover início automático no login para o perfil atual | `status`: `--output` |
+| `runtime` | `list/usage/activity/update/rename/delete` | Ver e gerenciar runtimes | `usage`: `--days` (padrão 90, máx. 365); `update`: `--target-version` (obrigatório), `--wait`; `delete`: `--cascade` (desvincula agentes ligados, preserva seus dados e cancela suas execuções) |
+| | `profile list/create/update/delete` | Gerenciar perfis personalizados de runtime | `create`: `--display-name`, `--command-name` (ambos obrigatórios), `--runtime-type` (ou o antigo `--protocol-family`), `--description`, `--fixed-args` (array JSON); `update`: `--enabled`, `--fixed-args` (`'[]'` remove) |
+| | `profile set-path/unset-path <profile-id>` | Fixar um caminho de executável local (apenas local, nunca enviado ao servidor) | |
+| `env` | `start <name>` / `stop <name>` / `list` | Iniciar, parar ou listar os ambientes declarados desta tarefa; apenas dentro de uma execução de agente. Veja [Ambientes](/environments) | `start`: `--wait` (padrão `true`); todos: `--output` (`table` ou `json`) |
+
+### Adicionais
+
+| Comando | Subcomando | Finalidade | Principais flags |
+| --- | --- | --- | --- |
+| `auth` | `status` / `logout` | Verificar status de autenticação; `logout` remove apenas o token salvo localmente e não o revoga no servidor | |
+| `user` | `profile get/update` | Ver ou atualizar o perfil do usuário atual | |
+| `login` | — | Fazer login pelo navegador e configurar todos os espaços de trabalho automaticamente | `--token` (solicita interativamente no terminal quando passado sem valor) |
+| `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `attachment` | `download <attachment-id>`, `upload <path>` | Baixar ou enviar anexos | `download`: `--output-dir`; `upload`: `--task` |
+| `config` | `show`, `set <key> <value>` | Ver ou editar a configuração local do perfil atual | Precedência: flags de linha de comando > variáveis de ambiente > `config.json` > padrões internos; defina string vazia para limpar um valor |
+| `update` | — | Atualizar a CLI para a versão mais recente | |
+| `version` | — | Imprimir informações de versão | `--output` (`text` ou `json`) |
+
+## Operando o Multica a partir de outro agente de código
+
+Se a maior parte do seu trabalho já acontece dentro do Codex, Claude Code ou Cursor, você pode operar o Multica de lá em vez de trocar para um terminal. A [skill da CLI do Multica](https://github.com/multica-ai/multica-cli) ensina esses agentes a conduzir os comandos desta página com segurança: lendo tarefas e tópicos de comentários sem desperdiçar tokens, escrevendo comentários por meio de arquivo e lidando com os efeitos colaterais de menções, mudanças de status e atribuições.
+
+Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso próprio — as permissões continuam vindo do seu login, do perfil selecionado e do espaço de trabalho. Exige a CLI v0.4.26 ou mais recente. O README do repositório cobre a instalação para o marketplace de plugins do Claude Code, o instalador de skills do Codex, o Cursor e qualquer outra ferramenta que carregue instruções em Markdown.
+
+## Próximos passos
+
+- [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) — opere o Multica pelo Codex, Claude Code ou Cursor.
+- [Autenticação e tokens](/auth-tokens) — criação, renovação e revogação de PATs.
+- [Solução de problemas](/troubleshooting) — diagnóstico de erros de comando e execuções que não iniciam.
+- [Criar e configurar um agente](/agents-create) — a semântica completa de cada campo de `agent create`.

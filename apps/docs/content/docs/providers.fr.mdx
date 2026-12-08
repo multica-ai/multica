@@ -34,7 +34,7 @@ Les étapes d'installation se trouvent dans [Installer les outils de codage IA](
 | Hermes | `hermes` | ✓ | ✓ | ✓ | `HERMES_HOME/skills/` propre à chaque exécution |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -96,8 +96,12 @@ Vous pouvez [ajouter un message à une exécution encore en cours](/mentioning-a
 | Codex | 0.100.0 |
 | Cursor Agent | 2026.10.14 |
 | Grok | 1.0.14 |
+| Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity et Cursor Agent sont réorientés grâce à un fichier de hooks que Multica place dans le répertoire de travail de l'exécution (`.agents/hooks.json` ou `.cursor/hooks.json`) et supprime à la fin de l'exécution. Ils nécessitent aussi un runtime hors Windows et un répertoire de travail géré par le daemon, ou un répertoire local en mode `worktree`, où le fichier de hooks reste hors de la branche livrée par l'exécution. La réorientation n'est pas disponible pour un répertoire local en mode `in_place`, pour un répertoire local qui pointe vers un sous-répertoire d'un dépôt, ni pour un répertoire de travail qui possède déjà son propre fichier de hooks.
 
 Avec les autres outils ou des versions plus anciennes, « Ajouter à l'exécution en cours » n'est pas proposé : la réponse est traitée dans une nouvelle exécution après celle en cours, ou vous arrêtez l'exécution en cours pour recommencer.
 
@@ -113,9 +117,11 @@ Lorsque vous créez un agent, la liste des modèles provient du runtime correspo
 
 Si vous ne choisissez pas de modèle, Multica utilise le modèle par défaut de l'outil. Si la liste est vide, vérifiez que le runtime est en ligne et que l'outil est connecté, puis actualisez la liste des modèles.
 
-QwenPaw, MiniMax Code et ZeroClaw font exception : ils n'acceptent pas de modèle choisi depuis Multica, donc le sélecteur est inactif et affiche « Géré par le runtime ». Choisissez plutôt le modèle dans la configuration propre à l'outil. Pour ces outils, une liste de modèles vide est normale et n'indique pas que le runtime est hors ligne.
+QwenPaw et ZeroClaw font exception : ils n'acceptent pas de modèle choisi depuis Multica, donc le sélecteur est inactif et affiche « Géré par le runtime ». Choisissez plutôt le modèle dans la configuration propre à l'outil. Pour ces outils, une liste de modèles vide est normale et n'indique pas que le runtime est hors ligne.
 
 Antigravity affiche ses variantes de raisonnement comme des modèles distincts lorsqu’elles figurent dans `agy models`. Sélectionnez la variante exacte dans le sélecteur de modèle, suffixe compris. Multica ne propose pas de réglage du raisonnement séparé pour Antigravity. Si vous passez `--effort` dans les arguments personnalisés, Antigravity vérifie que cette option est compatible avec le modèle sélectionné.
+
+Les arguments personnalisés d’un agent peuvent aussi inclure `--settings`, avec du JSON en ligne ou le chemin d’un fichier de paramètres pour cette exécution. Multica le transmet uniquement si la commande sélectionnée annonce `--settings` dans `--help` ; si la vérification échoue ou si l’option est absente, elle reste filtrée. Les arguments supplémentaires du daemon ne peuvent toujours pas injecter de paramètres, et Multica conserve le contrôle des options essentielles au protocole.
 
 DeepSeek Harness publie son catalogue de modèles depuis le runtime lui-même (`dsh --profile multica --list-models`). Ses identifiants de modèle utilisent la forme `provider/model` (par exemple `deepseek-official/deepseek-chat`) ; sélectionnez donc l'identifiant complet dans la liste.
 
@@ -128,6 +134,10 @@ Les noms de modèles ne sont pas communs d'un outil à l'autre. Après un change
 Les outils marqués ✓ permettent de poursuivre une session existante lors d'une exécution ultérieure, à condition que la session d'origine existe toujours et que l'exécution soit effectuée par un runtime qui peut y accéder. MiniMax Code 0.1.2 n'annonce aucune capacité de chargement de session via ACP, donc Multica démarre une nouvelle session MCode pour une exécution ultérieure.
 
 Multica stocke l'identifiant de session renvoyé par l'outil. La prochaine fois que le travail se poursuit sur la même tâche, le runtime tente de reprendre cette session ; s'il n'y parvient pas, il crée une nouvelle session et continue. Pi stocke le chemin d'un fichier de session local ; il dépend donc davantage de l'ordinateur et du fichier d'origine.
+
+Avec le runtime Pi intégré, les fichiers de session gérés par Multica conservent leur historique lorsqu'une ressource de répertoire local prépare un nouveau worktree : Multica met à jour le répertoire de travail enregistré avant de reprendre la même session. Les commandes personnalisées et les sessions situées hors du répertoire géré ne sont pas déplacées.
+
+Pour Claude Code et le runtime intégré Qoder CLI, lorsqu'une exécution sur répertoire local reprend la même branche dans un nouveau chemin worktree, Multica copie la transcription non vide de la session précédente dans le répertoire de projet du nouveau chemin avant de reprendre la session (pour Qoder, `--config-dir` dans `custom_args` l'emporte sur `QODER_CONFIG_DIR`, avec repli sur `~/.qoder`). Qoder CN CLI, les commandes Qoder personnalisées et les transcriptions vides ne sont pas migrés et démarrent une nouvelle session.
 
 Les règles de relance et de reprise de session se trouvent dans [Exécutions](/tasks#relance-manuelle).
 

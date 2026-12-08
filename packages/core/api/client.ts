@@ -1,4 +1,5 @@
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
+import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -11,6 +12,7 @@ import {
   DocCommentSchema,
   DocCommentListSchema,
   DocCollabTicketSchema,
+  DocTaskRunListSchema,
 } from "../docs/schemas";
 import type {
   Doc,
@@ -22,6 +24,7 @@ import type {
   DocTree,
   DocVersion,
   DocCollabTicket,
+  DocTaskRun,
   CreateDocRequest,
   UpdateDocRequest,
   CreateDocFolderRequest,
@@ -71,7 +74,10 @@ import type {
   UpdateAgentRequest,
   AgentEnvResponse,
   UpdateAgentEnvRequest,
+  BatchUpdateAgentEnvRequest,
+  BatchUpdateAgentEnvResponse,
   AgentTask,
+  ReassignTaskResponse,
   AgentActivityBucket,
   AgentRunCount,
   WorkspaceWorkingAgent,
@@ -114,10 +120,13 @@ import type {
   RuntimeUsageByHour,
   DashboardUsageDaily,
   DashboardUsageByAgent,
+  DashboardUsageBySquad,
   DashboardAgentRunTime,
+  DashboardSquadRunTime,
   DashboardRunTimeDaily,
   DashboardFailureDaily,
   DashboardFailureByAgent,
+  DashboardFailureBySquad,
   RuntimeUpdate,
   RuntimeModelListRequest,
   RuntimeLocalSkillListRequest,
@@ -126,6 +135,7 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
+  TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
@@ -134,6 +144,7 @@ import type {
   ChatMessagesPage,
   ChatDraftRestoresResponse,
   ChatWakeup,
+  ChatWakeupTiming,
   ChatPendingTask,
   PrioritizeQueuedChatTaskResponse,
   PendingChatTasksResponse,
@@ -277,6 +288,8 @@ import type {
   Squad,
   SquadMember,
   SquadMemberStatusListResponse,
+  SquadBriefsResponse,
+  SquadHandoffMode,
   BillingBalance,
   BillingTransactionsPage,
   BillingBatchesPage,
@@ -293,7 +306,9 @@ import type {
   WorkspaceAutopilotAddonCheckout,
   WorkspaceFeatures,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
+  AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
   CreateWorkspaceSubscriptionCheckoutResponse,
   WorkspaceSubscriptionSeatReconcileResult,
@@ -317,11 +332,6 @@ import type {
   FeedbackContext,
   FeedbackKind,
 } from "../feedback/types";
-import type {
-  CloudRuntimeNode,
-  CreateCloudRuntimeNodeRequest,
-  ListCloudRuntimeNodesParams,
-} from "../runtimes/cloud-runtime";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug } from "../platform/workspace-storage";
@@ -352,18 +362,19 @@ import {
   CommentsListSchema,
   CommentTriggerPreviewSchema,
   IssueTriggerPreviewSchema,
-  CloudRuntimeNodeListSchema,
-  CloudRuntimeNodeSchema,
   AgentBuilderRuntimeSwitchSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
   DashboardAgentRunTimeListSchema,
+  DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
   DashboardFailureDailyListSchema,
   DashboardFailureByAgentListSchema,
+  DashboardFailureBySquadListSchema,
   DashboardUsageByAgentListSchema,
+  DashboardUsageBySquadListSchema,
   DashboardUsageDailyListSchema,
   EMPTY_APP_CONFIG,
   EMPTY_ATTACHMENT,
@@ -372,8 +383,6 @@ import {
   EMPTY_CHAT_SESSION,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
-  EMPTY_CLOUD_RUNTIME_NODE,
-  EMPTY_CLOUD_RUNTIME_NODE_LIST,
   EMPTY_AGENT_BUILDER_SESSION,
   EMPTY_ISSUE_TABLE_FACETS_RESPONSE,
   EMPTY_ISSUE_TABLE_GROUPS_RESPONSE,
@@ -386,6 +395,8 @@ import {
   EMPTY_SQUAD_MEMBER_STATUS_LIST,
   EMPTY_TIMELINE_ENTRIES,
   EMPTY_USER,
+  AccountDeletionPreflightSchema,
+  EMPTY_ACCOUNT_DELETION_PREFLIGHT,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
@@ -411,6 +422,7 @@ import {
   CreateIssueResponseSchema,
   IssueSchema,
   AgentTaskSchema,
+  ReassignTaskResponseSchema,
   SourceContextPreviewSchema,
   CommentSubIssueTaskResponseSchema,
   ListWebhookDeliveriesResponseSchema,
@@ -440,9 +452,13 @@ import {
   SquadSchema,
   SquadListSchema,
   SquadMemberStatusListResponseSchema,
+  SquadBriefsResponseSchema,
+  EMPTY_SQUAD_BRIEFS,
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
+  TaskTranscriptPurgeSchema,
+  EMPTY_TASK_TRANSCRIPT_PURGE,
   TimelineEntriesSchema,
   UserSchema,
   WebhookDeliveryResponseSchema,
@@ -457,12 +473,16 @@ import {
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
+  BatchUpdateAgentEnvResponseSchema,
+  UNCONFIRMED_BATCH_AGENT_ENV,
   WorkspaceSubscriptionPricesSchema,
   CreateWorkspaceAutopilotAddonCheckoutResponseSchema,
   WorkspaceAutopilotAddonCheckoutSchema,
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
+  GuestLimitSchema,
   StorageUsageSchema,
+  AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
   WorkspaceSubscriptionSeatReconcileResultSchema,
   WorkspaceSeatPurchasePreviewSchema,
@@ -646,9 +666,23 @@ export interface ApiClientIdentity {
   os?: string;
 }
 
+/**
+ * `code` the server sends with a 403 when the instance's access allowlist
+ * excludes the signed-in account. The credential is valid but will be
+ * refused on every request, so the session ends as it does on a 401.
+ */
+export const ACCESS_NOT_ALLOWED_CODE = "access_not_allowed";
+
+// DELETE /api/workspaces/:id refuses with this code while the workspace has a
+// subscription that will renew; the owner cancels it in Billing first.
+export const WORKSPACE_SUBSCRIPTION_ACTIVE_CODE = "workspace_subscription_active";
+
+/** Why the server ended a session, when it is more than a dead credential. */
+export type SessionEndReason = typeof ACCESS_NOT_ALLOWED_CODE;
+
 export interface ApiClientOptions {
   logger?: Logger;
-  onUnauthorized?: () => void;
+  onUnauthorized?: (reason?: SessionEndReason) => void;
   /** Identifies the client to the server. Sent as X-Client-* headers. */
   identity?: ApiClientIdentity;
   /**
@@ -696,6 +730,7 @@ export function parseDashboardHistoryLimit(value: string | null): number | null 
 export interface DashboardRequestParams {
   days?: number;
   project_id?: string | null;
+  squad_id?: string | null;
   tz?: string;
   onHistoryLimit?: (limitDays: number | null) => void;
 }
@@ -799,6 +834,15 @@ export class BatchOpsUnsupportedError extends Error {
     super("batch label and property changes are not supported by this server");
     this.name = "BatchOpsUnsupportedError";
   }
+}
+
+function isAccessNotAllowedBody(body: unknown): boolean {
+  return !!body && typeof body === "object" && (body as { code?: unknown }).code === ACCESS_NOT_ALLOWED_CODE;
+}
+
+/** The server refused this account under the instance's access allowlist. */
+export function isAccessNotAllowedError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403 && errorCode(err) === ACCESS_NOT_ALLOWED_CODE;
 }
 
 export function errorCode(err: unknown): string | undefined {
@@ -1087,6 +1131,14 @@ export class ApiClient {
   async deleteDocComment(docId: string, commentId: string): Promise<void> {
     await this.fetch(`/api/docs/${docId}/comments/${commentId}`, { method: "DELETE" });
   }
+  async listDocTaskRuns(docId: string): Promise<DocTaskRun[]> {
+    return parseWithFallback(
+      await this.fetch<unknown>(`/api/docs/${docId}/task-runs`),
+      DocTaskRunListSchema,
+      { tasks: [] },
+      { endpoint: "GET /api/docs/{id}/task-runs" },
+    ).tasks;
+  }
   async listDocVersions(id: string): Promise<DocVersion[]> {
     return parseWithFallback(
       await this.fetch<unknown>(`/api/docs/${id}/versions`),
@@ -1158,6 +1210,24 @@ export class ApiClient {
   }
   async deleteDocFolder(id: string): Promise<void> {
     await this.fetch(`/api/doc-folders/${id}`, { method: "DELETE" });
+  }
+  async reorderDocTree({
+    kind,
+    parentId,
+    orderedIds,
+  }: {
+    kind: "folder" | "doc";
+    parentId: string | null;
+    orderedIds: string[];
+  }): Promise<void> {
+    await this.fetch("/api/docs/reorder", {
+      method: "POST",
+      body: JSON.stringify({
+        kind,
+        parent_id: parentId,
+        ordered_ids: orderedIds,
+      }),
+    });
   }
   private baseUrl: string;
   private token: string | null = null;
@@ -1258,7 +1328,7 @@ export class ApiClient {
    * 401 may land after the user has signed in again (#10190). Cookie mode is
    * null on both sides, so its expiries still end the session.
    */
-  private handleUnauthorized(credentialUsed: string | null) {
+  private handleUnauthorized(credentialUsed: string | null, reason?: SessionEndReason) {
     if (this.getToken() !== credentialUsed) {
       this.logger.info("ignoring 401 for a credential that has since been replaced");
       return;
@@ -1268,7 +1338,7 @@ export class ApiClient {
     // (set by [workspaceSlug]/layout.tsx). On 401, the auth flow navigates
     // to /login which leaves the workspace route, and the next workspace
     // entry will overwrite the id. No clear needed here.
-    this.options.onUnauthorized?.();
+    this.options.onUnauthorized?.(reason);
   }
 
   private async parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -1376,8 +1446,11 @@ export class ApiClient {
     }
 
     if (!res.ok) {
-      if (res.status === 401) this.handleUnauthorized(credentialUsed);
       const { message, body } = await this.parseErrorBody(res, `API error: ${res.status} ${res.statusText}`);
+      if (res.status === 401) this.handleUnauthorized(credentialUsed);
+      else if (res.status === 403 && isAccessNotAllowedBody(body)) {
+        this.handleUnauthorized(credentialUsed, ACCESS_NOT_ALLOWED_CODE);
+      }
       const logLevel = res.status === 404 ? "warn" : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
       observer?.onEnd({ requestId: rid, status: res.status, error: message });
@@ -1468,6 +1541,42 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Resolve which user a candidate bearer token belongs to without mutating
+   * this client's active token or invoking `onUnauthorized` on 401. Used by
+   * Desktop to inspect a deep-link token before asking the user whether to
+   * switch accounts.
+   */
+  async getMeWithToken(token: string): Promise<User> {
+    const id = this.options.identity;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      "X-Request-ID": createRequestId(),
+    };
+    if (id?.platform) headers["X-Client-Platform"] = id.platform;
+    if (id?.version) headers["X-Client-Version"] = id.version;
+    if (id?.os) headers["X-Client-OS"] = id.os;
+
+    const res = await fetch(`${this.baseUrl}/api/me`, {
+      method: "GET",
+      headers,
+      credentials: "omit",
+    });
+    if (!res.ok) {
+      const { message, body } = await this.parseErrorBody(
+        res,
+        `Request failed: ${res.status}`,
+      );
+      throw new ApiError(message, res.status, res.statusText, body);
+    }
+    const raw: unknown = await res.json();
+    const parsed = UserSchema.safeParse(raw);
+    if (!parsed.success || !parsed.data.id || !parsed.data.email) {
+      throw new Error("Invalid user response");
+    }
+    return parsed.data;
+  }
+
   async markOnboardingComplete(payload?: {
     completion_path?: OnboardingCompletionPath;
     workspace_id?: string;
@@ -1531,6 +1640,48 @@ export class ApiClient {
     });
   }
 
+  // Account deletion (MUL-10578). Session-only on the server: a personal
+  // access token or an agent task token is refused with 403.
+
+  /** What blocks deleting this account and which workspaces go with it. */
+  async getAccountDeletionPreflight(): Promise<AccountDeletionPreflight> {
+    const raw = await this.fetch<unknown>("/api/me/deletion/preflight");
+    return parseWithFallback(raw, AccountDeletionPreflightSchema, EMPTY_ACCOUNT_DELETION_PREFLIGHT, {
+      endpoint: "GET /api/me/deletion/preflight",
+    });
+  }
+
+  /**
+   * Emails a code that only confirms account deletion. `email` is the
+   * account email typed back in by the user. Rejects with 400
+   * `email_mismatch`, 409 `account_deletion_blocked` (see
+   * `parseAccountDeletionBlockers`) or 429 within a minute of the last code.
+   */
+  async sendAccountDeletionCode(email: string): Promise<void> {
+    await this.fetch<unknown>("/api/me/deletion/code", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  /**
+   * Permanently deletes the account. `workspace_ids_to_delete` are the
+   * workspaces the user confirmed will be deleted with it (the preflight's
+   * `workspaces_to_delete`); nothing outside them is deleted. On success
+   * every credential of the account is already refused, so the caller clears
+   * local state and returns to sign-in. Rejects with 400 `email_mismatch` /
+   * `invalid_code`, 409 `account_deletion_blocked` (see
+   * `parseAccountDeletionBlockers`) or `account_deletion_changed` when more
+   * workspaces would now be deleted (see `parseAccountDeletionChanged` for the
+   * new preflight to confirm), or 429 after too many wrong codes.
+   */
+  async deleteAccount(data: { email: string; code: string; workspace_ids_to_delete: string[] }): Promise<void> {
+    await this.fetch<unknown>("/api/me/deletion", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
   async updateMe(data: UpdateMeRequest): Promise<User> {
     const raw = await this.fetch<unknown>("/api/me", {
       method: "PATCH",
@@ -1544,6 +1695,7 @@ export class ApiClient {
   // Issues
   async listIssues(params?: ListIssuesParams): Promise<ListIssuesResponse> {
     const search = new URLSearchParams();
+    if (params?.blocked) search.set("blocked", "true");
     if (params?.limit) search.set("limit", String(params.limit));
     if (params?.offset) search.set("offset", String(params.offset));
     if (params?.workspace_id) search.set("workspace_id", params.workspace_id);
@@ -2187,6 +2339,14 @@ export class ApiClient {
     return this.fetch(`/api/comments/${commentId}/resolve`, { method: "DELETE" });
   }
 
+  async pinComment(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${commentId}/pin`, { method: "POST" });
+  }
+
+  async unpinComment(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${commentId}/pin`, { method: "DELETE" });
+  }
+
   async addReaction(commentId: string, emoji: string): Promise<Reaction> {
     return this.fetch(`/api/comments/${commentId}/reactions`, {
       method: "POST",
@@ -2441,6 +2601,21 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Sets or removes the same env keys on many agents (MUL-7653). The server
+   * merges per agent, skips agents the caller cannot manage, and never
+   * returns values; `dry_run` reports the outcome without writing.
+   */
+  async batchUpdateAgentEnv(data: BatchUpdateAgentEnvRequest): Promise<BatchUpdateAgentEnvResponse> {
+    const raw = await this.fetch<unknown>("/api/agents/env/batch", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, BatchUpdateAgentEnvResponseSchema, UNCONFIRMED_BATCH_AGENT_ENV, {
+      endpoint: "POST /api/agents/env/batch",
+    });
+  }
+
   async restoreAgent(id: string): Promise<Agent> {
     return this.fetch(`/api/agents/${id}/restore`, { method: "POST" });
   }
@@ -2495,49 +2670,6 @@ export class ApiClient {
       headers: workspaceHeader(workspaceSlug),
     });
     return parseWithFallback(raw, AgentRuntimeSchema.array(), [], { endpoint: "listRuntimes" });
-  }
-
-  async listCloudRuntimeNodes(
-    params?: ListCloudRuntimeNodesParams,
-  ): Promise<CloudRuntimeNode[]> {
-    const search = new URLSearchParams();
-    if (params?.limit !== undefined) search.set("limit", String(params.limit));
-    if (params?.offset !== undefined) search.set("offset", String(params.offset));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-runtime/nodes${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeListSchema,
-      EMPTY_CLOUD_RUNTIME_NODE_LIST,
-      { endpoint: "GET /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async createCloudRuntimeNode(
-    data: CreateCloudRuntimeNodeRequest,
-  ): Promise<CloudRuntimeNode> {
-    const res = await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "POST",
-      body: JSON.stringify(data),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-    const raw = await res.json() as unknown;
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeSchema,
-      EMPTY_CLOUD_RUNTIME_NODE,
-      { endpoint: "POST /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async deleteCloudRuntimeNode(instanceId: string): Promise<void> {
-    await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "DELETE",
-      body: JSON.stringify({ instance_id: instanceId }),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
   }
 
   // Cloud Billing — proxies to multica-cloud /api/v1/billing/*. The
@@ -2712,6 +2844,18 @@ export class ApiClient {
     );
   }
 
+  // The plan's guest limit (MUL-10513). A response that cannot be read falls
+  // back to no limit: the server still checks every guest admission.
+  async getGuestLimit(workspaceId: string): Promise<GuestLimit> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/guest-limit`);
+    return parseWithFallback<GuestLimit>(
+      raw,
+      GuestLimitSchema,
+      { action: "off", limit: null, guests: null, pendingInvitations: null },
+      { endpoint: "GET /api/workspaces/:id/guest-limit" },
+    );
+  }
+
   // The plan's attachment storage limit (MUL-9489). A response that cannot
   // be read falls back to no limit: the server still checks every upload.
   async getStorageUsage(workspaceId: string): Promise<StorageUsage> {
@@ -2721,6 +2865,18 @@ export class ApiClient {
       StorageUsageSchema,
       { action: "off", usedBytes: null, limitBytes: null, reached: null },
       { endpoint: "GET /api/workspaces/:id/storage-usage" },
+    );
+  }
+
+  // The plan's monthly app call limit (MUL-10047). A response that cannot be
+  // read falls back to no limit: the gateway still checks every call.
+  async getAppCallUsage(workspaceId: string): Promise<AppCallUsage> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/app-call-usage`);
+    return parseWithFallback<AppCallUsage>(
+      raw,
+      AppCallUsageSchema,
+      { action: "off", used: null, limit: null, reached: null, resetAt: null, members: [] },
+      { endpoint: "GET /api/workspaces/:id/app-call-usage" },
     );
   }
 
@@ -2873,6 +3029,21 @@ export class ApiClient {
       ChangeWorkspacePlanResponseSchema,
       null,
       { endpoint: "POST /api/cloud-subscriptions/plan-changes" },
+    );
+  }
+
+  // Starts the Business trial of a workspace that predates automatic trials.
+  // Cloud answers with the summary, trial included; a workspace that cannot
+  // start one (already had one, has paid) throws ApiError 409
+  // `trial_unavailable`.
+  async startWorkspaceTrial(): Promise<WorkspaceSubscriptionSummary | null> {
+    const res = await this.fetchRaw("/api/cloud-subscriptions/trial", { method: "POST" });
+    const raw = (await res.json()) as unknown;
+    return parseWithFallback<WorkspaceSubscriptionSummary | null>(
+      raw,
+      WorkspaceSubscriptionSummarySchema,
+      null,
+      { endpoint: "POST /api/cloud-subscriptions/trial" },
     );
   }
 
@@ -3154,6 +3325,7 @@ export class ApiClient {
     const search = new URLSearchParams();
     if (params.days) search.set("days", String(params.days));
     if (params.project_id) search.set("project_id", params.project_id);
+    if (params.squad_id) search.set("squad_id", params.squad_id);
     if (params.tz) search.set("tz", params.tz);
     const res = await this.fetchRaw(`${path}?${search}`, {
       extraHeaders: { "Content-Type": "application/json" },
@@ -3216,6 +3388,33 @@ export class ApiClient {
       params,
       DashboardFailureByAgentListSchema,
       "GET /api/dashboard/failures/by-agent",
+    );
+  }
+
+  async getDashboardUsageBySquad(params: DashboardRequestParams): Promise<DashboardUsageBySquad[]> {
+    return this.fetchDashboardRows(
+      "/api/dashboard/usage/by-squad",
+      params,
+      DashboardUsageBySquadListSchema,
+      "GET /api/dashboard/usage/by-squad",
+    );
+  }
+
+  async getDashboardSquadRunTime(params: DashboardRequestParams): Promise<DashboardSquadRunTime[]> {
+    return this.fetchDashboardRows(
+      "/api/dashboard/squad-runtime",
+      params,
+      DashboardSquadRunTimeListSchema,
+      "GET /api/dashboard/squad-runtime",
+    );
+  }
+
+  async getDashboardFailuresBySquad(params: DashboardRequestParams): Promise<DashboardFailureBySquad[]> {
+    return this.fetchDashboardRows(
+      "/api/dashboard/failures/by-squad",
+      params,
+      DashboardFailureBySquadListSchema,
+      "GET /api/dashboard/failures/by-squad",
     );
   }
 
@@ -3409,6 +3608,14 @@ export class ApiClient {
     });
   }
 
+  /** Clears a finished run's log. Workspace owners and admins only. */
+  async purgeTaskTranscript(taskId: string): Promise<TaskTranscriptPurge> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/messages`, { method: "DELETE" });
+    return parseWithFallback<TaskTranscriptPurge>(raw, TaskTranscriptPurgeSchema, EMPTY_TASK_TRANSCRIPT_PURGE, {
+      endpoint: "DELETE /api/tasks/:id/messages",
+    });
+  }
+
   async getTaskContextReceipt(taskId: string): Promise<TaskContextReceiptResponse> {
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/context-receipt`);
     return parseWithFallback<TaskContextReceiptResponse>(
@@ -3456,6 +3663,18 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(taskId ? { task_id: taskId } : {}),
     });
+  }
+
+  async reassignTask(taskId: string, agentId: string): Promise<ReassignTaskResponse> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/reassign`, {
+      method: "POST",
+      body: JSON.stringify({ agent_id: agentId }),
+    });
+    const parsed = parseWithFallback<ReassignTaskResponse | null>(raw, ReassignTaskResponseSchema, null, {
+      endpoint: "POST /api/tasks/:taskId/reassign",
+    });
+    if (!parsed) throw new Error("Invalid task reassignment response");
+    return parsed;
   }
 
   async retrySourceContextQuickCreate(taskId: string): Promise<AgentTask> {
@@ -4696,6 +4915,13 @@ export class ApiClient {
     });
   }
 
+  async rescheduleChatWakeup(sessionId: string, wakeupId: string, timing: ChatWakeupTiming): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}`, {
+      method: "PATCH",
+      body: JSON.stringify(timing),
+    });
+  }
+
   async cancelChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/cancel`, {
       method: "POST",
@@ -5585,7 +5811,7 @@ export class ApiClient {
     }) as Squad;
   }
 
-  async updateSquad(id: string, data: { name?: string; description?: string; instructions?: string; leader_id?: string; avatar_url?: string }): Promise<Squad> {
+  async updateSquad(id: string, data: { name?: string; description?: string; instructions?: string; leader_id?: string; avatar_url?: string; handoff_mode?: SquadHandoffMode }): Promise<Squad> {
     const raw = await this.fetch<unknown>(`/api/squads/${id}`, { method: "PUT", body: JSON.stringify(data) });
     return parseWithFallback(raw, SquadSchema, EMPTY_SQUAD, {
       endpoint: "PUT /api/squads/:id",
@@ -5621,6 +5847,15 @@ export class ApiClient {
     return parseWithFallback(raw, SquadMemberStatusListResponseSchema, EMPTY_SQUAD_MEMBER_STATUS_LIST, {
       endpoint: "GET /api/squads/:id/members/status",
     }) as SquadMemberStatusListResponse;
+  }
+
+  // What each agent of the squad receives as squad context on its runs.
+  // Restricted server-side to the people who can edit the squad.
+  async getSquadBriefs(squadId: string): Promise<SquadBriefsResponse> {
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/briefs`);
+    return parseWithFallback(raw, SquadBriefsResponseSchema, EMPTY_SQUAD_BRIEFS, {
+      endpoint: "GET /api/squads/:id/briefs",
+    }) as SquadBriefsResponse;
   }
 
   // Autopilots

@@ -34,7 +34,7 @@ Install steps are in [Install AI coding tools](/install-agent-runtime).
 | Hermes | `hermes` | ✓ | ✓ | ✓ | per-run `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -98,8 +98,12 @@ You can [add a message to a run that is still working](/mentioning-agents#steer-
 | Codex | 0.100.0 |
 | Cursor Agent | 2026.10.14 |
 | Grok | 1.0.14 |
+| Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity and Cursor Agent steer through a hooks file that Multica places in the run's working directory (`.agents/hooks.json` or `.cursor/hooks.json`) and removes when the run ends. They also need a non-Windows runtime and a working directory that is either managed by the daemon or a local directory in `worktree` mode, where the hooks file is kept out of the branch the run delivers. Steering is unavailable for local directories in `in_place` mode, for a local directory that points at a subdirectory of a repository, and for a working directory that already has a hooks file of its own.
 
 With other tools or older versions, **Add to current run** is not offered: a reply is handled in a new run after the current one, or you stop the current run and start over.
 
@@ -115,9 +119,11 @@ Devin's picker lists the model choices advertised by its ACP session. Choose a c
 
 Devin reads `WINDSURF_API_KEY` when set, otherwise the login saved by `devin auth login`; unknown ACP auth methods do not block that stored login. Model discovery uses the daemon user's credentials: a key set only in an agent's custom environment is unavailable to the runtime model picker. An empty session model list prompts you to check those credentials and your team's model allowlist. Multica preserves Devin's configured session mode rather than raising permissions. If it defaults to `plan`, switch to an editing mode in Devin before dispatching work that must change files.
 
-QwenPaw, MiniMax Code, and ZeroClaw are exceptions: they do not accept a model chosen from Multica, so the picker is inert and shows "Managed by runtime". Choose the model in the tool's own configuration instead. An empty model list for these tools is expected and does not mean the runtime is offline.
+QwenPaw and ZeroClaw are exceptions: they do not accept a model chosen from Multica, so the picker is inert and shows "Managed by runtime". Choose the model in the tool's own configuration instead. An empty model list for these tools is expected and does not mean the runtime is offline.
 
 For Antigravity, use the model picker to select the exact reasoning variant shown by `agy models`, including any suffix. Multica has no separate **Thinking** setting for Antigravity. If you pass `--effort` in custom arguments, Antigravity checks whether it can be combined with the selected model.
+
+Agent custom arguments can also include `--settings` with inline JSON or a settings-file path for that run. Multica forwards it only when the selected command advertises `--settings` in `--help`; if the probe fails or the flag is absent, it remains filtered. Daemon-wide extra arguments still cannot inject settings, and Multica keeps control of protocol-critical flags.
 
 DeepSeek Harness advertises its model catalog from the runtime itself (`dsh --profile multica --list-models`). Its model ids use the `provider/model` form (for example `deepseek-official/deepseek-chat`), so select the full id from the list.
 
@@ -130,6 +136,10 @@ Model names are not shared across tools. After switching AI coding tools, the pr
 Tools marked ✓ can continue an existing session in a later run, provided the original session still exists and the run is executed by a runtime that can reach it. MiniMax Code 0.1.2 advertises no session-loading capability over ACP, so Multica starts a fresh MCode session for a later run.
 
 Multica stores the session identifier the tool returns. The next time work continues on the same issue, the runtime tries to resume that session; if it cannot, it starts a new session and keeps going. Pi stores a local session file path, so it depends more on the original computer and file.
+
+For the built-in Pi runtime, Multica-managed session files keep their history when a local-directory resource prepares a new worktree: Multica updates the recorded working directory before resuming the same session. Custom commands and sessions outside the managed store are not relocated.
+
+For Claude Code and the built-in Qoder CLI runtime, when a local-directory run continues on the same branch in a new worktree path, Multica copies the prior non-empty session transcript into the new directory's project store before resuming (for Qoder, `--config-dir` in `custom_args` overrides `QODER_CONFIG_DIR`, falling back to `~/.qoder`). Qoder CN CLI, custom Qoder commands, and empty transcripts do not migrate and start a fresh session instead.
 
 Retry and session-resumption rules are in [Runs](/tasks#manual-retry).
 

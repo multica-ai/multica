@@ -361,7 +361,7 @@ assert_start_api_collab() {
     launch_detached() {
       local arg wiring=""
       for arg in "$@"; do
-        case "$arg" in COLLAB_INTERNAL_URL=*) wiring="$arg" ;; esac
+        case "$arg" in COLLAB_INTERNAL_URL=*|COLLAB_CALLBACK_ADDR=*) wiring="${wiring:+$wiring }$arg" ;; esac
       done
       printf 'launch %s %s\n' "$1" "$wiring" >> "$events"
       printf '101\n' > "$(pid_file api)"
@@ -603,12 +603,16 @@ require_contains "$out" "make down C=daemon"
 # Commands launched through env-exec must not inherit the daemon-task identity
 # hints that make human/profile CLI commands reject --profile.
 write_manifest "clean-env-903" "$root_dir" 903
+# MULTICA_TASK_ENV_FILE counts as identity: the CLI reloads the task's
+# production token from it, replacing the local one.
 MULTICA_TASK_CONFIG_ROOT=/task/config \
 MULTICA_TASK_WORKSPACES_ROOT=/task/workspaces \
 MULTICA_WORKSPACES_ROOT=/owner/workspaces \
+MULTICA_TASK_ENV_FILE=/task/task-env.json \
   dev_env exec clean-env-903 -- sh -c '
     test -z "${MULTICA_TASK_CONFIG_ROOT:-}" &&
     test -z "${MULTICA_TASK_WORKSPACES_ROOT:-}" &&
+    test -z "${MULTICA_TASK_ENV_FILE:-}" &&
     test "$MULTICA_WORKSPACES_ROOT" = "$1" &&
     test "$MULTICA_DEV_ENV" = clean-env-903
   ' _ "$MULTICA_DEV_WORKSPACES_PARENT/multica_workspaces_dev-dev-env-test-903" \
@@ -688,12 +692,12 @@ assert_start_api old-commit aaa1111 "100 fp-now" "is ours but not commit bbb2222
 # restarts an api whose wiring no longer matches.
 assert_start_api_collab selected-new "api collab web" 0 - \
   "is not connected to collab on :14000; restarting it" \
-  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000' "http://localhost:14000"
+  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000 COLLAB_CALLBACK_ADDR=127.0.0.1:15000' "http://localhost:14000"
 assert_start_api_collab selected-wired "api collab web" 0 "http://localhost:14000" \
   "api already running on :18080" "" "http://localhost:14000"
 assert_start_api_collab running-unselected "api web" 1 "" \
   "is not connected to collab on :14000; restarting it" \
-  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000' "http://localhost:14000"
+  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000 COLLAB_CALLBACK_ADDR=127.0.0.1:15000' "http://localhost:14000"
 assert_start_api_collab gone "api web" 0 "http://localhost:14000" \
   "points at a collab service that is not running; restarting it" \
   $'stop api\nlaunch api COLLAB_INTERNAL_URL=' ""
@@ -707,9 +711,9 @@ stopped_in="$(bash -c 'source "$1"; stop_order api collab web daemon' _ "$root_d
 assert_collab_secret
 assert_start_collab running 200 1 0 "collab already running on :14000 (pid 200)" ""
 assert_start_collab hung 200 0 0 "is ours but not answering /health; restarting it" \
-  $'stop collab\nlaunch collab COLLAB_PORT=14000 MULTICA_API_URL=http://localhost:18080'
+  $'stop collab\nlaunch collab COLLAB_PORT=14000 MULTICA_API_URL=http://127.0.0.1:15000'
 assert_start_collab fresh "" 1 0 "collab serving ws://localhost:14000 (pid 200)" \
-  $'launch collab COLLAB_PORT=14000 MULTICA_API_URL=http://localhost:18080'
+  $'launch collab COLLAB_PORT=14000 MULTICA_API_URL=http://127.0.0.1:15000'
 assert_start_collab foreign 999 1 1 "Port 14000 is busy: pid 999" ""
 assert_component_state collab-running collab 200 - 1 running "pid 200"
 assert_component_state collab-busy collab 200 - 0 busy "not answering /health"
@@ -975,7 +979,7 @@ oneline_up() (
     printf 'gitdir: %s/.git-dir\n' "$checkout" > "$checkout/.git"
     cd "$checkout"
   else
-    printf 'FF_DOCS_V1=true\n%s' "${ONELINE_ENV:-}" > "$checkout/.env"
+    printf 'FF_ISSUE_DESCRIPTION_LIVE=true\n%s' "${ONELINE_ENV:-}" > "$checkout/.env"
   fi
   export MULTICA_DEV_HOME="$tmp_dir/dev-$(basename "$checkout")" MULTICA_DEV_TMPDIR="$tmp_dir/dev-tmp"
   export PATH="$oneline_bin:$PATH"
@@ -998,7 +1002,7 @@ oneline_up "$oneline_checkout" GO_ENV_LOG="$oneline_env_log" > "$out" 2>&1 || st
   [ "$BACKEND_PORT" = $((18080 + OFFSET)) ] || fail "one-line .env registered backend $BACKEND_PORT for slot $OFFSET"
   [ "$DB_NAME" = "multica_oneline_checkout_$OFFSET" ] || fail "one-line .env registered database $DB_NAME"
   [ "$DATABASE_URL" = "$(slot_url "$DB_NAME")" ] || fail "one-line .env registered DATABASE_URL $DATABASE_URL"
-  for line in FF_DOCS_V1=true "PORT=$BACKEND_PORT" "FRONTEND_PORT=$FRONTEND_PORT" "POSTGRES_DB=$DB_NAME" \
+  for line in FF_ISSUE_DESCRIPTION_LIVE=true "PORT=$BACKEND_PORT" "FRONTEND_PORT=$FRONTEND_PORT" "POSTGRES_DB=$DB_NAME" \
     "DATABASE_URL=$DATABASE_URL" "MULTICA_PUBLIC_URL=http://localhost:$BACKEND_PORT" \
     "LOCAL_UPLOAD_BASE_URL=http://localhost:$BACKEND_PORT" \
     "GOOGLE_REDIRECT_URI=http://localhost:$FRONTEND_PORT/auth/callback"; do

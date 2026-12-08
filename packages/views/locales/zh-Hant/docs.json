@@ -12,7 +12,8 @@
     "cancel": "取消",
     "history": "歷史",
     "more": "更多",
-    "copy_link": "複製連結"
+    "copy_link": "複製連結",
+    "open_folder": "開啟資料夾頁"
   },
   "errors": {
     "move": "無法移動項目",
@@ -36,7 +37,18 @@
   "tree": {
     "more": "{{title}} 的更多操作",
     "empty": "還沒有文件",
-    "new_doc_in": "在「{{title}}」中新增文件"
+    "new_doc_in": "在「{{title}}」中新增文件",
+    "empty_folder": "空資料夾",
+    "settings": "顯示與排序設定",
+    "sort_label": "排序方式",
+    "sort_manual": "團隊順序（手動）",
+    "sort_name": "依名稱 (A–Z)",
+    "sort_updated": "最近更新",
+    "sort_created": "建立時間",
+    "show_count": "顯示文件數量",
+    "collapse_all": "全部摺疊",
+    "expand_all": "全部展開",
+    "folder_name_placeholder": "資料夾名稱..."
   },
   "editor": {
     "placeholder": "開始寫，或輸入 / 叫出命令...",
@@ -46,6 +58,8 @@
     "save_failed": "儲存失敗 · 重試",
     "retry": "重試",
     "conflict": "{{name}} 已更新文件。草稿已保留，重新載入後繼續編輯。",
+    "too_long": "文件最多 {{max}} 個字元，目前 {{actual}} 個。縮短之前，修改不會儲存。",
+    "too_long_uncounted": "文件最多 {{max}} 個字元。縮短之前，修改不會儲存。",
     "reload": "載入最新版本",
     "draft": "保留的草稿",
     "unsaved_changes": "未儲存的修改",
@@ -59,7 +73,8 @@
     "title": "歷史",
     "current": "目前",
     "restore": "還原此版本",
-    "loading": "載入中..."
+    "loading": "載入中...",
+    "from_discussion": "來自評論：{{quote}}"
   },
   "not_found": {
     "title": "未找到該文件",
@@ -69,10 +84,6 @@
   "view_history": "查看歷史",
   "outline": "大綱",
   "link_copied": "連結已複製",
-  "unavailable": {
-    "title": "此工作區尚未啟用知識庫",
-    "description": "目前工作區尚未開啟知識庫。"
-  },
   "comments": {
     "title": "評論",
     "add": "評論",
@@ -80,6 +91,7 @@
     "resolved": "已解決 {{count}}",
     "close": "關閉評論",
     "quote_missing": "原文已修改，找不到劃線位置",
+    "quote_changed": "原文已修改",
     "reply_placeholder": "回覆，或 @ 某人…",
     "new_placeholder": "新增評論，或 @ 提及某人...",
     "submit": "評論",
@@ -96,6 +108,53 @@
       "save": "評論送出失敗",
       "delete": "評論刪除失敗",
       "resolve": "無法更新評論"
+    },
+    "run_waiting_retry": "等待重試"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "這個資料夾是空的",
+      "description": "在\"{{title}}\"裡新增文件，或從側欄把文件拖進來。"
+    },
+    "folder_not_found": {
+      "title": "找不到該資料夾",
+      "description": "它可能已被刪除。"
+    },
+    "load_error": {
+      "title": "無法載入知識庫",
+      "fallback": "發生問題，請重試。"
+    }
+  },
+  "intro": {
+    "title": "和 AI 代理一起維護團隊知識",
+    "description": "把上手清單、專案決策和維運手冊放在工作區裡。成員和 AI 代理都能讀寫，每次修改都能找回。",
+    "slides": {
+      "library": {
+        "title": "團隊知識放在一處",
+        "description": "文件和資料夾屬於整個工作區，每位成員都能開啟和編輯。"
+      },
+      "agents": {
+        "title": "@AI 代理，讓它接著寫",
+        "description": "選取一段文字發起評論並 @AI 代理，它會在討論裡回覆，也能直接修改文件。"
+      },
+      "history": {
+        "title": "每次修改都能找回",
+        "description": "歷史裡保留每個版本，看得到誰改了什麼，隨時還原。"
+      }
+    },
+    "art": {
+      "folder": "團隊",
+      "doc_title": "新人上手清單",
+      "doc_meta": "Mia · 編輯於 2 小時前",
+      "heading": "第一週",
+      "task_accounts": "開通 GitHub 和 Multica 帳號",
+      "task_guide": "讀完工程規範",
+      "task_issue": "領取第一個任務",
+      "quote": "回滾時先停掉 worker，再執行 migrate down。",
+      "comment": "把回滾步驟補完整，加上驗證指令",
+      "edited_doc": "修改了文件",
+      "change": "維運手冊 · 新增 4 個步驟",
+      "from_comment": "來自評論"
     }
   }
 }

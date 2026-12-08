@@ -58,12 +58,6 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND id = ANY(sqlc.arg('issue_ids')::uuid[])
   AND triage_state IS NOT NULL;
 
--- name: GetIssueTriageState :one
--- Answers "is this issue in Triage" for the queue door, which runs immediately
--- before an INSERT and must see the status its own transaction wrote. NULL is
--- an ordinary issue.
-SELECT triage_state FROM issue WHERE id = $1;
-
 -- name: GetIssueGCStatus :one
 SELECT workspace_id, status, updated_at
 FROM issue
@@ -123,20 +117,37 @@ FOR UPDATE;
 -- preserving user-authored bytes takes precedence over layout fidelity.
 -- This is asynchronous system materialization, not a new user action, so it
 -- intentionally preserves last_activity_at while still advancing revision.
-UPDATE issue
-SET description = CASE
-        WHEN sqlc.narg('base_description')::text IS NOT NULL
-             AND COALESCE(description, '') = sqlc.narg('base_description')::text
-            THEN sqlc.arg('description')::text
-        WHEN description IS NULL OR description = '' THEN sqlc.arg(markdown)
-        ELSE description || E'\n\n' || sqlc.arg(markdown)
-    END,
-    revision = revision + 1,
-    description_revision = description_revision + 1,
+-- The result is held to the description limit (max_chars, from
+-- fieldlimit.IssueDescriptionMaxChars), allowing one that does not grow a
+-- description already over it. When it does not fit, no row is returned: the
+-- attachments stay linked to the issue, only their Markdown is left out.
+WITH candidate AS MATERIALIZED (
+    -- Locked as the UPDATE below would lock it, so the result is computed
+    -- from the row being written rather than the statement's snapshot.
+    SELECT
+        src.id,
+        COALESCE(src.description, '') AS current_description,
+        CASE
+            WHEN sqlc.narg('base_description')::text IS NOT NULL
+                 AND COALESCE(src.description, '') = sqlc.narg('base_description')::text
+                THEN sqlc.arg('description')::text
+            WHEN src.description IS NULL OR src.description = '' THEN sqlc.arg(markdown)::text
+            ELSE src.description || E'\n\n' || sqlc.arg(markdown)::text
+        END AS next_description
+    FROM issue AS src
+    WHERE src.id = sqlc.arg(id)
+      AND src.workspace_id = sqlc.arg(workspace_id)
+    FOR NO KEY UPDATE
+)
+UPDATE issue AS i
+SET description = c.next_description,
+    revision = i.revision + 1,
+    description_revision = i.description_revision + 1,
     updated_at = now()
-WHERE id = sqlc.arg(id)
-  AND workspace_id = sqlc.arg(workspace_id)
-RETURNING *;
+FROM candidate c
+WHERE i.id = c.id
+  AND char_length(c.next_description) <= GREATEST(sqlc.arg(max_chars)::int, char_length(c.current_description))
+RETURNING i.*;
 
 -- name: LockIssueForDelete :one
 -- Issue deletion must collect every attachment URL after it has won the same
@@ -468,6 +479,9 @@ cleared_wakeup_receipts AS (
 cleared_wakeups AS (
  DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
 ),
+cleared_blockers AS (
+ DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
+),
 cleared_child_events AS (
  DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target) OR child_id IN (SELECT target.id FROM target)
 ),
@@ -520,6 +534,7 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
        i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE i.workspace_id = $1
+ AND (NOT sqlc.arg(blocked_only)::boolean OR issue_has_open_blockers(i.workspace_id,i.id))
   -- Negate only known terminal keys so an unknown legacy key remains visible.
   AND NOT (i.status = ANY(sqlc.arg('terminal_status_keys')::text[]))
   AND (sqlc.narg('priority')::text IS NULL OR i.priority = sqlc.narg('priority'))
@@ -674,20 +689,6 @@ WHERE workspace_id = $1
   AND origin_id = $3
 LIMIT 1;
 
--- name: CountCreatedIssueAssignees :many
--- Count assignees on issues created by a specific user.
-SELECT
-  assignee_type,
-  assignee_id,
-  COUNT(*)::bigint as frequency
-FROM issue
-WHERE workspace_id = $1
-  AND creator_id = $2
-  AND creator_type = 'member'
-  AND assignee_type IS NOT NULL
-  AND assignee_id IS NOT NULL
-GROUP BY assignee_type, assignee_id;
-
 -- name: ChildIssueProgress :many
 SELECT parent_issue_id,
        COUNT(*)::bigint AS total,
@@ -748,3 +749,24 @@ WHERE t.id = sqlc.arg(origin_id)::uuid
   AND t.originator_source = 'direct_human'
   AND (sqlc.arg(origin_type)::text = 'quick_create'
        OR (sqlc.arg(origin_type)::text = 'agent_create' AND t.trigger_evidence_kind = 'chat'));
+
+-- name: LockIssueForAssigneeReassign :one
+-- Locks the issue row inside a queued-task reassignment transaction so we check
+-- the live assignee (not a stale pre-tx read) before updating ownership.
+SELECT * FROM issue
+WHERE id = @id::uuid
+  AND workspace_id = @workspace_id::uuid
+FOR UPDATE;
+
+-- name: UpdateIssueAssigneeToAgent :one
+-- Atomically switches an issue's assignee to an agent when a direct-assign
+-- queued run is reassigned to another agent. Workspace_id guards tenancy.
+UPDATE issue
+SET assignee_type = 'agent',
+    assignee_id = @agent_id::uuid,
+    revision = revision + CASE WHEN assignee_type IS DISTINCT FROM 'agent' OR assignee_id IS DISTINCT FROM @agent_id::uuid THEN 1 ELSE 0 END,
+    last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
+    updated_at = now()
+WHERE id = @id::uuid
+  AND workspace_id = @workspace_id::uuid
+RETURNING *;

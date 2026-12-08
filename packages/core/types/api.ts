@@ -5,6 +5,7 @@ import type { Project, ProjectStatus } from "./project";
 
 // Issue API
 export interface CreateIssueRequest {
+ blocked_by?: string[];
   title: string;
   description?: string;
   status?: IssueStatus;
@@ -51,6 +52,8 @@ export type CreateCommentSubIssueRequest =
   | CreateCommentSubIssueAgentRequest;
 
 export interface UpdateIssueRequest {
+ blocked_by?: string[];
+ remove_blocked_by?: string[];
   /** Legacy aggregate compare-and-swap token. New text editors use field
    * baselines so unrelated issue activity does not reject their edits. */
   expected_revision?: number;
@@ -187,6 +190,7 @@ export interface IssueTriggerPreview {
 }
 
 export interface ListIssuesParams {
+ blocked?: boolean;
   limit?: number;
   offset?: number;
   workspace_id?: string;
@@ -210,8 +214,7 @@ export interface ListIssuesParams {
   assignee_ids?: string[];
   /**
    * Narrow to issues assigned to the given actor kinds (member / agent /
-   * squad). Same semantics as `ListGroupedIssuesParams.assignee_types` —
-   * powers the workspace Members/Agents tabs server-side.
+   * squad) — powers the workspace Members/Agents tabs server-side.
    */
   assignee_types?: IssueAssigneeType[];
   creator_id?: string;
@@ -277,62 +280,8 @@ export interface IssueActorRef {
   id: string;
 }
 
-export interface ListGroupedIssuesParams {
-  group_by: "assignee";
-  limit?: number;
-  offset?: number;
-  workspace_id?: string;
-  statuses?: IssueStatus[];
-  priorities?: IssuePriority[];
-  assignee_types?: IssueAssigneeType[];
-  assignee_id?: string;
-  assignee_ids?: string[];
-  creator_id?: string;
-  created_by_user_id?: string;
-  project_id?: string;
-  /** See `ListIssuesParams.involves_user_id` — same semantics. */
-  involves_user_id?: string;
-  /** JSONB containment filter on `issue.metadata`. AND across keys. */
-  metadata?: IssueMetadata;
-  /** Custom-property filter: definition id → accepted values (option ids or
-   *  "true"/"false" for checkbox; a plain string is exact equality, an
-   *  operator object narrows it). OR within a definition, AND across. */
-  properties?: Record<string, PropertyFilterValue[]>;
-  assignee_filters?: IssueActorRef[];
-  include_no_assignee?: boolean;
-  creator_filters?: IssueActorRef[];
-  project_ids?: string[];
-  include_no_project?: boolean;
-  label_ids?: string[];
-  group_assignee_type?: IssueAssigneeType | "none";
-  group_assignee_id?: string;
-  date_field?: "created_at" | "updated_at";
-  date_start?: string;
-  date_end?: string;
-  sort_by?:
-    | "position"
-    | "status"
-    | "priority"
-    | "title"
-    | "created_at"
-    | "updated_at"
-    | "last_activity"
-    | "start_date"
-    | "due_date"
-    | `property:${string}`;
-  sort_direction?: "asc" | "desc";
-}
-
 /** Raw backend response shape for `GET /api/issues`. */
 export interface ListIssuesResponse {
-  issues: Issue[];
-  total: number;
-}
-
-export interface IssueAssigneeGroup {
-  id: string;
-  assignee_type: IssueAssigneeType | null;
-  assignee_id: string | null;
   issues: Issue[];
   total: number;
 }
@@ -347,7 +296,7 @@ export type IssueTableScope =
   | { kind: "creator"; actor: IssueActorRef }
   | { kind: "my"; relation: "assigned" | "created" | "involved" | "any" };
 
-export type IssueTableRelation = "assigned" | "created" | "my_agents" | "subscribed";
+export type IssueTableRelation = "assigned" | "created" | "my_agents" | "subscribed" | "blocked";
 
 export type IssueTableNegatableFilter =
   | "statuses"

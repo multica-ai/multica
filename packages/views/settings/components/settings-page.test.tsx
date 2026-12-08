@@ -61,10 +61,16 @@ vi.mock("./keyboard-shortcuts-tab", stub("KeyboardShortcutsTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
 vi.mock("./mcp-tab", stub("McpTab"));
 vi.mock("./billing-tab", stub("BillingTab"));
+// The search index reads cached notification preferences; the shell has none.
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQuery: () => ({ data: undefined }),
+}));
 
 const shell = vi.hoisted(() => ({
   appsAvailable: false,
-  role: "owner" as "owner" | "admin" | "member",
+  role: "owner" as "owner" | "admin" | "member" | "guest" | null,
+  roleLoading: false,
 }));
 vi.mock("../../common/use-composio-available", () => ({
   useComposioAvailable: () => shell.appsAvailable,
@@ -78,7 +84,7 @@ vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (url: string | null | undefined) => url ?? null,
 }));
 vi.mock("@multica/core/permissions", () => ({
-  useCurrentMember: () => ({ role: shell.role, isLoading: false }),
+  useCurrentMember: () => ({ role: shell.role, isLoading: shell.roleLoading }),
 }));
 vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "user-1", name: "Ada Lovelace", avatar_url: null } };
@@ -132,6 +138,7 @@ beforeEach(() => {
   navigationState.search = "";
   shell.appsAvailable = false;
   shell.role = "owner";
+  shell.roleLoading = false;
   tabs.channelDetail = false;
   configStore.getState().setFeatureFlags({});
   replace.mockClear();
@@ -333,6 +340,23 @@ describe("SettingsPage workspace subscription feature flag", () => {
 
     expect(screen.getByRole("link", { name: "Billing" })).toBeInTheDocument();
     expect(screen.getByText("BillingTab")).toBeInTheDocument();
+  });
+
+  it("does not mount Billing for a guest, even before the role is known", () => {
+    navigationState.search = "tab=billing";
+    configStore.getState().setFeatureFlags({
+      [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true,
+    });
+    shell.role = null;
+    shell.roleLoading = true;
+
+    const { rerender } = renderWithI18n(<SettingsPage />);
+    expect(screen.queryByText("BillingTab")).not.toBeInTheDocument();
+
+    shell.role = "guest";
+    shell.roleLoading = false;
+    rerender(<SettingsPage />);
+    expect(screen.queryByText("BillingTab")).not.toBeInTheDocument();
   });
 });
 

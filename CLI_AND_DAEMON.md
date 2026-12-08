@@ -97,7 +97,7 @@ Authenticate using a personal access token directly. Useful for headless environ
 multica auth status
 ```
 
-Shows your current server and user when the token can be verified. If verification fails, check the reported error before signing in again.
+Shows your current server and user when the token can be verified. On self-hosted servers that report a build version (`server_version` in `/api/config`), the `Server:` line appends that version and prints a warning to stderr when the CLI is a newer release than the server (commands that require newer server features also name both versions in their update-the-server errors). If verification fails, check the reported error before signing in again.
 
 ### Logout
 
@@ -186,11 +186,11 @@ hint when nothing is registered, and otherwise stays out of the way.
 Each entry runs `multica daemon start --foreground` for that profile — named
 profiles get their own entry, so several daemons on one machine never collide.
 Daemon settings are read from the profile's config (`multica config set ...`)
-at start. Shell environment variables do **not** travel into a login session:
-only `PATH` is snapshotted at registration (and refreshed while Multica owns
-the entry), which is what keeps agent CLIs installed via Homebrew, nvm, or a
-user bin directory discoverable — persist everything else with
-`multica config set` or your user environment. On Linux, `enable` also tells
+at start. On Windows, the daemon inherits the environment of the user signing
+in. Add agent CLI directories to your Windows user `PATH` so the daemon can
+find them at login. On macOS and Linux, registration captures `PATH` from the
+shell and refreshes it when Multica rewrites the entry. Set other environment
+variables in your user environment. On Linux, `enable` also tells
 you (it does not run it for you) how to `loginctl enable-linger $USER` so a
 headless machine starts the unit at boot rather than at first login.
 
@@ -300,7 +300,7 @@ The daemon auto-detects these AI CLIs on your PATH:
 | [Amp](https://ampcode.com/docs/cli) | `amp` | Local `amp --execute --stream-json`; requires an access token in `AMP_API_KEY` for unattended execution. Model configuration selects an Amp mode. Managed MCP and live supplements are unsupported. |
 | [Factory Droid](https://docs.factory.com/droid-exec/overview) | `droid` | Native CLI 1.8.0+, `droid exec` with stream-json; sign in or set `FACTORY_API_KEY`. Uses `--auto high`; Multica-managed MCP and live supplements are unsupported. |
 | [QwenPaw](https://github.com/agentscope-ai/QwenPaw) | `qwenpaw` | QwenPaw ACP coding agent (ACP via `qwenpaw acp`; model is fixed by its own configuration) |
-| [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) | `mcode` | MiniMax Code ACP coding agent (ACP via `mcode acp`; model is managed by MCode) |
+| [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) | `mcode` | MiniMax Code ACP coding agent (ACP via `mcode acp`; supports model/thinking-effort selection and run steering on 0.7.4+) |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | `dsh` | DeepSeek Harness (`dsh --profile multica --stdio`; requires the Multica runtime profile to be installed; reads AGENTS.md and .dsh/skills/) |
 
 You need at least one installed. The daemon registers each detected CLI as an available runtime.
@@ -379,7 +379,10 @@ Daemon behavior is configured via flags or environment variables:
 | Poll interval | `--poll-interval` | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` (catch-up fallback; WebSocket wake signals deliver work sooner) |
 | Healthy WebSocket claim poll upper bound | `--ws-claim-poll-interval` | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` (configured independently of `--poll-interval`; downward jitter makes the normal interval `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval) |
 | Heartbeat interval | `--heartbeat-interval` | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` |
-| Daemon log level | — | `LOG_LEVEL` | `debug` |
+| Daemon log level | — | `LOG_LEVEL` | `debug` (or persist per profile with `multica config set log_level <level>`; `LOG_LEVEL` takes precedence) |
+| Daemon log max size (MB) | — | `MULTICA_DAEMON_LOG_MAX_SIZE_MB` | `20` (or persist per profile with `daemon_log_max_size_mb`) |
+| Daemon log max backups | — | `MULTICA_DAEMON_LOG_MAX_BACKUPS` | `5` (or persist per profile with `daemon_log_max_backups`) |
+| Daemon log max age (days) | — | `MULTICA_DAEMON_LOG_MAX_AGE_DAYS` | `30` (or persist per profile with `daemon_log_max_age_days`) |
 | Agent timeout | `--agent-timeout` | `MULTICA_AGENT_TIMEOUT` | `0` (no cap; bounded by the watchdogs) |
 | Agent idle watchdog | — | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the whole watchdog suite) |
 | Agent tool watchdog | — | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
@@ -516,7 +519,7 @@ If a configured server produces no tools, check the daemon log for those warning
 
 The daemon launches QwenPaw as `qwenpaw acp --workspace <per-task dir>`. It writes the task brief to `AGENTS.md`, and materialises the run's bound skills into `<per-task dir>/skills/` plus a `skill.json` manifest, so QwenPaw discovers them through its own workspace skill discovery. `acp` and `--workspace` are reserved: `custom_args` cannot override them. QwenPaw is the one runtime with no `MULTICA_QWENPAW_MODEL`: its `session/set_model` writes to a shared, persistent agent config rather than the session, so Multica never sends it a model and leaves that choice to QwenPaw's own configuration.
 
-The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. MCode owns model selection and currently advertises `loadSession: false`; Multica therefore starts a fresh MCode session when a later run cannot load the saved session.
+The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. The model picker lists the models and `thinkingEffort` levels reported by `mcode acp` (verified on 0.7.4; an older CLI that advertises neither leaves the picker empty) and applies the selected model and thinking level to the session. Run steering uses `mcode/session/steer` on MCode 0.7.4+. MCode still advertises `loadSession: false`, so a later run falls back to a fresh session.
 
 #### Hermes agent memory
 
@@ -543,7 +546,7 @@ Consequences worth knowing:
 - **Concurrent tasks of one agent are last-writer-wins.** Hermes rewrites its memory files whole, so two tasks writing memory at the same time can overwrite each other.
 - **Every Hermes agent gets the overlay in practice**, so every one of them gets a persistent memory store. The daemon builds the overlay only when a task carries skills, but the server appends Multica's built-in skills to every agent's skill set (`LoadAgentSkillBundles`), so that list is never empty — leaving an agent's own skill list empty does not opt out of the overlay, and is not a way to keep using the host's `~/.hermes/memories`.
 
-`MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, and `MULTICA_QWENPAW_ARGS` are parsed with POSIX shellword quoting, so values such as `--model "gpt-5.1 codex" --sandbox read-only` are split like a shell command line. Agent arguments are applied in this order: hardcoded Multica defaults, daemon-wide env defaults, then per-agent `custom_args` from the task.
+`MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS` are parsed with POSIX shellword quoting, so values such as `--model "gpt-5.1 codex" --sandbox read-only` are split like a shell command line. Agent arguments are applied in this order: hardcoded Multica defaults, daemon-wide env defaults, then per-agent `custom_args` from the task.
 
 ### Self-Hosted Server
 
@@ -643,7 +646,9 @@ multica workspace member list <workspace-id>
 
 ```bash
 multica issue list
+multica issue list --include-closed
 multica issue list --status in_progress
+multica issue list --blocked
 multica issue list --priority urgent --assignee "Agent Name"
 multica issue list --assignee-id 5fb87ac7-23b5-4a7a-81fa-ed295a54545d
 multica issue list --full-id
@@ -654,7 +659,9 @@ multica issue list --output json --fields=id,title,status,priority  # narrow the
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 
-Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
+By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
+
+Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
@@ -710,9 +717,12 @@ multica issue get <id> --resolve-properties   # property names beside the ids, a
 ```bash
 multica issue create --title "Fix login bug" --description "..." --priority high --assignee "Lambda"
 multica issue create --title "Fix login bug" --assignee-id 5fb87ac7-23b5-4a7a-81fa-ed295a54545d
+multica issue create --title "Ship release" --assignee "Lambda" --status todo --blocked-by MUL-101 --blocked-by MUL-102
 ```
 
-Flags: `--title` (required), `--description`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--project`, `--due-date`. Pass `--assignee-id <uuid>` (mutually exclusive with `--assignee`) when scripting against the IDs returned by `multica workspace member list --output json` / `multica agent list --output json`.
+Flags: `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate`, `--pr-auto-complete`. Pass `--assignee-id <uuid>` (mutually exclusive with `--assignee`) when scripting against the IDs returned by `multica workspace member list --output json` / `multica agent list --output json`.
+
+For issues with unfinished blockers (`--blocked-by`, or earlier `--stage` siblings under the same parent), creating, assigning, or changing status does not start an agent run until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed. Once unblocked, a non-`backlog` issue starts automatically (or notifies a member assignee); a `backlog` issue stays parked until it leaves `backlog`. `issue get --output json` includes `blocked_by` (each with `via: "manual"` or `"stage"`), `blocked_count`, and `blocking` (issues waiting on this one). Direct @-mentions and comment replies still start runs while blockers remain.
 
 ### Update Issue
 
@@ -720,12 +730,14 @@ Flags: `--title` (required), `--description`, `--status`, `--priority`, `--assig
 multica issue update <id> --title "New title" --priority urgent
 multica issue update <id> --position 4.5
 multica issue update <id> --attachment revised.png
+multica issue update <id> --blocked-by MUL-101 --remove-blocked-by MUL-99
 multica issue update <id> --description-file ./desc.md --description-base-revision <rev>
 multica issue edit-description <id> --old "Status: draft" --new "Status: ready"
 ```
 
 `--position` sets the raw ordering value within the board column (lower sorts first). For relative moves, `issue reorder` is easier because it works out the value for you.
-`--attachment` uploads a local file and appends its Markdown reference to the end of the issue description. Repeat the flag to attach multiple files. To replace an existing image, also use `--description-file` to remove the old reference from the description.
+`--blocked-by` and `--remove-blocked-by` (both repeatable; issue key or UUID) add or remove manual blockers. Stage blockers follow `--stage` and `--parent` and cannot be removed with `--remove-blocked-by`.
+`--attachment` uploads a local file and appends its Markdown reference to the end of the issue description. Repeat the flag to attach multiple files. To replace an existing image, also remove the old reference with `multica issue edit-description <id> --old <old reference> --new ""`.
 `--description-base-revision` takes the `description_revision` from `multica issue get` and refuses stale description overwrites with HTTP 409 if the description changed since that revision.
 To change part of a description without rewriting the whole body, use `multica issue edit-description <id>` with `--old` / `--old-file` and `--new` / `--new-file` (add `--replace-all` to replace every occurrence; otherwise `--old` must match exactly once).
 
@@ -832,7 +844,7 @@ multica issue comment list <issue-id> --recent 10 \
 multica issue comment list <issue-id> --thread <comment-id> --tail 30 \
     --since <RFC3339-timestamp>
 
-# Add a comment
+# Add a comment (at most 65,536 characters; attach longer content with --attachment)
 multica issue comment add <issue-id> --content "Looks good, merging now"
 
 # Reply to a specific comment
@@ -845,9 +857,21 @@ multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 # run. Prints per run whether it was steered.
 multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 
+# Supply an explicit idempotency key so retrying after a timeout or lost
+# connection returns the already-saved comment instead of posting twice.
+# Inside an agent run, the CLI derives this key automatically from the run,
+# issue, parent, content, steer flags, and attachments.
+multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
+
+# Pin or unpin a comment (at most 3 per issue; returned as pinned_comments by issue get)
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
+
 # Delete a comment
 multica issue comment delete <comment-id>
 ```
+
+Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 
 **`--before` / `--before-id` semantics depend on the paging mode**, by
 design — same flag, different scope:
@@ -1119,9 +1143,17 @@ Shows config file path, server URL, app URL, and default workspace.
 multica config set server_url https://api.example.com
 multica config set app_url https://app.example.com
 multica config set workspace_id <workspace-id>
+
+# Persist daemon log level and rotation settings per profile
+multica config set log_level info
+multica config set daemon_log_max_size_mb 50
+multica config set daemon_log_max_backups 10
+multica config set daemon_log_max_age_days 14
 ```
 
 `config set workspace_id <id>` is the low-level interface — it writes the value verbatim without checking that the workspace exists or that you have access. Prefer `multica workspace switch <id|slug>` for day-to-day workspace changes; it does both checks before saving.
+
+Daemon profile keys (`device_name`, `runtime_name`, `workspaces_root`, `max_concurrent_tasks`, `poll_interval`, `ws_claim_poll_interval`, `heartbeat_interval`, `log_level`, `daemon_log_max_size_mb`, `daemon_log_max_backups`, `daemon_log_max_age_days`, `agent_timeout`, `agent_idle_watchdog`, `agent_tool_watchdog`, `codex_semantic_inactivity_timeout`, `codex_handshake_timeout`, `disable_auto_update`, `auto_update_check_interval`, `disable_auto_reload`) are read when the daemon starts. Pass `""` to clear a saved setting. Precedence is `--flag` > environment variable (`MULTICA_*` or `LOG_LEVEL`) > `config.json` > built-in default.
 
 ## Autopilot Commands
 
@@ -1203,6 +1235,19 @@ multica autopilot runs <id>
 multica autopilot runs <id> --limit 50 --output json
 ```
 
+### Webhook Deliveries
+
+```bash
+multica autopilot deliveries <id>
+multica autopilot deliveries <id> --limit 50 --output json
+```
+
+Every webhook request the autopilot received, newest first — including
+`ignored` ones that created no run and so never appear in `runs`. The table
+shows `REASON` (`reason_code`) and `ERROR`; `--output json` also carries
+`payload_condition_failure`, the condition that rejected a `payload_filtered`
+delivery and the payload value it saw.
+
 ### Schedule Triggers
 
 ```bash
@@ -1223,13 +1268,20 @@ The CLI exposes cron-based `schedule` triggers via `trigger-add`, and `webhook`
 triggers via `trigger-add --kind webhook` plus `trigger-rotate-url`. The data model
 also defines an `api` kind, which is not surfaced here.
 
-### Webhook Event and Action Filters
+### Webhook Event, Action, and Payload Filters
 
-Use a JSON file to configure the same event/action filters as the web UI:
+Use a JSON file to configure the same event, action, and optional payload-field `conditions` filters as the web UI:
 
 ```json
 [
   {"event": "pull_request_review", "actions": ["submitted"]},
+  {
+    "event": "pull_request",
+    "conditions": [
+      {"path": "pull_request.draft", "op": "equals", "value": false},
+      {"path": "pull_request.base.ref", "op": "equals", "value": "main"}
+    ]
+  },
   {"event": "push"}
 ]
 ```
@@ -1243,8 +1295,11 @@ multica autopilot get <autopilot-id> --output json
 ```
 
 An event without `actions` (or with an empty actions array) accepts every action
-for that event. Filters apply only to webhook triggers; schedule triggers reject
-them. The server validates the filters using the same rules as UI submissions.
+for that event. Each row supports up to 20 payload `conditions` (field path up
+to 256 characters; `in` list up to 100 values), using the same operators and
+matching rules as the app. Filters apply only to webhook triggers; schedule
+triggers reject them. The server validates the filters using the same rules as
+UI submissions.
 
 Omitting `--event-filters-file` on update preserves the saved filters. Replacing
 filters requires a nonempty array; `null`, an empty array, unknown fields, and
@@ -1255,8 +1310,112 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 ```
 
 `--clear-event-filters` cannot be combined with `--event-filters-file`. Creation
-without a filter file accepts all events. These flags configure existing event
-and action matching; they do not add payload-field conditions.
+without a filter file accepts all events.
+
+## Squads
+
+Manage squads, collaboration handoff modes, member rosters, and generated member briefs:
+
+```bash
+# List and inspect squads (get shows the current handoff mode)
+multica squad list
+multica squad get <squad-id>
+
+# Create and configure a squad
+multica squad create --name "Product Delivery" --leader <agent-name-or-id>
+multica squad update <squad-id> --handoff-mode direct
+multica squad update <squad-id> --instructions "Route DB tasks to Alice and UI to Bob."
+
+# Manage members
+multica squad member list <squad-id>
+multica squad member add <squad-id> --member-id <agent-or-member-id> --type agent --role "Owns frontend"
+multica squad member set-role <squad-id> --member-id <agent-or-member-id> --role "Owns backend and migrations"
+multica squad member remove <squad-id> --member-id <agent-or-member-id>
+
+# Preview the squad context each agent member receives (requires squad manage permission)
+multica squad briefs <squad-id>
+multica squad briefs <squad-id> --agent <agent-name-or-id>
+
+# Record a leader evaluation on an issue
+multica squad activity <issue-id> action --reason "Delegated implementation to Frontend Agent"
+
+# Archive a squad (transfers active issues, autopilots, and workflow steps to the former leader)
+multica squad delete <squad-id>
+```
+
+Member type flags default to `agent`; pass `--type member` to `squad member add` / `remove`, or `--member-type member` to `squad member set-role`, for a human member.
+
+`--handoff-mode` accepts `leader` (default: a member reply returns to the leader unless it `@`-mentions an agent or squad, which then runs instead) or `direct` (members hand work to the next member by `@`-mentioning them directly without waking the leader; fixed guardrails return the issue to the leader after 3 back-and-forth rounds, 20 member handoffs in 24 hours, a failed member run, or a reply naming no next owner).
+
+## Quick Actions
+
+Manage and run saved quick actions (reusable prompts with an optional agent or squad target) from the CLI:
+
+```bash
+# List active quick actions (add --include-archived to include archived ones)
+multica quick-action list
+multica quick-action list --include-archived --full-id --output json
+
+# Inspect one action by UUID, unique UUID prefix, or exact name (case-insensitive)
+multica quick-action get "Code Review"
+
+# Create a quick action (--visibility defaults to private; omit --agent/--squad for targetless)
+multica quick-action create --name "Code Review" --agent Reviewer --prompt-file ./review.md
+multica quick-action create --name "Handoff" --squad "Backend Squad" --visibility public --prompt "Take over from here."
+
+# Update, archive, restore (alias: unarchive), or permanently delete
+multica quick-action update "Code Review" --squad "Review Squad"
+multica quick-action update "Code Review" --clear-target
+multica quick-action archive "Code Review"
+multica quick-action restore "Code Review"
+multica quick-action delete "Code Review"
+
+# Run a quick action on an issue (or preview without posting)
+multica quick-action run "Code Review" MUL-123 --dry-run
+multica quick-action run "Code Review" MUL-123
+```
+
+Creating, updating, archiving, restoring, and deleting quick actions require a human member (`--visibility public` requires workspace `owner` or `admin` and a publicly invocable target). During an agent run, private quick actions are reachable only when the run was started by their creator on a runtime that member still owns; runs started by another member see only public actions.
+
+## Docs
+
+Manage workspace docs, folders, version history, and doc discussions:
+
+```bash
+# List docs and folders, search titles and content, or read a doc
+multica doc list
+multica doc search "onboarding" --limit 20
+multica doc get <doc-id>
+multica doc get <doc-id> --output content     # Markdown body only
+
+# Create, replace quoted text (safe while people are editing), or update a full doc
+multica doc create --title "Runbook" --folder <folder-id> --content-file ./runbook.md --message "Initial draft"
+multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
+multica doc update <doc-id> --base-revision <revision> --content-file ./runbook.md
+
+# Move a doc into a folder or back to the top level
+multica doc move <doc-id> --folder <folder-id>
+multica doc move <doc-id> --folder root
+
+# Read version history or restore an earlier version (creates a new version)
+multica doc history <doc-id>
+multica doc history <doc-id> --version 3 --output content
+multica doc restore <doc-id> --version 3 --base-revision <revision>
+
+# Read discussions and reply in an existing thread
+multica doc comment list <doc-id> [--thread <comment-id>] [--include-resolved]
+multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
+
+# Manage folders
+multica doc folder list
+multica doc folder create --title "Runbooks" [--parent <folder-id>|root]
+multica doc folder update <folder-id> --title "Engineering Runbooks"
+multica doc folder move <folder-id> --parent <folder-id>|root
+```
+
+`doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
+
+A workspace doc holds at most 65,536 characters (Unicode code points) across `doc create`, `doc update`, `doc edit`, and `doc restore`; longer writes are rejected with HTTP 413 (`field_too_long`). A longer doc saved before this limit can still be edited and shortened (not made longer), and bypasses live co-editing until it is under the limit.
 
 ## Other Commands
 
@@ -1420,8 +1579,13 @@ last-write-wins behavior for older scripts.
 
 ### Custom runtime compatibility targets
 
-Create custom Oh-My-Pi profiles with `multica runtime profile create --runtime-type omp --command-name omp --display-name "Custom Oh-My-Pi"`.
-The immutable `runtime_type` selects model discovery, skills paths, and launch behavior;
-the server derives `protocol_family` (`pi` for `omp`). Custom command/path overrides and
-fixed arguments still apply, and the runtime retains its custom-profile provenance.
-Existing profiles and the legacy `--protocol-family` flag retain their original target.
+Create custom profiles with `multica runtime profile create`, passing `--runtime-type` to choose the compatible tool (the legacy `--protocol-family` flag still works, and the server derives `protocol_family` — for example `pi` for `omp`):
+
+```bash
+multica runtime profile create --runtime-type omp --command-name omp \
+  --display-name "Custom Oh-My-Pi" --fixed-args '["--flag","value"]'
+multica runtime profile update <profile-id> --fixed-args '[]'
+multica runtime profile list
+```
+
+The immutable `runtime_type` selects model discovery, skills paths, and launch behavior, and the runtime retains its custom-profile provenance. `--command-name` takes the executable only; `--fixed-args` takes a JSON array of strings (the same convention as `agent --custom-args`, rejecting `null`, non-arrays, and non-string items before sending a request). On `update`, omitting `--fixed-args` — including when changing `--command-name` — leaves stored fixed arguments untouched, while `--fixed-args '[]'` clears them. `runtime profile list` displays a `FIXED_ARGS` column. `create` binds the profile to this machine by default (`MULTICA_DAEMON_ID` when set, otherwise this machine's daemon ID); `--daemon-id <id>` targets another registered local machine, and `update --daemon-id <id>` binds a legacy unscoped profile. Existing profiles and the legacy `--protocol-family` flag retain their original target.

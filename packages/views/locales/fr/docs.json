@@ -12,7 +12,8 @@
     "cancel": "Annuler",
     "history": "Historique",
     "more": "Plus",
-    "copy_link": "Copier le lien"
+    "copy_link": "Copier le lien",
+    "open_folder": "Ouvrir le dossier"
   },
   "errors": {
     "move": "Impossible de déplacer l'élément",
@@ -36,7 +37,18 @@
   "tree": {
     "more": "Plus d'actions pour {{title}}",
     "empty": "Aucun document",
-    "new_doc_in": "Nouveau document dans {{title}}"
+    "new_doc_in": "Nouveau document dans {{title}}",
+    "empty_folder": "Dossier vide",
+    "settings": "Paramètres d'affichage",
+    "sort_label": "Ordre",
+    "sort_manual": "Ordre de l'équipe (manuel)",
+    "sort_name": "Nom (A–Z)",
+    "sort_updated": "Modifié récemment",
+    "sort_created": "Date de création",
+    "show_count": "Afficher le nombre",
+    "collapse_all": "Tout réduire",
+    "expand_all": "Tout développer",
+    "folder_name_placeholder": "Nom du dossier..."
   },
   "editor": {
     "placeholder": "Écrivez, ou tapez / pour les commandes...",
@@ -46,6 +58,8 @@
     "save_failed": "Non enregistré · Réessayer",
     "retry": "Réessayer",
     "conflict": "{{name}} a modifié le document. Votre brouillon est conservé. Rechargez pour continuer.",
+    "too_long": "Un document peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Les modifications ne sont pas enregistrées tant que vous ne l’avez pas raccourci.",
+    "too_long_uncounted": "Un document peut contenir jusqu’à {{max}} caractères. Les modifications ne sont pas enregistrées tant que vous n’avez pas raccourci celui-ci.",
     "reload": "Recharger la dernière version",
     "draft": "Votre brouillon conservé",
     "unsaved_changes": "Modifications non enregistrées",
@@ -59,7 +73,8 @@
     "title": "Historique",
     "current": "Actuelle",
     "restore": "Restaurer cette version",
-    "loading": "Chargement..."
+    "loading": "Chargement...",
+    "from_discussion": "Depuis le commentaire : {{quote}}"
   },
   "not_found": {
     "title": "Document introuvable",
@@ -69,10 +84,6 @@
   "view_history": "Voir l'historique",
   "outline": "Plan",
   "link_copied": "Lien copié",
-  "unavailable": {
-    "title": "Documents n'est pas activé dans cet espace de travail",
-    "description": "Documents n'est pas activé dans cet espace de travail."
-  },
   "comments": {
     "title": "Commentaires",
     "add": "Commenter",
@@ -80,6 +91,7 @@
     "resolved": "Résolus {{count}}",
     "close": "Fermer les commentaires",
     "quote_missing": "Le texte commenté a été modifié",
+    "quote_changed": "Texte modifié",
     "reply_placeholder": "Répondre, ou mentionner avec @…",
     "new_placeholder": "Ajouter un commentaire, ou @ pour mentionner quelqu'un...",
     "submit": "Commenter",
@@ -97,6 +109,53 @@
       "save": "Impossible de publier le commentaire",
       "delete": "Impossible de supprimer le commentaire",
       "resolve": "Impossible de mettre à jour le commentaire"
+    },
+    "run_waiting_retry": "En attente d'une nouvelle tentative"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Ce dossier est vide",
+      "description": "Créez un document dans \"{{title}}\" ou glissez-en un depuis la barre latérale."
+    },
+    "folder_not_found": {
+      "title": "Dossier introuvable",
+      "description": "Il a peut-être été supprimé."
+    },
+    "load_error": {
+      "title": "Impossible de charger les documents",
+      "fallback": "Une erreur s'est produite. Réessayez."
+    }
+  },
+  "intro": {
+    "title": "Entretenez le savoir de l'équipe avec vos agents",
+    "description": "Rassemblez checklists d'intégration, décisions de projet et procédures d'exploitation dans votre espace de travail. Membres et agents peuvent les lire et les modifier, et chaque changement peut être restauré.",
+    "slides": {
+      "library": {
+        "title": "Le savoir de l'équipe au même endroit",
+        "description": "Les documents et dossiers appartiennent à tout l'espace de travail. Chaque membre peut les ouvrir et les modifier."
+      },
+      "agents": {
+        "title": "@ un agent pour continuer",
+        "description": "Commentez un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
+      },
+      "history": {
+        "title": "Chaque changement se restaure",
+        "description": "L'historique garde chaque version : voyez qui a changé quoi et restaurez-la."
+      }
+    },
+    "art": {
+      "folder": "Équipe",
+      "doc_title": "Checklist d'intégration",
+      "doc_meta": "Mia · modifié il y a 2 heures",
+      "heading": "Première semaine",
+      "task_accounts": "Créer les comptes GitHub et Multica",
+      "task_guide": "Lire le guide d'ingénierie",
+      "task_issue": "Prendre une première tâche",
+      "quote": "Avant un rollback, arrêtez les workers, puis lancez migrate down.",
+      "comment": "complète les étapes de rollback et ajoute une commande de vérification",
+      "edited_doc": "a modifié le document",
+      "change": "Procédure · 4 étapes ajoutées",
+      "from_comment": "Depuis un commentaire"
     }
   }
 }

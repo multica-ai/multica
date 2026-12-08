@@ -83,13 +83,6 @@ export const STATUS_LABEL: Record<BuiltInIssueStatus, string> = {
   cancelled: "issues:status.cancelled",
 };
 
-export const CATEGORY_LABEL: Record<IssueStatusCategory, string> = {
-  unstarted: "issues:category.unstarted",
-  started: "issues:category.started",
-  done: "issues:category.done",
-  closed: "issues:category.closed",
-};
-
 export const PRIORITY_LABEL: Record<IssuePriority, string> = {
   none: "issues:priority.none",
   low: "issues:priority.low",

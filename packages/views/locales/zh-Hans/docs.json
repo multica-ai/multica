@@ -12,7 +12,8 @@
     "cancel": "取消",
     "history": "历史",
     "more": "更多",
-    "copy_link": "复制链接"
+    "copy_link": "复制链接",
+    "open_folder": "打开文件夹页"
   },
   "errors": {
     "move": "移动失败",
@@ -36,7 +37,18 @@
   "tree": {
     "more": "{{title}} 的更多操作",
     "empty": "还没有文档",
-    "new_doc_in": "在\"{{title}}\"中新建文档"
+    "new_doc_in": "在\"{{title}}\"中新建文档",
+    "empty_folder": "空文件夹",
+    "settings": "显示与排序设置",
+    "sort_label": "排序方式",
+    "sort_manual": "团队顺序（手动）",
+    "sort_name": "按名称 (A–Z)",
+    "sort_updated": "最近更新",
+    "sort_created": "创建时间",
+    "show_count": "显示文档数量",
+    "collapse_all": "全部折叠",
+    "expand_all": "全部展开",
+    "folder_name_placeholder": "文件夹名称..."
   },
   "editor": {
     "placeholder": "开始写，或输入 / 调出命令...",
@@ -46,6 +58,8 @@
     "save_failed": "保存失败 · 重试",
     "retry": "重试",
     "conflict": "{{name}} 已更新文档。草稿已保留，刷新后继续编辑。",
+    "too_long": "文档最多 {{max}} 个字符，当前 {{actual}} 个。缩短之前，修改不会保存。",
+    "too_long_uncounted": "文档最多 {{max}} 个字符。缩短之前，修改不会保存。",
     "reload": "刷新最新版本",
     "draft": "保留的草稿",
     "unsaved_changes": "未保存的修改",
@@ -59,7 +73,8 @@
     "title": "历史",
     "current": "当前",
     "restore": "恢复此版本",
-    "loading": "加载中..."
+    "loading": "加载中...",
+    "from_discussion": "来自评论：{{quote}}"
   },
   "not_found": {
     "title": "未找到该文档",
@@ -69,10 +84,6 @@
   "view_history": "查看历史",
   "outline": "大纲",
   "link_copied": "链接已复制",
-  "unavailable": {
-    "title": "知识库暂未开放",
-    "description": "当前工作区尚未开启知识库。"
-  },
   "comments": {
     "title": "评论",
     "add": "评论",
@@ -80,6 +91,7 @@
     "resolved": "已解决 {{count}}",
     "close": "关闭评论",
     "quote_missing": "原文已修改，找不到划线位置",
+    "quote_changed": "原文已修改",
     "reply_placeholder": "回复，或 @ 某人...",
     "new_placeholder": "写下评论，@ 提及某人...",
     "submit": "评论",
@@ -96,6 +108,53 @@
       "save": "评论发送失败",
       "delete": "评论删除失败",
       "resolve": "无法更新评论状态"
+    },
+    "run_waiting_retry": "等待重试"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "这个文件夹是空的",
+      "description": "在\"{{title}}\"里新建文档，或从侧栏把文档拖进来。"
+    },
+    "folder_not_found": {
+      "title": "未找到该文件夹",
+      "description": "它可能已被删除。"
+    },
+    "load_error": {
+      "title": "无法加载知识库",
+      "fallback": "出了点问题，请重试。"
+    }
+  },
+  "intro": {
+    "title": "和智能体一起维护团队知识",
+    "description": "把上手清单、项目决策和运维手册放在工作区里。成员和智能体都能读写，每次修改都能找回。",
+    "slides": {
+      "library": {
+        "title": "团队知识放在一处",
+        "description": "文档和文件夹属于整个工作区，每个成员都能打开和编辑。"
+      },
+      "agents": {
+        "title": "@智能体，让它接着写",
+        "description": "选中一段文字发起评论并 @智能体，它会在讨论里回复，也能直接修改文档。"
+      },
+      "history": {
+        "title": "每次修改都能找回",
+        "description": "历史里保留每个版本，看得到谁改了什么，随时恢复。"
+      }
+    },
+    "art": {
+      "folder": "团队",
+      "doc_title": "新人上手清单",
+      "doc_meta": "Mia · 编辑于 2 小时前",
+      "heading": "第一周",
+      "task_accounts": "开通 GitHub 和 Multica 账号",
+      "task_guide": "读完工程规范",
+      "task_issue": "领取第一个任务",
+      "quote": "回滚时先停掉 worker，再执行 migrate down。",
+      "comment": "把回滚步骤补完整，加上验证命令",
+      "edited_doc": "修改了文档",
+      "change": "运维手册 · 新增 4 个步骤",
+      "from_comment": "来自评论"
     }
   }
 }

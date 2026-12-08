@@ -146,7 +146,19 @@ export function WSProvider({
     setWsClient(ws);
     ws.connect();
 
+    const onOnline = () => ws.probe({ force: true });
+    const onFocus = () => ws.probe();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") ws.probe();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       ws.disconnect();
       setWsClient(null);
     };

@@ -220,10 +220,11 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 		t.Fatalf("age B dispatch for reclaim: %v", err)
 	}
 	reclaimed, err := testHandler.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID:         parseUUID(runtimeID),
-		ClaimRecoverySecs: 0,
-		PrepareLeaseSecs:  60,
-		RuntimeStaleSecs:  service.RuntimeClaimFreshnessSeconds,
+		RuntimeID:          parseUUID(runtimeID),
+		ClaimRecoverySecs:  0,
+		PrepareLeaseSecs:   60,
+		DeliveryWindowSecs: service.DispatchDeliveryWindow.Seconds(),
+		RuntimeStaleSecs:   service.RuntimeClaimFreshnessSeconds,
 	})
 	if err != nil {
 		t.Fatalf("reclaim B dispatch: %v", err)

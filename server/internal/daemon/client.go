@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // requestError is returned by postJSON/getJSON when the server responds with an error status.
@@ -127,11 +128,21 @@ type Client struct {
 func NewClient(baseURL string) *Client {
 	return &Client{
 		baseURL:      baseURL,
-		client:       &http.Client{Timeout: 30 * time.Second, Transport: httptransport.CloneDefault()},
-		bundleClient: &http.Client{Transport: httptransport.CloneDefault()},
+		client:       &http.Client{Timeout: 30 * time.Second, Transport: newAPITransport()},
+		bundleClient: &http.Client{Transport: newAPITransport()},
 		platform:     "daemon",
 		os:           normalizeGOOS(runtime.GOOS),
 	}
+}
+
+// newAPITransport clones the default transport and adds any extra trust roots
+// from MULTICA_CA_BUNDLE / SSL_CERT_FILE (see httptransport.RootCAs).
+func newAPITransport() http.RoundTripper {
+	rt := httptransport.CloneDefault()
+	if t, ok := rt.(*http.Transport); ok {
+		httptransport.ApplyRootCAs(t)
+	}
+	return rt
 }
 
 // CloseIdleConnections drops pooled daemon HTTP connections. The
@@ -216,6 +227,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityWorkflowStatusRulesV1,
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
 		protocol.DaemonCapabilityCLICommentSteerV1,
+		protocol.DaemonCapabilityDocCommentV1,
 	}
 }
 
@@ -320,10 +332,16 @@ func (c *Client) ClaimTasks(ctx context.Context, daemonID string, runtimeIDs []s
 // woken since the last claim; they ride along in the request body so the server
 // bypasses their cached "empty" verdict for exactly this claim.
 func (c *Client) claimTasksWithHints(ctx context.Context, daemonID string, runtimeIDs []string, maxTasks int, forceRecheckIDs ...string) (claimTasksResult, error) {
+	return c.claimTasksWithBody(ctx, claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...))
+}
+
+// claimTasksWithBody posts an already-built batch-claim body, so the WS-first
+// policy can send the same body (including held_task_ids) over HTTP.
+func (c *Client) claimTasksWithBody(ctx context.Context, body map[string]any) (claimTasksResult, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, batchClaimRequestTimeout)
 	defer cancel()
 	var resp claimTasksResult
-	if err := c.postJSON(reqCtx, "/api/daemon/tasks/claim", claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...), &resp); err != nil {
+	if err := c.postJSON(reqCtx, "/api/daemon/tasks/claim", body, &resp); err != nil {
 		return claimTasksResult{}, err
 	}
 	return resp, nil
@@ -816,36 +834,30 @@ func (c *Client) ReportTaskUsageSnapshot(ctx context.Context, taskID string, usa
 }
 
 func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDir, branchName, failureReason string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
-	return c.failTaskWithRetrySchedule(ctx, taskID, errMsg, sessionID, workDir, branchName, failureReason, sessionRolloutMissing, retiredSessionID, durableWorkDir, defaultTerminalRetrySchedule)
+	return c.failTaskWithRetrySchedule(ctx, terminalTaskReport{
+		taskID: taskID, errorMessage: errMsg, sessionID: sessionID, workDir: workDir, branchName: branchName,
+		failureReason: failureReason, sessionRolloutMissing: sessionRolloutMissing, retiredSessionID: retiredSessionID, durableWorkDir: durableWorkDir,
+	}, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) failTaskWithRetrySchedule(ctx context.Context, taskID, errMsg, sessionID, workDir, branchName, failureReason string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration) error {
-	body := map[string]any{"error": errMsg}
-	if sessionID != "" {
-		body["session_id"] = sessionID
+func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalTaskReport, schedule []time.Duration) error {
+	body := protocol.TaskFailRequest{
+		Error:                 report.errorMessage,
+		SessionID:             report.sessionID,
+		WorkDir:               report.workDir,
+		DurableWorkDir:        report.durableWorkDir,
+		BranchName:            report.branchName,
+		FailureReason:         report.failureReason,
+		SessionRolloutMissing: report.sessionRolloutMissing,
+		RetiredSessionID:      report.retiredSessionID,
+		NoToolCallsStarted:    report.noToolCallsStarted,
 	}
-	if workDir != "" {
-		body["work_dir"] = workDir
+	// Older servers automatically replay a provider_network failure. Keep the
+	// original server-error label on the wire when the turn cannot be verified.
+	if !body.NoToolCallsStarted && body.FailureReason == taskfailure.ReasonAgentProviderNetwork.String() && taskfailure.IsTraePromptStreamDisconnect(body.Error) {
+		body.FailureReason = taskfailure.ReasonAgentProviderServerError.String()
 	}
-	if durableWorkDir != "" {
-		body["durable_work_dir"] = durableWorkDir
-	}
-	// A failed run can still have delivered a branch: worktree mode commits
-	// whatever the agent left before removing the worktree, so partial work
-	// survives — but only if its name travels with the failure report.
-	if branchName != "" {
-		body["branch_name"] = branchName
-	}
-	if failureReason != "" {
-		body["failure_reason"] = failureReason
-	}
-	if sessionRolloutMissing {
-		body["session_rollout_missing"] = true
-	}
-	if retiredSessionID != "" {
-		body["retired_session_id"] = retiredSessionID
-	}
-	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/fail", taskID), body, nil, schedule)
+	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/fail", report.taskID), body, nil, schedule)
 }
 
 // PinTaskSession persists the agent's session_id and work_dir on the task

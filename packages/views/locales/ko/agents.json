@@ -4,7 +4,6 @@
     "new_agent": "새 에이전트",
     "search": "에이전트 검색",
     "show_archived": "보관된 에이전트 보기 ({{count}}) →",
-    "of_total": "{{total}}개 중 {{visible}}개",
     "list_load_failed": "에이전트 목록을 불러오지 못했습니다",
     "list_load_failed_default": "에이전트 목록을 가져오는 중 문제가 발생했습니다.",
     "try_again": "다시 시도",
@@ -17,12 +16,6 @@
   "scope": {
     "mine": "내 것",
     "all": "전체"
-  },
-  "sort": {
-    "label_recent": "최근 활동",
-    "label_name": "이름",
-    "label_runs": "실행 많은 순",
-    "label_created": "최근 생성"
   },
   "availability": {
     "all": "전체",
@@ -41,7 +34,6 @@
     "overflow_aria_other": "에이전트 {{count}}개 더"
   },
   "archived": {
-    "active_link": "활성 에이전트",
     "title": "보관된 에이전트"
   },
   "empty": {
@@ -60,16 +52,13 @@
     "search_active_filtered": "이 필터에서 \"{{query}}\"와 일치하는 에이전트가 없습니다.",
     "no_archived": "아직 보관된 에이전트가 없습니다.",
     "search_archived": "\"{{query}}\"와 일치하는 보관된 에이전트가 없습니다.",
-    "no_filter_match": "이 필터와 일치하는 에이전트가 없습니다.",
-    "search_runtime_filtered": "\"{{machine}}\"에서 \"{{query}}\"와 일치하는 에이전트가 없습니다.",
-    "runtime_filtered": "\"{{machine}}\"에 에이전트가 없습니다."
+    "no_filter_match": "이 필터와 일치하는 에이전트가 없습니다."
   },
   "columns": {
     "agent": "에이전트",
     "status": "상태",
     "workload": "작업량",
     "runtime": "런타임",
-    "activity_7d": "활동(7일)",
     "runs": "실행",
     "last_active": "최근 활동",
     "model": "모델",
@@ -83,17 +72,12 @@
     "needs_runtime": "런타임 필요",
     "no_description": "설명 없음",
     "fallback_runtime_cloud": "클라우드",
-    "fallback_runtime_local": "로컬",
     "actions_aria": "행 작업",
     "task_count_other": "실행 {{count}}개"
   },
   "activity_tooltip": {
-    "created_today": "오늘 생성됨",
-    "created_days_ago_other": "{{count}}일 전에 생성됨",
     "last_7_days": "최근 7일",
-    "no_activity": "활동 없음",
-    "runs_other": "실행 {{count}}회",
-    "failed_suffix": " · 실패 {{count}}회({{percent}}%)"
+    "runs_other": "실행 {{count}}회"
   },
   "row_actions": {
     "cancel_all_tasks": "모든 실행 취소",
@@ -101,6 +85,7 @@
     "restore": "복원",
     "archive": "보관",
     "set_access": "접근 범위 설정",
+    "set_env": "환경 변수",
     "set_access_dialog_title": "접근 범위 설정",
     "set_access_skipped": "{{count}}개 건너뜀(본인 소유 아님).",
     "set_access_dialog_confirm": "적용",
@@ -123,6 +108,7 @@
     "cancel_dialog_confirm": "모든 실행 취소",
     "archive_dialog_title": "\"{{name}}\"을(를) 보관할까요?",
     "archive_dialog_description": "이 에이전트는 할당하거나 멘션할 수 없고, 활성 실행은 모두 취소됩니다. 기록은 유지되며 나중에 복원할 수 있습니다.",
+    "archive_dialog_mika_note": " Mika를 복원하기 전까지 'Mika와 시작' 안내가 다시 표시되지 않습니다.",
     "archive_dialog_cancel": "취소",
     "archive_dialog_confirm": "보관",
     "set_access_applies_to_other": "{{count}}개 agent에 적용됩니다."
@@ -168,33 +154,22 @@
     "qoder_execution_note": "모델, 도구, 스킬은 Qoder Cloud Agents의 에이전트에서 설정합니다.",
     "section_access": "접근 권한",
     "section_properties": "속성",
-    "section_details": "세부 정보",
-    "section_details_hint": "소유권과 수명 주기에 대한 읽기 전용 정보입니다.",
-    "section_integrations": "연동",
     "prop_runtime": "런타임",
     "prop_model": "모델",
     "prop_thinking": "추론",
     "prop_speed": "속도",
-    "prop_visibility": "공개 범위",
     "prop_concurrency": "동시 실행",
     "prop_owner": "소유자",
     "prop_created": "생성일",
-    "prop_updated": "수정일",
     "avatar_label": "아바타",
     "name_label": "이름",
     "description_label": "설명",
-    "change_avatar_aria": "아바타 변경",
-    "avatar_updated_toast": "아바타를 업데이트했습니다",
-    "avatar_upload_failed_toast": "아바타를 업로드하지 못했습니다",
     "rename_title": "에이전트 이름 변경",
-    "rename_placeholder": "에이전트 이름",
     "rename_required": "이름은 필수입니다",
-    "edit_description_title": "설명 수정",
     "description_placeholder": "이 에이전트는 무엇을 하나요?",
     "cancel": "취소"
   },
   "overview": {
-    "attention_title": "확인이 필요한 실행",
     "attention_queued_other": "런타임을 사용할 수 없어 {{count}}개의 실행이 대기 중입니다."
   },
   "sections": {
@@ -295,12 +270,7 @@
     "description_placeholder": "이 에이전트는 무엇을 하나요?",
     "access": {
       "private_title": "나만 보기",
-      "private_desc": "본인만 이 에이전트를 실행할 수 있습니다",
-      "public_title": "공유됨",
-      "public_desc": "이 에이전트를 실행할 수 있는 사람을 선택하세요",
-      "public_workspace_option": "이 워크스페이스의 모든 사람",
-      "public_members_group": "특정 사용자",
-      "public_targets_empty_hint": "아래에서 최소 하나 이상을 선택하세요. 그렇지 않으면 에이전트는 비공개로 유지됩니다."
+      "private_desc": "본인만 이 에이전트를 실행할 수 있습니다"
     },
     "runtime_label": "런타임",
     "runtime_filter_mine": "내 것",
@@ -314,7 +284,6 @@
     "runtime_no_results": "일치하는 기기가 없습니다",
     "runtime_group_online": "{{online}}/{{total}} 온라인",
     "duplicate_copy_suffix": " (사본)",
-    "skill_attach_failed_toast": "에이전트는 만들었지만 스킬을 연결하지 못했습니다: {{error}}",
     "squad_join_failed_toast": "에이전트 \"{{name}}\"은(는) 만들었지만 스쿼드에 참가하지 못했습니다: {{error}}. 멤버에서 직접 추가할 수 있습니다.",
     "instructions": {
       "label": "지침",
@@ -333,10 +302,7 @@
     },
     "avatar": {
       "change_aria": "아바타 변경",
-      "upload_aria": "아바타 업로드",
-      "remove_aria": "아바타 제거",
-      "select_image_toast": "이미지 파일을 선택하세요.",
-      "upload_failed_toast": "아바타 업로드 실패"
+      "remove_aria": "아바타 제거"
     }
   },
   "conversation_starters": {
@@ -384,8 +350,6 @@
       "char_count_other": "{{count}}자"
     },
     "env": {
-      "intro_readonly": "에이전트 프로세스가 시작될 때 주입됩니다. 워크스페이스 소유자와 관리자만 값을 읽거나 수정할 수 있으며, 모든 공개와 수정은 워크스페이스 감사 로그에 기록됩니다.",
-      "empty_readonly": "설정된 환경 변수가 없습니다.",
       "intro_prefix": "에이전트 프로세스가 시작될 때 주입됩니다(예: ",
       "intro_separator": ", ",
       "intro_suffix": ").",
@@ -586,18 +550,13 @@
       "empty_title": "할당된 스킬이 없습니다",
       "remove_failed_toast": "스킬을 제거하지 못했습니다",
       "add_dialog_title": "스킬 추가",
-      "add_dialog_search_placeholder": "스킬 검색",
       "add_dialog_empty": "모든 워크스페이스 스킬이 이미 할당되어 있습니다.",
-      "add_dialog_no_match": "검색 결과와 일치하는 스킬이 없습니다.",
       "add_dialog_empty_partial": "더 추가할 스킬이 없습니다. 이 에이전트에 모든 스킬이 이미 할당되어 있습니다.",
       "add_dialog_saving": "추가하는 중...",
       "add_dialog_confirm_default": "추가",
       "add_dialog_confirm_other": "스킬 {{count}}개 추가",
       "add_dialog_cancel": "취소",
       "add_failed_toast": "스킬을 추가하지 못했습니다"
-    },
-    "integrations": {
-      "members_note": "에이전트 페이지에서 메시지 채널을 확인하고 관리하세요."
     },
     "activity": {
       "status": {
@@ -627,11 +586,13 @@
       "source_issue": "태스크",
       "source_chat": "채팅",
       "source_autopilot": "오토파일럿",
+      "source_doc": "문서",
       "source_untracked": "추적 안 됨",
       "source_quick_create": "빠른 생성",
       "source_creating_issue": "태스크 생성 중",
       "source_chat_session": "채팅 세션",
       "source_autopilot_run": "오토파일럿 실행",
+      "source_doc_comment": "문서 댓글",
       "issue_short_fallback": "태스크 {{prefix}}...",
       "triggered_by": "트리거한 사람",
       "open_issue_aria": "태스크 열기",
@@ -682,33 +643,28 @@
   "access": {
     "section_title": "이 에이전트를 실행할 수 있는 사용자",
     "tooltip": "접근 권한 · 누가 이 에이전트를 실행할 수 있는지",
-    "trigger_private": "나만",
-    "trigger_workspace": "워크스페이스",
     "scope_labels": {
       "workspace": "워크스페이스",
       "specific_people": "특정 사용자",
       "owner_only": "소유자만"
     },
     "trigger_members_empty": "특정 사용자",
-    "trigger_team": "팀",
     "private_title": "비공개",
     "private_desc": "나만 이 에이전트를 실행할 수 있습니다",
-    "shared_title": "공유",
-    "shared_desc": "이 에이전트를 실행할 워크스페이스 또는 특정 사용자를 선택합니다",
     "shared_target_required": "저장하기 전에 워크스페이스 또는 한 명 이상의 사용자를 선택하세요.",
     "workspace_title": "워크스페이스에 공개",
     "workspace_desc": "이 워크스페이스의 모든 사람이 이 에이전트를 실행할 수 있습니다",
     "members_title": "특정 사용자에게 공개",
     "members_desc": "나와 선택한 사람이 이 에이전트를 실행할 수 있습니다",
     "team_title": "팀에 공개",
-    "team_desc": "팀 전체에 접근 권한을 부여합니다",
-    "team_coming_soon": "출시 예정",
     "members_group": "구성원",
-    "public_group": "공개 액세스",
     "owner_only_readonly": "이 에이전트를 실행할 수 있는 대상은 소유자만 변경할 수 있습니다.",
     "members_empty": "선택할 워크스페이스 구성원이 없습니다",
     "composio_switch_hint": "참고: 이 에이전트에는 연결된 앱이 활성화되어 있습니다. 공유하면 접근 권한이 있는 누구나 이 에이전트를 통해 해당 앱을 사용할 수 있습니다.",
-    "trigger_members_count_other": "{{count}}명"
+    "trigger_members_count_other": "{{count}}명",
+    "run_logs_title": "실행 로그",
+    "restrict_tool_details_label": "도구 세부 정보 제한",
+    "restrict_tool_details_desc": "실행 중 도구의 입력과 출력은 에이전트 소유자와 워크스페이스 관리자만 볼 수 있습니다. 다른 멤버에게는 어떤 도구가 실행되었고 얼마나 걸렸는지만 표시됩니다."
   },
   "profile_card": {
     "unavailable": "에이전트를 사용할 수 없습니다",
@@ -759,6 +715,7 @@
     "trigger_retry": "재시도",
     "trigger_chat": "채팅에서",
     "trigger_quick_create": "빠른 생성",
+    "trigger_doc_comment": "문서 댓글에서",
     "trigger_direct": "직접 지정",
     "run_info": "실행 세부정보",
     "details_runtime": "런타임",
@@ -772,7 +729,6 @@
     "copy_workdir": "작업 디렉터리 복사",
     "copy_project_directory": "프로젝트 디렉터리 복사",
     "close": "닫기",
-    "fact_created": "생성 {{time}}",
     "fact_took": "소요 {{duration}}",
     "details_input": "입력",
     "details_output": "출력",
@@ -792,6 +748,14 @@
     "search_placeholder": "이 작업 검색…",
     "no_matches": "검색과 일치하는 단계가 없습니다.",
     "more_actions": "더보기",
+    "purge_log": "실행 로그 지우기",
+    "purge_confirm_title": "이 실행의 로그를 지울까요?",
+    "purge_confirm_body": "모든 단계, 도구 입력과 출력, 에이전트의 최종 출력이 삭제되어 누구도 볼 수 없게 됩니다. 실행 상태, 소요 시간, 사용량은 유지됩니다. 이 작업은 되돌릴 수 없습니다.",
+    "purge_confirm_action": "로그 지우기",
+    "purge_cancel": "취소",
+    "purge_done": "실행 로그를 지웠습니다",
+    "purge_failed": "실행 로그를 지우지 못했습니다",
+    "purged_by": "{{name}} 님이 실행 로그를 지웠습니다 · {{time}}",
     "kind_text": "에이전트",
     "kind_tool": "도구",
     "kind_thinking": "사고",
@@ -850,7 +814,12 @@
     "context_receipt_package": "패키지",
     "context_receipt_instruction_file_bytes": "지침 파일: {{size}}",
     "context_receipt_skill_package_bytes": "스킬 패키지: {{size}}",
-    "context_receipt_other_file_bytes": "기타 파일: {{size}}"
+    "context_receipt_other_file_bytes": "기타 파일: {{size}}",
+    "tool_details_hidden_value": "숨김",
+    "tool_details_hidden_title": "도구 입력과 출력이 숨겨져 있습니다",
+    "tool_details_hidden_body": "이 에이전트의 소유자와 워크스페이스 관리자만 볼 수 있습니다.",
+    "tool_details_hidden_toolbar": "도구 세부 정보 숨김",
+    "tool_details_restricted_toolbar": "도구 세부 정보는 소유자와 관리자에게만 표시"
   },
   "task_failure": {
     "cancelled_by_system": "시스템에서 취소함",
@@ -862,6 +831,8 @@
       "runtime_recovery": "데몬 재시작됨",
       "runtime_access_revoked": "런타임 접근이 취소됨",
       "timeout": "실행 시간 초과",
+      "cleanup_unconfirmed": "에이전트 프로세스 종료를 확인하지 못함",
+      "cleanup_blocked": "이전 실행이 남아 있을 수 있음. 수동 재실행",
       "iteration_limit": "반복 횟수 제한에 도달함",
       "agent_blocked": "사용자 입력 대기 중",
       "api_invalid_request": "모델 API에서 요청을 거부함",
@@ -875,6 +846,7 @@
       "agent_error_provider_capacity_or_rate_limit": "공급자 요청 한도에 도달함",
       "agent_error_provider_server_error": "공급자 서버 오류",
       "agent_error_provider_network": "공급자 연결 중 네트워크 오류",
+      "agent_error_provider_content_filter": "공급자 콘텐츠 필터에 의해 차단됨",
       "agent_error_process_failure": "에이전트 프로세스 충돌",
       "agent_error_empty_or_unparseable_output": "에이전트가 사용 가능한 출력을 반환하지 않음",
       "agent_error_agent_timeout": "에이전트 시간 초과",
@@ -1102,5 +1074,42 @@
     "new_app": "이 에이전트의 새 앱",
     "adds_app_note": "응답하면 이후 실행부터 {{agent}}이(가) {{app}}을(를) 사용할 수 있습니다.",
     "add_to_agent": "{{agent}}에 {{app}} 추가"
+  },
+  "lifecycle": {
+    "danger_zone": "위험 영역",
+    "restore_label": "에이전트 복원"
+  },
+  "bulk_env": {
+    "title_set_other": "{{count}}개 agent에 환경 변수 설정",
+    "title_unset_other": "{{count}}개 agent에서 환경 변수 삭제",
+    "mode_set": "설정",
+    "mode_unset": "삭제",
+    "set_hint": ".env 내용을 붙여 넣으면 여러 행을 한 번에 채울 수 있습니다. 입력하지 않은 변수는 그대로 유지됩니다.",
+    "add_row": "행 추가",
+    "invalid_key": "\"{{key}}\"은(는) 올바른 이름이 아닙니다. 영문자, 숫자, 밑줄만 사용하고 숫자로 시작하지 마세요.",
+    "duplicate_key": "\"{{key}}\"이(가) 중복되었습니다.",
+    "preview_heading": "적용 후",
+    "preview_failed": "미리 보기를 불러오지 못했습니다. 다시 시도하세요.",
+    "preview_retry": "다시 시도",
+    "chip_added": "추가",
+    "chip_overwritten": "덮어쓰기",
+    "chip_removed": "삭제",
+    "unchanged": "변경 없음",
+    "unchanged_unset": "해당 변수 없음",
+    "skipped_forbidden": "건너뜀 · 이 agent를 수정할 권한이 없습니다",
+    "skipped_runtime": "건너뜀 · 이 runtime은 환경 변수를 지원하지 않습니다",
+    "skipped_not_found": "건너뜀 · 찾을 수 없음",
+    "skipped_error": "업데이트되지 않음",
+    "running_note": "실행 중 · 다음 실행부터 적용",
+    "summary_added_other": "추가 {{count}}개",
+    "summary_overwritten_other": "덮어쓰기 {{count}}개",
+    "summary_removed_other": "삭제 {{count}}개",
+    "summary_skipped_other": "건너뜀 {{count}}개",
+    "apply_set_other": "{{count}}개 agent에 적용",
+    "apply_unset_other": "{{count}}개 agent에서 삭제",
+    "applied_toast_other": "agent {{count}}개를 업데이트했습니다",
+    "partial_toast": "{{updated}}개 업데이트, {{failed}}개 실패. 입력 내용이 남아 있으니 다시 시도할 수 있습니다.",
+    "unconfirmed_toast": "결과를 확인하지 못했습니다. 다시 시도하기 전에 agent의 환경 변수를 확인하세요.",
+    "apply_failed_toast": "환경 변수를 업데이트하지 못했습니다"
   }
 }

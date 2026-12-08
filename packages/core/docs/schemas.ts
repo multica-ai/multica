@@ -5,6 +5,7 @@ const summary = z.object({
   workspace_id: z.string(),
   folder_id: z.string().nullable(),
   title: z.string(),
+  position: z.number().nullable().optional().default(null),
   revision: z.number().int().positive(),
   version_count: z.number().int().positive(),
   created_by_type: actor,
@@ -20,6 +21,7 @@ function mapSummary(d: z.infer<typeof summary>) {
     workspaceId: d.workspace_id,
     folderId: d.folder_id,
     title: d.title,
+    position: d.position ?? null,
     revision: d.revision,
     versionCount: d.version_count,
     createdByType: d.created_by_type,
@@ -41,6 +43,7 @@ export const DocFolderSchema = z
     workspace_id: z.string(),
     parent_id: z.string().nullable(),
     title: z.string(),
+    position: z.number().nullable().optional().default(null),
     created_by_type: actor,
     created_by_id: z.string(),
     created_at: z.string(),
@@ -51,6 +54,7 @@ export const DocFolderSchema = z
     workspaceId: d.workspace_id,
     parentId: d.parent_id,
     title: d.title,
+    position: d.position ?? null,
     createdByType: d.created_by_type,
     createdById: d.created_by_id,
     createdAt: d.created_at,
@@ -123,6 +127,41 @@ export const DocCommentListSchema = z.object({
     }),
   ),
 });
+const cancelledBy = z.object({ type: z.string(), id: z.string().optional(), name: z.string().optional() });
+export const DocTaskRunSchema = z
+  .object({
+    id: z.string().min(1),
+    agent_id: z.string(),
+    doc_thread_id: z.string(),
+    status: z.string(),
+    failure_reason: z.string().default(""),
+    error: z.string().nullable().catch(null).default(null),
+    cancelled_by: cancelledBy.optional().catch(undefined),
+    created_at: z.string().default(""),
+    completed_at: z.string().nullable().catch(null).default(null),
+    can_cancel: z.boolean().catch(false).default(false),
+  })
+  .transform((r) => ({
+    id: r.id,
+    agentId: r.agent_id,
+    docThreadId: r.doc_thread_id,
+    status: r.status,
+    failureReason: r.failure_reason,
+    error: r.error,
+    cancelledBy: r.cancelled_by,
+    createdAt: r.created_at,
+    completedAt: r.completed_at,
+    canCancel: r.can_cancel,
+  }));
+// One unreadable run is dropped instead of hiding every discussion's status.
+export const DocTaskRunListSchema = z.object({
+  tasks: z.array(z.unknown()).transform((rows) =>
+    rows.flatMap((row) => {
+      const run = DocTaskRunSchema.safeParse(row);
+      return run.success ? [run.data] : [];
+    }),
+  ),
+});
 export const DocVersionSchema = z
   .object({
     doc_id: z.string(),
@@ -135,6 +174,8 @@ export const DocVersionSchema = z
     action_ref: z.number().nullable().default(null),
     task_id: z.string().nullable().default(null),
     issue_id: z.string().nullable().default(null),
+    doc_thread_id: z.string().nullable().catch(null).default(null),
+    doc_thread_quote: z.string().nullable().catch(null).default(null),
     contributors: z
       .array(z.object({ type: actor, id: z.string() }))
       .catch([])
@@ -154,6 +195,8 @@ export const DocVersionSchema = z
     actionRef: d.action_ref,
     taskId: d.task_id,
     issueId: d.issue_id,
+    docThreadId: d.doc_thread_id,
+    docThreadQuote: d.doc_thread_quote,
     contributors: d.contributors,
     createdAt: d.created_at,
     updatedAt: d.updated_at,

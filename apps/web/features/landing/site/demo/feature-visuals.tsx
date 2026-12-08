@@ -104,10 +104,10 @@ function RuntimeRow({ runtime }: { runtime: Runtime }) {
 export function RuntimesVisual() {
   const copy = useDemoCopy().features.runtimes;
   const machines: Runtime[] = [
-    { name: "build-02", icon: Server, detail: copy.server, tools: ["Claude Code", "Codex", "OpenCode"], fresh: true },
-    { name: copy.laptop, icon: Laptop, detail: copy.thisDevice, tools: ["Claude Code", "Cursor"] },
+    { name: "build-02", icon: Server, detail: copy.server, tools: ["Antigravity", "Claude Code", "Codex"], fresh: true },
+    { name: copy.laptop, icon: Laptop, detail: copy.thisDevice, tools: ["Antigravity", "Cursor"] },
   ];
-  const cloud: Runtime[] = [{ name: "Multica Cloud", icon: Cloud, detail: copy.sandboxes, tools: ["Claude Code", "Codex"] }];
+  const cloud: Runtime[] = [{ name: "Multica Cloud", icon: Cloud, detail: copy.sandboxes, tools: ["Antigravity", "Claude Code", "Codex"] }];
   return (
     <Screen active="team">
       <PageHeader icon={Server} title={copy.title} filter={false}>

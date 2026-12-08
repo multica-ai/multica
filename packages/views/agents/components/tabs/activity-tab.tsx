@@ -5,6 +5,7 @@ import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CircleHelp,
+  FileText,
   Hash,
   MessageSquare,
   Workflow,
@@ -30,7 +31,7 @@ import {
 } from "@multica/core/agents";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths, issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { AppLink } from "../../../navigation";
 import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
@@ -501,6 +502,7 @@ type TimeAgoFn = (dateStr: string) => string;
 function useTaskRowModel(task: AgentTask) {
   const { t } = useT("agents");
   const cfg = taskStatusConfig[task.status] ?? taskStatusConfig.queued!;
+  const paths = useWorkspacePaths();
   const hasIssue = task.issue_id !== "";
   const wsId = useWorkspaceId();
   const { data: issue } = useQuery({
@@ -520,7 +522,9 @@ function useTaskRowModel(task: AgentTask) {
         ? t(($) => $.tab_body.activity.source_chat_session)
         : task.autopilot_run_id
           ? t(($) => $.tab_body.activity.source_autopilot_run)
-          : t(($) => $.tab_body.activity.source_untracked)
+          : task.doc_id
+            ? t(($) => $.tab_body.activity.source_doc_comment)
+            : t(($) => $.tab_body.activity.source_untracked)
     : null;
   const SourceIcon = hasIssue
     ? Hash
@@ -528,14 +532,18 @@ function useTaskRowModel(task: AgentTask) {
       ? MessageSquare
       : task.autopilot_run_id
         ? Workflow
-        : CircleHelp;
+        : task.doc_id
+          ? FileText
+          : CircleHelp;
   const sourceLabel = hasIssue
     ? t(($) => $.tab_body.activity.source_issue)
     : task.chat_session_id
       ? t(($) => $.tab_body.activity.source_chat)
       : task.autopilot_run_id
         ? t(($) => $.tab_body.activity.source_autopilot)
-        : t(($) => $.tab_body.activity.source_untracked);
+        : task.doc_id
+          ? t(($) => $.tab_body.activity.source_doc)
+          : t(($) => $.tab_body.activity.source_untracked);
   const title =
     issue?.title ??
     (hasIssue
@@ -552,11 +560,15 @@ function useTaskRowModel(task: AgentTask) {
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
   const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
+  const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
+  // A wakeup run carries the thread its reply belongs in as
+  // `trigger_comment_id`; that comment did not start the run, so open the issue.
+  const triggerCommentId = task.wakeup_id ? undefined : task.trigger_comment_id;
   return {
     cfg,
     hasIssue,
     issue,
-    issueRef: issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }),
+    issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
     sourceLabel,
@@ -592,13 +604,12 @@ function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
   );
 }
 
-function OpenIssueIconLink({ issueRef }: { issueRef: IssueRouteRef }) {
+function OpenIssueIconLink({ href }: { href: string }) {
   const { t } = useT("agents");
-  const paths = useWorkspacePaths();
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<AppLink href={paths.issueDetail(issueRef)} />}
+        render={<AppLink href={href} />}
         aria-label={t(($) => $.tab_body.activity.open_issue_aria)}
         className={`flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground ${TOUCH_ACTION_CLASS}`}
       >
@@ -626,9 +637,8 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const paths = useWorkspacePaths();
   const [cancelling, setCancelling] = useState(false);
-  const { cfg, hasIssue, issue, issueRef, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
   const isRunning = task.status === "running";
@@ -722,7 +732,7 @@ function LiveTaskRow({
         <Button
           variant="outline"
           size="sm"
-          render={<AppLink href={paths.issueDetail(issueRef)} />}
+          render={<AppLink href={issueHref} />}
           nativeButton={false}
         >
           {t(($) => $.sections.open)}
@@ -744,7 +754,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const { cfg, hasIssue, issue, issueRef, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
 
@@ -772,7 +782,10 @@ const RecentTaskRow = memo(function RecentTaskRow({
             the raw `task.error` (untranslated, with absolute paths, #7411)
             lives in the transcript's Run details instead. */}
         {failureLabel && (
-          <span className="hidden shrink-0 text-caption text-destructive sm:inline">
+          <span
+            className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
+            title={failureLabel}
+          >
             {failureLabel}
           </span>
         )}
@@ -793,7 +806,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
         )}
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
-        {hasIssue && <OpenIssueIconLink issueRef={issueRef} />}
+        {hasIssue && <OpenIssueIconLink href={issueHref} />}
         <TranscriptButton
           task={task}
           agentName={agentName}

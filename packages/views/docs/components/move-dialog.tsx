@@ -16,6 +16,7 @@ import { cn } from "@multica/ui/lib/utils";
 import {
   canMoveFolder,
   docTreeOptions,
+  sortDocNodes,
   useMoveDoc,
   useMoveDocFolder,
 } from "@multica/core/docs";
@@ -40,12 +41,7 @@ function flattenFolders(
   const out: { folder: DocFolder; depth: number }[] = [];
   const seen = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
-    const kids = [...(byParent.get(parent) ?? [])].sort((a, b) =>
-      a.title.localeCompare(b.title, undefined, {
-        sensitivity: "base",
-        numeric: true,
-      }),
-    );
+    const kids = sortDocNodes(byParent.get(parent) ?? [], "manual");
     for (const f of kids) {
       if (seen.has(f.id)) continue;
       seen.add(f.id);
@@ -123,7 +119,7 @@ export function MoveDialog({
         onClick={() => setSelected(id)}
         style={{ paddingLeft: 8 + depth * 16 }}
         className={cn(
-          "flex h-8 w-full items-center gap-2 rounded-md pr-2 text-left text-body outline-none transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40",
+          "flex h-8 w-full items-center gap-2 rounded-md pr-2 text-left text-body outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40",
           choice === id
             ? "bg-surface-selected text-surface-selected-foreground"
             : "hover:bg-surface-hover",

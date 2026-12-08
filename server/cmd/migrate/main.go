@@ -140,6 +140,29 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"784_project_folder_parent_name_idx":                        "uq_project_folder_parent_name",
+	"780_comment_issue_pinned_idx":                              "comment_issue_pinned_idx",
+	"778_chat_pinned_agent_user_idx":                            "idx_chat_pinned_agent_user",
+	"777_plugin_storage_user_scope_idx":                         "idx_plugin_storage_user_scope",
+	"776_member_search_access_user_idx":                         "idx_member_search_access_user",
+	"775_notification_preference_user_idx":                      "idx_notification_preference_user",
+	"774_pinned_item_user_idx":                                  "idx_pinned_item_user",
+	"773_issue_unread_user_idx":                                 "idx_issue_unread_user",
+	"772_cloud_agent_connection_owner_idx":                      "idx_cloud_agent_connection_owner",
+	"771_daemon_token_owner_idx":                                "idx_daemon_token_owner",
+	"770_task_token_user_idx":                                   "idx_task_token_user",
+	"767_agent_task_queue_cancelled_by_idx":                     "idx_agent_task_queue_cancelled_by",
+	"766_account_deletion_due_idx":                              "idx_account_deletion_due",
+	"765_account_deletion_user_idx":                             "uq_account_deletion_user",
+	"758_verification_code_lockout_email_idx":                   "uq_verification_code_lockout_email",
+	"753_agent_task_queue_doc_idx":                              "idx_agent_task_queue_doc",
+	"749_app_tool_call_quota_period_scope_idx":                  "uq_app_tool_call_quota_period_scope",
+	"751_app_tool_call_workspace_metered_idx":                   "idx_app_tool_call_workspace_metered",
+	"736_task_usage_hourly_squad_uq_idx":                        "uq_task_usage_hourly_squad_key_idx",
+	"737_task_usage_hourly_dirty_squad_uq_idx":                  "uq_task_usage_hourly_dirty_squad_key_idx",
+	"738_task_usage_hourly_workspace_squad_idx":                 "idx_task_usage_hourly_workspace_squad_time",
+	"744_issue_blocker_unique":                                  "issue_blocker_unique",
+	"745_issue_blocker_reverse":                                 "issue_blocker_reverse",
 	"733_comment_idempotency_receipt_key":                       "uq_comment_idempotency_receipt_key",
 	"734_comment_idempotency_receipt_created":                   "idx_comment_idempotency_receipt_created",
 	"729_remote_app_connection_workspace_idx":                   "uq_remote_app_connection_owner_ws",
@@ -435,6 +458,9 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"785_project_folder_drop_workspace_name_idx":            "uq_project_folder_workspace_name",
+	"740_task_usage_hourly_drop_legacy_key":                 "uq_task_usage_hourly_key",
+	"741_task_usage_hourly_dirty_drop_legacy_key":           "uq_task_usage_hourly_dirty_key",
 	"730_drop_remote_app_connection_owner_idx":              "uq_remote_app_connection_owner",
 	"144_drop_agent_task_queue_chat_pending_v1":             "idx_agent_task_queue_chat_pending",
 	"171_drop_legacy_label_namespace_index":                 "issue_label_workspace_name_lower_idx",

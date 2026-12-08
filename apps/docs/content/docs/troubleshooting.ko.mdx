@@ -111,6 +111,15 @@ multica --debug login
 이렇게 해서 성공하면 CLI와 데몬을 실행하는 사용자에게 `GODEBUG=tlsmlkem=0`을 영구적으로 설정하고(Windows에서는 `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')`를 실행한 뒤 새 터미널을 여세요) 데몬 또는 데스크톱 앱을 다시 시작하세요. `MULTICA_HTTP_TIMEOUT`을 늘려도 도움이 되지 않습니다. 핸드셰이크는 이 설정의 영향을 받지 않습니다. 근본적인 해결은 네트워크 쪽에서 해야 합니다. 분할된 TLS 핸드셰이크를 버리는 장비나 소프트웨어를 업데이트하거나 재구성하세요.
 
 </Accordion>
+<Accordion title={<>CLI가 <code>x509: certificate signed by unknown authority</code>로 실패함</>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+에이전트가 실행하는 명령을 포함해 `multica` 명령이 `tls: failed to verify certificate: x509: certificate signed by unknown authority`로 실패하지만, 같은 컴퓨터의 curl, git, 브라우저는 정상적으로 연결됩니다. 회사 프록시나 일부 AI 코딩 도구가 자신의 명령 앞에 두는 로컬 프록시처럼 컴퓨터와 Multica API 사이의 프록시가 자체 인증 기관(CA)으로 HTTPS 트래픽을 다시 서명하고 있고, Multica CLI가 그 CA를 신뢰하지 않는 상황입니다.
+
+Windows와 macOS에서는 CLI와 데몬이 `SSL_CERT_FILE`이 가리키는 CA 파일도 신뢰하므로, 프록시 CA를 여기에 게시하는 도구(예: Antigravity CLI)는 추가 설정 없이 동작합니다. 그 밖의 경우에는 CLI와 데몬을 실행하는 사용자에게 `MULTICA_CA_BUNDLE`을 CA PEM 파일 경로로 영구적으로 설정하고(Windows에서는 `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')`를 실행한 뒤 새 터미널을 여세요) 데몬 또는 데스크톱 앱을 다시 시작하세요.
+
+이 파일은 시스템 인증서 저장소에 더해 신뢰되며, 인증서 검증은 그대로 켜져 있습니다. 데몬이 `MULTICA_CA_BUNDLE`을 실행으로 전달하므로 에이전트가 호출하는 CLI도 같은 CA를 신뢰합니다. 파일이 없거나 PEM 인증서가 없으면 CLI는 경고를 출력하고 시스템 저장소만 사용합니다.
+
+</Accordion>
 </Accordions>
 
 ## 실행과 AI 코딩 도구
