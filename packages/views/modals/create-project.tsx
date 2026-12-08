@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { CalendarClock, CalendarDays, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
-import { Checkbox } from "@multica/ui/components/ui/checkbox";
+import { CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
  * GitHub mark — lucide-react v1 dropped brand icons, so we inline the
@@ -887,13 +886,17 @@ export function CreateProjectModal({
                                 checked && "bg-accent",
                               )}
                             >
-                              <Checkbox
-                                checked={checked}
-                                readOnly
-                                tabIndex={-1}
+                              <span
                                 aria-hidden
-                                className="pointer-events-none size-3.5"
-                              />
+                                className={cn(
+                                  "flex size-3.5 shrink-0 items-center justify-center rounded-xs border transition-colors",
+                                  checked
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-input dark:bg-input/30",
+                                )}
+                              >
+                                {checked && <Check className="size-3" />}
+                              </span>
                               <GithubIcon className="size-3.5" />
                               <RepoUrlText url={repo.url} description={repo.description} />
                             </button>

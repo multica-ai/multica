@@ -8,7 +8,7 @@ export const ISSUE_DROP_DURATION_MS = 170;
 
 /** Shared lifted overlay presentation across Board, List, and Swimlane drags. */
 export const ISSUE_DRAG_OVERLAY_CLASS =
-  "rotate-1 scale-[1.01] cursor-grabbing opacity-95 shadow-floating shadow-black/10 motion-reduce:rotate-0 motion-reduce:scale-100";
+  "rotate-1 scale-[1.01] cursor-grabbing opacity-95 shadow-floating motion-reduce:rotate-0 motion-reduce:scale-100";
 
 /**
  * Drop animation for issue drags across Board, List, and Swimlane views.

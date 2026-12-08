@@ -361,21 +361,27 @@ function IssueCheckbox({
   const shiftRef = useRef(false);
 
   return (
-    <Checkbox
-      aria-label={label}
-      checked={checked}
-      onClick={(event) => {
-        event.stopPropagation();
-        shiftRef.current = event.shiftKey;
+    <span
+      className="inline-flex"
+      onClickCapture={(event) => {
+        if (event.target instanceof HTMLElement && event.target.tagName !== "INPUT") {
+          shiftRef.current = event.shiftKey;
+        }
       }}
+      onClick={stopRowNavigation}
       onAuxClick={stopRowNavigation}
-      onCheckedChange={() => {
-        const shiftKey = shiftRef.current;
-        shiftRef.current = false;
-        onToggle(shiftKey);
-      }}
-      className="size-3.5 cursor-pointer"
-    />
+    >
+      <Checkbox
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={() => {
+          const shiftKey = shiftRef.current;
+          shiftRef.current = false;
+          onToggle(shiftKey);
+        }}
+        className="size-3.5 cursor-pointer"
+      />
+    </span>
   );
 }
 
