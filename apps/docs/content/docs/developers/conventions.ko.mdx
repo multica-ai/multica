@@ -37,7 +37,7 @@ Multica 코드를 작성하거나, 번역을 변경하거나, 중국어 제품 �
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | 다른 앱 |
 | `apps/mobile/` | `@multica/core`의 유형과 순수 함수(각 모듈 자체의 하위 경로로 import) | Web/Desktop의 React 페이지, store, 플랫폼 구현, 그리고 이를 다시 내보내는 core barrel |
 
-패키지 경계와 그 제한적인 예외는 루트 `AGENTS.md`를 기준으로 합니다. 변경할 때는 두 곳을 함께 수정하세요. `packages/core` 행은 `packages/core/eslint.config.mjs`가, mobile의 core import는 `apps/mobile/eslint.config.js`가 lint로 강제합니다.
+패키지 경계와 그 제한적인 예외는 루트 `AGENTS.md`를 기준으로 합니다. 변경할 때는 두 곳을 함께 수정하세요. `packages/core` 행은 `packages/core/eslint.config.mjs`가, `packages/views`의 store 규칙은 `packages/views/eslint.config.mjs`가, mobile의 core import는 `apps/mobile/eslint.config.js`가 lint로 강제합니다.
 
 두 앱 모두에 동일한 로직이 나타난다면 반드시 공유 패키지로 추출해야 합니다. "사소한" 중복이라는 예외는 없습니다. Mobile은 독립된 UI, 데이터 계층, 출시 절차를 가지며 유형과 순수 함수만 공유합니다.
 
@@ -122,10 +122,10 @@ Multica의 제품 명사는 두 가지 범주로 나뉩니다:
 
 `issue`는 사용자가 등록하고 에이전트가 처리하는 대상의 영어 제품 이름입니다. 영어가 아닌 모든 로케일에서는 그 언어에서 **일상적으로 "태스크"를 뜻하는 단어**가 됩니다:
 
-| 엔티티 | en | zh-Hans | ja | ko |
-| --- | --- | --- | --- | --- |
-| 등록된 작업 단위(`issue`) | Issue | **任务** | **タスク** | **태스크** |
-| 에이전트의 한 번 실행 기록(API / DB에서는 `task`) | **Run** | **运行** | **実行** | **실행** |
+| 엔티티 | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 등록된 작업 단위(`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
+| 에이전트의 한 번 실행 기록(API / DB에서는 `task`) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
 
 두 명사 모두 사용자에게 보이며, **같은 것이 아닙니다** — 하나의 태스크에 여러 실행이 연결될 수 있습니다. UI와 문서에서는 실행 기록을 `Task`나 "작업"으로 부르지 않고 **Run / 실행**을 사용합니다. `task`는 기존 API / DB 식별자로만 유지합니다.
 

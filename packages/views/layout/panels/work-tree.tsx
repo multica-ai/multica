@@ -49,9 +49,10 @@ import {
   projectFolderTreeKey,
   sidebarProjectRowIds,
   sidebarProjectRows,
+  type SidebarFolderChild,
+  type SidebarFolderRow,
   type SidebarProjectRow,
 } from "@multica/core/projects/folder-tree";
-import type { SidebarFolder } from "@multica/core/projects/folder-tree";
 import type { Issue, ListIssuesResponse, Project } from "@multica/core/types";
 import { useT } from "../../i18n";
 import {
@@ -221,13 +222,11 @@ export function ProjectsSection({
     ? (projects.find((project) => isPathWithin(pathname, p.projectDetail(project.id)))?.id ?? null)
     : null;
 
-  // "Show in sidebar" on an issue opens the folder its project sits in.
+  // "Show in sidebar" on an issue opens the folders its project sits in.
   useEffect(() => {
     if (!locate) return;
-    const folder = rows.find(
-      (row) => row.kind === "folder" && row.projects.some((project) => projectSidebarSource(project.id) === locate.source),
-    );
-    if (folder) setExpanded(projectFolderTreeKey(folder.id), true);
+    const path = folderPathTo(rows, (project) => projectSidebarSource(project.id) === locate.source);
+    for (const folderId of path) setExpanded(projectFolderTreeKey(folderId), true);
   }, [locate, rows, setExpanded]);
 
   const { canFile, moveProject } = folders;
@@ -250,21 +249,7 @@ export function ProjectsSection({
       if (!to) return;
       let order: string[];
       if (from.container === to.container) {
-        const ids =
-          from.container === TOP_CONTAINER
-            ? topIds
-            : (rows.find((row) => row.id === from.container) as FolderRow | undefined)?.projects.map((project) => project.id) ?? [];
-        const moved = arrayMove(ids, ids.indexOf(activeId), ids.indexOf(overId));
-        order =
-          from.container === TOP_CONTAINER
-            ? sidebarProjectRowIds(moved.map((id) => rows.find((row) => row.id === id)!))
-            : rows.flatMap((row) =>
-                row.id === from.container
-                  ? [row.id, ...moved]
-                  : row.kind === "folder"
-                    ? [row.id, ...row.projects.map((project) => project.id)]
-                    : [row.id],
-              );
+        order = reorderedRowIds(rows, from.container, activeId, overId);
       } else {
         if (from.kind !== "project" || (!canFile && to.container !== TOP_CONTAINER)) return;
         moveProject(activeId, to.container === TOP_CONTAINER ? null : to.container);
@@ -277,8 +262,11 @@ export function ProjectsSection({
         projectSettings: { ordering: "manual" },
       });
     },
-    [rows, topIds, placement, projectOrder, releaseClickGuard, updatePrefs, canFile, moveProject],
+    [rows, placement, projectOrder, releaseClickGuard, updatePrefs, canFile, moveProject],
   );
+
+  const isOpenProject = (project: Project) =>
+    project.id === activeProjectId || locatedSource === projectSidebarSource(project.id);
 
   const renderProject = (project: Project) => (
     <ProjectTreeItem
@@ -363,13 +351,9 @@ export function ProjectsSection({
               ) : row.kind === "folder" ? (
                 <ProjectFolderTreeItem
                   key={row.id}
-                  folder={row.folder}
+                  row={row}
                   folders={folders}
-                  projects={row.projects}
-                  holdsOpenItem={row.projects.some(
-                    (project) =>
-                      project.id === activeProjectId || locatedSource === projectSidebarSource(project.id),
-                  )}
+                  isOpenProject={isOpenProject}
                   renderProject={renderProject}
                 />
               ) : (
@@ -423,23 +407,55 @@ interface ProjectRowPlace {
 
 function projectRowPlacement(rows: readonly SidebarProjectRow<Project>[]): Map<string, ProjectRowPlace> {
   const placement = new Map<string, ProjectRowPlace>();
-  for (const row of rows) {
-    placement.set(row.id, { kind: row.kind, container: TOP_CONTAINER });
-    if (row.kind !== "folder") continue;
-    for (const project of row.projects) placement.set(project.id, { kind: "project", container: row.id });
-  }
+  const place = (list: readonly SidebarProjectRow<Project>[], container: string) => {
+    for (const row of list) {
+      placement.set(row.id, { kind: row.kind, container });
+      if (row.kind === "folder") place(row.children, row.id);
+    }
+  };
+  place(rows, TOP_CONTAINER);
   return placement;
 }
 
-type FolderRow = Extract<SidebarProjectRow<Project>, { kind: "folder" }>;
+/** The manual order to save after moving `activeId` to `overId`'s place among `container`'s rows. */
+function reorderedRowIds(
+  rows: readonly SidebarProjectRow<Project>[],
+  container: string,
+  activeId: string,
+  overId: string,
+): string[] {
+  const walk = (list: readonly SidebarProjectRow<Project>[], id: string): string[] => {
+    let ordered = list;
+    if (id === container) {
+      const ids = list.map((row) => row.id);
+      ordered = arrayMove([...list], ids.indexOf(activeId), ids.indexOf(overId));
+    }
+    return ordered.flatMap((row) => (row.kind === "folder" ? [row.id, ...walk(row.children, row.id)] : [row.id]));
+  };
+  return walk(rows, TOP_CONTAINER);
+}
+
+/** The folders, outermost first, down to the first project `match` accepts; empty when none does. */
+function folderPathTo(rows: readonly SidebarProjectRow<Project>[], match: (project: Project) => boolean): string[] {
+  for (const row of rows) {
+    if (row.kind !== "folder") continue;
+    if (row.children.some((child) => child.kind === "project" && match(child.project))) return [row.id];
+    const inner = folderPathTo(row.children, match);
+    if (inner.length > 0) return [row.id, ...inner];
+  }
+  return [];
+}
+
+function folderHolds(row: SidebarFolderRow<Project>, match: (project: Project) => boolean): boolean {
+  return row.children.some((child) => (child.kind === "project" ? match(child.project) : folderHolds(child, match)));
+}
 
 /**
  * A project held over a folder row files into that folder, when filing is
- * allowed. Otherwise rows
- * sort among their neighbours, and a project dropped among another list's
- * rows moves to that list. Folders and "No project" stay at the top level,
- * and a project sorts within its own folder without its folder row in the
- * way.
+ * allowed. Otherwise rows sort among their neighbours, and a project dropped
+ * among another list's rows moves to that list. Folders and "No project"
+ * stay among their siblings, and a project sorts within its own folder
+ * without its folder row in the way.
  */
 const projectCollisionDetection = (
   placement: ReadonlyMap<string, ProjectRowPlace>,
@@ -462,31 +478,33 @@ const projectCollisionDetection = (
     ...args,
     droppableContainers: args.droppableContainers.filter((container) => {
       if (String(container.id).startsWith(FOLDER_DROP_PREFIX)) return false;
-      if (!isProject) return placement.get(String(container.id))?.container === TOP_CONTAINER;
+      if (!isProject) return placement.get(String(container.id))?.container === from?.container;
       return container.id !== from.container;
     }),
   });
 };
 
 /**
- * A folder of projects: it only expands, and its projects sit under it on
- * the same connector line as an expanded project's issues.
+ * A folder of projects and subfolders: it only expands, and what it holds
+ * sits under it on the same connector line as an expanded project's issues.
  */
 function ProjectFolderTreeItem({
-  folder,
+  row,
   folders,
-  projects,
-  holdsOpenItem,
+  isOpenProject,
   renderProject,
 }: {
-  folder: SidebarFolder;
+  row: SidebarFolderRow<Project>;
   folders: ProjectFolders;
-  projects: readonly Project[];
-  /** The open project, or the row marking the open issue, is in this folder. */
-  holdsOpenItem: boolean;
+  /** The open project, or the one whose row marks the open issue. */
+  isOpenProject: (project: Project) => boolean;
   renderProject: (project: Project) => ReactNode;
 }) {
-  const FolderMenu = getProjectFoldersExtension()?.FolderMenu;
+  const { t } = useT("layout");
+  const { folder, children } = row;
+  const extension = getProjectFoldersExtension();
+  const FolderMenu = extension?.FolderMenu;
+  const AddMenuItems = extension?.AddMenuItems;
   const listId = useId();
   const rowRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useExpanded(projectFolderTreeKey(folder.id));
@@ -504,7 +522,7 @@ function ProjectFolderTreeItem({
     () => ({ menu: rowMenu.menu, setMenu: rowMenu.setMenu }),
     [rowMenu.menu, rowMenu.setMenu],
   );
-  const projectIds = useMemo(() => projects.map((project) => project.id), [projects]);
+  const childIds = useMemo(() => children.map((child) => child.id), [children]);
 
   return (
     <li
@@ -518,7 +536,7 @@ function ProjectFolderTreeItem({
         {...listeners}
         label={folder.name}
         icon={expanded ? <FolderOpen className="size-4 shrink-0" /> : <Folder className="size-4 shrink-0" />}
-        located={!expanded && holdsOpenItem}
+        located={!expanded && folderHolds(row, isOpenProject)}
         expanded={expanded}
         onExpandedChange={setExpanded}
         listId={listId}
@@ -529,15 +547,29 @@ function ProjectFolderTreeItem({
         trailing={
           folders.canFile && (
             <span className="relative flex h-5 min-w-5 items-center justify-end">
-              <IconButton
-                label={folders.labels.newProjectIn(folder.name)}
-                size="icon-xs"
-                className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => useModalStore.getState().open("create-project", { folderId: folder.id })}
-              >
-                <Plus />
-              </IconButton>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <IconButton
+                      label={folders.labels.addTo(folder.name)}
+                      size="icon-xs"
+                      className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                      onPointerDown={(event) => event.stopPropagation()}
+                    >
+                      <Plus />
+                    </IconButton>
+                  }
+                />
+                <DropdownMenuContent align="end" className="w-auto min-w-44">
+                  <DropdownMenuItem
+                    onClick={() => useModalStore.getState().open("create-project", { folderId: folder.id })}
+                  >
+                    <FolderKanban className="size-3.5" />
+                    {t(($) => $.panels.work.new_project)}
+                  </DropdownMenuItem>
+                  {AddMenuItems && <AddMenuItems parent={folder} />}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </span>
           )
         }
@@ -551,14 +583,26 @@ function ProjectFolderTreeItem({
         {/* Same connector as an expanded project's issues, so the projects'
             icons sit on the folder's label column: 1px border + 5px + the
             row's 12px reaches the folder row's 12px + 16px icon + 10px gap. */}
-        <SortableContext items={projectIds} strategy={verticalListSortingStrategy}>
+        <SortableContext items={childIds} strategy={verticalListSortingStrategy}>
           <ul id={listId} className="ml-5 space-y-px border-l border-surface-border pl-[5px]">
-            {projects.length === 0 ? (
+            {children.length === 0 ? (
               <li className="flex h-7 items-center px-3 text-caption text-faint-foreground">
                 {folders.labels.empty}
               </li>
             ) : (
-              projects.map(renderProject)
+              children.map((child: SidebarFolderChild<Project>) =>
+                child.kind === "folder" ? (
+                  <ProjectFolderTreeItem
+                    key={child.id}
+                    row={child}
+                    folders={folders}
+                    isOpenProject={isOpenProject}
+                    renderProject={renderProject}
+                  />
+                ) : (
+                  renderProject(child.project)
+                ),
+              )
             )}
           </ul>
         </SortableContext>

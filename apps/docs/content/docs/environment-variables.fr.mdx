@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification et les invitations sont uniquement écrits dans le journal du serveur.
 
 <Callout type="warning">
-`JWT_SECRET` est obligatoire en production : avec `APP_ENV=production`, le backend refuse de démarrer si la valeur est vide ou correspond à une valeur d'exemple connue (générez-en une avec `openssl rand -hex 32`). Ne définissez pas `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` est obligatoire en dehors des environnements de développement/test autorisés (`development`, `dev`, `local`, `test`) : lorsque `APP_ENV` est vide, `production`, `prod`, `staging` ou toute autre valeur, le backend refuse de démarrer si `JWT_SECRET` est vide ou correspond à une valeur d'exemple connue (générez-en une avec `openssl rand -hex 32`). Ne définissez pas `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API et base de données
@@ -35,14 +35,14 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `DATABASE_MAX_CONNS` | `25` | Nombre maximal de connexions à la base de données par processus API |
 | `DATABASE_MIN_CONNS` | `5` | Nombre minimal de connexions conservées par chaque processus API |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | Plafond de `work_mem` PostgreSQL, en Mo, pour chaque nœud de plan de recherche ; définissez `1`-`64` pour l'abaisser, ou `0` pour conserver la valeur par défaut de la base de données ou de la session |
-| `DATABASE_REPLICA_URL` | vide | Chaîne de connexion facultative vers un réplica PostgreSQL en lecture seule ; les nouvelles connexions sont validées comme étant en lecture seule, et les fonctionnalités métier doivent explicitement choisir, dans le code, des lectures à cohérence à terme |
+| `DATABASE_REPLICA_URL` | vide | Chaîne de connexion facultative vers un réplica PostgreSQL en lecture seule ; les nouvelles connexions sont validées comme étant en lecture seule, et les chemins de lecture à cohérence à terme éligibles (listes/recherche/commentaires/bloqueurs de tâches, lectures de la boîte de réception, historique et présence des agents/exécutions, listes de sessions de chat et certains balayages en arrière-plan) sont routés vers le réplica tandis que les autres lectures restent sur le primaire |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Nombre maximal de connexions au réplica par processus API |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Nombre minimal de connexions au réplica conservées par chaque processus API |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Budget de nouvelles tentatives, au niveau du conteneur, partagé par la migration et le démarrage de l'API ; définissez `0` pour une seule tentative par phase, avec échec immédiat |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Délai de repli pour chaque tentative de connexion au démarrage ; le `connect_timeout` natif de pgx, `PGCONNECT_TIMEOUT` ou les paramètres de service sont prioritaires |
 | `PORT` | `8080` | Port d'écoute de l'API |
 | `JWT_SECRET` | obligatoire en production | Secret des JWT de connexion et de certains flux de signature ; en production, le démarrage est refusé si la valeur est vide ou correspond à une valeur d'exemple connue |
-| `APP_ENV` | vide | Définissez `production` en production |
+| `APP_ENV` | vide (traité comme production) | Seules les valeurs `development`, `dev`, `local` et `test` autorisent les valeurs de repli de développement (`JWT_SECRET` par défaut et code fixe) ; une valeur vide ou toute autre valeur (`production`, `prod`, `staging` inclus) est traitée comme production |
 | `AUTH_TOKEN_TTL` | `720h` (30 jours) | Durée de vie des JWT et des cookies du navigateur ; accepte une durée Go ou un nombre entier positif de secondes. Les sessions sont glissantes : une session utilisée en continu est réémise au lieu d'expirer, à partir de la moitié de sa durée de vie. Les valeurs inférieures à `60s` sont ramenées à `60s` |
 | `LOG_LEVEL` | valeur par défaut de l'application | Niveau de journalisation |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Délai d'attente, après un signal d'arrêt, avant le début de l'arrêt propre |
@@ -54,6 +54,18 @@ Lorsque vous définissez un délai de maintien avant arrêt sur Kubernetes, `ter
 
 Les limites de connexions du primaire et du réplica sont indépendantes. Dimensionnez leur somme, sur l'ensemble des processus API, par rapport au plafond de connexions du cluster PostgreSQL. Par défaut, les connexions au réplica sont recyclées au bout de cinq minutes afin de revalider le mode lecture seule après une promotion. En cas d'échec de connexion au réplica, les requêtes basculent de façon transparente vers le primaire et un court disjoncteur passif s'ouvre ; aucune sonde de base de données en arrière-plan n'est ajoutée. L'application n'impose aucune limite de retard aux lectures sur le réplica : surveillez le retard de réplication au niveau de la base de données et gardez sur le primaire les lectures sensibles à la cohérence.
 
+### Chiffrement des secrets et durcissement du processus [#secret-encryption]
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | vide (dérivé de `JWT_SECRET`) | Secret dédié optionnel pour les condensats HMAC-SHA256 des codes de vérification par e-mail ; s'il est vide, une clé de 32 octets séparée par domaine est dérivée de `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | vide (en clair) | Active le chiffrement au repos AES-256-GCM pour `custom_env`, `custom_args`, `mcp_config` des agents, les configurations des serveurs MCP d'espace de travail et les surcharges MCP par exécution, en épinglant l'ARN de clé AWS KMS utilisé pour déballer les lignes de `data_encryption_key`. Non défini : stockage en clair avec avertissement au démarrage (refuse de démarrer si des clés ou des valeurs chiffrées existent déjà) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Durée Go (minimum `1m`) d'interrogation de la table `data_encryption_key` pour charger les nouvelles clés |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` ou `plaintext` ; `plaintext` continue de lire les valeurs chiffrées et sert de mode d'écriture lors d'un retour arrière |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Définir à `true` pour désactiver le durcissement au démarrage sous Linux (désactivation des core dumps et marquage du processus comme non-dumpable) ; réservé au débogage |
+
+L'ajout de clés de données encapsulées par KMS, la rotation, le déploiement et le retour arrière (`./agent_secrets encrypt|reencrypt|decrypt|status`) sont documentés dans `docs/agent-secret-encryption.md` dans le dépôt.
+
 ## URL publiques et accès depuis le navigateur
 
 | Variable | Valeur par défaut | Description |
@@ -62,9 +74,9 @@ Les limites de connexions du primaire et du réplica sont indépendantes. Dimens
 | `MULTICA_APP_URL` | se rabat sur `FRONTEND_ORIGIN` | URL web accessible aux utilisateurs ; utilisée par les URL de connexion du CLI et de liaison de compte |
 | `MULTICA_PUBLIC_URL` | vide | URL publique de l'API ; utilisée pour les URL de webhook et les instructions de connexion des runtimes |
 | `MULTICA_DAEMON_SERVER_URL` | se rabat sur `MULTICA_PUBLIC_URL`, puis sur `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL du serveur que le processus API insère dans `multica setup self-host` ; définissez-la lorsque les daemons joignent l'API via une URL différente de l'URL publique des webhooks |
-| `CORS_ALLOWED_ORIGINS` | vide | Origines HTTP supplémentaires autorisées, séparées par des virgules |
-| `ALLOWED_ORIGINS` | se rabat sur les origines CORS / frontend | Liste des origines WebSocket autorisées, séparées par des virgules |
+| `CORS_ALLOWED_ORIGINS` | se rabat sur `FRONTEND_ORIGIN` | Origines navigateur autorisées, séparées par des virgules ; s’appliquent à la fois au CORS HTTP et à la vérification d’origine WebSocket. Une fois définie, elle remplace `FRONTEND_ORIGIN` : incluez aussi l’origine du frontend |
 | `COOKIE_DOMAIN` | vide | Obligatoire lorsque le frontend et l'API utilisent des hôtes différents et que le navigateur communique directement avec le domaine de l'API ; laissez vide pour les déploiements sur un seul domaine |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Définir à `true` sur les déploiements LAN auto-hébergés pour autoriser les adresses IPv4 RFC 1918 strictement analysées (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) comme hôtes de rappel de connexion CLI depuis le navigateur, en plus de la boucle locale (`localhost`, `127.0.0.1`, `[::1]`). Lu par l'application web depuis `/api/config` à l'exécution (redémarrage du backend requis, sans reconstruire le web) |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` est renvoyée par le point de terminaison `/api/config`, qui ne requiert aucune authentification, et elle est visible par les clients. Considérez-la comme une configuration publique ; n'y placez jamais d'identifiants, de jetons ni d'autres secrets.
@@ -117,7 +129,8 @@ SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
 | `ALLOWED_EMAIL_DOMAINS` | vide | Domaines e-mail autorisés à s'inscrire, séparés par des virgules |
 | `DISABLE_WORKSPACE_CREATION` | `false` | Empêche tous les utilisateurs de créer des espaces de travail ; aucune exception pour les propriétaires ou les administrateurs |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | vide | Adresses e-mail complètes autorisées à créer des espaces de travail, séparées par des virgules. Si défini, les autres utilisateurs reçoivent une 403. `DISABLE_WORKSPACE_CREATION=true` est prioritaire. N'accorde aucun accès aux autres espaces de travail |
-| `MULTICA_DEV_VERIFICATION_CODE` | vide | Code de test fixe à 6 chiffres pour les environnements hors production |
+| `ACCESS_ALLOWED_EMAILS` | vide | Comptes autorisés à se connecter et à appeler l'API, séparés par des virgules : adresses exactes (`alice@example.com`) ou domaines entiers (`*@example.com`). Une fois défini, tous les autres reçoivent une 403, y compris les comptes existants et les invités. Une entrée invalide empêche le backend de démarrer |
+| `MULTICA_DEV_VERIFICATION_CODE` | vide | Code de test fixe à 6 chiffres ; actif uniquement lorsque `APP_ENV` vaut `development`, `dev`, `local` ou `test` |
 
 Pour l'ordre exact d'évaluation des listes d'autorisation, consultez [Connexion et inscription](/auth-setup#restrictions-dinscription).
 
@@ -179,9 +192,33 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 
 Les déploiements situés derrière un proxy inverse doivent lister les plages d'adresses réelles de leurs proxys. Ne faites pas confiance à toutes les sources sans distinction, sinon les clients peuvent falsifier les IP transmises.
 
-Les limites de débit d'authentification nécessitent `REDIS_URL` ; sans cette variable, le journal de démarrage indique que la limitation de débit d'authentification est désactivée. Les limites d'invitation fonctionnent quand même sans Redis, dans la mémoire locale du processus, et deviennent partagées entre les réplicas lorsque Redis est configuré. Si le Redis configuré devient temporairement indisponible, la limitation de débit d'authentification laisse passer les requêtes (fail open), tandis que la création d'invitations renvoie une erreur `503` réessayable au lieu d'envoyer des e-mails sans protection.
+Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
 
-## Intégrations externes
+## Co-édition en direct des documents [#live-doc-co-editing]
+
+Les [documents de l'espace de travail](/workspace-docs) s'enregistrent d'eux-mêmes via l'API. Déployez le service optionnel `collab` pour éditer un document à plusieurs en temps réel.
+
+| Variable | Service | Défaut | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | vide | Secret partagé qui signe les tickets d'édition et authentifie le backend et collab entre eux (`openssl rand -hex 32`). Dans `docker-compose.selfhost.yml`, le définir dirige aussi le backend vers `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | vide | Ajoutez `collab` (`COMPOSE_PROFILES=collab`) pour démarrer le service collab |
+| `COLLAB_INTERNAL_URL` | backend | vide (Compose déduit `http://collab:8095` depuis `COLLAB_SECRET`) | Adresse où le backend joint collab ; la co-édition en direct est désactivée dès que cette variable ou `COLLAB_SECRET` est vide |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Adresse d'écoute des callbacks collab de chargement et d'enregistrement. Gardez-la hors des ports publiés et des proxies inverses ; le port public répond `403` sur ces chemins |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de co-édition qu'une même IP cliente peut ouvrir simultanément sur `/collab` ; utilise `RATE_LIMIT_TRUSTED_PROXIES` derrière un proxy |
+| `MULTICA_API_URL` | collab | requis (Compose définit `http://backend:8096`) | Adresse où collab joint l'écouteur de callbacks du backend |
+| `COLLAB_PORT` | collab | `8095` | Port d'écoute du service collab |
+| `MULTICA_CDN_DOMAIN` | collab | vide | Doit correspondre au domaine CDN renvoyé par le backend (`CLOUDFRONT_DOMAIN` avec S3, ou l'hôte de `LOCAL_UPLOAD_BASE_URL` en stockage local ; vide sinon) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Connexions simultanées qu'une personne ou un agent peut maintenir sur l'ensemble des documents ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documents ouverts simultanément en mémoire pour un espace de travail ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Fraction de la limite de tas Node au-delà de laquelle collab ne charge plus de nouveaux documents ; fixez la limite sous celle du conteneur avec `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 Mio) | Taille maximale d'un message WebSocket accepté, y compris avant authentification |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Période d'inactivité (en ms) avant la réécriture d'un document modifié |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Durée maximale (en ms) pendant laquelle un document édité en continu reste non enregistré |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Dépôt d'image collab ; le tag suit `MULTICA_IMAGE_TAG` |
+
+Exécutez une seule instance de collab : chaque document ouvert vit dans la mémoire de ce processus. Maintenez le service collab et `COLLAB_CALLBACK_ADDR` hors des réseaux publics, et routez `/collab` aux côtés de `/ws` sur votre proxy inverse. Pour la mise en place Compose et Helm, voir [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
+## Intégrations externes [#external-integrations]
 
 | Intégration | Variable | Description |
 |---|---|---|
@@ -193,12 +230,17 @@ Les limites de débit d'authentification nécessitent `REDIS_URL` ; sans cette v
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Clé de chiffrement des jetons de 32 octets, encodée en Base64 |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Clé de chiffrement du secret smart-bot de 32 octets, encodée en Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Clé de chiffrement du jeton du bot de 32 octets, encodée en Base64 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Clé de 32 octets encodée en Base64 pour chiffrer les identifiants WeChat et l’état du QR code |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Étapes d'outils affichées dans la réponse diffusée : `auto` (par défaut : détails en conversation privée, type de travail dans les groupes), `off`, `summary` ou `detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Étapes d'outils affichées dans la réponse diffusée : `auto` (par défaut : détails en conversation privée, type de travail dans les groupes), `off`, `summary` ou `detail` (les agents ayant activé **Restreindre les détails des outils** omettent toujours les arguments d'outils) |
 | Git auto-hébergé | `MULTICA_VCS_INTEGRATION_ENABLED` | Interrupteur de l'intégration Forgejo/Gitea/GitLab ; activé par défaut dans compose |
 | Git auto-hébergé | `MULTICA_VCS_SECRET_KEY` | Clé de chiffrement de 32 octets, encodée en Base64 (`openssl rand -base64 32`) ; sans elle, la fonctionnalité est entièrement indisponible |
+| Rotation de clés | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Ancienne clé optionnelle de 32 octets encodée en Base64 pour la rotation sans interruption de `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Les serveurs chiffrent avec la clé courante et déchiffrent les valeurs scellées avec l'une ou l'autre |
 | Boutique de thèmes | `MULTICA_THEME_REGISTRY_URL` | L'`index.json` d'un autre registre, par exemple un fork de l'officiel ; voir [Thèmes et apparence](/themes#auto-hébergement) |
+
+Pour faire tourner une clé d'intégration sans casser les connexions enregistrées, déployez la nouvelle clé dans `MULTICA_<NAME>_SECRET_KEY` avec l'ancienne dans `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, rechiffrez les lignes existantes avec `server/cmd/rekey_secrets` (voir `server/cmd/rekey_secrets/README.md`), puis retirez `*_PREVIOUS` une fois que la vérification retourne le code 0.
 
 Sans `GITHUB_APP_ID` et la clé privée, les PR sont toujours liées, reflétées et changent normalement le statut de la tâche lors du merge, mais les cartes n'affichent ni statut CI ni possibilité de fusion, et l'entrée de dépôt « Choisir depuis GitHub » est désactivée.
 
@@ -256,8 +298,9 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Redémarrer ou non sur un binaire `multica` remplacé sur disque par un moyen externe (`brew upgrade`, un nouveau téléchargement, une compilation locale). Indépendant de `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Répertoire racine des répertoires de travail des exécutions |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS uniquement. Répertoire parent des répertoires temporaires privés de chaque exécution ; doit être un répertoire absolu existant et accessible en écriture, et une valeur invalide fait échouer le démarrage de l'exécution au lieu de se rabattre sur `/tmp`. Choisissez un chemin court — les outils enfants peuvent y lier des sockets AF_UNIX, et `sun_path` est limité à 108 octets sous Linux et à 104 sous macOS |
+| `MULTICA_CA_BUNDLE` | vide | Fichier PEM d'autorités de certification (CA) supplémentaires auxquelles le CLI et le daemon font confiance pour les connexions à l'API, en plus du magasin de certificats du système ; à utiliser derrière un proxy qui intercepte le TLS. Sous Windows et macOS, le fichier CA indiqué par `SSL_CERT_FILE` est aussi approuvé. Le daemon transmet cette variable aux exécutions. Voir [Dépannage](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-Pour le contexte interne que le daemon injecte dans les exécutions des agents, consultez [Environnement des exécutions](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution). `MULTICA_REPO_CHECKOUT_MODE` en fait partie : le daemon la définit à `isolated` uniquement pour les exécutions Codex sous Linux et Windows, et elle ne se configure pas à la main. Les variables `MULTICA_*` de l'environnement du daemon lui-même ne sont pas transmises aux exécutions.
+Pour le contexte interne que le daemon injecte dans les exécutions des agents, consultez [Environnement des exécutions](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution). `MULTICA_REPO_CHECKOUT_MODE` en fait partie : le daemon la définit à `isolated` uniquement pour les exécutions Codex sous Linux et Windows, et elle ne se configure pas à la main. Les variables `MULTICA_*` de l'environnement du daemon lui-même ne sont pas transmises aux exécutions, sauf `MULTICA_CA_BUNDLE`.
 
 L'ordre de priorité est : option de ligne de commande → variable d'environnement → `~/.multica/config.json` → valeur par défaut intégrée. Pour le comportement du watchdog, consultez [Daemon et runtimes](/daemon-runtimes).
 
@@ -339,7 +382,7 @@ Chaque outil intégré a une variable de chemin, `MULTICA_<PREFIX>_PATH`. Quand 
 </Accordion>
 </Accordions>
 
-QwenPaw et MiniMax Code n'ont pas de variable de modèle, car Multica ne leur envoie jamais de modèle ; consultez [Comparaison des outils de codage IA](/providers#sources-des-modèles). DeepSeek Harness a aussi `MULTICA_DSH_PROFILE_BUNDLE` et `MULTICA_DSH_PLUGIN_PATH`, décrits dans la section suivante.
+QwenPaw n'a pas de variable de modèle, car Multica ne lui envoie jamais de modèle ; consultez [Comparaison des outils de codage IA](/providers#sources-des-modèles). DeepSeek Harness a aussi `MULTICA_DSH_PROFILE_BUNDLE` et `MULTICA_DSH_PLUGIN_PATH`, décrits dans la section suivante.
 
 Les arguments par défaut à l'échelle de la machine via `MULTICA_<PREFIX>_ARGS` sont actuellement pris en charge pour sept outils : Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid et QwenPaw. Les variables sont `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS` et `MULTICA_QWENPAW_ARGS`. Par exemple :
 

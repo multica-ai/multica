@@ -37,7 +37,7 @@ Multica のコードを書く、翻訳を変更する、あるいは中国語の
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | 他のアプリ |
 | `apps/mobile/` | `@multica/core` の型と純粋関数（各モジュール自身のサブパスから import） | Web/Desktop の React ページ、store、プラットフォーム実装、およびそれらを再エクスポートする core の barrel |
 
-パッケージ境界とその限定的な例外は、ルートの `AGENTS.md` を正とします。変更するときは両方を更新してください。`packages/core` の行は `packages/core/eslint.config.mjs`、mobile の core import は `apps/mobile/eslint.config.js` が lint で強制します。
+パッケージ境界とその限定的な例外は、ルートの `AGENTS.md` を正とします。変更するときは両方を更新してください。`packages/core` の行は `packages/core/eslint.config.mjs`、`packages/views` の store ルールは `packages/views/eslint.config.mjs`、mobile の core import は `apps/mobile/eslint.config.js` が lint で強制します。
 
 両方のアプリに同じロジックが現れる場合は、必ず共有パッケージに抽出しなければなりません。「ささいな」重複という例外はありません。Mobile は独自の UI、データ層、リリースフローを持ち、型と純粋関数だけを共有します。
 
@@ -122,10 +122,10 @@ Multica の製品名詞は 2 つのカテゴリに分かれます。
 
 `issue` は、ユーザーが登録しエージェントが取り組む対象の英語での製品名です。英語以外のロケールでは、その言語で**日常的に「タスク」を指す語**になります。
 
-| エンティティ | en | zh-Hans | ja | ko |
-| --- | --- | --- | --- | --- |
-| 登録された作業の単位（`issue`） | Issue | **任务** | **タスク** | **태스크** |
-| エージェントの 1 回の実行記録（API / DB では `task`） | **Run** | **运行** | **実行** | **실행** |
+| エンティティ | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 登録された作業の単位（`issue`） | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
+| エージェントの 1 回の実行記録（API / DB では `task`） | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
 
 どちらの名詞もユーザーの目に触れ、しかも**同じものではありません** — 1 つのタスクに複数の実行が紐づくことがあります。UI とドキュメントでは、実行記録を `Task` や「作業」と呼ばず、**Run / 実行**を使います。`task` は既存の API / DB 識別子としてのみ残します。
 

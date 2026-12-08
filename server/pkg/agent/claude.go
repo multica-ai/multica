@@ -52,6 +52,19 @@ func claudeErrorResultGrace() time.Duration {
 	return 10 * time.Second
 }
 
+// claudeCommandLifecycleMinVersion is the oldest Claude Code verified to report
+// queued and started command_lifecycle events for a stream-json prompt that
+// carries a uuid, before that prompt's result. 2.1.205 reports none.
+const claudeCommandLifecycleMinVersion = "2.1.206"
+
+// claudeReportsCommandLifecycle reports whether the detected CLI tags each
+// prompt's progress with its uuid. Unknown versions must not be assumed to.
+func claudeReportsCommandLifecycle(version string) bool {
+	detected, err := parseSemver(version)
+	floor, _ := parseSemver(claudeCommandLifecycleMinVersion)
+	return err == nil && !detected.lessThan(floor)
+}
+
 // claudeBackend implements Backend by spawning the Claude Code CLI
 // with --output-format stream-json.
 type claudeBackend struct {
@@ -132,6 +145,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		usage:         make(map[string]TokenUsage),
 		seenUsage:     make(map[string]struct{}),
 	}
+	// The daemon detects the CLI version, so the turn knows before any event
+	// arrives whether its prompt will report starting.
+	turn.ownLifecycleReported = claudeReportsCommandLifecycle(b.cfg.CLIVersion)
 	if warmHit {
 		turn.sessionID = proc.sessionID
 	}
@@ -427,19 +443,23 @@ type claudeTurn struct {
 	closeRequested  bool
 
 	mu sync.Mutex
-	// Resuming a session whose last turn was cut off can make Claude Code
-	// re-run that turn as its own command before the queued prompt
-	// (GH #11506). A result that arrives after another command started but
-	// before this turn's own command started is not this turn's answer.
-	// Once the own command starts, every result counts, whatever other
-	// commands do meanwhile (folded in, cancelled).
+	// Resuming a session can make Claude Code finish other work before the
+	// queued prompt: a re-run of a cut-off turn, as its own command
+	// (GH #11506), or a notification for a background task the previous
+	// process left behind, which reports no command at all (GH #11810). A
+	// result that arrives before this turn's own command started is not this
+	// turn's answer when the CLI reports that command's lifecycle, or another
+	// command started first. Once the own command starts, every result
+	// counts, whatever other commands do meanwhile (folded in, cancelled).
 	otherCommandStarted      bool
+	ownLifecycleReported     bool
 	ownCommandStarted        bool
 	lastAssistantText        string
 	finalResultText          string
 	sawResult                bool
 	resultIsError            bool
 	terminalReasonError      string
+	sawRefusalNoFallback     bool
 	sessionID                string
 	lastUsageResult          *claudeSDKMessage
 	lastRawModelUsage        map[string]TokenUsage
@@ -487,10 +507,19 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		if msg.SessionID != "" {
 			t.sessionID = msg.SessionID
 		}
+		// Only the main thread's refusal decides the turn. A subagent's
+		// refusal is reported back to the main thread as a tool result, and
+		// the main thread's own result says how the turn ended.
+		if msg.Subtype == claudeSubtypeModelRefusalNoFallback && msg.ParentToolUseID == "" {
+			t.sawRefusalNoFallback = true
+		}
 		sid := t.sessionID
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
 	case "command_lifecycle":
+		if msg.CommandUUID == t.commandUUID {
+			t.ownLifecycleReported = true
+		}
 		if msg.State == "started" && !t.ownCommandStarted {
 			if msg.CommandUUID == t.commandUUID {
 				t.ownCommandStarted = true
@@ -505,7 +534,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "result":
 		t.coalescer.flushAll()
-		if t.otherCommandStarted && !t.ownCommandStarted {
+		if !t.ownCommandStarted && (t.otherCommandStarted || t.ownLifecycleReported) {
 			t.mu.Unlock()
 			t.backend.cfg.Logger.Info("claude: ignoring result of a command this turn did not send",
 				"turn_command_uuid", t.commandUUID,
@@ -518,6 +547,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.finalResultText = msg.ResultText
 		t.resultIsError = msg.IsError
 		t.terminalReasonError = claudeTerminalReasonFailure(msg.TerminalReason, msg.ResultText)
+		if t.terminalReasonError == "" {
+			t.terminalReasonError = claudeRefusalFailure(msg.StopReason, t.sawRefusalNoFallback, msg.IsError, msg.ResultText)
+		}
 		if msg.SessionID != "" {
 			t.sessionID = msg.SessionID
 		}
@@ -696,6 +728,12 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 					trySend(ch, Message{Type: MessageThinking, Content: block.Thinking})
 				}
 			}
+		case "redacted_thinking":
+			// Anthropic emits this when thinking ran but the thinking text
+			// is withheld. It carries no model answer, so it is a silent
+			// block like an empty thinking event: leave understood true so
+			// a sibling or earlier text reply can still be the empty-result
+			// fallback (GH #11987).
 		case "tool_use":
 			toolUseCount++
 			var input map[string]any
@@ -1016,11 +1054,14 @@ type claudeSDKMessage struct {
 	// TerminalReason is Claude Code's structured statement of why the turn
 	// ended. Read separately from IsError because the CLI computes the two
 	// independently — see claudeTerminalReasonFailure.
-	TerminalReason string                            `json:"terminal_reason,omitempty"`
-	DurationMs     float64                           `json:"duration_ms,omitempty"`
-	NumTurns       int                               `json:"num_turns,omitempty"`
-	Usage          *claudeUsage                      `json:"usage,omitempty"`
-	ModelUsage     map[string]claudeResultModelUsage `json:"modelUsage,omitempty"`
+	TerminalReason string `json:"terminal_reason,omitempty"`
+	// StopReason is the API stop_reason of the turn's last model response.
+	// Read only to recognise a safeguards refusal — see claudeRefusalFailure.
+	StopReason string                            `json:"stop_reason,omitempty"`
+	DurationMs float64                           `json:"duration_ms,omitempty"`
+	NumTurns   int                               `json:"num_turns,omitempty"`
+	Usage      *claudeUsage                      `json:"usage,omitempty"`
+	ModelUsage map[string]claudeResultModelUsage `json:"modelUsage,omitempty"`
 
 	// log fields
 	Log *claudeLogEntry `json:"log,omitempty"`
@@ -1094,6 +1135,54 @@ func claudeTerminalReasonFailure(terminalReason, resultText string) string {
 	}
 	msg := "claude ended the turn with terminal_reason=" + taskfailure.TerminalReasonPromptTooLong +
 		": the session's context window is exhausted and compaction could not recover it"
+	if detail := strings.TrimSpace(resultText); detail != "" {
+		msg += " (" + detail + ")"
+	}
+	return msg
+}
+
+// ClaudeModelRefusalMarker prefixes the error claudeRefusalFailure reports. It
+// is fixed Multica prose, so the daemon can recognise the failure without
+// depending on Claude Code's refusal copy, which changes between releases
+// (2.1.263 writes "can't help with this", 2.1.280 "safeguards flagged this
+// message").
+const ClaudeModelRefusalMarker = taskfailure.ClaudeModelRefusalMarker
+
+// claudeSubtypeModelRefusalNoFallback is the system event Claude Code emits on
+// the main thread when the model refused the turn and no fallback model
+// answered it.
+const claudeSubtypeModelRefusalNoFallback = "model_refusal_no_fallback"
+
+// claudeRefusalFailure turns a safeguards refusal into an error naming it, and
+// returns "" for every other turn.
+//
+// A refusal poisons the session. Claude Code keeps the refused user message in
+// the transcript, so every --resume sends it to the API again and is refused
+// again, whatever the new prompt says. A fresh session with the same new
+// prompt is answered. Reproduced against Claude Code 2.1.263 and 2.1.280; the
+// resumed frames are fixtured in
+// testdata/claude-code-2.1.280-refusal-resume.jsonl. Before this the failure
+// classified as agent_error.unknown, which no resume blacklist covers, so the
+// next comment on the issue resumed the same session and failed the same way.
+//
+// Two structured signals, either is enough:
+//
+//   - stop_reason=refusal on the result frame. The CLI copies the last model
+//     response's stop_reason there, so it is "end_turn" when a fallback model
+//     answered after the primary refused (fixtured in
+//     testdata/claude-code-2.1.280-refusal-fallback-answered.jsonl).
+//   - the model_refusal_no_fallback system event, when the result is an error.
+//     It covers a result frame that does not carry stop_reason.
+//
+// The daemon maps ClaudeModelRefusalMarker to a resume-unsafe failure reason
+// (classifyPoisonedError), which retires the session so the next task starts
+// fresh. The CLI's own text rides along for the user.
+func claudeRefusalFailure(stopReason string, sawRefusalNoFallback, isError bool, resultText string) string {
+	if strings.TrimSpace(stopReason) != "refusal" && !(sawRefusalNoFallback && isError) {
+		return ""
+	}
+	msg := ClaudeModelRefusalMarker +
+		": the model declined this conversation, and resuming the session would send the refused message again"
 	if detail := strings.TrimSpace(resultText); detail != "" {
 		msg += " (" + detail + ")"
 	}
@@ -1878,6 +1967,13 @@ func detectCLIVersion(ctx context.Context, runtimeCmd Command) (string, error) {
 			runtimeCmd.Path = native
 		}
 	}
+	probeEnv, err := runtimeCmd.miseVersionProbeEnv(ctx)
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			err = &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
+		}
+		return "", fmt.Errorf("detect version for %s: %w", runtimeCmd, ExplainExecError(err))
+	}
 
 	// outputOwned, not the collector in run_collect_quiet.go, and the difference
 	// is which signal means "the answer is in". A broken CLI (node/bun shim) can
@@ -1918,7 +2014,7 @@ func detectCLIVersion(ctx context.Context, runtimeCmd Command) (string, error) {
 	// fail the same way again, and here it would also spend the remaining
 	// budget on the side effects the provider-specific probe exists to avoid.
 	if len(runtimeCmd.versionArgs) > 0 {
-		version, err := runVersionProbe(ctx, runtimeCmd, runtimeCmd.versionArgs)
+		version, err := runVersionProbe(ctx, runtimeCmd, runtimeCmd.versionArgs, probeEnv)
 		if err == nil {
 			return version, nil
 		}
@@ -1931,7 +2027,7 @@ func detectCLIVersion(ctx context.Context, runtimeCmd Command) (string, error) {
 		}
 	}
 
-	version, err := runVersionProbe(ctx, runtimeCmd, []string{"--version"})
+	version, err := runVersionProbe(ctx, runtimeCmd, []string{"--version"}, probeEnv)
 	if err != nil {
 		// One provider-agnostic boundary for probes: DetectVersion routes every
 		// provider through here, so an ENOEXEC diagnosis added at this point
@@ -1958,7 +2054,7 @@ func versionProbeRejectedArgs(ctx context.Context, err error) bool {
 // runVersionProbe runs one `<cli> <args>` version probe and returns the
 // recognised version line. detectCLIVersion adds the command and the exec
 // diagnosis to any probe error.
-func runVersionProbe(ctx context.Context, runtimeCmd Command, args []string) (string, error) {
+func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string) (string, error) {
 	var cmd *exec.Cmd
 	_, zcodeDesktop := zcodeDesktopScript(runtimeCmd.Path)
 	if isNodeScriptPath(runtimeCmd.Path) || zcodeDesktop {
@@ -1968,6 +2064,9 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args []string) (st
 		}
 	} else {
 		cmd = runtimeCmd.exec(ctx, args...)
+	}
+	if len(env) > 0 {
+		cmd.Env = append(cmd.Environ(), env...)
 	}
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = probeWaitDelay

@@ -70,9 +70,7 @@ func TestDocMergeConflictErrorForbidsResendingTheBody(t *testing.T) {
 	}
 }
 
-// renderHelp renders cmd's --help the way the CLI prints it. Group commands
-// use subHelpTemplate, which prints only Short, so rules agents need must
-// live on the leaf commands the brief points at.
+// renderHelp renders cmd's --help the way the CLI prints it.
 func renderHelp(t *testing.T, cmd *cobra.Command) string {
 	t.Helper()
 	var out strings.Builder
@@ -89,12 +87,13 @@ func TestDocHelpRendersWriteRules(t *testing.T) {
 		cmd  *cobra.Command
 		want []string
 	}{
+		{docCreateCmd, []string{"knowledge base (SSOT)", "your issue comment, chat reply, doc discussion reply, or final output", "Only create a doc when the user or task instructions", "multica doc list"}},
 		{docUpdateCmd, []string{"--base-revision", "refused, with nothing written", "never resend the same body"}},
 		{docEditCmd, []string{"without --replace-all, appears more than once", "this or --old-file is required", "this or --new-file is required"}},
 		{docCommentListCmd, []string{"reserved for people", "multica doc comment add"}},
 		{docCommentAddCmd, []string{"--parent string", "reserved for people"}},
 		{docMoveCmd, []string{`--folder string`, `or "root" for the top level`}},
-		{docFolderCreateCmd, []string{`--parent string`, `or "root" for the top level`}},
+		{docFolderCreateCmd, []string{`--parent string`, `or "root" for the top level`, "only create a new folder when the user or task instructions explicitly ask"}},
 		{docFolderMoveCmd, []string{`--parent string`, `or "root" for the top level`}},
 	}
 	for _, tt := range tests {

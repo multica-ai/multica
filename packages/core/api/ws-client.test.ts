@@ -552,3 +552,201 @@ describe("WSClient session renewal", () => {
     expect(FakeWebSocket.lastInstance!.sent).toEqual([]);
   });
 });
+
+describe("WSClient liveness heartbeat and recovery probes", () => {
+  class OpenableFakeWebSocket extends FakeWebSocket {
+    static OPEN = 1;
+    closed = false;
+    constructor(url: string) {
+      super(url);
+      this.readyState = OpenableFakeWebSocket.OPEN;
+    }
+    override close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.lastUrl = null;
+    FakeWebSocket.lastInstance = null;
+    vi.stubGlobal(
+      "WebSocket",
+      OpenableFakeWebSocket as unknown as typeof WebSocket,
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function authenticate(ws: WSClient) {
+    ws.setAuth("tok", "acme");
+    ws.connect();
+    const sock = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    sock.onopen?.();
+    sock.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    return sock;
+  }
+
+  it("pings after 30s of silence, swallows pong frames, and stays connected", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onAny = vi.fn();
+    ws.onAny(onAny);
+    const sock = authenticate(ws);
+
+    vi.advanceTimersByTime(30_000);
+    expect(sock.sent.map((f) => JSON.parse(f))).toEqual([
+      { type: "auth", payload: { token: "tok" } },
+      { type: "ping" },
+    ]);
+
+    sock.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+    expect(onAny).not.toHaveBeenCalled();
+
+    // Pong cleared the 10s deadline — socket stays open and connected.
+    vi.advanceTimersByTime(15_000);
+    expect(sock.closed).toBe(false);
+    expect(ws.getStatus()).toBe("connected");
+    ws.disconnect();
+  });
+
+  it("skips idle ping when server frames arrived within the heartbeat interval", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const sock = authenticate(ws);
+
+    vi.advanceTimersByTime(20_000);
+    sock.onmessage?.({
+      data: JSON.stringify({ type: "comment:created", payload: {} }),
+    });
+
+    vi.advanceTimersByTime(10_000);
+    // Only the initial auth frame was sent; traffic 10s ago proved liveness.
+    expect(sock.sent).toHaveLength(1);
+    ws.disconnect();
+  });
+
+  it("tears down a zombie socket on pong timeout and fires onReconnect once recovered", () => {
+    vi.stubGlobal(
+      "Math",
+      new Proxy(Math, {
+        get(target, prop) {
+          if (prop === "random") return () => 0.5;
+          return (target as any)[prop];
+        },
+      }),
+    );
+
+    const ws = new WSClient("ws://example.test/ws");
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    const firstSock = authenticate(ws);
+
+    // 30s idle triggers ping; 10s without pong tears down the zombie socket.
+    vi.advanceTimersByTime(30_000);
+    expect(firstSock.sent.at(-1)).toBe(JSON.stringify({ type: "ping" }));
+
+    vi.advanceTimersByTime(10_000);
+    expect(firstSock.closed).toBe(true);
+    expect(ws.getStatus()).toBe("reconnecting");
+
+    // Reconnect timer fires after 1000ms and authenticates a fresh socket.
+    vi.advanceTimersByTime(1_000);
+    const secondSock = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(secondSock).not.toBe(firstSock);
+    secondSock.onopen?.();
+    secondSock.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+
+    expect(ws.getStatus()).toBe("connected");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
+
+  it("probe() skips recent activity, pings after 5s idle, and immediately redials while reconnecting", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    const sock1 = authenticate(ws);
+
+    // Immediately after auth: non-forced probe is a no-op; forced probe pings.
+    ws.probe();
+    expect(sock1.sent).toHaveLength(1);
+    ws.probe({ force: true });
+    expect(sock1.sent.at(-1)).toBe(JSON.stringify({ type: "ping" }));
+    sock1.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+
+    // After 5s of silence, focus/visibility probe sends a ping.
+    vi.advanceTimersByTime(5_000);
+    ws.probe();
+    expect(sock1.sent).toHaveLength(3);
+    expect(sock1.sent.at(-1)).toBe(JSON.stringify({ type: "ping" }));
+
+    // Disconnect enters backoff; probe() skips waiting and dials immediately.
+    sock1.onclose?.();
+    expect(ws.getStatus()).toBe("reconnecting");
+    ws.probe();
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock2).not.toBe(sock1);
+    sock2.onopen?.();
+    sock2.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
+
+  it("probe() preserves reconnect recovery even when the initial connection failed before authenticating", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    ws.setAuth("tok", "acme");
+    ws.connect();
+
+    // First socket fails before auth_ack.
+    FakeWebSocket.lastInstance!.onclose?.();
+    expect(ws.getStatus()).toBe("reconnecting");
+
+    // Online/focus probe resets backoff and dials immediately.
+    ws.probe({ force: true });
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    sock2.onopen?.();
+    sock2.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+
+    expect(ws.getStatus()).toBe("connected");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
+
+  it("probe() reuses an in-flight reconnect dial on back-to-back calls, while force: true still redials", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    const sock1 = authenticate(ws);
+
+    // Drop into reconnect backoff, then simulate visibilitychange -> focus.
+    sock1.onclose?.();
+    expect(ws.getStatus()).toBe("reconnecting");
+
+    ws.probe();
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock2).not.toBe(sock1);
+    expect(sock2.closed).toBe(false);
+
+    // Second non-forced probe while sock2 is still dialing must reuse sock2.
+    ws.probe();
+    expect(FakeWebSocket.lastInstance).toBe(sock2);
+    expect(sock2.closed).toBe(false);
+
+    // Forced probe (online event) still replaces the in-flight socket.
+    ws.probe({ force: true });
+    const sock3 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock3).not.toBe(sock2);
+    expect(sock2.closed).toBe(true);
+
+    sock3.onopen?.();
+    sock3.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(ws.getStatus()).toBe("connected");
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
+});

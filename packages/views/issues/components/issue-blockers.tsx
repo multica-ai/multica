@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CircleEqual, Flag, Plus, X } from "@multica/ui/icons";
+import { CircleEqual, Flag, Milestone, Plus, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -21,7 +21,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
-import type { Issue } from "@multica/core/types";
+import type { Issue, IssueBlocker, UpdateIssueRequest } from "@multica/core/types";
 import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
@@ -29,8 +29,12 @@ import { isIssueWaiting } from "../utils/waiting";
 import { issueRelations } from "../utils/relations";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { StatusIcon } from "./status-icon";
+import { StagePicker, maxSiblingStage } from "./pickers/stage-picker";
 
 const MARKER_MAX_ROWS = 8;
+// Row actions show on hover, stay while their popover is open, and are always
+// visible on touch screens, which cannot hover.
+const ROW_ACTION_CLASS = "text-muted-foreground opacity-0 group-hover/relation:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 [@media(pointer:coarse)]:opacity-100";
 const stopPress = (e: React.SyntheticEvent) => e.stopPropagation();
 
 /**
@@ -152,8 +156,16 @@ export function IssueRelationTypeItems({ issue }: { issue: Issue }) {
  * Blockers, the issues this one blocks, and its duplicates in one section
  * (MUL-10050). Only unfinished blockers are listed; the section disappears
  * when there is nothing to list.
+ *
+ * A relation the parent's stages create has no edge to delete, so its row
+ * offers this issue's stage instead of a remove button (MUL-10515).
  */
-export function IssueRelationsSection({ issue }: { issue: Issue }) {
+export function IssueRelationsSection({ issue, siblings, onUpdate }: {
+  issue: Issue;
+  /** The parent's sub-issues, for the other issue's stage. */
+  siblings: readonly Issue[];
+  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+}) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const [open, setOpen] = useState(true);
@@ -169,9 +181,10 @@ export function IssueRelationsSection({ issue }: { issue: Issue }) {
   const error = blockedByMutation.error ?? blockingMutation.error;
   const statusIcon = (status: string) =>
     <StatusIcon status={status} category={categoryOf(status)} color={colorOf(status)} icon={iconOf(status)} className="size-3.5 shrink-0" />;
-  const stageTag = <span title={t(($) => $.relations.stage_tag_hint)} className="shrink-0 rounded-xs bg-muted px-1 text-micro text-muted-foreground">
-    {t(($) => $.relations.stage_tag)}
-  </span>;
+  const action = (relation: IssueBlocker, remove: () => void) => relation.via === "stage"
+    ? <StageRelationAction issue={issue} other={relation} siblings={siblings} onUpdate={onUpdate} />
+    : <Button variant="ghost" size="icon-xs" disabled={pending} aria-label={t(($) => $.waiting.remove, { identifier: relation.identifier })}
+      onClick={remove} className={ROW_ACTION_CLASS}><X /></Button>;
   return <div>
     <IssueSidebarSectionHeader title={t(($) => $.relations.title)} open={open} onOpenChange={setOpen}
       count={blockedBy.length + restricted + blocking.length + duplicates.length}
@@ -184,8 +197,7 @@ export function IssueRelationsSection({ issue }: { issue: Issue }) {
         <RelationGroup icon={<Flag className="size-3.5 text-destructive" />} label={t(($) => $.relations.blocked_by)}
           aside={finished > 0 ? t(($) => $.waiting.marker_ended, { finished, total }) : undefined} />
         {blockedBy.map((blocker) => <RelationRow key={blocker.id} issue={blocker} icon={statusIcon(blocker.status)}
-          tag={blocker.via === "stage" ? stageTag : undefined} removeLabel={t(($) => $.waiting.remove, { identifier: blocker.identifier })} pending={pending}
-          onRemove={blocker.via === "manual" ? () => blockedByMutation.mutate({ remove_blocked_by: [blocker.id] }) : undefined} />)}
+          action={action(blocker, () => blockedByMutation.mutate({ remove_blocked_by: [blocker.id] }))} />)}
         {restricted > 0 && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.waiting.restricted, { count: restricted })}</p>}
         {/* Only the fixed backlog key parks work, matching the server's queue admission. */}
         {isIssueWaiting(issue) && <p className="px-2 pt-0.5 pb-1 text-caption text-muted-foreground">
@@ -195,8 +207,7 @@ export function IssueRelationsSection({ issue }: { issue: Issue }) {
       {blocking.length > 0 && <>
         <RelationGroup icon={<Flag className="size-3.5 text-warning" />} label={t(($) => $.relations.blocking)} />
         {blocking.map((dependent) => <RelationRow key={dependent.id} issue={dependent} icon={statusIcon(dependent.status)}
-          tag={dependent.via === "stage" ? stageTag : undefined} removeLabel={t(($) => $.waiting.remove, { identifier: dependent.identifier })} pending={pending}
-          onRemove={dependent.via === "manual" ? () => blockingMutation.mutate({ dependentId: dependent.id, remove: true }) : undefined} />)}
+          action={action(dependent, () => blockingMutation.mutate({ dependentId: dependent.id, remove: true }))} />)}
       </>}
       {duplicates.length > 0 && <>
         <RelationGroup icon={<CircleEqual className="size-3.5" />} label={t(($) => $.duplicates.section_title)} />
@@ -214,13 +225,32 @@ function RelationGroup({ icon, label, aside }: { icon: React.ReactNode; label: s
   </div>;
 }
 
-function RelationRow({ issue, icon, tag, onRemove, removeLabel, pending }: {
+/**
+ * Changes this issue's stage, the only way to end a relation the stages
+ * create. The header names the other issue's stage so the reader knows where
+ * to move this one.
+ */
+function StageRelationAction({ issue, other, siblings, onUpdate }: {
+  issue: Issue;
+  other: IssueBlocker;
+  siblings: readonly Issue[];
+  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+}) {
+  const { t } = useT("issues");
+  const label = t(($) => $.relations.change_stage);
+  const otherStage = siblings.find((sibling) => sibling.id === other.id)?.stage;
+  return <StagePicker stage={issue.stage} maxStage={maxSiblingStage(siblings)} onUpdate={onUpdate} tooltip={label}
+    header={otherStage != null && <p className="px-3 py-2 text-caption text-muted-foreground">
+      {t(($) => $.relations.stage_of, { identifier: other.identifier, stage: t(($) => $.stage.value, { n: otherStage }) })}
+    </p>}
+    triggerRender={<Button variant="ghost" size="icon-xs" aria-label={label} className={ROW_ACTION_CLASS} />}
+    trigger={<Milestone />} />;
+}
+
+function RelationRow({ issue, icon, action }: {
   issue: Pick<Issue, "id" | "identifier" | "title">;
   icon: React.ReactNode;
-  tag?: React.ReactNode;
-  onRemove?: () => void;
-  removeLabel?: string;
-  pending?: boolean;
+  action?: React.ReactNode;
 }) {
   const paths = useWorkspacePaths();
   return <div className="group/relation flex min-w-0 items-center gap-1 rounded-md px-2 transition-colors hover:bg-accent/50">
@@ -229,8 +259,6 @@ function RelationRow({ issue, icon, tag, onRemove, removeLabel, pending }: {
       <span className="shrink-0 text-muted-foreground">{issue.identifier}</span>
       <span className="truncate group-hover/relation:text-foreground">{issue.title}</span>
     </AppLink>
-    {tag}
-    {onRemove && <Button variant="ghost" size="icon-xs" disabled={pending} aria-label={removeLabel} onClick={onRemove}
-      className="text-muted-foreground opacity-0 group-hover/relation:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"><X /></Button>}
+    {action}
   </div>;
 }

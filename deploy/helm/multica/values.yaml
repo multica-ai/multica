@@ -114,6 +114,28 @@ backend:
       # backend replicas without S3.
       accessModes:
         - ReadWriteOnce
+  # Container securityContext. The backend needs no Linux capabilities and
+  # never escalates privileges. It also marks itself non-dumpable at startup
+  # (set MULTICA_ALLOW_PROCESS_DUMP=true to debug with a core dump).
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+  # Mount the Kubernetes API token into the backend pod. The backend does not
+  # use it; IRSA / EKS Pod Identity work without it.
+  automountServiceAccountToken: false
+  # ServiceAccount for the backend pod. Create one (or name an existing one)
+  # to give the backend AWS credentials through IRSA, e.g. for KMS-wrapped
+  # agent secret keys:
+  #   annotations:
+  #     eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<role>
+  serviceAccount:
+    create: false
+    name: ""
+    annotations: {}
   # Extra CA certificates for the backend's outbound HTTPS — e.g. a self-hosted
   # Gitea / Forgejo / GitLab whose certificate comes from an internal CA. Set
   # configMap to an existing ConfigMap in the release namespace whose keys are
@@ -150,6 +172,10 @@ backend:
     allowSignup: true
     allowedEmails: ""
     allowedEmailDomains: ""
+    # Browser CLI login callbacks accept loopback hosts (localhost, 127.0.0.1,
+    # [::1]) by default. Set true only on a trusted LAN when the browser and
+    # CLI run on different machines and use RFC 1918 IPv4 callback addresses.
+    allowPrivateCliCallback: false
     # Self-host gate (#3433): set true to make POST /api/workspaces 403 for
     # every caller. Bootstrap the workspace with this false, then flip to
     # true so users can only join via invitation.
@@ -158,6 +184,10 @@ backend:
     # create workspaces. Empty = every signed-in user may create one.
     # disableWorkspaceCreation=true still blocks everyone.
     workspaceCreationAllowedEmails: ""
+    # Comma-separated accounts allowed to sign in and call the API: exact
+    # addresses (alice@example.com) or whole domains (*@example.com).
+    # Empty = no restriction. Anyone else gets 403 on every API call.
+    accessAllowedEmails: ""
     # Set to "1" or "true" to disable first-party anonymous self-host
     # telemetry collection and delivery.
     doNotTrack: ""
@@ -173,6 +203,8 @@ backend:
       registryUrl: ""
     # Managed multica-cloud connection. Empty keeps self-hosting independent.
     # Fleet, Billing, entitlement policy and strict seat capacity share it.
+    # When set, also add MULTICA_CLOUD_SERVICE_TOKEN (the same value as Cloud's
+    # service token) to existingSecret: Cloud rejects calls without it.
     cloud:
       url: ""
     googleClientId: ""
@@ -186,10 +218,10 @@ backend:
     maxPreviewSize: 2MiB
     localUploadBaseUrl: http://api.multica.dev.lan
     # Feature flags by flag key, each rendered as an FF_<KEY> variable
-    # (docs_v1 -> FF_DOCS_V1). An unlisted flag keeps its default; an empty
-    # value turns the flag off. Values: true, false, a percent like "25%", or
-    # a variant name. The flags documented in .env.example:
-    #   docs_v1: true                  # Workspace Docs, off until set
+    # (issue_description_live -> FF_ISSUE_DESCRIPTION_LIVE). An unlisted flag
+    # keeps its default; an empty value turns the flag off. Values: true,
+    # false, a percent like "25%", or a variant name. The flags documented in
+    # .env.example:
     #   issue_description_live: true   # live issue descriptions, needs collab
     #   local_search_index: false      # kill switch, on by default
     #   dashboard_history_365d: false  # kill switch, on by default
@@ -261,6 +293,21 @@ collab:
     # the backend does: backend.config.cloudfrontDomain when s3Bucket is set,
     # otherwise the host of backend.config.localUploadBaseUrl.
     cdnDomain: ""
+    # V8 heap limit (NODE_OPTIONS=--max-old-space-size). Keep it below
+    # resources.limits.memory: past 80% of it the service stops loading more
+    # docs, instead of the container being killed with every open doc's
+    # unsaved typing. Empty leaves Node's default.
+    heapLimitMb: 768
+  # The collab service calls the backend back on port 8096 of the backend
+  # Service, which the Ingress does not route to. With a CNI that enforces
+  # NetworkPolicy, this also keeps every other pod off that port and off the
+  # collab service. A policy on the backend pods turns away whatever it does
+  # not allow, so list any backend port other pods use besides 8080 (such as
+  # METRICS_ADDR's). Kubelet probes must still reach collab:8095; most CNIs
+  # allow them from the node.
+  networkPolicy:
+    enabled: false
+    extraBackendPorts: []
   # Always one replica: every open doc lives in this process's memory, so a
   # second replica would hold its own copy of the same doc.
   resources:
