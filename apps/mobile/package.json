@@ -47,6 +47,7 @@
     "expo-constants": "~57.0.20",
     "expo-dev-client": "^57.0.19",
     "expo-document-picker": "~57.0.3",
+    "expo-glass-effect": "~57.0.4",
     "expo-haptics": "~57.0.3",
     "expo-image": "^57.0.5",
     "expo-image-picker": "~57.0.20",
