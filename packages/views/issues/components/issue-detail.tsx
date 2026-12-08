@@ -97,6 +97,12 @@ import { LabelPicker } from "./pickers/label-picker";
 import { CustomPropertyValueEditor, CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { IssueActionsDropdown, useIssuePageMenu, useIssueActions, useArchivedInboxItemId, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
+import {
+  captureSingleIssueUndoSnapshot,
+  pushSingleIssueUndo,
+  useOptionalQueryClient,
+  type IssueUndoKind,
+} from "../actions/issue-undo";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
@@ -106,6 +112,7 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
+import { isPendingCommentId, usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { ActivityStreamBlock, ProcessActivityBlock } from "./process-activity-block";
 import {
@@ -580,10 +587,12 @@ function SubIssueRow({
   const { t } = useT("issues");
   const locale = useLocale();
   const paths = useWorkspacePaths();
+  const qc = useOptionalQueryClient();
+  const wsId = useWorkspaceId();
   const updateIssue = useUpdateIssue();
   const { selectedIds, toggle: toggleSelected } = useIssueSurfaceSelection();
   const selected = selectedIds.has(child.id);
-  const childStatusCatalog = useIssueStatuses(useWorkspaceId());
+  const childStatusCatalog = useIssueStatuses(wsId);
   // Category, not key: a custom status in the done/cancelled categories is
   // finished work and has to strike through like any other. (MUL-6243)
   const isDone = issueBehavesAsAny(child, ["done", "closed"]);
@@ -594,22 +603,60 @@ function SubIssueRow({
 
   const handleUpdate = useCallback(
     (updates: Partial<UpdateIssueRequest>) => {
-      updateIssue.mutate(
-        {
+      const undoSnapshot = captureSingleIssueUndoSnapshot(
+        qc,
+        wsId,
+        child.id,
+        updates,
+        { fallbackIssue: child },
+      );
+      const undoMessageForKind = (kind: IssueUndoKind) => {
+        switch (kind) {
+          case "status":
+            return t(($) => $.undo.status_updated);
+          case "assignee":
+            return t(($) => $.undo.assignee_updated);
+          case "priority":
+            return t(($) => $.undo.priority_updated);
+          case "project":
+            return t(($) => $.undo.project_updated);
+          case "move":
+            return t(($) => $.undo.issue_moved);
+          default:
+            return t(($) => $.undo.issue_updated);
+        }
+      };
+      const undoMessage = undoSnapshot ? undoMessageForKind(undoSnapshot.kind) : null;
+      const undoLabel = t(($) => $.undo.action);
+      const undoFailed = t(($) => $.undo.failed);
+
+      void updateIssue
+        .mutateAsync({
           id: child.id,
           ...updates,
-        },
-        {
-          onError: (err) =>
+        })
+        .then(
+          () => {
+            if (qc && undoSnapshot && undoMessage) {
+              pushSingleIssueUndo({
+                qc,
+                wsId,
+                snapshot: undoSnapshot,
+                message: undoMessage,
+                undoLabel,
+                undoFailedMessage: undoFailed,
+              });
+            }
+          },
+          (err: unknown) =>
             toast.error(
               err instanceof Error && err.message
                 ? err.message
                 : t(($) => $.detail.update_failed),
             ),
-        },
-      );
+        );
     },
-    [child.id, updateIssue, t],
+    [child, qc, wsId, updateIssue, t],
   );
 
   // AppLink wraps only the title/identifier area. Pickers and checkbox are
@@ -1426,6 +1473,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     useCommentBodyFoldStore.getState().expand(commentId);
     setPendingPostedCommentId(commentId);
   }, []);
+  const handleOptimisticCommentAccepted = useCallback((commentId: string) => {
+    // Transfer expanded-body state from the optimistic bubble to the server id.
+    useCommentBodyFoldStore.getState().expand(commentId);
+    // Only retarget an in-flight scroll for the optimistic bubble (fast network);
+    // if the initial scroll already finished during a slow send, leave the
+    // user's current scroll position alone.
+    setPendingPostedCommentId((prev) =>
+      prev && isPendingCommentId(prev) ? commentId : prev,
+    );
+  }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   // User preference: pin the bottom comment bar to the scroll viewport. Off
   // below `md` regardless of the preference — see the hook.
@@ -1634,6 +1691,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const {
     timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
     submitComment, submitReply,
+    retryPendingComment, editPendingComment, discardPendingComment,
     editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
 
@@ -3701,6 +3759,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             canModerate={canModerateComments}
             onReply={submitReply}
             onReplyAccepted={scrollToTimelineBottom}
+            onRetryPendingComment={retryPendingComment}
+            onEditPendingComment={editPendingComment}
+            onDiscardPendingComment={discardPendingComment}
             onEdit={editComment}
             onDelete={deleteComment}
             onToggleReaction={handleToggleReaction}
@@ -4711,8 +4772,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 key={id}
                 issueId={id}
                 onSubmit={submitComment}
+                optimistic
+                onOptimisticSend={() => {
+                  const latest = usePendingCommentsStore.getState().byIssue[id]?.at(-1);
+                  if (latest) scrollToTimelineBottom(latest.clientId);
+                }}
                 annotationComposer={descriptionAnnotations.composer}
-                onAccepted={scrollToTimelineBottom}
+                onAccepted={handleOptimisticCommentAccepted}
                 onEditAnnotation={(annotationId) => descriptionAnnotations.editAnnotation(annotationId, true)}
               />
             )}

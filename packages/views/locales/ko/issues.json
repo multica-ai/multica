@@ -857,7 +857,10 @@
       "find_action": "댓글 내 검색",
       "locate_action": "댓글로 이동",
       "close_action": "닫기"
-    }
+    },
+    "sending": "전송 중...",
+    "retry_send": "다시 시도",
+    "discard_failed": "삭제"
   },
   "reply": {
     "recipients_changed": "답글 대상이 변경되었습니다. 받는 사람을 확인한 뒤 다시 보내 주세요.",
@@ -2131,5 +2134,15 @@
     "marker_notify": "모두 종료되면 {{name}}에게 알림이 갑니다.",
     "marker_unavailable": "{{name}}이(가) 지금 실행할 수 없어 모두 종료되어도 자동으로 시작되지 않습니다.",
     "marker_unassigned": "담당자가 없어 모두 종료되어도 자동으로 시작되지 않습니다."
+  },
+  "undo": {
+    "action": "실행 취소",
+    "failed": "변경을 되돌리지 못했습니다",
+    "status_updated": "상태가 업데이트되었습니다",
+    "assignee_updated": "담당자가 업데이트되었습니다",
+    "priority_updated": "우선순위가 업데이트되었습니다",
+    "project_updated": "프로젝트가 업데이트되었습니다",
+    "issue_moved": "이슈가 이동되었습니다",
+    "issue_updated": "이슈가 업데이트되었습니다"
   }
 }

@@ -885,7 +885,10 @@
       "find_action": "Buscar no comentário",
       "locate_action": "Ir para o comentário",
       "close_action": "Fechar"
-    }
+    },
+    "sending": "Enviando...",
+    "retry_send": "Tentar novamente",
+    "discard_failed": "Descartar"
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",
@@ -2226,5 +2229,15 @@
     "marker_notify": "{{name}} é notificado assim que terminarem.",
     "marker_unavailable": "{{name}} não pode executar agora, então nada inicia quando terminarem.",
     "marker_unassigned": "Sem responsável, então nada inicia quando terminarem."
+  },
+  "undo": {
+    "action": "Desfazer",
+    "failed": "Não foi possível desfazer a alteração",
+    "status_updated": "Status atualizado",
+    "assignee_updated": "Responsável atualizado",
+    "priority_updated": "Prioridade atualizada",
+    "project_updated": "Projeto atualizado",
+    "issue_moved": "Tarefa movida",
+    "issue_updated": "Tarefa atualizada"
   }
 }

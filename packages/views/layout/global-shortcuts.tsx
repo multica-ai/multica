@@ -28,6 +28,7 @@ import { useIsGuest } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { handleWorkspaceUndoKeyDown } from "../common/workspace-undo";
 import { useAppShell } from "./app-shell-context";
 import { openCreateIssueForPath } from "./global-actions";
 import { useNavigation } from "../navigation";
@@ -97,15 +98,16 @@ export function GlobalShortcuts() {
   const toggleNav = useAppShell()?.toggleNav ?? toggleSidebar;
   const navigation = useNavigation();
   const workspacePaths = useWorkspacePaths();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
+  const workspaceId = useCurrentWorkspace()?.id;
+  const guest = useIsGuest(workspaceId);
   const reduceMotion = useReducedMotion();
   const [pendingFirst, setPendingFirst] = useState<ShortcutChord | null>(null);
 
   // Keep the latest render values in a ref so updating `pendingFirst` for the
   // G … HUD never tears down the window/document listeners or cancels an
   // active sequence (`useWorkspacePaths()` returns a fresh object each render).
-  const depsRef = useRef({ guest, navigation, toggleNav, workspacePaths });
-  depsRef.current = { guest, navigation, toggleNav, workspacePaths };
+  const depsRef = useRef({ guest, navigation, toggleNav, workspaceId, workspacePaths });
+  depsRef.current = { guest, navigation, toggleNav, workspaceId, workspacePaths };
 
   // Subscribe so changing a binding in Settings refreshes any rendered HUD.
   useShortcutStore((state) => state.overrides);
@@ -195,7 +197,11 @@ export function GlobalShortcuts() {
       // action after the focused control already consumed the same chord.
       if (shouldIgnoreGlobalShortcutEvent(event)) return;
 
-      const isGuest = depsRef.current.guest;
+      const { guest: isGuest, workspaceId: currentWorkspaceId } = depsRef.current;
+
+      // Non-editable Cmd+Z / Z workspace undo runs before general shortcuts
+      // and yields to active Inbox undo toasts on plain Z.
+      if (!isGuest && handleWorkspaceUndoKeyDown(event, currentWorkspaceId)) return;
       const actionId = GLOBAL_ACTIONS.find((candidate) => {
         const action = SHORTCUT_ACTION_BY_ID[candidate];
         if (!action.allowInEditable && isEditableShortcutTarget(event.target)) {

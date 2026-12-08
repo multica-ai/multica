@@ -857,7 +857,10 @@
       "find_action": "內文搜尋",
       "locate_action": "定位到評論",
       "close_action": "關閉"
-    }
+    },
+    "sending": "傳送中...",
+    "retry_send": "重試",
+    "discard_failed": "捨棄"
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",
@@ -2131,5 +2134,15 @@
     "marker_notify": "阻塞結束後通知 {{name}}。",
     "marker_unavailable": "{{name}} 目前無法執行，阻塞結束後不會自動開始。",
     "marker_unassigned": "未指派負責人，阻塞結束後不會自動開始。"
+  },
+  "undo": {
+    "action": "復原",
+    "failed": "復原失敗",
+    "status_updated": "狀態已更新",
+    "assignee_updated": "負責人已更新",
+    "priority_updated": "優先順序已更新",
+    "project_updated": "專案已更新",
+    "issue_moved": "任務已移動",
+    "issue_updated": "任務已更新"
   }
 }
