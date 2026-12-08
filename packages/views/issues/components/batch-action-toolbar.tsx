@@ -53,7 +53,7 @@ import { useRegisterCommandBarContext } from "../../search/register-context";
 
 export function BatchActionToolbar({
   issues,
-  placement = "fixed-bottom",
+  placement = "absolute",
   clearSelectionOnApply = false,
 }: {
   /**
@@ -64,12 +64,14 @@ export function BatchActionToolbar({
    */
   issues: Issue[];
   /**
-   * "fixed-bottom" — floats at the bottom of the viewport (default; used by
-   * full-screen issue lists).
+   * "absolute" — floats centred at the bottom of the nearest positioned
+   * content container (default; used by IssueSurface so sidebars or split
+   * panes never pull the bar off-centre).
+   * "fixed" — floats centred on the viewport.
    * "inline" — renders in normal flow so callers can place it adjacent to
    * the selected rows (used inside scrollable sections like sub-issues).
    */
-  placement?: "fixed-bottom" | "inline";
+  placement?: "absolute" | "fixed" | "inline";
   /**
    * Drop the selection once a status / priority / assignee change fully
    * applies. Off for full-screen lists, where the selection stays so several
@@ -343,7 +345,7 @@ export function BatchActionToolbar({
         <CollectionBatchBar
           count={count}
           onClear={clear}
-          placement={placement === "fixed-bottom" ? "fixed" : "inline"}
+          placement={placement}
           label={t(($) => $.batch.selected, { count })}
         >
           <CopyLinksButton issues={selectedIssues} />
@@ -358,7 +360,7 @@ export function BatchActionToolbar({
       <CollectionBatchBar
         count={count}
         onClear={clear}
-        placement={placement === "fixed-bottom" ? "fixed" : "inline"}
+        placement={placement}
         label={t(($) => $.batch.selected, { count })}
       >
         {/* Status */}

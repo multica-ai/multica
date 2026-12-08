@@ -107,7 +107,7 @@ A plain non-git directory can only use this mode: worktree mode covers git repos
 </Tab>
 <Tab value="worktree (Parallel)" id="worktree">
 
-Each run gets its own [git worktree](https://git-scm.com/docs/git-worktree) of your repo, created inside the runtime's own workspace directory. Runs on the same directory run concurrently without waiting, and none of them write to your working copy.
+Each run gets its own [git worktree](https://git-scm.com/docs/git-worktree) of your repo, created inside the runtime's own workspace directory. Worktree runs execute concurrently and never write to your working copy. If an `in_place` run is currently using the same directory, a new worktree run waits in `waiting_local_directory` before taking its snapshot, releases its daemon execution slot while waiting, and resumes once the directory and execution capacity are available.
 
 The directory must be a git repository with at least one commit; if it is not, runs fail with an explicit error rather than quietly falling back to serial execution.
 

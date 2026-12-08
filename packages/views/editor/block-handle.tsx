@@ -87,6 +87,19 @@ function firstLineCenter(view: EditorView, target: BlockTarget): number | null {
   }
 }
 
+/** Nearest ancestor left edge that would clip an overhanging handle. */
+function horizontalClipLeft(container: HTMLElement): number {
+  let node: HTMLElement | null = container.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const overflowX = window.getComputedStyle(node).overflowX;
+    if (overflowX === "hidden" || overflowX === "auto" || overflowX === "scroll" || overflowX === "clip") {
+      return node.getBoundingClientRect().left;
+    }
+    node = node.parentElement;
+  }
+  return 0;
+}
+
 /** Which block sits under the pointer's row, and where its handle goes. */
 export function measureBlockHandle(
   editor: Editor,
@@ -110,6 +123,14 @@ export function measureBlockHandle(
   const blockRect = dom.getBoundingClientRect();
   const center = firstLineCenter(view, target) ?? blockRect.top + HANDLE_HEIGHT / 2;
   const markerGap = target.node.type.name === "listItem" ? LIST_MARKER_GAP : 0;
+  // Hide gracefully on narrow/mobile viewports where the gutter cannot fit the
+  // handle without clipping (skip when jsdom has zero-width synthetic rects).
+  if (blockRect.width > 0) {
+    const clipLeft = horizontalClipLeft(container);
+    if (blockRect.left - HANDLE_OFFSET - markerGap < clipLeft - 4) {
+      return null;
+    }
+  }
   // The area runs right up to the block and down its whole height, so moving
   // the pointer left from any line of the block lands on the handle instead of
   // crossing empty margin, which would leave the editor and hide it.
@@ -320,7 +341,7 @@ export function BlockHandle({
                     <DropdownMenuLabel>{t(($) => $.block_handle.turn_into)}</DropdownMenuLabel>
                     {/* A submenu would be closed as a "sibling" of this anchored,
                         trigger-less menu, so the block types sit inline as icons. */}
-                    <div className="grid grid-cols-5 gap-0.5 px-1 pb-1">
+                    <div className="grid grid-cols-6 gap-0.5 px-1 pb-1">
                       {TEXT_BLOCK_KINDS.map((kind) => {
                         const Icon = KIND_ICONS.get(kind);
                         const label = t(($) => $.block_menu.blocks[kind]);

@@ -4,7 +4,6 @@ import { useEffect, useRef, useCallback, useMemo } from "react";
 import {
   useQuery,
   useQueryClient,
-  useMutationState,
 } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
@@ -34,7 +33,6 @@ import {
   useResolveComment,
   usePinComment,
   useToggleCommentReaction,
-  type ToggleCommentReactionVars,
 } from "@multica/core/issues/mutations";
 import { commentToTimelineEntry, mergeCommentThread } from "@multica/core/issues/comment-thread";
 import { sortTimelineEntriesAsc } from "@multica/core/issues/timeline-sort";
@@ -277,10 +275,20 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
             ) return e;
             const existing = e.reactions ?? [];
             if (existing.some((r) => r.id === reaction.id)) return e;
+            const sameActorIdx = existing.findIndex(
+              (r) =>
+                r.emoji === reaction.emoji &&
+                r.actor_type === reaction.actor_type &&
+                r.actor_id === reaction.actor_id,
+            );
+            const nextReactions =
+              sameActorIdx !== -1
+                ? existing.map((r, i) => (i === sameActorIdx ? reaction : r))
+                : [...existing, reaction];
             return {
               ...e,
               revision: comment_revision ?? e.revision,
-              reactions: [...existing, reaction],
+              reactions: nextReactions,
             };
           }),
         );
@@ -474,85 +482,55 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
     [pinCommentAsync, t],
   );
 
-  // --- Optimistic UI for comment reactions ---
-  // Derive at render time from pending mutation variables instead of writing
-  // temp data into the cache (which would race with WS events).
-
-  const pendingReactionVars = useMutationState({
-    filters: {
-      mutationKey: ["toggleCommentReaction", issueId],
-      status: "pending",
-    },
-    select: (m) =>
-      m.state.variables as ToggleCommentReactionVars | undefined,
-  });
-
-  const optimisticTimeline = useMemo(() => {
-    if (pendingReactionVars.length === 0) return timeline;
-
-    return timeline.map((entry) => {
-      const pendingForEntry = pendingReactionVars.filter(
-        (v) => v && v.commentId === entry.id,
-      );
-      if (pendingForEntry.length === 0) return entry;
-
-      let reactions = entry.reactions ?? [];
-      for (const vars of pendingForEntry) {
-        if (!vars) continue;
-        if (vars.existing) {
-          reactions = reactions.filter((r) => r.id !== vars.existing!.id);
-        } else {
-          const alreadyExists = reactions.some(
-            (r) =>
-              r.emoji === vars.emoji &&
-              r.actor_type === "member" &&
-              r.actor_id === userId,
-          );
-          if (!alreadyExists) {
-            reactions = [
-              ...reactions,
-              {
-                id: `optimistic-${vars.emoji}`,
-                comment_id: vars.commentId,
-                actor_type: "member",
-                actor_id: userId ?? "",
-                emoji: vars.emoji,
-                created_at: "",
-              },
-            ];
-          }
-        }
-      }
-      return { ...entry, reactions };
-    });
-  }, [timeline, pendingReactionVars, userId]);
-
-  // toggleReaction reads from a ref so its identity does not change with
+  // toggleReaction reads from refs/cache so its identity does not change with
   // every WS event. Without this every memoized CommentCard down-tree would
   // re-render on each timeline mutation, defeating the React.memo cost
-  // savings on long timelines (#1968).
+  // savings on long timelines (#1968). Optimistic toggles are written
+  // synchronously into the timeline cache by useToggleCommentReaction.
   const timelineRef = useRef(timeline);
+  const qcRef = useRef(qc);
   useEffect(() => {
     timelineRef.current = timeline;
   }, [timeline]);
+  useEffect(() => {
+    qcRef.current = qc;
+  }, [qc]);
 
   const toggleReaction = useCallback(
     async (commentId: string, emoji: string) => {
       if (!userId) return;
-      const entry = timelineRef.current.find((e) => e.id === commentId);
+      const client = qcRef.current;
+      let entry: { reactions?: Reaction[] } | undefined = client
+        .getQueryData<TLCache>(issueKeys.timeline(issueId))
+        ?.find((e) => e.id === commentId);
+      if (!entry && typeof client.getQueriesData === "function") {
+        const threadCaches = client.getQueriesData<Comment[]>({
+          queryKey: [...issueKeys.timeline(issueId), "thread"],
+        });
+        for (const [, comments] of threadCaches) {
+          const match = comments?.find((c) => c.id === commentId);
+          if (match) {
+            entry = match;
+            break;
+          }
+        }
+      }
+      if (!entry) {
+        entry = timelineRef.current.find((e) => e.id === commentId);
+      }
       const existing: Reaction | undefined = (entry?.reactions ?? []).find(
         (r) =>
           r.emoji === emoji &&
           r.actor_type === "member" &&
           r.actor_id === userId,
       );
-      toggleCommentReaction({ commentId, emoji, existing });
+      toggleCommentReaction({ commentId, emoji, existing, actorId: userId });
     },
-    [userId, toggleCommentReaction],
+    [userId, issueId, toggleCommentReaction],
   );
 
   return {
-    timeline: optimisticTimeline,
+    timeline,
     loading: loading || (needsThread && threadQuery.isPending),
     /**
      * When the cached timeline was last written (Query's `dataUpdatedAt`).

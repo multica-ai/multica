@@ -111,6 +111,15 @@ multica --debug login
 如果这样能成功，请为运行 CLI 和守护进程的用户永久设置 `GODEBUG=tlsmlkem=0`（Windows 上执行 `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` 后重新打开终端），然后重启守护进程或桌面应用。调高 `MULTICA_HTTP_TIMEOUT` 无效，它不控制握手。根本的解决办法在网络侧：升级或重新配置丢弃分包 TLS 握手的设备或软件。
 
 </Accordion>
+<Accordion title={<>CLI 报告 <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+`multica` 命令（包括智能体在运行中调用的命令）报 `tls: failed to verify certificate: x509: certificate signed by unknown authority`，而同一台电脑上的 curl、git 或浏览器都能正常连接。这说明电脑和 Multica API 之间有代理（例如公司代理，或某些 AI 编程工具给自己的命令加的本地代理）用自己的证书颁发机构（CA）重新签发了 HTTPS 流量，而 Multica CLI 不信任这个 CA。
+
+在 Windows 和 macOS 上，CLI 和守护进程还会信任 `SSL_CERT_FILE` 指向的 CA 文件，所以把代理 CA 写在这里的工具（例如 Antigravity CLI）无需额外配置。其他情况下，请为运行 CLI 和守护进程的用户永久设置 `MULTICA_CA_BUNDLE`，指向该 CA 的 PEM 文件（Windows 上执行 `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` 后重新打开终端），然后重启守护进程或桌面应用。
+
+这个文件是在系统证书库之外额外信任的，证书校验仍然完整开启。守护进程会把 `MULTICA_CA_BUNDLE` 传进运行，所以智能体调用的 CLI 也信任同一个 CA。如果文件不存在或不含 PEM 证书，CLI 会打印警告，只使用系统证书库。
+
+</Accordion>
 </Accordions>
 
 ## 运行与 AI 编程工具

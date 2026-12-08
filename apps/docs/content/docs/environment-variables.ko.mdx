@@ -301,8 +301,9 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 외부에서 교체된 `multica` 바이너리(`brew upgrade`, 재다운로드, 로컬 빌드)로 재시작할지 여부. `MULTICA_DAEMON_AUTO_UPDATE`와 독립적 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 실행용 작업 디렉터리의 루트 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`(Linux/macOS) | Linux/macOS 전용. 실행별 비공개 임시 디렉터리의 상위 디렉터리입니다. 기존의 쓰기 가능한 절대 경로여야 하며, 값이 잘못되면 `/tmp`로 대체하지 않고 실행 시작에 실패합니다. 짧은 경로를 선택하세요. 하위 도구가 그 아래에 AF_UNIX 소켓을 만들 수 있으며 `sun_path` 제한은 Linux에서 108바이트, macOS에서 104바이트입니다 |
+| `MULTICA_CA_BUNDLE` | 비어 있음 | CLI와 데몬이 API에 연결할 때 시스템 인증서 저장소에 더해 신뢰하는 인증 기관(CA) PEM 파일입니다. TLS를 가로채는 프록시 뒤에서 사용합니다. Windows와 macOS에서는 `SSL_CERT_FILE`이 가리키는 CA 파일도 신뢰합니다. 데몬은 이 변수를 실행으로 전달합니다. [문제 해결](/troubleshooting#x509-certificate-signed-by-unknown-authority) 참고 |
 
-데몬이 에이전트 작업에 주입하는 내부 컨텍스트는 [작업 런타임 환경](/daemon-runtimes#작업-런타임-환경)을 참고하세요. `MULTICA_REPO_CHECKOUT_MODE`도 여기에 속합니다. 데몬은 Linux와 Windows의 Codex 실행에서만 이 값을 `isolated`로 설정하며, 직접 설정할 수는 없습니다. 데몬 자체 환경의 `MULTICA_*` 변수는 실행으로 전달되지 않습니다.
+데몬이 에이전트 작업에 주입하는 내부 컨텍스트는 [작업 런타임 환경](/daemon-runtimes#작업-런타임-환경)을 참고하세요. `MULTICA_REPO_CHECKOUT_MODE`도 여기에 속합니다. 데몬은 Linux와 Windows의 Codex 실행에서만 이 값을 `isolated`로 설정하며, 직접 설정할 수는 없습니다. 데몬 자체 환경의 `MULTICA_*` 변수는 `MULTICA_CA_BUNDLE`을 제외하고 실행으로 전달되지 않습니다.
 
 우선순위는 명령줄 flag → 환경 변수 → `~/.multica/config.json` → 내장 기본값입니다. watchdog 동작은 [데몬과 런타임](/daemon-runtimes)을 참고하세요.
 

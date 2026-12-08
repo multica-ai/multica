@@ -502,6 +502,14 @@
         "label": "Reply",
         "description": "Focus the open issue's comment box."
       },
+      "copyIssueLink": {
+        "label": "Copy issue link",
+        "description": "Copy the shareable link to the issue."
+      },
+      "copyIssueId": {
+        "label": "Copy issue ID",
+        "description": "Copy the issue identifier (e.g. MUL-123)."
+      },
       "showShortcuts": {
         "label": "Show keyboard shortcuts",
         "description": "Open the list of shortcuts, with the current page's first."
@@ -608,6 +616,13 @@
         "list_clear": "Clear selection",
         "editor_leave": "Leave the field"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "Move down (list)",
+      "listMoveUp": "Move up (list)",
+      "listSelect": "Select (list)",
+      "listPeek": "Preview (list)",
+      "collectionSearch": "Filter list"
     }
   },
   "chat": {
@@ -958,7 +973,7 @@
         "to_delete_title": "Deleted with your account",
         "to_delete_hint": "You're the only member of these workspaces.",
         "to_leave_title": "Workspaces you'll leave",
-        "to_leave_hint": "What you wrote there stays, shown as \"Deleted user\".",
+        "to_leave_hint": "What you wrote there stays, but no longer shows your name as the author.",
         "private_data": "Your private chats, personal authorizations and tokens are deleted.",
         "sign_out": "You're signed out on every device.",
         "continue": "Continue",

@@ -29,6 +29,7 @@ import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
+import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
@@ -98,6 +99,12 @@ interface DesktopAPI {
   }) => void;
   getWindowForeground: () => Promise<boolean>;
   onWindowForegroundChanged: (callback: (foreground: boolean) => void) => () => void;
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen?: () => boolean;
+  /** Subscribe to native fullscreen enter/leave events for this window. */
+  onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
+  /** Sync the active theme mode ("light" | "dark" | "system") to main. */
+  setThemeMode?: (mode: ThemeMode) => void;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */

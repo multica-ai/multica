@@ -29,15 +29,14 @@ import {
 import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import { useT } from "@multica/views/i18n";
 import { useTabHistory } from "@/hooks/use-tab-history";
+import {
+  TRAFFIC_LIGHT_CLEARANCE,
+  WINDOW_TOOLBAR_CLEARANCE,
+  useWindowChrome,
+} from "@/hooks/use-window-chrome";
 import { browsingHistoryKeyForUrl } from "@/stores/tab-store";
 
-// Controls sit left-aligned just past the macOS traffic lights, which end
-// around x=76 with trafficLightPosition { x: 16 }. The clearance covers that
-// inset plus Back, Forward and the panel toggle (3 × 28px, 2 × 8px gaps) and
-// a 12px trailing pad. It spans the rail and the start of the tab bar, which
-// pads itself past it.
-export const TRAFFIC_LIGHT_CLEARANCE = 88;
-export const WINDOW_TOOLBAR_CLEARANCE = 200;
+export { TRAFFIC_LIGHT_CLEARANCE, WINDOW_TOOLBAR_CLEARANCE };
 const LONG_PRESS_DURATION_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 8;
 const MAX_HISTORY_MENU_ITEMS = 30;
@@ -178,6 +177,7 @@ function HistoryMenuItem({
 export function WindowToolbar() {
   const { t } = useT("layout");
   const shell = useAppShell();
+  const { toolbarLeadingInset, toolbarWidth } = useWindowChrome();
   const {
     canGoBack,
     canGoForward,
@@ -254,12 +254,12 @@ export function WindowToolbar() {
     <div
       data-slot="window-toolbar"
       data-mc="window-toolbar"
-      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3"
+      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3 transition-[padding-left,width] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
       style={
         {
           WebkitAppRegion: "drag",
-          width: WINDOW_TOOLBAR_CLEARANCE,
-          paddingLeft: TRAFFIC_LIGHT_CLEARANCE,
+          width: toolbarWidth,
+          paddingLeft: toolbarLeadingInset,
         } as React.CSSProperties
       }
     >

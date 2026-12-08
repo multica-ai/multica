@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import {
   useNavigationInputBindings,
   useTabHistory,
@@ -17,6 +16,7 @@ import { ModalRegistry } from "@multica/views/modals/registry";
 import {
   AppBottomBar,
   AppRail,
+  AppShellCanvasSkeleton,
   AppShellProvider,
   CompactNavSheet,
   GlobalShortcuts,
@@ -46,7 +46,9 @@ import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
-import { WindowToolbar, WINDOW_TOOLBAR_CLEARANCE } from "./window-toolbar";
+import { UpdateNotification } from "./update-notification";
+import { WindowToolbar } from "./window-toolbar";
+import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
 const RAIL_WIDTH = 56;
@@ -76,16 +78,21 @@ function useNativeNavigationGestures() {
 // its width.
 function MainTopBar({ railMounted }: { railMounted: boolean }) {
   const { isCompact } = useSidebar();
+  const { toolbarWidth, hasTitleBarOverlay } = useWindowChrome();
   const toolbarClearance =
     railMounted && !isCompact
-      ? WINDOW_TOOLBAR_CLEARANCE - RAIL_WIDTH
-      : WINDOW_TOOLBAR_CLEARANCE;
+      ? Math.max(0, toolbarWidth - RAIL_WIDTH)
+      : toolbarWidth;
 
   return (
     <header
       data-slot="main-top-bar"
       data-mc="tab-bar"
-      className={cn("relative shrink-0 flex items-center gap-2", TOP_BAR_HEIGHT_CLASS)}
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
+      className={cn(
+        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        TOP_BAR_HEIGHT_CLASS,
+      )}
       style={{ paddingLeft: toolbarClearance }}
     >
       <div
@@ -134,14 +141,12 @@ function WorkspaceLoadingCurtain({
         transition: { duration: reduceMotion ? 0 : CURTAIN_EXIT_DURATION, ease: UI_EASE_OUT },
       }}
       className={cn(
-        "absolute inset-0 z-20 flex items-center justify-center bg-page-canvas",
+        "absolute inset-0 z-20 flex bg-page-canvas",
         !isPresent && "pointer-events-none",
       )}
     >
-      <div className="flex flex-col items-center gap-4">
-        <MulticaIcon mode="think" size={40} />
-        <p className="text-body text-muted-foreground">{label}</p>
-      </div>
+      <AppShellCanvasSkeleton />
+      <span className="sr-only">{label}</span>
     </motion.div>
   );
 }
@@ -314,6 +319,7 @@ export function DesktopShell() {
                 {slug && (
                   <AppRail
                     topSlot={<RailTopSpacer />}
+                    footerSlot={<UpdateNotification />}
                     // The card starts right under the top bar; the 7px
                     // centres the workspace tile on its header band.
                     className="hidden pt-[7px] md:flex"

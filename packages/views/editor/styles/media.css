@@ -24,3 +24,7 @@
 .rich-text-editor .image-figure {
   max-width: min(100%, 640px);
 }
+
+.rich-text-editor .image-figure[data-display-sized] {
+  max-width: 100%;
+}

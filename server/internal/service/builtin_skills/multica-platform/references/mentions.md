@@ -141,7 +141,10 @@ mention in the same comment still fires normally: a comment reading
 `[@all](mention://all/all) heads up — [@Preflight](mention://agent/<uuid>)
 please take this` enqueues Preflight and nobody else. The explicit-mention
 branch is evaluated BEFORE the member-only suppression, so explicit mentions
-win and there is no additional squad leader fallback.
+win and there is no additional squad leader fallback. If an agent authors the
+comment and every `@agent` / `@squad` in it comes back `blocked`, the comment
+is routed as if it had none of those mentions, following the agent-author rule
+above.
 
 ## What does NOT happen
 
@@ -151,7 +154,7 @@ never parsed is a truly silent no-op. One that parsed and was refused comes back
 in `trigger_outcomes` as `status: "blocked"` with a `reason_code`. One whose
 target has a queued task in the same comment thread can come back `coalesced`.
 A claim race can return `deferred`: the input is recorded for a follow-up run,
-not injected into an already running prompt. Different threads queue independently. Read that array after posting — it is the only place any of this shows up.
+not injected into an already running prompt. Different threads queue independently. Read that array after posting; `multica issue comment add` also prints `Mention not triggered: …` on stderr for each blocked mention.
 
 - **A name where a UUID belongs.** `mention://member/Alice` is dead. The id
   group accepts only hex+dashes or `all`; the non-hex letters in a typical name

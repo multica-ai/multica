@@ -496,6 +496,14 @@
         "label": "답글",
         "description": "열린 태스크의 댓글 입력란에 포커스합니다."
       },
+      "copyIssueLink": {
+        "label": "태스크 링크 복사",
+        "description": "태스크의 공유 링크를 복사합니다."
+      },
+      "copyIssueId": {
+        "label": "태스크 ID 복사",
+        "description": "태스크 식별자(예: MUL-123)를 복사합니다."
+      },
       "showShortcuts": {
         "label": "키보드 단축키 보기",
         "description": "단축키 목록을 엽니다. 현재 페이지의 단축키가 먼저 나옵니다."
@@ -602,6 +610,13 @@
         "list_clear": "선택 해제",
         "editor_leave": "입력란에서 나가기"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "아래로 이동(목록)",
+      "listMoveUp": "위로 이동(목록)",
+      "listSelect": "선택(목록)",
+      "listPeek": "미리보기(목록)",
+      "collectionSearch": "목록 필터"
     }
   },
   "chat": {
@@ -948,7 +963,7 @@
         "to_delete_title": "계정과 함께 삭제",
         "to_delete_hint": "멤버가 나뿐인 워크스페이스입니다.",
         "to_leave_title": "나가게 되는 워크스페이스",
-        "to_leave_hint": "그곳에 작성한 내용은 남으며 \"삭제된 사용자\"로 표시됩니다.",
+        "to_leave_hint": "그곳에 작성한 내용은 남지만 작성자로 더 이상 이름이 표시되지 않습니다.",
         "private_data": "비공개 채팅, 개인 인증, 토큰이 삭제됩니다.",
         "sign_out": "모든 기기에서 로그아웃됩니다.",
         "continue": "계속",

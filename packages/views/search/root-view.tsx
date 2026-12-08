@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Clock, FileText, Layers, Loader2, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
+import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
@@ -107,7 +108,10 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
                 data-type="page"
                 key={page.key}
                 value={`page:${page.key}`}
-                onSelect={() => palette.navigate(p[page.key]())}
+                onSelect={() => {
+                  useCommandFrecencyStore.getState().recordUse(`page:${page.key}`);
+                  palette.navigate(p[page.key]());
+                }}
                 className={ROW_CLASS}
               >
                 <PageIcon className={ROW_ICON_CLASS} />
@@ -358,6 +362,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
               key={doc.id}
               disabled={stale}
               value={`doc:${doc.id}`}
+              prefetchDocId={doc.id}
               icon={<FileText className={ROW_ICON_CLASS} />}
               title={doc.title || t(($) => $.untitled_doc)}
               query={query}
@@ -733,7 +738,9 @@ function AssignActionRow({
 function EmptyState({ model }: { model: RootModel }) {
   const { t } = useT("search");
   const palette = usePalette();
+  const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
+  const setActiveView = useActiveIssueViewStore((s) => s.setActive);
 
   if (model.scope !== "all") {
     return (
@@ -835,6 +842,47 @@ function EmptyState({ model }: { model: RootModel }) {
                     onSelect={() => palette.navigate(p.autopilotDetail(item.id))}
                   />
                 );
+              case "doc":
+                return (
+                  <ObjectRow
+                    key={`doc:${item.id}`}
+                    value={`recent-doc:${item.id}`}
+                    prefetchDocId={item.id}
+                    icon={<FileText className={ROW_ICON_CLASS} />}
+                    title={item.doc.title || t(($) => $.untitled_doc)}
+                    query=""
+                    typeLabel={t(($) => $.types.doc)}
+                    onSelect={() => palette.navigate(p.docDetail(item.id))}
+                  />
+                );
+              case "chat":
+                return (
+                  <ObjectRow
+                    key={`chat:${item.id}`}
+                    value={`recent-chat:${item.id}`}
+                    icon={<MessageSquare className={ROW_ICON_CLASS} />}
+                    title={item.session.title}
+                    query=""
+                    typeLabel={t(($) => $.types.chat)}
+                    onSelect={() => palette.navigate(p.chatSession(item.id))}
+                  />
+                );
+              case "view": {
+                const target = issueViewTarget(wsId, item.view, p);
+                return (
+                  <ObjectRow
+                    key={`view:${item.id}`}
+                    value={`recent-view:${item.id}`}
+                    icon={<Layers className={ROW_ICON_CLASS} />}
+                    title={item.view.name}
+                    query=""
+                    typeLabel={t(($) => $.types.view)}
+                    onSelect={() =>
+                      palette.navigate(target.href, () => setActiveView(target.containerKey, item.view.id))
+                    }
+                  />
+                );
+              }
             }
           })}
         </PaletteGroup>

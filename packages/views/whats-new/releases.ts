@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, PanelRight, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,141 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.14.2",
+    date: "2026-12-08",
+    highlights: [
+      {
+        id: "pinned-comments",
+        icon: Pin,
+        hero: PINNED_COMMENTS_HERO,
+        copy: {
+          en: {
+            title: "Pin the comments that matter",
+            body: "Open a comment's ⋯ menu or right-click it, then choose Pin to top. Up to three pinned comments sit at the top of Activity; click one to jump to it. Agents read them first.",
+          },
+          "zh-Hans": {
+            title: "置顶关键评论",
+            body: "在评论的 ⋯ 菜单或右键菜单中选择「置顶」。每个任务最多置顶三条，显示在「动态」顶部，点击即可跳到原评论。智能体也会先读这些评论。",
+          },
+          "zh-Hant": {
+            title: "置頂關鍵留言",
+            body: "在留言的 ⋯ 選單或右鍵選單中選擇「置頂」。每個任務最多置頂三則，顯示在「動態」頂部，點選即可跳到原留言。AI 代理也會先讀這些留言。",
+          },
+          ja: {
+            title: "大事なコメントをピン留め",
+            body: "コメントの ⋯ メニューか右クリックで「ピン留め」を選びます。1 つのタスクで最大 3 件が「アクティビティ」の上部に並び、クリックすると元のコメントに移動します。エージェントもまずピン留めされたコメントを読みます。",
+          },
+          ko: {
+            title: "중요한 댓글 고정하기",
+            body: "댓글의 ⋯ 메뉴나 오른쪽 클릭 메뉴에서 '상단에 고정'을 고르세요. 태스크마다 최대 3개가 '활동' 맨 위에 표시되고, 누르면 원래 댓글로 이동합니다. 에이전트도 고정된 댓글을 먼저 읽습니다.",
+          },
+          fr: {
+            title: "Épinglez les commentaires importants",
+            body: "Dans le menu ⋯ d'un commentaire ou d'un clic droit, choisissez Épingler en haut. Jusqu'à trois commentaires s'affichent en haut d'Activité ; cliquez sur l'un d'eux pour y aller. Les agents les lisent en premier.",
+          },
+          es: {
+            title: "Fija los comentarios importantes",
+            body: "En el menú ⋯ de un comentario o con clic derecho, elige Fijar arriba. Hasta tres comentarios quedan al principio de Actividad; haz clic en uno para ir a él. Los agentes los leen primero.",
+          },
+          ru: {
+            title: "Закрепляйте важные комментарии",
+            body: "В меню ⋯ комментария или по правому клику выберите «Закрепить наверху». До трёх комментариев показываются вверху раздела «Активность»; нажмите на любой, чтобы перейти к нему. Агенты читают их первыми.",
+          },
+          "pt-BR": {
+            title: "Fixe os comentários importantes",
+            body: "No menu ⋯ de um comentário ou com o botão direito, escolha Fixar no topo. Até três comentários ficam no topo de Atividade; clique em um para ir até ele. Os agentes os leem primeiro.",
+          },
+        },
+      },
+      {
+        id: "chat-issue-preview",
+        icon: PanelRight,
+        action: { kind: "route", to: (p) => p.chat() },
+        copy: {
+          en: {
+            title: "Preview issues without leaving chat",
+            body: "Hover an issue mentioned in a conversation and choose Preview, or Shift+Click it. It opens beside the chat, and J or K moves to the other issues the conversation mentions.",
+          },
+          "zh-Hans": {
+            title: "不离开聊天就能预览任务",
+            body: "把鼠标悬停在对话里提到的任务上，点「预览」，或按住 Shift 点击。任务会在聊天旁打开，按 J、K 可切换到对话里提到的其他任务。",
+          },
+          "zh-Hant": {
+            title: "不離開聊天就能預覽任務",
+            body: "將滑鼠懸停在對話中提到的任務上，點「預覽」，或按住 Shift 點選。任務會在聊天旁開啟，按 J、K 可切換到對話中提到的其他任務。",
+          },
+          ja: {
+            title: "チャットを離れずにタスクをプレビュー",
+            body: "会話で言及されたタスクにポインターを合わせて「プレビュー」を選ぶか、Shift キーを押しながらクリックします。チャットの横に開き、J / K で会話に出てくるほかのタスクに移れます。",
+          },
+          ko: {
+            title: "채팅을 떠나지 않고 태스크 미리보기",
+            body: "대화에 언급된 태스크에 포인터를 올리고 '미리보기'를 누르거나 Shift를 누른 채 클릭하세요. 채팅 옆에 열리고, J/K로 대화에 나온 다른 태스크로 이동할 수 있습니다.",
+          },
+          fr: {
+            title: "Prévisualisez une tâche sans quitter la discussion",
+            body: "Survolez une tâche mentionnée dans une conversation et choisissez Aperçu, ou faites Maj+clic dessus. Elle s'ouvre à côté de la discussion, et J ou K passent aux autres tâches mentionnées.",
+          },
+          es: {
+            title: "Previsualiza tareas sin salir del chat",
+            body: "Pasa el puntero sobre una tarea mencionada en una conversación y elige Vista previa, o haz Mayús+clic. Se abre junto al chat, y J o K te llevan a las demás tareas mencionadas.",
+          },
+          ru: {
+            title: "Просматривайте задачи, не выходя из чата",
+            body: "Наведите указатель на задачу, упомянутую в разговоре, и выберите «Предпросмотр» или нажмите на неё с Shift. Она откроется рядом с чатом, а J и K переключают на другие упомянутые задачи.",
+          },
+          "pt-BR": {
+            title: "Pré-visualize tarefas sem sair do chat",
+            body: "Passe o cursor sobre uma tarefa mencionada na conversa e escolha Pré-visualizar, ou use Shift+clique. Ela abre ao lado do chat, e J ou K levam às outras tarefas mencionadas.",
+          },
+        },
+      },
+      {
+        id: "bulk-agent-env",
+        icon: KeyRound,
+        action: { kind: "route", to: (p) => p.agents() },
+        copy: {
+          en: {
+            title: "Set environment variables on many agents",
+            body: "In Agents, select the agents, then choose Environment variables to set or remove the same variables on all of them. You see what changes for each agent before you apply.",
+          },
+          "zh-Hans": {
+            title: "一次给多个智能体设置环境变量",
+            body: "在「智能体」中选中要改的智能体，点「环境变量」，即可统一设置或删除相同的变量。应用前可以看到每个智能体会有哪些变化。",
+          },
+          "zh-Hant": {
+            title: "一次為多個 AI 代理設定環境變數",
+            body: "在「AI 代理」中選取要修改的 AI 代理，點「環境變數」，即可統一設定或刪除相同的變數。套用前可以看到每個 AI 代理會有哪些變化。",
+          },
+          ja: {
+            title: "複数のエージェントに環境変数をまとめて設定",
+            body: "「エージェント」で対象のエージェントを選び、「環境変数」から同じ変数をまとめて設定・削除できます。適用する前に、エージェントごとの変更内容を確認できます。",
+          },
+          ko: {
+            title: "여러 에이전트에 환경 변수 한 번에 설정하기",
+            body: "'에이전트'에서 원하는 에이전트를 선택한 뒤 '환경 변수'를 눌러 같은 변수를 한꺼번에 설정하거나 삭제하세요. 적용하기 전에 에이전트별로 무엇이 바뀌는지 볼 수 있습니다.",
+          },
+          fr: {
+            title: "Définissez des variables d'environnement sur plusieurs agents",
+            body: "Dans Agents, sélectionnez les agents, puis choisissez Variables d'environnement pour définir ou retirer les mêmes variables sur tous. Vous voyez ce qui change pour chaque agent avant d'appliquer.",
+          },
+          es: {
+            title: "Define variables de entorno en varios agentes",
+            body: "En Agentes, selecciona los agentes y elige Variables de entorno para definir o quitar las mismas variables en todos. Antes de aplicar, ves qué cambia en cada agente.",
+          },
+          ru: {
+            title: "Задавайте переменные окружения сразу нескольким агентам",
+            body: "В разделе «Агенты» выберите нужных агентов и нажмите «Переменные окружения», чтобы задать или удалить одни и те же переменные у всех. Перед применением видно, что изменится у каждого агента.",
+          },
+          "pt-BR": {
+            title: "Defina variáveis de ambiente em vários agentes",
+            body: "Em Agentes, selecione os agentes e escolha Variáveis de ambiente para definir ou remover as mesmas variáveis em todos. Antes de aplicar, você vê o que muda em cada agente.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.14.0",
     date: "2026-12-02",
