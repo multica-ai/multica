@@ -46,17 +46,20 @@ GitHub 整合只讀取安裝時授權的倉庫，不會提交程式碼、評論�
 
 ## 功能開關
 
-**設定 → 程式碼** 的 **PR 與任務聯動** 中有以下設定。在 GitHub 一行的 **⋯** 選單中選擇 **暫停 GitHub 功能** 後，下面三項開關不再生效，但不會斷開 GitHub App。
+**設定 → 程式碼** 的 **PR 與任務聯動** 中有以下設定。在 GitHub 一行的 **⋯** 選單中選擇 **暫停 GitHub 功能** 後，PR 側欄、Co-authored-by trailer、自動關聯 PR 和發起人 commit 作者歸屬不再生效，但不會斷開 GitHub App。
 
 | 設定 | 作用 |
 |---|---|
 | PR 側欄 | 在任務詳情中顯示關聯的 pull request。 |
 | Co-authored-by | 在 AI 代理建立的 commit 中加入 `Co-authored-by: multica-agent <github@multica.ai>`。 |
 | 自動關聯 PR | 分支名或標題含任務編號、或正文中關閉語句後寫了任務編號的 PR，會關聯到對應任務。 |
+| 將執行發起人設為 commit 作者 | 預設關閉。在託管檢出目錄中新建 commit 時，將發起執行的使用者姓名和電子郵件設為作者；提交者仍為執行環境的 Git 身分。 |
 | PR 合併後，任務狀態改為 | 任務關聯的 PR 全部合併後，把任務改成某個狀態（預設 `Done`），或者不改。見[PR 合併後怎樣改狀態](#pr-合併後怎樣改狀態)。 |
 | PR 卡片 → CI 與可合併性 | 對每個關聯的 PR，Multica 以 App 身份從 GitHub API 拉取快照，把 CI 狀態和可合併性顯示在卡片上，見[在任務中檢視 PR](#在任務中檢視-pr)。 |
 
 **PR 合併後，任務狀態改為** 對所有程式碼託管平臺生效，包括[自託管 Git 程式碼託管](/vcs-integration)。
+
+Commit 作者歸屬由工作區設定 `commit_author_is_initiator_enabled` 控制，在 daemon 準備或重用檢出目錄時生效，不追溯修改正在執行的 AI 代理或已有 commit。AI 代理發起的執行，以及缺少有效使用者姓名和電子郵件的執行，沿用正常的 Git 身分。重用目錄時，如果設定不再適用，會移除上次執行留下的託管作者覆寫，並保留原有作者設定。Linked worktree 使用獨立的 worktree 設定，不修改共用快取的設定。明確的 Git 環境變數和 `git commit --author` 仍具有更高優先順序。Co-authored-by trailer 與此設定獨立；兩項設定都不會改變推送憑證或 commit 簽章。
 
 ## 讓 PR 關聯到任務
 

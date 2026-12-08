@@ -1214,6 +1214,8 @@
     "feature_pr_sidebar_label": "Barra lateral de pull requests",
     "feature_pr_sidebar_description": "Exibir pull requests vinculados na barra lateral de detalhes da tarefa.",
     "feature_co_author_label": "Trailer Co-authored-by",
+    "feature_commit_author_label": "Usar o iniciador da execução como autor dos commits",
+    "feature_commit_author_description": "Usa o nome e o e-mail de quem iniciou a execução nos novos commits dos checkouts gerenciados. A identidade Git do runtime continua como committer. Desativado por padrão.",
     "feature_co_author_description_prefix": "Anexar",
     "feature_co_author_description_suffix": "aos commits de autoria de agentes.",
     "feature_auto_link_label": "Vincular tarefas e PRs automaticamente",

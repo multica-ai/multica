@@ -46,17 +46,20 @@ La **connexion GitHub** détermine de quels dépôts Multica reçoit les événe
 
 ## Interrupteurs de fonctions
 
-La section **Pull requests et tâches** de **Paramètres → Code** comporte ces réglages. **Mettre en pause les fonctionnalités GitHub**, dans le menu **⋯** de la ligne GitHub, arrête les trois interrupteurs ci-dessous sans déconnecter la GitHub App.
+La section **Pull requests et tâches** de **Paramètres → Code** comporte ces réglages. **Mettre en pause les fonctionnalités GitHub**, dans le menu **⋯** de la ligne GitHub, arrête la barre latérale des pull requests, la mention Co-authored-by, la liaison automatique des PR et l'attribution des commits à l'initiateur, sans déconnecter la GitHub App.
 
 | Réglage | Effet |
 |---|---|
 | Barre latérale des pull requests | Affiche les pull requests associées dans le détail de la tâche. |
 | Mention Co-authored-by | Ajoute `Co-authored-by: multica-agent <github@multica.ai>` aux commits créés par les agents. |
 | Lier automatiquement tâches et PR | Associe une PR à la tâche dont l'identifiant figure dans son nom de branche ou son titre, ou suit un mot-clé de clôture dans sa description. |
+| Utiliser l’initiateur de l’exécution comme auteur des commits | Désactivé par défaut. Utilise le nom et l'adresse e-mail de la personne ayant lancé l'exécution comme auteur des nouveaux commits d'agent dans les copies de travail gérées ; l'identité Git de l'environnement reste le committer. |
 | Après la fusion des PR, passer la tâche à | Ce que fait la fusion de toutes les PR liées à une tâche : la passer à un statut (`Done` par défaut) ou ne rien changer. Voir [Quand des PR fusionnées changent le statut d'une tâche](#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé). |
 | Carte de PR → CI et possibilité de fusion | Pour chaque PR associée, Multica récupère un instantané via l'API GitHub en tant qu'App et affiche son statut CI et sa possibilité de fusion sur la carte. Voir [Voir les PR d'une tâche](#voir-les-pr-dune-tâche). |
 
 **Après la fusion des PR, passer la tâche à** s'applique à tous les hébergeurs de code, y compris les [fournisseurs Git auto-hébergés](/vcs-integration).
+
+L'attribution de l'auteur des commits dépend du réglage d'espace de travail `commit_author_is_initiator_enabled`. Elle s'applique quand le daemon prépare ou réutilise une copie de travail, sans effet rétroactif sur les agents en cours ni sur les commits existants. Les exécutions lancées par un agent, et celles sans nom ni e-mail humain valides, gardent l'identité Git habituelle. Lors de la réutilisation d'une copie de travail, la surcharge d'auteur gérée laissée par une exécution précédente est retirée quand elle ne s'applique plus, et les réglages d'auteur préexistants sont conservés. Les worktrees liés utilisent leur configuration de worktree privée, pas celle du cache partagé. Les variables d'environnement Git explicites et `git commit --author` restent prioritaires. La mention Co-authored-by est indépendante de ce réglage ; aucun des deux ne modifie les identifiants de push ni la signature des commits.
 
 ## Associer une PR à une tâche
 
