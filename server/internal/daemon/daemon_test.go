@@ -2423,31 +2423,62 @@ func TestGatePiResumeToSessionFile(t *testing.T) {
 	}
 }
 
-// Antigravity stores conversations under its global app data directory, so a
-// follow-up that lands in a new workdir must keep the prior conversation
-// (#11316).
-func TestGateAntigravityResumeAcrossWorkdirs(t *testing.T) {
+// Antigravity's conversation store is global, but run_command stays bound to
+// the original workspace. Resume only when this run is in the same existing
+// directory; a replacement or deleted worktree must start fresh (#12153).
+func TestGateAntigravityResumeRequiresSameWorkdir(t *testing.T) {
 	t.Parallel()
 
+	const conversationID = "27a6d8f2-8523-46fc-8fc9-87e630cbe295"
 	base := t.TempDir()
+	sameDir := filepath.Join(base, "same-workdir")
 	priorDir := filepath.Join(base, "prior-workdir")
 	envDir := filepath.Join(base, "fresh-workdir")
-	for _, dir := range []string{priorDir, envDir} {
+	missingPrior := filepath.Join(base, "missing-prior")
+	for _, dir := range []string{sameDir, priorDir, envDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("create %s: %v", dir, err)
 		}
 	}
-	const conversationID = "27a6d8f2-8523-46fc-8fc9-87e630cbe295"
-	task := Task{PriorSessionID: conversationID, PriorWorkDir: priorDir}
-	taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 
-	if !gateResumeToReachableSession(&task, &taskCtx, "antigravity", envDir, true, false, false, false, slog.Default()) {
-		t.Fatal("antigravity conversation should stay reachable from a new workdir")
-	}
-	if task.PriorSessionID != conversationID || !taskCtx.PriorSessionResumed || taskCtx.PriorSessionResumeUnavailable {
-		t.Fatalf("resume state changed: session=%q resumed=%v unavailable=%v",
-			task.PriorSessionID, taskCtx.PriorSessionResumed, taskCtx.PriorSessionResumeUnavailable)
-	}
+	t.Run("same workdir keeps the conversation", func(t *testing.T) {
+		t.Parallel()
+		task := Task{PriorSessionID: conversationID, PriorWorkDir: sameDir}
+		taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
+		if !gateResumeToReachableSession(&task, &taskCtx, "antigravity", sameDir, true, false, false, false, slog.Default()) {
+			t.Fatal("antigravity conversation should stay reachable in the same workdir")
+		}
+		if task.PriorSessionID != conversationID || !taskCtx.PriorSessionResumed || taskCtx.PriorSessionResumeUnavailable || task.PriorSessionResumeUnavailable {
+			t.Fatalf("resume state changed: session=%q resumed=%v unavailable=%v taskUnavailable=%v",
+				task.PriorSessionID, taskCtx.PriorSessionResumed, taskCtx.PriorSessionResumeUnavailable, task.PriorSessionResumeUnavailable)
+		}
+	})
+
+	t.Run("replacement workdir starts a fresh conversation", func(t *testing.T) {
+		t.Parallel()
+		task := Task{PriorSessionID: conversationID, PriorWorkDir: priorDir}
+		taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
+		if gateResumeToReachableSession(&task, &taskCtx, "antigravity", envDir, true, false, false, false, slog.Default()) {
+			t.Fatal("antigravity conversation should not resume in a replacement workdir")
+		}
+		if task.PriorSessionID != "" || taskCtx.PriorSessionResumed || !taskCtx.PriorSessionResumeUnavailable || !task.PriorSessionResumeUnavailable {
+			t.Fatalf("expected a dropped resume with a continuity notice: session=%q resumed=%v unavailable=%v taskUnavailable=%v",
+				task.PriorSessionID, taskCtx.PriorSessionResumed, taskCtx.PriorSessionResumeUnavailable, task.PriorSessionResumeUnavailable)
+		}
+	})
+
+	t.Run("deleted prior workdir starts a fresh conversation", func(t *testing.T) {
+		t.Parallel()
+		task := Task{PriorSessionID: conversationID, PriorWorkDir: missingPrior}
+		taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
+		if gateResumeToReachableSession(&task, &taskCtx, "antigravity", envDir, true, false, false, false, slog.Default()) {
+			t.Fatal("antigravity conversation should not resume from a deleted workdir")
+		}
+		if task.PriorSessionID != "" || taskCtx.PriorSessionResumed || !taskCtx.PriorSessionResumeUnavailable || !task.PriorSessionResumeUnavailable {
+			t.Fatalf("expected a dropped resume with a continuity notice: session=%q resumed=%v unavailable=%v taskUnavailable=%v",
+				task.PriorSessionID, taskCtx.PriorSessionResumed, taskCtx.PriorSessionResumeUnavailable, task.PriorSessionResumeUnavailable)
+		}
+	})
 }
 
 func TestGatePiResumeDropsUnusableSessionFile(t *testing.T) {

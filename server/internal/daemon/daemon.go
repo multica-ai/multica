@@ -7122,10 +7122,15 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 // local_directory task gets a new worktree (#9062). An empty or unavailable
 // store must still drop the resume, even when the cwd matches (#6806).
 // Antigravity keeps every conversation under its global app data directory
-// (<app data dir>/brain/<conversation id>), not under the cwd, so a follow-up
-// in a new workdir can still pass `--conversation` (#11316). If agy cannot load
-// the id after all, the run reports no session and the fresh-session retry
-// covers it.
+// (<app data dir>/brain/<conversation id>), so the session id itself remains
+// loadable after a worktree change (#11316). Its command runner does not:
+// run_command stays bound to the conversation's original workspace, and
+// neither process cwd nor --add-dir re-anchors it. Resuming in a replacement
+// worktree then fails with "no such directory" for the finalized prior path
+// (#12153). The gate therefore requires the same existing directory; the
+// usual continuity notice covers a dropped resume. If agy cannot load a
+// same-cwd id after all, the run reports no session and the fresh-session
+// retry covers it.
 // Codex also has a conversation-scoped store for local_directory tasks. A
 // continued worktree may use a new cwd while retaining its branch and rollout.
 // Managed Codex tasks still require the same existing directory.
@@ -7321,8 +7326,11 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 	var reachable bool
 	if providerUsesPiSessionFile(provider) {
 		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
-	} else if provider == "hermes" || provider == "antigravity" {
+	} else if provider == "hermes" {
 		reachable = sessionHomeReachable
+	} else if provider == "antigravity" {
+		// Session metadata is global, but tools keep the original workspace.
+		reachable = sessionHomeReachable && sameExistingDir(envWorkDir, task.PriorWorkDir)
 	} else if provider == "codex" && codexWorktreeResumeEligible {
 		reachable = sessionHomeReachable
 	} else if transcriptMigrated {
