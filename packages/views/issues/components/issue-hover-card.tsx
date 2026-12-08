@@ -132,7 +132,7 @@ export function IssueHoverCard({
       </HoverCardTrigger>
       <HoverCardContent
         align="start"
-        className={cn("w-85 max-w-[calc(100vw-1rem)] p-3", handedOff && "invisible animate-none!")}
+        className={cn("w-85 max-w-[calc(100vw-1rem)] p-3", handedOff && "invisible data-ending-style:duration-0 data-closed:duration-0")}
       >
         <IssueHoverCardBody issueId={issueId} fallbackLabel={fallbackLabel} onPeek={openPeek} />
       </HoverCardContent>

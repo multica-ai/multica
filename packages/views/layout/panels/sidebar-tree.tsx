@@ -7,6 +7,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueStatusCategory } from "@multica/core/issues";
@@ -392,10 +393,14 @@ export function SidebarIssueList({
           )}
         </li>
       ) : params === undefined || (params && query.isPending) ? (
-        <li className="flex h-[26px] items-center gap-2 px-2">
-          <div className="size-3 shrink-0 rounded-full bg-muted" />
-          <div className="h-3 w-24 rounded-xs bg-muted" />
-        </li>
+        <>
+          {["w-28", "w-20", "w-24"].map((widthClass, i) => (
+            <li key={i} className="flex h-[26px] items-center gap-2 px-2">
+              <Skeleton className="size-3 shrink-0 rounded-full" />
+              <Skeleton className={cn("h-3", widthClass)} />
+            </li>
+          ))}
+        </>
       ) : query.isError || issues.length === 0 ? (
         <li className="flex h-[26px] items-center px-2 text-caption text-faint-foreground">
           {query.isError
