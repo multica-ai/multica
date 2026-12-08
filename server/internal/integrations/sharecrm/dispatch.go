@@ -17,7 +17,8 @@ const (
 )
 
 // dispatcher serializes inbound jobs per conversation so SSE read never blocks
-// on the engine pipeline (DingTalk/Slack parity).
+// on the engine pipeline (DingTalk/Slack parity). Jobs run detached from the
+// SSE stream context so a gateway reconnect does not cancel an in-flight turn.
 type dispatcher struct {
 	handle func(ctx context.Context, msg channel.InboundMessage)
 	logger *slog.Logger
@@ -57,6 +58,8 @@ func (d *dispatcher) enqueue(convID string, msg channel.InboundMessage) {
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
+		d.logger.Debug("sharecrm dispatch: dispatcher closed, dropping message",
+			"conversation_id", convID, "msg_id", msg.MessageID)
 		return
 	}
 	if d.pending >= d.maxPending {
@@ -88,8 +91,15 @@ func (d *dispatcher) drain(convID string) {
 	defer d.workers.Done()
 	for {
 		d.mu.Lock()
+		if d.ctx.Err() != nil {
+			d.pending -= len(d.queues[convID])
+			delete(d.queues, convID)
+			delete(d.active, convID)
+			d.mu.Unlock()
+			return
+		}
 		q := d.queues[convID]
-		if len(q) == 0 || d.closed {
+		if len(q) == 0 {
 			delete(d.queues, convID)
 			delete(d.active, convID)
 			d.mu.Unlock()
@@ -97,31 +107,41 @@ func (d *dispatcher) drain(convID string) {
 		}
 		msg := q[0]
 		d.queues[convID] = q[1:]
-		d.pending--
 		d.mu.Unlock()
 
 		select {
 		case d.sem <- struct{}{}:
 		case <-d.ctx.Done():
+			d.mu.Lock()
+			d.pending -= 1 + len(d.queues[convID])
+			delete(d.queues, convID)
+			delete(d.active, convID)
+			d.mu.Unlock()
 			return
 		}
-		func() {
-			defer func() { <-d.sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), dispatchJobTimeout)
-			defer cancel()
-			d.handle(ctx, msg)
-		}()
+		ctx, cancel := context.WithTimeout(d.ctx, dispatchJobTimeout)
+		d.handle(ctx, msg)
+		cancel()
+		<-d.sem
+		d.mu.Lock()
+		d.pending--
+		d.mu.Unlock()
 	}
 }
 
+// startClose stops accepting new jobs and starts an asynchronous join that
+// closes d.done once all accepted workers exit. In-flight jobs continue running
+// until they finish or waitClosed hits ctx.Done().
 func (d *dispatcher) startClose() {
 	d.mu.Lock()
-	if d.closed {
-		d.mu.Unlock()
-		return
+	if !d.closed {
+		d.closed = true
+		go func() {
+			d.workers.Wait()
+			d.cancel()
+			close(d.done)
+		}()
 	}
-	d.closed = true
-	d.cancel()
 	d.mu.Unlock()
 }
 
@@ -132,15 +152,16 @@ func (d *dispatcher) isClosed() bool {
 }
 
 func (d *dispatcher) waitClosed(ctx context.Context) bool {
-	done := make(chan struct{})
-	go func() {
-		d.workers.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
+	case <-d.done:
 		return true
 	case <-ctx.Done():
-		return false
+		d.cancel()
+		select {
+		case <-d.done:
+			return true
+		default:
+			return false
+		}
 	}
 }

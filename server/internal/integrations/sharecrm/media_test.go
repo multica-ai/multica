@@ -58,9 +58,11 @@ func (f *fakeLedger) RecordPendingMediaObject(_ context.Context, p engine.Record
 func TestHasMedia_FromRawImages(t *testing.T) {
 	raw, _ := json.Marshal(sharecrmRawEvent{
 		AppID: "app-1",
-		Images: []botImageRef{{
-			URL:      "https://img.example/sign",
-			Filename: "a.jpg",
+		Images: []sharecrmInboundImage{{
+			botImageRef: botImageRef{
+				URL:      "https://img.example/sign",
+				Filename: "a.jpg",
+			},
 		}},
 	})
 	r := &sharecrmMediaResolver{}
@@ -230,6 +232,63 @@ func TestIsPublicDownloadAddress(t *testing.T) {
 	}
 }
 
+func TestMediaResolver_QuotedAndOwnImagesPreserveInlineIDOnly(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/q.png":
+			_, _ = w.Write(pngBytes)
+		case "/own.jpg":
+			_, _ = w.Write(jpegBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	store := newFakeStorage()
+	ledger := &fakeLedger{owned: true}
+	resolver := NewMediaResolver(store, ledger, nil).(*sharecrmMediaResolver)
+	resolver.http.Transport = server.Client().Transport
+
+	var ws, instID, messageID pgtype.UUID
+	ws.Bytes[0], instID.Bytes[0], messageID.Bytes[0] = 0xAB, 0xCD, 0xEF
+	ws.Valid, instID.Valid, messageID.Valid = true, true, true
+	raw, _ := json.Marshal(sharecrmRawEvent{
+		AppID: "app-1",
+		Images: []sharecrmInboundImage{
+			{
+				botImageRef:       botImageRef{URL: server.URL + "/q.png", Filename: "q.png"},
+				InlinePlaceholder: sharecrmQuotedImagePlaceholder,
+				InlineIndex:       0,
+				InlineIDOnly:      true,
+			},
+			{
+				botImageRef:       botImageRef{URL: server.URL + "/own.jpg", Filename: "own.jpg"},
+				InlinePlaceholder: sharecrmImagePlaceholder,
+				InlineIndex:       0,
+				InlineIDOnly:      false,
+			},
+		},
+	})
+	inst := engine.ResolvedInstallation{ID: instID, WorkspaceID: ws}
+	msg := channel.InboundMessage{
+		MessageID: "sc-q-own",
+		Type:      channel.MsgTypeText,
+		Text:      "> [Image: unavailable]\n\n[Image]",
+		Raw:       raw,
+	}
+	got := resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, messageID, msg)
+	if len(got.MediaRefs) != 2 {
+		t.Fatalf("media refs = %+v", got.MediaRefs)
+	}
+	if !got.MediaRefs[0].InlineIDOnly || got.MediaRefs[0].InlinePlaceholder != sharecrmQuotedImagePlaceholder || got.MediaRefs[0].InlineIndex != 0 {
+		t.Fatalf("quoted ref = %+v", got.MediaRefs[0])
+	}
+	if got.MediaRefs[1].InlineIDOnly || got.MediaRefs[1].InlinePlaceholder != sharecrmImagePlaceholder || got.MediaRefs[1].InlineIndex != 0 {
+		t.Fatalf("own ref = %+v", got.MediaRefs[1])
+	}
+}
+
 func TestShareCRMChannel_DeclaresAttachmentCapability(t *testing.T) {
 	ch := &sharecrmChannel{}
 	if ch.Capabilities()&channel.CapAttachment == 0 {
@@ -238,9 +297,9 @@ func TestShareCRMChannel_DeclaresAttachmentCapability(t *testing.T) {
 }
 
 func mediaFixture(urls ...string) (engine.ResolvedInstallation, pgtype.UUID, channel.InboundMessage) {
-	images := make([]botImageRef, len(urls))
+	images := make([]sharecrmInboundImage, len(urls))
 	for i, rawURL := range urls {
-		images[i] = botImageRef{URL: rawURL, Filename: "img"}
+		images[i] = sharecrmInboundImage{botImageRef: botImageRef{URL: rawURL, Filename: "img"}}
 	}
 	var ws, instID, messageID pgtype.UUID
 	ws.Bytes[0], instID.Bytes[0], messageID.Bytes[0] = 0xAB, 0xCD, 0xEF

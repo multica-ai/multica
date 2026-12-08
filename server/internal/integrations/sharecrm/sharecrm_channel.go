@@ -15,15 +15,16 @@ import (
 
 // sharecrmChannel is ONE installation's ShareCRM SSE connection.
 type sharecrmChannel struct {
-	appID     string
-	appSecret string
-	baseURL   string
-	client    *Client
-	handler   channel.InboundHandler
-	logger    *slog.Logger
-	dispatch  *dispatcher
-	slot      *dispatchSlot
-	botFullID atomic.Value // string
+	appID               string
+	appSecret           string
+	baseURL             string
+	client              *Client
+	handler             channel.InboundHandler
+	logger              *slog.Logger
+	dispatch            *dispatcher
+	slot                *dispatchSlot
+	releaseDispatchSlot func()
+	sseState            *sseSessionState
 
 	stopDispatch atomic.Bool
 }
@@ -34,6 +35,9 @@ func (c *sharecrmChannel) Capabilities() channel.Capability {
 	return channel.CapText | channel.CapAttachment
 }
 
+// Disconnect drains the dispatch queue only when Connect observed lifecycle
+// cancellation (revoke, lease loss, credential rotation, shutdown). Normal
+// gateway reconnects keep the queue and SSE cursor alive for the next generation.
 func (c *sharecrmChannel) Disconnect(ctx context.Context) error {
 	if !c.stopDispatch.Load() || c.slot == nil || c.dispatch == nil {
 		return nil
@@ -45,20 +49,35 @@ func (c *sharecrmChannel) Disconnect(ctx context.Context) error {
 	}
 	c.dispatch.startClose()
 	c.slot.mu.Unlock()
-	defer c.slot.current.CompareAndSwap(c, nil)
 	if !c.dispatch.waitClosed(ctx) {
+		go func() {
+			<-c.dispatch.done
+			c.releaseClosedDispatchSlot()
+		}()
 		return fmt.Errorf("sharecrm: dispatcher drain: %w", ctx.Err())
 	}
+	c.releaseClosedDispatchSlot()
 	return nil
+}
+
+func (c *sharecrmChannel) releaseClosedDispatchSlot() {
+	c.slot.current.CompareAndSwap(c, nil)
+	if c.releaseDispatchSlot != nil {
+		c.releaseDispatchSlot()
+	}
 }
 
 func (c *sharecrmChannel) Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error) {
 	text := stripMarkdown(out.Text)
-	msgID, err := c.client.SendMessage(ctx, c.baseURL, c.appID, c.appSecret, out.ChatID, text, nil)
+	replyID := parseReplyMessageID(out.ReplyTo)
+	ids, err := c.client.SendMessageChunks(ctx, c.baseURL, c.appID, c.appSecret, out.ChatID, text, replyID)
 	if err != nil {
 		return channel.SendResult{}, err
 	}
-	return channel.SendResult{MessageID: msgID}, nil
+	if len(ids) == 0 {
+		return channel.SendResult{}, nil
+	}
+	return channel.SendResult{MessageID: ids[0], MessageIDs: ids}, nil
 }
 
 func (c *sharecrmChannel) Connect(ctx context.Context) (err error) {
@@ -71,25 +90,26 @@ func (c *sharecrmChannel) Connect(ctx context.Context) (err error) {
 	if c.appSecret == "" {
 		return errors.New("sharecrm: app secret not configured")
 	}
+	if c.sseState == nil {
+		c.sseState = &sseSessionState{}
+	}
 	conn := &sseConnector{
 		httpClient: c.client.httpClient,
 		baseURL:    c.baseURL,
 		appID:      c.appID,
 		appSecret:  c.appSecret,
 		client:     c.client,
+		state:      c.sseState,
 		onMessage:  c.onMessage,
 		logger:     c.logger,
 	}
-	// One supervised attempt: return when stream ends so Supervisor can
-	// reconnect under backoff. The connector's internal loop would fight the
-	// Supervisor; use a single openAndRead cycle by wrapping run once.
-	return conn.openAndRead(ctx)
+	return conn.run(ctx)
 }
 
 func (c *sharecrmChannel) onMessage(ctx context.Context, data *botMessageData) error {
-	botFullID, _ := c.botFullID.Load().(string)
+	_, botFullID, _ := c.sseState.snapshot()
 	if data != nil && data.BotFullID != "" {
-		c.botFullID.Store(data.BotFullID)
+		c.sseState.setBotFullID(data.BotFullID)
 		botFullID = data.BotFullID
 	}
 	msg, ok := inboundFromEvent(data, c.appID, botFullID)
@@ -121,7 +141,11 @@ func (c *sharecrmChannel) notifyIssueDispatchError(msg channel.InboundMessage) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), issueErrorReplyTimeout)
 		defer cancel()
-		if _, err := c.client.SendMessage(ctx, c.baseURL, c.appID, c.appSecret, msg.Source.ChatID, issueDispatchFailedText, nil); err != nil {
+		var replyID *int64
+		if msg.Source.ChatType == channel.ChatTypeGroup {
+			replyID = parseReplyMessageID(msg.MessageID)
+		}
+		if _, err := c.client.SendMessage(ctx, c.baseURL, c.appID, c.appSecret, msg.Source.ChatID, issueDispatchFailedText, replyID); err != nil {
 			c.logger.WarnContext(ctx, "sharecrm: issue dispatch-error reply failed",
 				"error", err, "app_id", c.appID)
 		}
@@ -136,9 +160,10 @@ type ChannelDeps struct {
 }
 
 type dispatchSlot struct {
-	mu      sync.Mutex
-	current atomic.Pointer[sharecrmChannel]
-	queue   *dispatcher
+	mu       sync.Mutex
+	current  atomic.Pointer[sharecrmChannel]
+	queue    *dispatcher
+	sseState *sseSessionState
 }
 
 // RegisterShareCRM registers the per-installation Factory.
@@ -187,7 +212,7 @@ func newShareCRMFactory(deps ChannelDeps) channel.Factory {
 			if slot != nil {
 				slot.mu.Unlock()
 			}
-			slot = &dispatchSlot{}
+			slot = &dispatchSlot{sseState: &sseSessionState{}}
 			slot.mu.Lock()
 			slot.queue = newDispatcher(func(ctx context.Context, msg channel.InboundMessage) {
 				if current := slot.current.Load(); current != nil {
@@ -199,6 +224,15 @@ func newShareCRMFactory(deps ChannelDeps) channel.Factory {
 		slot.current.Store(ch)
 		ch.dispatch = slot.queue
 		ch.slot = slot
+		ch.sseState = slot.sseState
+		ownedSlot := slot
+		ch.releaseDispatchSlot = func() {
+			dispatchMu.Lock()
+			if dispatchByAppID[ch.appID] == ownedSlot {
+				delete(dispatchByAppID, ch.appID)
+			}
+			dispatchMu.Unlock()
+		}
 		slot.mu.Unlock()
 		dispatchMu.Unlock()
 		return ch, nil

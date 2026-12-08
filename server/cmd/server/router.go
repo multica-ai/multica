@@ -1382,7 +1382,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			}
 			channelRouter.Register(sharecrm.TypeShareCRM, sharecrm.NewShareCRMResolverSet(queries, pool, replier, ack, sharecrmMedia))
 			h.RegisterChannelExternalSessionIDResolver(string(sharecrm.TypeShareCRM), sharecrm.ExternalSessionIDFromBindingConfig)
-			sharecrm.NewOutbound(queries, box.Open, sharecrmClient, slog.Default()).Register(bus)
+			sharecrm.NewOutbound(queries, box.Open, sharecrmClient, slog.Default()).WithAppURL(appURLFromEnv()).Register(bus)
 			sharecrm.RegisterShareCRM(channelRegistry, sharecrm.ChannelDeps{
 				Decrypt: box.Open,
 				Client:  sharecrmClient,

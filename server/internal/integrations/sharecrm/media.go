@@ -24,10 +24,10 @@ import (
 )
 
 // ShareCRM inbound images arrive as short-lived signed HTTP(S) URLs. Keep the
-// adapter's memory budget below the shared Router media deadline: at most eight
-// 10 MiB downloads, fetched one at a time.
+// adapter's memory budget bounded: up to 8 own images plus up to 4 quoted images
+// (12 total), each at most 10 MiB, fetched one at a time.
 const (
-	maxShareCRMImagesPerMessage = 8
+	maxShareCRMImagesPerMessage = 12
 	maxShareCRMImageBytes       = 10 << 20
 	shareCRMImageFetchTimeout   = 15 * time.Second
 	maxShareCRMImageRedirects   = 3
@@ -81,11 +81,12 @@ func (r *sharecrmMediaResolver) ResolveMedia(ctx context.Context, inst engine.Re
 		r.logWarn(msg, errors.New("media dependency missing"))
 		return msg
 	}
-	if len(raw.Images) > maxShareCRMImagesPerMessage {
-		r.logWarn(msg, fmt.Errorf("%d images exceed the limit of %d", len(raw.Images), maxShareCRMImagesPerMessage))
-		return msg
+	images := raw.Images
+	if len(images) > maxShareCRMImagesPerMessage {
+		r.logWarn(msg, fmt.Errorf("%d images exceed the limit of %d; truncating", len(images), maxShareCRMImagesPerMessage))
+		images = images[:maxShareCRMImagesPerMessage]
 	}
-	for i, image := range raw.Images {
+	for i, image := range images {
 		ref, err := r.ingestOne(ctx, inst, chatMessageID, msg.MessageID, i, image)
 		if err != nil {
 			r.logWarn(msg, err)
@@ -96,7 +97,7 @@ func (r *sharecrmMediaResolver) ResolveMedia(ctx context.Context, inst engine.Re
 	return msg
 }
 
-func (r *sharecrmMediaResolver) ingestOne(ctx context.Context, inst engine.ResolvedInstallation, chatMessageID pgtype.UUID, messageID string, index int, image botImageRef) (channel.MediaRef, error) {
+func (r *sharecrmMediaResolver) ingestOne(ctx context.Context, inst engine.ResolvedInstallation, chatMessageID pgtype.UUID, messageID string, index int, image sharecrmInboundImage) (channel.MediaRef, error) {
 	key := sharecrmMediaObjectKey(inst, chatMessageID, messageID, index)
 	link := r.storage.ObjectURL(key)
 	owned, err := r.ledger.RecordPendingMediaObject(ctx, engine.RecordPendingMediaObjectParams{
@@ -124,6 +125,12 @@ func (r *sharecrmMediaResolver) ingestOne(ctx context.Context, inst engine.Resol
 	if _, err := r.storage.Upload(ctx, key, body, contentType, filename); err != nil {
 		return channel.MediaRef{}, fmt.Errorf("upload image: %w", err)
 	}
+	placeholder := image.InlinePlaceholder
+	inlineIndex := image.InlineIndex
+	if placeholder == "" {
+		placeholder = sharecrmImagePlaceholder
+		inlineIndex = index
+	}
 	return channel.MediaRef{
 		Type:              channel.MsgTypeImage,
 		StorageKey:        key,
@@ -131,8 +138,9 @@ func (r *sharecrmMediaResolver) ingestOne(ctx context.Context, inst engine.Resol
 		Filename:          filename,
 		MimeType:          contentType,
 		SizeBytes:         int64(len(body)),
-		InlinePlaceholder: sharecrmImagePlaceholder,
-		InlineIndex:       index,
+		InlinePlaceholder: placeholder,
+		InlineIndex:       inlineIndex,
+		InlineIDOnly:      image.InlineIDOnly,
 	}, nil
 }
 

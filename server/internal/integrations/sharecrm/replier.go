@@ -18,15 +18,16 @@ import (
 const (
 	agentOfflineText   = "⚠️ The agent is offline, so this message won't be processed automatically."
 	agentArchivedText  = "⚠️ This agent has been archived and can't respond. Please contact your workspace admin."
+	invokeDeniedText   = "⚠️ You don't have permission to run this agent. Check your workspace access in Multica."
 	issueNotMemberText = "You're not a member of this Multica workspace, so I can't file an issue for you. Ask a workspace admin to invite you, then send the command again."
 	issueDisabledText  = "This ShareCRM bot isn't connected to Multica (or was disconnected). Ask a workspace admin to reconnect it."
 	// bare /clear confirmation (MUL-6661 / engine OutcomeFreshPending).
 	freshPendingText = "✅ Fresh start ready. Your next chat message will run without previous context."
 	// bare /new confirmation (MUL-6661 / engine OutcomeChatStarted).
 	chatStartedText = "✅ Started a new Multica chat. Your next message will enter it."
-	// bare /issue usage (MUL-5873 / engine OutcomeIssueUsage). ShareCRM is
-	// text-first so there is no media-with-title variant.
-	issueUsageText = "Please include an issue title. Use:\n\n`/issue <title>`\n\n`[description]` (optional)"
+	// bare /issue usage (MUL-5873 / engine OutcomeIssueUsage).
+	issueUsageText          = "Please include an issue title. Use:\n\n`/issue <title>`\n\n`[description]` (optional)"
+	issueUsageWithMediaText = "Please add a title and resend with the image (image can come before or after the command):\n\n`/issue <title>`\n\n`[description]` (optional)"
 	// bindingLinkAlreadySentText is posted when the mint throttle reuses a
 	// live link (MUL-5880). Only the hash was stored, so we cannot rebuild a
 	// URL — point the user at the earlier 1:1 message.
@@ -85,6 +86,11 @@ func NewOutboundReplier(cfg OutboundReplierConfig) *OutboundReplier {
 }
 
 func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage, res engine.Result) {
+	// These notices may refer to recovered pending input; strip MessageID so a
+	// group reply does not quote an unrelated trigger message.
+	if res.Outcome == engine.OutcomeAgentOffline || res.Outcome == engine.OutcomeAgentArchived {
+		msg = channel.InboundMessage{Source: msg.Source}
+	}
 	switch res.Outcome {
 	case engine.OutcomeNeedsBinding:
 		if err := r.sendBindingPrompt(ctx, inst, msg, res); err != nil {
@@ -99,6 +105,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 	case engine.OutcomeAgentArchived:
 		if err := r.post(ctx, inst, msg, agentArchivedText); err != nil {
 			r.logger.WarnContext(ctx, "sharecrm replier: archived notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeInvokeDenied:
+		if err := r.post(ctx, inst, msg, invokeDeniedText); err != nil {
+			r.logger.WarnContext(ctx, "sharecrm replier: invoke-denied notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeFreshPending:
@@ -119,15 +130,19 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeIssueUsage:
-		if err := r.post(ctx, inst, msg, issueUsageText); err != nil {
+		text := issueUsageText
+		if res.IssueUsageHadMedia {
+			text = issueUsageWithMediaText
+		}
+		if err := r.post(ctx, inst, msg, text); err != nil {
 			r.logger.WarnContext(ctx, "sharecrm replier: issue usage reply failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeIngested:
 		if res.IssueID.Valid {
-			text := issueCreatedText(res)
+			text := issueCreatedText(res, r.appURL)
 			if res.IssueDuplicate {
-				text = issueDuplicateText(res)
+				text = issueDuplicateText(res, r.appURL)
 			}
 			if err := r.post(ctx, inst, msg, text); err != nil {
 				r.logger.WarnContext(ctx, "sharecrm replier: issue outcome reply failed",
@@ -227,20 +242,40 @@ func droppedReplyText(res engine.Result, msg channel.InboundMessage) string {
 	}
 }
 
-func issueCreatedText(res engine.Result) string {
+func issueCreatedText(res engine.Result, appURL string) string {
 	identifier := issueResultIdentifier(res)
-	if res.IssueTitle == "" {
-		return "✅ Created " + identifier
+	msg := "✅ Created " + identifier
+	if res.IssueTitle != "" {
+		msg += " — " + res.IssueTitle
 	}
-	return "✅ Created " + identifier + " — " + res.IssueTitle
+	if link := issueWebLink(res, appURL); link != "" {
+		msg += "\n" + link
+	}
+	return msg
 }
 
-func issueDuplicateText(res engine.Result) string {
+func issueDuplicateText(res engine.Result, appURL string) string {
 	identifier := issueResultIdentifier(res)
-	if res.IssueTitle == "" {
-		return "⚠️ Not created — active issue " + identifier + " already exists."
+	msg := "⚠️ Not created — active issue " + identifier + " already exists."
+	if res.IssueTitle != "" {
+		msg = "⚠️ Not created — active issue " + identifier + " already exists: " + res.IssueTitle
 	}
-	return "⚠️ Not created — active issue " + identifier + " already exists: " + res.IssueTitle
+	if link := issueWebLink(res, appURL); link != "" {
+		msg += "\n" + link
+	}
+	return msg
+}
+
+func issueWebLink(res engine.Result, appURL string) string {
+	workspaceSlug := strings.TrimSpace(res.IssueWorkspaceSlug)
+	if workspaceSlug == "" || res.IssueIdentifier == "" {
+		return ""
+	}
+	base, err := url.Parse(strings.TrimSpace(appURL))
+	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return ""
+	}
+	return channel.IssueWebLink(base.String(), workspaceSlug, res.IssueIdentifier)
 }
 
 func issueResultIdentifier(res engine.Result) string {

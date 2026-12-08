@@ -18,11 +18,14 @@ import (
 
 func TestIssueCreatedText(t *testing.T) {
 	issueID := pgtype.UUID{Valid: true}
-	if got := issueCreatedText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-42", IssueTitle: "Fix login"}); got != "✅ Created MUL-42 — Fix login" {
+	if got := issueCreatedText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-42", IssueTitle: "Fix login"}, ""); got != "✅ Created MUL-42 — Fix login" {
 		t.Fatalf("got %q", got)
 	}
-	if got := issueCreatedText(engine.Result{IssueID: issueID, IssueNumber: 7}); got != "✅ Created #7" {
+	if got := issueCreatedText(engine.Result{IssueID: issueID, IssueNumber: 7}, ""); got != "✅ Created #7" {
 		t.Fatalf("fallback got %q", got)
+	}
+	if got := issueCreatedText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-42", IssueTitle: "Fix login", IssueWorkspaceSlug: "acme"}, "https://app.multica.ai"); got != "✅ Created MUL-42 — Fix login\nhttps://app.multica.ai/acme/issues/MUL-42" {
+		t.Fatalf("with link got %q", got)
 	}
 }
 
@@ -30,9 +33,64 @@ func TestIssueDuplicateText(t *testing.T) {
 	issueID := pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
 	got := issueDuplicateText(engine.Result{
 		IssueID: issueID, IssueIdentifier: "MUL-42", IssueTitle: "Fix login", IssueDuplicate: true,
-	})
+	}, "")
 	if got != "⚠️ Not created — active issue MUL-42 already exists: Fix login" {
 		t.Fatalf("duplicate text = %q", got)
+	}
+}
+
+func TestReplier_InvokeDeniedAndIssueUsageHadMediaAndGroupReplyID(t *testing.T) {
+	var sentBodies []map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/im-gateway/auth/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 0,
+			"data": map[string]any{"accessToken": "tok", "expiresIn": 3600},
+		})
+	})
+	mux.HandleFunc("/im-gateway/qixin/message/send", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		sentBodies = append(sentBodies, body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"message_id": "out"}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	raw, _ := json.Marshal(installConfig{
+		AppID:              "app",
+		AppSecretEncrypted: base64.StdEncoding.EncodeToString([]byte("secret")),
+		GatewayBaseURL:     srv.URL,
+	})
+	inst := engine.ResolvedInstallation{Platform: db.ChannelInstallation{Config: raw}}
+	replier := NewOutboundReplier(OutboundReplierConfig{Client: newFastTestClient(srv.Client())})
+
+	replier.Reply(context.Background(), inst, channel.InboundMessage{
+		MessageID: "777",
+		Source:    channel.Source{ChatID: "grp", ChatType: channel.ChatTypeGroup},
+	}, engine.Result{Outcome: engine.OutcomeInvokeDenied})
+
+	replier.Reply(context.Background(), inst, channel.InboundMessage{
+		MessageID: "778",
+		Source:    channel.Source{ChatID: "grp", ChatType: channel.ChatTypeGroup},
+	}, engine.Result{Outcome: engine.OutcomeIssueUsage, IssueUsageHadMedia: true})
+
+	replier.Reply(context.Background(), inst, channel.InboundMessage{
+		MessageID: "779",
+		Source:    channel.Source{ChatID: "grp", ChatType: channel.ChatTypeGroup},
+	}, engine.Result{Outcome: engine.OutcomeAgentOffline})
+
+	if len(sentBodies) != 3 {
+		t.Fatalf("sentBodies = %d, want 3", len(sentBodies))
+	}
+	if sentBodies[0]["text"] != invokeDeniedText || sentBodies[0]["reply_message_id"] != float64(777) {
+		t.Fatalf("invoke denied body = %+v", sentBodies[0])
+	}
+	if sentBodies[1]["text"] != stripMarkdown(issueUsageWithMediaText) || sentBodies[1]["reply_message_id"] != float64(778) {
+		t.Fatalf("issue usage media body = %+v", sentBodies[1])
+	}
+	if _, hasReplyID := sentBodies[2]["reply_message_id"]; hasReplyID || sentBodies[2]["text"] != agentOfflineText {
+		t.Fatalf("offline notice must omit reply_message_id: %+v", sentBodies[2])
 	}
 }
 

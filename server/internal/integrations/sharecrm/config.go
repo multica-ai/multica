@@ -5,8 +5,9 @@
 // SSE long connection, supervised per-installation like DingTalk Stream and
 // Slack Socket Mode.
 //
-// Protocol (Gateway v1.3):
+// Protocol (Gateway v1.5.1):
 //
+//	GET  /im-gateway/ping                → health check ("pong")
 //	POST /im-gateway/auth/token          → accessToken
 //	GET  /im-gateway/bot/events?token=…  → SSE inbound (connected/message/reset)
 //	POST /im-gateway/qixin/message/send  → outbound text (requires active SSE)
@@ -39,9 +40,9 @@ const TypeShareCRM channel.Type = "sharecrm"
 // DefaultGatewayBaseURL is the public ShareCRM IM Gateway host.
 const DefaultGatewayBaseURL = "https://open.fxiaoke.com"
 
-// GatewayProtocolVersion is sent on SSE connect so the gateway emits the v1.4
-// structured message shape, history_messages, and inbound image URLs.
-const GatewayProtocolVersion = "1.4.0"
+// GatewayProtocolVersion is sent on SSE connect so the gateway emits the v1.5.1
+// structured message shape, history_messages, inbound image URLs, and quoted context.
+const GatewayProtocolVersion = "1.5.1"
 
 // installConfig is the JSON shape stored in channel_installation.config.
 //

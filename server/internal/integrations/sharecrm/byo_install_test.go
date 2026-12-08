@@ -191,4 +191,9 @@ func TestRegisterBYO_MissingCredentials(t *testing.T) {
 	if _, err := svc.RegisterBYO(context.Background(), p); err != ErrInvalidAppSecret {
 		t.Fatalf("empty app secret = %v, want ErrInvalidAppSecret", err)
 	}
+	p = byoParams("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "app")
+	p.GatewayBaseURL = "ftp://bad.example"
+	if _, err := svc.RegisterBYO(context.Background(), p); err != ErrInvalidGatewayURL {
+		t.Fatalf("bad gateway url = %v, want ErrInvalidGatewayURL", err)
+	}
 }

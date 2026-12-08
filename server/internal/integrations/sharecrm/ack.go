@@ -92,6 +92,6 @@ func (n *ackNotifier) suppress(sessionID pgtype.UUID) bool {
 }
 
 func (n *ackNotifier) realSend(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage, text string) error {
-	_, err := sendInstallationText(ctx, n.client, n.decrypt, inst, targetFromMessage(msg), text)
+	_, err := sendInstallationText(ctx, n.client, n.decrypt, inst, sendTarget{ChatID: msg.Source.ChatID}, text)
 	return err
 }

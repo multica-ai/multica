@@ -60,13 +60,14 @@ Pour connecter plusieurs agents, répétez cette procédure pour chacun avec une
 |---|---|
 | **Agent → Intégrations** | Les propriétaires et administrateurs voient **Connecter ShareCRM**, puis **Connecté à ShareCRM** et une action **Déconnecter**. |
 | **Message direct au bot** | Chaque message d'un membre associé rejoint une [discussion](/chat) Multica avec l'agent. |
-| **@mention dans un groupe** | Seuls les messages transmis au bot par ShareCRM sont traités. Le bot ne lit pas tout le groupe. |
-| **Images** | Les messages directs et de groupe acceptent PNG, JPEG, GIF, WebP et BMP. Les fichiers et messages vocaux ne sont pas transmis à l'agent. |
+| **@mention dans un groupe** | Seuls les messages transmis au bot par ShareCRM sont traités. Le bot ne lit pas tout le groupe. Les messages récents du groupe fournis par ShareCRM sont joints comme contexte en lecture seule. |
+| **Messages cités** | Répondre à un message ou le citer transmet son texte et jusqu'à 4 images citées à l'agent. |
+| **Images** | Les messages directs et de groupe acceptent jusqu'à 8 images PNG, JPEG, GIF, WebP ou BMP (10 Mo maximum chacune), plus jusqu'à 4 images citées. Les fichiers et messages vocaux ne sont pas transmis à l'agent. |
 | **Commande `/help`** | `/help` affiche `/help`, `/new`, `/clear` et `/issue`. Multica répond directement sans créer de discussion ni d'exécution et sans changer la discussion active. |
-| **Commande `/issue`** | `/issue <titre>` crée directement une tâche à votre nom et renvoie son identifiant et son titre. Ajoutez la description sur les lignes suivantes. Les images du même message deviennent des pièces jointes de la tâche. La commande n'apparaît pas dans les discussions Multica. |
+| **Commande `/issue`** | `/issue <titre>` crée directement une tâche à votre nom et renvoie son identifiant, son titre et son lien. Ajoutez la description sur les lignes suivantes. Les images du même message deviennent des pièces jointes de la tâche. La commande n'apparaît pas dans les discussions Multica. |
 | **Commande `/new`** | Crée une discussion Multica vide et y achemine les messages suivants. `/new <message>` utilise ce message comme premier tour. La discussion précédente reste disponible. |
 | **Commande `/clear`** | Conserve la discussion, mais applique un nouveau contexte visible par l'agent au prochain message. `/clear <message>` utilise ce message comme premier tour après cette limite. L'historique complet reste visible dans Multica. |
-| **Réponse** | L'agent répond dans la même conversation privée ou le même groupe, en texte brut ; le formatage Markdown est retiré. |
+| **Réponse** | L'agent répond dans la même conversation privée ou le même groupe, en texte brut ; le formatage Markdown est converti, les réponses de groupe citent le message déclencheur et les longues réponses sont découpées proprement. |
 
 ## Utiliser le bot
 
@@ -84,9 +85,10 @@ Seuls les **membres de l'espace de travail** dont le compte ShareCRM est associ�
 
 ### Discussion et commandes
 
-- **Dans un groupe** : ajoutez le bot, puis envoyez `@your-bot <message>`. Répétez la @mention à chaque relance.
+- **Dans un groupe** : ajoutez le bot, puis envoyez `@your-bot <message>`. Répétez la @mention à chaque relance (les messages récents du groupe fournis par ShareCRM sont ajoutés en contexte).
+- **Citer un message** : répondez à un message texte ou image pour transmettre son contenu (jusqu'à 4 images citées) à l'agent.
 - **En message direct** : écrivez au bot sans @mention ; chaque message est traité.
-- **Images** : joignez jusqu'à 8 images PNG, JPEG, GIF, WebP ou BMP, de 10 Mo maximum chacune. Les fichiers et messages vocaux ne sont pas pris en charge. Les réponses restent en texte brut.
+- **Images** : joignez jusqu'à 8 images PNG, JPEG, GIF, WebP ou BMP (plus jusqu'à 4 images citées), de 10 Mo maximum chacune. Les fichiers et messages vocaux ne sont pas pris en charge. Les réponses restent en texte brut et les messages longs sont découpés automatiquement.
 - **Afficher les commandes** : envoyez `/help` pour afficher `/help`, `/new`, `/clear` et `/issue`. Multica répond directement sans créer de discussion ni d'exécution et sans changer la discussion active.
 - **Créer une tâche** : envoyez `/issue la redirection de connexion ne fonctionne pas dans Safari`, puis une description sur les lignes suivantes si nécessaire. Les images du même message sont jointes à la tâche. Multica crée la tâche et renvoie son identifiant et son titre.
 - **Nouvelle discussion** : `/new` crée une discussion vide ; `/new <message>` y ajoute le premier tour. La discussion précédente est conservée.

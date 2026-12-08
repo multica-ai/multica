@@ -52,7 +52,7 @@ Guides pas à pas :
 4. Le message rejoint une session de [discussion avec l'agent](/chat), et une exécution est créée.
 5. La réponse de l'agent est renvoyée dans le message direct ou le fil d'origine.
 
-Les messages de canal qui ne @mentionnent pas le bot ne déclenchent jamais l'agent et ne deviennent jamais un tour à eux seuls. Feishu/Lark et Telegram joignent toutefois les messages récents du groupe, en lecture seule, devant le tour lorsque quelqu'un s'adresse au bot ; la page de chaque plateforme donne le détail.
+Les messages de canal qui ne @mentionnent pas le bot ne déclenchent jamais l'agent et ne deviennent jamais un tour à eux seuls. Feishu/Lark, Telegram et ShareCRM (lorsque la passerelle fournit les messages récents du groupe) joignent toutefois les messages récents du groupe, en lecture seule, devant le tour lorsque quelqu'un s'adresse au bot ; la page de chaque plateforme donne le détail.
 
 `/issue` est une commande, pas un tour de discussion : Multica crée la tâche à partir du message, l'assigne à l'agent lié au bot et publie le résultat dans la conversation d'origine. La commande elle-même n'apparaît pas dans les discussions Multica. La commande slash native de Slack passe par un flux asynchrone distinct de création de tâche.
 

@@ -140,7 +140,9 @@ func (h *Handler) RegisterShareCRMBYO(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, sharecrm.ErrInvalidAppID), errors.Is(err, sharecrm.ErrInvalidAppSecret):
+		case errors.Is(err, sharecrm.ErrInvalidAppID),
+			errors.Is(err, sharecrm.ErrInvalidAppSecret),
+			errors.Is(err, sharecrm.ErrInvalidGatewayURL):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, sharecrm.ErrRobotOwnedBySameWorkspace):
 			writeError(w, http.StatusConflict, "this ShareCRM bot is already connected to another agent in this workspace — disconnect it there first, then connect it here")
@@ -164,6 +166,9 @@ func (h *Handler) RegisterShareCRMBYO(w http.ResponseWriter, r *http.Request) {
 	// invalidates its installations query and shows the new bot — matching the
 	// revoke event and Slack/DingTalk install semantics.
 	h.publishShareCRMInstallationCreated(row, userID)
+	if h.ChannelSupervisor != nil {
+		h.ChannelSupervisor.Notify()
+	}
 	writeJSON(w, http.StatusOK, sharecrmInstallationToResponse(row))
 }
 
@@ -208,6 +213,9 @@ func (h *Handler) RevokeShareCRMInstallation(w http.ResponseWriter, r *http.Requ
 	if err := h.ShareCRMInstall.Revoke(r.Context(), instUUID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to revoke installation")
 		return
+	}
+	if h.ChannelSupervisor != nil {
+		h.ChannelSupervisor.Notify()
 	}
 	h.publish(protocol.EventShareCRMInstallationRevoked, uuidToString(wsUUID), "user", userID, map[string]any{
 		"id": uuidToString(instUUID),

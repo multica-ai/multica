@@ -5,26 +5,38 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type outboundQueries interface {
+	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
+	TaskHasChannelIngestedMessages(ctx context.Context, taskID pgtype.UUID) (bool, error)
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
 }
+
+const outboundEventTimeout = 20 * time.Second
 
 // Outbound delivers agent chat replies back to ShareCRM.
 type Outbound struct {
 	q       outboundQueries
 	decrypt Decrypter
 	client  *Client
+	appURL  string
 	logger  *slog.Logger
 }
 
@@ -38,13 +50,20 @@ func NewOutbound(q outboundQueries, decrypt Decrypter, client *Client, logger *s
 	return &Outbound{q: q, decrypt: decrypt, client: client, logger: logger}
 }
 
+// WithAppURL configures the web app base URL used to resolve mention:// and
+// workspace issue links in outbound replies.
+func (o *Outbound) WithAppURL(appURL string) *Outbound {
+	o.appURL = strings.TrimRight(strings.TrimSpace(appURL), "/")
+	return o
+}
+
 func (o *Outbound) Register(bus *events.Bus) {
 	bus.Subscribe(protocol.EventChatDone, o.handleEvent)
 	bus.Subscribe(protocol.EventTaskFailed, o.handleEvent)
 }
 
 func (o *Outbound) handleEvent(e events.Event) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), outboundEventTimeout)
 	defer cancel()
 	if err := o.processEvent(ctx, e); err != nil {
 		o.logger.WarnContext(ctx, "sharecrm outbound: reply delivery failed",
@@ -53,8 +72,8 @@ func (o *Outbound) handleEvent(e events.Event) {
 }
 
 func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
-	taskID, _, ok := taskAndSessionFromEvent(e)
-	if !ok {
+	taskID, sessionID, ok := taskAndSessionFromEvent(e)
+	if !ok || !sessionID.Valid {
 		return nil
 	}
 	content := eventContent(e)
@@ -73,6 +92,18 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	if delivery.ChannelType != string(TypeShareCRM) {
 		return nil
 	}
+	task, err := o.q.GetAgentTask(ctx, taskID)
+	if err != nil {
+		return fmt.Errorf("load agent task: %w", err)
+	}
+	deliver, err := engine.TaskInputIsChannelIngested(ctx, o.q, task)
+	if err != nil {
+		return fmt.Errorf("classify task input origin: %w", err)
+	}
+	if !deliver {
+		return nil
+	}
+
 	binding := sharecrmBindingFromTaskDelivery(delivery)
 	inst, err := o.q.GetChannelInstallation(ctx, db.GetChannelInstallationParams{
 		ID:          binding.InstallationID,
@@ -88,11 +119,57 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	if err != nil {
 		return fmt.Errorf("decode sharecrm credentials: %w", err)
 	}
+	content = o.linkReplyReferences(ctx, inst.WorkspaceID, content)
 	chatID := outboundChatID(binding)
-	if _, err := o.client.SendMessage(ctx, creds.GatewayBaseURL, creds.AppID, creds.AppSecret, chatID, stripMarkdown(content), nil); err != nil {
+	var replyID *int64
+	if binding.ChatType == string(channel.ChatTypeGroup) && binding.LastMessageID.Valid {
+		replyID = parseReplyMessageID(binding.LastMessageID.String)
+	}
+	if _, err := o.client.SendMessage(ctx, creds.GatewayBaseURL, creds.AppID, creds.AppSecret, chatID, stripMarkdown(content), replyID); err != nil {
 		return fmt.Errorf("post sharecrm reply: %w", err)
 	}
 	return nil
+}
+
+func (o *Outbound) linkReplyReferences(ctx context.Context, workspaceID pgtype.UUID, content string) string {
+	appURL, err := url.Parse(o.appURL)
+	if err != nil || (appURL.Scheme != "http" && appURL.Scheme != "https") || appURL.Host == "" || !workspaceID.Valid {
+		return content
+	}
+	var (
+		ws           db.Workspace
+		workspaceErr error
+		loaded       bool
+	)
+	return channel.LinkReferences(content, func(kind, reference string) string {
+		switch kind {
+		case "issue", "project", "agent", "squad", "member":
+		default:
+			return ""
+		}
+		prefix := ""
+		if id, err := util.ParseUUID(reference); err == nil {
+			reference = util.UUIDToString(id)
+		} else {
+			if kind != "issue" {
+				return ""
+			}
+			var numberText string
+			prefix, numberText, _ = strings.Cut(reference, "-")
+			number, err := strconv.ParseInt(numberText, 10, 32)
+			if prefix == "" || err != nil || number <= 0 || fmt.Sprintf("%s-%d", prefix, number) != reference {
+				return ""
+			}
+		}
+		if !loaded {
+			loaded = true
+			ws, workspaceErr = o.q.GetWorkspace(ctx, workspaceID)
+		}
+		if workspaceErr != nil || ws.ID != workspaceID || ws.Slug == "" || (prefix != "" && prefix != ws.IssuePrefix) {
+			return ""
+		}
+		return channel.ReferenceWebLink(o.appURL, ws.Slug, kind, reference)
+	})
 }
 
 func sharecrmBindingFromTaskDelivery(delivery db.ChannelTaskDelivery) db.ChannelChatSessionBinding {
@@ -108,13 +185,6 @@ func sharecrmBindingFromTaskDelivery(delivery db.ChannelTaskDelivery) db.Channel
 // eventContent extracts the deliverable text from an EventChatDone payload
 // (typed, or its map form after a serialization round trip) or an
 // EventTaskFailed payload. Empty means stay silent.
-//
-// For task-failed the text mirrors the web transcript's failure chat_message:
-// the broadcast's `error` field carries the same redacted failure text and is
-// omitted while an auto-retry is pending (the retry attempt reports its own
-// outcome), so error-present means deliverable. retry_pending must silence
-// even if a mixed-version publisher accidentally includes an error string
-// (same guard as dingtalk/outbound.go).
 func eventContent(e events.Event) string {
 	switch p := e.Payload.(type) {
 	case protocol.ChatDonePayload:

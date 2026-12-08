@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -16,6 +17,7 @@ import (
 var (
 	ErrInvalidAppID         = errors.New("sharecrm: appId is required")
 	ErrInvalidAppSecret     = errors.New("sharecrm: appSecret is required")
+	ErrInvalidGatewayURL    = errors.New("sharecrm: gateway base URL must be a valid http or https URL")
 	ErrCredentialValidation = errors.New("sharecrm: could not validate credentials")
 )
 
@@ -29,6 +31,21 @@ type RegisterBYOParams struct {
 	GatewayBaseURL string // optional; empty → DefaultGatewayBaseURL
 }
 
+func validateGatewayBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return DefaultGatewayBaseURL, nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", ErrInvalidGatewayURL
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+		return "", ErrInvalidGatewayURL
+	}
+	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
 // RegisterBYO validates credentials live, encrypts the secret, and persists.
 func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (db.ChannelInstallation, error) {
 	appID := strings.TrimSpace(p.AppID)
@@ -39,9 +56,9 @@ func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (
 	if appSecret == "" {
 		return db.ChannelInstallation{}, ErrInvalidAppSecret
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(p.GatewayBaseURL), "/")
-	if baseURL == "" {
-		baseURL = DefaultGatewayBaseURL
+	baseURL, err := validateGatewayBaseURL(p.GatewayBaseURL)
+	if err != nil {
+		return db.ChannelInstallation{}, err
 	}
 
 	validationCtx, cancel := context.WithTimeout(ctx, s.validationTimeout)

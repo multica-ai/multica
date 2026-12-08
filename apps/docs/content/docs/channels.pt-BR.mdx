@@ -52,7 +52,7 @@ Guias passo a passo:
 4. A mensagem entra em uma sessão de [chat de agente](/chat) e uma execução é criada.
 5. A resposta do agente volta para a DM ou thread original.
 
-Mensagens de canal que não mencionam o bot com `@` nunca acionam o agente nem se tornam um turno próprio. Feishu/Lark e Telegram anexam as mensagens recentes do grupo como contexto somente leitura antes do turno quando alguém se dirige ao bot; a página de cada plataforma traz os detalhes.
+Mensagens de canal que não mencionam o bot com `@` nunca acionam o agente nem se tornam um turno próprio. Feishu/Lark, Telegram e ShareCRM (quando o gateway fornece mensagens recentes do grupo) anexam as mensagens recentes do grupo como contexto somente leitura antes do turno quando alguém se dirige ao bot; a página de cada plataforma traz os detalhes.
 
 `/issue` é um comando, não um turno de chat: o Multica cria a tarefa a partir da mensagem, atribui essa tarefa ao agente vinculado ao bot e publica o resultado de volta no chat original. O comando em si nunca aparece no Chat do Multica. O comando de barra nativo do Slack passa por um fluxo assíncrono separado de criação de tarefas.
 
