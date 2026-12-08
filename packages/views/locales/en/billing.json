@@ -29,6 +29,7 @@
       "retry": "Retry",
       "retry_autopilots": "Retry autopilot usage",
       "retry_storage": "Retry attachment storage usage",
+      "retry_app_calls": "Retry app call usage",
       "upgrade_to": "Upgrade to {{plan}}",
       "switch_to": "Switch to {{plan}}",
       "manage": "Manage billing",
@@ -104,18 +105,25 @@
       "unit_price_month": "{{price}} per human seat / month",
       "unit_price_year_monthly": "{{price}} per human seat / month, billed yearly",
       "unit_price_year": "{{price}} per human seat / year",
-      "price_at_checkout": "Active human members are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
+      "launch_discount_badge": "{{percent}}% off",
+      "launch_discount_first_year": "{{percent}}% off the first year when you subscribe before {{date}}",
+      "launch_discount_yearly": "{{percent}}% off when you subscribe before {{date}}",
+      "price_at_checkout": "Active human members and pending invitations are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
       "recommended": "Recommended",
       "features": {
         "pro_members": "Unlimited members",
+        "pro_guests": "Up to 5 guests per member",
         "pro_autopilots": "1,000 autopilot runs per member each month",
+        "pro_app_calls": "500 app calls per member each month",
         "pro_storage": "10 GB of attachment storage per member",
         "pro_dashboard": "90 days of analytics history",
         "business_everything": "Everything in Pro",
         "business_access": "Private projects and member-level access",
-        "business_apps": "Team app accounts and approval rules",
+        "business_apps": "Team app accounts",
         "business_autopilots": "3,000 autopilot runs per member each month",
-        "business_reports": "Usage and cost reports by member"
+        "business_app_calls": "1,500 app calls per member each month",
+        "business_storage": "100 GB of attachment storage per member",
+        "business_dashboard": "365 days of analytics history"
       }
     },
     "management": {
@@ -143,6 +151,12 @@
       "storage": "Attachment storage",
       "storage_description": "Attachments in issues, comments, and chat.",
       "storage_label": "Attachment storage usage",
+      "app_calls": "App calls",
+      "app_calls_description": "Calls agents run in connected apps. Searching for tools doesn't count.",
+      "app_calls_label": "App call usage",
+      "app_calls_by_member": "App calls by person",
+      "app_calls_no_person": "Automated runs",
+      "app_calls_former_member": "Former member",
       "addon": "Add-on runs",
       "addon_description": "When the allowance runs out, autopilots pause until next month or until you buy more runs.",
       "addon_included": "Includes {{runs}} add-on runs",
@@ -198,6 +212,7 @@
       "seats_after": "Seats after purchase",
       "charge_today": "Estimated charge today",
       "next_invoice": "Estimated next renewal",
+      "renewal_note": "The renewal bills only the seats members and pending invitations hold then; seats nobody holds are not renewed.",
       "tax_notice": "Stripe determines taxes, credits, and final invoice details. Seats become available after Stripe confirms the subscription update.",
       "confirm_one": "Add {{count}} seat",
       "confirm_other": "Add {{count}} seats",
@@ -240,7 +255,9 @@
     },
     "confirm": {
       "title": "Continue to Stripe Checkout?",
-      "description": "Plan: {{plan}}. Billing interval: {{interval}}. Current human members: {{count}}. Stripe will re-count seats and show the final amount before payment.",
+      "description": "Plan: {{plan}}. Billing interval: {{interval}}. Seats: {{count}}. Stripe will re-count seats and show the final amount before payment.",
+      "description_members": "Plan: {{plan}}. Billing interval: {{interval}}. Current human members: {{count}}. Stripe will re-count seats and show the final amount before payment.",
+      "pending": "Pending invitations take a paid seat too ({{pending}} now).",
       "held_invite": "One more paid seat is included for the invitation to {{email}}. Once the payment goes through, send it from Billing."
     },
     "held_invite": {
@@ -292,6 +309,7 @@
       "free": "Free",
       "upgrade": "Upgrade",
       "ended_label": "The Business trial has ended and this workspace is on Free. Open Billing to upgrade.",
+      "ended_member_label": "The Business trial has ended and this workspace is on Free. Open Billing to see the plan.",
       "ending": "ending",
       "ending_label": "Business trial ending. Open Billing."
     },
@@ -350,6 +368,32 @@
         "after": "Existing guests keep their access after the trial. New guests need Pro or Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Introducing Multica plans",
+    "subtitle": "Your workspace is on Free — agents and runtimes stay unlimited.",
+    "trial_title_one": "Try Business free for {{count}} day",
+    "trial_title_other": "Try Business free for {{count}} days",
+    "trial_body": "No card needed. Includes private projects and member-level access.",
+    "unchanged_title": "No limits enforced yet",
+    "unchanged_body": "This workspace works the same as before.",
+    "enforced_title": "Free limits apply",
+    "enforced_body": "Past a limit, upgrade to add more.",
+    "discount_title_first_year": "{{percent}}% off the first year",
+    "discount_title_yearly": "{{percent}}% off",
+    "discount_body": "On yearly plans, before {{date}}.",
+    "view_plans": "View plans",
+    "later": "Later",
+    "start": "Start Business trial",
+    "started_one": "Your {{count}}-day Business trial has started",
+    "started_other": "Your {{count}}-day Business trial has started",
+    "unavailable_title": "This workspace can't start a trial",
+    "unavailable_body": "It has already had one, or it has a paid plan.",
+    "failed": "Couldn't start the trial. Try again.",
+    "card_title": "Try Business free",
+    "card_description_one": "{{count}} day of Business with no card. The workspace moves back to Free when the trial ends.",
+    "card_description_other": "{{count}} days of Business with no card. The workspace moves back to Free when the trial ends."
   },
   "storage_limit": {
     "title": "{{filename}} wasn't uploaded",

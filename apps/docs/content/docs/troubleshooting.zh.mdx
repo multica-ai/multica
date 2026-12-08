@@ -111,6 +111,15 @@ multica --debug login
 如果这样能成功，请为运行 CLI 和守护进程的用户永久设置 `GODEBUG=tlsmlkem=0`（Windows 上执行 `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` 后重新打开终端），然后重启守护进程或桌面应用。调高 `MULTICA_HTTP_TIMEOUT` 无效，它不控制握手。根本的解决办法在网络侧：升级或重新配置丢弃分包 TLS 握手的设备或软件。
 
 </Accordion>
+<Accordion title={<>CLI 报告 <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+`multica` 命令（包括智能体在运行中调用的命令）报 `tls: failed to verify certificate: x509: certificate signed by unknown authority`，而同一台电脑上的 curl、git 或浏览器都能正常连接。这说明电脑和 Multica API 之间有代理（例如公司代理，或某些 AI 编程工具给自己的命令加的本地代理）用自己的证书颁发机构（CA）重新签发了 HTTPS 流量，而 Multica CLI 不信任这个 CA。
+
+在 Windows 和 macOS 上，CLI 和守护进程还会信任 `SSL_CERT_FILE` 指向的 CA 文件，所以把代理 CA 写在这里的工具（例如 Antigravity CLI）无需额外配置。其他情况下，请为运行 CLI 和守护进程的用户永久设置 `MULTICA_CA_BUNDLE`，指向该 CA 的 PEM 文件（Windows 上执行 `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` 后重新打开终端），然后重启守护进程或桌面应用。
+
+这个文件是在系统证书库之外额外信任的，证书校验仍然完整开启。守护进程会把 `MULTICA_CA_BUNDLE` 传进运行，所以智能体调用的 CLI 也信任同一个 CA。如果文件不存在或不含 PEM 证书，CLI 会打印警告，只使用系统证书库。
+
+</Accordion>
 </Accordions>
 
 ## 运行与 AI 编程工具
@@ -164,6 +173,15 @@ multica issue runs <issue-id>
 - 智能体的自定义参数或环境变量是否有效。
 
 先在执行电脑的终端中直接运行同一款工具。工具自身也无法开始时，先修复工具登录或配置，再从执行日志重试运行。
+
+</Accordion>
+<Accordion title="AI 编程工具在 macOS 代理网络中超时" id="ai-coding-tool-times-out-behind-a-macos-proxy" value="ai-coding-tool-times-out-behind-a-macos-proxy">
+
+如果 Grok 等 AI 编程工具在终端中运行正常，在 Multica 桌面端却超时，请检查终端是否导出了代理环境变量。在 macOS 上，本地守护进程和它启动的工具会继承启动它们的进程的环境变量。从程序坞启动桌面端时，应用不会读取 shell 导出的变量，也不会将 macOS「网络」中的代理设置转换成环境变量。
+
+如果只有一个智能体需要代理，请在该智能体的[环境变量](/agents-create#环境变量与凭据)中添加它的工具所需的代理变量。例如，本地 HTTP 代理可设置为 `HTTPS_PROXY=http://127.0.0.1:7897`，请换成实际的代理地址。如果 Multica 部署在本机，可将需要直连的主机加入 `NO_PROXY`，例如 `localhost,127.0.0.1,::1`。开始一次新的运行，使修改生效。
+
+这些设置只作用于该智能体的工具进程，不作用于守护进程。如果守护进程需要通过代理连接 Multica 服务器，或需要获取最新的模型列表（守护进程用自己的环境获取模型列表），请单独配置它的启动环境。开机自启的守护进程见[开机自启](/daemon-runtimes#autostart)。
 
 </Accordion>
 <Accordion title="升级 CLI 后 macOS 上的运行卡住" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">

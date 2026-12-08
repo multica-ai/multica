@@ -29,6 +29,7 @@
       "retry": "Reintentar",
       "retry_autopilots": "Reintentar el uso de automatización",
       "retry_storage": "Reintentar uso del almacenamiento de adjuntos",
+      "retry_app_calls": "Reintentar el uso de llamadas a aplicaciones",
       "upgrade_to": "Actualizar a {{plan}}",
       "switch_to": "Cambiar a {{plan}}",
       "manage": "Gestionar facturación",
@@ -104,18 +105,25 @@
       "unit_price_month": "{{price}} por puesto humano / mes",
       "unit_price_year_monthly": "{{price}} por puesto humano / mes, facturado anualmente",
       "unit_price_year": "{{price}} por puesto humano / año",
-      "price_at_checkout": "Los miembros humanos activos se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
+      "launch_discount_badge": "{{percent}} % de descuento",
+      "launch_discount_first_year": "{{percent}} % de descuento el primer año si te suscribes al plan anual antes del {{date}}",
+      "launch_discount_yearly": "{{percent}} % de descuento si te suscribes al plan anual antes del {{date}}",
+      "price_at_checkout": "Los miembros humanos activos y las invitaciones pendientes se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Miembros ilimitados",
+        "pro_guests": "Hasta 5 invitados por miembro",
         "pro_autopilots": "1.000 ejecuciones de automatización por miembro al mes",
+        "pro_app_calls": "500 llamadas a aplicaciones por miembro al mes",
         "pro_storage": "10 GB de almacenamiento de adjuntos por miembro",
         "pro_dashboard": "90 días de historial de analítica",
         "business_everything": "Todo lo incluido en Pro",
         "business_access": "Proyectos privados y acceso por miembro",
-        "business_apps": "Cuentas de apps del equipo y reglas de aprobación",
+        "business_apps": "Cuentas de apps del equipo",
         "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes",
-        "business_reports": "Informes de uso y coste por miembro"
+        "business_app_calls": "1.500 llamadas a aplicaciones por miembro al mes",
+        "business_storage": "100 GB de almacenamiento de adjuntos por miembro",
+        "business_dashboard": "365 días de historial de analítica"
       }
     },
     "management": {
@@ -143,6 +151,12 @@
       "storage": "Almacenamiento de adjuntos",
       "storage_description": "Adjuntos de incidencias, comentarios y chats.",
       "storage_label": "Uso del almacenamiento de adjuntos",
+      "app_calls": "Llamadas a aplicaciones",
+      "app_calls_description": "Llamadas que los agentes ejecutan en aplicaciones conectadas. Buscar herramientas no cuenta.",
+      "app_calls_label": "Uso de llamadas a aplicaciones",
+      "app_calls_by_member": "Llamadas a aplicaciones por persona",
+      "app_calls_no_person": "Ejecuciones automáticas",
+      "app_calls_former_member": "Antiguo miembro",
       "addon": "Ejecuciones adicionales",
       "addon_description": "Cuando se agota la asignación, las automatizaciones se pausan hasta el próximo mes o hasta que compres más ejecuciones.",
       "addon_included": "Incluye {{runs}} ejecuciones adicionales",
@@ -198,6 +212,7 @@
       "seats_after": "Puestos tras la compra",
       "charge_today": "Cobro estimado hoy",
       "next_invoice": "Próxima renovación estimada",
+      "renewal_note": "La renovación factura solo los puestos que ocupen entonces los miembros y las invitaciones pendientes; los puestos sin ocupar no se renuevan.",
       "tax_notice": "Stripe determina los impuestos, créditos y detalles finales de la factura. Los puestos quedan disponibles después de que Stripe confirme la actualización de la suscripción.",
       "confirm_one": "Añadir {{count}} puesto",
       "confirm_other": "Añadir {{count}} puestos",
@@ -240,7 +255,9 @@
     },
     "confirm": {
       "title": "¿Continuar a Stripe Checkout?",
-      "description": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Miembros humanos actuales: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "description": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Puestos: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "description_members": "Plan: {{plan}}. Intervalo de facturación: {{interval}}. Miembros humanos actuales: {{count}}. Stripe volverá a contar los puestos y mostrará el importe final antes del pago.",
+      "pending": "Las invitaciones pendientes también ocupan un puesto de pago ({{pending}} ahora).",
       "held_invite": "Incluye un puesto de pago más para la invitación a {{email}}. Cuando se complete el pago, envíala desde Facturación."
     },
     "held_invite": {
@@ -292,6 +309,7 @@
       "free": "Free",
       "upgrade": "Actualizar",
       "ended_label": "La prueba de Business terminó y este espacio de trabajo está en Free. Abre Facturación para actualizar.",
+      "ended_member_label": "La prueba de Business terminó y este espacio de trabajo está en Free. Abre Facturación para ver el plan.",
       "ending": "termina ya",
       "ending_label": "La prueba de Business está terminando. Abrir Facturación."
     },
@@ -350,6 +368,32 @@
         "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Pro o Business."
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Presentamos los planes de Multica",
+    "subtitle": "Tu espacio de trabajo está en Free; los agentes y los runtimes siguen siendo ilimitados.",
+    "trial_title_one": "Prueba Business gratis durante {{count}} día",
+    "trial_title_other": "Prueba Business gratis durante {{count}} días",
+    "trial_body": "No hace falta tarjeta. Incluye proyectos privados y acceso por miembro.",
+    "unchanged_title": "Aún no se aplican límites",
+    "unchanged_body": "Este espacio de trabajo funciona igual que antes.",
+    "enforced_title": "Se aplican los límites de Free",
+    "enforced_body": "Al superar un límite, cambia de plan para añadir más.",
+    "discount_title_first_year": "{{percent}} % de descuento el primer año",
+    "discount_title_yearly": "{{percent}} % de descuento",
+    "discount_body": "En planes anuales, antes del {{date}}.",
+    "view_plans": "Ver planes",
+    "later": "Más tarde",
+    "start": "Probar Business",
+    "started_one": "Tu prueba de Business de {{count}} día ha comenzado",
+    "started_other": "Tu prueba de Business de {{count}} días ha comenzado",
+    "unavailable_title": "Este espacio de trabajo no puede iniciar una prueba",
+    "unavailable_body": "Ya tuvo una o tiene un plan de pago.",
+    "failed": "No se pudo iniciar la prueba. Inténtalo de nuevo.",
+    "card_title": "Prueba Business gratis",
+    "card_description_one": "{{count}} día de Business sin tarjeta. El espacio de trabajo vuelve a Free cuando termina la prueba.",
+    "card_description_other": "{{count}} días de Business sin tarjeta. El espacio de trabajo vuelve a Free cuando termina la prueba."
   },
   "storage_limit": {
     "title": "{{filename}} no se subió",

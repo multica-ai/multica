@@ -47,7 +47,7 @@ import {
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { AnyExtension } from "@tiptap/core";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
-import { shouldAutoLink } from "@multica/ui/markdown";
+import { shouldAutoLink } from "@multica/ui/markdown/linkify";
 import { BaseMentionExtension } from "./mention-extension";
 import { createMentionSuggestion, type MentionItem } from "./mention-suggestion";
 import {
@@ -62,6 +62,7 @@ import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import { CodeBlockView } from "./code-block-view";
 import { TableView } from "./table-view";
 import { RICH_TABLE_CHROME_ATTRIBUTE } from "../../rich-content/rich-table";
+import { focusTableActions } from "./table-edit-controls";
 import { PatchedListItem, PatchedOrderedList, PatchedTaskItem } from "./list-item";
 import { createMarkdownPasteExtension } from "./markdown-paste";
 import { createMarkdownCopyExtension } from "./markdown-copy";
@@ -129,6 +130,7 @@ export interface EditorExtensionsOptions {
   mentionMode?: "default" | "context";
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
+  mentionHideSquads?: boolean;
   /** When true, attach the `/` picker. Default false. */
   enableSlashCommands?: boolean;
   /**
@@ -198,6 +200,14 @@ export function createEditorExtensions(
     // page-level scroll container instead of the table itself. That covers
     // renderHTML; the editor itself draws TableView, the readonly tables' frame.
     Table.extend({
+      addKeyboardShortcuts() {
+        return {
+          ...this.parent?.(),
+          // The editor convention for "focus the toolbar"; Shift+F10 stays
+          // the browser's context menu.
+          "Alt-F10": () => focusTableActions(this.editor),
+        };
+      },
       addNodeView() {
         return ReactNodeViewRenderer(TableView, {
           contentDOMElementTag: "tbody",
@@ -227,7 +237,7 @@ export function createEditorExtensions(
       ...(options.disableMentions
         ? { suggestion: { allow: () => false } }
         : options.queryClient
-          ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests }) }
+          ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests, hideSquads: options.mentionHideSquads }) }
           : {}),
     }),
     // Linear-style bare identifier → issue mention. Attached only when a
@@ -291,6 +301,7 @@ function renderCaret(user: Record<string, string>): HTMLElement {
   const caret = document.createElement("span");
   caret.classList.add("collaboration-carets__caret");
   caret.setAttribute("aria-hidden", "true");
+  if (user.id) caret.dataset.collaborator = `${user.kind ?? "member"}:${user.id}`;
   caret.style.borderColor = user.color ?? "";
   const label = document.createElement("div");
   label.classList.add("collaboration-carets__label");

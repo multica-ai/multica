@@ -42,7 +42,13 @@ export function isContentTruncated(el: HTMLElement | null): boolean {
   return false;
 }
 
-/** Whether `ref`'s content is cut off, re-checked when it resizes or web fonts finish loading. */
+/**
+ * Whether `ref`'s content is cut off, checked when the observer first reports
+ * its size, then whenever it resizes or loading web fonts arrive. The first
+ * report comes once the page is laid out; measuring as the effect runs, or as
+ * soon as already-loaded fonts resolve, would lay out whatever mounted with it,
+ * such as a whole document.
+ */
 function useIsTruncated(ref: RefObject<HTMLElement | null>, content: ReactNode) {
   const [truncated, setTruncated] = useState(false);
   useEffect(() => {
@@ -52,8 +58,8 @@ function useIsTruncated(ref: RefObject<HTMLElement | null>, content: ReactNode) 
     const check = () => {
       if (active) setTruncated(isContentTruncated(el));
     };
-    check();
-    void document.fonts?.ready.then(check);
+    const fonts = document.fonts;
+    if (fonts && fonts.status !== "loaded") void fonts.ready.then(check);
     const observer = new ResizeObserver(check);
     observer.observe(el);
     return () => {

@@ -69,7 +69,9 @@ func TestCanUseRuntimeForAgent_Pure(t *testing.T) {
 				UserID: util.MustParseUUID(tc.userID),
 				Role:   tc.role,
 			}
-			got := canUseRuntimeForAgent(member, tc.rt)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("X-User-ID", tc.userID)
+			got := testHandler.canUseRuntimeForAgent(req, member, tc.rt)
 			if got != tc.want {
 				t.Fatalf("canUseRuntimeForAgent(role=%s, visibility=%s, owner=%s, caller=%s) = %v; want %v",
 					tc.role, tc.rt.Visibility, ownerUserID, tc.userID, got, tc.want)
@@ -528,7 +530,9 @@ func TestCanSetRuntimeVisibility_Pure(t *testing.T) {
 				UserID: util.MustParseUUID(tc.userID),
 				Role:   tc.role,
 			}
-			if got := canSetRuntimeVisibility(member, tc.rt); got != tc.want {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("X-User-ID", tc.userID)
+			if got := testHandler.canSetRuntimeVisibility(req, member, tc.rt); got != tc.want {
 				t.Fatalf("canSetRuntimeVisibility(role=%s, caller=%s) = %v; want %v",
 					tc.role, tc.userID, got, tc.want)
 			}
