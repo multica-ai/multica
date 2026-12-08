@@ -9468,6 +9468,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("write resident task context: %w", err)
 	}
 	defer cleanupResident()
+	// Resume may use a predecessor's root while task lookups use this run's stable root.
+	if resolvedRoot != "" && resolvedRoot != env.RootDir {
+		cleanupStable, err := writeResidentTaskContext(resolvedRoot, provider, task, agentToken)
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("write stable resident task context: %w", err)
+		}
+		defer cleanupStable()
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}
