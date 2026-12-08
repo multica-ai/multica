@@ -91,6 +91,15 @@ import {
   type WorkspacePathRequest,
 } from "../shared/workspace-window";
 import {
+  APP_MENU_COMMAND_CHANNEL,
+  parseAppMenuCommand,
+  type AppMenuCommand,
+} from "../shared/app-menu";
+import {
+  TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
+import {
   WINDOW_FULLSCREEN_CHANGED_CHANNEL,
   WINDOW_FULLSCREEN_GET_CHANNEL,
   WINDOW_THEME_SET_CHANNEL,
@@ -467,6 +476,16 @@ const desktopAPI = {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. */
   onNewWindowShortcut: (callback: () => void) =>
     subscribeToMainRendererChannel(NEW_WINDOW_SHORTCUT_CHANNEL, () => callback()),
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand: (callback: (command: AppMenuCommand) => void) =>
+    subscribeToMainRendererChannel(APP_MENU_COMMAND_CHANNEL, (raw: unknown) => {
+      const command = parseAppMenuCommand(raw);
+      if (command) callback(command);
+    }),
+  /** Report currently active local-daemon tasks shown in this window's workspace for the tray menu. */
+  reportTrayActiveTasks: (tasks: TrayActiveTaskSummary[]) => {
+    ipcRenderer.send(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, tasks);
+  },
   /** Whether View → Show Dev Toolbar is checked. Always false unless the
    *  dev build was started with VITE_DEV_TOOLBAR. */
   getDevToolbarVisible: (): boolean => {

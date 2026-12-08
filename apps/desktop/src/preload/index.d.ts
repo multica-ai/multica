@@ -29,6 +29,8 @@ import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
+import type { AppMenuCommand } from "../shared/app-menu";
+import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
 import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
@@ -226,6 +228,10 @@ interface DesktopAPI {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. Returns an
    *  unsubscribe function. */
   onNewWindowShortcut: (callback: () => void) => () => void;
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand?: (callback: (command: AppMenuCommand) => void) => () => void;
+  /** Report live local-daemon tasks for this window's workspace to the system tray. */
+  reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
   /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
   getDevToolbarVisible: () => boolean;
   /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */
