@@ -3402,6 +3402,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
 	}
+	// A model chosen for this one run (assign or rerun with `model`) wins over
+	// the agent's own model; the agent row stays as it is.
+	if taskModel, err := h.Queries.GetAgentTaskModel(r.Context(), task.ID); err == nil {
+		resp.Agent.Model = taskModel
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("daemon claim: load task model failed; using the agent's model", "task_id", uuidToString(task.ID), "error", err)
+	}
 	// Snapshot the agent's persistent OpenClaw model override for this claim.
 	// It applies to every claim until changed or cleared; later edits do not
 	// affect payloads already delivered to the daemon.

@@ -3922,6 +3922,9 @@ type UpdateIssueRequest struct {
 	// the issue can be run later via manual run/rerun. Optional; omitted or
 	// false keeps today's behavior. Mirrors comment suppress_agent_ids.
 	SuppressRun bool `json:"suppress_run,omitempty"`
+	// Model runs the agent run this update starts on the named model instead
+	// of the agent's own; the agent row is unchanged.
+	Model *string `json:"model,omitempty"`
 	// HandoffNote is retained at the API boundary for installed clients that
 	// predate the handoff UI removal. It is consumed only when this write starts
 	// a run and is never stored on the issue itself.
@@ -4209,6 +4212,11 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	req.DescriptionBase = sanitizeNullBytesPtr(req.DescriptionBase)
 	if req.Title != nil && *req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	runModel, ok := service.NormalizeTaskModel(req.Model)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "model must be a non-empty name of at most 200 characters")
 		return
 	}
 
@@ -4673,7 +4681,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if handoff != nil && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	// Only this update's own run carries the per-task model.
+	runReq := r.WithContext(service.WithTaskModel(r.Context(), runModel))
+	resp.RunOutcome = h.resolveIssueRun(runReq, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
 	if issueRunTriggeredAgent(resp.RunOutcome) {
 		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
 	}
