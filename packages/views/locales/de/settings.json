@@ -167,8 +167,8 @@
     },
     "running_agent_reply": {
       "title": "Beim Antworten auf einen laufenden Agenten",
-      "steer": "Zur aktuellen Ausführung hinzufügen",
-      "after_run": "Nach dieser Ausführung starten",
+      "steer": "Sofort hinzufügen",
+      "after_run": "Danach starten",
       "hint": "Legt nur die Standardeinstellung fest. Du kannst sie für jede Nachricht vor dem Senden ändern."
     },
     "comment_images": {
