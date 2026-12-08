@@ -6,6 +6,7 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useModalStore } from "@multica/core/modals";
+import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { agentListOptions } from "@multica/core/workspace/queries";
@@ -38,7 +39,7 @@ import { FloatingChat } from "@multica/views/chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
-import { WorkspaceSlugProvider, issueRouteRef, paths, useCurrentWorkspace } from "@multica/core/paths";
+import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
 import {
   useNavigation,
@@ -55,6 +56,7 @@ import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
+import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
@@ -272,12 +274,26 @@ function dispatchSyntheticShortcut(target: EventTarget, chord: ShortcutChord | n
   );
 }
 
+function DesktopGuestRoleSync({
+  workspaceId,
+  guestRef,
+}: {
+  workspaceId: string;
+  guestRef: React.MutableRefObject<boolean>;
+}) {
+  guestRef.current = useIsGuest(workspaceId);
+  return null;
+}
+
 /** Routes native OS application menu commands into the active desktop shell. */
 function DesktopAppMenuBridge({ slug }: { slug: string }) {
   const { toggleSidebar } = useSidebar();
   const shell = useAppShell();
   const toggleNav = shell?.toggleNav ?? toggleSidebar;
   const navigation = useNavigation();
+  const workspace = useCurrentWorkspace();
+  const guestRef = useRef(false);
+  if (!workspace?.id) guestRef.current = false;
   const workspacePaths = useMemo(() => paths.workspace(slug), [slug]);
 
   const depsRef = useRef({ navigation, toggleNav, workspacePaths });
@@ -285,7 +301,19 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
 
   useEffect(() => {
     return window.desktopAPI.onAppMenuCommand?.((command: AppMenuCommand) => {
-      const { navigation: nav, toggleNav: toggle, workspacePaths: p } = depsRef.current;
+      const isGuest = guestRef.current;
+      const {
+        navigation: nav,
+        toggleNav: toggle,
+        workspacePaths: p,
+      } = depsRef.current;
+      const canUseFloatingChat = () => {
+        if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
+        const chatPath = p.chat();
+        return (
+          nav.pathname !== chatPath && !nav.pathname.startsWith(`${chatPath}/`)
+        );
+      };
       switch (command) {
         case "new-tab": {
           const activeSlug = useTabStore.getState().activeWorkspaceSlug;
@@ -300,12 +328,14 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
           useTabStore.getState().reopenClosedTab();
           return;
         case "new-issue":
-          if (!useModalStore.getState().modal) {
+          if (!isGuest && !useModalStore.getState().modal) {
             openCreateIssueForPath(nav.pathname);
           }
           return;
         case "new-chat":
-          useChatStore.getState().startNewChat();
+          if (canUseFloatingChat()) {
+            useChatStore.getState().startNewChat();
+          }
           return;
         case "open-command-palette":
           useSearchStore.getState().toggle();
@@ -320,7 +350,9 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
           dispatchSyntheticShortcut(document, getShortcut("toggleRightSidebar"));
           return;
         case "toggle-chat":
-          useChatStore.getState().toggle();
+          if (canUseFloatingChat()) {
+            useChatStore.getState().toggle();
+          }
           return;
         case "go-back":
           nav.back();
@@ -341,10 +373,10 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
           nav.push(p.projects());
           return;
         case "go-agents":
-          nav.push(p.agents());
+          if (!isGuest) nav.push(p.agents());
           return;
         case "go-runtimes":
-          nav.push(p.runtimes());
+          if (!isGuest) nav.push(p.runtimes());
           return;
         case "open-daemon-panel":
           nav.push(`${p.settings()}?tab=daemon`);
@@ -356,7 +388,9 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
     });
   }, []);
 
-  return null;
+  return workspace?.id ? (
+    <DesktopGuestRoleSync workspaceId={workspace.id} guestRef={guestRef} />
+  ) : null;
 }
 
 /**
@@ -396,49 +430,19 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
     enabled: Boolean(wsId),
   });
 
-  const activeTasks = useMemo<TrayActiveTaskSummary[]>(() => {
-    if (!wsId) return [];
-    const localRuntimeIds = localDaemonId
-      ? new Set(
-          runtimes
-            .filter((r) => r.daemon_id === localDaemonId)
-            .map((r) => r.id),
-        )
-      : null;
-    const agentNames = new Map(agents.map((a) => [a.id, a.name]));
-    const wsPaths = paths.workspace(slug);
-    const out: TrayActiveTaskSummary[] = [];
-
-    for (const task of snapshot) {
-      if (task.status !== "running" && task.status !== "dispatched") continue;
-      if (localRuntimeIds && localRuntimeIds.size > 0 && !localRuntimeIds.has(task.runtime_id)) {
-        continue;
-      }
-      const agentName = agentNames.get(task.agent_id) ?? "Agent";
-      const identifier = task.issue_identifier || undefined;
-      const title =
-        task.issue_title ||
-        identifier ||
-        (task.chat_session_id ? "Chat session" : "Agent run");
-      const path = task.issue_id
-        ? wsPaths.issueDetail(
-            issueRouteRef({ id: task.issue_id, identifier: identifier ?? null }),
-          )
-        : task.chat_session_id
-          ? wsPaths.chat()
-          : wsPaths.agents();
-
-      out.push({
-        taskId: task.id,
-        agentName,
-        title,
-        ...(identifier ? { identifier } : {}),
-        workspaceSlug: slug,
-        path,
-      });
-    }
-    return out;
-  }, [wsId, slug, localDaemonId, snapshot, agents, runtimes]);
+  const activeTasks = useMemo<TrayActiveTaskSummary[]>(
+    () =>
+      wsId
+        ? selectLocalDaemonTrayTasks({
+            slug,
+            localDaemonId,
+            snapshot,
+            agents,
+            runtimes,
+          })
+        : [],
+    [wsId, slug, localDaemonId, snapshot, agents, runtimes],
+  );
 
   const lastSerializedRef = useRef<string>("");
   useEffect(() => {

@@ -328,22 +328,31 @@ export interface TrayVisualState {
   activeCount: number;
 }
 
+function resolveEffectiveActiveCount(
+  status: DaemonStatus,
+  activeTasks: readonly TrayActiveTaskSummary[],
+): number {
+  if (status.state !== "running") return 0;
+  // `/health` active_task_count is authoritative for the local daemon. When it
+  // explicitly reports 0 (idle), do not let a lagging renderer task snapshot
+  // inflate the tray badge or show stale entries.
+  if (
+    typeof status.activeTaskCount === "number" &&
+    Number.isFinite(status.activeTaskCount) &&
+    status.activeTaskCount >= 0
+  ) {
+    return Math.floor(status.activeTaskCount);
+  }
+  return activeTasks.length;
+}
+
 export function resolveTrayVisualState(
   status: DaemonStatus,
   activeTasks: readonly TrayActiveTaskSummary[],
   platform: NodeJS.Platform,
   isDark: boolean,
 ): TrayVisualState {
-  const healthCount =
-    typeof status.activeTaskCount === "number" &&
-    Number.isFinite(status.activeTaskCount) &&
-    status.activeTaskCount >= 0
-      ? Math.floor(status.activeTaskCount)
-      : 0;
-  const activeCount =
-    status.state === "running"
-      ? Math.max(healthCount, activeTasks.length)
-      : 0;
+  const activeCount = resolveEffectiveActiveCount(status, activeTasks);
   const isMac = platform === "darwin";
 
   if (
@@ -463,9 +472,7 @@ export function buildDaemonTrayMenuTemplate(
   } = options;
 
   const copy = getDaemonTrayCopy(locale);
-  const healthCount = status.activeTaskCount ?? 0;
-  const activeCount =
-    status.state === "running" ? Math.max(healthCount, activeTasks.length) : 0;
+  const activeCount = resolveEffectiveActiveCount(status, activeTasks);
   const statusLine = formatDaemonStatusLine(status, activeCount, copy);
 
   const items: MenuItemConstructorOptions[] = [

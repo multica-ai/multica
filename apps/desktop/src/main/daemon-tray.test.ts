@@ -156,6 +156,20 @@ describe("resolveTrayVisualState", () => {
 
     expect(
       resolveTrayVisualState(
+        { state: "running", activeTaskCount: 0 },
+        [SAMPLE_TASK],
+        "darwin",
+        false,
+      ),
+    ).toEqual({
+      iconFile: "trayTemplate.png",
+      isTemplate: true,
+      title: "",
+      activeCount: 0,
+    });
+
+    expect(
+      resolveTrayVisualState(
         { state: "running", activeTaskCount: 2 },
         [SAMPLE_TASK],
         "darwin",

@@ -239,6 +239,17 @@ function isWindowDark(): boolean {
   return resolveWindowIsDark(currentThemeMode, nativeTheme.shouldUseDarkColors);
 }
 
+/**
+ * OS menu bar / taskbar appearance is independent of Multica's in-app theme
+ * (e.g. a user running Light mode inside a Dark macOS/Windows system bar).
+ */
+function isSystemTrayDark(): boolean {
+  return Boolean(
+    nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ??
+      nativeTheme.shouldUseDarkColors,
+  );
+}
+
 function isReducedTransparency(): boolean {
   return Boolean(nativeTheme.prefersReducedTransparency);
 }
@@ -284,7 +295,7 @@ function syncWindowChromeTheme(): void {
   for (const window of issueWindows) {
     applyToWindow(window, "issue");
   }
-  daemonTrayController?.setDark(isDark);
+  daemonTrayController?.setDark(isSystemTrayDark());
 }
 const rendererRouteContexts = new WeakMap<
   Electron.WebContents,
@@ -1333,6 +1344,18 @@ if (!gotTheLock) {
       if (win) focusWindow(win);
     };
 
+    const openNewWorkspaceWindow = (source: BrowserWindow | null = null) => {
+      // When no main window exists yet (e.g. macOS after closing all windows),
+      // creating the first window already fulfills the request — dispatching
+      // `NEW_WINDOW_SHORTCUT_CHANNEL` on top of `ensureMainWindow()` would open
+      // two windows back-to-back.
+      if (mainWindows.size === 0) {
+        focusOrCreateMainWindow();
+        return;
+      }
+      dispatchToMainRenderer(NEW_WINDOW_SHORTCUT_CHANNEL, null, source);
+    };
+
     // Register first so the update quit gate can block daemon autoStop.
     const updaterController = setupAutoUpdater(() => mainWindows.all(), {
       // Windows only (the updater ignores it elsewhere): stop the bundled
@@ -1406,11 +1429,7 @@ if (!gotTheLock) {
       },
       onNewWindow: () => {
         const focused = BrowserWindow.getFocusedWindow();
-        dispatchToMainRenderer(
-          NEW_WINDOW_SHORTCUT_CHANNEL,
-          null,
-          focused ? mainWindowFor(focused) : null,
-        );
+        openNewWorkspaceWindow(focused ? mainWindowFor(focused) : null);
       },
       onCloseTab: () => {
         const focused = BrowserWindow.getFocusedWindow();
@@ -1432,12 +1451,11 @@ if (!gotTheLock) {
     daemonTrayController = setupDaemonTray({
       appName: app.getName(),
       initialLocale: getEffectiveLocale(),
-      initialIsDark: isWindowDark(),
+      initialIsDark: isSystemTrayDark(),
       onFocusApp: focusOrCreateMainWindow,
       onOpenTask: openTaskFromTray,
       onOpenDaemonMonitor: () => dispatchAppMenuCommand("open-daemon-panel"),
-      onNewWorkspaceWindow: () =>
-        dispatchToMainRenderer(NEW_WINDOW_SHORTCUT_CHANNEL, null),
+      onNewWorkspaceWindow: () => openNewWorkspaceWindow(null),
       onStartDaemon: () => {
         void daemonController.start();
       },

@@ -547,10 +547,10 @@ export function isPortalLayerShortcutTarget(target: EventTarget | null): boolean
 type ReservedVariants = "any" | readonly string[];
 
 const PRIMARY_RESERVED_VARIANTS: Record<string, ReservedVariants> = {
-  // Window operations the app itself owns on every runtime: W closes the tab
-  // (Shift+W the window), R/F5 is the reload guard, Q quits (Shift+Q logs out
-  // on macOS).
-  W: "any", R: "any", Q: "any",
+  // Window operations the app itself owns on every runtime: T opens a new tab
+  // (Shift+T reopens the last closed tab), W closes the tab (Shift+W the
+  // window), R/F5 is the reload guard, Q quits (Shift+Q logs out on macOS).
+  T: "any", W: "any", R: "any", Q: "any",
   // Preferences: the desktop app opens Settings from the main process, and on
   // web the browser opens its own settings — neither leaves the chord free for
   // a product action.
@@ -610,16 +610,15 @@ function isReservedIn(
 }
 
 // Accelerators owned by the browser UI around a tab: print, address bar,
-// new tab/window, bookmark, view source. A web page cannot reliably own
-// them, but the Electron renderer receives the bare primary chords as plain
-// keydowns — neither Electron's default menu nor the desktop shell binds
-// any of them — so exactly those are recordable on desktop (MUL-4457).
+// new window, bookmark, view source. A web page cannot reliably own them,
+// but the Electron renderer receives the bare primary chords as plain
+// keydowns — neither the desktop menu nor the desktop shell binds any of
+// them — so exactly those are recordable on desktop (MUL-4457).
 // Variants with extra modifiers stay reserved on both runtimes: several
-// belong to the OS or window manager (Option+Cmd+D toggles the macOS Dock,
-// Ctrl+Alt+T opens a terminal on common Linux desktops), which even the
-// desktop app cannot own.
+// belong to the OS or window manager (Option+Cmd+D toggles the macOS Dock),
+// which even the desktop app cannot own.
 const BROWSER_ONLY_PRIMARY_RESERVED_KEYS = new Set([
-  "P", "L", "T", "N", "D", "U",
+  "P", "L", "N", "D", "U",
 ]);
 
 /** Browser/window/OS accelerators the app cannot reliably own in `runtime`. */
