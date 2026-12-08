@@ -346,10 +346,6 @@ JOIN membership m ON m.root_id = p.root_id
 JOIN comment c ON c.id = m.id
 ORDER BY p.last_activity_at ASC, p.root_id ASC, c.created_at ASC, c.id ASC;
 
--- name: CountComments :one
-SELECT count(*) FROM comment
-WHERE issue_id = $1 AND workspace_id = $2;
-
 -- name: CountNewCommentsSince :one
 -- Counts comments on an issue created strictly after @since, ACROSS THE WHOLE
 -- ISSUE (every thread, not just the triggering one). Excludes the triggering
@@ -654,13 +650,6 @@ SELECT EXISTS (
       AND created_at >= @since
       AND deleted_at IS NULL
 ) AS commented;
-
--- name: HasAgentRepliedInThread :one
--- Returns true if the given agent has posted a reply in the thread rooted at
--- the specified parent comment. Used to detect agent participation in a
--- member-started thread so that follow-up member replies still trigger the agent.
-SELECT count(*) > 0 AS has_replied FROM comment
-WHERE parent_id = @parent_id AND author_type = 'agent' AND author_id = @agent_id;
 
 -- name: LockCommentForDelete :one
 -- First statement of the comment delete transaction (#8296). Defense-in-depth:

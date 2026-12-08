@@ -35,7 +35,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `DATABASE_MAX_CONNS` | `25` | Nombre maximal de connexions à la base de données par processus API |
 | `DATABASE_MIN_CONNS` | `5` | Nombre minimal de connexions conservées par chaque processus API |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | Plafond de `work_mem` PostgreSQL, en Mo, pour chaque nœud de plan de recherche ; définissez `1`-`64` pour l'abaisser, ou `0` pour conserver la valeur par défaut de la base de données ou de la session |
-| `DATABASE_REPLICA_URL` | vide | Chaîne de connexion facultative vers un réplica PostgreSQL en lecture seule ; les nouvelles connexions sont validées comme étant en lecture seule, et les fonctionnalités métier doivent explicitement choisir, dans le code, des lectures à cohérence à terme |
+| `DATABASE_REPLICA_URL` | vide | Chaîne de connexion facultative vers un réplica PostgreSQL en lecture seule ; les nouvelles connexions sont validées comme étant en lecture seule, et les chemins de lecture à cohérence à terme éligibles (listes/recherche/commentaires/bloqueurs de tâches, lectures de la boîte de réception, historique et présence des agents/exécutions, listes de sessions de chat et certains balayages en arrière-plan) sont routés vers le réplica tandis que les autres lectures restent sur le primaire |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Nombre maximal de connexions au réplica par processus API |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Nombre minimal de connexions au réplica conservées par chaque processus API |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Budget de nouvelles tentatives, au niveau du conteneur, partagé par la migration et le démarrage de l'API ; définissez `0` pour une seule tentative par phase, avec échec immédiat |
@@ -298,8 +298,9 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Redémarrer ou non sur un binaire `multica` remplacé sur disque par un moyen externe (`brew upgrade`, un nouveau téléchargement, une compilation locale). Indépendant de `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Répertoire racine des répertoires de travail des exécutions |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS uniquement. Répertoire parent des répertoires temporaires privés de chaque exécution ; doit être un répertoire absolu existant et accessible en écriture, et une valeur invalide fait échouer le démarrage de l'exécution au lieu de se rabattre sur `/tmp`. Choisissez un chemin court — les outils enfants peuvent y lier des sockets AF_UNIX, et `sun_path` est limité à 108 octets sous Linux et à 104 sous macOS |
+| `MULTICA_CA_BUNDLE` | vide | Fichier PEM d'autorités de certification (CA) supplémentaires auxquelles le CLI et le daemon font confiance pour les connexions à l'API, en plus du magasin de certificats du système ; à utiliser derrière un proxy qui intercepte le TLS. Sous Windows et macOS, le fichier CA indiqué par `SSL_CERT_FILE` est aussi approuvé. Le daemon transmet cette variable aux exécutions. Voir [Dépannage](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-Pour le contexte interne que le daemon injecte dans les exécutions des agents, consultez [Environnement des exécutions](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution). `MULTICA_REPO_CHECKOUT_MODE` en fait partie : le daemon la définit à `isolated` uniquement pour les exécutions Codex sous Linux et Windows, et elle ne se configure pas à la main. Les variables `MULTICA_*` de l'environnement du daemon lui-même ne sont pas transmises aux exécutions.
+Pour le contexte interne que le daemon injecte dans les exécutions des agents, consultez [Environnement des exécutions](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution). `MULTICA_REPO_CHECKOUT_MODE` en fait partie : le daemon la définit à `isolated` uniquement pour les exécutions Codex sous Linux et Windows, et elle ne se configure pas à la main. Les variables `MULTICA_*` de l'environnement du daemon lui-même ne sont pas transmises aux exécutions, sauf `MULTICA_CA_BUNDLE`.
 
 L'ordre de priorité est : option de ligne de commande → variable d'environnement → `~/.multica/config.json` → valeur par défaut intégrée. Pour le comportement du watchdog, consultez [Daemon et runtimes](/daemon-runtimes).
 
@@ -381,7 +382,7 @@ Chaque outil intégré a une variable de chemin, `MULTICA_<PREFIX>_PATH`. Quand 
 </Accordion>
 </Accordions>
 
-QwenPaw et MiniMax Code n'ont pas de variable de modèle, car Multica ne leur envoie jamais de modèle ; consultez [Comparaison des outils de codage IA](/providers#sources-des-modèles). DeepSeek Harness a aussi `MULTICA_DSH_PROFILE_BUNDLE` et `MULTICA_DSH_PLUGIN_PATH`, décrits dans la section suivante.
+QwenPaw n'a pas de variable de modèle, car Multica ne lui envoie jamais de modèle ; consultez [Comparaison des outils de codage IA](/providers#sources-des-modèles). DeepSeek Harness a aussi `MULTICA_DSH_PROFILE_BUNDLE` et `MULTICA_DSH_PLUGIN_PATH`, décrits dans la section suivante.
 
 Les arguments par défaut à l'échelle de la machine via `MULTICA_<PREFIX>_ARGS` sont actuellement pris en charge pour sept outils : Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid et QwenPaw. Les variables sont `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS` et `MULTICA_QWENPAW_ARGS`. Par exemple :
 

@@ -1566,22 +1566,6 @@ func (q *Queries) InitializeChatSessionTitle(ctx context.Context, arg Initialize
 	return i, err
 }
 
-const linkChatMessageToTask = `-- name: LinkChatMessageToTask :exec
-UPDATE chat_message
-SET task_id = $2
-WHERE id = $1 AND role = 'user'
-`
-
-type LinkChatMessageToTaskParams struct {
-	ID     pgtype.UUID `json:"id"`
-	TaskID pgtype.UUID `json:"task_id"`
-}
-
-func (q *Queries) LinkChatMessageToTask(ctx context.Context, arg LinkChatMessageToTaskParams) error {
-	_, err := q.db.Exec(ctx, linkChatMessageToTask, arg.ID, arg.TaskID)
-	return err
-}
-
 const linkUnownedChannelChatMessagesToTask = `-- name: LinkUnownedChannelChatMessagesToTask :exec
 UPDATE chat_message AS message
 SET task_id = $1

@@ -35,7 +35,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DATABASE_MAX_CONNS` | `25` | 單個 API 程序的最大資料庫連線數 |
 | `DATABASE_MIN_CONNS` | `5` | 單個 API 程序保留的最小連線數 |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | 每個搜尋計劃運算元的 PostgreSQL `work_mem` 上限（MB）；設為 `1`–`64` 可調低，設為 `0` 則沿用資料庫/會話預設值 |
-| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，業務仍需在程式碼中顯式選擇最終一致讀取 |
+| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，已啟用最終一致讀取的查詢路徑（任務列表/搜尋/評論/阻塞關係、收件匣讀取、AI 代理/執行紀錄與工作狀態、聊天會話列表及部分背景掃描）會路由到從庫，其餘讀取保持走主庫 |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | 單個 API 程序的最大從庫連線數 |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | 單個 API 程序保留的最小從庫連線數 |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | 容器啟動過程中，migration 與 API 共享的暫時性資料庫故障重試時長；設為 `0` 時每個階段只嘗試一次 |
@@ -297,8 +297,9 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二進位制被帶外替換（`brew upgrade`、重新下載、本地構建）後重啟到新二進位制。與 `MULTICA_DAEMON_AUTO_UPDATE` 相互獨立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 執行工作目錄的根目錄 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 僅適用於 Linux/macOS。每次執行的私有臨時目錄的父目錄；必須是現有、可寫的絕對路徑，無效值會使執行啟動失敗，不會回退到 `/tmp`。請選擇較短的路徑——子工具可能會在其中繫結 AF_UNIX socket；Linux 的 `sun_path` 上限為 108 位元組，macOS 為 104 位元組 |
+| `MULTICA_CA_BUNDLE` | 空 | CLI 和守護程序連線 API 時額外信任的憑證授權單位（CA）PEM 檔案，在系統憑證庫之外追加；適用於會攔截 TLS 的代理環境。Windows 和 macOS 上還會信任 `SSL_CERT_FILE` 指向的 CA 檔案。守護程序會把這個變數傳進執行。見[疑難排解](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行。
+守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行，`MULTICA_CA_BUNDLE` 除外。
 
 優先順序為命令列 flag → 環境變數 → `~/.multica/config.json` → 內建預設。watchdog 的行為見[守護程序與執行時](/daemon-runtimes)。
 
@@ -380,7 +381,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 </Accordion>
 </Accordions>
 
-QwenPaw 和 MiniMax Code 沒有模型變數，因為 Multica 不會向它們傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
+QwenPaw 沒有模型變數，因為 Multica 不會向它傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
 
 全機預設引數 `MULTICA_<字首>_ARGS` 目前支援 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid 和 QwenPaw 七款工具，對應變數是 `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS` 和 `MULTICA_QWENPAW_ARGS`。例如：
 

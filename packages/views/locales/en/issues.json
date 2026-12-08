@@ -43,7 +43,34 @@
     "steer_step": "Message added by {{name}}",
     "steer_step_read": "Read",
     "show_earlier_one": "Show {{count}} earlier step",
-    "show_earlier_other": "Show {{count}} earlier steps"
+    "show_earlier_other": "Show {{count}} earlier steps",
+    "queued_offline": "Waiting for {{name}} to come online.",
+    "queued_busy_same_issue": "Waiting for {{name}}'s current run on this issue to finish.",
+    "queued_runtime_full": "Waiting for a free slot on {{name}}'s runtime.",
+    "queued_agent_busy": "Waiting for a free slot ({{name}} is busy on other tasks).",
+    "switch_agent": "Switch agent",
+    "switch_agent_short": "Switch",
+    "switching_agent": "Switching...",
+    "switch_search_placeholder": "Search agents...",
+    "switch_group_available": "Available now",
+    "switch_group_busy": "Busy (will still queue)",
+    "switch_group_offline": "Offline",
+    "switch_meta_available": "Idle",
+    "switch_meta_available_slots": "Idle · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Busy {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Runtime full",
+    "switch_meta_busy_on_issue": "Running here",
+    "switch_meta_offline": "Offline",
+    "switch_footer_run_only": "Switches only this queued run; comment and assignee stay unchanged.",
+    "switch_footer_updates_assignee": "Switches this run and updates the issue assignee.",
+    "switch_no_other_agents": "No other agents available.",
+    "switch_success": "Switched to {{name}}",
+    "switch_coalesced": "Merged into {{name}}'s queued run",
+    "switch_already_started": "{{name}} already started running",
+    "switch_target_pending": "{{name}} already has a run starting on this thread",
+    "switch_forbidden": "You don't have permission to run this agent.",
+    "switch_failed": "Could not switch agent.",
+    "reassigned_to_agent": "Switched to {{name}}"
   },
   "working_filter_error": {
     "title": "Couldn't load issues with working agents"
@@ -460,7 +487,11 @@
     "previous": "Previous issue",
     "next": "Next issue",
     "open_full_page": "Open full page",
-    "close": "Close preview"
+    "close": "Close preview",
+    "open": "Preview",
+    "click_key": "Click",
+    "conversation_scope": "In this chat",
+    "resize": "Resize preview"
   },
   "detail": {
     "metadata_close": "Close metadata",
@@ -635,7 +666,14 @@
     "quiet_runs_one": "ran once without commenting",
     "quiet_runs_other": "ran {{count}} times without commenting",
     "quiet_runs_mixed_one": "{{count}} run without comments",
-    "quiet_runs_mixed_other": "{{count}} runs without comments"
+    "quiet_runs_mixed_other": "{{count}} runs without comments",
+    "filter_label": "Filter timeline",
+    "filter_all": "All",
+    "filter_comments": "Comments",
+    "filter_activity": "Activity",
+    "quiet_run_single": "ran without commenting",
+    "quiet_runs_summary_one": "{{count}} quiet run",
+    "quiet_runs_summary_other": "{{count}} quiet runs"
   },
   "activity": {
     "created": "created this issue",
@@ -712,7 +750,10 @@
     "task_completed_single": "completed a run",
     "task_failed_single": "run failed",
     "wakeup_child_done_all_single": "The sub-issue finished",
-    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished"
+    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished",
+    "summary_status_to": "Status: {{status}}",
+    "summary_handed_off": "Handed off to {{name}}",
+    "summary_assigned_to": "Assigned to {{name}}"
   },
   "comment": {
     "add_reaction": "Add reaction",
@@ -827,7 +868,24 @@
     "actions_label": "Comment actions",
     "create_issue_from_selection": "Create sub-issue from selection",
     "guest_placeholder": "Reply... you can @ members",
-    "guest_hint": "Guests cannot @ agents or assign issues to them"
+    "guest_hint": "Guests cannot @ agents or assign issues to them",
+    "fold": {
+      "show_all": "Show all",
+      "collapse_body": "Collapse",
+      "collapse_short": "Collapse",
+      "approx_chars": "~{{value}} chars",
+      "approx_words": "~{{value}} words"
+    },
+    "reader": {
+      "open_button": "Reading mode",
+      "open_action": "Open in reading mode",
+      "dialog_label": "{{name}}’s comment — Reading mode",
+      "reading_minutes": "~{{minutes}} min read",
+      "go_to_reply": "Reply",
+      "find_action": "Find in comment",
+      "locate_action": "Jump to comment",
+      "close_action": "Close"
+    }
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",

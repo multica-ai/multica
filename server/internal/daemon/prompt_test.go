@@ -1044,7 +1044,7 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 		},
 		"wakeup": {
 			task: Task{IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
-			want: "Read the issue (`multica issue get issue-1 --output json`) and current run/comment state together in one turn.",
+			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
 		},
 	}
 	for name, tc := range cases {
@@ -1056,6 +1056,27 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 			for _, stale := range []string{"Start by running `multica issue get", "then complete it", "then decide how to proceed"} {
 				if strings.Contains(out, stale) {
 					t.Errorf("prompt still orders the issue read before the comment reads (%q)\n--- output ---\n%s", stale, out)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildPromptWakeupLeavesExpansionToWorkflow pins MUL-10759: like the
+// assignment path, the wakeup opening read hands over only the two commands
+// that carry this issue's id. Workflow step 2 owns the thread expansion, and a
+// wakeup has no real thread id to put in a `--thread` placeholder.
+func TestBuildPromptWakeupLeavesExpansionToWorkflow(t *testing.T) {
+	cases := map[string]Task{
+		"wakeup":         {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"wakeup comment": {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", TriggerCommentID: "c1"},
+	}
+	for name, task := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(task, "claude")
+			for _, stale := range []string{"--thread", "current run/comment state"} {
+				if strings.Contains(out, stale) {
+					t.Errorf("wakeup prompt still carries %q, which workflow step 2 already owns\n--- output ---\n%s", stale, out)
 				}
 			}
 		})

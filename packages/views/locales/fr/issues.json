@@ -43,7 +43,34 @@
     "steer_step": "Message ajouté par {{name}}",
     "steer_step_read": "Lu",
     "show_earlier_one": "Afficher {{count}} étape précédente",
-    "show_earlier_other": "Afficher {{count}} étapes précédentes"
+    "show_earlier_other": "Afficher {{count}} étapes précédentes",
+    "queued_offline": "En attente de la connexion de {{name}}.",
+    "queued_busy_same_issue": "En attente de la fin de l'exécution en cours de {{name}} sur ce ticket.",
+    "queued_runtime_full": "En attente d'un créneau libre sur le runtime de {{name}}.",
+    "queued_agent_busy": "En attente d'un créneau libre ({{name}} est occupé sur d'autres tâches).",
+    "switch_agent": "Changer d'agent",
+    "switch_agent_short": "Changer",
+    "switching_agent": "Changement...",
+    "switch_search_placeholder": "Rechercher des agents...",
+    "switch_group_available": "Disponible maintenant",
+    "switch_group_busy": "Occupé (restera en file)",
+    "switch_group_offline": "Hors ligne",
+    "switch_meta_available": "Libre",
+    "switch_meta_available_slots": "Libre · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Occupé {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Runtime saturé",
+    "switch_meta_busy_on_issue": "Actif ici",
+    "switch_meta_offline": "Hors ligne",
+    "switch_footer_run_only": "Change uniquement cette exécution en file ; le commentaire et l'assigné restent inchangés.",
+    "switch_footer_updates_assignee": "Change cette exécution et met à jour l'assigné du ticket.",
+    "switch_no_other_agents": "Aucun autre agent disponible.",
+    "switch_success": "Basculé vers {{name}}",
+    "switch_coalesced": "Fusionné avec l'exécution en file de {{name}}",
+    "switch_already_started": "{{name}} a déjà démarré",
+    "switch_target_pending": "{{name}} a déjà une exécution en démarrage sur ce fil",
+    "switch_forbidden": "Vous n'avez pas l'autorisation d'exécuter cet agent.",
+    "switch_failed": "Impossible de changer d'agent.",
+    "reassigned_to_agent": "Basculé vers {{name}}"
   },
   "working_filter_error": {
     "title": "Impossible de charger les tâches en cours de traitement par les agents"
@@ -460,7 +487,11 @@
     "previous": "Tâche précédente",
     "next": "Tâche suivante",
     "open_full_page": "Ouvrir la page complète",
-    "close": "Fermer l'aperçu"
+    "close": "Fermer l'aperçu",
+    "open": "Aperçu",
+    "click_key": "Clic",
+    "conversation_scope": "Dans cette discussion",
+    "resize": "Redimensionner l'aperçu"
   },
   "detail": {
     "metadata_close": "Fermer les métadonnées",
@@ -635,7 +666,14 @@
     "quiet_runs_one": "s’est exécuté une fois sans commenter",
     "quiet_runs_other": "s’est exécuté {{count}} fois sans commenter",
     "quiet_runs_mixed_one": "{{count}} exécution sans commentaire",
-    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire"
+    "quiet_runs_mixed_other": "{{count}} exécutions sans commentaire",
+    "filter_label": "Filtrer la chronologie",
+    "filter_all": "Tout",
+    "filter_comments": "Commentaires",
+    "filter_activity": "Activité",
+    "quiet_run_single": "s'est exécuté sans commenter",
+    "quiet_runs_summary_one": "{{count}} exécution silencieuse",
+    "quiet_runs_summary_other": "{{count}} exécutions silencieuses"
   },
   "activity": {
     "created": "a créé cette tâche",
@@ -712,7 +750,10 @@
     "task_completed_single": "a terminé une exécution",
     "task_failed_single": "l'exécution a échoué",
     "wakeup_child_done_all_single": "La sous-tâche est terminée",
-    "wakeup_child_done_stage_single": "La sous-tâche de l'étape {{stage}} est terminée"
+    "wakeup_child_done_stage_single": "La sous-tâche de l'étape {{stage}} est terminée",
+    "summary_status_to": "Statut : {{status}}",
+    "summary_handed_off": "Transmis à {{name}}",
+    "summary_assigned_to": "Assigné à {{name}}"
   },
   "comment": {
     "add_reaction": "Ajouter une réaction",
@@ -827,7 +868,24 @@
     "actions_label": "Actions du commentaire",
     "create_issue_from_selection": "Créer une sous-tâche à partir de la sélection",
     "guest_placeholder": "Répondre… vous pouvez @ mentionner des membres",
-    "guest_hint": "Les invités ne peuvent pas @ mentionner d'agents ni leur assigner de tâches"
+    "guest_hint": "Les invités ne peuvent pas @ mentionner d'agents ni leur assigner de tâches",
+    "fold": {
+      "show_all": "Tout afficher",
+      "collapse_body": "Réduire",
+      "collapse_short": "Réduire",
+      "approx_chars": "~{{value}} caractères",
+      "approx_words": "~{{value}} mots"
+    },
+    "reader": {
+      "open_button": "Mode lecture",
+      "open_action": "Ouvrir en mode lecture",
+      "dialog_label": "Commentaire de {{name}} — Mode lecture",
+      "reading_minutes": "~{{minutes}} min de lecture",
+      "go_to_reply": "Répondre",
+      "find_action": "Rechercher dans le commentaire",
+      "locate_action": "Aller au commentaire",
+      "close_action": "Fermer"
+    }
   },
   "reply": {
     "recipients_changed": "La cible de la réponse a changé. Vérifiez les destinataires avant de réessayer.",

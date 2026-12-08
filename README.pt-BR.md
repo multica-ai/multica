@@ -7,12 +7,12 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**Agentes que aparecem no quadro.**
+**O espaço de trabalho em equipe para seus agentes de código.**
 
-O Multica é um espaço de trabalho com código aberto (source-available) onde você atribui tarefas a
-agentes de código com IA do mesmo jeito que atribuiria a um colega de equipe — eles assumem a
-tarefa, reportam o progresso, levantam bloqueios e devolvem tudo para revisão. Pode ser
-auto-hospedado, funciona com as CLIs de agentes que você já usa e não prende você a nenhum fornecedor.
+O Multica conecta Antigravity, Claude Code, Codex e os outros agentes de código que sua equipe já
+usa em um único quadro compartilhado. Atribua tarefas, rode checagens recorrentes em segundo plano
+e revise cada diff em equipe — nas suas máquinas ou na nuvem. Source-available, auto-hospedável e
+sem vendor lock-in.
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -45,14 +45,14 @@ auto-hospedado, funciona com as CLIs de agentes que você já usa e não prende 
 </p>
 
 <p align="center">
-  <sub><em>Suas próximas 10 contratações não serão humanas.</em></sub>
+  <sub><em>Onde humanos e agentes de IA entregam como uma só equipe.</em></sub>
 </p>
 
 ---
 
 ## O que é o Multica?
 
-Você já roda Claude Code, Codex e outros três agentes. Cada um vive em sua própria aba de terminal,
+Você já roda Antigravity, Claude Code, Codex e outros agentes de código. Cada um vive em sua própria aba de terminal,
 esquece tudo quando a sessão termina e obriga você a explicar o mesmo contexto pela quarta vez no
 dia. Quanto mais agentes você adiciona, mais tempo do seu dia vai embora tomando conta deles.
 
@@ -69,11 +69,11 @@ O Multica faz sentido quando:
 - **Várias pessoas compartilham os mesmos agentes** e precisam controlar quem pode executar cada um,
   acompanhar no que cada agente está trabalhando e revisar o que ele entrega. Veja
   [Compartilhe um pool de agentes com a equipe](https://multica.ai/docs/pt-BR/team-agent-pool).
-- **Sua equipe mistura CLIs de agentes** — Claude Code para uns, Codex ou Cursor para outros — e
-  quer um único quadro para todos eles, em vez de um aplicativo por fornecedor.
+- **Sua equipe mistura CLIs de agentes** — Antigravity para uns, Claude Code, Codex ou Cursor para
+  outros — e quer um único quadro para todos eles, em vez de um aplicativo por fornecedor.
 - **Os agentes precisam rodar em máquinas sob seu controle** — notebooks, servidores de build, VMs —
-  usando as contas das ferramentas pelas quais você já paga, com a opção de auto-hospedar a própria
-  plataforma.
+  usando as contas das ferramentas pelas quais você já paga, com a opção de auto-hospedar o próprio
+  Multica.
 - **O trabalho se repete** — triagem, auditorias, atualizações de dependências — e deve rodar em um
   agendamento ou por webhook.
 
@@ -81,8 +81,8 @@ Provavelmente não é o que você precisa quando:
 
 - Você desenvolve sozinho, roda alguns agentes lado a lado e quer um visualizador de diff e um
   terminal por tarefa: um gerenciador local de worktrees atende melhor.
-- Você quer o agente de um fornecedor rodando nos sandboxes em nuvem dele, sem nenhuma máquina sua
-  precisando ficar online.
+- Você quer o agente fechado em nuvem de um único fornecedor, sem quadro compartilhado nem mistura
+  de ferramentas de código.
 - O planejamento é o centro do seu processo: o Multica tem projetos, fluxos de trabalho e
   visualização de Gantt, mas não tem sprints, ciclos nem roadmaps.
 
@@ -94,13 +94,13 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 
 ## Monte a equipe.
 
-*Claude Code, Codex, Cursor, Kimi — você não escolhe um. Você contrata todos.*
+*Antigravity, Claude Code, Codex, Cursor — você não escolhe um. Conecte todos.*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="Página de um agente no Multica: Builder está online trabalhando em uma tarefa, ao lado de suas execuções recentes, runtime e taxa de sucesso" width="100%">
 </p>
 
-- **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode e mais.
+- **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode e mais.
 - **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê a cada um um nome, um provedor e um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
 - **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
@@ -128,7 +128,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 </p>
 
 - **[Log de execução](https://multica.ai/docs/pt-BR/tasks) →** Revise cada chamada de ferramenta, comando e erro com horário registrado.
-- **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Responda enquanto ele trabalha e a mensagem entra na execução atual, não na próxima. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, Pi e Antigravity.
+- **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Responda enquanto ele trabalha e a mensagem entra na execução atual, não na próxima. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, Pi e Antigravity.
 - **Análises de uso →** Veja quanto cada execução custou, por agente e por tarefa.
 - **[Portões de revisão](https://multica.ai/docs/pt-BR/issues) →** O trabalho vai para revisão, não direto para a `main`. Você decide o que entra em produção.
 - **[Caixa de entrada](https://multica.ai/docs/pt-BR/inbox) →** Receba avisos quando um agente precisar de uma decisão sua, não a cada pequeno passo.
@@ -167,8 +167,8 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 Auto-hospedar para uso interno na sua organização é gratuito sob a [licença](#licença).
 
 O único pré-requisito: a máquina que vai rodar os agentes precisa ter pelo menos uma
-[CLI de agente suportada](#clis-de-agentes-suportadas-31) instalada e autenticada — Claude Code,
-Codex, Cursor e companhia. O Multica controla essas ferramentas; ele não as empacota.
+[CLI de agente suportada](#clis-de-agentes-suportadas-31) instalada e autenticada — Antigravity,
+Claude Code, Codex, Cursor e companhia. O Multica controla essas ferramentas; ele não as empacota.
 
 <details>
 <summary><b>Auto-hospedando a stack completa</b></summary>
@@ -261,7 +261,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 | Conectar Git e ferramentas de chat | [GitHub](https://multica.ai/docs/pt-BR/github-integration) · [Git auto-hospedado](https://multica.ai/docs/pt-BR/vcs-integration) · [Canais](https://multica.ai/docs/pt-BR/channels) |
 | Rodar na minha própria infraestrutura | [Auto-hospedagem](SELF_HOSTING.md) · [Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) · [Variáveis de ambiente](https://multica.ai/docs/pt-BR/environment-variables) |
 | Automatizar com scripts | [Referência da CLI](https://multica.ai/docs/pt-BR/cli) · [Guia da CLI e daemon](CLI_AND_DAEMON.md) · [Tokens de API](https://multica.ai/docs/pt-BR/auth-tokens) |
-| Operar o Multica pelo Codex, Claude Code ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
+| Operar o Multica pelo Antigravity, Claude Code, Codex ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
 | Comparar o Multica com outras ferramentas | [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linear-jira) · [OpenHands, Devin e Factory](https://multica.ai/docs/pt-BR/compare/openhands-devin-factory) · [Gerenciadores de worktrees](https://multica.ai/docs/pt-BR/compare/worktree-managers) |
 | Descobrir por que um agente travou | [Execuções](https://multica.ai/docs/pt-BR/tasks) · [Solução de problemas](https://multica.ai/docs/pt-BR/troubleshooting) |
 
@@ -292,9 +292,9 @@ A documentação está disponível em [Português (Brasil)](https://multica.ai/d
                         │  Daemon local  │  roda na sua máquina, ao lado do código
                         └───────┬────────┘
                                 │  inicia
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | Camada | Stack |

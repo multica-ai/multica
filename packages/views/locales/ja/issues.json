@@ -41,7 +41,34 @@
     "steer_resend_failed": "新しい実行として送信できませんでした。",
     "steer_step": "{{name}} がメッセージを追加しました",
     "steer_step_read": "既読",
-    "show_earlier_other": "前の {{count}} ステップを表示"
+    "show_earlier_other": "前の {{count}} ステップを表示",
+    "queued_offline": "{{name}} がオンラインになるのを待っています。",
+    "queued_busy_same_issue": "この課題での {{name}} の現在の実行完了を待っています。",
+    "queued_runtime_full": "{{name}} のランタイムの空きスロットを待っています。",
+    "queued_agent_busy": "空きスロットを待っています（{{name}} は他のタスクを実行中）。",
+    "switch_agent": "エージェントを切り替え",
+    "switch_agent_short": "切り替え",
+    "switching_agent": "切り替え中...",
+    "switch_search_placeholder": "エージェントを検索...",
+    "switch_group_available": "すぐ利用可能",
+    "switch_group_busy": "ビジー（切り替え後も待機）",
+    "switch_group_offline": "オフライン",
+    "switch_meta_available": "待機中",
+    "switch_meta_available_slots": "空き · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "稼働中 {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "ランタイム満員",
+    "switch_meta_busy_on_issue": "この課題で実行中",
+    "switch_meta_offline": "オフライン",
+    "switch_footer_run_only": "この待機中の実行のみ切り替えます。コメントと担当者は変更されません。",
+    "switch_footer_updates_assignee": "この実行を切り替え、課題の担当者も更新します。",
+    "switch_no_other_agents": "他に利用可能なエージェントはありません。",
+    "switch_success": "{{name}} に切り替えました",
+    "switch_coalesced": "{{name}} の待機中の実行に統合しました",
+    "switch_already_started": "{{name}} はすでに実行を開始しています",
+    "switch_target_pending": "{{name}} はこのスレッドで実行を開始しようとしています",
+    "switch_forbidden": "このエージェントを実行する権限がありません。",
+    "switch_failed": "エージェントを切り替えられませんでした。",
+    "reassigned_to_agent": "{{name}} に切り替え済み"
   },
   "working_filter_error": {
     "title": "エージェントが作業中のタスクを読み込めませんでした"
@@ -452,7 +479,11 @@
     "previous": "前のタスク",
     "next": "次のタスク",
     "open_full_page": "ページ全体で開く",
-    "close": "プレビューを閉じる"
+    "close": "プレビューを閉じる",
+    "open": "プレビュー",
+    "click_key": "クリック",
+    "conversation_scope": "このチャットのタスク",
+    "resize": "プレビューの幅を変更"
   },
   "detail": {
     "metadata_close": "メタデータを閉じる",
@@ -621,7 +652,13 @@
     "jump_to_latest": "最新に移動",
     "new_comments_other": "新しいコメント {{count}} 件",
     "quiet_runs_other": "が {{count}} 回実行、コメントなし",
-    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回"
+    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回",
+    "filter_label": "タイムラインを絞り込み",
+    "filter_all": "すべて",
+    "filter_comments": "コメント",
+    "filter_activity": "アクティビティ",
+    "quiet_run_single": "コメントなしで実行しました",
+    "quiet_runs_summary_other": "コメントなし実行 {{count}} 件"
   },
   "activity": {
     "created": "このタスクを作成しました",
@@ -691,7 +728,10 @@
     "task_completed_single": "実行を完了しました",
     "task_failed_single": "実行に失敗しました",
     "wakeup_child_done_all_single": "サブ課題が完了しました",
-    "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました"
+    "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました",
+    "summary_status_to": "ステータスを {{status}} に変更",
+    "summary_handed_off": "{{name}} に引き継ぎ",
+    "summary_assigned_to": "{{name}} に割り当て"
   },
   "comment": {
     "add_reaction": "リアクションを追加",
@@ -800,7 +840,24 @@
     "actions_label": "コメントの操作",
     "create_issue_from_selection": "選択内容からサブタスクを作成",
     "guest_placeholder": "返信… メンバーを @ できます",
-    "guest_hint": "ゲストはエージェントを @ したり、タスクを割り当てたりできません"
+    "guest_hint": "ゲストはエージェントを @ したり、タスクを割り当てたりできません",
+    "fold": {
+      "show_all": "すべて表示",
+      "collapse_body": "折りたたむ",
+      "collapse_short": "折りたたむ",
+      "approx_chars": "約 {{value}} 文字",
+      "approx_words": "約 {{value}} 語"
+    },
+    "reader": {
+      "open_button": "リーダーモード",
+      "open_action": "リーダーモードで開く",
+      "dialog_label": "{{name}} のコメント · リーダーモード",
+      "reading_minutes": "約 {{minutes}} 分",
+      "go_to_reply": "返信する",
+      "find_action": "コメント内を検索",
+      "locate_action": "コメントへ移動",
+      "close_action": "閉じる"
+    }
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",

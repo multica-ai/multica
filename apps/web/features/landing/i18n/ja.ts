@@ -13,11 +13,15 @@ export function createJaDict(): LandingDict {
       label: "FAQ",
       headline: "よくある質問。",
       items: [
-      { question: "WeChat からエージェントとチャットできますか？", answer: "はい。自分が所有するエージェントを開き、「メッセージング」の「メッセージチャネルを追加」から WeChat を選び、ご自身の WeChat で QR コードを読み取って接続できます。読み取ったアカウントからの個別メッセージはあなたのワークスペース権限で実行され、返信と対応する添付ファイルが同じ会話に届きます。グループチャットは非対応です。セルフホストでは WeChat 連携を有効にする必要があります。" },
+        {
+          question: "コーディングエージェントを直接使うのと、何が違うのですか?",
+          answer:
+            "Antigravity、Claude Code、Codex などの個人用 CLI は 1 人の開発を速くしますが、プロンプトや進捗、コンテキストは各自の端末に閉じたままです。Multica は 31 種のツールを 1 つの共有ボードにつなぐ開発チーム向けワークスペースとして、共有タスク、バックグラウンドでの定期チェック、実行ログ、人間によるレビューを提供します。",
+        },
         {
           question: "Multica はどのコーディングエージェントに対応していますか?",
           answer:
-            "Multica は、Amp、Antigravity、Claude Code、CodeBuddy、CodeArts、Codex、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode の 31 種類のコーディングツールに標準対応しています。デーモンが、すでにインストール済みの CLI を自動検出し、それぞれをランタイムとして登録します。ソースコードが公開されているので、独自のバックエンドを追加することもできます。 セルフホストでは、Qoder PAT と Qoder Cloud Agents の既存エージェントを使い、タスク実行用のマネージドリモートランタイムとして Qoder Cloud Agents を設定できます。",
+            "Multica は、Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode の 31 種類のコーディングツールに標準対応しています。デーモンが、すでにインストール済みの CLI を自動検出し、それぞれをランタイムとして登録します。ソースコードが公開されているので、独自のバックエンドを追加することもできます。 セルフホストでは、Qoder PAT と Qoder Cloud Agents の既存エージェントを使い、タスク実行用のマネージドリモートランタイムとして Qoder Cloud Agents を設定できます。",
         },
         {
           question: "セルフホストが必須ですか、それともクラウド版もありますか?",
@@ -27,16 +31,10 @@ export function createJaDict(): LandingDict {
         {
           question: "Multica は商用利用できますか?",
           answer:
-            "はい。自社の組織内で Multica を使うのは無料です。チーム全体のためにセルフホストする場合も同様です。商用ライセンスが必要になるのは、ホスティングサービスやマネージドサービスなどとして組織外の人に Multica を提供する場合と、販売・配布する製品に Multica を組み込む場合です。よくあるケースは[ライセンスについて](/licensing)で説明しています。",
+            "はい。自社の組織内で Multica を使うのは無料です。公式 Docker イメージを使ってチーム全体のためにセルフホストする場合も同様で、現時点ではイメージに含まれるすべての機能が対象です。商用ライセンスが必要になるのは、ホスティングサービスやマネージドサービスなどとして組織外の人に Multica を提供する場合と、販売・配布する製品に Multica を組み込む場合です。よくあるケースは[ライセンスについて](/licensing)で説明しています。",
         },
         {
-          question:
-            "コーディングエージェントを直接使うのと、何が違うのですか?",
-          answer:
-            "コーディングエージェントは実行が得意です。Multica はその上に、作業キュー、チームの連携、スキルの再利用、ランタイムの監視、そして各エージェントの動きを一望できる統合ビューという管理レイヤーを加えます。エージェントのためのプロジェクトマネージャーだと考えてください。",
-        },
-        {
-          question: "エージェントは長時間の作業を自律的にこなせますか?",
+          question: "エージェントはバックグラウンドで長時間の作業をこなせますか?",
           answer:
             "はい。Multica は、キュー追加・受け取り・実行・完了または失敗まで、作業のライフサイクル全体を管理します。エージェントは詰まったところを先に知らせ、進捗をリアルタイムにストリーミングします。好きなときに覗いてもよいですし、一晩じゅう走らせておくこともできます。",
         },
@@ -3884,6 +3882,13 @@ export function createJaDict(): LandingDict {
             "帰属表示: Multica のインターフェースを使わずに、バックエンド、デーモン、CLI の上に製品を構築する場合は、著作権表示と NOTICE の内容を残し、ユーザー向けドキュメントに Multica をベースにしていることを [GitHub リポジトリ](https://github.com/multica-ai/multica)へのリンクとともに明記してください。",
             "フォーク: フォークのソースコードを公開すること自体はホスティングサービスではなく、商用ライセンスは不要です。ただし、そのフォークでホスティングサービスを運営する人は、それぞれ商用ライセンスが必要です。",
             "商用ライセンスとブランド表示の免除は別々の許諾です。一方を得ても、もう一方は含まれません。",
+          ],
+        },
+        {
+          heading: "公式イメージに含まれる機能",
+          paragraphs: [
+            "公式 Docker イメージとデスクトップアプリには、server/ee と packages/ee ディレクトリにコードがある機能（プロジェクトのフォルダなど）が含まれています。これらのファイルには[独自のライセンス](https://github.com/multica-ai/multica/blob/main/server/ee/LICENSE)が適用されます。現時点では、ライセンスキーなしで無料で使用・改変でき、条件は Multica のほかの部分と同じです。組織内で公式イメージをセルフホストする場合はこれらの機能も含めて無料で、組織外の人に提供する場合は商用ライセンスが必要です。",
+            "今後のリリースで、これらの機能にライセンスキーが必要になる可能性があります。その場合も適用されるのはそのリリース以降で、すでに使っているリリースには、リリース時に付属していた条件が引き続き適用されます。",
           ],
         },
         {

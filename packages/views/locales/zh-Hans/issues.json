@@ -41,7 +41,34 @@
     "steer_resend_failed": "无法作为新一轮发送。",
     "steer_step": "{{name}} 追加了消息",
     "steer_step_read": "已读取",
-    "show_earlier_other": "显示前面的 {{count}} 个步骤"
+    "show_earlier_other": "显示前面的 {{count}} 个步骤",
+    "queued_offline": "等待 {{name}} 上线。",
+    "queued_busy_same_issue": "等待 {{name}} 在当前任务的运行结束。",
+    "queued_runtime_full": "等待 {{name}} 所在运行环境释放槽位。",
+    "queued_agent_busy": "等待可用槽位（{{name}} 正在处理其他任务）。",
+    "switch_agent": "切换智能体",
+    "switch_agent_short": "切换",
+    "switching_agent": "正在切换...",
+    "switch_search_placeholder": "搜索智能体...",
+    "switch_group_available": "空闲可用",
+    "switch_group_busy": "忙碌中（切换后仍需排队）",
+    "switch_group_offline": "离线",
+    "switch_meta_available": "空闲",
+    "switch_meta_available_slots": "空闲 · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "忙碌 {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "运行环境已满",
+    "switch_meta_busy_on_issue": "正在处理本任务",
+    "switch_meta_offline": "离线",
+    "switch_footer_run_only": "仅切换本次排队执行，不修改原评论与负责人。",
+    "switch_footer_updates_assignee": "切换本次执行，并同步将负责人更改为所选智能体。",
+    "switch_no_other_agents": "没有其他可用的智能体。",
+    "switch_success": "已切换至 {{name}} 执行",
+    "switch_coalesced": "已合并至 {{name}} 的排队运行",
+    "switch_already_started": "{{name}} 已开始执行，未切换",
+    "switch_target_pending": "{{name}} 在当前讨论已有即将启动的运行",
+    "switch_forbidden": "你没有权限调用该智能体。",
+    "switch_failed": "切换智能体失败。",
+    "reassigned_to_agent": "已切换至 {{name}}"
   },
   "working_filter_error": {
     "title": "无法加载智能体正在处理的任务"
@@ -452,7 +479,11 @@
     "previous": "上一个任务",
     "next": "下一个任务",
     "open_full_page": "打开完整页面",
-    "close": "关闭预览"
+    "close": "关闭预览",
+    "open": "预览",
+    "click_key": "点击",
+    "conversation_scope": "本对话的任务",
+    "resize": "调整预览宽度"
   },
   "detail": {
     "metadata_close": "关闭元数据",
@@ -621,7 +652,13 @@
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 条新评论",
     "quiet_runs_other": "运行了 {{count}} 次，均未发表评论",
-    "quiet_runs_mixed_other": "{{count}} 次运行均未发表评论"
+    "quiet_runs_mixed_other": "{{count}} 次运行均未发表评论",
+    "filter_label": "筛选时间线",
+    "filter_all": "全部",
+    "filter_comments": "仅评论",
+    "filter_activity": "系统动态",
+    "quiet_run_single": "完成了静默运行（无评论）",
+    "quiet_runs_summary_other": "含 {{count}} 次静默运行"
   },
   "activity": {
     "created": "创建了这个任务",
@@ -691,7 +728,10 @@
     "task_completed_single": "完成了运行",
     "task_failed_single": "运行失败",
     "wakeup_child_done_all_single": "子任务已结束",
-    "wakeup_child_done_stage_single": "第 {{stage}} 阶段的子任务已结束"
+    "wakeup_child_done_stage_single": "第 {{stage}} 阶段的子任务已结束",
+    "summary_status_to": "状态改为 {{status}}",
+    "summary_handed_off": "交给了 {{name}}",
+    "summary_assigned_to": "分配给 {{name}}"
   },
   "comment": {
     "add_reaction": "添加表情回应",
@@ -800,7 +840,24 @@
     "actions_label": "评论操作",
     "create_issue_from_selection": "用选中内容创建子任务",
     "guest_placeholder": "回复... 可以 @ 成员",
-    "guest_hint": "访客不能 @ 智能体，也不能分配任务给智能体"
+    "guest_hint": "访客不能 @ 智能体，也不能分配任务给智能体",
+    "fold": {
+      "show_all": "展开全部",
+      "collapse_body": "收起正文",
+      "collapse_short": "收起",
+      "approx_chars": "约 {{value}} 字",
+      "approx_words": "约 {{value}} 词"
+    },
+    "reader": {
+      "open_button": "阅读模式",
+      "open_action": "在阅读模式中打开",
+      "dialog_label": "{{name}} 的评论 · 阅读模式",
+      "reading_minutes": "约 {{minutes}} 分钟阅读",
+      "go_to_reply": "去回复",
+      "find_action": "正文内查找",
+      "locate_action": "定位到评论",
+      "close_action": "关闭"
+    }
   },
   "reply": {
     "recipients_changed": "回复目标已变更。重新发送前请先确认接收方。",

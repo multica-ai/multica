@@ -12,7 +12,8 @@
     "cancel": "Cancel",
     "history": "History",
     "more": "More",
-    "copy_link": "Copy link"
+    "copy_link": "Copy link",
+    "open_folder": "Open folder"
   },
   "errors": {
     "move": "Couldn't move item",
@@ -37,7 +38,17 @@
     "more": "More actions for {{title}}",
     "empty": "No docs yet",
     "new_doc_in": "New doc in {{title}}",
-    "empty_folder": "Empty folder"
+    "empty_folder": "Empty folder",
+    "settings": "Display settings",
+    "sort_label": "Order",
+    "sort_manual": "Team order (manual)",
+    "sort_name": "Name (A–Z)",
+    "sort_updated": "Recently updated",
+    "sort_created": "Created date",
+    "show_count": "Show doc count",
+    "collapse_all": "Collapse all",
+    "expand_all": "Expand all",
+    "folder_name_placeholder": "Folder name..."
   },
   "editor": {
     "placeholder": "Write, or type / for commands...",

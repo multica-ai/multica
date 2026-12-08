@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 	"github.com/multica-ai/multica/server/pkg/skillbundle"
@@ -200,6 +201,12 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
 	}
+	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
+	// inherited MULTICA_* variables from the run, so the CLI the agent calls
+	// would lose it. Forward it explicitly (MUL-10770).
+	if bundle := os.Getenv(httptransport.CABundleEnv); bundle != "" {
+		env[httptransport.CABundleEnv] = bundle
+	}
 	if task.QuickCreatePrompt != "" {
 		assigneeType, assigneeID := "agent", task.AgentID
 		if task.SquadID != "" {
@@ -314,11 +321,20 @@ func antigravitySupplementHookCommand(env *execenv.Environment) ([]string, bool)
 }
 
 // workdirSupplementHookCommand gates hook-based steering. The provider's hooks
-// file lands in the workdir, so steering is offered only for daemon-managed
-// workdirs, never inside a user's own directory or worktree, and only when the
-// workdir has no hooks file of its own.
+// file lands in the workdir, so steering is offered for daemon-managed workdirs
+// and for a local worktree run from the worktree root, never inside a user's
+// own directory, and only when the workdir has no hooks file of its own.
+//
+// The worktree is a disposable checkout inside the env root. The hooks file
+// stays out of the agent's commits through the agent's git excludes, and is
+// removed before Finalize commits (removeLocalWorktreeSupplementHooks). A cwd
+// below the worktree root (a resource pointing at a subdirectory) stays
+// excluded: there the CLI may look for project hooks at the repository root.
 func workdirSupplementHookCommand(env *execenv.Environment, installable func(string) error, helperArg string) ([]string, bool) {
-	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory || env.LocalWorktree != nil {
+	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory {
+		return nil, false
+	}
+	if wt := env.LocalWorktree; wt != nil && (wt.Path == "" || filepath.Clean(env.WorkDir) != filepath.Clean(wt.Path)) {
 		return nil, false
 	}
 	if installable(env.WorkDir) != nil {
@@ -329,6 +345,36 @@ func workdirSupplementHookCommand(env *execenv.Environment, installable func(str
 		return nil, false
 	}
 	return []string{executable, helperArg}, true
+}
+
+// localWorktreeSupplementHooksFile returns the managed hooks file, relative to
+// the worktree root, that a steerable run installs in a local worktree, or ""
+// when the run installs none there. workdirSupplementHookCommand guarantees the
+// run's cwd is the worktree root.
+func localWorktreeSupplementHooksFile(provider string, env *execenv.Environment, hookCommand []string) string {
+	if len(hookCommand) == 0 || env == nil || env.LocalWorktree == nil {
+		return ""
+	}
+	switch provider {
+	case "cursor":
+		return agent.CursorHooksFile
+	case "antigravity":
+		return agent.AntigravityHooksFile
+	}
+	return ""
+}
+
+// removeLocalWorktreeSupplementHooks deletes the managed hooks file before
+// Finalize commits the worktree. The provider removes it when its process
+// exits, but a run whose provider has not returned by the drain deadline
+// reaches Finalize first, and Finalize's `git add -A` does not use the agent's
+// excludes. The gate refused any hooks file of the repository's own, so the
+// file at this path is the run's.
+func removeLocalWorktreeSupplementHooks(workDir, hooksFile string) error {
+	if err := os.Remove(filepath.Join(workDir, filepath.FromSlash(hooksFile))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func defaultExecutionEnvironmentCommand() ([]string, error) {
@@ -6211,7 +6257,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		}
 	}()
 
-	result, err := d.runner.run(runCtx, task, provider, slot.index, taskLog)
+	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -7076,10 +7122,15 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 // local_directory task gets a new worktree (#9062). An empty or unavailable
 // store must still drop the resume, even when the cwd matches (#6806).
 // Antigravity keeps every conversation under its global app data directory
-// (<app data dir>/brain/<conversation id>), not under the cwd, so a follow-up
-// in a new workdir can still pass `--conversation` (#11316). If agy cannot load
-// the id after all, the run reports no session and the fresh-session retry
-// covers it.
+// (<app data dir>/brain/<conversation id>), so the session id itself remains
+// loadable after a worktree change (#11316). Its command runner does not:
+// run_command stays bound to the conversation's original workspace, and
+// neither process cwd nor --add-dir re-anchors it. Resuming in a replacement
+// worktree then fails with "no such directory" for the finalized prior path
+// (#12153). The gate therefore requires the same existing directory; the
+// usual continuity notice covers a dropped resume. If agy cannot load a
+// same-cwd id after all, the run reports no session and the fresh-session
+// retry covers it.
 // Codex also has a conversation-scoped store for local_directory tasks. A
 // continued worktree may use a new cwd while retaining its branch and rollout.
 // Managed Codex tasks still require the same existing directory.
@@ -7275,8 +7326,11 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 	var reachable bool
 	if providerUsesPiSessionFile(provider) {
 		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
-	} else if provider == "hermes" || provider == "antigravity" {
+	} else if provider == "hermes" {
 		reachable = sessionHomeReachable
+	} else if provider == "antigravity" {
+		// Session metadata is global, but tools keep the original workspace.
+		reachable = sessionHomeReachable && sameExistingDir(envWorkDir, task.PriorWorkDir)
 	} else if provider == "codex" && codexWorktreeResumeEligible {
 		reachable = sessionHomeReachable
 	} else if transcriptMigrated {
@@ -8489,7 +8543,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 
 	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
-	defer stopPrepareLease()
+	defer func() {
+		stopPrepareLease()
+	}()
 
 	if err := d.ensureTaskSkillBundles(prepareCtx, &task); err != nil {
 		return TaskResult{}, err
@@ -8940,6 +8996,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Task:                  taskCtx,
 		}
 		if localAssignment.UsesWorktree() {
+			if err := prepareCtx.Err(); err != nil {
+				return TaskResult{}, err
+			}
 			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
 			// Take the per-path mutex for the snapshot alone, then hand it
 			// straight back — long enough to read a consistent tree, short
@@ -8952,54 +9011,115 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// Snapshotting underneath a running in_place task would capture a
 			// half-written tree plus that task's in-flight sidecars.
 			//
-			// The wait gets the same visibility plumbing as the in-place
-			// acquire in acquireLocalDirectoryLockIfNeeded, because the holder
-			// can be an in-place task that runs for hours: without the status
-			// update the user sees a bare "preparing" with no hint the task is
-			// queued behind the directory, and without the poller a task the
-			// user cancels keeps its daemon slot pinned until the prepare
-			// timeout — the run-phase cancellation watcher only starts after
-			// launch. The prepare-lease extender is already running for this
-			// whole phase, so only status, accounting, and cancellation are
-			// mirrored here.
-			waitCtx, waitCancel := context.WithCancel(prepareCtx)
-			defer waitCancel()
-			pollInterval := d.cancelPollInterval
-			if pollInterval == 0 {
-				pollInterval = 5 * time.Second
-			}
-			// LocalPathLocker invokes onWait synchronously, in this goroutine,
-			// at most once per Acquire — see the in-place call site.
-			waitCounted := false
-			release, lockErr := d.localPathLocks.Acquire(waitCtx, localAssignment.RealPath, task.ID, func(holder string) {
+			// Because an in_place holder can run for tens of minutes, waiting
+			// inside prepareCtx would fail the worktree task at
+			// taskPrepareTimeout (5m) and burn its retries while holding an
+			// execution slot. Park outside prepareCtx instead: disarm the
+			// pre-wait prepare deadline on contention, release the execution
+			// slot while parked, keep the server-side prepare lease alive only
+			// while parked, and start a fresh prepare deadline and lease
+			// extender once the snapshot lock and execution slot are held.
+			//
+			// Cancellation reuses ctx directly — handleTask already runs
+			// watchTaskCancellation on runCtx before invoking runTask, so
+			// starting a second watcher here would keep polling alongside it
+			// and race on server-side cancellation.
+			slotLease := taskSlotLeaseFromContext(ctx)
+			var (
+				waitCounted   bool
+				stopWaitLease func()
+				release       func()
+				lockErr       error
+			)
+			defer func() {
+				if stopWaitLease != nil {
+					stopWaitLease()
+				}
+			}()
+			onWait := func(holder string) {
+				// Retrying the path after capacity becomes available can
+				// contend again. Keep one wait lifecycle while returning the
+				// slot on every conflict.
+				if waitCounted {
+					if slotLease != nil {
+						slotLease.release()
+					}
+					return
+				}
+				// Extend the prepare lease for the parked wait before disarming
+				// the pre-wait prepare deadline so there is no gap in lease
+				// renewal while parked, while ordinary unparked prepare steps
+				// still stop renewing at taskPrepareTimeout.
+				stopWaitLease = d.startTaskPrepareLeaseExtender(ctx, task, taskLog)
+				cancelPrepare()
+				stopPrepareLease()
 				d.resourceWaitTasks.Add(1)
 				waitCounted = true
+				if slotLease != nil {
+					slotLease.release()
+				}
 				reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
 				if holder != "" {
 					reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
 				}
 				taskLog.Info("local_directory: worktree snapshot waiting for holder",
 					"holder", holder)
-				if waitErr := d.client.MarkTaskWaitingLocalDirectory(waitCtx, task.ID, reason); waitErr != nil {
+				if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {
 					// Non-fatal: the wait still happens, the UI just won't
 					// show the explicit "waiting" badge.
 					taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
 				}
-				cancelled := d.watchTaskCancellation(waitCtx, task.ID, pollInterval, taskLog)
-				go func() {
-					select {
-					case <-cancelled:
-						waitCancel()
-					case <-waitCtx.Done():
-					}
-				}()
-			})
+			}
+			for {
+				release, lockErr = d.localPathLocks.Acquire(ctx, localAssignment.RealPath, task.ID, onWait)
+				if lockErr != nil {
+					break
+				}
+				if slotLease == nil {
+					break
+				}
+				acquired, acquireErr := slotLease.tryAcquire(ctx)
+				if acquireErr != nil {
+					release()
+					release = nil
+					lockErr = acquireErr
+					break
+				}
+				if acquired {
+					slot = slotLease.index
+					break
+				}
+				// Never hold the path lock while blocking on execution capacity.
+				release()
+				release = nil
+				taskLog.Debug("local_directory: worktree snapshot waiting for execution capacity")
+				if lockErr = slotLease.acquire(ctx); lockErr != nil {
+					break
+				}
+			}
 			if waitCounted {
 				d.resourceWaitTasks.Add(-1)
 			}
 			if lockErr != nil {
+				if stopWaitLease != nil {
+					stopWaitLease()
+				}
 				return TaskResult{}, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
 					localAssignment.AbsPath, lockErr)
+			}
+			if waitCounted {
+				// Start a fresh prepare budget and prepare-scoped lease
+				// extender now that the snapshot lock and execution capacity
+				// are actually held, then stop the parked-wait lease extender.
+				var freshCancel context.CancelFunc
+				prepareCtx, freshCancel = context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
+				defer freshCancel()
+				cancelPrepare = freshCancel
+				stopPrepareLease = d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
+				if stopWaitLease != nil {
+					stopWaitLease()
+					stopWaitLease = nil
+				}
 			}
 			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
 			release()
@@ -9202,6 +9322,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)
 		}
 	}
+	localWorktreeHooksFile := localWorktreeSupplementHooksFile(provider, env, supplementHookCommand)
+	if localWorktreeHooksFile != "" {
+		// Registered after the Finalize defer, so LIFO removes the hooks file
+		// before Finalize commits. A failure aborts the delivery like a failed
+		// sidecar cleanup does.
+		defer func() {
+			if err := removeLocalWorktreeSupplementHooks(env.WorkDir, localWorktreeHooksFile); err != nil {
+				d.logger.Warn("execenv: remove steering hooks file failed", "error", err)
+				env.LocalWorktree.AbortWithReason(fmt.Errorf(
+					"could not remove the steering hooks file from the worktree before committing: %w", err))
+			}
+		}()
+	}
 	if supplementSupported {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityTaskSupplementV1)
 	}
@@ -9396,12 +9529,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	// In the user's repository, keep the runtime brief's rule files out of
-	// the agent's own `git add -A`. After custom env, which may carry its own
-	// GIT_CONFIG_* entries.
+	// In the user's repository, keep the runtime brief's rule files and the
+	// steering hooks file out of the agent's own `git add -A`. After custom
+	// env, which may carry its own GIT_CONFIG_* entries.
+	var agentGitExcludes []string
 	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
-		if err := execenv.ExcludeRuntimeRuleFilesFromGit(agentEnv, env.WorkDir, env.RootDir); err != nil {
-			return TaskResult{}, fmt.Errorf("exclude runtime brief rule files from git: %w", err)
+		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
+	}
+	if localWorktreeHooksFile != "" {
+		agentGitExcludes = append(agentGitExcludes, "/"+localWorktreeHooksFile)
+	}
+	if len(agentGitExcludes) > 0 {
+		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
+			return TaskResult{}, fmt.Errorf("exclude runtime files from git: %w", err)
 		}
 	}
 	if provider == "reasonix" {

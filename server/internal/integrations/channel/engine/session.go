@@ -622,6 +622,11 @@ type BindMediaInput struct {
 	IssueCommandText     string
 	Body                 string
 	MediaRefs            []channel.MediaRef
+	// PersistBody stores Body as the chat message content even when no
+	// attachment marker was replaced. It is for a resolver that rewrote the
+	// body itself, for example to say which attachments are missing. Messages
+	// that created an issue are never rewritten.
+	PersistBody bool
 }
 
 // channelCommandMessageKind marks a durable control-plane turn handled
@@ -912,6 +917,14 @@ func (s *ChatSession) BindMediaRefsWithResult(ctx context.Context, in BindMediaI
 			}
 			return BindMediaResult{}, err
 		}
+	} else if in.PersistBody && !in.IssueID.Valid && in.Body != "" {
+		if err := s.persistMediaBody(ctx, qtx, in, in.Body); err != nil {
+			_ = tx.Rollback(ctx)
+			if clearErr := s.clearMediaPending(ctx, s.q, in); clearErr != nil {
+				return BindMediaResult{}, errors.Join(err, clearErr)
+			}
+			return BindMediaResult{}, err
+		}
 	}
 	if err := s.clearMediaPending(ctx, qtx, in); err != nil {
 		return BindMediaResult{}, err
@@ -1053,6 +1066,9 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 		created = append(created, createdMedia{id: att.ID, ref: ref, filename: filename})
 	}
 	if len(ids) == 0 {
+		if in.PersistBody && !in.IssueID.Valid && in.Body != "" {
+			return s.persistMediaBody(ctx, qtx, in, in.Body)
+		}
 		return nil
 	}
 	if !in.IssueID.Valid {
@@ -1166,18 +1182,23 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 			})
 		}
 	}
-	if body, changed := composeInlineMediaBody(in.Body, replacements); changed {
-		rows, err := qtx.UpdateChatMessageContentForChannelMedia(ctx, db.UpdateChatMessageContentForChannelMediaParams{
-			ID:            in.MessageID,
-			ChatSessionID: in.SessionID,
-			Content:       body,
-		})
-		if err != nil {
-			return fmt.Errorf("update chat message inline media: %w", err)
-		}
-		if rows != 1 {
-			return fmt.Errorf("update chat message inline media: updated %d rows", rows)
-		}
+	if body, changed := composeInlineMediaBody(in.Body, replacements); changed || (in.PersistBody && body != "") {
+		return s.persistMediaBody(ctx, qtx, in, body)
+	}
+	return nil
+}
+
+func (s *ChatSession) persistMediaBody(ctx context.Context, qtx SessionQueries, in BindMediaInput, body string) error {
+	rows, err := qtx.UpdateChatMessageContentForChannelMedia(ctx, db.UpdateChatMessageContentForChannelMediaParams{
+		ID:            in.MessageID,
+		ChatSessionID: in.SessionID,
+		Content:       body,
+	})
+	if err != nil {
+		return fmt.Errorf("update chat message inline media: %w", err)
+	}
+	if rows != 1 {
+		return fmt.Errorf("update chat message inline media: updated %d rows", rows)
 	}
 	return nil
 }

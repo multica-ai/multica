@@ -177,6 +177,10 @@
       "full": "Taille réelle",
       "hint": "Les miniatures raccourcissent les longs fils ; cliquez sur une image pour l’afficher en taille réelle."
     },
+    "auto_fold_comments": {
+      "title": "Replier automatiquement les longs commentaires",
+      "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés."
+    },
     "comments_title": "Commentaires et discussion",
     "inbox_title": "Boîte de réception",
     "inbox_bar": {
@@ -955,7 +959,7 @@
         "to_delete_title": "Supprimés avec votre compte",
         "to_delete_hint": "Vous êtes le seul membre de ces espaces de travail.",
         "to_leave_title": "Espaces de travail que vous quittez",
-        "to_leave_hint": "Ce que vous y avez écrit reste, attribué à \"Utilisateur supprimé\".",
+        "to_leave_hint": "Ce que vous y avez écrit reste, mais votre nom n'apparaît plus comme auteur.",
         "private_data": "Vos discussions privées, autorisations personnelles et jetons sont supprimés.",
         "sign_out": "Vous êtes déconnecté sur tous vos appareils.",
         "continue": "Continuer",
@@ -1357,7 +1361,6 @@
     "deleted_agent": "Agent supprimé",
     "loading": "Chargement…",
     "empty_title": "Aucun bot connecté pour l'instant",
-    "identity_label": "Identifiant de personnel associé : {{identity}}",
     "disconnect": "Déconnecter",
     "disconnecting": "Déconnexion…",
     "disconnect_confirm_title": "Déconnecter ce bot DingTalk ?",

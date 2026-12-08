@@ -41,7 +41,34 @@
     "steer_resend_failed": "새 실행으로 보내지 못했습니다.",
     "steer_step": "{{name}} 님이 메시지 추가함",
     "steer_step_read": "읽음",
-    "show_earlier_other": "이전 {{count}}단계 보기"
+    "show_earlier_other": "이전 {{count}}단계 보기",
+    "queued_offline": "{{name}} 온라인 상태를 기다리는 중입니다.",
+    "queued_busy_same_issue": "이 이슈에서 {{name}}의 현재 실행이 끝나기를 기다리는 중입니다.",
+    "queued_runtime_full": "{{name}} 런타임의 여유 슬롯을 기다리는 중입니다.",
+    "queued_agent_busy": "여유 슬롯 대기 중({{name}}이(가) 다른 작업을 처리 중입니다).",
+    "switch_agent": "에이전트 전환",
+    "switch_agent_short": "전환",
+    "switching_agent": "전환 중...",
+    "switch_search_placeholder": "에이전트 검색...",
+    "switch_group_available": "지금 사용 가능",
+    "switch_group_busy": "사용 중(전환 후에도 대기)",
+    "switch_group_offline": "오프라인",
+    "switch_meta_available": "유휴",
+    "switch_meta_available_slots": "여유 · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "사용 중 {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "런타임 가득 참",
+    "switch_meta_busy_on_issue": "이 이슈 실행 중",
+    "switch_meta_offline": "오프라인",
+    "switch_footer_run_only": "이 대기 중인 실행만 전환하며 댓글과 담당자는 변경되지 않습니다.",
+    "switch_footer_updates_assignee": "이 실행을 전환하고 이슈 담당자도 함께 변경합니다.",
+    "switch_no_other_agents": "다른 사용 가능한 에이전트가 없습니다.",
+    "switch_success": "{{name}}(으)로 전환했습니다",
+    "switch_coalesced": "{{name}}의 대기 중인 실행에 병합했습니다",
+    "switch_already_started": "{{name}}이(가) 이미 실행을 시작했습니다",
+    "switch_target_pending": "{{name}}은(는) 이 스레드에서 이미 시작 중인 실행이 있습니다",
+    "switch_forbidden": "이 에이전트를 실행할 권한이 없습니다.",
+    "switch_failed": "에이전트를 전환할 수 없습니다.",
+    "reassigned_to_agent": "{{name}}(으)로 전환됨"
   },
   "working_filter_error": {
     "title": "에이전트가 작업 중인 태스크를 불러오지 못했습니다"
@@ -452,7 +479,11 @@
     "previous": "이전 태스크",
     "next": "다음 태스크",
     "open_full_page": "전체 페이지로 열기",
-    "close": "미리보기 닫기"
+    "close": "미리보기 닫기",
+    "open": "미리보기",
+    "click_key": "클릭",
+    "conversation_scope": "이 채팅의 태스크",
+    "resize": "미리보기 너비 조절"
   },
   "detail": {
     "metadata_close": "메타데이터 닫기",
@@ -621,7 +652,13 @@
     "jump_to_latest": "최신으로 이동",
     "new_comments_other": "새 댓글 {{count}}개",
     "quiet_runs_other": "{{count}}회 실행, 댓글 없음",
-    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회"
+    "quiet_runs_mixed_other": "댓글 없는 실행 {{count}}회",
+    "filter_label": "타임라인 필터",
+    "filter_all": "전체",
+    "filter_comments": "댓글",
+    "filter_activity": "활동",
+    "quiet_run_single": "댓글 없이 실행을 마쳤습니다",
+    "quiet_runs_summary_other": "무응답 실행 {{count}}회"
   },
   "activity": {
     "created": "이 태스크를 만들었습니다",
@@ -691,7 +728,10 @@
     "task_completed_single": "실행을 완료했습니다",
     "task_failed_single": "실행 실패",
     "wakeup_child_done_all_single": "하위 이슈가 완료되었습니다",
-    "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다"
+    "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다",
+    "summary_status_to": "상태: {{status}}",
+    "summary_handed_off": "{{name}}에게 인계",
+    "summary_assigned_to": "{{name}}에게 할당"
   },
   "comment": {
     "add_reaction": "반응 추가",
@@ -800,7 +840,24 @@
     "actions_label": "댓글 작업",
     "create_issue_from_selection": "선택한 내용으로 하위 태스크 만들기",
     "guest_placeholder": "답글… 멤버를 @ 할 수 있습니다",
-    "guest_hint": "게스트는 에이전트를 @ 하거나 작업을 배정할 수 없습니다"
+    "guest_hint": "게스트는 에이전트를 @ 하거나 작업을 배정할 수 없습니다",
+    "fold": {
+      "show_all": "전체 보기",
+      "collapse_body": "접기",
+      "collapse_short": "접기",
+      "approx_chars": "약 {{value}}자",
+      "approx_words": "약 {{value}}단어"
+    },
+    "reader": {
+      "open_button": "읽기 모드",
+      "open_action": "읽기 모드로 열기",
+      "dialog_label": "{{name}}의 댓글 · 읽기 모드",
+      "reading_minutes": "약 {{minutes}}분 소요",
+      "go_to_reply": "답글 쓰기",
+      "find_action": "댓글 내 검색",
+      "locate_action": "댓글로 이동",
+      "close_action": "닫기"
+    }
   },
   "reply": {
     "recipients_changed": "답글 대상이 변경되었습니다. 받는 사람을 확인한 뒤 다시 보내 주세요.",

@@ -9,11 +9,15 @@ export function createEnDict(): LandingDict {
     label: "FAQ",
     headline: "Questions & answers.",
     items: [
-      { question: "Can I chat with an agent from WeChat?", answer: "Yes. Open an agent you own, choose Add messaging channel under Messaging, pick WeChat, and scan the QR code with your own WeChat. Private messages from the scanning account run with your workspace permissions, and replies and supported attachments return to the same conversation. Group chats are not supported; self-hosted servers must enable the WeChat integration." },
+      {
+        question: "How is this different from just using coding agents directly?",
+        answer:
+          "Personal CLIs like Antigravity, Claude Code, and Codex speed up solo coding, but prompts, progress, and context stay trapped in private terminals. Multica gives engineering teams a shared workspace across 31 coding tools — with shared issues, scheduled background checks, run logs, and human review on your own machines or in the cloud.",
+      },
       {
         question: "What coding agents does Multica support?",
         answer:
-          "Multica supports 31 coding tools out of the box: Amp, Antigravity, Claude Code, CodeBuddy, CodeArts, Codex, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, and ZCode. The daemon auto-detects whichever CLIs you already have installed and registers a runtime for each one. Since the source code is public, you can also add your own backends. Self-hosted deployments can also configure Qoder Cloud Agents as a managed remote runtime for issue runs, using a Qoder PAT and an existing agent in Qoder Cloud Agents.",
+          "Multica supports 31 coding tools out of the box: Antigravity, Claude Code, Codex, Amp, CodeBuddy, CodeArts, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, and ZCode. The daemon auto-detects whichever CLIs you already have installed and registers a runtime for each one. Since the source code is public, you can also add your own backends. Self-hosted deployments can also configure Qoder Cloud Agents as a managed remote runtime for issue runs, using a Qoder PAT and an existing agent in Qoder Cloud Agents.",
       },
       {
         question: "Do I need to self-host, or is there a cloud version?",
@@ -23,16 +27,10 @@ export function createEnDict(): LandingDict {
       {
         question: "Can I use Multica commercially?",
         answer:
-          "Yes. Using Multica inside your own organization is free, including self-hosting it for your whole team. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
+          "Yes. Using Multica inside your own organization is free, including self-hosting the official Docker images for your whole team. For now, that covers every feature in the images. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
       },
       {
-        question:
-          "How is this different from just using coding agents directly?",
-        answer:
-          "Coding agents are great at executing. Multica adds the management layer: task queues, team coordination, skill reuse, runtime monitoring, and a unified view of what every agent is doing. Think of it as the project manager for your agents.",
-      },
-      {
-        question: "Can agents work on long-running tasks autonomously?",
+        question: "Can agents work on long-running tasks in the background?",
         answer:
           "Yes. Multica manages the full task lifecycle \u2014 enqueue, claim, execute, complete or fail. Agents report blockers proactively and stream progress in real time. You can check in whenever you want or let them run overnight.",
       },
@@ -168,6 +166,13 @@ export function createEnDict(): LandingDict {
           "Attribution: if you build on Multica\u2019s backend, daemon, or CLI without the Multica interface, keep the copyright and NOTICE information, and state in your user-facing documentation that your product is built on Multica, with a link to the [GitHub repository](https://github.com/multica-ai/multica).",
           "Forks: publishing the source code of a fork is not a hosted service and needs no commercial license. Anyone who operates a hosted service from that fork needs their own.",
           "A commercial license and a branding waiver are separate grants. One does not include the other.",
+        ],
+      },
+      {
+        heading: "Features in the official images",
+        paragraphs: [
+          "The official Docker images and the desktop app include some features whose code lives in the server/ee and packages/ee directories, such as project folders. These files have [their own license](https://github.com/multica-ai/multica/blob/main/server/ee/LICENSE). For now they are free to use and modify with no license key, on the same terms as the rest of Multica: self-hosting the official images inside your organization, these features included, is free, and offering them to others needs a commercial license.",
+          "A later release may require a license key for these features. That will apply only from that release on; a release you already run keeps the terms it shipped with.",
         ],
       },
       {
@@ -4618,7 +4623,7 @@ export function createEnDict(): LandingDict {
   contactSales: {
     pageTitle: "Contact Sales",
     pageDescription:
-      "Talk to the Multica team about rolling out human + agent workflows at your company.",
+      "Talk to the Multica team about bringing your engineering team and coding agents onto one workspace.",
     eyebrow: "Contact Sales",
     title: "Let’s understand your needs",
     fields: {

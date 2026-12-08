@@ -68,6 +68,7 @@ In the execution log you can:
 
 - Click **View transcript** on a row to see the agent's messages, tool calls, and error output. For a run still in progress the transcript keeps streaming while the dialog stays open, and a **Newest first** toggle flips the event order.
 - Stop runs that are queued, starting, waiting for a local directory, or working.
+- **Switch agent** on a `queued` issue run (also available on the inline comment run row and in the issue header's live run chip) to hand it to another eligible agent without cancelling and posting a new `@mention`. Agents are grouped into **Available now**, **Busy (will still queue)**, and **Offline**. Comment-triggered runs keep the original comment and issue assignee unchanged; switching a direct-assignment run also updates the issue assignee. If the run has already started, the switch is declined without interrupting it.
 - Retry a failed or cancelled run.
 
 The diagram below maps every state transition in a run's lifecycle, including the retry path after failure and cancellation while queued or running. Select any state to inspect its transitions.

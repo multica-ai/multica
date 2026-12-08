@@ -25,8 +25,7 @@
       "title": "无匹配",
       "with_query": "没有 skill 匹配 \"{{query}}\"{{filterSuffix}}。",
       "with_query_filter_suffix": "（在当前筛选下）",
-      "filter_only": "当前筛选下没有匹配的 skill。",
-      "try_different": " 换个关键词试试。"
+      "filter_only": "当前筛选下没有匹配的 skill。"
     },
     "list_error": {
       "title": "无法加载 skill",

@@ -129,7 +129,7 @@ describe("DeleteAccountDialog", () => {
     expect(await screen.findByText("Solo Lab")).toBeInTheDocument();
     expect(screen.getByText("Deleted with your account")).toBeInTheDocument();
     expect(screen.getByText("Shared Team")).toBeInTheDocument();
-    expect(screen.getByText('What you wrote there stays, shown as "Deleted user".')).toBeInTheDocument();
+    expect(screen.getByText('What you wrote there stays, but no longer shows your name as the author.')).toBeInTheDocument();
     expect(screen.getByText("You're signed out on every device.")).toBeInTheDocument();
 
     await continueFromReview(user);

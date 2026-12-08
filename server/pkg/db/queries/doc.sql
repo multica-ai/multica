@@ -8,7 +8,7 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('workspace_id')::uuid::te
 -- name: ListDocFolders :many
 SELECT * FROM doc_folder
 WHERE workspace_id = $1
-ORDER BY lower(title), created_at;
+ORDER BY position ASC NULLS LAST, lower(title), created_at;
 
 -- name: GetDocFolder :one
 SELECT * FROM doc_folder
@@ -25,9 +25,28 @@ WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
 
 -- name: MoveDocFolder :one
-UPDATE doc_folder SET parent_id = sqlc.narg('parent_id'), updated_at = now()
+UPDATE doc_folder SET parent_id = sqlc.narg('parent_id'), position = NULL, updated_at = now()
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
+
+-- name: BumpUnlistedDocFolderPositions :exec
+UPDATE doc_folder
+SET position = GREATEST(position, 0) + @pos_offset::double precision
+WHERE workspace_id = @workspace_id
+  AND parent_id IS NOT DISTINCT FROM sqlc.narg('parent_id')
+  AND position IS NOT NULL
+  AND NOT (id = ANY(@ids::uuid[]));
+
+-- name: ReorderDocFolders :execrows
+UPDATE doc_folder f
+SET parent_id = sqlc.narg('parent_id'),
+    position = u.pos,
+    updated_at = now()
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest(@ids::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE f.id = u.id AND f.workspace_id = @workspace_id;
 
 -- name: CountDocFolderChildren :one
 SELECT (
@@ -39,9 +58,9 @@ SELECT (
 DELETE FROM doc_folder WHERE id = $1 AND workspace_id = $2;
 
 -- name: ListDocs :many
-SELECT id, workspace_id, folder_id, title, revision, version_count,
+SELECT id, workspace_id, folder_id, title, position, revision, version_count,
 created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
-FROM doc WHERE workspace_id = $1 ORDER BY lower(title), created_at;
+FROM doc WHERE workspace_id = $1 ORDER BY position ASC NULLS LAST, lower(title), created_at;
 
 -- name: GetDoc :one
 SELECT * FROM doc
@@ -77,9 +96,28 @@ RETURNING *;
 -- name: MoveDoc :one
 -- A move is not an edit: revision and updated_at stay put so an open editor
 -- does not see a conflict and the doc does not jump in "recently edited".
-UPDATE doc SET folder_id = sqlc.narg('folder_id')
+UPDATE doc SET folder_id = sqlc.narg('folder_id'), position = NULL
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
+
+-- name: BumpUnlistedDocPositions :exec
+UPDATE doc
+SET position = GREATEST(position, 0) + @pos_offset::double precision
+WHERE workspace_id = @workspace_id
+  AND folder_id IS NOT DISTINCT FROM sqlc.narg('folder_id')
+  AND position IS NOT NULL
+  AND NOT (id = ANY(@ids::uuid[]));
+
+-- name: ReorderDocs :execrows
+-- Reordering or moving a doc is not a content edit: revision and updated_at stay put.
+UPDATE doc d
+SET folder_id = sqlc.narg('folder_id'),
+    position = u.pos
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest(@ids::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE d.id = u.id AND d.workspace_id = @workspace_id;
 
 -- name: DeleteDoc :exec
 WITH v AS (DELETE FROM doc_version WHERE doc_version.doc_id = @id AND doc_version.workspace_id = @workspace_id),
