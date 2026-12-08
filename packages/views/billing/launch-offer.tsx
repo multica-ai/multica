@@ -178,6 +178,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
             <DialogTitle className="text-title-sm font-semibold text-balance text-background">
               {t(($) => $.launch.headline)}
             </DialogTitle>
+            <p className="text-label text-balance opacity-70">{t(($) => $.launch.subtitle)}</p>
           </div>
           <div aria-hidden="true" className="grid shrink-0 grid-cols-4 gap-1.5">
             {Array.from({ length: 16 }, (_, i) => (

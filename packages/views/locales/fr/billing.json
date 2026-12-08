@@ -371,7 +371,8 @@
   },
   "launch": {
     "eyebrow": "Free · Pro · Business",
-    "headline": "Un prix par membre. Agents et runtimes illimités.",
+    "headline": "Découvrez les offres Multica",
+    "subtitle": "Votre espace de travail est sur Free ; les agents et les runtimes restent illimités.",
     "trial_title_one": "Essayez Business gratuitement pendant {{count}} jour",
     "trial_title_other": "Essayez Business gratuitement pendant {{count}} jours",
     "trial_body": "Aucune carte requise. Inclut les projets privés et l’accès par membre.",

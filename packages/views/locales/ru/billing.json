@@ -395,7 +395,8 @@
   },
   "launch": {
     "eyebrow": "Free · Pro · Business",
-    "headline": "Оплата за участника. Агенты и среды выполнения без ограничений.",
+    "headline": "Представляем тарифы Multica",
+    "subtitle": "Рабочее пространство на тарифе Free; агенты и среды выполнения по-прежнему без ограничений.",
     "trial_title_one": "Попробуйте Business бесплатно {{count}} день",
     "trial_title_few": "Попробуйте Business бесплатно {{count}} дня",
     "trial_title_many": "Попробуйте Business бесплатно {{count}} дней",

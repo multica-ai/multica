@@ -359,7 +359,8 @@
   },
   "launch": {
     "eyebrow": "Free · Pro · Business",
-    "headline": "メンバー単位の料金で、エージェントとランタイムは無制限",
+    "headline": "Multica に料金プランが登場",
+    "subtitle": "このワークスペースは Free プランです。エージェントとランタイムは引き続き無制限です。",
     "trial_title_other": "Business を {{count}} 日間無料でお試し",
     "trial_body": "カード登録は不要です。プライベートプロジェクトとメンバー単位のアクセスを利用できます。",
     "unchanged_title": "上限はまだ適用されていません",
