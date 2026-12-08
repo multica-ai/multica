@@ -129,52 +129,6 @@ func (q *Queries) ClearIssueDuplicatesOf(ctx context.Context, arg ClearIssueDupl
 	return items, nil
 }
 
-const countCreatedIssueAssignees = `-- name: CountCreatedIssueAssignees :many
-SELECT
-  assignee_type,
-  assignee_id,
-  COUNT(*)::bigint as frequency
-FROM issue
-WHERE workspace_id = $1
-  AND creator_id = $2
-  AND creator_type = 'member'
-  AND assignee_type IS NOT NULL
-  AND assignee_id IS NOT NULL
-GROUP BY assignee_type, assignee_id
-`
-
-type CountCreatedIssueAssigneesParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	CreatorID   pgtype.UUID `json:"creator_id"`
-}
-
-type CountCreatedIssueAssigneesRow struct {
-	AssigneeType pgtype.Text `json:"assignee_type"`
-	AssigneeID   pgtype.UUID `json:"assignee_id"`
-	Frequency    int64       `json:"frequency"`
-}
-
-// Count assignees on issues created by a specific user.
-func (q *Queries) CountCreatedIssueAssignees(ctx context.Context, arg CountCreatedIssueAssigneesParams) ([]CountCreatedIssueAssigneesRow, error) {
-	rows, err := q.db.Query(ctx, countCreatedIssueAssignees, arg.WorkspaceID, arg.CreatorID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []CountCreatedIssueAssigneesRow{}
-	for rows.Next() {
-		var i CountCreatedIssueAssigneesRow
-		if err := rows.Scan(&i.AssigneeType, &i.AssigneeID, &i.Frequency); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const countIssues = `-- name: CountIssues :one
 SELECT count(*) FROM issue i
 WHERE i.workspace_id = $1
@@ -1075,20 +1029,6 @@ func (q *Queries) GetIssueRefInWorkspace(ctx context.Context, arg GetIssueRefInW
 	return i, err
 }
 
-const getIssueTriageState = `-- name: GetIssueTriageState :one
-SELECT triage_state FROM issue WHERE id = $1
-`
-
-// Answers "is this issue in Triage" for the queue door, which runs immediately
-// before an INSERT and must see the status its own transaction wrote. NULL is
-// an ordinary issue.
-func (q *Queries) GetIssueTriageState(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, getIssueTriageState, id)
-	var triage_state pgtype.Text
-	err := row.Scan(&triage_state)
-	return triage_state, err
-}
-
 const issueHasDuplicates = `-- name: IssueHasDuplicates :one
 
 SELECT EXISTS (
@@ -1768,6 +1708,60 @@ func (q *Queries) LockIssueDuplicateKey(ctx context.Context, dollar_1 string) er
 	return err
 }
 
+const lockIssueForAssigneeReassign = `-- name: LockIssueForAssigneeReassign :one
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
+WHERE id = $1::uuid
+  AND workspace_id = $2::uuid
+FOR UPDATE
+`
+
+type LockIssueForAssigneeReassignParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Locks the issue row inside a queued-task reassignment transaction so we check
+// the live assignee (not a stale pre-tx read) before updating ownership.
+func (q *Queries) LockIssueForAssigneeReassign(ctx context.Context, arg LockIssueForAssigneeReassignParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, lockIssueForAssigneeReassign, arg.ID, arg.WorkspaceID)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
 const lockIssueForChannelMediaBind = `-- name: LockIssueForChannelMediaBind :one
 SELECT id FROM issue
 WHERE id = $1 AND workspace_id = $2
@@ -1974,26 +1968,40 @@ func (q *Queries) MarkIssueFirstExecuted(ctx context.Context, id pgtype.UUID) (M
 }
 
 const materializeIssueChannelMediaMarkdown = `-- name: MaterializeIssueChannelMediaMarkdown :one
-UPDATE issue
-SET description = CASE
-        WHEN $1::text IS NOT NULL
-             AND COALESCE(description, '') = $1::text
-            THEN $2::text
-        WHEN description IS NULL OR description = '' THEN $3
-        ELSE description || E'\n\n' || $3
-    END,
-    revision = revision + 1,
-    description_revision = description_revision + 1,
+WITH candidate AS MATERIALIZED (
+    -- Locked as the UPDATE below would lock it, so the result is computed
+    -- from the row being written rather than the statement's snapshot.
+    SELECT
+        src.id,
+        COALESCE(src.description, '') AS current_description,
+        CASE
+            WHEN $2::text IS NOT NULL
+                 AND COALESCE(src.description, '') = $2::text
+                THEN $3::text
+            WHEN src.description IS NULL OR src.description = '' THEN $4::text
+            ELSE src.description || E'\n\n' || $4::text
+        END AS next_description
+    FROM issue AS src
+    WHERE src.id = $5
+      AND src.workspace_id = $6
+    FOR NO KEY UPDATE
+)
+UPDATE issue AS i
+SET description = c.next_description,
+    revision = i.revision + 1,
+    description_revision = i.description_revision + 1,
     updated_at = now()
-WHERE id = $4
-  AND workspace_id = $5
-RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM candidate c
+WHERE i.id = c.id
+  AND char_length(c.next_description) <= GREATEST($1::int, char_length(c.current_description))
+RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 `
 
 type MaterializeIssueChannelMediaMarkdownParams struct {
+	MaxChars        int32       `json:"max_chars"`
 	BaseDescription pgtype.Text `json:"base_description"`
 	Description     string      `json:"description"`
-	Markdown        pgtype.Text `json:"markdown"`
+	Markdown        string      `json:"markdown"`
 	ID              pgtype.UUID `json:"id"`
 	WorkspaceID     pgtype.UUID `json:"workspace_id"`
 }
@@ -2005,8 +2013,13 @@ type MaterializeIssueChannelMediaMarkdownParams struct {
 // preserving user-authored bytes takes precedence over layout fidelity.
 // This is asynchronous system materialization, not a new user action, so it
 // intentionally preserves last_activity_at while still advancing revision.
+// The result is held to the description limit (max_chars, from
+// fieldlimit.IssueDescriptionMaxChars), allowing one that does not grow a
+// description already over it. When it does not fit, no row is returned: the
+// attachments stay linked to the issue, only their Markdown is left out.
 func (q *Queries) MaterializeIssueChannelMediaMarkdown(ctx context.Context, arg MaterializeIssueChannelMediaMarkdownParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, materializeIssueChannelMediaMarkdown,
+		arg.MaxChars,
 		arg.BaseDescription,
 		arg.Description,
 		arg.Markdown,
@@ -2292,6 +2305,66 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.Stage,
 		arg.DuplicateOfIssueID,
 	)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
+const updateIssueAssigneeToAgent = `-- name: UpdateIssueAssigneeToAgent :one
+UPDATE issue
+SET assignee_type = 'agent',
+    assignee_id = $1::uuid,
+    revision = revision + CASE WHEN assignee_type IS DISTINCT FROM 'agent' OR assignee_id IS DISTINCT FROM $1::uuid THEN 1 ELSE 0 END,
+    last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
+    updated_at = now()
+WHERE id = $2::uuid
+  AND workspace_id = $3::uuid
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+`
+
+type UpdateIssueAssigneeToAgentParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Atomically switches an issue's assignee to an agent when a direct-assign
+// queued run is reassigned to another agent. Workspace_id guards tenancy.
+func (q *Queries) UpdateIssueAssigneeToAgent(ctx context.Context, arg UpdateIssueAssigneeToAgentParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, updateIssueAssigneeToAgent, arg.AgentID, arg.ID, arg.WorkspaceID)
 	var i Issue
 	err := row.Scan(
 		&i.ID,

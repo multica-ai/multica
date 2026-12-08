@@ -50,6 +50,9 @@ describe("applyCommentDeletion", () => {
         resolved_at: DELETED_AT,
         resolved_by_type: "member",
         resolved_by_id: "u",
+        pinned_at: DELETED_AT,
+        pinned_by_type: "member",
+        pinned_by_id: "u",
       }),
       comment("c", "b"),
       comment("d", "a"),
@@ -63,6 +66,8 @@ describe("applyCommentDeletion", () => {
       reactions: [],
       attachments: [],
       resolved_at: null,
+      pinned_at: null,
+      pinned_by_id: null,
       deleted_at: DELETED_AT,
     });
     expect(next[2]).toBe(timeline[2]);

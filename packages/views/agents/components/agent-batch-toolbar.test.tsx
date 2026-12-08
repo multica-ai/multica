@@ -149,7 +149,7 @@ beforeEach(() => {
 
 describe("AgentBatchToolbar — action order", () => {
   it("renders Archive last, after the other batch actions", () => {
-    // One archived + one active owned row surfaces all three actions at once.
+    // One archived + one active owned row surfaces every action at once.
     renderToolbar([
       makeRow("a", "user-1", { archived_at: "2026-01-01T00:00:00Z" }),
       makeRow("b", "user-1"),
@@ -161,7 +161,7 @@ describe("AgentBatchToolbar — action order", () => {
       .map((b) => b.textContent?.trim())
       .filter((text): text is string => !!text);
 
-    expect(actions).toEqual(["Restore", "Set access scope", "Archive"]);
+    expect(actions).toEqual(["Restore", "Set access scope", "Environment variables", "Archive"]);
   });
 });
 

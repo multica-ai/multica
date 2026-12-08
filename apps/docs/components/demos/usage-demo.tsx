@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Vue d'ensemble", "Changer de métrique", "Onglet Erreurs"],
     caption: "Analytics regroupe tokens, coûts, durée d'exécution et types d'erreurs par projet et par agent.",
   },
+  "pt-BR": {
+    title: "Inspecione o consumo de tokens, custos e detalhamento de erros",
+    chapters: ["Visão geral de uso", "Alternar métricas", "Aba Erros"],
+    caption: "Análises consolida tokens, custos, duração do runtime e categorias de falha entre projetos e agentes.",
+  },
 };
 
 export function UsageDemo() {

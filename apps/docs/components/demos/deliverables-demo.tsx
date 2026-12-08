@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Contexte", "Tableaux", "Diff et résumé"],
     caption: "Tableaux, diffs et pièces jointes restent sur le fil de la tâche pour tout vérifier au même endroit.",
   },
+  "pt-BR": {
+    title: "Revisar entregas estruturadas em uma tarefa",
+    chapters: ["Contexto da tarefa", "Tabelas estruturadas", "Diff e resumo"],
+    caption: "Tabelas, diffs, gráficos e arquivos anexados ficam diretamente na linha do tempo da tarefa para quem revisa validar tudo em um só lugar.",
+  },
 };
 
 export function DeliverablesDemo() {

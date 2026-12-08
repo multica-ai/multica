@@ -626,9 +626,11 @@ func handleSkillImportError(cmd *cobra.Command, err error) error {
 
 // withSkillSourceMessage surfaces the server's explanation when fetching a
 // skill from its upstream source fails. The import and refresh endpoints answer
-// such failures with 502 (source error, e.g. SKILL.md not found at that path),
-// 503 (source temporarily unavailable, usually GitHub rate limiting) or 504
-// (fetch deadline exceeded), each with a hand-written message. The generic 5xx
+// such failures with 502 (source error; on refresh this includes SKILL.md
+// having disappeared upstream), 503 (source temporarily unavailable, usually
+// GitHub rate limiting) or 504 (fetch deadline exceeded), each with a
+// hand-written message. Import reports a bad URL or a missing SKILL.md as 422,
+// which the generic validation copy already shows with the server's message. The generic 5xx
 // copy says the Multica service is unavailable, which points the user at the
 // wrong system. A body without a message (a proxy's own 502/504 page) keeps the
 // generic copy.

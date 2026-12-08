@@ -181,13 +181,15 @@ export function ChatWindow() {
   // instead. While the keyboard is up, pin the panel to the visual
   // viewport: bottom glued to its bottom edge (occludedBottom tracks any
   // pan), height/maxHeight bounded by the visible strip, so the composer
-  // rides the keyboard's top edge.
+  // rides the keyboard's top edge. Both are measured against the content
+  // card the panel is positioned in, which the app shell keeps inside the
+  // safe area.
   //
   // Every branch writes the SAME style keys with explicit values: motion.div
   // applies styles imperatively and never unsets a key that merely
   // disappears from the style prop, so a conditional spread here would
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
-  const keyboard = useVisualViewportKeyboard();
+  const keyboard = useVisualViewportKeyboard(windowRef);
   const anchorRight = useChatWindowAnchor(windowRef, isOpen, renderWidth, isDragging);
   const containerStyle: React.CSSProperties = {
     transformOrigin: "bottom right",
@@ -378,6 +380,7 @@ export function ChatWindow() {
             pendingTaskLoading={c.pendingTaskLoading}
             availability={c.availability}
             onQuickAction={(action) => c.handleSend(action.prompt)}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
             quickActionsDisabled={
               !!pendingTaskId ||
               c.isSessionArchived ||
@@ -440,6 +443,8 @@ export function ChatWindow() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}

@@ -1,0 +1,65 @@
+---
+title: Multica vs. gerenciadores locais de worktrees
+description: Como o Multica se compara ao Conductor, Claude Squad, Orca e Beads para rodar vários agentes de código em paralelo, e quando uma bancada pessoal é suficiente.
+---
+
+Conductor, Claude Squad e Orca ajudam um único desenvolvedor a executar vários agentes de código em paralelo, cada um em sua própria worktree git, e revisar o que eles produzem. O Beads oferece aos agentes um rastreador de tarefas que vive junto com o repositório. O Multica resolve um problema vizinho: uma **equipe** compartilhando agentes, tarefas, runtimes e skills em um único espaço de trabalho. Qual ferramenta você precisa depende principalmente de quantas pessoas estão envolvidas.
+
+As informações sobre outras ferramentas nesta página vêm de suas documentações públicas até novembro de 2026: [Conductor](https://www.conductor.build/docs/concepts/git-worktrees), [Claude Squad](https://github.com/smtg-ai/claude-squad), [Orca](https://orca.dev/docs/model/worktrees) e [Beads](https://github.com/gastownhall/beads). Consulte-as para detalhes atualizados.
+
+## Resposta curta
+
+- **Um desenvolvedor, agentes na própria máquina e revisão manual de cada diff**: um gerenciador de worktrees como Conductor, Claude Squad ou Orca se encaixa bem e costuma ser mais rápido para começar.
+- **Agentes que devem manter um plano e um grafo de dependências dentro do repositório**: Beads.
+- **Várias pessoas compartilhando agentes**, agentes rodando em outras máquinas além do seu notebook, trabalho atribuído como qualquer outra tarefa, controle de acesso e trabalho recorrente: Multica.
+
+Essas opções não são excludentes. Um desenvolvedor pode manter um gerenciador de worktrees para trabalho interativo direto e delegar tarefas mais longas ou rotineiras a agentes compartilhados no Multica.
+
+## Comparação
+
+| | Multica | Conductor | Claude Squad | Orca | Beads |
+|---|---|---|---|---|---|
+| O que é | Um espaço de trabalho em equipe onde tarefas são atribuídas a agentes | Um aplicativo para Mac para rodar agentes de código em paralelo em espaços isolados | Um aplicativo de terminal que gerencia agentes em sessões tmux | Um aplicativo desktop, mobile e remoto para operar frotas de agentes | Um rastreador de tarefas em grafo para agentes de código, usado pela CLI |
+| Usuário principal | Uma equipe de pessoas e agentes | Um desenvolvedor | Um desenvolvedor | Um desenvolvedor, mais bots que outras pessoas podem acionar | Agentes trabalhando em um repositório |
+| Unidade de trabalho | Uma tarefa em um quadro compartilhado | Um workspace (worktree e branch) | Uma sessão (tmux e worktree) | Uma worktree | Um bead (tarefa) com dependências |
+| Trabalho paralelo sem conflitos | Cada execução recebe seu próprio diretório com um checkout do repositório; agentes também podem usar worktrees isoladas de um diretório local | Uma worktree git por workspace | Uma worktree git por sessão | Uma worktree git por tarefa | Não é um executor; as tarefas são reivindicadas atomicamente |
+| Onde os agentes rodam | Qualquer computador conectado; colegas de equipe podem compartilhar runtimes | No seu Mac; também em workspaces na nuvem | No seu terminal | Na sua máquina, hosts SSH, um servidor Orca remoto ou VMs em nuvem | Onde quer que seu agente rode |
+| Ferramentas | [31 ferramentas de código com IA](/providers) | Claude Code, Codex, Cursor Agent, OpenCode | Claude Code, Codex, OpenCode, Amp e outros agentes de terminal | Seu próprio Claude Code, Codex, Grok, Antigravity e outras CLIs | Qualquer agente que consiga chamar sua CLI |
+| Compartilhado por uma equipe | Sim: tarefas, agentes, runtimes, skills, funções e acesso por agente compartilhados | — | — | Bots recebem solicitações do Slack, Linear ou GitHub e rodam nos agentes do proprietário | Sincronizado por meio de remotes Dolt |
+| Revisão de diff no aplicativo | Não; a revisão acontece no pull request, com o log da execução na tarefa | Sim | Sim | Sim | — |
+| Trabalho recorrente e acionado por eventos | [Automações](/autopilots) por agendamento ou webhook | — | — | Agendamentos e gatilhos de bots (pull requests, verificações com falha, webhooks) e automações agendadas | — |
+| Licença | Código disponível (source-available), gratuito dentro da sua organização | Código não público | AGPL-3.0 | MIT | MIT |
+
+## Quando um gerenciador de worktrees é a melhor escolha
+
+- Você é um desenvolvedor solo e quer acompanhar vários agentes lado a lado, com terminal e visualizador de diff para cada um.
+- Você revisa e faz merge de cada alteração pessoalmente, de forma interativa, antes que ela saia da sua máquina.
+- Você não precisa que outras pessoas vejam, atribuam ou reutilizem seus agentes.
+
+O Multica não possui visualizador de diff integrado nem terminal por tarefa. A revisão acontece no pull request, e a tarefa guarda o log de execução.
+
+## Quando o Multica é a melhor escolha
+
+- **Mais de uma pessoa usa os agentes.** Agentes, runtimes e [skills](/skills) pertencem ao espaço de trabalho; o [Acesso](/agents#permissions-and-access) define quem pode executar cada agente; todos veem qual agente está trabalhando em quê. Veja [Compartilhe um pool de agentes com a equipe](/team-agent-pool).
+- **Os agentes precisam rodar com o seu notebook fechado.** Conecte um servidor ou VM como [runtime](/daemon-runtimes) e direcione agentes para lá; colegas de equipe podem compartilhá-lo.
+- **O trabalho precisa ser acompanhado como tarefas.** Responsável, status, comentários, subtarefas, [fluxos de trabalho](/workflows) com etapas de revisão e links de PR ficam todos na mesma tarefa, em vez de em uma sessão local.
+- **Parte do trabalho se repete.** [Automações](/autopilots) iniciam agentes por agendamento ou a partir de um webhook, com cada execução registrada.
+- **Você precisa trazer trabalho a partir do chat.** Os agentes podem ser acionados pelo Slack, Feishu e outros [canais](/channels).
+
+## Como executar várias instâncias do Claude Code sem conflitos no Multica?
+
+Atribua tarefas separadas a um ou mais agentes no mesmo runtime. Cada execução recebe seu próprio diretório de trabalho sob `~/multica_workspaces`, e os repositórios passam por checkout a partir de um cache compartilhado, geralmente como worktrees git separadas, de modo que execuções paralelas não editam o mesmo checkout. Por padrão, um computador roda até 20 execuções simultâneas e cada agente até 6; veja [Limites de concorrência](/daemon-runtimes#concurrency-limits). Execuções paralelas ainda compartilham a capacidade da máquina e os limites de uso da conta do Claude Code.
+
+Para trabalhar diretamente em uma pasta existente na sua máquina, adicione-a como [recurso do projeto](/project-resources) e escolha se o agente a edita no local ou em uma worktree isolada.
+
+## O Multica é um rastreador de tarefas para agentes de código com IA?
+
+Sim, mas um rastreador compartilhado. As tarefas do Multica são projetadas para que agentes possam assumi-las: um agente pode ser o responsável, reporta o progresso em comentários, move o status para `in_review` (Em revisão) quando entrega e cria subtarefas com etapas para trabalhos maiores. Os agentes usam a [CLI do Multica](/cli) para ler e atualizar tarefas.
+
+O Beads segue uma abordagem diferente: as tarefas vivem em um banco de dados Dolt ao lado do código, e os agentes leem e reivindicam tarefas por meio do `bd`. Ele é ideal para agentes que precisam de memória estruturada e rastreamento de dependências dentro de um repositório. O Multica é ideal para equipes que querem pessoas e agentes no mesmo quadro, com controle de acesso e histórico de execuções.
+
+## Relacionados
+
+- [Multica vs. Linear e Jira](/compare/linear-jira)
+- [Multica vs. OpenHands, Devin e Factory](/compare/openhands-devin-factory)
+- [Daemon e runtimes](/daemon-runtimes) — onde as execuções rodam e como os diretórios são isolados.

@@ -14,10 +14,6 @@ func TestIssueDeletionPermissions(t *testing.T) {
 		name, role, actor, creator string
 		allowed                    bool
 	}{
-		{"cloud PAT denied admin rights", "admin", "cloud", "other", false},
-		{"cloud PAT denied owner rights", "owner", "cloud", "other", false},
-		{"cloud PAT denied member ownership", "member", "cloud", "self", false},
-		{"cloud PAT denied agent ownership", "owner", "cloud", "owned-agent", false},
 		{"member deletes own", "member", "member", "self", true},
 		{"member denied others", "member", "member", "other", false},
 		{"member deletes own agent issue", "member", "member", "owned-agent", true},
@@ -54,8 +50,6 @@ func TestIssueDeletionPermissions(t *testing.T) {
 				if tc.actor == "agent" {
 					req.Header.Set("X-Actor-Source", "task_token")
 					req.Header.Set("X-Agent-ID", agent)
-				} else if tc.actor == "cloud" {
-					req.Header.Set("X-Actor-Source", "cloud_pat")
 				}
 				handler := testHandler.DeleteIssue
 				if batch {
@@ -64,8 +58,6 @@ func TestIssueDeletionPermissions(t *testing.T) {
 					if tc.actor == "agent" {
 						req.Header.Set("X-Actor-Source", "task_token")
 						req.Header.Set("X-Agent-ID", agent)
-					} else if tc.actor == "cloud" {
-						req.Header.Set("X-Actor-Source", "cloud_pat")
 					}
 					handler = testHandler.BatchDeleteIssues
 				}

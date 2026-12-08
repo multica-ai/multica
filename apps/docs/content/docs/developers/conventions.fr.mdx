@@ -37,7 +37,7 @@ Le monorepo impose des frontières strictes entre les packages :
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | autres applications |
 | `apps/mobile/` | types et fonctions pures de `@multica/core`, via le sous-chemin propre à chaque module | pages React, stores et implémentations de plateforme de Web/Desktop, y compris les barrels de core qui les réexportent |
 
-Le fichier `AGENTS.md` à la racine fait foi pour ces frontières et leurs rares exceptions ; modifiez les deux ensemble. Le lint impose la ligne `packages/core` (`packages/core/eslint.config.mjs`) et les imports de core dans mobile (`apps/mobile/eslint.config.js`).
+Le fichier `AGENTS.md` à la racine fait foi pour ces frontières et leurs rares exceptions ; modifiez les deux ensemble. Le lint impose la ligne `packages/core` (`packages/core/eslint.config.mjs`), la règle sur les stores de `packages/views` (`packages/views/eslint.config.mjs`) et les imports de core dans mobile (`apps/mobile/eslint.config.js`).
 
 Si une logique apparaît dans les deux applications, elle DOIT être extraite dans un package partagé. Aucune exception pour une « petite » duplication. Mobile possède sa propre UI, sa propre couche de données et son propre processus de publication ; il ne partage que les types et les fonctions pures.
 
@@ -122,10 +122,10 @@ Les pages chinoises `apps/docs/content/docs/*.zh.mdx` sont la norme de fait pour
 
 `issue` est le nom produit anglais de ce qu'un utilisateur crée et de ce sur quoi un agent travaille. Dans toutes les autres langues, c'est **le mot courant pour « tâche »** :
 
-| Entité | en | zh-Hans | ja | ko | fr |
-| --- | --- | --- | --- | --- | --- |
-| l'unité de travail suivie (`issue`) | Issue | **任务** | **タスク** | **태스크** | **Tâche** |
-| un enregistrement d'exécution d'agent (`task` dans l'API / la base de données) | **Run** | **运行** | **実行** | **실행** | **Exécution** |
+| Entité | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| l'unité de travail suivie (`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
+| un enregistrement d'exécution d'agent (`task` dans l'API / la base de données) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
 
 Ces deux concepts sont visibles par l'utilisateur et ne sont **pas** la même chose : une tâche peut avoir plusieurs exécutions. Ne laissez jamais une langue écrire les deux avec le même mot. `Task` n'est plus un nom de produit visible par l'utilisateur pour une exécution d'agent ; il ne subsiste que comme identifiant interne établi.
 

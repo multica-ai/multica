@@ -63,13 +63,29 @@ spec:
         {{- include "multica.labels" . | nindent 8 }}
         app.kubernetes.io/component: backend
     spec:
+      {{- with (default dict .Values.backend.serviceAccount) }}
+      {{- if or .create .name }}
+      serviceAccountName: {{ default (include "multica.backend.fullname" $) .name }}
+      {{- end }}
+      {{- end }}
+      # The API never calls the Kubernetes API. IRSA and EKS Pod Identity
+      # project their own token, so AWS credentials still work without this.
+      automountServiceAccountToken: {{ dig "automountServiceAccountToken" false (default dict .Values.backend) }}
       containers:
         - name: backend
           image: "{{ .Values.images.backend.repository }}:{{ $backendImageTag }}"
           imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
+          {{- with .Values.backend.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - containerPort: 8080
               name: http
+            {{- if $collabEnabled }}
+            - containerPort: 8096
+              name: collab-callback
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-config
@@ -99,6 +115,10 @@ spec:
                   name: {{ .Values.existingSecret }}
                   key: COLLAB_SECRET
                   optional: true
+            # The collab service loads and stores docs here. The Ingress
+            # routes only to 8080, so this stays inside the cluster.
+            - name: COLLAB_CALLBACK_ADDR
+              value: ":8096"
             {{- end }}
           {{- end }}
           {{- if or .Values.backend.uploads.persistence.enabled $extraCACerts }}
@@ -180,6 +200,12 @@ spec:
     - port: 8080
       targetPort: 8080
       name: http
+    {{- if include "multica.collab.enabled" . }}
+    # For the collab service only; never point an Ingress at it.
+    - port: 8096
+      targetPort: 8096
+      name: collab-callback
+    {{- end }}
 {{- if .Values.frontend.compatibility.backendAlias }}
 ---
 # DNS alias for legacy multica-web images that baked

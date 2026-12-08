@@ -12,14 +12,19 @@ import {
   Bot,
   Check,
   ChevronDown,
+  CircleCheck,
   CircleDot,
   Clock,
   Ellipsis,
+  FileText,
+  Flag,
   Folder,
   FolderKanban,
   FolderOpen,
   Laptop,
+  MessageSquare,
   Paperclip,
+  Pin,
   Plus,
   Quote,
   RotateCw,
@@ -803,6 +808,152 @@ function QuickSwitchArt() {
   );
 }
 
+/* ── Issue relations: Blocked by in the sidebar, with what starts next ── */
+
+const RELATION_BLOCKERS = [
+  { identifier: "MUL-12", ended: true, title: [44, 58] },
+  { identifier: "MUL-15", ended: false, title: [52, 36] },
+];
+
+function IssueRelationsArt() {
+  const { t } = useT("issues");
+  const ended = RELATION_BLOCKERS.filter((b) => b.ended).length;
+  return (
+    <Surface className="top-5 left-6 w-[19rem]">
+      <div className="flex h-8 items-center px-3">
+        <span className="text-label font-medium">{t(($) => $.relations.title)}</span>
+        <Plus className="ml-auto size-3.5 text-muted-foreground" />
+      </div>
+      <div className="px-1.5 pb-12">
+        <div className="flex items-center gap-1.5 px-1.5 pb-0.5 text-caption font-medium text-muted-foreground">
+          <Flag className="size-3.5 text-destructive" />
+          <span className="truncate">{t(($) => $.relations.blocked_by)}</span>
+          <span className="ml-auto shrink-0 font-normal tabular-nums">
+            {t(($) => $.waiting.marker_ended, { finished: ended, total: RELATION_BLOCKERS.length })}
+          </span>
+        </div>
+        {RELATION_BLOCKERS.map((blocker) => (
+          <div key={blocker.identifier} className="flex h-7 items-center gap-1.5 px-1.5 text-label">
+            {blocker.ended ? (
+              <CircleCheck className="size-3.5 shrink-0 text-success" />
+            ) : (
+              <CircleDot className="size-3.5 shrink-0 text-warning" />
+            )}
+            <span className="shrink-0 text-muted-foreground">{blocker.identifier}</span>
+            <TextLine words={blocker.title} />
+          </div>
+        ))}
+        <p className="px-1.5 pt-1 text-caption text-muted-foreground">
+          {t(($) => $.waiting.marker_auto_start, { name: SAMPLE.agent })}
+        </p>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── Workspace docs: the Docs tree and a passage picked for a comment ── */
+
+const DOCS_SAMPLE = { folder: "Runbooks", doc: "Deploy", other: "Onboarding" };
+
+function DocsArt() {
+  const { t } = useT("docs");
+  const { t: tLayout } = useT("layout");
+  return (
+    <>
+      <Surface className="top-4 left-6 flex w-[21.5rem]">
+        <div className="w-[9rem] shrink-0 border-r border-surface-border px-1 pt-1 pb-8">
+          <div className="flex h-7 items-center px-2 text-label font-medium">
+            {tLayout(($) => $.nav.docs)}
+            <Plus className="ml-auto size-3.5 text-muted-foreground" />
+          </div>
+          <FolderTreeRow icon={<FolderOpen />} label={DOCS_SAMPLE.folder} className="px-2" />
+          <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.doc} className="bg-accent pl-5" />
+          <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.other} className="px-2" />
+        </div>
+        <div className="min-w-0 flex-1 px-3 pt-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-label font-medium">{DOCS_SAMPLE.doc}</span>
+            <span className="ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-success/10 px-1.5 text-micro font-medium text-success">
+              <span className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.editor.live)}
+            </span>
+          </div>
+          <div className="mt-2.5">
+            <TextLine words={[30, 42, 24]} />
+            <TextLine words={[40, 26, 32]} />
+            <TextLine words={[22, 36, 28, 18]} selected={[1, 2]} />
+            <TextLine words={[34, 44]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[4.05rem] left-[13.5rem] flex items-center py-0.5">
+        <MenuItem icon={<MessageSquare />}>{t(($) => $.comments.add)}</MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+/* ── Pinned comments: the pinned list atop Activity, and Pin to top ── */
+
+function CommentAvatarArt({ agent, name }: { agent?: boolean; name: string }) {
+  return agent ? (
+    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
+      <Bot className="size-3" />
+    </span>
+  ) : (
+    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-micro font-medium text-muted-foreground">
+      {name.charAt(0)}
+    </span>
+  );
+}
+
+function PinnedRowArt({ agent, name, preview }: { agent?: boolean; name: string; preview: number[] }) {
+  return (
+    <div className="flex h-7 items-center gap-2 px-2.5">
+      <Pin className="size-3 shrink-0 text-muted-foreground" />
+      <CommentAvatarArt agent={agent} name={name} />
+      <span className="shrink-0 text-label font-medium">{name}</span>
+      <div className="min-w-0 overflow-hidden">
+        <TextLine words={preview} />
+      </div>
+    </div>
+  );
+}
+
+function PinnedCommentsArt() {
+  const { t } = useT("issues");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[24rem]">
+        <div className="flex h-7 items-center px-3.5 pt-1 text-label font-medium">
+          {t(($) => $.detail.activity_section)}
+        </div>
+        <div className="mx-3 mt-1 overflow-hidden rounded-lg ring-1 ring-border">
+          <PinnedRowArt agent name={SAMPLE.agent} preview={[56, 38, 64, 30]} />
+          <div className="border-t border-border/50">
+            <PinnedRowArt name={SAMPLE.author} preview={[44, 60, 30, 48]} />
+          </div>
+        </div>
+        <div className="px-3.5 pt-3 pb-8">
+          <div className="flex items-center gap-2">
+            <CommentAvatarArt agent name={SAMPLE.agent} />
+            <span className="text-label font-medium">{SAMPLE.agent}</span>
+          </div>
+          <div className="mt-1 pl-7">
+            <TextLine words={[40, 56, 30, 48, 36]} />
+            <TextLine words={[52, 34, 60]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[8.5rem] left-[9rem] flex items-center py-0.5">
+        <MenuItem icon={<Pin />} active>
+          {t(($) => $.comment.pin.pin_action)}
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -816,3 +967,6 @@ export const INBOX_TABS_HERO: WhatsNewHero = { ground: "lime", Art: InboxTabsArt
 export const PROJECT_OVERVIEW_HERO: WhatsNewHero = { ground: "ice", Art: ProjectOverviewArt };
 export const INBOX_TRIAGE_HERO: WhatsNewHero = { ground: "orange", Art: InboxTriageArt };
 export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitchArt };
+export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
+export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
+export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: PinnedCommentsArt };

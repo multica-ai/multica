@@ -1,0 +1,42 @@
+{
+  "atUsers": [
+    {
+      "dingtalkId": "<dingtalkId-1>"
+    }
+  ],
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<dingtalkId-1>",
+  "content": {
+    "richText": [
+      {
+        "text": "@MulticaBot"
+      },
+      {
+        "text": "123"
+      },
+      {
+        "text": "\n"
+      },
+      {
+        "downloadCode": "<downloadCode-20>",
+        "pictureDownloadCode": "<pictureDownloadCode-9>",
+        "type": "picture"
+      }
+    ]
+  },
+  "conversationId": "<conversationId-2>",
+  "conversationTitle": "Test Group",
+  "conversationType": "2",
+  "createAt": 1796148038561,
+  "isAdmin": true,
+  "isInAtList": true,
+  "msgId": "<msgId-39>",
+  "msgtype": "richText",
+  "openThreadId": "<conversationId-2>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

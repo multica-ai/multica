@@ -13,6 +13,8 @@ export interface Ticket {
   actor: Actor;
   readOnly: boolean;
   expiresAt: number;
+  /** When the API checked access and minted it, in ms. */
+  issuedAt: number;
 }
 
 interface TicketPayload {
@@ -23,7 +25,12 @@ interface TicketPayload {
   n: string;
   ro: boolean;
   exp: number;
+  iat?: number;
 }
+
+/** docCollabTicketTTL in server/internal/handler/doc_collab.go. An API from
+ *  before tickets carried `iat` minted them this long before they expire. */
+const TICKET_TTL_MS = 5 * 60_000;
 
 const sign = (secret: string, payload: string) =>
   createHmac("sha256", secret).update(payload).digest("base64url");
@@ -47,11 +54,12 @@ export function verifyTicket(token: string, secret: string, now = Date.now()): T
     actor: { type: data.t, id: data.i, name: data.n },
     readOnly: data.ro === true,
     expiresAt: data.exp,
+    issuedAt: typeof data.iat === "number" ? data.iat : data.exp * 1000 - TICKET_TTL_MS,
   };
 }
 
 /** Test helper; production tickets come from the Go API. */
-export function signTicket(ticket: Ticket, secret: string): string {
+export function signTicket(ticket: Omit<Ticket, "issuedAt"> & { issuedAt?: number }, secret: string): string {
   const payload = Buffer.from(
     JSON.stringify({
       d: ticket.document,
@@ -61,6 +69,7 @@ export function signTicket(ticket: Ticket, secret: string): string {
       n: ticket.actor.name,
       ro: ticket.readOnly,
       exp: ticket.expiresAt,
+      iat: ticket.issuedAt ?? Date.now(),
     } satisfies TicketPayload),
   ).toString("base64url");
   return `${payload}.${sign(secret, payload)}`;
