@@ -9,75 +9,100 @@ import (
 	"unicode/utf8"
 )
 
-// secretPattern pairs a compiled regex with its replacement text.
+// secretPattern pairs a compiled regex with either literal replacement text or,
+// when fn is set, a callback that derives the replacement from the match.
 type secretPattern struct {
 	re          *regexp.Regexp
 	replacement string
+	fn          func(string) string
 }
 
 // Patterns are checked in order; first match wins per position.
 var patterns = []secretPattern{
 	// AWS access key IDs (always start with AKIA)
-	{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "[REDACTED AWS KEY]"},
+	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), replacement: "[REDACTED AWS KEY]"},
 
 	// AWS secret access keys (40 char base64-ish, preceded by a common separator)
-	{regexp.MustCompile(`(?i)(?:aws_secret_access_key|secret_?access_?key)\s*[=:]\s*[A-Za-z0-9/+=]{40}`), "[REDACTED AWS SECRET]"},
+	{re: regexp.MustCompile(`(?i)(?:aws_secret_access_key|secret_?access_?key)\s*[=:]\s*[A-Za-z0-9/+=]{40}`), replacement: "[REDACTED AWS SECRET]"},
 
 	// PEM private keys (multi-line)
-	{regexp.MustCompile(`(?s)-----BEGIN[A-Z\s]*PRIVATE KEY-----.*?-----END[A-Z\s]*PRIVATE KEY-----`), "[REDACTED PRIVATE KEY]"},
+	{re: regexp.MustCompile(`(?s)-----BEGIN[A-Z\s]*PRIVATE KEY-----.*?-----END[A-Z\s]*PRIVATE KEY-----`), replacement: "[REDACTED PRIVATE KEY]"},
 
 	// GitHub tokens (classic PAT, OAuth, user-to-server, server-to-server, refresh)
-	{regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,255}\b`), "[REDACTED GITHUB TOKEN]"},
+	{re: regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,255}\b`), replacement: "[REDACTED GITHUB TOKEN]"},
 
 	// GitHub fine-grained personal access tokens use the github_pat_ prefix,
 	// which the classic ghp_/gho_/... pattern above does not cover. Without
 	// this line a fine-grained PAT emitted in agent output leaks unredacted
 	// to the database and WebSocket broadcast.
-	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,255}\b`), "[REDACTED GITHUB TOKEN]"},
+	{re: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,255}\b`), replacement: "[REDACTED GITHUB TOKEN]"},
 
 	// OpenAI / Anthropic API keys
-	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`), "[REDACTED API KEY]"},
+	{re: regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`), replacement: "[REDACTED API KEY]"},
 
 	// Slack bot/user/legacy tokens. The char class includes 'e' so the
 	// newer xoxe- config/refresh tokens are covered alongside xoxb/p/o/r/a/s.
-	{regexp.MustCompile(`\bxox[bporase]-[A-Za-z0-9\-]{10,}\b`), "[REDACTED SLACK TOKEN]"},
+	{re: regexp.MustCompile(`\bxox[bporase]-[A-Za-z0-9\-]{10,}\b`), replacement: "[REDACTED SLACK TOKEN]"},
 
 	// Slack app-level tokens use the xapp- prefix, which the xox*- rule above
 	// does not match. Without this an app-level token echoed in agent output
 	// leaks unredacted to the DB / WebSocket broadcast.
-	{regexp.MustCompile(`\bxapp-[A-Za-z0-9-]{10,}\b`), "[REDACTED SLACK TOKEN]"},
+	{re: regexp.MustCompile(`\bxapp-[A-Za-z0-9-]{10,}\b`), replacement: "[REDACTED SLACK TOKEN]"},
 
 	// GitLab personal access tokens
-	{regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`), "[REDACTED GITLAB TOKEN]"},
+	{re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`), replacement: "[REDACTED GITLAB TOKEN]"},
 
 	// Multica user PATs, daemon tokens, task tokens, and cloud-node PATs.
-	// Preserve short JSON control escapes that act as token separators.
-	// The space-free placeholder lets the generic TOKEN= rule below
-	// replace it in one piece.
-	{regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?:mat|mul|mdt|mcn)_[0-9a-fA-F]{40}\b`), "${1}[REDACTED_MULTICA_TOKEN]"},
+	// Preserve short JSON control escapes that act as token separators. The
+	// space-free placeholder also lets the generic rule below recognise it as
+	// already-redacted.
+	{re: regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?:mat|mul|mdt|mcn)_[0-9a-fA-F]{40}\b`), replacement: "${1}[REDACTED_MULTICA_TOKEN]"},
 
 	// Google API keys always start with the AIza prefix and are 39 chars total
 	// (AIza + 35). Capture and restore the trailing delimiter so keys ending in
 	// a non-word character such as '-' are still redacted.
-	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}([^0-9A-Za-z_-]|$)`), "[REDACTED GOOGLE API KEY]$1"},
+	{re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}([^0-9A-Za-z_-]|$)`), replacement: "[REDACTED GOOGLE API KEY]$1"},
 
 	// Stripe secret / restricted live keys (sk_live_ / rk_live_). The sk-
 	// rule above only matches the hyphen form used by OpenAI/Anthropic; Stripe
 	// uses an underscore, so live keys are not covered without this. Publishable
 	// keys (pk_live_) are intentionally excluded — they are not secret.
-	{regexp.MustCompile(`\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b`), "[REDACTED STRIPE KEY]"},
+	{re: regexp.MustCompile(`\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b`), replacement: "[REDACTED STRIPE KEY]"},
 
 	// JWT tokens (three base64url segments)
-	{regexp.MustCompile(`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`), "[REDACTED JWT]"},
+	{re: regexp.MustCompile(`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`), replacement: "[REDACTED JWT]"},
 
 	// Generic "Bearer <token>" in output
-	{regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b`), "Bearer [REDACTED]"},
+	{re: regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b`), replacement: "Bearer [REDACTED]"},
 
 	// Connection strings with embedded passwords
-	{regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?://[^:\s]+:[^@\s]+@`), "[REDACTED CONNECTION STRING]@"},
+	{re: regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?://[^:\s]+:[^@\s]+@`), replacement: "[REDACTED CONNECTION STRING]@"},
 
-	// Generic key=value patterns for common secret env var names
-	{regexp.MustCompile(`(?i)(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*\S+`), "[REDACTED CREDENTIAL]"},
+	// Generic key=value patterns for common secret env var names. Only the
+	// value is masked: an agent printing `GITEA_TOKEN=...` so the reader can
+	// paste it into the target's env must still leave the variable name
+	// readable, and the name is what tells the reader which credential it was.
+	// See replaceGenericCredential for why this one needs a callback.
+	{re: genericCredential, fn: replaceGenericCredential},
+}
+
+// genericCredential splits a secret-looking assignment into the `NAME=` prefix
+// and the value. A placeholder written by an earlier rule is matched whole so
+// it can be recognised; everything else is matched up to the next whitespace,
+// whatever its first character.
+var genericCredential = regexp.MustCompile(`(?i)((?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)(\[REDACTED[^\]\n]*\]\S*|\S+)`)
+
+// A value that is exactly a placeholder is already masked. Rewriting it would
+// either truncate it at its first space or double-mask it, and leaving it alone
+// keeps a second pass over the same text a no-op.
+var placeholderValue = regexp.MustCompile(`^\[REDACTED[^\]\n]*\]$`)
+
+func replaceGenericCredential(match string) string {
+	groups := genericCredential.FindStringSubmatch(match)
+	if groups == nil || placeholderValue.MatchString(groups[2]) {
+		return match
+	}
+	return groups[1] + "[REDACTED CREDENTIAL]"
 }
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
@@ -176,6 +201,10 @@ func Text(s string) string {
 
 func redactText(s string, depth int) string {
 	for _, p := range patterns {
+		if p.fn != nil {
+			s = p.re.ReplaceAllStringFunc(s, p.fn)
+			continue
+		}
 		s = p.re.ReplaceAllString(s, p.replacement)
 	}
 	if depth >= maxBase64Depth {

@@ -179,18 +179,28 @@ func TestRedactBearerMCPToken(t *testing.T) {
 func TestRedactGenericCredentials(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name  string
-		input string
+		name   string
+		input  string
+		secret string
 	}{
-		{"API_KEY", "API_KEY=mysupersecretkey123"},
-		{"DATABASE_URL", "DATABASE_URL=postgres://user:pass@host/db"},
-		{"DB_PASSWORD", "DB_PASSWORD: hunter2"},
+		{"API_KEY", "API_KEY=mysupersecretkey123", "mysupersecretkey123"},
+		// The connection-string rule fires before the generic one, so the
+		// placeholder differs; what matters is that the password is gone and
+		// the variable name survives.
+		{"DATABASE_URL", "DATABASE_URL=postgres://user:pass@host/db", "user:pass"},
+		{"DB_PASSWORD", "DB_PASSWORD: hunter2", "hunter2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Text(tc.input)
-			if !strings.Contains(got, "[REDACTED CREDENTIAL]") {
-				t.Fatalf("expected credential redaction for %s, got: %s", tc.name, got)
+			if strings.Contains(got, tc.secret) {
+				t.Fatalf("secret survived redaction for %s: %s", tc.name, got)
+			}
+			if !strings.Contains(got, "REDACTED") {
+				t.Fatalf("expected a redaction placeholder for %s, got: %s", tc.name, got)
+			}
+			if !strings.Contains(got, tc.name) {
+				t.Fatalf("expected the variable name to survive for %s, got: %s", tc.name, got)
 			}
 		})
 	}
@@ -282,7 +292,7 @@ func TestRedactMulticaTokenContext(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"environment assignment", "MULTICA_TOKEN=" + token, "MULTICA_[REDACTED CREDENTIAL]"},
+		{"environment assignment", "MULTICA_TOKEN=" + token, "MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN]"},
 		{
 			name:  "escaped JSON",
 			input: `{"value":"line1\n` + token + `\t` + token + `"}`,
@@ -334,6 +344,65 @@ func TestRedactPasswordEnvVar(t *testing.T) {
 				t.Fatalf("expected credential redaction for %s, got: %s", tc.name, got)
 			}
 		})
+	}
+}
+
+func TestRedactCredentialKeepsVariableName(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		// A prefix the generic rule does not list used to be all that survived.
+		{"prefixed name", "GITEA_TOKEN=abc123xyz", "GITEA_TOKEN=[REDACTED CREDENTIAL]"},
+		{"prefixed api key", "JELLYFIN_API_KEY=abc123xyz", "JELLYFIN_API_KEY=[REDACTED CREDENTIAL]"},
+		{"colon separator", "password: hunter2", "password: [REDACTED CREDENTIAL]"},
+		{"assignment in a shell line", "export DB_PASSWORD=hunter2", "export DB_PASSWORD=[REDACTED CREDENTIAL]"},
+		{"dot env line", "ACCESS_TOKEN=abc.def-ghi", "ACCESS_TOKEN=[REDACTED CREDENTIAL]"},
+		// A bracketed value is a credential too; only a value that is entirely
+		// a placeholder is exempt, not anything that opens with a bracket.
+		{"bracketed value", "PASSWORD=[fixture]", "PASSWORD=[REDACTED CREDENTIAL]"},
+		{"bracketed value with name", "API_KEY=[my-key]", "API_KEY=[REDACTED CREDENTIAL]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Text(tc.input); got != tc.want {
+				t.Errorf("Text(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+// A placeholder an earlier rule wrote must survive, but text appended to it is
+// part of the credential and must not ride along unredacted.
+func TestRedactPlaceholderSuffixIsMasked(t *testing.T) {
+	t.Parallel()
+	const hex40 = "0123456789abcdef0123456789abcdef01234567"
+	got := Text("MULTICA_TOKEN=" + asm("mat_", hex40) + "-extra")
+	if strings.Contains(got, hex40) || strings.Contains(got, "extra") {
+		t.Fatalf("placeholder suffix not masked: %s", got)
+	}
+	if got != "MULTICA_TOKEN=[REDACTED CREDENTIAL]" {
+		t.Fatalf("Text() = %q, want the credential masked as a whole", got)
+	}
+}
+
+func TestRedactIsIdempotent(t *testing.T) {
+	t.Parallel()
+	inputs := []string{
+		"GITHUB_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn",
+		"MULTICA_TOKEN=" + asm("mat_", "0123456789abcdef0123456789abcdef01234567"),
+		"PASSWORD=[fixture]",
+		"DATABASE_URL=postgres://user:pass@host/db",
+		"export DB_PASSWORD=hunter2",
+		"plain text with no secrets at all",
+	}
+	for _, input := range inputs {
+		once := Text(input)
+		if twice := Text(once); twice != once {
+			t.Fatalf("second pass changed the text:\n  input:  %s\n  once:   %s\n  twice:  %s", input, once, twice)
+		}
 	}
 }
 
