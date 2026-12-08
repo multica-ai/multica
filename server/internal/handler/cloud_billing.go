@@ -164,7 +164,7 @@ func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request,
 		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudResponse(w, resp)
+	writeCloudUserResponse(w, r, resp)
 }
 
 func cloudSubscriptionIdempotencyHeaders(r *http.Request) http.Header {
