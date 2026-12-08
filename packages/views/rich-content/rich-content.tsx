@@ -86,7 +86,10 @@ import { getTextContent } from "./rich-table-model";
 import { rendersAsPlainText } from "./markdown-limit";
 import { downloadBlob } from "../editor/utils/mermaid-export";
 import { useT } from "../i18n";
-import { Download } from "@multica/ui/icons";
+import { Download, ChevronRight } from "@multica/ui/icons";
+import { CALLOUT_TONE_ICONS } from "../editor/extensions/callout";
+import { isCalloutTone, type CalloutTone } from "../editor/schema/callout";
+import { remarkCallout } from "./remark-callout";
 import "katex/dist/katex.min.css";
 import "../editor/styles/index.css";
 import "./rich-content.css";
@@ -457,6 +460,46 @@ function RichPre({ children }: RichPreProps) {
   );
 }
 
+function RichSummary({
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"summary"> & ExtraProps) {
+  return (
+    <summary {...props} className="toggle-readonly-summary">
+      <span className="toggle-readonly-chevron-wrap" aria-hidden="true">
+        <ChevronRight className="toggle-chevron size-3.5" />
+      </span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </summary>
+  );
+}
+
+function RichDetails({
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"details"> & ExtraProps) {
+  const childArray = Array.isArray(children) ? children : [children];
+  const summaryChildren: ReactNode[] = [];
+  const bodyChildren: ReactNode[] = [];
+  for (const child of childArray) {
+    if (isValidElement(child) && (child.type === RichSummary || child.type === "summary")) {
+      summaryChildren.push(child);
+    } else if (child !== "\n" && child !== null && child !== undefined) {
+      bodyChildren.push(child);
+    }
+  }
+  return (
+    <details {...props} className="toggle-readonly">
+      {summaryChildren}
+      {bodyChildren.length > 0 && (
+        <div className="toggle-readonly-body">{bodyChildren}</div>
+      )}
+    </details>
+  );
+}
+
 // The components map is module-level and static: it never depends on density,
 // phase or the fence gate, so its identity is stable for the lifetime of the
 // app and react-markdown can bail out of unchanged subtrees.
@@ -469,20 +512,33 @@ const COMPONENTS: Partial<Components> = {
   // -modal. forceKind is mandatory: markdown `![]()` carries no content-type
   // and alt is commonly empty, so without it images fall through to file-card
   // chrome.
-  img: ({ src, alt }) => (
-    <AttachmentRenderer
-      attachment={{
-        kind: "url",
-        url: typeof src === "string" ? src : "",
-        filename: alt ?? "",
-        forceKind: "image",
-      }}
-    />
-  ),
+  img: ({ src, alt, title, width }) => {
+    const parsedWidth =
+      typeof width === "number"
+        ? width
+        : typeof width === "string"
+          ? parseInt(width, 10)
+          : NaN;
+    const displayWidth =
+      Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined;
+    return (
+      <AttachmentRenderer
+        attachment={{
+          kind: "url",
+          url: typeof src === "string" ? src : "",
+          filename: alt ?? "",
+          displayWidth,
+          caption: typeof title === "string" && title.trim() ? title : undefined,
+          forceKind: "image",
+        }}
+      />
+    );
+  },
 
-  // FileCard — intercept <div data-type="fileCard"> from preprocessMarkdown
+  // FileCard & Callout — intercept <div data-type="...">
   div: ({ node, children, ...props }) => {
-    if (stringProperty(node, "dataType") === "fileCard") {
+    const dataType = stringProperty(node, "dataType");
+    if (dataType === "fileCard") {
       const rawHref = stringProperty(node, "dataHref");
       const href = isAllowedFileCardHref(rawHref) ? rawHref : "";
       return (
@@ -495,8 +551,27 @@ const COMPONENTS: Partial<Components> = {
         />
       );
     }
+    if (dataType === "callout") {
+      const rawTone = stringProperty(node, "dataTone");
+      const tone: CalloutTone = isCalloutTone(rawTone) ? rawTone : "note";
+      const Icon = CALLOUT_TONE_ICONS[tone];
+      return (
+        <div className="callout-node" data-type="callout" data-tone={tone}>
+          <span className="callout-icon-slot" aria-hidden="true">
+            <span className="callout-icon-static">
+              <Icon className="size-4" />
+            </span>
+          </span>
+          <div className="callout-content">{children}</div>
+        </div>
+      );
+    }
     return <div {...props}>{children}</div>;
   },
+
+  // Toggle (<details> / <summary>) — mirrors the editor's frameless disclosure.
+  details: RichDetails,
+  summary: RichSummary,
 
   // Tables keep Tiptap's tableWrapper (border/radius/scroll) and add column
   // resizing, an expanded view and copy.
@@ -511,6 +586,7 @@ const COMPONENTS: Partial<Components> = {
 // being silenced.
 const REMARK_PLUGINS = [
   [remarkMath, { singleDollarTextMath: false }],
+  remarkCallout,
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
   remarkCjkFriendly,

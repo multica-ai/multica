@@ -15,8 +15,7 @@
     "inbox_actions": "Inbox actions"
   },
   "filters": {
-    "all": "All",
-    "unread": "Unread"
+    "all": "All"
   },
   "archive": {
     "confirm_title": "Archive all?",

@@ -487,6 +487,10 @@ func runAuthLoginToken(cmd *cobra.Command, providedToken string) error {
 	return nil
 }
 
+// authStatusVersionTimeout caps the optional server version lookup in
+// auth status, so a slow /api/config never delays the identity output.
+var authStatusVersionTimeout = time.Second
+
 func runAuthStatus(cmd *cobra.Command, _ []string) error {
 	if err := requireTaskLocalConfigRoot(); err != nil {
 		return err
@@ -526,16 +530,31 @@ func runAuthStatus(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	if taskContext {
-		fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\n", serverURL, me.Name, me.Email)
-		return nil
+	// The server version is best-effort: the managed cloud and dev builds do
+	// not report one, and a failed lookup must not turn a valid token into an
+	// error.
+	serverLine := serverURL
+	versionWarning := ""
+	versionCtx, cancelVersion := context.WithTimeout(ctx, authStatusVersionTimeout)
+	serverVersion, err := client.FetchServerVersion(versionCtx)
+	cancelVersion()
+	if err == nil && serverVersion != "" {
+		serverLine = fmt.Sprintf("%s (%s)", serverURL, serverVersion)
+		versionWarning = cli.CLINewerThanServerWarning(cli.ClientVersion, serverVersion)
 	}
 
-	prefix := token
-	if len(prefix) > 12 {
-		prefix = prefix[:12] + "..."
+	if taskContext {
+		fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\n", serverLine, me.Name, me.Email)
+	} else {
+		prefix := token
+		if len(prefix) > 12 {
+			prefix = prefix[:12] + "..."
+		}
+		fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\nToken:   %s\n", serverLine, me.Name, me.Email, prefix)
 	}
-	fmt.Fprintf(os.Stderr, "Server:  %s\nUser:    %s (%s)\nToken:   %s\n", serverURL, me.Name, me.Email, prefix)
+	if versionWarning != "" {
+		fmt.Fprintln(os.Stderr, versionWarning)
+	}
 	return nil
 }
 

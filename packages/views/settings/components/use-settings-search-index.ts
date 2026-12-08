@@ -169,6 +169,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
+        anchor: "auto-fold-comments",
+        title: t(($) => $.preferences.auto_fold_comments.title),
+        description: t(($) => $.preferences.auto_fold_comments.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "chat",
         title: t(($) => $.chat.floating_label),
         description: t(($) => $.chat.floating_hint),

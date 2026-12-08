@@ -1,9 +1,52 @@
-Multica Commercial License — placeholder
+Multica EE License — Interim Terms
 
-Copyright (c) Index Labs (Hong Kong) Limited. All rights reserved.
+Copyright (c) 2025-2026 Index Labs (Hong Kong) Limited
 
-The files in this directory are not licensed under the Multica License in the
-repository root. The Multica Commercial License that will govern them is being
-finalized (MUL-9421). Until its text replaces this file, no license is granted
-to use, copy, modify or distribute these files. Commercial licenses may be
-requested at https://www.multica.ai/contact-sales.
+These terms apply to the files in this directory and its subdirectories
+(the "EE Files"). The EE Files are not licensed under the Multica License
+in the repository root. "The producer" means Index Labs (Hong Kong)
+Limited, the company that develops and distributes Multica.
+
+1. Grant. Subject to these terms, the producer grants you a worldwide,
+   non-exclusive, royalty-free license, under its copyright and patent
+   rights in the EE Files, to use, copy, and modify the EE Files, to
+   distribute the EE Files and modified versions of them in source or
+   compiled form, and to run them, including as part of official Multica
+   releases such as the container images and the desktop application. No
+   license key and no fee are required.
+
+2. Hosted and embedded use. Part I of the Multica License (conditions 1a
+   to 1d) applies to the EE Files as if they were part of Multica. In
+   particular, you need a commercial license from the producer to use the
+   EE Files to provide a hosted service to third parties, or to embed them
+   in a product or service that is sold, licensed, or otherwise
+   commercially distributed to third parties. Internal use within a single
+   organization does not require one. Commercial licenses may be requested
+   at https://www.multica.ai/contact-sales.
+
+3. Redistribution. If you distribute the EE Files or a modified version of
+   them, you must include this file unmodified and keep all copyright
+   notices. Each recipient receives a license from the producer under
+   these terms.
+
+4. Future versions. The producer may release later versions of the EE
+   Files under different terms, including terms that require a license key
+   or a fee. Those terms apply only to the versions released with them. A
+   version you have already received remains governed by the terms that
+   accompanied it, and the license granted for that version is not
+   withdrawn as long as you comply with these terms.
+
+5. Contributions. Unless agreed otherwise in writing, by submitting a
+   contribution to the EE Files you grant the producer a perpetual,
+   irrevocable, worldwide, royalty-free copyright and patent license to
+   use, modify, sublicense, and distribute your contribution under any
+   terms, including the terms of any later version described in
+   section 4.
+
+6. Trademarks. These terms grant no rights in the Multica name or logo
+   beyond what Part I of the Multica License requires you to keep.
+
+7. No warranty. THE EE FILES ARE PROVIDED "AS IS", WITHOUT WARRANTIES OR
+   CONDITIONS OF ANY KIND, EXPRESS OR IMPLIED. TO THE EXTENT PERMITTED BY
+   LAW, THE PRODUCER IS NOT LIABLE FOR ANY DAMAGES ARISING FROM THESE
+   TERMS OR FROM THE USE OF OR INABILITY TO USE THE EE FILES.

@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import {
+  formatShortcut,
   getShortcut,
   isEditableShortcutTarget,
   isPortalLayerShortcutTarget,
@@ -23,6 +27,8 @@ import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
+import { ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { handleWorkspaceUndoKeyDown } from "../common/workspace-undo";
 import { useAppShell } from "./app-shell-context";
 import { openCreateIssueForPath } from "./global-actions";
 import { useNavigation } from "../navigation";
@@ -92,27 +98,39 @@ export function GlobalShortcuts() {
   const toggleNav = useAppShell()?.toggleNav ?? toggleSidebar;
   const navigation = useNavigation();
   const workspacePaths = useWorkspacePaths();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
+  const workspaceId = useCurrentWorkspace()?.id;
+  const guest = useIsGuest(workspaceId);
+  const reduceMotion = useReducedMotion();
+  const [pendingFirst, setPendingFirst] = useState<ShortcutChord | null>(null);
 
-  // Subscribe so changing a binding in Settings immediately refreshes the
-  // listener closure; getShortcut remains useful to non-React call sites.
-  const overrides = useShortcutStore((state) => state.overrides);
+  // Keep the latest render values in a ref so updating `pendingFirst` for the
+  // G … HUD never tears down the window/document listeners or cancels an
+  // active sequence (`useWorkspacePaths()` returns a fresh object each render).
+  const depsRef = useRef({ guest, navigation, toggleNav, workspaceId, workspacePaths });
+  depsRef.current = { guest, navigation, toggleNav, workspaceId, workspacePaths };
+
+  // Subscribe so changing a binding in Settings refreshes any rendered HUD.
+  useShortcutStore((state) => state.overrides);
 
   useEffect(() => {
-    const chatPath = workspacePaths.chat();
-    const destinations: Partial<Record<ShortcutActionId, string>> = {
-      goInbox: workspacePaths.inbox(),
-      goChat: chatPath,
-      goMyIssues: workspacePaths.myIssues(),
-      goIssues: workspacePaths.issues(),
-      goProjects: workspacePaths.projects(),
-      goAutopilots: workspacePaths.autopilots(),
-      goAgents: workspacePaths.agents(),
-      goSquads: workspacePaths.squads(),
-      goUsage: workspacePaths.usage(),
-      goRuntimes: workspacePaths.runtimes(),
-      goSkills: workspacePaths.skills(),
-      goSettings: workspacePaths.settings(),
+    const destinationsOf = () => {
+      const { workspacePaths: p } = depsRef.current;
+      const chatPath = p.chat();
+      const destinations: Partial<Record<ShortcutActionId, string>> = {
+        goInbox: p.inbox(),
+        goChat: chatPath,
+        goMyIssues: p.myIssues(),
+        goIssues: p.issues(),
+        goProjects: p.projects(),
+        goAutopilots: p.autopilots(),
+        goAgents: p.agents(),
+        goSquads: p.squads(),
+        goUsage: p.usage(),
+        goRuntimes: p.runtimes(),
+        goSkills: p.skills(),
+        goSettings: p.settings(),
+      };
+      return { chatPath, destinations };
     };
 
     // Read at press time rather than subscribing: the preference only matters
@@ -122,9 +140,10 @@ export function GlobalShortcuts() {
     // swallowing it for an action that would visibly do nothing.
     const canUseFloatingChat = () =>
       useChatStore.getState().floatingChatEnabled &&
-      !isFloatingChatRouteSuppressed(navigation.pathname, chatPath);
+      !isFloatingChatRouteSuppressed(depsRef.current.navigation.pathname, depsRef.current.workspacePaths.chat());
 
     const run = (actionId: ShortcutActionId) => {
+      const { navigation: nav, toggleNav: toggle } = depsRef.current;
       if (actionId === "openSearch") {
         useSearchStore.getState().toggle();
         return;
@@ -141,22 +160,22 @@ export function GlobalShortcuts() {
         return;
       }
       if (actionId === "toggleSidebar") {
-        toggleNav();
+        toggle();
         return;
       }
       if (actionId === "goBack") {
-        navigation.back();
+        nav.back();
         return;
       }
       if (actionId === "goForward") {
         // Optional on the adapter: an isolated window without a forward stack
         // leaves it undefined, in which case the chord is simply a no-op.
-        navigation.forward?.();
+        nav.forward?.();
         return;
       }
       if (actionId === "createIssue") {
         if (useModalStore.getState().modal) return;
-        openCreateIssueForPath(navigation.pathname);
+        openCreateIssueForPath(nav.pathname);
         return;
       }
       if (actionId === "showShortcuts") {
@@ -165,9 +184,10 @@ export function GlobalShortcuts() {
         return;
       }
 
+      const { destinations } = destinationsOf();
       const destination = destinations[actionId];
-      if (destination && destination !== navigation.pathname) {
-        navigation.push(destination);
+      if (destination && destination !== nav.pathname) {
+        nav.push(destination);
       }
     };
 
@@ -177,6 +197,11 @@ export function GlobalShortcuts() {
       // action after the focused control already consumed the same chord.
       if (shouldIgnoreGlobalShortcutEvent(event)) return;
 
+      const { guest: isGuest, workspaceId: currentWorkspaceId } = depsRef.current;
+
+      // Non-editable Cmd+Z / Z workspace undo runs before general shortcuts
+      // and yields to active Inbox undo toasts on plain Z.
+      if (!isGuest && handleWorkspaceUndoKeyDown(event, currentWorkspaceId)) return;
       const actionId = GLOBAL_ACTIONS.find((candidate) => {
         const action = SHORTCUT_ACTION_BY_ID[candidate];
         if (!action.allowInEditable && isEditableShortcutTarget(event.target)) {
@@ -185,7 +210,7 @@ export function GlobalShortcuts() {
         if ((candidate === "toggleChat" || candidate === "newChat") && !canUseFloatingChat()) {
           return false;
         }
-        if (!isShortcutActionAvailable(candidate, guest)) return false;
+        if (!isShortcutActionAvailable(candidate, isGuest)) return false;
         return shortcutMatchesEvent(getShortcut(candidate), event);
       });
       if (!actionId) return;
@@ -201,13 +226,16 @@ export function GlobalShortcuts() {
     const clearPending = () => {
       if (pending) clearTimeout(pending.timer);
       pending = null;
+      setPendingFirst(null);
     };
-    const sequences = () =>
-      GLOBAL_ACTIONS.flatMap((id) => {
-        if (!isShortcutActionAvailable(id, guest)) return [];
+    const sequences = () => {
+      const isGuest = depsRef.current.guest;
+      return GLOBAL_ACTIONS.flatMap((id) => {
+        if (!isShortcutActionAvailable(id, isGuest)) return [];
         const shortcut = getShortcut(id);
         return shortcut?.then ? [{ id, first: shortcutFirstStep(shortcut), then: shortcut.then }] : [];
       });
+    };
 
     const handleSequenceKey = (event: KeyboardEvent) => {
       if (shouldIgnoreGlobalShortcutEvent(event) || isShortcutModifierKey(event.key)) return;
@@ -240,6 +268,7 @@ export function GlobalShortcuts() {
       event.preventDefault();
       event.stopImmediatePropagation();
       pending = { first, timer: setTimeout(clearPending, SHORTCUT_SEQUENCE_TIMEOUT_MS) };
+      setPendingFirst(first);
     };
 
     window.addEventListener("keydown", handleSequenceKey, true);
@@ -249,7 +278,58 @@ export function GlobalShortcuts() {
       window.removeEventListener("keydown", handleSequenceKey, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [guest, navigation, overrides, toggleNav, workspacePaths]);
+  }, []);
 
-  return null;
+  const hudClassName =
+    "pointer-events-none fixed right-4 bottom-11 z-50 inline-flex select-none items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1.5 text-caption text-muted-foreground shadow-[var(--menu-shadow)] ring-1 ring-floating-border";
+
+  if (reduceMotion) {
+    return pendingFirst ? (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={`${formatShortcut(pendingFirst)} …`}
+        data-slot="shortcut-sequence-hud"
+        className={hudClassName}
+      >
+        <ShortcutKeycaps shortcut={pendingFirst} size="sm" decorative />
+        <span aria-hidden="true" className="leading-none text-muted-foreground">
+          …
+        </span>
+      </div>
+    ) : null;
+  }
+
+  return (
+    <AnimatePresence>
+      {pendingFirst && (
+        <motion.div
+          key="shortcut-sequence-hud"
+          role="status"
+          aria-live="polite"
+          aria-label={`${formatShortcut(pendingFirst)} …`}
+          data-slot="shortcut-sequence-hud"
+          initial={{ opacity: 0, y: 4, scale: 0.96 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            scale: 1,
+            transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+          }}
+          exit={{
+            opacity: 0,
+            y: 4,
+            scale: 0.96,
+            transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+          }}
+          className={hudClassName}
+        >
+          <ShortcutKeycaps shortcut={pendingFirst} size="sm" decorative />
+          <span aria-hidden="true" className="leading-none text-muted-foreground">
+            …
+          </span>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 }

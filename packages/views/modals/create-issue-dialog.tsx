@@ -11,6 +11,7 @@ import {
   useCreateModeStore,
   type CreateMode,
 } from "@multica/core/issues/stores/create-mode-store";
+import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 import { AgentCreatePanel } from "./quick-create-issue";
 import { ManualCreatePanel, manualDialogContentClass } from "./create-issue";
 import { sourceContextPreviewOptions } from "@multica/core/issues/queries";
@@ -209,6 +210,8 @@ function CreateIssueDialogBody({
           sourceContextExpanded && "!h-5/6",
         );
 
+  const finalFocus = useDialogReturnFocus(open);
+
   return (
     <Dialog
       open={open}
@@ -216,7 +219,7 @@ function CreateIssueDialogBody({
       onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
-        finalFocus={false}
+        finalFocus={finalFocus}
         showCloseButton={false}
         className={className}
       >

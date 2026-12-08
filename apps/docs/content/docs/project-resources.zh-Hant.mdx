@@ -108,7 +108,7 @@ AI 代理直接在你的目錄裡工作，同一時間只進行一次執行。�
 </Tab>
 <Tab value="worktree（並行執行）" id="worktree">
 
-每次執行拿到你倉庫的一個獨立 [git worktree](https://git-scm.com/docs/git-worktree)，建在執行時自己的工作區目錄裡。同一目錄上的執行併發執行，誰都不用排隊，也都不會寫你的工作副本。
+每次執行拿到你倉庫的一個獨立 [git worktree](https://git-scm.com/docs/git-worktree)，建在執行時自己的工作區目錄裡。worktree 執行併發執行，都不會寫你的工作副本。如果同一目錄上正有 `in_place` 執行，擷取快照時會進入 `waiting_local_directory` 等待，等待期間釋放守護程序執行槽位，待目錄和執行容量都可用後繼續。
 
 這個目錄必須是至少有一次提交的 git 倉庫；不滿足時執行會明確報錯，不會悄悄退回序列。
 
