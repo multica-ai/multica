@@ -35,6 +35,9 @@ func TaskProjects(ctx context.Context, q TaskQuerier, task db.AgentTaskQueue) ([
 
 // TasksProjects resolves a page of runs in at most two queries, including
 // quick-create parents and run-only autopilots. Results follow the input order.
+// A run whose own issue no longer exists gets Unresolved: deleting an issue
+// deletes its runs, so such a run comes from a replica that has not caught up,
+// and the project it was in is unknown.
 func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue) ([][]pgtype.UUID, error) {
 	projects := make([][]pgtype.UUID, len(tasks))
 	issues := make([]pgtype.UUID, len(tasks))
@@ -94,9 +97,11 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 			runProjects[row.ID] = row.ProjectID
 		}
 	}
-	for i := range tasks {
-		if projectID := issueProjects[issues[i]]; projectID.Valid {
+	for i, task := range tasks {
+		if projectID, found := issueProjects[issues[i]]; projectID.Valid {
 			projects[i] = append(projects[i], projectID)
+		} else if !found && task.IssueID.Valid {
+			projects[i] = append(projects[i], Unresolved)
 		}
 		if projectID := runProjects[runs[i]]; projectID.Valid {
 			projects[i] = append(projects[i], projectID)

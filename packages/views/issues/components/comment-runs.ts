@@ -20,6 +20,15 @@ export function commentRunOutput(task: AgentTask): string | null {
     ? task.result.comment : null;
 }
 
+/**
+ * A finished top-level run that left nothing to read: no reply, no output.
+ * Repeated ones, like a babysitter's scheduled checks, fold together in the
+ * timeline (MUL-10549). Failed and cancelled runs stay out: they need someone.
+ */
+export function isQuietRun(run: CommentRun): boolean {
+  return run.task.status === "completed" && !run.hasReply && !run.anchorCommentId && !commentRunOutput(run.task);
+}
+
 export function isActiveCommentRun(task: AgentTask): boolean {
   return ["queued", "dispatched", "waiting_local_directory", "running"].includes(task.status);
 }
@@ -41,9 +50,10 @@ export function showCommentRunInHeader(run: CommentRun): boolean {
   return run.hasReply && (isActiveCommentRun(run.task) || run.task.status === "completed");
 }
 
-/** Invalidated queued input is history, not an agent response to the new text. */
+/** Invalidated or reassigned queued input is history, not an agent response to the new text. */
 function isObsoleteCommentRun(task: AgentTask): boolean {
-  return task.status === "cancelled" && task.cancelled_by_comment_change === true
+  return task.status === "cancelled"
+    && (task.cancelled_by_comment_change === true || Boolean(task.reassigned_to_task_id))
     && !task.dispatched_at && !task.started_at && !task.delivered_comment_ids?.length;
 }
 
@@ -261,6 +271,23 @@ export function orderTimelineWithRuns(
     const leftRow = slotRow(a), rightRow = slotRow(b);
     return leftRow.created_at.localeCompare(rightRow.created_at) || leftRow.id.localeCompare(rightRow.id);
   });
+}
+
+/**
+ * The rows an open thread shows. Folded behind the reply that resolved it
+ * (`foldedTo`), only that reply stays, with any run still working on the root
+ * or on it; otherwise every reply and run, in reading order.
+ */
+export function orderVisibleThreadRows(
+  root: TimelineEntry,
+  replies: readonly TimelineEntry[],
+  runs: readonly CommentRun[],
+  foldedTo: string | null,
+): (TimelineEntry | ThreadRunSlot)[] {
+  if (!foldedTo) return orderThreadWithRuns(root, replies, runs);
+  const resolution = replies.find((reply) => reply.id === foldedTo);
+  return orderThreadWithRuns(root, resolution ? [resolution] : [], runs.filter((run) => !run.hasReply
+    && (run.anchorCommentId === root.id || run.anchorCommentId === foldedTo)));
 }
 
 /** A run's slot in a thread. */

@@ -526,6 +526,13 @@ chips:
   `--display-chip-pressed-background` and `--display-chip-pressed-color` to
   colour them apart from input borders.
 
+Popover lists (property pickers, search, editor suggestions) highlight the
+selected and hovered row with `--accent` on `--popover`. When the two are
+closer than 1.05:1, the check warns with
+`Popover highlight, dark mode: …`: the selected row would look like every
+other row. The built-in themes keep `--accent` one step off `--popover`,
+with `--surface-hover` set to the same value.
+
 Rules on a slot are applied by specificity, then order, as the browser
 does. A variable set on `<html>` reaches the slot with the value it has
 there: `--display-chip-pressed-color: var(--foreground)` on `.theme-light`
@@ -753,7 +760,7 @@ and dark differ, both defaults are given.
 | `--switch-unchecked-thumb` | `var(--background)` / `var(--foreground)` | Thumb of a switch that is off. |
 | `--switch-border-color` | `transparent` | Outline of a switch, on or off. |
 | `--popover-radius` | `var(--radius)` | Popovers. |
-| `--floating-border-color` | `color-mix(in oklab, var(--surface-border), var(--foreground) 6%)` | Hairline around layers that float over the page without a backdrop: menus, popovers, select lists and floating panels. |
+| `--floating-border-color` | `color-mix(in oklab, var(--surface-border), var(--foreground) 6%)` | Hairline around layers that float over the page: menus, popovers, select lists, floating panels, dialogs and alert dialogs. |
 | `--dialog-radius` | `calc(var(--radius) * 1.5)` | Dialogs and alert dialogs. |
 | `--tooltip-radius` | `var(--radius)` | Tooltips. |
 | `--avatar-radius` | `calc(infinity * 1px)` | Avatars. Set a length for square avatars. |

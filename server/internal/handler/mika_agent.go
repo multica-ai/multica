@@ -124,7 +124,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		WorkspaceID: wsUUID,
 		SystemKey:   pgtype.Text{String: service.MikaSystemKey, Valid: true},
 	}); err == nil {
-		return existing, false, true
+		return refuseArchivedMika(w, existing)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to look up the workspace agent")
 		return db.Agent{}, false, false
@@ -139,7 +139,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		writeError(w, http.StatusBadRequest, "runtime not found in this workspace")
 		return db.Agent{}, false, false
 	}
-	if !canUseRuntimeForAgent(member, runtime) {
+	if !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, http.StatusForbidden, "you cannot bind an agent to this runtime")
 		return db.Agent{}, false, false
 	}
@@ -171,7 +171,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		WorkspaceID: wsUUID,
 		SystemKey:   pgtype.Text{String: service.MikaSystemKey, Valid: true},
 	}); err == nil {
-		return existing, false, true
+		return refuseArchivedMika(w, existing)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to look up the workspace agent")
 		return db.Agent{}, false, false
@@ -192,7 +192,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		writeError(w, http.StatusBadRequest, "runtime not found in this workspace")
 		return db.Agent{}, false, false
 	}
-	if !canUseRuntimeForAgent(member, runtime) {
+	if !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, http.StatusForbidden, "you cannot bind an agent to this runtime")
 		return db.Agent{}, false, false
 	}
@@ -236,17 +236,35 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 	return created, true, true
 }
 
+// refuseArchivedMika resolves an existing Mika row for resolveMikaAgent. An
+// archived Mika is a workspace's decision to stop using her: neither restore
+// her behind that decision nor provision a second one past it.
+func refuseArchivedMika(w http.ResponseWriter, existing db.Agent) (db.Agent, bool, bool) {
+	if existing.ArchivedAt.Valid {
+		writeError(w, http.StatusConflict, "Mika is archived in this workspace; restore her from the Agents page to use her again")
+		return db.Agent{}, false, false
+	}
+	return existing, false, true
+}
+
 func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request, agent db.Agent, workspaceID, userID, sessionTitle string, created bool) {
 	resp := h.agentToResponse(agent)
 	if err := h.enrichAgentResponseWithTargets(r.Context(), &resp, agent.ID); err != nil {
 		slog.Warn("mika agent: load invocation targets failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
+	}
+	// Any member can get the workspace's Mika back, so its owner's secrets
+	// follow the same rules as GET /api/agents/{id}.
+	actorType, actorID := h.resolveActor(r, uuidToString(agent.OwnerID), workspaceID)
+	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, &resp); err != nil {
+		slog.Warn("mika agent: redact check failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
 	}
 
 	// Announced before the session step can fail, because the agent itself is
 	// already committed and other clients' agent lists are stale until they
 	// hear about it.
 	if created {
-		actorType, actorID := h.resolveActor(r, uuidToString(agent.OwnerID), workspaceID)
 		h.publish(protocol.EventAgentCreated, workspaceID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	}
 

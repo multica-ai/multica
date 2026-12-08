@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/handler"
 )
 
@@ -563,8 +565,215 @@ func newIssueCommentAddTestCmd() *cobra.Command {
 	cmd.Flags().String("parent", "", "")
 	cmd.Flags().StringSlice("steer", nil, "")
 	cmd.Flags().Bool("steer-active", false, "")
+	cmd.Flags().String("idempotency-key", "", "")
 	cmd.Flags().String("output", "json", "")
 	return cmd
+}
+
+// GH #8221: an agent that reruns `comment add` after a lost response must send
+// the same Idempotency-Key, so the server returns the saved comment instead of
+// posting a duplicate.
+func TestRunIssueCommentAddIdempotencyKey(t *testing.T) {
+	const (
+		issueID = "11111111-1111-4111-8111-111111111111"
+		taskID  = "22222222-2222-4222-8222-222222222222"
+	)
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("shot.png", []byte("png-v1"), 0o644); err != nil {
+		t.Fatalf("write attachment: %v", err)
+	}
+
+	var keys []string
+	replay := false
+	uploads, lookups := 0, 0
+	var lookupKey, lookupParent string
+	last := func() string {
+		if len(keys) == 0 {
+			return ""
+		}
+		return keys[len(keys)-1]
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TST-1"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/upload-file":
+			uploads++
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": fmt.Sprintf("attachment-%d", uploads), "url": fmt.Sprintf("https://files.test/%d.png", uploads)})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID+"/comments/idempotent":
+			lookups++
+			lookupKey, lookupParent = r.Header.Get("Idempotency-Key"), r.URL.Query().Get("parent_id")
+			if !replay {
+				http.Error(w, `{"error":"no comment"}`, http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Idempotent-Replayed", "true")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			if replay {
+				w.Header().Set("Idempotent-Replayed", "true")
+				w.WriteHeader(http.StatusOK)
+			} else {
+				w.WriteHeader(http.StatusCreated)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1"})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	run := func(flags map[string]string, attachments ...string) string {
+		t.Helper()
+		cmd := newIssueCommentAddTestCmd()
+		_ = cmd.Flags().Set("output", "table")
+		for name, value := range flags {
+			_ = cmd.Flags().Set(name, value)
+		}
+		for _, path := range attachments {
+			_ = cmd.Flags().Set("attachment", path)
+		}
+		stderr := captureStderr(t)
+		defer stderr.restore()
+		if err := runIssueCommentAdd(cmd, []string{issueID}); err != nil {
+			t.Fatalf("runIssueCommentAdd: %v", err)
+		}
+		return stderr.read()
+	}
+
+	// Outside an agent run, no key unless one is passed.
+	run(map[string]string{"content": "verdict"})
+	if last() != "" {
+		t.Fatalf("key outside an agent run = %q, want none", last())
+	}
+	run(map[string]string{"content": "verdict", "idempotency-key": "my-key"})
+	if last() != "my-key" {
+		t.Fatalf("explicit key = %q, want my-key", last())
+	}
+
+	t.Setenv("MULTICA_TASK_ID", taskID)
+	body := map[string]string{"content": "verdict ![shot](shot.png)", "parent": "33333333-3333-4333-8333-333333333333"}
+	run(body, "shot.png")
+	first := last()
+	if !strings.HasPrefix(first, "cli-task-v1:") {
+		t.Fatalf("derived key = %q", first)
+	}
+	if lookups != 1 || uploads != 1 {
+		t.Fatalf("first attempt lookups = %d, uploads = %d, want 1 and 1", lookups, uploads)
+	}
+	// The rerun finds the saved comment before uploading anything, so it
+	// neither re-uploads the file nor posts again.
+	replay = true
+	posts := len(keys)
+	report := run(body, "shot.png")
+	if lookups != 2 || uploads != 1 || len(keys) != posts {
+		t.Fatalf("rerun lookups = %d, uploads = %d, posts = %d, want 2, 1, %d", lookups, uploads, len(keys), posts)
+	}
+	if lookupKey != first || lookupParent != body["parent"] {
+		t.Fatalf("lookup key %q parent %q, want %q %q", lookupKey, lookupParent, first, body["parent"])
+	}
+	if !strings.Contains(report, "already posted") || strings.Contains(report, "Comment added") {
+		t.Fatalf("replay stderr = %q, want the already-posted notice", report)
+	}
+	// Without attachments there is nothing to save by asking first: the POST
+	// itself replays.
+	run(map[string]string{"content": "no files", "parent": body["parent"]})
+	run(map[string]string{"content": "no files", "parent": body["parent"]})
+	if lookups != 2 || keys[len(keys)-1] != keys[len(keys)-2] {
+		t.Fatalf("attachment-free rerun lookups = %d, keys %q / %q", lookups, keys[len(keys)-2], keys[len(keys)-1])
+	}
+	replay = false
+
+	for name, change := range map[string]func(){
+		"content":    func() { run(map[string]string{"content": "other", "parent": body["parent"]}, "shot.png") },
+		"parent":     func() { run(map[string]string{"content": body["content"]}, "shot.png") },
+		"attachment": func() { _ = os.WriteFile("shot.png", []byte("png-v2"), 0o644); run(body, "shot.png") },
+	} {
+		change()
+		if last() == first {
+			t.Fatalf("changing %s kept the key %q", name, first)
+		}
+	}
+	t.Setenv("MULTICA_TASK_ID", "44444444-4444-4444-8444-444444444444")
+	_ = os.WriteFile("shot.png", []byte("png-v1"), 0o644)
+	run(body, "shot.png")
+	if last() == first {
+		t.Fatalf("another run reused the key %q", first)
+	}
+}
+
+// When a keyed POST ends without a response, stderr must say that rerunning
+// is safe; otherwise an agent falls back to checking the thread and drops the
+// comment when that check also times out (GH #8221).
+func TestRunIssueCommentAddTimeoutSaysRerunIsSafe(t *testing.T) {
+	const issueID = "11111111-1111-4111-8111-111111111111"
+	const hint = "is safe: the server returns the comment already posted"
+	var responseStatus atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TST-1"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			status := int(responseStatus.Load())
+			_, _ = io.ReadAll(r.Body)
+			if status != 0 {
+				http.Error(w, `{"error":"rejected"}`, status)
+				return
+			}
+			// The server got the comment; the response never arrives.
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+	t.Setenv("MULTICA_HTTP_TIMEOUT", "300ms")
+
+	run := func(flags map[string]string) string {
+		t.Helper()
+		cmd := newIssueCommentAddTestCmd()
+		_ = cmd.Flags().Set("content", "verdict")
+		for name, value := range flags {
+			_ = cmd.Flags().Set(name, value)
+		}
+		stderr := captureStderr(t)
+		defer stderr.restore()
+		if err := runIssueCommentAdd(cmd, []string{issueID}); err == nil {
+			t.Fatalf("runIssueCommentAdd succeeded, want an error")
+		}
+		return stderr.read()
+	}
+
+	if report := run(nil); strings.Contains(report, hint) {
+		t.Fatalf("unkeyed timeout stderr = %q, want no rerun hint", report)
+	}
+	if report := run(map[string]string{"idempotency-key": "k1"}); !strings.Contains(report, "Rerunning with the same --idempotency-key "+hint) {
+		t.Fatalf("explicit-key timeout stderr = %q", report)
+	}
+	t.Setenv("MULTICA_TASK_ID", "22222222-2222-4222-8222-222222222222")
+	if report := run(nil); !strings.Contains(report, "Rerunning this exact command "+hint) {
+		t.Fatalf("agent timeout stderr = %q", report)
+	}
+	responseStatus.Store(http.StatusBadGateway)
+	if report := run(nil); !strings.Contains(report, hint) {
+		t.Fatalf("5xx stderr = %q, want the rerun hint", report)
+	}
+	responseStatus.Store(http.StatusUnprocessableEntity)
+	if report := run(nil); strings.Contains(report, hint) {
+		t.Fatalf("422 stderr = %q, want no rerun hint", report)
+	}
 }
 
 func TestRunIssueCommentAddUploadsAttachmentWithoutIssueID(t *testing.T) {
@@ -3267,6 +3476,119 @@ func TestRunIssueCommentResolution(t *testing.T) {
 	}
 }
 
+func TestRunIssueCommentPinning(t *testing.T) {
+	commentID := "comment-123"
+	tests := []struct {
+		name       string
+		run        func(*cobra.Command, []string) error
+		wantMethod string
+	}{
+		{name: "pin posts to pin endpoint", run: runIssueCommentPin, wantMethod: http.MethodPost},
+		{name: "unpin deletes pin endpoint", run: runIssueCommentUnpin, wantMethod: http.MethodDelete},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotMethod, gotPath string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod = r.Method
+				gotPath = r.URL.Path
+				json.NewEncoder(w).Encode(map[string]any{"id": commentID, "pinned_at": "2026-12-04T08:00:00Z"})
+			}))
+			defer srv.Close()
+
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			out, err := captureStdout(t, func() error {
+				return tt.run(newIssueCommentResolutionTestCmd("pin"), []string{commentID})
+			})
+			if err != nil {
+				t.Fatalf("run command: %v", err)
+			}
+			if gotMethod != tt.wantMethod || gotPath != "/api/comments/"+commentID+"/pin" {
+				t.Fatalf("request = %s %s, want %s /api/comments/%s/pin", gotMethod, gotPath, tt.wantMethod, commentID)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				t.Fatalf("decode stdout JSON: %v\nstdout: %s", err, out)
+			}
+			if got["id"] != commentID {
+				t.Fatalf("stdout id = %v, want %s", got["id"], commentID)
+			}
+		})
+	}
+}
+
+func TestRunIssueGetIncludesPinnedComments(t *testing.T) {
+	run := func(t *testing.T, pinnedHandler http.HandlerFunc) map[string]any {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/issues/MUL-1":
+				json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
+			case "/api/issues/issue-1":
+				json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "title": "t"})
+			case "/api/issues/issue-1/pinned-comments":
+				pinnedHandler(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("MULTICA_SERVER_URL", srv.URL)
+		t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+		t.Setenv("MULTICA_TOKEN", "test-token")
+
+		out, err := captureStdout(t, func() error { return runIssueGet(newIssueGetTestCmd("json", false), []string{"MUL-1"}) })
+		if err != nil {
+			t.Fatalf("runIssueGet: %v", err)
+		}
+		var issue map[string]any
+		if err := json.Unmarshal([]byte(out), &issue); err != nil {
+			t.Fatalf("unmarshal output: %v\n%s", err, out)
+		}
+		return issue
+	}
+
+	t.Run("lists pinned comments without reactions", func(t *testing.T) {
+		issue := run(t, func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "c-1", "content": "conclusion", "pinned_at": "2026-12-04T08:00:00Z", "reactions": []any{}},
+			})
+		})
+		pinned, ok := issue["pinned_comments"].([]any)
+		if !ok || len(pinned) != 1 {
+			t.Fatalf("pinned_comments = %#v, want one comment", issue["pinned_comments"])
+		}
+		c := pinned[0].(map[string]any)
+		if c["id"] != "c-1" || c["content"] != "conclusion" {
+			t.Fatalf("pinned comment = %#v", c)
+		}
+		if _, present := c["reactions"]; present {
+			t.Fatalf("pinned comment kept reactions: %#v", c)
+		}
+	})
+
+	t.Run("empty list is an empty array", func(t *testing.T) {
+		issue := run(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("[]")) })
+		if pinned, ok := issue["pinned_comments"].([]any); !ok || len(pinned) != 0 {
+			t.Fatalf("pinned_comments = %#v, want []", issue["pinned_comments"])
+		}
+	})
+
+	t.Run("older server omits the field", func(t *testing.T) {
+		issue := run(t, http.NotFound)
+		if _, present := issue["pinned_comments"]; present {
+			t.Fatalf("pinned_comments present on 404: %#v", issue["pinned_comments"])
+		}
+		if issue["title"] != "t" {
+			t.Fatalf("issue = %#v, want the issue itself", issue)
+		}
+	})
+}
+
 // TestRunIssueCommentListFlagGuards locks the CLI-side flag combination
 // matrix. Three behaviours matter here:
 //
@@ -3863,6 +4185,7 @@ func newIssueUpdateTestCmd() *cobra.Command {
 	cmd.Flags().String("description", "", "")
 	cmd.Flags().Bool("description-stdin", false, "")
 	cmd.Flags().String("description-file", "", "")
+	cmd.Flags().Int64("description-base-revision", 0, "")
 	cmd.Flags().Bool("allow-external-file", false, "")
 	cmd.Flags().StringArray("attachment", nil, "")
 	cmd.Flags().String("status", "", "")
@@ -3935,6 +4258,63 @@ func TestRunIssueUpdateAppendsLocalAttachmentToDescription(t *testing.T) {
 	}
 }
 
+// Someone edits the description while the file uploads: the update must add the
+// file to their text, not write the text read before the upload over it.
+func TestRunIssueUpdateAttachmentKeepsDescriptionEditedDuringUpload(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const issueID = "11111111-1111-4111-8111-111111111111"
+	const uploadedID = "33333333-3333-4333-8333-333333333333"
+	path := writeIssueCreateAttachment(t, "revised.png")
+	description, revision := "Existing body", int64(4)
+	uploads := 0
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/upload-file":
+			uploads++
+			description, revision = "Existing body, edited", 5
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": uploadedID, "filename": "revised.png", "content_type": "image/png",
+				"markdown_url": "https://api.example/api/attachments/" + uploadedID + "/download",
+			})
+		case "/api/issues/" + issueID:
+			if r.Method == http.MethodGet {
+				_ = json.NewEncoder(w).Encode(map[string]any{"description": description, "description_revision": revision})
+				return
+			}
+			body = nil
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode update: %v", err)
+			}
+			if base, ok := body["description_base_revision"]; ok && base != float64(revision) {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "revision_conflict", "resource_type": "issue_description"})
+				return
+			}
+			description = body["description"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "title": "Updated"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	cmd := newIssueUpdateTestCmd()
+	_ = cmd.Flags().Set("attachment", path)
+	if err := runIssueUpdate(cmd, []string{issueID}); err != nil {
+		t.Fatalf("runIssueUpdate: %v", err)
+	}
+	if want := "Existing body, edited\n\n![revised.png](https://api.example/api/attachments/" + uploadedID + "/download)"; description != want {
+		t.Fatalf("description = %q, want %q", description, want)
+	}
+	if ids, ok := body["attachment_ids"].([]any); !ok || !reflect.DeepEqual(ids, []any{uploadedID}) {
+		t.Fatalf("attachment_ids = %#v", body["attachment_ids"])
+	}
+	if uploads != 1 {
+		t.Fatalf("uploads = %d, want 1", uploads)
+	}
+}
+
 func TestRunIssueUpdateAttachmentUsesProvidedDescriptionWithoutFetching(t *testing.T) {
 	t.Chdir(t.TempDir())
 	const issueID = "11111111-1111-4111-8111-111111111111"
@@ -4001,6 +4381,7 @@ func newIssueListTestCmd() *cobra.Command {
 	cmd.Flags().String("output", "table", "")
 	cmd.Flags().Bool("full-id", false, "")
 	cmd.Flags().String("status", "", "")
+	cmd.Flags().Bool("include-closed", false, "")
 	cmd.Flags().String("priority", "", "")
 	cmd.Flags().String("assignee", "", "")
 	cmd.Flags().String("assignee-id", "", "")
@@ -4056,6 +4437,125 @@ func TestRunIssueUpdateSendsPosition(t *testing.T) {
 	}
 	if got := body["position"]; got != float64(7.5) {
 		t.Fatalf("position = %#v, want 7.5 in request body", got)
+	}
+}
+
+func TestRunIssueUpdateSendsDescriptionBaseRevision(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "status": "todo"})
+		case r.Method == http.MethodPut && r.URL.Path == "/api/issues/issue-1":
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"code": "issue_description_merge_conflict", "conflicts": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := newIssueUpdateTestCmd()
+	_ = cmd.Flags().Set("description", "new text")
+	_ = cmd.Flags().Set("description-base-revision", "4")
+	err := runIssueUpdate(cmd, []string{"MUL-1"})
+	if got := body["description_base_revision"]; got != float64(4) {
+		t.Fatalf("description_base_revision = %#v, want 4", got)
+	}
+	if err == nil || !strings.Contains(err.Error(), "issue edit-description") {
+		t.Fatalf("err = %v, want a merge conflict pointing at issue edit-description", err)
+	}
+}
+
+func TestRunIssueUpdateRejectsDescriptionBaseRevisionWithoutDescription(t *testing.T) {
+	cmd := newIssueUpdateTestCmd()
+	_ = cmd.Flags().Set("description-base-revision", "4")
+	_ = cmd.Flags().Set("title", "x")
+	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:1")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	if err := runIssueUpdate(cmd, []string{"MUL-1"}); err == nil || !strings.Contains(err.Error(), "needs a new description") {
+		t.Fatalf("err = %v, want a refusal before any request", err)
+	}
+}
+
+func newIssueEditDescriptionTestCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "edit-description"}
+	cmd.Flags().String("old", "", "")
+	cmd.Flags().String("old-file", "", "")
+	cmd.Flags().String("new", "", "")
+	cmd.Flags().String("new-file", "", "")
+	cmd.Flags().Bool("replace-all", false, "")
+	cmd.Flags().String("output", "json", "")
+	return cmd
+}
+
+func TestRunIssueEditDescriptionPostsEdit(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "status": "todo"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/issue-1/description/edits":
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "description_revision": 3})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := newIssueEditDescriptionTestCmd()
+	_ = cmd.Flags().Set("old", "Status: draft")
+	_ = cmd.Flags().Set("new", "Status: ready")
+	_ = cmd.Flags().Set("replace-all", "true")
+	if err := runIssueEditDescription(cmd, []string{"MUL-1"}); err != nil {
+		t.Fatalf("runIssueEditDescription: %v", err)
+	}
+	edits, _ := body["edits"].([]any)
+	if len(edits) != 1 {
+		t.Fatalf("edits = %#v, want one edit", body["edits"])
+	}
+	edit := edits[0].(map[string]any)
+	if edit["old_text"] != "Status: draft" || edit["new_text"] != "Status: ready" || edit["replace_all"] != true {
+		t.Fatalf("edit = %#v", edit)
+	}
+}
+
+func TestRunIssueEditDescriptionExplainsAMissingQuote(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "status": "todo"})
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"code": "issue_description_edit_failed", "failure": map[string]any{"reason": "not_found"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := newIssueEditDescriptionTestCmd()
+	_ = cmd.Flags().Set("old", "gone")
+	_ = cmd.Flags().Set("new", "x")
+	err := runIssueEditDescription(cmd, []string{"MUL-1"})
+	if err == nil || !strings.Contains(err.Error(), "does not match the description exactly once") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -4364,8 +4864,8 @@ func TestIssueReadCommandsUseInjectedTaskToken(t *testing.T) {
 		t.Fatalf("issue runs: %v", err)
 	}
 
-	if len(gotPaths) != 5 {
-		t.Fatalf("request paths = %v, want issue list + get resolution/get + runs resolution/list", gotPaths)
+	if len(gotPaths) != 6 {
+		t.Fatalf("request paths = %v, want issue list + get resolution/get/pinned comments + runs resolution/list", gotPaths)
 	}
 }
 
@@ -4422,6 +4922,55 @@ func TestRunIssueListSendsSortAndDirection(t *testing.T) {
 	}
 	if got := gotQuery.Get("direction"); got != "desc" {
 		t.Fatalf("direction query = %q, want desc (lower-cased)", got)
+	}
+}
+
+func TestRunIssueListHidesClosedByDefault(t *testing.T) {
+	cases := []struct {
+		name         string
+		flags        map[string]string
+		wantStatus   string
+		wantCategory string
+	}{
+		{name: "default", wantCategory: "unstarted,started,done"},
+		{name: "include closed", flags: map[string]string{"include-closed": "true"}},
+		{name: "explicit status", flags: map[string]string{"status": "cancelled"}, wantStatus: "cancelled"},
+		{name: "explicit status wins over include closed", flags: map[string]string{"status": "todo", "include-closed": "true"}, wantStatus: "todo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotQuery url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/issues" {
+					http.NotFound(w, r)
+					return
+				}
+				gotQuery = r.URL.Query()
+				json.NewEncoder(w).Encode(map[string]any{"issues": []any{}, "total": 0})
+			}))
+			defer srv.Close()
+
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			cmd := newIssueListTestCmd()
+			_ = cmd.Flags().Set("output", "json")
+			for name, value := range tc.flags {
+				if err := cmd.Flags().Set(name, value); err != nil {
+					t.Fatalf("set --%s: %v", name, err)
+				}
+			}
+			if _, err := captureStdout(t, func() error { return runIssueList(cmd, nil) }); err != nil {
+				t.Fatalf("runIssueList: %v", err)
+			}
+			if got := gotQuery.Get("status"); got != tc.wantStatus {
+				t.Fatalf("status query = %q, want %q", got, tc.wantStatus)
+			}
+			if got := gotQuery.Get("status_category"); got != tc.wantCategory {
+				t.Fatalf("status_category query = %q, want %q", got, tc.wantCategory)
+			}
+		})
 	}
 }
 
@@ -5784,6 +6333,7 @@ func TestRunIssueListUpdatedRange(t *testing.T) {
 			want := url.Values{
 				"workspace_id": {"ws-1"}, "project_id": {project},
 				"limit": {"100"}, "offset": {"200"}, "sort": {"created_at"}, "direction": {"asc"},
+				"status_category": {issueListDefaultStatusCategories},
 			}
 			if filtered {
 				want.Set("date_field", "updated_at")
@@ -6414,5 +6964,27 @@ func TestRunIssuePullRequestsLinkExplainsUnsyncedPR(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "not in this workspace yet") {
 		t.Fatalf("err = %v, want the not-synced explanation", err)
+	}
+}
+
+func TestRunIssueCommentAddRefusesOverLimitContentLocally(t *testing.T) {
+	t.Chdir(t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("over-limit content reached the server: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	// Counted in characters, as the server counts them.
+	if err := os.WriteFile("long.md", []byte(strings.Repeat("界", fieldlimit.CommentContentMaxChars+1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newIssueCommentAddTestCmd()
+	_ = cmd.Flags().Set("content-file", "long.md")
+	err := runIssueCommentAdd(cmd, []string{"MUL-1"})
+	if err == nil || !strings.Contains(err.Error(), "65537 characters") || !strings.Contains(err.Error(), "--attachment") {
+		t.Fatalf("err = %v, want a local refusal pointing to --attachment", err)
 	}
 }

@@ -33,7 +33,7 @@ func TestInboxListFiltersAndCommentAnchors(t *testing.T) {
 			t.Error("lost workspace or task credential")
 		}
 		_, _ = w.Write([]byte(`[
-			{"id":"n1","type":"mentioned","title":"Need input","issue_id":"i1","issue_project_id":"aaaaaaaa-1111-1111-1111-111111111111","read":false,"created_at":"2026-11-16T08:00:00Z","details":{"comment_id":"c1","original_prompt":"not a list field"}},
+			{"id":"n1","type":"mentioned","title":"Need input (old title)","issue_title":"Need input","issue_id":"i1","issue_project_id":"aaaaaaaa-1111-1111-1111-111111111111","read":false,"created_at":"2026-11-16T08:00:00Z","details":{"comment_id":"c1","original_prompt":"not a list field"}},
 			{"id":"n2","type":"mentioned","title":"Another project","issue_project_id":"bbbbbbbb-2222-2222-2222-222222222222","read":true},
 			{"id":"n3","type":"new_comment","issue_project_id":"aaaaaaaa-1111-1111-1111-111111111111","details":{}},
 			{"id":"n4","type":"system","issue_project_id":null,"details":null}
@@ -79,6 +79,9 @@ func TestInboxListFiltersAndCommentAnchors(t *testing.T) {
 				if row["id"] == "n1" && (row["comment_id"] != "c1" || row["issue_id"] != "i1" || row["read"] != false || row["created_at"] != "2026-11-16T08:00:00Z") {
 					t.Fatalf("lost notification fields: %v", row)
 				}
+				if row["id"] == "n1" && row["title"] != "Need input" {
+					t.Fatalf("title = %v, want the issue's current title", row["title"])
+				}
 				if row["id"] != "n1" {
 					if _, ok := row["comment_id"]; ok {
 						t.Fatalf("invented comment anchor: %v", row)
@@ -96,6 +99,7 @@ func TestInboxListFiltersAndCommentAnchors(t *testing.T) {
 }
 
 func TestInboxListTableAndDeniedRequest(t *testing.T) {
+	const longTitle = "Need input on the archive pagination rewrite before the Friday release goes out"
 	status := http.StatusOK
 	requests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +112,7 @@ func TestInboxListTableAndDeniedRequest(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"inbox access denied"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`[{"id":"n1","type":"mentioned","title":"Need input","issue_id":"i1","issue_project_id":"p1","read":true,"details":{"comment_id":"c1"}}]`))
+		_, _ = w.Write([]byte(`[{"id":"n1","type":"mentioned","title":"` + longTitle + `","issue_id":"i1","issue_project_id":"p1","read":true,"details":{"comment_id":"c1"}}]`))
 	}))
 	defer srv.Close()
 	t.Setenv("MULTICA_SERVER_URL", srv.URL)
@@ -118,7 +122,11 @@ func TestInboxListTableAndDeniedRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"ID", "TYPE", "TITLE", "ISSUE", "COMMENT", "PROJECT", "READ", "CREATED", "n1", "c1", "true"} {
+	header := strings.Fields(strings.SplitN(out, "\n", 2)[0])
+	if want := []string{"ID", "TYPE", "TITLE", "ISSUE", "COMMENT", "PROJECT", "READ", "CREATED", "KEY", "FROM", "SUMMARY"}; strings.Join(header, " ") != strings.Join(want, " ") {
+		t.Errorf("header = %v, want the original columns first, then %v", header, want[8:])
+	}
+	for _, value := range []string{"n1", longTitle, "i1", "c1", "p1", "true"} {
 		if !strings.Contains(out, value) {
 			t.Errorf("table missing %q: %s", value, out)
 		}

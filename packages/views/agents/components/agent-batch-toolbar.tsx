@@ -1,11 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { MemberWithUser } from "@multica/core/types";
 import { api } from "@multica/core/api";
+import { usesInvocationMembers } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import {
+  isFeatureLockedError,
+  refreshFeaturesOnLockedError,
+  usePaidFeatureAccess,
+} from "@multica/core/billing";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -16,10 +22,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
-import { Archive, ArchiveRestore, Loader2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, Loader2, SquareTerminal } from "@multica/ui/icons";
 import { useT } from "../../i18n";
+import { usePaidFeatureErrorMessage } from "../../billing";
 import { CollectionBatchBar } from "../../layout/collection-list";
 import { AccessPicker, type AccessChange } from "./inspector/access-picker";
+import { AgentBulkEnvDialog } from "./agent-bulk-env-dialog";
 import type { AgentListRow } from "./agents-page";
 
 /**
@@ -48,8 +56,25 @@ export function AgentBatchToolbar({
   const qc = useQueryClient();
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmAccess, setConfirmAccess] = useState(false);
+  const [envOpen, setEnvOpen] = useState(false);
+  // Remounts the env dialog on every open so it never shows the last draft.
+  const [envDialogKey, setEnvDialogKey] = useState(0);
   const [accessChange, setAccessChange] = useState<AccessChange | null>(null);
   const [busy, setBusy] = useState(false);
+  const paidFeatureError = usePaidFeatureErrorMessage();
+  const ownedRows = rows.filter((r) => r.isOwnedByMe);
+  // A locked plan still lets every owned agent shrink its own member list. In
+  // bulk that means picking only people all of them already have: any
+  // non-empty subset of that intersection is a reduction for each agent.
+  // Without a common person, a bulk member list would be new configuration
+  // for some agent, so the option stays disabled.
+  const sharedMembers = useMemo(
+    () => sharedInvocationMembers(rows.filter((r) => r.isOwnedByMe)),
+    [rows],
+  );
+  const membersAccess = usePaidFeatureAccess(wsId, "agent_invocation_members", {
+    hasExistingConfig: sharedMembers.length > 0,
+  });
 
   // Must be stable: AccessPicker lists this in the effect that notifies us, so
   // an inline callback would re-notify on every render we cause by storing the
@@ -69,7 +94,9 @@ export function AgentBatchToolbar({
   }, []);
 
   const allManageable = rows.every((r) => r.canManage);
-  const ownedRows = rows.filter((r) => r.isOwnedByMe);
+  // Env follows the same rule as canManage (agent owner or workspace
+  // owner/admin); the server skips the rest of the selection.
+  const anyManageable = rows.some((r) => r.canManage);
   const anyOwned = ownedRows.length > 0;
   const anyActive = rows.some((r) => !r.agent.archived_at);
   const anyArchived = rows.some((r) => !!r.agent.archived_at);
@@ -84,6 +111,7 @@ export function AgentBatchToolbar({
     setConfirmArchive(false);
     setConfirmAccess(false);
     setAccessChange(null);
+    setEnvOpen(false);
   }, [rows.length]);
 
   const applyAccessBulk = async (change: AccessChange) => {
@@ -119,12 +147,17 @@ export function AgentBatchToolbar({
     onClear();
     setBusy(false);
     if (failed > 0) {
-      const first = settled.find((s) => s.status === "rejected") as
-        | PromiseRejectedResult
-        | undefined;
-      if (first) {
-        toast.error(first.reason instanceof Error ? first.reason.message : String(first.reason));
-      }
+      const reasons = settled.flatMap((s) =>
+        s.status === "rejected" ? [s.reason as unknown] : [],
+      );
+      // A plan refusal explains the failure better than whichever error came
+      // first, and means this client's view of the plan is stale.
+      const locked = reasons.find(isFeatureLockedError);
+      if (locked) refreshFeaturesOnLockedError(qc, wsId, locked);
+      const first = locked ?? reasons[0];
+      toast.error(
+        paidFeatureError(first, first instanceof Error ? first.message : String(first)),
+      );
     }
     return { succeeded, failed };
   };
@@ -158,6 +191,18 @@ export function AgentBatchToolbar({
             {t(($) => $.row_actions.set_access)}
           </Button>
         )}
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!anyManageable || busy}
+          onClick={() => {
+            setEnvDialogKey((key) => key + 1);
+            setEnvOpen(true);
+          }}
+        >
+          <SquareTerminal className="mr-1 size-3.5" />
+          {t(($) => $.row_actions.set_env)}
+        </Button>
         {/* Archive sits last: it is the destructive action, kept furthest from
             the other batch actions. */}
         {anyActive && (
@@ -221,6 +266,19 @@ export function AgentBatchToolbar({
         </DialogContent>
       </Dialog>}
 
+      {rows.length > 0 && (
+        <AgentBulkEnvDialog
+          key={envDialogKey}
+          open={envOpen}
+          onOpenChange={setEnvOpen}
+          rows={rows}
+          onApplied={() => {
+            setEnvOpen(false);
+            onClear();
+          }}
+        />
+      )}
+
       {/* Bulk access dialog — AccessPicker's internal Save is hidden (hideFooter)
           so this dialog's Confirm button is the sole apply trigger via onChange.
           a11y: focus trap + restore via Dialog; aria-live summary; accessible name. */}
@@ -252,6 +310,8 @@ export function AgentBatchToolbar({
             ownerId={currentUserId}
             canEdit
             hideFooter
+            membersAccess={membersAccess}
+            lockedMemberPool={sharedMembers}
             onReadyChange={handleAccessReadyChange}
           />
           <DialogFooter>
@@ -285,4 +345,21 @@ export function AgentBatchToolbar({
       </Dialog>}
     </>
   );
+}
+
+/** The member targets every given agent already uses; empty when any of them
+ *  has no specific-people list. */
+function sharedInvocationMembers(rows: AgentListRow[]): string[] {
+  let shared: string[] | null = null;
+  for (const { agent } of rows) {
+    if (!usesInvocationMembers(agent.permission_mode, agent.invocation_targets)) return [];
+    const ids = new Set(
+      (agent.invocation_targets ?? []).flatMap((target) =>
+        target.target_type === "member" && target.target_id ? [target.target_id] : [],
+      ),
+    );
+    shared = (shared ?? Array.from(ids)).filter((id) => ids.has(id));
+    if (shared.length === 0) return [];
+  }
+  return shared ?? [];
 }

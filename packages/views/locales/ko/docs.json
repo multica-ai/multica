@@ -1,0 +1,160 @@
+{
+  "untitled": "제목 없음",
+  "version_number": "v{{number}}",
+  "kb": "문서",
+  "actions": {
+    "new": "새로 만들기",
+    "new_doc": "새 문서",
+    "new_folder": "새 폴더",
+    "rename": "이름 변경",
+    "move": "이동...",
+    "delete": "삭제",
+    "cancel": "취소",
+    "history": "기록",
+    "more": "더 보기",
+    "copy_link": "링크 복사",
+    "open_folder": "폴더 열기"
+  },
+  "errors": {
+    "move": "항목을 이동할 수 없습니다",
+    "delete": "항목을 삭제할 수 없습니다",
+    "save": "변경 사항을 저장할 수 없습니다"
+  },
+  "move": {
+    "title": "‘{{title}}’ 이동",
+    "destination": "대상 위치",
+    "root": "문서(최상위)",
+    "current": "현재",
+    "confirm": "이동"
+  },
+  "delete": {
+    "title": "이 문서를 삭제할까요?",
+    "description": "‘{{title}}’와 전체 기록이 삭제됩니다. 되돌릴 수 없습니다.",
+    "confirm": "삭제",
+    "folder_title": "폴더를 삭제할까요?",
+    "folder_description": "\"{{title}}\"을(를) 삭제하시겠습니까? 빈 폴더만 삭제할 수 있으며, 이 작업은 되돌릴 수 없습니다."
+  },
+  "tree": {
+    "more": "{{title}} 더 보기",
+    "empty": "아직 문서가 없습니다",
+    "new_doc_in": "'{{title}}'에 새 문서",
+    "empty_folder": "빈 폴더",
+    "settings": "표시 및 정렬 설정",
+    "sort_label": "정렬",
+    "sort_manual": "팀 순서(수동)",
+    "sort_name": "이름순 (A–Z)",
+    "sort_updated": "최근 업데이트",
+    "sort_created": "생성일",
+    "show_count": "문서 수 표시",
+    "collapse_all": "모두 접기",
+    "expand_all": "모두 펼치기",
+    "folder_name_placeholder": "폴더 이름..."
+  },
+  "editor": {
+    "placeholder": "입력하거나 /로 명령어...",
+    "title_label": "제목",
+    "saving": "저장 중...",
+    "saved": "저장됨",
+    "save_failed": "저장 안 됨 · 다시 시도",
+    "retry": "다시 시도",
+    "conflict": "{{name}}님이 수정했습니다. 초안이 보존됩니다. 다시 불러와 계속하세요.",
+    "too_long": "문서는 최대 {{max}}자까지 쓸 수 있습니다(현재 {{actual}}자). 줄이기 전까지 변경 사항이 저장되지 않습니다.",
+    "too_long_uncounted": "문서는 최대 {{max}}자까지 쓸 수 있습니다. 줄이기 전까지 변경 사항이 저장되지 않습니다.",
+    "reload": "최신 버전 불러오기",
+    "draft": "보존된 초안",
+    "unsaved_changes": "저장하지 않은 변경사항",
+    "live": "실시간",
+    "reconnecting": "다시 연결하는 중...",
+    "connecting": "연결하는 중...",
+    "title_save_failed": "제목을 저장하지 못했습니다",
+    "editing_now": "편집 중"
+  },
+  "history": {
+    "title": "기록",
+    "current": "현재",
+    "restore": "이 버전 복원",
+    "loading": "불러오는 중...",
+    "from_discussion": "댓글에서: {{quote}}"
+  },
+  "not_found": {
+    "title": "문서를 찾을 수 없습니다",
+    "description": "삭제되었을 수 있습니다."
+  },
+  "edited": "{{time}} 편집",
+  "view_history": "기록 보기",
+  "outline": "개요",
+  "link_copied": "링크를 복사했습니다",
+  "comments": {
+    "title": "댓글",
+    "add": "댓글",
+    "open": "미해결 {{count}}",
+    "resolved": "해결됨 {{count}}",
+    "close": "댓글 닫기",
+    "quote_missing": "댓글을 단 텍스트가 변경되었습니다",
+    "quote_changed": "원문 변경됨",
+    "reply_placeholder": "답글 또는 @ 멘션…",
+    "new_placeholder": "댓글을 추가하거나 @로 멘션하세요...",
+    "submit": "댓글",
+    "reply": "답글",
+    "cancel": "취소",
+    "resolve": "해결",
+    "reopen": "다시 열기",
+    "delete": "댓글 삭제",
+    "resolved_by": "{{name}} 님이 해결함",
+    "replies_other": "답글 {{count}}개",
+    "empty_open": "미해결 댓글이 없습니다. 텍스트를 선택하고 '댓글'을 눌러 시작하세요.",
+    "empty_resolved": "해결된 댓글이 없습니다.",
+    "errors": {
+      "save": "댓글을 게시하지 못했습니다",
+      "delete": "댓글을 삭제하지 못했습니다",
+      "resolve": "댓글을 업데이트할 수 없습니다"
+    },
+    "run_waiting_retry": "재시도 대기 중"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "이 폴더는 비어 있습니다",
+      "description": "\"{{title}}\"에 문서를 만들거나 사이드바에서 문서를 끌어오세요."
+    },
+    "folder_not_found": {
+      "title": "폴더를 찾을 수 없습니다",
+      "description": "삭제되었을 수 있습니다."
+    },
+    "load_error": {
+      "title": "문서를 불러올 수 없습니다",
+      "fallback": "문제가 발생했습니다. 다시 시도하세요."
+    }
+  },
+  "intro": {
+    "title": "에이전트와 함께 팀 지식을 관리하세요",
+    "description": "온보딩 체크리스트, 프로젝트 결정 사항, 운영 매뉴얼을 워크스페이스에 모아 두세요. 멤버와 에이전트 모두 읽고 편집할 수 있고, 모든 변경을 되돌릴 수 있습니다.",
+    "slides": {
+      "library": {
+        "title": "팀 지식을 한곳에",
+        "description": "문서와 폴더는 워크스페이스 전체의 것입니다. 모든 멤버가 열고 편집할 수 있습니다."
+      },
+      "agents": {
+        "title": "@에이전트로 이어서 작성",
+        "description": "문장을 선택해 댓글을 달고 에이전트를 @멘션하면 토론에서 답하고 문서도 직접 수정합니다."
+      },
+      "history": {
+        "title": "모든 변경을 되돌릴 수 있습니다",
+        "description": "기록에 모든 버전이 남아 누가 무엇을 바꿨는지 보고 복원할 수 있습니다."
+      }
+    },
+    "art": {
+      "folder": "팀",
+      "doc_title": "신규 입사자 체크리스트",
+      "doc_meta": "Mia · 2시간 전 편집",
+      "heading": "첫 주",
+      "task_accounts": "GitHub와 Multica 계정 만들기",
+      "task_guide": "엔지니어링 가이드 읽기",
+      "task_issue": "첫 태스크 맡기",
+      "quote": "롤백 전에 worker를 멈춘 다음 migrate down을 실행합니다.",
+      "comment": "롤백 단계를 보완하고 확인 명령도 추가해 줘",
+      "edited_doc": "문서를 수정했습니다",
+      "change": "운영 매뉴얼 · 4단계 추가",
+      "from_comment": "댓글에서"
+    }
+  }
+}

@@ -82,6 +82,7 @@ const editorState = vi.hoisted(() => ({
   cleared: 0,
   blurred: 0,
   focused: 0,
+  focusedAt: [] as (string | undefined)[],
   adopted: [] as string[],
 }));
 
@@ -137,8 +138,9 @@ vi.mock("../../editor", async () => ({
       blur: () => {
         editorState.blurred += 1;
       },
-      focus: () => {
+      focus: (position?: string) => {
         editorState.focused += 1;
+        editorState.focusedAt.push(position);
       },
       uploadFile: async (file: File) => {
         uploadingRef.current += 1;
@@ -273,6 +275,7 @@ beforeEach(() => {
   editorState.cleared = 0;
   editorState.blurred = 0;
   editorState.focused = 0;
+  editorState.focusedAt = [];
   editorState.adopted = [];
   const state = useChatStore.getState() as unknown as {
     activeSessionId: string | null;
@@ -1028,18 +1031,50 @@ describe("ChatInput project context", () => {
     expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), []);
   });
 
-  it("keeps Stop available while queued content is uploading", async () => {
+  it("shows whether a draft will join the current run", () => {
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
+    const { rerender } = renderInput(props);
+    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "also check this" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    rerender(element({ ...props, canSteerWhileRunning: false }));
+    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
+    rerender(element({ ...props, canSteerWhileRunning: undefined }));
+    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
+    expect(screen.queryByText("Start after this run")).not.toBeInTheDocument();
+  });
+
+  it("shows queuing for a selected skill and restores steering when it is removed", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend };
+    const { rerender } = renderInput(props);
+    const editor = screen.getByTestId("editor");
+    const content = "[/release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000) Write release notes";
+
+    fireEvent.change(editor, { target: { value: content } });
+    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
+    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(content, undefined, expect.any(Function), []));
+
+    fireEvent.change(editor, { target: { value: "Write release notes" } });
+    rerender(element(props));
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+  });
+
+  it("keeps Stop available and explains queuing while content is uploading", async () => {
     let resolveUpload!: (value: UploadResult) => void;
     mockApiUploadFile.mockImplementation(
       () => new Promise<UploadResult>((resolve) => (resolveUpload = resolve)),
     );
     const onStop = vi.fn();
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, onStop });
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onStop });
 
     fireEvent.change(screen.getByTestId("editor"), {
       target: { value: "follow-up with attachment" },
     });
     expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
 
     await act(async () => {
       dropHandlers.onDrop?.([
@@ -1049,6 +1084,7 @@ describe("ChatInput project context", () => {
     });
 
     const stopButton = await screen.findByRole("button", { name: "Stop" });
+    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
     fireEvent.click(stopButton);
     expect(onStop).toHaveBeenCalledTimes(1);
@@ -1806,7 +1842,7 @@ describe("ChatInput commit handoff", () => {
     // Editor untouched — it now shows the session the user navigated to.
     expect(editorState.cleared).toBe(0);
     expect(editorState.blurred).toBe(0);
-    // …but the sent session's persisted draft is cleared regardless.
+    // ...but the sent session's persisted draft is cleared regardless.
     expect(useChatStore.getState().clearInputDraft).toHaveBeenCalledWith("__draft_new__");
     // And the caret must NOT be pulled into an editor that is showing someone
     // else's draft: refocus is bound to having actually scrubbed the document.
@@ -1907,7 +1943,7 @@ describe("ChatInput revoked-access placeholder", () => {
   it("leaves the normal placeholder alone when access is intact", () => {
     renderInput({ agentName: "Multica" });
 
-    expect(editorProps.last?.placeholder).toBe("Message Multica…");
+    expect(editorProps.last?.placeholder).toBe("Message Multica...");
   });
 });
 
@@ -1936,5 +1972,54 @@ describe("ChatInput send disabled reason", () => {
 
     expect(sendButton()).toBeDisabled();
     expect(sendButton()).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("ChatInput draft insert request", () => {
+  const request = { id: 1, content: "Help me implement this approach" };
+
+  beforeEach(() => {
+    insertMarkdownSpy.mockClear();
+  });
+
+  it("puts the text into an empty draft and focuses its end without sending", async () => {
+    const onDraftInsertApplied = vi.fn();
+    const { onSend } = renderInput({ draftInsertRequest: request, onDraftInsertApplied });
+
+    await act(async () => {});
+    expect(editorState.adopted).toEqual([request.content]);
+    expect(useChatStore.getState().inputDrafts["__draft_new__"]).toBe(request.content);
+    expect(editorState.focusedAt).toContain("end");
+    expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("appends to an existing draft instead of replacing it", async () => {
+    const onSend = vi.fn();
+    const { rerender } = renderInput({ onSend });
+    fireEvent.change(screen.getByTestId("editor"), {
+      target: { value: "unfinished local text" },
+    });
+    rerender(element({ onSend, draftInsertRequest: request }));
+
+    await act(async () => {});
+    expect(editorState.adopted).toEqual([]);
+    expect(insertMarkdownSpy).toHaveBeenCalledWith(request.content);
+    expect(useChatStore.getState().inputDrafts["__draft_new__"]).toBe(
+      `unfinished local text\n\n${request.content}`,
+    );
+    expect(editorState.focusedAt).toContain("end");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("applies each request only once across rerenders", async () => {
+    const onDraftInsertApplied = vi.fn();
+    const { rerender } = renderInput({ draftInsertRequest: request, onDraftInsertApplied });
+    rerender(element({ draftInsertRequest: request, onDraftInsertApplied }));
+
+    await act(async () => {});
+    expect(editorState.adopted).toEqual([request.content]);
+    expect(insertMarkdownSpy).not.toHaveBeenCalled();
+    expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
   });
 });

@@ -135,6 +135,18 @@ describe("viewSidebarRequest", () => {
     });
   });
 
+  it("resolves a date preset against the viewer's day", () => {
+    const filters = viewSidebarRequest(
+      { ...workspace, query: { dateFilter: { field: "created_at", preset: "today" } } },
+      TODAY,
+    )?.table.filters;
+    expect(filters?.date).toEqual({
+      field: "created_at",
+      start: new Date(2026, 2, 11).toISOString(),
+      end: new Date(2026, 2, 12).toISOString(),
+    });
+  });
+
   it("keeps the conditions the plain list endpoint could not express", () => {
     const filters = (query: Record<string, unknown>) => viewSidebarRequest({ ...workspace, query }, TODAY)?.table.filters;
     expect(filters({ relationFilters: ["assigned"] })).toMatchObject({ relations: ["assigned"] });

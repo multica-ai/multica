@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -13,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -548,6 +551,47 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+func TestRouterLogsResolvedChannelRoute(t *testing.T) {
+	h := newHarness(t)
+	var logs bytes.Buffer
+	h.router.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	message := p2pMessage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := h.router.Handle(ctx, message); err != nil {
+		t.Fatal(err)
+	}
+	if !h.router.Drain(ctx) {
+		t.Fatal("router drain timed out")
+	}
+
+	decoder := json.NewDecoder(&logs)
+	for decoder.More() {
+		var entry map[string]any
+		if err := decoder.Decode(&entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["msg"] != "channel router: dispatch outcome" {
+			continue
+		}
+		for field, want := range map[string]any{
+			"event_id":        message.EventID,
+			"installation_id": util.UUIDToString(h.inst.inst.ID),
+			"chat_session_id": util.UUIDToString(h.binder.ensureID),
+			"route_revision":  float64(h.binder.appendResult.RouteRevision),
+		} {
+			if entry[field] != want {
+				t.Errorf("%s = %v, want %v", field, entry[field], want)
+			}
+		}
+		if _, logged := entry["text"]; logged {
+			t.Fatal("dispatch log includes message text")
+		}
+		return
+	}
+	t.Fatal("missing dispatch outcome log")
+}
+
 func TestRouter_NoResolverSet_ReturnsError(t *testing.T) {
 	h := newHarness(t)
 	msg := p2pMessage(t)
@@ -712,6 +756,135 @@ func TestRouter_NonMember_Drops(t *testing.T) {
 	}
 	if h.media.calls() != 0 {
 		t.Fatal("non-member sender must not resolve media")
+	}
+}
+
+func TestRouter_AccessAllowlist_RefusesUnlistedSenderBeforeAnythingIsStored(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	const (
+		allowedID  = "44444444-4444-4444-4444-444444444444"
+		outsiderID = "77777777-7777-7777-7777-777777777777"
+	)
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", func(_ context.Context, userID string) (string, error) {
+		switch userID {
+		case allowedID:
+			return "member@allowed.example", nil
+		case outsiderID:
+			return "outsider@other.example", nil
+		}
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{name: "chat_message", text: "run my agent"},
+		{name: "issue_command", text: "/issue Fix login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, outsiderID)}
+			h.binder.parseIssue = true
+			msg := p2pMessage(t)
+			msg.Text = tc.text
+			msg.CommandText = tc.text
+
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("access refusal must be a product drop, got err: %v", err)
+			}
+			if r, _ := h.audit.last(); r != DropReasonAccessNotAllowed {
+				t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
+			}
+			if h.dedup.marks() != 1 || h.dedup.releases() != 0 {
+				t.Fatalf("marks=%d releases=%d, want 1/0", h.dedup.marks(), h.dedup.releases())
+			}
+			h.binder.mu.Lock()
+			ensures, starts := h.binder.ensureCalls, h.binder.startCalls
+			h.binder.mu.Unlock()
+			if ensures != 0 || starts != 0 {
+				t.Fatalf("unlisted sender must not create or ensure a chat session (ensures=%d starts=%d)", ensures, starts)
+			}
+			if h.issues.called {
+				t.Fatal("unlisted sender must not create an issue")
+			}
+			h.tasks.mu.Lock()
+			taskCalled := h.tasks.called || h.tasks.callCount > 0 || h.tasks.prepared
+			h.tasks.mu.Unlock()
+			if taskCalled {
+				t.Fatal("unlisted sender must not enqueue an agent task")
+			}
+			if h.media.calls() != 0 {
+				t.Fatal("unlisted sender must not resolve media")
+			}
+		})
+	}
+
+	// Listed sender continues normally.
+	h := newHarness(t)
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, allowedID)}
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("listed sender failed: %v", err)
+	}
+	if _, dropped := h.audit.last(); dropped {
+		t.Fatal("listed sender must not be dropped")
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 1 {
+		t.Fatalf("listed sender should proceed to session ensure, got %d", ensures)
+	}
+}
+
+func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	h := newHarness(t)
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f")}
+
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonAccessNotAllowed {
+		t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
+	}
+	if h.dedup.marks() != 1 {
+		t.Fatalf("disabled sender drop must mark dedup, got %d", h.dedup.marks())
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 || h.issues.called || h.media.calls() != 0 {
+		t.Fatal("disabled sender must not create session, issue, or resolve media")
+	}
+}
+
+func TestRouter_AccessCheckLookupError_Releases(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", func(context.Context, string) (string, error) {
+		return "", errors.New("database is down")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+
+	h := newHarness(t)
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err == nil {
+		t.Fatal("failed access allowlist lookup must surface as an error")
+	}
+	if h.dedup.marks() != 0 || h.dedup.releases() != 1 {
+		t.Fatalf("marks=%d releases=%d, want 0/1", h.dedup.marks(), h.dedup.releases())
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 || h.issues.called {
+		t.Fatal("failed access lookup must not create session or issue")
 	}
 }
 
@@ -1385,6 +1558,28 @@ func TestRouter_BareIssueReturnsUsageWithoutCreatingOrResolvingMedia(t *testing.
 	}
 	if h.media.calls() != 0 {
 		t.Fatalf("bare issue unexpectedly resolved media, calls=%d", h.media.calls())
+	}
+	if !waitFor(time.Second, func() bool {
+		calls := h.replier.calls()
+		return len(calls) == 1 && calls[0].Outcome == OutcomeIssueUsage && calls[0].IssueUsageHadMedia
+	}) {
+		t.Fatalf("issue usage result was not delivered: %+v", h.replier.calls())
+	}
+}
+
+func TestRouter_NULOnlyIssueTitleReturnsUsage(t *testing.T) {
+	h := newHarness(t)
+	h.binder.parseIssue = true
+	msg := p2pMessage(t)
+	msg.Text = "/issue \x00 \x00 "
+	msg.CommandText = msg.Text
+	msg.Type = channel.MsgTypeImage
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("NUL-only title must return usage, got error: %v", err)
+	}
+	if h.issues.called || h.tasks.calls() != 0 || h.media.calls() != 0 {
+		t.Fatalf("NUL-only title created issue=%v, chat tasks=%d, media resolutions=%d",
+			h.issues.called, h.tasks.calls(), h.media.calls())
 	}
 	if !waitFor(time.Second, func() bool {
 		calls := h.replier.calls()
@@ -2263,5 +2458,46 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("resolver did not run")
+	}
+}
+
+func TestRouter_MediaBindPersistBodyOnlyWhenResolverChangedText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		resolve func(context.Context, channel.InboundMessage) channel.InboundMessage
+		body    string
+		want    bool
+	}{
+		{
+			name: "changed text without refs",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				msg.Text += " (not attached)"
+				return msg
+			},
+			body: "hello (not attached)",
+			want: true,
+		},
+		{
+			name: "unchanged text",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				return msg
+			},
+			body: "hello",
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.resolve = tc.resolve
+			if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.binder.boundMedia().Body == tc.body }) {
+				t.Fatalf("bound body = %q, want %q", h.binder.boundMedia().Body, tc.body)
+			}
+			if got := h.binder.boundMedia().PersistBody; got != tc.want {
+				t.Fatalf("PersistBody = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

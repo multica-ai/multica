@@ -61,7 +61,9 @@ const NETWORK_WAIT = { timeout: 15_000 };
 const TEST_TIMEOUT = 60_000;
 
 function payloadFor(path: string, workspace: string): unknown {
-  if (path === "/api/config") return { feature_flags: {}, allow_signup: false };
+  if (path === "/api/config") {
+    return { feature_flags: {}, allow_signup: false };
+  }
   if (path === "/api/me") return {
     id: "synthetic-user", name: "Synthetic user", email: "synthetic@example.test",
     onboarded_at: stamp, onboarding_questionnaire: { source: "other" },
@@ -70,6 +72,8 @@ function payloadFor(path: string, workspace: string): unknown {
   if (path === "/api/workspaces") return workspaces;
   if (path === "/api/issues/search") return { issues: [issue(workspace === "synthetic-b" ? "b" : "a")] };
   if (path === "/api/projects/search" || path === "/api/projects") return { projects: [], total: 0 };
+  if (path === "/api/docs/search") return { docs: [] };
+  if (path === "/api/docs") return { folders: [], docs: [] };
   if (path === "/api/issues") return { issues: [], total: 0 };
   if (path === "/api/issue-statuses") return { statuses: [] };
   if (path === "/api/autopilots") return { autopilots: [], total: 0 };
@@ -207,7 +211,9 @@ it("cancels an in-flight search when the production router switches workspace", 
   await openSearch();
   holdA = true;
   fireEvent.change(input(), { target: { value: "alpha" } });
-  await waitFor(() => expect(held.length).toBe(2), NETWORK_WAIT);
+  // Issues, projects and docs: one held search request each. Docs search runs
+  // on its own debounce, so waiting for only the first two raced its arrival.
+  await waitFor(() => expect(held.length).toBe(3), NETWORK_WAIT);
   await notify("synthetic-b");
   await act(async () => {
     for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));

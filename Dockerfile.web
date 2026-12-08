@@ -14,9 +14,11 @@ COPY apps/web/package.json apps/web/
 COPY apps/web/source.config.ts apps/web/source.config.ts
 # Root pnpm patchedDependencies is read even without the mobile workspace.
 COPY apps/mobile/patches/ apps/mobile/patches/
+COPY patches/ patches/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
 COPY packages/views/package.json packages/views/
+COPY packages/ee/package.json packages/ee/
 COPY packages/tsconfig/package.json packages/tsconfig/
 COPY packages/eslint-config/package.json packages/eslint-config/
 
@@ -79,6 +81,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
 # Ship the license and attribution notices with the image (LICENSE condition 1b)
 COPY --chown=nextjs:nodejs LICENSE NOTICE ./
+COPY --chown=nextjs:nodejs packages/ee/LICENSE ./packages/ee/LICENSE
 
 USER nextjs
 

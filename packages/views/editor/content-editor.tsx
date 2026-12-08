@@ -41,13 +41,15 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import type { EditorProps } from "@tiptap/pm/view";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { cn } from "@multica/ui/lib/utils";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
-import { isIssueIdentifier } from "@multica/ui/markdown";
+import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
 import type { Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
@@ -57,7 +59,7 @@ import {
 import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
-import { createEditorExtensions } from "./extensions";
+import { createEditorExtensions, type EditorCollaboration } from "./extensions";
 import {
   uploadAndInsertFile,
   insertUploadPlaceholder,
@@ -66,12 +68,14 @@ import {
 import { configStore } from "@multica/core/config";
 import { preprocessMarkdown } from "./utils/preprocess";
 import { repairEmptyListItems } from "./utils/repair-list-items";
-import { resolveClickIntent, useAppOrigin } from "../navigation";
+import { resolveClickIntent, useAppOrigin, useOptionalNavigation } from "../navigation";
 import { openLink, isMentionHref } from "./utils/link-handler";
 import { EditorBubbleMenu } from "./bubble-menu";
+import { BlockHandle } from "./block-handle";
 import { posFromAnchor, type TextAnchor } from "./text-anchor";
 import { insertDictation } from "./utils/insert-dictation";
 import { useLinkHover, LinkHoverCard } from "./link-hover-card";
+import { useOpenAttachmentLink } from "./use-open-attachment-link";
 import { AttachmentDownloadProvider } from "./attachment-download-context";
 import "katex/dist/katex.min.css";
 import "./styles/index.css";
@@ -96,9 +100,26 @@ function normalizeMarkdown(md: string): string {
   return md.trim();
 }
 
-/** `normalizeMarkdown` applied to the live editor's serialized content. */
-function normalizeEditorMarkdown(editor: Editor): string {
-  return normalizeMarkdown(editor.getMarkdown());
+// Serializing is a pure function of the document, and ProseMirror documents
+// are immutable, so each one is serialized at most once. A keystroke in a
+// controlled host used to serialize the same document up to four times — in
+// `onUpdate`, at the debounce fire, then twice while syncing the echoed
+// `value` — each a full pass over the doc (MUL-10424).
+const markdownByDoc = new WeakMap<PMNode, string>();
+
+/** `normalizeMarkdown` applied to the editor's serialized content: the live
+ *  document by default, or one it held earlier. */
+function normalizeEditorMarkdown(
+  editor: Editor,
+  doc: PMNode = editor.state.doc,
+): string {
+  let md = markdownByDoc.get(doc);
+  if (md === undefined) {
+    // What `editor.getMarkdown()` does, for any of the editor's documents.
+    md = normalizeMarkdown(editor.markdown!.serialize(doc.toJSON()));
+    markdownByDoc.set(doc, md);
+  }
+  return md;
 }
 
 /** True when any node in the document is mid-upload (`attrs.uploading`). The
@@ -199,18 +220,29 @@ interface ContentEditorBaseProps {
   /** Chat can surface current/recent issue/project suggestions. Other editors use default mention behavior. */
   mentionMode?: "default" | "context";
   mentionContextItems?: MentionItem[];
+  /** Leave guests out of the @ list, for places guests cannot open (docs). */
+  mentionHideGuests?: boolean;
+  /** Leave squads out of the @ list, for places a squad cannot be asked (doc discussions). */
+  mentionHideSquads?: boolean;
   /** Enable the `/` command picker. Defaults false. */
   enableSlashCommands?: boolean;
   /**
    * Which `/` menu to show when enableSlashCommands is true: "skill" (default)
-   * lists the active agent's skills (chat); "command" shows the fixed built-in
-   * command menu (issue comments), e.g. /note.
+   * lists the active agent's skills (chat); "command" merges Issue quick
+   * actions, skills matching a nonempty query, and built-ins such as /note;
+   * "blocks" inserts document blocks (Docs).
    */
-  slashCommandMode?: "skill" | "command";
+  slashCommandMode?: "skill" | "command" | "blocks";
   /**
-   * Quick actions to offer in the "command" `/` menu, plus the resolver that
-   * turns a pick into the text it would post (MUL-5465). Read through
-   * functions so a newly created action appears without remounting the editor.
+   * Show a hover handle beside each block: "+" opens the block menu on a new
+   * line below, and the grip drags the block or opens turn-into, duplicate and
+   * delete. For long-form documents; pair it with `slashCommandMode="blocks"`.
+   */
+  showBlockHandles?: boolean;
+  /**
+   * Quick actions and Issue target-agent skills for the "command" `/` menu,
+   * plus the resolver that turns a quick-action pick into draft text. Read
+   * through functions so cached updates appear without remounting the editor.
    */
   quickActionMenu?: BuiltinCommandSuggestionOptions;
   /**
@@ -240,6 +272,14 @@ interface ContentEditorBaseProps {
    * signal to swap their static shell for the live editor.
    */
   onReady?: () => void;
+  /**
+   * Edit a shared Yjs document with other people and agents. The document is
+   * the source of truth: `value` / `defaultValue` are ignored, there is no
+   * local history to adopt external content into, and `onUpdate` only reports
+   * what the shared document now holds. The host remounts the editor (`key`)
+   * to switch documents.
+   */
+  collaboration?: EditorCollaboration;
 }
 
 type ContentEditorValueProps =
@@ -263,7 +303,8 @@ type ContentEditorProps = ContentEditorBaseProps & ContentEditorValueProps;
 interface ContentEditorRef {
   getMarkdown: () => string;
   clearContent: () => void;
-  focus: () => void;
+  /** Focus the editor; `"end"` also moves the caret past the last character. */
+  focus: (position?: "end") => void;
   /**
    * Focus and place the caret at the document position under the given
    * viewport coordinates. Used by readonly-first hosts so the click that
@@ -394,21 +435,26 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       disableMentions = false,
       mentionMode = "default",
       mentionContextItems,
+      mentionHideGuests = false,
+      mentionHideSquads = false,
       enableSlashCommands = false,
       slashCommandMode = "skill",
+      showBlockHandles = false,
       quickActionMenu,
       attachments,
       flushPendingOnUnmount = false,
       onReady,
+      collaboration,
     },
     ref,
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
-    // Markdown serialized at `onUpdate` time, awaiting its debounce fire. The
-    // unmount flush emits this cached copy — it runs mid-teardown and can't
-    // assume the editor instance is still readable.
-    const pendingFlushRef = useRef<string | null>(null);
+    // The document at `onUpdate` time, awaiting its debounce fire. The unmount
+    // flush serializes this copy — it runs mid-teardown and can't assume the
+    // editor instance is still readable. Holding the document rather than its
+    // Markdown keeps a full serialization off every keystroke.
+    const pendingFlushRef = useRef<{ editor: Editor; doc: PMNode } | null>(null);
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
     const onSubmitRef = useRef(onSubmit);
@@ -520,6 +566,18 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const appOriginRef = useRef(appOrigin);
     appOriginRef.current = appOrigin;
 
+    // A link to one of this deployment's attachments opens in the viewer
+    // rather than as a raw storage URL in the browser. This component renders
+    // the AttachmentDownloadProvider itself, so its records are passed in.
+    const attachmentLink = useOpenAttachmentLink(providerAttachments);
+    const openAttachmentLinkRef = useRef(attachmentLink.open);
+    openAttachmentLinkRef.current = attachmentLink.open;
+    // `openInNewTab` present means Desktop, which has no browser tab to give a
+    // modified or middle click; on web those still open the link in one.
+    const desktopTabs = !!useOptionalNavigation()?.openInNewTab;
+    const desktopTabsRef = useRef(desktopTabs);
+    desktopTabsRef.current = desktopTabs;
+
     // Keep refs in sync without recreating editor
     onUpdateRef.current = onUpdate;
     onSubmitRef.current = onSubmit;
@@ -564,16 +622,24 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       return issue ? { id: issue.id, identifier: issue.identifier } : null;
     };
 
-    const initialMarkdown = value ?? defaultValue ?? "";
-    const initialContent = initialMarkdown
-      ? // One-shot read: the editor preprocesses its initial document once at
-        // load. Unlike the readonly renderer it does not need to re-run when
-        // the CDN config lands later — the user's own edits drive the document
-        // from here on.
-        preprocessMarkdown(initialMarkdown, {
-          cdnDomain: configStore.getState().cdnDomain,
-        })
-      : "";
+    // One-shot read: the editor preprocesses its initial document once, when
+    // it is created. Unlike the readonly renderer it does not need to re-run
+    // when the CDN config lands later — the user's own edits drive the
+    // document from here on. Computed in a state initializer, not on every
+    // render: preprocessing linkifies the whole text, which on a large doc
+    // cost hundreds of milliseconds per keystroke in a controlled host
+    // (MUL-10424).
+    const [{ initialMarkdown, initialContent }] = useState(() => {
+      const markdown = collaboration ? "" : (value ?? defaultValue ?? "");
+      return {
+        initialMarkdown: markdown,
+        initialContent: markdown
+          ? preprocessMarkdown(markdown, {
+              cdnDomain: configStore.getState().cdnDomain,
+            })
+          : "",
+      };
+    });
     // With `immediatelyRender: false` the Tiptap instance is created after
     // mount, so an imperative `focus()` fired on the same tick (e.g. chat
     // auto-focusing a brand-new conversation) would hit a null editor and no-op.
@@ -585,6 +651,99 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // Large markdown is parsed in chunks to dodge marked's O(n²) tokenizer (see
     // parseMarkdownChunked). Small docs stay on the single-parse fast path.
     const mountChunked = initialContent.length > MARKDOWN_CHUNK_THRESHOLD;
+
+    // Tiptap compares these to the editor's options after every render and,
+    // when they differ, calls `setOptions`, which re-runs every plugin view.
+    // The collaboration plugin answers that by diffing the whole document
+    // against the shared one, so a fresh array or object on each render made
+    // every host re-render cost a pass over the doc (MUL-9751). Extensions are
+    // only read when the editor is created; editorProps follow their inputs.
+    const [extensions] = useState(() =>
+      createEditorExtensions({
+        placeholder: () => placeholderRef.current,
+        queryClient,
+        onSubmitRef,
+        onEnterRef,
+        onUploadFileRef,
+        pasteAsFileThresholdRef,
+        disableMentions,
+        mentionMode,
+        getMentionContextItems: () => mentionContextItemsRef.current,
+        mentionHideGuests,
+        mentionHideSquads,
+        enableSlashCommands,
+        slashCommandMode,
+        quickActionMenu: {
+          getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],
+          getSkills: (editor) => quickActionMenuRef.current?.getSkills?.(editor) ?? [],
+          subscribeQuickActions: (refresh) => {
+            quickActionMenuListeners.current.add(refresh);
+            return () => { quickActionMenuListeners.current.delete(refresh); };
+          },
+          getQuickActionContent: (id: string) =>
+            quickActionMenuRef.current?.getQuickActionContent?.(id) ?? "",
+        },
+        resolveIssueIdentifierRef,
+        collaboration,
+      }),
+    );
+    const editorProps = useMemo<EditorProps>(
+      () => ({
+        handleDOMEvents: {
+          click(_view, event) {
+            const target = event.target as HTMLElement;
+            // Skip links inside NodeView wrappers — they handle their own clicks
+            if (isInNodeViewChrome(target)) return false;
+
+            const link = target.closest("a");
+            const href = link?.getAttribute("href");
+            if (!href || isMentionHref(href)) return false;
+
+            event.preventDefault();
+            const modified = event.metaKey || event.ctrlKey || event.shiftKey;
+            if (
+              (desktopTabsRef.current || !modified) &&
+              openAttachmentLinkRef.current(href)
+            ) {
+              return true;
+            }
+            openLink(
+              href,
+              workspaceSlugRef.current,
+              appOriginRef.current,
+              resolveClickIntent(event),
+            );
+            return true;
+          },
+          // Middle click never produces a `click` event. Route it through the
+          // same path as a cmd-click (background tab) — on desktop the native
+          // window-open request dead-ends against the shell's deny handler.
+          auxclick(_view, event) {
+            if (event.button !== 1) return false;
+            const target = event.target as HTMLElement;
+            if (isInNodeViewChrome(target)) return false;
+            const href = target.closest("a")?.getAttribute("href");
+            if (!href || isMentionHref(href)) return false;
+            event.preventDefault();
+            if (desktopTabsRef.current && openAttachmentLinkRef.current(href)) return true;
+            openLink(
+              href,
+              workspaceSlugRef.current,
+              appOriginRef.current,
+              "background-tab",
+            );
+            return true;
+          },
+        },
+        attributes: {
+          class: cn("flex-1 rich-text-editor text-body outline-none", className),
+          "data-mc": "content",
+          ...(ariaLabel ? { role: "textbox", "aria-label": ariaLabel, "aria-multiline": "true" } : {}),
+        },
+      }),
+      // The handlers read everything else through refs.
+      [className, ariaLabel],
+    );
 
     const editor = useEditor({
       immediatelyRender: false,
@@ -613,7 +772,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // after typing `1.`) parses into a caretless, schema-invalid item;
         // repair it so the mounted editor has a real cursor in the list.
         repairEmptyListItems(ed);
-        lastEmittedRef.current = normalizeEditorMarkdown(ed);
+        // The watermark only gates emitting and syncing `value`, which a
+        // shared document does without; serializing it here was a pass over
+        // the whole document on every open.
+        if (!collaboration) lastEmittedRef.current = normalizeEditorMarkdown(ed);
         if (focusOnReadyRef.current) {
           focusOnReadyRef.current = false;
           ed.commands.focus("end");
@@ -625,34 +787,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         : initialMarkdown
           ? "markdown"
           : undefined,
-      extensions: createEditorExtensions({
-        placeholder: () => placeholderRef.current,
-        queryClient,
-        onSubmitRef,
-        onEnterRef,
-        onUploadFileRef,
-        pasteAsFileThresholdRef,
-        disableMentions,
-        mentionMode,
-        getMentionContextItems: () => mentionContextItemsRef.current,
-        enableSlashCommands,
-        slashCommandMode,
-        quickActionMenu: {
-          getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],
-          subscribeQuickActions: (refresh) => {
-            quickActionMenuListeners.current.add(refresh);
-            return () => { quickActionMenuListeners.current.delete(refresh); };
-          },
-          getQuickActionContent: (id: string) =>
-            quickActionMenuRef.current?.getQuickActionContent?.(id) ?? "",
-        },
-        resolveIssueIdentifierRef,
-      }),
+      extensions,
       onUpdate: ({ editor: ed }) => {
         if (!onUpdateRef.current) return;
         pendingBaseRef.current = documentBaseRef.current;
         if (flushPendingOnUnmountRef.current) {
-          pendingFlushRef.current = normalizeEditorMarkdown(ed);
+          pendingFlushRef.current = { editor: ed, doc: ed.state.doc };
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(() => {
@@ -672,51 +812,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       onBlur: () => {
         onBlurRef.current?.();
       },
-      editorProps: {
-        handleDOMEvents: {
-          click(_view, event) {
-            const target = event.target as HTMLElement;
-            // Skip links inside NodeView wrappers — they handle their own clicks
-            if (isInNodeViewChrome(target)) return false;
-
-            const link = target.closest("a");
-            const href = link?.getAttribute("href");
-            if (!href || isMentionHref(href)) return false;
-
-            event.preventDefault();
-            openLink(
-              href,
-              workspaceSlugRef.current,
-              appOriginRef.current,
-              resolveClickIntent(event),
-            );
-            return true;
-          },
-          // Middle click never produces a `click` event. Route it through the
-          // same path as a cmd-click (background tab) — on desktop the native
-          // window-open request dead-ends against the shell's deny handler.
-          auxclick(_view, event) {
-            if (event.button !== 1) return false;
-            const target = event.target as HTMLElement;
-            if (isInNodeViewChrome(target)) return false;
-            const href = target.closest("a")?.getAttribute("href");
-            if (!href || isMentionHref(href)) return false;
-            event.preventDefault();
-            openLink(
-              href,
-              workspaceSlugRef.current,
-              appOriginRef.current,
-              "background-tab",
-            );
-            return true;
-          },
-        },
-        attributes: {
-          class: cn("flex-1 rich-text-editor text-body outline-none", className),
-          "data-mc": "content",
-          ...(ariaLabel ? { role: "textbox", "aria-label": ariaLabel, "aria-multiline": "true" } : {}),
-        },
-      },
+      editorProps,
     });
 
     // Catalog queries can settle after the last keystroke. Refresh the active
@@ -783,11 +879,13 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         clearTimeout(debounceRef.current);
         debounceRef.current = undefined;
         if (!flushPendingOnUnmountRef.current) return;
-        const pending = pendingFlushRef.current;
+        const flush = pendingFlushRef.current;
         const base = pendingBaseRef.current ?? documentBaseRef.current;
         pendingFlushRef.current = null;
         pendingBaseRef.current = null;
-        if (pending === null || pending === lastEmittedRef.current) return;
+        if (flush === null) return;
+        const pending = normalizeEditorMarkdown(flush.editor, flush.doc);
+        if (pending === lastEmittedRef.current) return;
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
       };
@@ -866,7 +964,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // without this effect, a WS-driven description update keeps the editor
     // showing stale content until the issue is closed and reopened.
     useEffect(() => {
-      if (!editor || editor.isDestroyed || value === undefined) return;
+      if (!editor || editor.isDestroyed || value === undefined || collaboration) return;
 
       const previousValue = lastSyncedValueRef.current;
       lastSyncedValueRef.current = value;
@@ -914,7 +1012,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       if (isDirty) return;
 
       applyExternalContent(value);
-    }, [value, editor, applyExternalContent]);
+    }, [value, editor, applyExternalContent, collaboration]);
 
     // Sync external `placeholder` changes into the mounted editor.
     // The Placeholder extension is configured with a getter over `placeholderRef`
@@ -951,8 +1049,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // start (0 clamps to the first text position).
         editor.commands.setTextSelection(0);
       },
-      focus: () => {
-        if (editor) editor.commands.focus();
+      focus: (position?: "end") => {
+        if (editor) editor.commands.focus(position);
         // Editor not mounted yet — defer the focus to `onCreate`.
         else focusOnReadyRef.current = true;
       },
@@ -1034,6 +1132,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       if (!editor) return;
 
       const target = event.target as HTMLElement;
+      // React events bubble through portals: a press inside an overlay (the
+      // attachment viewer) is not a press on the editor's empty area.
+      if (!event.currentTarget.contains(target)) return;
       if (target.closest(".ProseMirror")) return;
       if (target.closest("a, button, input, textarea, [role='button'], [data-node-view-wrapper]")) return;
 
@@ -1051,10 +1152,14 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           onMouseDown={handleContainerMouseDown}
         >
           <EditorContent className="flex flex-1 flex-col" editor={editor} />
+          {showBlockHandles && editor && (
+            <BlockHandle editor={editor} containerRef={wrapperRef} />
+          )}
           {showBubbleMenu && (
             <EditorBubbleMenu editor={editor} currentIssueId={currentIssueId} selectionAction={selectionAction} />
           )}
           <LinkHoverCard {...hover} />
+          {attachmentLink.modal}
         </div>
       </AttachmentDownloadProvider>
     );

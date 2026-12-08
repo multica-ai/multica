@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CoreProvider } from "@multica/core/platform";
 import { pickLocale, type SupportedLocale } from "@multica/core/i18n";
@@ -11,13 +11,20 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import { ThemeProvider } from "@multica/ui/components/common/theme-provider";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Toaster } from "@multica/ui/components/ui/sonner";
+import { toast } from "sonner";
+import { useT } from "@multica/views/i18n";
 import { DesktopLoginPage } from "./pages/login";
 import { DesktopAuthRecoveryPage } from "./pages/auth-recovery";
 import { DesktopShell } from "./components/desktop-layout";
+import { DesktopAccountSwitchDialog } from "./components/account-switch-dialog";
 import { UpdateNotification } from "./components/update-notification";
 import { NativeContextMenu } from "./components/native-context-menu";
 import { IssueWindow } from "./components/issue-window";
 import { DesktopDevToolbar } from "./components/desktop-dev-toolbar";
+import {
+  DESKTOP_EMERGENCY_COPY,
+  resolveDesktopEmergencyLocale,
+} from "./components/emergency-copy";
 import { useTabStore } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { useOpenSettingsShortcut } from "./hooks/use-open-settings-shortcut";
@@ -27,6 +34,7 @@ import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
 import { captureEvent } from "@multica/core/analytics";
 import { AppearanceSync } from "@multica/views/common/appearance-sync";
+import { MotionProvider } from "@multica/views/common/motion-provider";
 import { RESOURCES } from "@multica/views/locales";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
 import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
@@ -59,6 +67,7 @@ const HTML_LANG: Record<SupportedLocale, string> = {
   fr: "fr-FR",
   es: "es",
   ru: "ru",
+  "pt-BR": "pt-BR",
 };
 
 
@@ -116,11 +125,26 @@ function IssueWindowContent() {
   return user ? <IssueWindow context={context} /> : <DesktopLoginPage />;
 }
 
+function waitForAuthSettled(): Promise<void> {
+  const current = useAuthStore.getState();
+  if (current.status !== "authenticating") return Promise.resolve();
+  if (typeof useAuthStore.subscribe !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsub = useAuthStore.subscribe((next) => {
+      if (next.status !== "authenticating") {
+        unsub();
+        resolve();
+      }
+    });
+  });
+}
+
 function AppContent() {
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const authStatus = useAuthStore((s) => s.status);
   const qc = useQueryClient();
+  const { t } = useT("auth");
 
   // Deep-link login runs loginWithToken → syncToken → listWorkspaces →
   // setQueryData sequentially. loginWithToken sets user+isLoading=false
@@ -130,6 +154,12 @@ function AppContent() {
   // finishes, so IndexRedirect gets a definitive workspace state on
   // first render.
   const [bootstrapping, setBootstrapping] = useState(false);
+  const [pendingAccountSwitch, setPendingAccountSwitch] = useState<{
+    token: string;
+    currentEmail: string;
+    targetEmail: string;
+  } | null>(null);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
 
   const runtimeConfig = window.desktopAPI.runtimeConfig.ok
     ? window.desktopAPI.runtimeConfig.config
@@ -153,13 +183,16 @@ function AppContent() {
     });
   }, []);
 
-  // Listen for auth token delivered via deep link (multica://auth/callback?token=...).
-  // daemonAPI.syncToken is handled separately by the [user] effect below, which
-  // fires whenever a user logs in (deep link, session restore, account switch).
-  useEffect(() => {
-    return window.desktopAPI.onAuthToken(async (token) => {
+  const applyDeepLinkToken = useCallback(
+    async (token: string, isAccountSwitch: boolean) => {
       setBootstrapping(true);
       try {
+        if (isAccountSwitch) {
+          useTabStore.getState().reset();
+          useWindowOverlayStore.getState().close();
+          setCurrentWorkspace(null, null);
+          qc.clear();
+        }
         await useAuthStore.getState().loginWithToken(token);
         // Seed React Query cache with the workspace list so the index-route
         // redirect (routes.tsx `IndexRedirect`) can resolve the initial
@@ -169,12 +202,84 @@ function AppContent() {
         const wsList = await api.listWorkspaces();
         qc.setQueryData(workspaceKeys.list(), wsList);
       } catch {
-        // Token invalid or expired — user stays on login page
+        // Token invalid or expired — keep existing state or stay on login page
       } finally {
         setBootstrapping(false);
       }
+    },
+    [qc],
+  );
+
+  // Listen for auth token delivered via deep link (multica://auth/callback?token=...&nonce=...).
+  // Main process verifies the one-time nonce before dispatching here. As a
+  // second layer of defense, if Desktop is already signed in, we probe the
+  // target account's email without mutating the active session or daemon and
+  // require explicit user confirmation before switching accounts.
+  useEffect(() => {
+    let disposed = false;
+
+    const unsub = window.desktopAPI.onAuthToken(async (token) => {
+      await waitForAuthSettled();
+      if (disposed) return;
+
+      const currentUser = useAuthStore.getState().user;
+      if (currentUser) {
+        try {
+          const targetUser = await api.getMeWithToken(token);
+          if (disposed) return;
+          if (targetUser.id === currentUser.id) {
+            // Already signed in to this account — no switch or daemon restart needed.
+            return;
+          }
+          setPendingAccountSwitch({
+            token,
+            currentEmail: currentUser.email,
+            targetEmail: targetUser.email,
+          });
+        } catch {
+          // Invalid or unreachable token — ignore without disturbing the current session.
+        }
+        return;
+      }
+
+      await applyDeepLinkToken(token, false);
     });
-  }, [qc]);
+
+    return () => {
+      disposed = true;
+      unsub();
+    };
+  }, [applyDeepLinkToken]);
+
+  // A refused sign-in link otherwise leaves the login page doing nothing.
+  // Signed-in users never started a browser sign-in, so a stray link is
+  // dropped quietly for them.
+  useEffect(() => {
+    let disposed = false;
+    const unsub = window.desktopAPI.onAuthCallbackRejected(async (reason) => {
+      await waitForAuthSettled();
+      if (disposed || useAuthStore.getState().user) return;
+      toast.error(t(($) => $.desktop.callback_rejected[reason]), {
+        id: "desktop-auth-callback-rejected",
+      });
+    });
+    return () => {
+      disposed = true;
+      unsub();
+    };
+  }, [t]);
+
+  const handleConfirmAccountSwitch = async () => {
+    if (!pendingAccountSwitch || switchingAccount) return;
+    const { token } = pendingAccountSwitch;
+    setSwitchingAccount(true);
+    setPendingAccountSwitch(null);
+    try {
+      await applyDeepLinkToken(token, true);
+    } finally {
+      setSwitchingAccount(false);
+    }
+  };
 
   // Sync token and start the daemon whenever the user logs in. The ordering
   // inside syncDaemonOnLogin is load-bearing — see that module.
@@ -354,16 +459,41 @@ function AppContent() {
     );
   }
 
-  return user ? <DesktopShell /> : <DesktopLoginPage />;
+  return (
+    <>
+      {user ? <DesktopShell /> : <DesktopLoginPage />}
+      {pendingAccountSwitch && (
+        <DesktopAccountSwitchDialog
+          open
+          currentEmail={pendingAccountSwitch.currentEmail}
+          targetEmail={pendingAccountSwitch.targetEmail}
+          switching={switchingAccount}
+          onCancel={() => setPendingAccountSwitch(null)}
+          onConfirm={() => {
+            void handleConfirmAccountSwitch();
+          }}
+        />
+      )}
+    </>
+  );
 }
 
-function BlockingRuntimeConfigError({ message }: { message: string }) {
+function BlockingRuntimeConfigError({
+  locale,
+  message,
+}: {
+  locale: SupportedLocale;
+  message: string;
+}) {
+  const copy = DESKTOP_EMERGENCY_COPY[resolveDesktopEmergencyLocale(locale)];
   return (
     <div className="flex h-screen items-center justify-center bg-background p-8 text-foreground">
       <div className="max-w-xl rounded-lg border bg-card p-6 shadow-sm">
-        <h1 className="text-title font-semibold">Desktop configuration error</h1>
+        <h1 className="text-title font-semibold">{copy.configTitle}</h1>
         <p className="mt-3 text-body text-muted-foreground">
-          Multica Desktop could not load <code>~/.multica/desktop.json</code>. Fix or remove the file and restart the app.
+          {copy.configDescriptionBefore}
+          <code>~/.multica/desktop.json</code>
+          {copy.configDescriptionAfter}
         </p>
         <pre className="mt-4 whitespace-pre-wrap rounded-md bg-muted p-3 text-caption text-muted-foreground">
           {message}
@@ -449,6 +579,7 @@ export default function App() {
   // with the Chinese-first fallback stack before the override kicks in.
   useLayoutEffect(() => {
     document.documentElement.lang = HTML_LANG[locale];
+    window.desktopAPI.setLocale?.(locale);
   }, [locale]);
 
   // React to OS-level language changes detected by main on focus regain.
@@ -470,50 +601,55 @@ export default function App() {
   }, [localeAdapter, locale]);
 
   return (
-    <ThemeProvider>
-      <AppearanceSync />
-      {runtimeConfigResult.ok ? (
-        <CoreProvider
-          apiBaseUrl={runtimeConfigResult.config.apiUrl}
-          wsUrl={runtimeConfigResult.config.wsUrl}
-          onLogout={
-            windowContext.kind === "main" ? handleDaemonLogout : undefined
-          }
-          onSessionExpired={
-            windowContext.kind === "main" ? handleSessionExpired : undefined
-          }
-          identity={identity}
-          locale={locale}
-          resources={resources}
-          localeAdapter={localeAdapter}
-        >
-          <DesktopAuthSessionBridge />
-          <NativeContextMenu />
-          {windowContext.kind === "main" && <DiagnosticRouteReporter />}
-          {windowContext.kind === "main" && <WorkspaceWindowBridge />}
-          {windowContext.kind === "main" && <IssueDeepLinkBridge />}
-          {windowContext.kind === "main" && (
-            <DesktopClientUsageReporter
-              apiUrl={runtimeConfigResult.config.apiUrl}
-            />
-          )}
-          {windowContext.kind === "issue" ? (
-            <IssueWindowContent />
-          ) : (
-            <AppContent />
-          )}
-          {/* Opt-in dev status bar; see "Dev Toolbar" in CONTRIBUTING.md. */}
-          {import.meta.env.DEV &&
-            import.meta.env.VITE_DEV_TOOLBAR &&
-            windowContext.kind === "main" && (
-              <DesktopDevToolbar apiUrl={runtimeConfigResult.config.apiUrl} />
+    <MotionProvider>
+      <ThemeProvider>
+        <AppearanceSync />
+        {runtimeConfigResult.ok ? (
+          <CoreProvider
+            apiBaseUrl={runtimeConfigResult.config.apiUrl}
+            wsUrl={runtimeConfigResult.config.wsUrl}
+            onLogout={
+              windowContext.kind === "main" ? handleDaemonLogout : undefined
+            }
+            onSessionExpired={
+              windowContext.kind === "main" ? handleSessionExpired : undefined
+            }
+            identity={identity}
+            locale={locale}
+            resources={resources}
+            localeAdapter={localeAdapter}
+          >
+            <DesktopAuthSessionBridge />
+            <NativeContextMenu />
+            {windowContext.kind === "main" && <DiagnosticRouteReporter />}
+            {windowContext.kind === "main" && <WorkspaceWindowBridge />}
+            {windowContext.kind === "main" && <IssueDeepLinkBridge />}
+            {windowContext.kind === "main" && (
+              <DesktopClientUsageReporter
+                apiUrl={runtimeConfigResult.config.apiUrl}
+              />
             )}
-        </CoreProvider>
-      ) : (
-        <BlockingRuntimeConfigError message={runtimeConfigResult.error.message} />
-      )}
-      <Toaster />
-      {windowContext.kind === "main" && <UpdateNotification />}
-    </ThemeProvider>
+            {windowContext.kind === "issue" ? (
+              <IssueWindowContent />
+            ) : (
+              <AppContent />
+            )}
+            {/* Opt-in dev status bar; see "Dev Toolbar" in CONTRIBUTING.md. */}
+            {import.meta.env.DEV &&
+              import.meta.env.VITE_DEV_TOOLBAR &&
+              windowContext.kind === "main" && (
+                <DesktopDevToolbar apiUrl={runtimeConfigResult.config.apiUrl} />
+              )}
+          </CoreProvider>
+        ) : (
+          <BlockingRuntimeConfigError
+            locale={locale}
+            message={runtimeConfigResult.error.message}
+          />
+        )}
+        <Toaster />
+        {windowContext.kind === "main" && <UpdateNotification />}
+      </ThemeProvider>
+    </MotionProvider>
   );
 }

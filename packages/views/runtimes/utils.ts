@@ -15,32 +15,6 @@ export function isSelfHealingRuntime(runtime: AgentRuntime): boolean {
 
 // Formatting helpers
 
-// Compound-unit relative timestamp ("2m 14s ago", "1d 4h ago", "6d 19h ago")
-// — gives the user enough precision to tell "just lost" from "long lost"
-// at a glance without forcing them to mouse-over for a full timestamp.
-export function formatLastSeen(lastSeenAt: string | null): string {
-  if (!lastSeenAt) return "Never";
-  const diffMs = Date.now() - new Date(lastSeenAt).getTime();
-  if (diffMs < 5_000) return "Just now";
-
-  const seconds = Math.floor(diffMs / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (minutes < 1) return `${seconds}s ago`;
-  if (hours < 1) {
-    const s = seconds % 60;
-    return s > 0 ? `${minutes}m ${s}s ago` : `${minutes}m ago`;
-  }
-  if (days < 1) {
-    const m = minutes % 60;
-    return m > 0 ? `${hours}h ${m}m ago` : `${hours}h ago`;
-  }
-  const h = hours % 24;
-  return h > 0 ? `${days}d ${h}h ago` : `${days}d ago`;
-}
-
 // Turns the back-end's `device_info` string ("MacBook-Pro · darwin-amd64",
 // "some-host · linux-amd64") into something humans recognise. We don't have
 // hardware model or geo data on the wire today, so we settle for an OS-aware
@@ -82,28 +56,6 @@ const ARCH_LABEL: Record<string, string> = {
   "386": "x86",
   arm: "arm",
 };
-
-// Strip leading "v" from version strings — GitHub releases ship `v0.2.17`,
-// daemon metadata reports `0.2.15`; normalising lets us compare both.
-function stripVersionPrefix(v: string): string {
-  return v.replace(/^v/, "");
-}
-
-// True iff `latest` is strictly newer than `current` by dotted-numeric
-// comparison. Non-numeric / missing segments compare as 0 ("0.2" < "0.2.1").
-// Used by the runtime-list CLI column to decide whether to surface the ↑
-// marker; same logic also lives inline in update-section.tsx for now.
-export function isVersionNewer(latest: string, current: string): boolean {
-  const l = stripVersionPrefix(latest).split(".").map(Number);
-  const c = stripVersionPrefix(current).split(".").map(Number);
-  for (let i = 0; i < Math.max(l.length, c.length); i++) {
-    const lv = l[i] ?? 0;
-    const cv = c[i] ?? 0;
-    if (lv > cv) return true;
-    if (lv < cv) return false;
-  }
-  return false;
-}
 
 const TOKEN_UNITS = [
   { divisor: 1, suffix: "" },
@@ -213,8 +165,9 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 // Moonshot, Zhipu and xAI do not bill cache writes separately (cached input
 // is just discounted on subsequent reads), so cacheWrite mirrors input there.
 // OpenAI historically did the same, but its GPT-5.6+ generation bills cache
-// writes at 1.25× input (cache reads generally get the 90% cached-input
-// discount; GPT-6.1 Sol and Terra get 95%), so those rows carry a distinct cacheWrite.
+// writes at 1.25× input, so those rows carry a distinct cacheWrite.
+// Cache reads generally get a 90% discount. GPT-6.2 Sol, GPT-6.1 Sol, and
+// GPT-6.1 Terra get 95%.
 //
 // The resolver matches exact keys after stripping a trailing date snapshot
 // (see `resolvePricing` below). It deliberately does NOT do startsWith
@@ -226,7 +179,7 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 //
 // Provider-qualified keys: a model id that is NOT vendor-prefixed
 // (`claude-*`, `gpt-*`, `o3*`/`o4*`, `glm-*`, `deepseek-*`, `kimi-*`,
-// `grok-*`) and is
+// `grok-*`, `minimax-*`) and is
 // not the provider name itself can collide across providers — more than one
 // provider may report the same generic id like `auto`. Such generic ids MUST be keyed as
 // `${provider}/${model}` (e.g. `cursor/auto`). `resolvePricing` tries the
@@ -251,6 +204,8 @@ const MODEL_PRICING: Record<
   // prompt sizes, so long requests are underestimated. Mirror the backend
   // estimate in server/internal/metrics/pricing.go.
   "claude-haiku-5-5":    { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
+  // Fable 5.2 is cheaper than 5 / 5.1: $8 / $40, cache read $0.20, write $10.
+  "claude-fable-5-2":   { input: 8,    output: 40,   cacheRead: 0.20, cacheWrite: 10.00 },
   "claude-fable-5-1":   { input: 10,   output: 50,   cacheRead: 0.25, cacheWrite: 12.50 },
   "claude-fable-5":     { input: 10,   output: 50,   cacheRead: 1.00, cacheWrite: 12.50 },
   "claude-opus-5-5":    { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5.00 },
@@ -284,8 +239,10 @@ const MODEL_PRICING: Record<
   //    = 1.25x input (see the header note above). Mirror
   //    server/internal/metrics/pricing.go.
   "gpt-6-astra":        { input: 10,   output: 50,   cacheRead: 1.00,  cacheWrite: 12.50 },
-  // GPT-6.1 Sol and Terra's cached input is 0.05x input; GPT-6 Sol's is 0.1x.
+  // GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra cache reads cost 0.05x input.
+  // GPT-6 Sol cache reads cost 0.1x input.
   "gpt-6.1-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
+  "gpt-6.2-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
   "gpt-6.1-terra":      { input: 1,    output: 5,    cacheRead: 0.05,  cacheWrite: 1.25 },
   "gpt-6-sol":          { input: 2,    output: 10,   cacheRead: 0.20,  cacheWrite: 2.50 },
   "gpt-6-luna":         { input: 0.10, output: 0.50, cacheRead: 0.01,  cacheWrite: 0.125 },
@@ -297,10 +254,12 @@ const MODEL_PRICING: Record<
   "gpt-5.4":            { input: 2.50, output: 15,   cacheRead: 0.25,  cacheWrite: 2.50 },
   "gpt-5.3-codex":      { input: 1.75, output: 14,   cacheRead: 0.175, cacheWrite: 1.75 },
 
-  // -- Google: https://ai.google.dev/gemini-api/docs/pricing (2026-10-19).
+  // -- Google: https://ai.google.dev/gemini-api/docs/pricing (2026-10-19;
+  //    Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and Carbon
+  //    2026-12-01).
   //    Standard API-equivalent token estimates, not subscription charges.
-  //    Argon's intro rate ends 2026-11-30; Flash 3.6/3.8, Robotics and
-  //    3.8 TTS promotions end 2026-12-31. Update the static rows at expiry.
+  //    Flash 3.6/3.8, Robotics and 3.8 TTS promotions end 2026-12-31.
+  //    Update the static rows at expiry.
   //    Google's deprecations page documents 3.5 Flash -> 3.6 and 3.7 -> 3.8
   //    routing; those aliases use their destination's current rate.
   //    Pro uses the <=200K request tier; totals lack per-request context
@@ -310,9 +269,10 @@ const MODEL_PRICING: Record<
   //    Speech-only SKUs have one input/output rate; mixed-modality Live,
   //    Image, Omni and Embedding SKUs stay unmapped because aggregate tokens
   //    cannot distinguish their rates. Mirror server/internal/metrics/pricing.go. --
-  "gemini-4-argon": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-  // Gemini 4 Carbon shares Argon's intro rate through 2026-11-30 (checked 2026-11-11).
-  "gemini-4-carbon": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+  "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
   "gemini-3.8-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
   "gemini-3.7-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
   "gemini-3.6-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
@@ -337,6 +297,15 @@ const MODEL_PRICING: Record<
   "gemini-3.5-transcribe": { input: 2, output: 12, cacheRead: 0, cacheWrite: 0 },
   "gemini-3.5-transcribe-live": { input: 3.5, output: 21, cacheRead: 0, cacheWrite: 0 },
   "gemini-3.5-live-translate-preview": { input: 3.5, output: 21, cacheRead: 0, cacheWrite: 0 },
+
+  // -- Antigravity serves GPT-OSS 120B from Google Cloud: Vertex AI's list
+  //    rate (https://cloud.google.com/model-garden/partner-models/pricing,
+  //    2026-11-23), which has no cache-hit rate, so cached tokens bill as
+  //    input. Provider-qualified because other runtimes reach gpt-oss
+  //    through hosts with their own rates. Orchestrator stays unmapped: it
+  //    splits a turn between a planner and an executor model. Mirror
+  //    server/internal/metrics/pricing.go. --
+  "antigravity/gpt-oss-120b": { input: 0.09, output: 0.36, cacheRead: 0.09, cacheWrite: 0.09 },
 
   // -- OpenAI: GPT-5 family (Codex CLI's default is gpt-5-codex; -codex/-mini/-nano variants priced per OpenAI tiers) --
   "gpt-5-codex":        { input: 1.25, output: 10,   cacheRead: 0.125, cacheWrite: 1.25 },
@@ -368,6 +337,17 @@ const MODEL_PRICING: Record<
   "deepseek-chat":               { input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite: 0.30 },
   "deepseek-reasoner":           { input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite: 0.30 },
   "deepseek-v4-pro":    { input: 1.74, output: 3.48, cacheRead: 0.0145, cacheWrite: 1.74 },
+
+  // -- MiniMax (platform.minimax.io/docs/pricing/overview). M3 uses the
+  //    standard tier: rollups aggregate requests, so >512K inputs cannot be
+  //    identified and long requests may be underestimated. Cache writes mirror
+  //    input for M3 and M3.1-Flash. MiniMax reports mixed-case ids
+  //    (`MiniMax-M3`); `canonicalCandidates` lowercases `minimax-*`.
+  //    Mirror pricing.go. --
+  "minimax-m3":             { input: 0.30, output: 1.20, cacheRead: 0.06,  cacheWrite: 0.30 },
+  "minimax-m3.1-flash":     { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 },
+  "minimax-m2.7":           { input: 0.30, output: 1.20, cacheRead: 0.06,  cacheWrite: 0.375 },
+  "minimax-m2.7-highspeed": { input: 0.60, output: 2.40, cacheRead: 0.06,  cacheWrite: 0.375 },
 
   // -- Moonshot Kimi (kimi.com/resources/kimi-k2-6-pricing).
   //    Only K2.6 is on the official price sheet today; earlier K2 variants
@@ -499,10 +479,7 @@ const MODEL_PRICING: Record<
   //    is the bill, so Cursor rows use it even where it differs from the
   //    vendor rows above — except temporary promotional rates, which are not
   //    used: GPT-5.6 Sol keeps its $5 / $30 list rate (Fast at 2x) rather
-  //    than the sheet's promo price, and Gemini 4 Carbon its $4 / $20 rate
-  //    from 2026-12-01 rather than the introductory $2 / $10 (the bare
-  //    gemini-4-carbon row above still carries the intro rate). Keys are the
-  //    Cursor base id left by `cursorBaseModel`, which drops the effort / thinking / fast
+  //    than the sheet's promo price. Keys are the Cursor base id left by `cursorBaseModel`, which drops the effort / thinking / fast
   //    variant parts — effort and thinking don't change per-token rates.
   //    A `-fast` row exists only where a Fast rate is published: on Cursor's
   //    sheet, or (where Cursor offers a Fast variant its sheet doesn't price)
@@ -689,29 +666,35 @@ function cursorPricingCandidates(model: string, canonical: string[]): string[] {
   return [...new Set([...qualified, `cursor/${base}`, base, ...canonical])];
 }
 
-// Antigravity labels Claude models with the reasoning effort, as a slug
-// suffix (`claude-opus-5-5-high`) or a display label (`Claude Opus 5.5
-// (High)`); effort selects reasoning, not a SKU, so both price at the base
-// tier like canonGemini, scoped to antigravity — a bare `claude-opus-5-5-high`
-// elsewhere stays unmapped; mirrors priceForAntigravityModel in pricing.go.
+// Antigravity labels Claude models with the reasoning effort or its Thinking
+// mode, as a slug suffix (`claude-opus-5-5-high`, `claude-opus-4-6-thinking`)
+// or a display label (`Claude Opus 5.5 (High)`, `Claude Opus 5.5 (Thinking)`);
+// both select reasoning, not a SKU, so they price at the base tier like
+// canonGemini, scoped to antigravity — a bare `claude-opus-5-5-high`
+// elsewhere stays unmapped. GPT-OSS 120B arrives as `GPT-OSS 120B (Medium)`
+// or an effort-suffixed slug and resolves to `antigravity/gpt-oss-120b`.
+// Mirrors priceForAntigravityModel in pricing.go.
 const ANTIGRAVITY_CLAUDE_DISPLAY =
-  /^(?:[a-z][a-z0-9_-]*[/:])*claude (opus|sonnet|haiku|fable) (\d+(?:[.-]\d+)?)(?: \((?:minimal|low|medium|high)\))?$/i;
+  /^(?:[a-z][a-z0-9_-]*[/:])*claude (opus|sonnet|haiku|fable) (\d+(?:[.-]\d+)?)(?: \((?:minimal|low|medium|high|thinking)\))?$/i;
 const ANTIGRAVITY_CLAUDE_EFFORT =
-  /^(?:[a-z][a-z0-9_-]*[/:])*(claude-(?:opus|sonnet|haiku|fable)-\d+(?:[.-]\d+)?)-(?:minimal|low|medium|high)$/i;
+  /^(?:[a-z][a-z0-9_-]*[/:])*(claude-(?:opus|sonnet|haiku|fable)-\d+(?:[.-]\d+)?)-(?:minimal|low|medium|high|thinking)$/i;
+const ANTIGRAVITY_GPT_OSS_120B =
+  /^(?:[a-z][a-z0-9_-]*[/:])*gpt-oss(?:-120b(?:-(?:low|medium|high))?| 120b(?: \((?:low|medium|high)\))?)$/i;
 
-function antigravityClaudeBase(model: string): string | undefined {
+function antigravityBaseModel(model: string): string | undefined {
   const id = model.trim().replace(/\[[^\]]+\]$/, "");
   const display = ANTIGRAVITY_CLAUDE_DISPLAY.exec(id);
   if (display) return `claude-${display[1]}-${display[2]!.replace(/\./g, "-")}`.toLowerCase();
   const effort = ANTIGRAVITY_CLAUDE_EFFORT.exec(id);
-  return effort?.[1]?.replace(/\./g, "-").toLowerCase();
+  if (effort) return effort[1]!.replace(/\./g, "-").toLowerCase();
+  return ANTIGRAVITY_GPT_OSS_120B.test(id) ? "gpt-oss-120b" : undefined;
 }
-// antigravityPricingCandidates appends the Claude base id (one trailing
-// context tag tolerated), keeping the qualified-first lookup order.
+// antigravityPricingCandidates appends the base id (one trailing context tag
+// tolerated), keeping the qualified-first lookup order.
 function antigravityPricingCandidates(model: string, base: string[], provider: string): string[] {
-  const claude = antigravityClaudeBase(model);
-  if (!claude) return [...base.map((c) => qualify(provider, c)), ...base];
-  return [...base.map((c) => qualify(provider, c)), `${provider}/${claude}`, ...base, claude];
+  const resolved = antigravityBaseModel(model);
+  if (!resolved) return [...base.map((c) => qualify(provider, c)), ...base];
+  return [...base.map((c) => qualify(provider, c)), `${provider}/${resolved}`, ...base, resolved];
 }
 
 // The canonical storage/diagnostic key for a (model, provider) pair: the
@@ -796,6 +779,10 @@ function canonicalCandidates(model: string): string[] {
   // semantic, so we leave `gpt-5.4` etc. alone.
   const canonAnthropic = (s: string) =>
     s.startsWith("claude-") ? s.replace(/\./g, "-") : s;
+  // MiniMax reports `MiniMax-M3`; the backend lowercases every id before
+  // matching, so lowercase this family to price the same rows.
+  const canonMinimax = (s: string) =>
+    /^minimax-/i.test(s) ? s.toLowerCase() : s;
   // Amazon Bedrock prefixes Anthropic ids with a region family (`us.`, `eu.`,
   // `apac.`, `global.`) and the vendor (`anthropic.`), and appends the
   // inference-profile version to snapshot ids (`...-20250929-v1:0`). A Bedrock
@@ -818,10 +805,11 @@ function canonicalCandidates(model: string): string[] {
 
   // Antigravity's display labels and effort-suffixed IDs refer to the same
   // Gemini SKU. Match only recognized shapes; never strip arbitrary variants.
+  // Neon and Hydrogen add a fourth level: `Extra` in the picker, `xhigh` in ids.
   const canonGemini = (s: string) => {
-    const display = /^gemini (\d+(?:\.\d+)?) (flash(?:-lite)?|pro|argon|carbon)(?: \((?:minimal|low|medium|high)\))?$/i.exec(s);
+    const display = /^gemini (\d+(?:\.\d+)?) (flash(?:-lite)?|pro|argon|carbon|hydrogen|neon)(?: \((?:minimal|low|medium|high|extra)\))?$/i.exec(s);
     if (display) return `gemini-${display[1]}-${display[2]}`.toLowerCase();
-    const slug = /^(gemini-\d+(?:\.\d+)?-(?:flash(?:-lite)?|pro|argon|carbon))(?:-(?:minimal|low|medium|high))?$/i.exec(s);
+    const slug = /^(gemini-\d+(?:\.\d+)?-(?:flash(?:-lite)?|pro|argon|carbon|hydrogen|neon))(?:-(?:minimal|low|medium|high|xhigh))?$/i.exec(s);
     return slug ? slug[1]!.toLowerCase() : s;
   };
 
@@ -846,6 +834,7 @@ function canonicalCandidates(model: string): string[] {
   push(stripDate(bedrock));
   push(canonGemini(noTag));
   push(canonGemini(stripDate(noTag)));
+  push(canonMinimax(noTag));
   canonicalCandidatesCache.set(model, out);
   return out;
 }
@@ -1330,6 +1319,9 @@ export function aggregateByWeek(
   usage: readonly WeeklyAggregable[],
   tz: string,
   weekCount: number,
+  // The first day the plan lets the dashboard read (MUL-9490); the leftmost
+  // week it cuts into is marked partial.
+  earliestDay: string | null = null,
 ): {
   weeklyTokens: WeeklyTokenData[];
   weeklyCostStack: WeeklyCostStackData[];
@@ -1361,6 +1353,9 @@ export function aggregateByWeek(
   }
 
   for (const u of usage) {
+    // Days before the plan's range never count, even when a response from a
+    // replica still on the old policy includes them.
+    if (earliestDay && u.date < earliestDay) continue;
     const wkStart = weekStartIso(u.date);
     if (wkStart < firstWeekStart || wkStart > currentWeekStart) continue;
     const tokens = tokenMap.get(wkStart);
@@ -1381,24 +1376,19 @@ export function aggregateByWeek(
 
   const decorate = (weekStart: string) => {
     const weekEnd = addDaysIso(weekStart, 6);
-    const partial = today < weekEnd;
-    // Inclusive count of how many days of this week have actually elapsed.
-    // Sits at 7 for closed weeks, 1..6 for the current week.
-    const elapsedDays = Math.min(
-      7,
-      Math.max(
-        1,
-        // Day index of `today` within [weekStart, weekEnd] + 1.
-        diffDaysIso(weekStart, today < weekStart ? weekStart : today < weekEnd ? today : weekEnd) + 1,
-      ),
-    );
+    // Inclusive count of the week's days that have elapsed and that the plan
+    // covers: 7 for a closed week, fewer for the current week or the leftmost
+    // week a history limit cuts into.
+    const from = earliestDay && earliestDay > weekStart ? earliestDay : weekStart;
+    const to = today < weekEnd ? today : weekEnd;
+    const daysCovered = Math.min(7, Math.max(1, diffDaysIso(from, to) + 1));
     return {
       weekStart,
       weekEnd,
       label: formatShortDate(weekStart),
       rangeLabel: `${formatShortDate(weekStart)} – ${formatShortDate(weekEnd)}`,
-      partial,
-      daysCovered: partial ? elapsedDays : 7,
+      partial: daysCovered < 7,
+      daysCovered,
     };
   };
 

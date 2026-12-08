@@ -12,6 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -30,10 +32,18 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	if len(taskIDs) == 0 {
 		return
 	}
-	rows, err := h.Queries.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
-		WorkspaceID: workspaceID,
-		TaskIds:     taskIDs,
-	})
+	// Run-history refetches carry this lookup, so it reads the replica when one
+	// is configured. A lagging replica can omit a just-started run's capability
+	// or its newest steering comments; can_supplement is then false until the
+	// next refetch. Steering writes re-check the run and its capability on
+	// primary, so a stale true cannot add a message to a run that cannot take it.
+	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementMetadataRow, error) {
+			return q.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
+				WorkspaceID: workspaceID,
+				TaskIds:     taskIDs,
+			})
+		})
 	if err != nil {
 		return // metadata is optional and must fail closed
 	}
@@ -221,8 +231,13 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 			continue
 		}
 		// The comment is its own request id: it binds to a turn at most once.
+		var leaderSquadID pgtype.UUID
+		if trigger.Squad != nil {
+			leaderSquadID = trigger.Squad.ID
+		}
 		bound, err := h.bindCommentSteer(ctx, db.BindCommentTaskSupplementParams{
-			TaskID: taskID, IssueID: issue.ID, AgentID: trigger.Agent.ID, WorkspaceID: issue.WorkspaceID,
+			RequiredLeaderSquadID: leaderSquadID,
+			TaskID:                taskID, IssueID: issue.ID, AgentID: trigger.Agent.ID, WorkspaceID: issue.WorkspaceID,
 			AuthorType: comment.AuthorType, MaxAgentBindings: maxAgentSteersPerTurn, MaxBindingsPerAgent: maxAgentSteersPerAgentPerTurn,
 			CommentID: comment.ID, AuthorID: comment.AuthorID, ClientRequestID: comment.ID,
 		})
@@ -315,13 +330,11 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createTaskSupplementRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*maxCommentContentBytes)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeCommentRequest(w, r, &req) {
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)
-	if len(req.Content) > maxCommentContentBytes {
-		writeError(w, http.StatusBadRequest, "content is too long")
+	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(req.Content, "")) {
 		return
 	}
 	if strings.TrimSpace(req.Content) == "" {
@@ -387,6 +400,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: created.CreatedAt, UpdatedAt: created.UpdatedAt, ParentID: created.ParentID,
 		WorkspaceID: created.WorkspaceID, ResolvedAt: created.ResolvedAt,
 		ResolvedByType: created.ResolvedByType, ResolvedByID: created.ResolvedByID,
+		PinnedAt: created.PinnedAt, PinnedByType: created.PinnedByType, PinnedByID: created.PinnedByID,
 		SourceTaskID: created.SourceTaskID, QuickActionID: created.QuickActionID,
 		ViaPluginID: created.ViaPluginID, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
@@ -404,6 +418,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		"comment": resp, "issue_title": issue.Title, "issue_revision": created.IssueRevision,
 	})
 	h.notifyTaskSupplementAvailable(task)
+	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID))
 	writeJSON(w, http.StatusCreated, resp)
 }
 

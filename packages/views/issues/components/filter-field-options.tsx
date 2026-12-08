@@ -4,6 +4,7 @@ import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   BellRing,
+  Flag,
   Bot,
   CalendarClock,
   CircleDashed,
@@ -32,7 +33,7 @@ import {
   type IssueRelationFilter,
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/filter-tree";
-import type { ActorFilterValue } from "@multica/core/issues/stores/view-store";
+import type { ActorFilterValue, IssueDatePreset } from "@multica/core/issues/stores/view-store";
 import { useT } from "../../i18n";
 import { useStatusOptions } from "../utils/status-options";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
@@ -60,6 +61,7 @@ const RELATION_ICONS: Record<IssueRelationFilter, IconComponent> = {
   created: UserPen,
   my_agents: Bot,
   subscribed: BellRing,
+  blocked: Flag,
 };
 
 export const DUE_DATE_LABEL_KEY: Record<
@@ -73,14 +75,24 @@ export const DUE_DATE_LABEL_KEY: Record<
   none: "due_none",
 };
 
+export const DATE_PRESET_LABEL_KEY: Record<
+  IssueDatePreset,
+  "date_today" | "date_last_3_days" | "date_last_7_days"
+> = {
+  today: "date_today",
+  last_3_days: "date_last_3_days",
+  last_7_days: "date_last_7_days",
+};
+
 export const RELATION_LABEL_KEY: Record<
   IssueRelationFilter,
-  "relation_assigned" | "relation_created" | "relation_my_agents" | "relation_subscribed"
+  "relation_assigned" | "relation_created" | "relation_my_agents" | "relation_subscribed" | "relation_blocked"
 > = {
   assigned: "relation_assigned",
   created: "relation_created",
   my_agents: "relation_my_agents",
   subscribed: "relation_subscribed",
+  blocked: "relation_blocked",
 };
 
 export function useFilterFieldLabels(): Record<NegatableFilterDimension, string> {

@@ -14,11 +14,12 @@ export const localeLabels: Record<Locale, string> = {
   "zh-Hant": "\u7e41\u9ad4\u4e2d\u6587",
   ko: "\ud55c\uad6d\uc5b4",
   ja: "\u65e5\u672c\u8a9e",
-  // The landing dictionary has no French, Spanish or Russian variant yet.
+  // The landing dictionary has no French, Spanish, Russian or Brazilian Portuguese variant yet.
   // `locales` above still offers four languages; these labels satisfy the Record type.
   fr: "FR",
   es: "ES",
   ru: "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
+  "pt-BR": "Português (Brasil)",
 };
 
 export function toLandingDictionaryLocale(
@@ -142,10 +143,12 @@ export type DemoDict = {
       tested: string;
       approved: string;
     };
-    launch: DemoWorkflow<"brief" | "research" | "draft" | "edit" | "published"> & {
-      research: { comment: string; title: string; aside: string; bars: string[] };
-      draft: { comment: string; meta: string };
-      edited: string;
+    checks: DemoWorkflow<"scheduled" | "investigate" | "fix" | "review" | "merged"> & {
+      /** The autopilot that files the nightly check issue. */
+      autopilot: string;
+      scan: { comment: string; title: string; aside: string; bars: string[] };
+      fixed: { comment: string; pr: string };
+      approved: string;
     };
     triage: DemoWorkflow<"inbox" | "repro" | "fix" | "reply" | "resolved"> & {
       /** The autopilot that files the issue. */
@@ -210,9 +213,7 @@ export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "downlo
 /** Copy for the home page. */
 export type HomeDict = {
   hero: {
-    /** The headline reads `{headlinePrefix}{agent}{headlineSuffix}`. */
-    headlinePrefix: string;
-    headlineSuffix: string;
+    headline: string;
     lead: string;
     download: string;
     /** `{os}` is macOS, Windows or Linux. */
@@ -221,7 +222,7 @@ export type HomeDict = {
     alsoFor: string;
     bookDemo: string;
     workflowGroup: string;
-    workflows: { ship: HeroWorkflow; launch: HeroWorkflow; triage: HeroWorkflow };
+    workflows: { ship: HeroWorkflow; triage: HeroWorkflow; checks: HeroWorkflow };
   };
   logoWall: { title: string };
   features: {

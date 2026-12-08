@@ -37,7 +37,7 @@ The monorepo enforces strict package boundaries:
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | other apps |
 | `apps/mobile/` | types and pure functions from `@multica/core`, through each module's own subpath | Web/Desktop React pages, stores, and platform implementations, including core barrels that re-export them |
 
-The root `AGENTS.md` is the source for these boundaries and their narrow exceptions; change both together. Lint enforces the `packages/core` row (`packages/core/eslint.config.mjs`) and mobile's core imports (`apps/mobile/eslint.config.js`).
+The root `AGENTS.md` is the source for these boundaries and their narrow exceptions; change both together. Lint enforces the `packages/core` row (`packages/core/eslint.config.mjs`), the `packages/views` store rule (`packages/views/eslint.config.mjs`), and mobile's core imports (`apps/mobile/eslint.config.js`).
 
 If logic appears in both apps, it MUST be extracted to a shared package. There are no exceptions for "small" duplication. Mobile owns a separate UI, data layer, and release process; it shares only types and pure functions.
 
@@ -122,10 +122,10 @@ The Chinese pages under `apps/docs/content/docs/*.zh.mdx` are the de facto voice
 
 `issue` is the English product name for the thing a user files and an agent works on. In every other locale it is **the everyday word for "task"**:
 
-| Entity | en | zh-Hans | ja | ko | fr | es |
-| --- | --- | --- | --- | --- | --- | --- |
-| the tracked unit of work (`issue`) | Issue | **任务** | **タスク** | **태스크** | **Tâche** | **Tarea** |
-| one agent execution record (`task` in API / DB) | **Run** | **运行** | **実行** | **실행** | **Exécution** | **Ejecución** |
+| Entity | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| the tracked unit of work (`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
+| one agent execution record (`task` in API / DB) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
 
 Both concepts are user-visible and they are **not** the same thing — an issue can carry many runs. Never let one locale spell both with the same word. `Task` is no longer a user-facing product noun for an agent run; it remains only as the established internal identifier.
 
@@ -204,18 +204,19 @@ For Agent, use **智能体** in Simplified Chinese (`zh-Hans`) and **AI 代理**
 | Empty / Failed / Success | 空 / 失败 / 成功 |
 | Error / Warning | 错误 / 警告 |
 
-### Roles and status enums (lowercase English, not translated)
+### Roles and status names: localized in UI, lowercase English in schema/CLI
 
-These are schema-level identifiers; render as lowercase English even in Chinese context.
+Translate user-facing UI display labels (status pickers, role selectors, filters, notification descriptions) naturally in each locale:
 
-- Roles: `owner` / `admin` / `member`
+- Role display names (`zh-Hans`): 所有者 / 管理员 / 成员 / 访客
+- Issue status display names (`zh-Hans`): 待规划 / 待办 / 进行中 / 审核中 / 已完成 / 已阻塞 / 已取消
+- Issue status categories (`zh-Hans`): 未开始 / 已开始 / 已完成 / 已关闭
+
+Keep schema-level identifiers in lowercase English only in API payloads, database columns, CLI flags, and code references:
+
+- Roles: `owner` / `admin` / `member` / `guest`
 - Issue status: `backlog` / `todo` / `in_progress` / `in_review` / `done` / `blocked` / `cancelled`
 - Issue status category: `unstarted` / `started` / `done` / `closed`
-
-In UI, surface them in English (optionally `code-style` wrapped):
-
-- "你需要 owner 权限"
-- "已切换到 in_progress"
 
 ### Word combination rules
 
