@@ -55,7 +55,7 @@ import { toast } from "sonner";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
 import { blockedShortReasonLabel } from "../blocked-trigger-copy";
-import { composerFocusFor } from "../components/composer-focus";
+import { composerFocusFor, replyComposerFocusFor } from "../components/composer-focus";
 
 type TLCache = TimelineEntry[];
 
@@ -507,6 +507,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         if (pending.attachments.length > 0) {
           draftStore.setAttachments(draftKey, pending.attachments);
         }
+        replyComposerFocusFor(draftKey)?.();
       } else {
         const draftKey = `new:${issueId}` as const;
         draftStore.setDraft(draftKey, pending.content);

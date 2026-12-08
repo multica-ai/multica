@@ -14,6 +14,8 @@ import { contentReferencesAttachment, type AgentTask, type Attachment } from "@m
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
+import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
+import { registerReplyComposerFocus } from "./composer-focus";
 import { cn } from "@multica/ui/lib/utils";
 import type { AvatarSize } from "@multica/ui/lib/avatar-size";
 import { useT } from "../../i18n";
@@ -111,10 +113,13 @@ function ReplyInput({
   const composerRef = useRef<HTMLDivElement>(null);
   // See CommentInput — replying mid-upload posts without the file.
   const uploadGate = useUploadGate(editorRef);
-  // If a draft key is provided, hydrate from store on mount (defaultValue is
-  // the only injection point on ContentEditorRef) and flush on every onUpdate.
+  // If a draft key is provided, hydrate from store on mount and subscribe to
+  // external updates (e.g. restoring a failed pending reply via "Edit").
   const [initialDraft] = useState(() =>
     draftKey ? useCommentDraftStore.getState().getDraft(draftKey) : undefined,
+  );
+  const persistedDraft = useCommentDraftStore((store) =>
+    draftKey ? store.getDraft(draftKey) : undefined,
   );
   const [content, setContent] = useState(initialDraft ?? "");
   const setDraft = useCommentDraftStore((s) => s.setDraft);
@@ -163,6 +168,22 @@ function ReplyInput({
       (draftKey ? useCommentDraftStore.getState().getUploads(draftKey).length > 0 : false),
     editorRef,
   });
+  const activateRef = useRef(lazy.activate);
+  activateRef.current = lazy.activate;
+  useEffect(
+    () => (draftKey ? registerReplyComposerFocus(draftKey, () => activateRef.current()) : undefined),
+    [draftKey],
+  );
+  useEffect(() => {
+    if (!draftKey || persistedDraft === undefined) return;
+    if (persistedDraft === content) return;
+    setContent(persistedDraft);
+    setIsEmpty(!persistedDraft.trim());
+    if (persistedDraft.trim()) lazy.activate();
+    if (!editorRef.current?.hasActiveUploads?.()) {
+      editorRef.current?.adoptContent?.(persistedDraft);
+    }
+  }, [content, draftKey, lazy, persistedDraft]);
   const quickActionMenu = useQuickActionMenu(issueId, {
     enabled: lazy.active,
     parentId: previewParentId,
@@ -245,6 +266,9 @@ function ReplyInput({
         contentReferencesAttachment(content, a),
       );
       const activeIds = activeAttachments.map((a) => a.id);
+      const pendingBefore = optimistic
+        ? usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId
+        : undefined;
       const request =
         optimistic && activeAttachments.length > 0
           ? onSubmit(
@@ -261,6 +285,20 @@ function ReplyInput({
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
             );
       if (optimistic) {
+        const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
+        const enqueuedPending = pendingAfter !== undefined && pendingAfter !== pendingBefore;
+        if (!enqueuedPending) {
+          // Pre-send guards (e.g. deleted reply target, missing user) return
+          // an already-resolved `false` without enqueueing a pending bubble.
+          // Never clear the user's draft when nothing was enqueued.
+          const STILL_PENDING = Symbol("still-pending");
+          try {
+            const immediate = await Promise.race([request, Promise.resolve(STILL_PENDING)]);
+            if (immediate === false) return false;
+          } catch {
+            return false;
+          }
+        }
         acceptedCommentIdRef.current = null;
         void request.then((commentId) => {
           if (typeof commentId === "string" && mountedRef.current) {
@@ -361,7 +399,7 @@ function ReplyInput({
         >
           <ContentEditor
             ref={editorRef}
-            defaultValue={initialDraft}
+            {...(draftKey ? { value: persistedDraft ?? content } : { defaultValue: initialDraft })}
             onReady={lazy.onReady}
             placeholder={placeholderText}
             onUpdate={(md) => {

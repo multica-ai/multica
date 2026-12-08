@@ -12,6 +12,7 @@ import {
 } from "./cache-coordinator";
 import { flushIssueProjectionRefresh } from "./projection-refresh";
 import { issueKeys } from "./queries";
+import { normalizeStatusPatch } from "./status-category";
 import { issueChangedDims } from "./surface/membership";
 import { reconcileIssueFullSnapshotRevision } from "./ws-updaters";
 
@@ -94,6 +95,43 @@ export async function revertSingleIssue(
     baseIssue: prevDetail,
   });
 
+  // Keep the parent's sub-issues cache in sync (mirrors `useUpdateIssue`), so
+  // undoing an edit made from `SubIssueRow` updates the parent detail page in 0ms.
+  let parentId: string | null =
+    prevDetail?.parent_issue_id ??
+    change.prevIssue?.parent_issue_id ??
+    null;
+  if (!parentId) {
+    const childrenCaches = qc.getQueriesData<Issue[]>({
+      queryKey: [...issueKeys.all(wsId), "children"],
+    });
+    for (const [key, data] of childrenCaches) {
+      if (!data?.some((c) => c.id === id)) continue;
+      const candidate = key[key.length - 1];
+      if (typeof candidate === "string") {
+        parentId = candidate;
+        break;
+      }
+    }
+  }
+  const prevChildren = parentId
+    ? qc.getQueryData<Issue[]>(issueKeys.children(wsId, parentId))
+    : undefined;
+  const detachedFromParent =
+    parentId !== null &&
+    Object.prototype.hasOwnProperty.call(previousPatch, "parent_issue_id") &&
+    previousPatch.parent_issue_id !== parentId;
+  if (parentId) {
+    const normalizedPatch = normalizeStatusPatch(optimisticPatch);
+    qc.setQueryData<Issue[]>(
+      issueKeys.children(wsId, parentId),
+      (old) =>
+        detachedFromParent
+          ? old?.filter((c) => c.id !== id)
+          : old?.map((c) => (c.id === id ? { ...c, ...normalizedPatch } : c)),
+    );
+  }
+
   try {
     const serverIssue = await api.updateIssue(id, {
       ...previousPatch,
@@ -114,16 +152,28 @@ export async function revertSingleIssue(
             serverIssue.revision > current.revision),
       },
     );
+    if (parentId && !detachedFromParent) {
+      qc.setQueryData<Issue[]>(
+        issueKeys.children(wsId, parentId),
+        (old) => old?.map((c) => (c.id === serverIssue.id ? { ...c, ...reconcilable } : c)),
+      );
+    }
     reconcileIssueFullSnapshotRevision(qc, wsId, serverIssue.id, serverIssue.revision);
     invalidateStaleListKeys(qc, reconcile.staleKeys);
     return serverIssue;
   } catch (err) {
     rollbackIssueChange(qc, wsId, id, change);
+    if (parentId && prevChildren !== undefined) {
+      qc.setQueryData(issueKeys.children(wsId, parentId), prevChildren);
+    }
     void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) });
     void qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+    if (parentId) {
+      void qc.invalidateQueries({ queryKey: issueKeys.children(wsId, parentId) });
+    }
     throw err;
   } finally {
     invalidateIssueDerivatives(qc, wsId, {
@@ -132,6 +182,18 @@ export async function revertSingleIssue(
         Object.prototype.hasOwnProperty.call(previousPatch, "project_id"),
     });
     void qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+    if (parentId) {
+      void qc.invalidateQueries({ queryKey: issueKeys.children(wsId, parentId) });
+      void qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
+    }
+    const newParentId = previousPatch.parent_issue_id;
+    if (newParentId && newParentId !== parentId) {
+      void qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newParentId) });
+      void qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
+    }
+    if (parentId || newParentId) {
+      void qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
+    }
     invalidateStaleListKeys(qc, change.staleKeys);
     flushIssueProjectionRefresh(qc, wsId);
   }
@@ -167,6 +229,9 @@ export async function revertBatchIssues(
     void qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+    void qc.invalidateQueries({ queryKey: [...issueKeys.all(wsId), "children"] });
+    void qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
+    void qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
     for (const id of allIds) {
       void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) });
     }

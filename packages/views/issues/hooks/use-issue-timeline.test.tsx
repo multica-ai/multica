@@ -128,6 +128,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { useCommentDraftStore, usePendingCommentsStore } from "@multica/core/issues/stores";
+import { registerReplyComposerFocus } from "../components/composer-focus";
 import { useIssueTimeline } from "./use-issue-timeline";
 
 describe("useIssueTimeline", () => {
@@ -878,5 +879,54 @@ describe("useIssueTimeline", () => {
       result.current.discardPendingComment(failedForRetry.clientId);
     });
     expect(usePendingCommentsStore.getState().getById("issue-1", failedForRetry.clientId)).toBeUndefined();
+
+    // Failed thread reply edit restores draft to reply:<issueId>:<rootId> and focuses the thread ReplyInput
+    queryState.data = [
+      {
+        type: "comment",
+        id: "root-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Root comment",
+        parent_id: null,
+        created_at: "2026-05-06T05:00:00Z",
+        updated_at: "2026-05-06T05:00:00Z",
+        reactions: [],
+        attachments: [],
+      },
+      {
+        type: "comment",
+        id: "reply-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "First reply",
+        parent_id: "root-1",
+        created_at: "2026-05-06T05:01:00Z",
+        updated_at: "2026-05-06T05:01:00Z",
+        reactions: [],
+        attachments: [],
+      },
+    ];
+    rerender();
+    const focusReplySpy = vi.fn();
+    const releaseReplyFocus = registerReplyComposerFocus("reply:issue-1:root-1", focusReplySpy);
+    const failedReply = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Failed reply text",
+      parentId: "reply-1",
+      createdAt: "2026-05-06T06:07:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failedReply.clientId, "Offline");
+    });
+    act(() => {
+      result.current.editPendingComment(failedReply.clientId);
+    });
+    releaseReplyFocus();
+
+    expect(useCommentDraftStore.getState().getDraft("reply:issue-1:root-1")).toBe("Failed reply text");
+    expect(focusReplySpy).toHaveBeenCalledTimes(1);
+    expect(usePendingCommentsStore.getState().getById("issue-1", failedReply.clientId)).toBeUndefined();
   });
 });

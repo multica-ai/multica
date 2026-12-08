@@ -13,6 +13,7 @@ import {
   captureBatchIssueUndoSnapshot,
   captureSingleIssueUndoSnapshot,
   pushBatchIssueUndo,
+  pushSingleIssueUndo,
 } from "./issue-undo";
 import { useIssueSurfaceActions } from "../surface/use-issue-surface-actions";
 
@@ -242,5 +243,75 @@ describe("issue-undo", () => {
       position: 42,
       suppress_run: true,
     });
+  });
+
+  it("optimistically patches, invalidates, and rolls back parent children cache when undoing a sub-issue edit", async () => {
+    const parentId = "parent-1";
+    const child = makeIssue({
+      id: "child-1",
+      parent_issue_id: parentId,
+      status: "todo",
+      priority: "low",
+    });
+    // Sub-issue exists only in parent's children cache (e.g. SubIssueRow on parent detail page)
+    qc.setQueryData<Issue[]>(issueKeys.children(WS, parentId), [child]);
+
+    const snapshot = captureSingleIssueUndoSnapshot(qc, WS, child.id, { status: "done" });
+    expect(snapshot).not.toBeNull();
+    // Simulate forward update having landed in children cache
+    qc.setQueryData<Issue[]>(issueKeys.children(WS, parentId), [{ ...child, status: "done" }]);
+
+    let resolveUndo!: (v: Issue) => void;
+    const updateIssue = vi.fn(
+      () =>
+        new Promise<Issue>((res) => {
+          resolveUndo = res;
+        }),
+    );
+    setApiInstance({ updateIssue } as unknown as ApiClient);
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+
+    pushSingleIssueUndo({
+      qc,
+      wsId: WS,
+      snapshot: snapshot!,
+      message: "Status updated",
+      undoLabel: "Undo",
+      undoFailedMessage: "Failed to undo",
+    });
+
+    const undoPromise = workspaceUndoStack.undoLatest(WS);
+    // 0ms optimistic revert in parent's children cache before server resolves
+    expect(qc.getQueryData<Issue[]>(issueKeys.children(WS, parentId))?.[0]?.status).toBe("todo");
+
+    resolveUndo({ ...child, status: "todo", revision: 2 });
+    await undoPromise;
+
+    expect(updateIssue).toHaveBeenCalledWith(child.id, {
+      status: "todo",
+      suppress_run: true,
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: issueKeys.children(WS, parentId),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: issueKeys.childProgress(WS),
+    });
+
+    // Failure rolls back children cache to pre-undo status
+    qc.setQueryData<Issue[]>(issueKeys.children(WS, parentId), [{ ...child, status: "done" }]);
+    const failingUpdate = vi.fn().mockRejectedValue(new Error("boom"));
+    setApiInstance({ updateIssue: failingUpdate } as unknown as ApiClient);
+    pushSingleIssueUndo({
+      qc,
+      wsId: WS,
+      snapshot: snapshot!,
+      message: "Status updated",
+      undoLabel: "Undo",
+      undoFailedMessage: "Failed to undo",
+    });
+
+    await workspaceUndoStack.undoLatest(WS);
+    expect(qc.getQueryData<Issue[]>(issueKeys.children(WS, parentId))?.[0]?.status).toBe("done");
   });
 });

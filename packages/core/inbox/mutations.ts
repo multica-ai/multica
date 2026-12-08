@@ -548,11 +548,15 @@ export function useArchiveCompletedInbox() {
         return item;
       });
       if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
-      if (prevSnoozed !== undefined && archivedIssueIds.size > 0) {
-        qc.setQueryData<SnoozedInboxIssue[]>(
-          inboxKeys.snoozed(wsId),
-          prevSnoozed.filter((entry) => !archivedIssueIds.has(entry.issue_id)),
+      if (prevSnoozed !== undefined) {
+        const nextSnoozed = prevSnoozed.filter(
+          (entry) =>
+            !archivedIssueIds.has(entry.issue_id) &&
+            !isTerminalIssueStatus(qc, wsId, entry.issue_status),
         );
+        if (nextSnoozed.length !== prevSnoozed.length) {
+          qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), nextSnoozed);
+        }
       }
       const prevSummary = patchUnreadSummaryByDelta(
         qc,

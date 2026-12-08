@@ -13,6 +13,7 @@ import { contentReferencesAttachment, type AgentTask, type Attachment } from "@m
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
+import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
 import { annotationsWithPending, type AnnotationComposerSlot } from "./annotation-composer";
 import { ReplyAnnotations } from "./reply-annotations";
@@ -169,6 +170,9 @@ function CommentInput({
     setContent(next);
     setIsEmpty(!next.trim());
     if (next.trim()) lazy.activate();
+    if (!editorRef.current?.hasActiveUploads?.()) {
+      editorRef.current?.adoptContent?.(next);
+    }
   }, [content, lazy, persistedDraft]);
   useEffect(() => {
     const flush = () => {
@@ -238,6 +242,9 @@ function CommentInput({
         contentReferencesAttachment(content, a),
       );
       const activeIds = activeAttachments.map((a) => a.id);
+      const pendingBefore = optimistic
+        ? usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId
+        : undefined;
       const request =
         optimistic && activeAttachments.length > 0
           ? onSubmit(
@@ -254,6 +261,20 @@ function CommentInput({
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
             );
       if (optimistic) {
+        const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
+        const enqueuedPending = pendingAfter !== undefined && pendingAfter !== pendingBefore;
+        if (!enqueuedPending) {
+          // Pre-send guards (e.g. missing authenticated user) return an
+          // already-resolved `false` without enqueueing a pending bubble.
+          // Preserve the user's draft rather than clearing the composer.
+          const STILL_PENDING = Symbol("still-pending");
+          try {
+            const immediate = await Promise.race([request, Promise.resolve(STILL_PENDING)]);
+            if (immediate === false) return false;
+          } catch {
+            return false;
+          }
+        }
         // Optimistic handoff: `useCreateComment.onMutate` has already inserted
         // the pending bubble into the timeline store (and owns retry/edit
         // recovery on failure), so clear the composer immediately without

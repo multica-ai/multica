@@ -728,6 +728,24 @@ describe("batch inbox archive mutations — optimistic updates & rollback", () =
       {
         issue_id: "i-done",
         item_id: "done-unread",
+        issue_status: "done",
+        snoozed_until: "2099-01-01T00:00:00Z",
+        snoozed_at: "2026-06-15T00:00:00Z",
+        updates: 0,
+      },
+      {
+        // Snoozed-only completed issue (absent from inboxKeys.list, mirroring ListInboxItems SQL)
+        issue_id: "i-snoozed-done",
+        item_id: "snoozed-done-item",
+        issue_status: "shipped",
+        snoozed_until: "2099-01-01T00:00:00Z",
+        snoozed_at: "2026-06-15T00:00:00Z",
+        updates: 0,
+      },
+      {
+        issue_id: "i-snoozed-open",
+        item_id: "snoozed-open-item",
+        issue_status: "in_progress",
         snoozed_until: "2099-01-01T00:00:00Z",
         snoozed_at: "2026-06-15T00:00:00Z",
         updates: 0,
@@ -745,14 +763,16 @@ describe("batch inbox archive mutations — optimistic updates & rollback", () =
     );
     expect(listCache(qc).find((i) => i.id === "custom-done")?.archived).toBe(true);
     expect(listCache(qc).find((i) => i.id === "open-unread")?.archived).toBe(false);
-    expect(qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))).toEqual([]);
+    expect(
+      qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))?.map((e) => e.issue_id),
+    ).toEqual(["i-snoozed-open"]);
     // 2 completed unread groups archived -> badge drops from 3 to 1 immediately
     expect(summaryCount(qc)).toBe(1);
 
     await act(async () => rejectReq(new Error("failed")));
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(listCache(qc).every((i) => !i.archived)).toBe(true);
-    expect(qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))).toHaveLength(1);
+    expect(qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))).toHaveLength(3);
     expect(summaryCount(qc)).toBe(3);
   });
 
