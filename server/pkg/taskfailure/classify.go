@@ -135,7 +135,7 @@ func explicitContextOverflow(lower string) bool {
 // failure_reason today and lets per-backend structured upgrades land
 // independently.
 func Classify(rawError string) Reason {
-	trimmed := strings.TrimSpace(WithoutCodebuddyProtocolSummary(rawError))
+	trimmed := strings.TrimSpace(WithoutQuotaUsageMetadata(WithoutCodebuddyProtocolSummary(rawError)))
 	if trimmed == "" {
 		// SQL maps NULL/empty to a separate bucket ("empty_error"),
 		// but that bucket is not part of the canonical taxonomy. In-flight
@@ -790,6 +790,8 @@ var legacyTokenRateLimitReasons = map[string]bool{
 // reporting.
 func NormalizeDaemonReason(reason, rawError string) Reason {
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
+	quotaUsageMetadata := hasQuotaUsageMetadata(rawError)
+	rawError = WithoutQuotaUsageMetadata(rawError)
 	// Older daemons treated the billing rejection as a rate limit because
 	// they only recognized the numeric status and the structured balance code.
 	if reason == ReasonAgentProviderCapacityOrRateLimit.String() &&
@@ -911,6 +913,17 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// which tells the user nothing about what to fix.
 	if reason == legacyLocalDirectoryReason && strings.HasPrefix(lowerError, legacyLocalDirectoryMissingPrefix) {
 		return ReasonLocalDirectoryMissing
+	}
+	// GH #12221: an older daemon classifies Qoder usage metadata
+	// (a JSON "quota" key plus total_credits / credits_by_model) as
+	// provider_quota_limit. If that blob is the only quota witness,
+	// replace the stale label with the classification of the remaining
+	// error text. A real quota sentence is still quota after the keys
+	// are removed, so it is left unchanged.
+	if quotaUsageMetadata && Reason(reason) == ReasonAgentProviderQuotaLimit {
+		if refined := Classify(rawError); refined != ReasonAgentProviderQuotaLimit {
+			return refined
+		}
 	}
 	return Reason(reason)
 }
