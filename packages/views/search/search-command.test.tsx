@@ -1927,6 +1927,47 @@ describe("SearchCommand", () => {
       await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
     });
 
+    it("closes directly on Escape when a sub-picker was launched by an issue shortcut, while still clearing filter first and preserving Backspace to root", async () => {
+      const user = userEvent.setup();
+      registerContext({
+        kind: "issue",
+        issue: makeIssue({ id: "issue-esc", identifier: "MUL-77", title: "Shortcut triage" }),
+      });
+      act(() => useSearchStore.setState({ open: false }));
+      renderSearch();
+
+      // Direct shortcut launch ('s' -> Change status) closes on first Escape when filter is empty.
+      await user.keyboard("s");
+      expect(await screen.findByPlaceholderText("Filter...")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+
+      // With filter text typed, 1st Escape clears filter and 2nd Escape closes directly (does not fall back to root).
+      await user.keyboard("s");
+      const filterInput = (await screen.findByPlaceholderText("Filter...")) as HTMLInputElement;
+      await user.type(filterInput, "prog");
+      expect(filterInput.value).toBe("prog");
+
+      await user.keyboard("{Escape}");
+      expect(filterInput.value).toBe("");
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+
+      // Pressing Backspace on empty filter still steps back to root; subsequent subpage drill-down pops back to root on Escape.
+      await user.keyboard("s");
+      await screen.findByPlaceholderText("Filter...");
+      await user.keyboard("{Backspace}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+      await screen.findByPlaceholderText("Filter...");
+      await user.keyboard("{Escape}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+    });
+
     it("restores focus to the previously focused trigger when dismissed without navigation", async () => {
       act(() => useSearchStore.setState({ open: false }));
       const user = userEvent.setup();

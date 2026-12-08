@@ -159,6 +159,17 @@ function maxScore(entries: readonly { score: number }[]) {
   return entries.reduce((max, entry) => Math.max(max, entry.score), 0);
 }
 
+/**
+ * Add a frecency bonus without letting a row cross into a stronger match tier
+ * (fuzzy < 25 < keyword prefix < 30 < pinyin < 40 < substring < 60 < word-prefix < 80 < prefix < 100).
+ */
+function withTierFrecency(base: number, bonus: number): number {
+  if (base <= 0 || bonus <= 0) return base;
+  if (base < 25) return Math.min(24.9, base + bonus);
+  if (base < 30) return Math.min(29.9, base + bonus * 0.5);
+  return base + bonus;
+}
+
 export function useRootModel(
   rawQuery: string,
   registeredContexts: readonly CommandBarContext[],
@@ -257,7 +268,7 @@ export function useRootModel(
         list
           .map((command) => {
             const base = scoreRow(command.label, command.keywords ?? [], q);
-            return { item: command, score: base > 0 ? base + frecencyOf(command.id) : 0 };
+            return { item: command, score: withTierFrecency(base, frecencyOf(command.id)) };
           })
           .filter((entry) => entry.score > 0)
           .sort((a, b) => b.score - a.score);
@@ -271,7 +282,7 @@ export function useRootModel(
       pages = navPages
         .map((page) => {
           const base = scoreRow(page.label, page.keywords, q);
-          return { item: page, score: base > 0 ? base + frecencyOf(`page:${page.key}`) : 0 };
+          return { item: page, score: withTierFrecency(base, frecencyOf(`page:${page.key}`)) };
         })
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score);

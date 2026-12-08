@@ -143,6 +143,13 @@ function PaletteBody({
   stackRef.current = stack;
   const pageQueryRef = useRef(pageQuery);
   pageQueryRef.current = pageQuery;
+  // Tracks whether the current single-page stack was opened directly via an
+  // issue shortcut (`openPalettePage`) rather than drilled into from the root
+  // palette. Returning to the root (e.g. via Backspace) clears this flag.
+  const launchedDirectRef = useRef(Boolean(launchPage));
+  if (stack.length === 0) {
+    launchedDirectRef.current = false;
+  }
 
   // The body mounts as the palette opens, so the launch page is its first
   // page; one that arrives while it is still mounted (reopened mid-exit)
@@ -150,6 +157,7 @@ function PaletteBody({
   useEffect(() => {
     if (!launchPage) return;
     clearPendingPalettePage();
+    launchedDirectRef.current = true;
     setStack((prev) => (prev.length === 1 && prev[0] === launchPage ? prev : [launchPage]));
     setPageQuery("");
   }, [launchPage]);
@@ -194,6 +202,7 @@ function PaletteBody({
 
   // Layered Escape — capture phase fires before base-ui Dialog's handlers:
   // in a subpage with filter text, clear the input first; with empty input,
+  // close immediately when launched directly via an issue shortcut, otherwise
   // pop back one layer; at the root, close the palette.
   useEffect(() => {
     if (!active) return;
@@ -204,6 +213,10 @@ function PaletteBody({
       if (stackRef.current.length > 0) {
         if (pageQueryRef.current !== "") {
           setPageQuery("");
+          return;
+        }
+        if (stackRef.current.length === 1 && launchedDirectRef.current) {
+          close();
           return;
         }
         setStack((prev) => prev.slice(0, -1));
