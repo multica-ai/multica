@@ -160,7 +160,7 @@ export function ExecutionLogSection({
   // Open, the active rows speak for themselves; collapsed, the header says it.
   const status = !open && activeTasks.length > 0 ? (
     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-info tabular-nums">
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-info motion-safe:animate-pulse" />
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-info motion-safe:animate-pulse motion-reduce:animate-none" />
       {t(($) => $.runs_timeline.count_active, { count: activeTasks.length })}
     </span>
   ) : timeline.pricedCount > 0 ? (
@@ -464,7 +464,7 @@ export function ActiveTaskRow({
             className="flex items-center justify-center rounded-xs p-1 text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {cancelling ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Square className="h-3.5 w-3.5" />
             )}

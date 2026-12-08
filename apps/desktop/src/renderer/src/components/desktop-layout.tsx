@@ -104,7 +104,7 @@ function MainTopBar({ railMounted }: { railMounted: boolean }) {
       data-mc="tab-bar"
       data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className={cn(
-        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-ui-out motion-reduce:transition-none",
         TOP_BAR_HEIGHT_CLASS,
       )}
       style={{ paddingLeft: toolbarClearance }}
@@ -187,7 +187,7 @@ function MainCanvas({
       data-slot="main-canvas"
       data-mc="page"
       className={cn(
-        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-[var(--page-shadow,var(--surface-shadow))] ring-1 ring-page-border",
+        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-1 ring-page-border",
         railMounted && !isCompact ? "ml-0" : "ml-2",
         // In a workspace the bottom bar takes the place of the bottom margin
         // from `md` up.

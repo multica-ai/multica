@@ -177,7 +177,7 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
         data-kind="issue-hash-mention"
         role="listbox"
         aria-label={t(($) => $.mention.group_issues)}
-        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
+        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
       >
         {visible.map((item, index) => {
           const active = index === selectedIndex;

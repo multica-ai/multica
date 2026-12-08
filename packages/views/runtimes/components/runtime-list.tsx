@@ -242,7 +242,7 @@ function HealthCell({
         {warning ? (
           <AlertTriangle className="size-3.5 shrink-0 text-warning" />
         ) : (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-info" />
+          <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-info" />
         )}
         <span className="min-w-0 truncate text-foreground">
           {warning

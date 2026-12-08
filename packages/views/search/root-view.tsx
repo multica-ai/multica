@@ -549,7 +549,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
 function LoadingRow() {
   return (
     <div className="flex items-center justify-center py-10">
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      <Loader2 className="size-5 animate-spin motion-reduce:animate-none text-muted-foreground" />
     </div>
   );
 }

@@ -37,6 +37,27 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
+/* Z-index layer tokens from packages/ui/styles/tokens.css. */
+@utility z-sticky {
+  z-index: var(--z-sticky);
+}
+
+@utility z-chrome {
+  z-index: var(--z-chrome);
+}
+
+@utility z-overlay {
+  z-index: var(--z-overlay);
+}
+
+@utility z-popover {
+  z-index: var(--z-popover);
+}
+
+@utility z-devtools {
+  z-index: var(--z-devtools);
+}
+
 /* The 6px ::-webkit-scrollbar below is ignored by Chromium (Chrome 121+, so
  * every Electron build we ship) on any element whose scrollbar-width or
  * scrollbar-color is set, which the base layer does for all elements; with

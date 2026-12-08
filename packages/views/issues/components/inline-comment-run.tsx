@@ -107,7 +107,7 @@ function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const step = redactSecrets(traceToolArgSummary(pending.call?.input, { formatText }) || pending.tool);
   const text = t(($) => $.inline_run.reply_pending_call, { step });
   return <div className="flex min-h-7 min-w-0 items-center gap-2 py-1 text-label text-muted-foreground" data-reply-pending-call={task.id}>
-    <Loader2 aria-hidden className="size-3.5 shrink-0 text-info motion-safe:animate-spin motion-safe:[animation-duration:900ms]" />
+    <Loader2 aria-hidden className="size-3.5 shrink-0 text-info motion-safe:animate-spin motion-reduce:animate-none motion-safe:[animation-duration:900ms]" />
     <span role="status" className="min-w-0 flex-1 truncate" title={text}>{text}</span>
     <span className="shrink-0 whitespace-nowrap tabular-nums">{formatDuration(pending.startedAt!, now)}</span>
     <RunStopControl task={task} />
@@ -556,7 +556,7 @@ function RunActivityIndicator({ status, animate }: { status: AgentTask["status"]
   if (status === "running" || status === "dispatched") {
     return <Loader2 aria-hidden data-run-loading-indicator className={cn(
       "size-3.5 shrink-0 stroke-[2.25] text-info",
-      animate && "motion-safe:animate-spin motion-safe:[animation-duration:900ms]",
+      animate && "motion-safe:animate-spin motion-reduce:animate-none motion-safe:[animation-duration:900ms]",
     )} />;
   }
   if (status === "waiting_local_directory") {

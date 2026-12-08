@@ -244,7 +244,7 @@ export function SkillFilesEditor({
                     className={cn(
                       "h-6 rounded-xs px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       mode === value
-                        ? "bg-surface text-foreground shadow-sm"
+                        ? "bg-surface text-foreground shadow-surface"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >

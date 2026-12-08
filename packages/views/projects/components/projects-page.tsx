@@ -933,7 +933,7 @@ export function ProjectsPage() {
                       key={option}
                       pressed={layout === option}
                       onPressedChange={() => changeLayout(option)}
-                      className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-background"
+                      className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-surface aria-pressed:hover:bg-background"
                     >
                       <Icon className="size-4" />
                       <span className="max-w-full truncate">

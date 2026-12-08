@@ -140,7 +140,7 @@ export function ConnectAppDialog({
             {t(($) => $.connected_apps.disclosure.cancel)}
           </Button>
           <Button disabled={pending} onClick={start}>
-            {pending ? <Loader2 className="animate-spin" /> : <ArrowUpRight />}
+            {pending ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <ArrowUpRight />}
             {t(($) => $.connected_apps.disclosure.continue)}
           </Button>
         </DialogFooter>

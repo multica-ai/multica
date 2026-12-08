@@ -360,8 +360,8 @@ export function ChatThreadList({
       );
     } else if (isRunning) {
       previewNode = (
-        <span className="flex min-w-0 items-center gap-1.5 text-emerald-500">
-          <Loader2 className="size-3 shrink-0 animate-spin" />
+        <span className="flex min-w-0 items-center gap-1.5 text-success">
+          <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />
           <span className="truncate">{t(($) => $.list.typing)}</span>
         </span>
       );

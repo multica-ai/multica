@@ -455,7 +455,7 @@ export function ServingAgentList({
                 <span className={`inline-flex items-center gap-1 ${wl.textClass}`}>
                   <span className="text-muted-foreground">·</span>
                   <wl.icon
-                    className={`h-3 w-3 ${detail.workload === "working" ? "animate-spin" : ""}`}
+                    className={`h-3 w-3 ${detail.workload === "working" ? "animate-spin motion-reduce:animate-none" : ""}`}
                   />
                   {tAgents(($) => $.workload[detail.workload])}
                   {running > 0 && (

@@ -82,7 +82,7 @@ function Surface({ className, children }: { className?: string; children: ReactN
   return (
     <div
       className={cn(
-        "absolute overflow-hidden rounded-lg bg-surface-raised text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-black/5 dark:ring-white/10",
+        "absolute overflow-hidden rounded-lg bg-surface-raised text-popover-foreground shadow-floating ring-1 ring-black/5 dark:ring-white/10",
         className,
       )}
     >
@@ -95,7 +95,7 @@ function Menu({ className, children }: { className?: string; children: ReactNode
   return (
     <div
       className={cn(
-        "absolute z-10 rounded-lg bg-popover p-1 text-popover-foreground shadow-[var(--menu-shadow)] ring-1 ring-black/5 dark:ring-white/10",
+        "absolute z-10 rounded-lg bg-popover p-1 text-popover-foreground shadow-menu ring-1 ring-black/5 dark:ring-white/10",
         className,
       )}
     >
@@ -232,7 +232,7 @@ function EnvRow({ icon, name, meta, active }: { icon: ReactNode; name: string; m
         <p className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-label font-medium">{name}</span>
           {active ? (
-            <span className="grid size-5 place-items-center rounded-md bg-surface-raised text-muted-foreground shadow-sm ring-1 ring-border">
+            <span className="grid size-5 place-items-center rounded-md bg-surface-raised text-muted-foreground shadow-surface ring-1 ring-border">
               <Ellipsis className="size-3.5" />
             </span>
           ) : (
@@ -431,7 +431,7 @@ function VoiceArt() {
   const { t: tIssues } = useT("issues");
   return (
     <div className="absolute top-[5.75rem] left-6 w-[20.5rem]">
-      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-[var(--floating-shadow)]">
+      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-floating">
         <span className="size-2 shrink-0 rounded-full bg-[#ff5a52]" />
         <span className="flex h-5 items-center gap-[2px]">
           {VOICE_LEVELS.map((level, i) => (

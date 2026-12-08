@@ -934,7 +934,7 @@ function ImageAttachmentView({
                   aria-label={t(($) => $.image.download)}
                 >
                   {downloading ? (
-                    <Loader2 className="size-3.5 animate-spin" />
+                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
                     <Download className="size-3.5" />
                   )}

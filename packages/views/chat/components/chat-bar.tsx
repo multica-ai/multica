@@ -73,7 +73,7 @@ function SessionMark({ item }: { item: ChatBarSession }) {
   return (
     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
       {item.running ? (
-        <Loader2 className="animate-spin" />
+        <Loader2 className="animate-spin motion-reduce:animate-none" />
       ) : (
         <span
           className={cn("size-1.5 rounded-full", item.unread ? "bg-brand" : "bg-faint-foreground")}

@@ -16,7 +16,7 @@
 
 - 界面动效不超过 200ms。退场比进场短。
 - 不阻塞输入。动画过程中的点击按终点状态生效，动画从当前位置转向新目标。
-- 在 class 中写成 `ease-[cubic-bezier(0.23,1,0.32,1)]`；在 JavaScript 中使用常量。
+- 在 class 中写成 `ease-ui-out` / `ease-ui-in`（定义在 `packages/ui/styles/tokens.css`）；在 JavaScript 中使用常量。
 - Tailwind v4 中，`translate-*`、`scale-*` 和 `rotate-*` 写的是独立的 `translate`、`scale`、`rotate` 属性，不是 `transform`。手写过渡时要写出这些属性名，比如 `transition-[translate,opacity]`；写成 `transition-[transform,opacity]` 时它们会直接跳变。`transition` 和 `transition-transform` 已经包含这四个属性。3D 的 `rotate-x/y/z-*` 仍然走 `transform`。`pnpm check:ui-transitions` 会报出这类写错。
 
 ## 按交互类型的规则

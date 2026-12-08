@@ -254,7 +254,7 @@ export function WindowToolbar() {
     <div
       data-slot="window-toolbar"
       data-mc="window-toolbar"
-      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3 transition-[padding-left,width] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3 transition-[padding-left,width] duration-150 ease-ui-out motion-reduce:transition-none"
       style={
         {
           WebkitAppRegion: "drag",

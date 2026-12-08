@@ -114,7 +114,7 @@ export function ChatBarHistory({
                   >
                     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
                       {running ? (
-                        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                        <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-muted-foreground" />
                       ) : session.has_unread ? (
                         <span className="size-1.5 rounded-full bg-brand" />
                       ) : null}

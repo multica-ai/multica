@@ -1855,7 +1855,7 @@ function BillingTabContent() {
                   onClick={() => void handleCheckPlanChange()}
                 >
                   {checkPlanChangeMutation.isPending ? (
-                    <Loader2 className="animate-spin" />
+                    <Loader2 className="animate-spin motion-reduce:animate-none" />
                   ) : (
                     <RefreshCw />
                   )}
@@ -1896,7 +1896,7 @@ function BillingTabContent() {
                     key={value}
                     type="button"
                     aria-pressed={interval === value}
-                    className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:bg-input/60 sm:flex-none"
+                    className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-surface dark:aria-pressed:bg-input/60 sm:flex-none"
                     onClick={() => {
                       setInterval(value);
                       checkoutIntentRef.current = null;
@@ -2012,7 +2012,7 @@ function BillingTabContent() {
                       onClick={() => void pricesQuery.refetch()}
                     >
                       {pricesQuery.isFetching ? (
-                        <Loader2 className="animate-spin" />
+                        <Loader2 className="animate-spin motion-reduce:animate-none" />
                       ) : (
                         <RefreshCw />
                       )}
