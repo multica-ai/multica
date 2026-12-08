@@ -9,7 +9,7 @@ import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
-import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
+import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
@@ -41,12 +41,28 @@ import { registerComposerFocus } from "./composer-focus";
 
 interface CommentInputProps {
   issueId: string;
-  /** Resolves true on success, false on failure. The composer keeps the text
-   *  (editor locked + button spinning) until this settles, then clears only on
-   *  success — a failed send must not silently discard the user's draft. */
-  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]) => Promise<string | boolean>;
+  /** Resolves the created comment id (or true) on success, false on failure.
+   *  When `optimistic` is false (default), the composer holds the draft until
+   *  this settles. When `optimistic` is true, the host timeline immediately
+   *  takes ownership via a pending bubble (with failure Retry / Edit recovery),
+   *  so the composer clears as soon as pre-send gates pass and dispatch starts. */
+  onSubmit: (
+    content: string,
+    attachmentIds?: string[],
+    suppressAgentIds?: string[],
+    steerTaskIds?: string[],
+    attachments?: Attachment[],
+  ) => Promise<string | boolean>;
   /** Called after the server accepts the comment and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
+  /**
+   * Enable 0ms optimistic handoff to the issue timeline's pending comment
+   * bubble. Upload gate (`useUploadGate`) and `stopRunsBeforeSend` still run
+   * before clearing the composer.
+   */
+  optimistic?: boolean;
+  /** Called immediately when an optimistic send hands off to the timeline. */
+  onOptimisticSend?: () => void;
   onEditAnnotation?: (id: string) => boolean;
   annotationComposer?: AnnotationComposerSlot;
 }
@@ -57,7 +73,15 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
   return !task.trigger_comment_id;
 }
 
-function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotationComposer }: CommentInputProps) {
+function CommentInput({
+  issueId,
+  onSubmit,
+  onAccepted,
+  optimistic = false,
+  onOptimisticSend,
+  onEditAnnotation,
+  annotationComposer,
+}: CommentInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
   const sendShortcut = useShortcut("send");
@@ -210,15 +234,39 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
       // inline image really unbinds it. Uploads that finished after a close
       // are written back into the body by the settle handler, so surviving
       // files are referenced too — never silently attached.
-      const activeIds = pendingAttachments
-        .filter((a) => contentReferencesAttachment(content, a))
-        .map((a) => a.id);
-      return onSubmit(
-        content,
-        activeIds.length > 0 ? activeIds : undefined,
-        suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
-        steerTaskIds.length > 0 ? steerTaskIds : undefined,
-      ).then((commentId) => {
+      const activeAttachments = pendingAttachments.filter((a) =>
+        contentReferencesAttachment(content, a),
+      );
+      const activeIds = activeAttachments.map((a) => a.id);
+      const request =
+        optimistic && activeAttachments.length > 0
+          ? onSubmit(
+              content,
+              activeIds.length > 0 ? activeIds : undefined,
+              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+              steerTaskIds.length > 0 ? steerTaskIds : undefined,
+              activeAttachments,
+            )
+          : onSubmit(
+              content,
+              activeIds.length > 0 ? activeIds : undefined,
+              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+              steerTaskIds.length > 0 ? steerTaskIds : undefined,
+            );
+      if (optimistic) {
+        // Optimistic handoff: `useCreateComment.onMutate` has already inserted
+        // the pending bubble into the timeline store (and owns retry/edit
+        // recovery on failure), so clear the composer immediately without
+        // blocking on the network round-trip.
+        acceptedCommentIdRef.current = null;
+        void request.then((commentId) => {
+          if (typeof commentId === "string" && mountedRef.current) {
+            onAccepted?.(commentId);
+          }
+        });
+        return true;
+      }
+      return request.then((commentId) => {
         acceptedCommentIdRef.current = typeof commentId === "string" ? commentId : null;
         return !!commentId;
       });
@@ -241,7 +289,11 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
       setIsEmpty(true);
       resetRecipients();
       editorScrubbedRef.current = true;
-      if (acceptedCommentIdRef.current) onAccepted?.(acceptedCommentIdRef.current);
+      if (optimistic) {
+        onOptimisticSend?.();
+      } else if (acceptedCommentIdRef.current) {
+        onAccepted?.(acceptedCommentIdRef.current);
+      }
     },
   });
 

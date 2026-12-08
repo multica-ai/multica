@@ -43,8 +43,9 @@ import { refreshSubscribedIssues } from "./subscribed";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
+import { usePendingCommentsStore } from "./stores/pending-comments-store";
 import { useStarPromptStore } from "../star-prompt";
-import type { InboxItem, Issue, IssueReaction } from "../types";
+import type { Attachment, InboxItem, Issue, IssueReaction } from "../types";
 import type {
   CreateCommentSubIssueManualRequest,
   CreateIssueRequest,
@@ -985,6 +986,37 @@ export function useBatchDeleteIssues() {
 
 type TimelineCache = TimelineEntry[];
 
+export interface CreateCommentVariables {
+  content: string;
+  type?: string;
+  parentId?: string;
+  attachmentIds?: string[];
+  /** Optional preview attachments rendered on the optimistic pending bubble. */
+  attachments?: Attachment[];
+  suppressAgentIds?: string[];
+  /** Running turns this comment goes into instead of a follow-up run. */
+  steerTaskIds?: string[];
+  /** Existing pending comment id when retrying a failed optimistic send. */
+  clientId?: string;
+  /** Optional author id override; defaults to current authenticated user. */
+  authorId?: string;
+  /** Set `false` to opt out of inserting a pending timeline bubble. */
+  optimistic?: boolean;
+}
+
+function nextPendingCommentTimestamp(timeline: TimelineCache | undefined): string {
+  let latestMs = Date.now();
+  if (timeline && timeline.length > 0) {
+    for (const entry of timeline) {
+      const ts = Date.parse(entry.created_at);
+      if (Number.isFinite(ts) && ts >= latestMs) {
+        latestMs = ts + 1;
+      }
+    }
+  }
+  return new Date(latestMs).toISOString();
+}
+
 export function useCreateComment(issueId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
@@ -996,16 +1028,46 @@ export function useCreateComment(issueId: string) {
       attachmentIds,
       suppressAgentIds,
       steerTaskIds,
-    }: {
-      content: string;
-      type?: string;
-      parentId?: string;
-      attachmentIds?: string[];
-      suppressAgentIds?: string[];
-      /** Running turns this comment goes into instead of a follow-up run. */
-      steerTaskIds?: string[];
-    }) => api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds),
-    onSuccess: (comment) => {
+    }: CreateCommentVariables) =>
+      api.createComment(
+        issueId,
+        content,
+        type,
+        parentId,
+        attachmentIds,
+        suppressAgentIds,
+        steerTaskIds,
+      ),
+    onMutate: (vars) => {
+      if (vars.optimistic === false) return { clientId: null as string | null };
+      const store = usePendingCommentsStore.getState();
+      if (vars.clientId) {
+        store.markPending(issueId, vars.clientId);
+        return { clientId: vars.clientId };
+      }
+      const authorId = vars.authorId ?? useAuthStore.getState?.()?.user?.id ?? null;
+      if (!authorId) return { clientId: null as string | null };
+      const timeline = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));
+      const pending = store.enqueue({
+        issueId,
+        authorId,
+        content: vars.content,
+        type: vars.type,
+        parentId: vars.parentId ?? null,
+        attachmentIds: vars.attachmentIds,
+        attachments: vars.attachments,
+        suppressAgentIds: vars.suppressAgentIds,
+        steerTaskIds: vars.steerTaskIds,
+        createdAt: nextPendingCommentTimestamp(timeline),
+      });
+      return { clientId: pending.clientId };
+    },
+    onError: (err, _vars, ctx) => {
+      if (!ctx?.clientId) return;
+      const message = err instanceof Error && err.message ? err.message : undefined;
+      usePendingCommentsStore.getState().markFailed(issueId, ctx.clientId, message);
+    },
+    onSuccess: (comment, _vars, ctx) => {
       if (comment.issue_revision) {
         onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
       } else {
@@ -1041,6 +1103,9 @@ export function useCreateComment(issueId: string) {
         }
         return sortTimelineEntriesAsc([...old, entry]);
       });
+      if (ctx?.clientId) {
+        usePendingCommentsStore.getState().remove(issueId, ctx.clientId);
+      }
       // A steered turn now lists this comment among its inputs.
       if (steered) qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
       // Posting a comment changes the trigger answer itself (the enqueued

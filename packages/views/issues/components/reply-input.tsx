@@ -10,7 +10,7 @@ import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay,
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { contentReferencesAttachment, type AgentTask } from "@multica/core/types";
+import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
@@ -55,9 +55,19 @@ interface ReplyInputProps {
   avatarId: string;
   /** Resolves true on success, false on failure — the reply box keeps its text
    *  (locked + spinning) until then, clearing only on success. */
-  onSubmit: (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]) => Promise<string | boolean>;
+  onSubmit: (
+    content: string,
+    attachmentIds?: string[],
+    suppressAgentIds?: string[],
+    steerTaskIds?: string[],
+    attachments?: Attachment[],
+  ) => Promise<string | boolean>;
   /** Called after the server accepts the reply and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
+  /** Enable 0ms optimistic handoff to the timeline's pending reply bubble. */
+  optimistic?: boolean;
+  /** Called immediately when an optimistic send hands off to the timeline. */
+  onOptimisticSend?: () => void;
   size?: "sm" | "default";
   /** When set, hydrates/persists the in-progress reply via the draft store.
    *  Required for replies inside virtualized timeline threads, where the
@@ -84,6 +94,8 @@ function ReplyInput({
   avatarId,
   onSubmit,
   onAccepted,
+  optimistic = false,
+  onOptimisticSend,
   size = "default",
   draftKey,
   onEditAnnotation,
@@ -229,15 +241,35 @@ function ReplyInput({
       // Bind only uploads the body still references (see CommentInput):
       // deleting an inline image really unbinds it; close-surviving uploads
       // are written back into the body by the settle handler.
-      const activeIds = pendingAttachments
-        .filter((a) => contentReferencesAttachment(content, a))
-        .map((a) => a.id);
-      return onSubmit(
-        content,
-        activeIds.length > 0 ? activeIds : undefined,
-        suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
-        steerTaskIds.length > 0 ? steerTaskIds : undefined,
-      ).then((commentId) => {
+      const activeAttachments = pendingAttachments.filter((a) =>
+        contentReferencesAttachment(content, a),
+      );
+      const activeIds = activeAttachments.map((a) => a.id);
+      const request =
+        optimistic && activeAttachments.length > 0
+          ? onSubmit(
+              content,
+              activeIds.length > 0 ? activeIds : undefined,
+              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+              steerTaskIds.length > 0 ? steerTaskIds : undefined,
+              activeAttachments,
+            )
+          : onSubmit(
+              content,
+              activeIds.length > 0 ? activeIds : undefined,
+              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+              steerTaskIds.length > 0 ? steerTaskIds : undefined,
+            );
+      if (optimistic) {
+        acceptedCommentIdRef.current = null;
+        void request.then((commentId) => {
+          if (typeof commentId === "string" && mountedRef.current) {
+            onAccepted?.(commentId);
+          }
+        });
+        return true;
+      }
+      return request.then((commentId) => {
         acceptedCommentIdRef.current = typeof commentId === "string" ? commentId : null;
         return !!commentId;
       });
@@ -261,7 +293,11 @@ function ReplyInput({
       setIsEmpty(true);
       resetRecipients();
       editorScrubbedRef.current = true;
-      if (acceptedCommentIdRef.current) onAccepted?.(acceptedCommentIdRef.current);
+      if (optimistic) {
+        onOptimisticSend?.();
+      } else if (acceptedCommentIdRef.current) {
+        onAccepted?.(acceptedCommentIdRef.current);
+      }
     },
   });
 

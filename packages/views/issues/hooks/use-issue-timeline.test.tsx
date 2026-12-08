@@ -127,6 +127,7 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));
 
+import { useCommentDraftStore, usePendingCommentsStore } from "@multica/core/issues/stores";
 import { useIssueTimeline } from "./use-issue-timeline";
 
 describe("useIssueTimeline", () => {
@@ -146,6 +147,8 @@ describe("useIssueTimeline", () => {
     cacheUpdates.isFetching = 0;
     cacheUpdates.timelineCache = undefined;
     cacheUpdates.threadCaches = [];
+    usePendingCommentsStore.getState().reset();
+    useCommentDraftStore.setState({ drafts: {} });
   });
 
   // CommentCard is wrapped in React.memo (perf fix for long timelines, see
@@ -792,5 +795,88 @@ describe("useIssueTimeline", () => {
       existing: existingReaction,
       actorId: "user-1",
     });
+  });
+
+  it("merges pending comments, deduplicates WS comment:created, and recovers failed comments via retry/edit/discard", async () => {
+    const pending = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Optimistic note",
+      createdAt: "2026-05-06T06:00:00Z",
+    });
+
+    queryState.data = [];
+    const { result, rerender } = renderHook(() => useIssueTimeline("issue-1", "user-1"));
+    expect(result.current.timeline).toHaveLength(1);
+    expect(result.current.timeline[0]?.id).toBe(pending.clientId);
+    expect(result.current.timeline[0]?.optimistic_status).toBe("pending");
+
+    // WS comment:created matches and hides the pending bubble so zero duplicates appear
+    const handler = wsHandlers.get("comment:created")!;
+    act(() => {
+      handler({
+        comment: {
+          id: "server-comment-1",
+          issue_id: "issue-1",
+          author_type: "member",
+          author_id: "user-1",
+          content: "Optimistic note",
+          parent_id: null,
+          created_at: "2026-05-06T06:00:00Z",
+          updated_at: "2026-05-06T06:00:00Z",
+          type: "comment",
+          reactions: [],
+          attachments: [],
+        },
+      });
+    });
+    queryState.data = cacheUpdates.last;
+    rerender();
+    expect(result.current.timeline.map((e) => e.id)).toEqual(["server-comment-1"]);
+
+    // Failed comment edit restores draft and removes failed bubble
+    const failed = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Failed message",
+      createdAt: "2026-05-06T06:05:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failed.clientId, "Offline");
+    });
+    expect(result.current.timeline.some((e) => e.id === failed.clientId && e.optimistic_status === "failed")).toBe(true);
+
+    act(() => {
+      result.current.editPendingComment(failed.clientId);
+    });
+    expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("Failed message");
+    expect(usePendingCommentsStore.getState().getById("issue-1", failed.clientId)).toBeUndefined();
+
+    // Failed comment retry re-calls createComment with the same clientId
+    const failedForRetry = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Retry payload",
+      createdAt: "2026-05-06T06:06:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failedForRetry.clientId, "500");
+    });
+    await act(async () => {
+      await result.current.retryPendingComment(failedForRetry.clientId);
+    });
+    expect(stableHandles.createMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "Retry payload",
+        clientId: failedForRetry.clientId,
+        authorId: "user-1",
+      }),
+    );
+
+    // Discard removes failed bubble
+    act(() => {
+      result.current.discardPendingComment(failedForRetry.clientId);
+    });
+    expect(usePendingCommentsStore.getState().getById("issue-1", failedForRetry.clientId)).toBeUndefined();
   });
 });

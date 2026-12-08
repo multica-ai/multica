@@ -40,6 +40,17 @@ export {
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {
+  usePendingCommentsStore,
+  EMPTY_PENDING_COMMENTS,
+  selectPendingComments,
+  createPendingCommentId,
+  pendingCommentToTimelineEntry,
+  mergeTimelineWithPendingComments,
+  type PendingComment,
+  type PendingCommentStatus,
+  type EnqueuePendingCommentInput,
+} from "./pending-comments-store";
+export {
   myIssuesViewStore,
   type MyIssuesViewState,
   type MyIssuesScope,

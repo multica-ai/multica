@@ -1568,3 +1568,49 @@ describe.each(["reply", "description"])("annotations in %s drafts", (source) => 
     expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(2);
   });
 });
+
+describe("comment composers — optimistic handoff", () => {
+  it("clears the composer immediately on optimistic submit without waiting for network, while preserving upload gate", async () => {
+    let resolveSubmit!: (id: string) => void;
+    const onSubmit = vi.fn(() => new Promise<string>((resolve) => { resolveSubmit = resolve; }));
+    const onOptimisticSend = vi.fn();
+    const { container } = renderWithProviders(
+      <CommentInput
+        issueId="issue-1"
+        onSubmit={onSubmit}
+        optimistic
+        onOptimisticSend={onOptimisticSend}
+      />,
+    );
+
+    activateComposer("comment-composer-shell");
+    const editor = screen.getByTestId("editor") as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "instant send" } });
+    fireEvent.click(getSubmitButton(container));
+
+    // Clears immediately even while onSubmit promise is still pending
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("instant send", undefined, undefined, undefined));
+    await waitFor(() => expect(editor.value).toBe(""));
+    expect(onOptimisticSend).toHaveBeenCalledTimes(1);
+    expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBeUndefined();
+
+    // Still blocks optimistic submit while an upload is in flight
+    act(() => {
+      useCommentDraftStore.getState().addUpload("new:issue-1", {
+        clientUploadId: "u-gate",
+        status: "uploading",
+        filename: "pending.png",
+        size: 10,
+      });
+    });
+    fireEvent.change(editor, { target: { value: "blocked by upload" } });
+    fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+    await Promise.resolve();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSubmit("comment-1");
+      await Promise.resolve();
+    });
+  });
+});
