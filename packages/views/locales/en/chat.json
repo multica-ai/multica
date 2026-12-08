@@ -7,6 +7,25 @@
     "select_prompt": "Pick a conversation, or start a new one with +",
     "agent_link_no_access": "You don't have access to chat with this agent."
   },
+  "folders": {
+    "add": "Add",
+    "create": "New folder",
+    "rename": "Rename folder",
+    "delete": "Delete folder",
+    "new_chat": "New conversation",
+    "new_chat_here": "New conversation here",
+    "move": "Move to folder",
+    "name": "Folder name",
+    "agent": "Agent",
+    "destination": "Destination",
+    "ungrouped": "No folder",
+    "delete_description": "The conversations will still be available under Recent conversations.",
+    "error": "Couldn't save the change. Try again.",
+    "load_error": "Couldn't load folders. Retry",
+    "actions": "Actions for {{name}}",
+    "empty": "No conversations yet",
+    "recent": "Recent conversations"
+  },
   "fab": {
     "running": "Multica is working...",
     "unread_one": "{{count}} unread chat",

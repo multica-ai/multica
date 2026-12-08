@@ -175,6 +175,8 @@ RETURNING url;
 -- cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
 WITH pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
+), chat_folders AS (
+    DELETE FROM chat_folder WHERE creator_id = $1
 ),
 unread AS (
     DELETE FROM issue_unread AS u WHERE u.user_id = $1

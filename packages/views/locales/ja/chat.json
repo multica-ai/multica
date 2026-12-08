@@ -7,6 +7,25 @@
     "select_prompt": "会話を選ぶか、＋ で新規作成してください",
     "agent_link_no_access": "このエージェントとチャットする権限がありません。"
   },
+  "folders": {
+    "add": "追加",
+    "create": "新しいフォルダー",
+    "rename": "フォルダー名を変更",
+    "delete": "フォルダーを削除",
+    "new_chat": "新しい会話",
+    "new_chat_here": "ここで会話を開始",
+    "move": "フォルダーに移動",
+    "name": "フォルダー名",
+    "agent": "エージェント",
+    "destination": "移動先",
+    "ungrouped": "フォルダーなし",
+    "delete_description": "会話は「最近の会話」から引き続き開けます。",
+    "error": "変更を保存できませんでした。もう一度お試しください。",
+    "load_error": "フォルダーを読み込めませんでした。再試行",
+    "actions": "{{name}} の操作",
+    "empty": "会話はまだありません",
+    "recent": "最近の会話"
+  },
   "fab": {
     "running": "Multica が作業中です...",
     "unread_other": "未読のチャット {{count}}件",

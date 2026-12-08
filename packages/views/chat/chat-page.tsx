@@ -1,18 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, MessageSquare, Plus } from "@multica/ui/icons";
+import { ArrowLeft, Bot, FolderPlus, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { useReducedMotion } from "@multica/core/appearance";
+import { isAgentRuntimeBound } from "@multica/core/agents";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
-import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
+import { useChatFolders } from "@multica/core/chat/folders";
+import { useCreateChatSession, useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./components/use-quick-actions-failure-toast";
 import { useQuery } from "@tanstack/react-query";
@@ -35,7 +40,8 @@ import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
-import { NewChatButton } from "./components/new-chat-button";
+import { ChatFolderDialog, type ChatFolderAction } from "./components/chat-folder-dialog";
+import { NewChatMenu } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
@@ -305,13 +311,74 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume when the URL param or the resolving agent list changes
   }, [isCurrentChatRoute, workspaceSlug, urlAgent, c.availableAgents, c.agentsSettled]);
 
-  const newChatButton = (
-    <NewChatButton
-      agents={c.availableAgents}
-      userId={c.user?.id}
-      onStart={startNewChat}
-      side="bottom"
+  const [folderAction, setFolderAction] = useState<ChatFolderAction | null>(null);
+  const chatFolders = useChatFolders();
+  const createChat = useCreateChatSession();
+  const chatAgents = c.agentsSettled ? c.availableAgents : [];
+  const creatingChat = useRef(false);
+
+  const createConversation = async (agent: Agent, folderId?: string) => {
+    if (creatingChat.current || getCurrentSlug() !== workspaceSlug) return;
+    if (!chatAgents.some((candidate) => candidate.id === agent.id && isAgentRuntimeBound(candidate))) return;
+    creatingChat.current = true;
+    try {
+      const session = await createChat.mutateAsync({ agent_id: agent.id, folder_id: folderId });
+      if (getCurrentSlug() === workspaceSlug) handleSelect(session);
+    } catch {
+      if (getCurrentSlug() === workspaceSlug) toast.error(t(($) => $.folders.error));
+    } finally {
+      creatingChat.current = false;
+    }
+  };
+
+  const submitFolderAction = async (value: string) => {
+    if (!folderAction) return;
+    switch (folderAction.kind) {
+      case "create":
+        await chatFolders.save.mutateAsync({ name: value });
+        break;
+      case "rename":
+        await chatFolders.save.mutateAsync({ name: value, id: folderAction.folder.id });
+        break;
+      case "delete":
+        await chatFolders.remove.mutateAsync(folderAction.folder.id);
+        break;
+      case "move":
+        if ((folderAction.session.folder_id ?? "") !== value) {
+          await chatFolders.move.mutateAsync({ sessionId: folderAction.session.id, folderId: value || null });
+        }
+        break;
+    }
+  };
+
+  const folderDialog = folderAction && (
+    <ChatFolderDialog
+      action={folderAction}
+      folders={chatFolders.folders}
+      onClose={() => setFolderAction(null)}
+      onSubmit={submitFolderAction}
     />
+  );
+
+  const newChatButton = (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label={t(($) => $.folders.add)} />}>
+        <Plus />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <NewChatMenu
+          agents={chatAgents}
+          userId={c.user?.id}
+          label={t(($) => $.folders.new_chat)}
+          icon={<MessageSquare />}
+          disabled={createChat.isPending}
+          onSelect={createConversation}
+        />
+        <DropdownMenuItem onClick={() => setFolderAction({ kind: "create" })}>
+          <FolderPlus />{t(($) => $.folders.create)}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 
   const listHeader = (
@@ -329,6 +396,21 @@ export function ChatPage() {
         onSelectSession={handleSelect}
         onArchive={handleArchive}
         onPrefetchSession={prefetchSession}
+        folderControls={{
+          folders: chatFolders.folders,
+          error: chatFolders.error,
+          chatAgents,
+          userId: c.user?.id,
+          creatingChat: createChat.isPending,
+          onCreateChat: createConversation,
+          onRetry: () => { void chatFolders.retry(); },
+          onAction: setFolderAction,
+          onDrop: (session, folderId) => {
+            void chatFolders.move.mutateAsync({ sessionId: session.id, folderId }).catch(() => {
+              toast.error(t(($) => $.folders.error));
+            });
+          },
+        }}
       />
     </div>
   );
@@ -565,11 +647,9 @@ export function ChatPage() {
     return (
       <div className="flex flex-1 flex-col min-h-0">
         {listHeader}
-        {noAgentPage ? (
-          noAgentState
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
-        )}
+        <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
+        {noAgentPage && noAgentState}
+        {folderDialog}
       </div>
     );
   }
@@ -581,6 +661,7 @@ export function ChatPage() {
   const hasTarget = !!c.activeSessionId || composingNew;
   return (
     <div className="flex min-h-0 flex-1">
+      {folderDialog}
       <ListColumn collapsed={listCollapsed} width="list">
         {listHeader}
         <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>

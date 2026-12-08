@@ -4,6 +4,10 @@ import React, { useMemo, useState } from "react";
 import { Plus } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import {
+  DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -17,6 +21,66 @@ import type { Agent } from "@multica/core/types";
 import { isAgentRuntimeBound } from "@multica/core/agents";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+
+function groupAgents(agents: Agent[], userId: string | undefined) {
+  const mine: Agent[] = [];
+  const others: Agent[] = [];
+  for (const agent of agents) {
+    (agent.owner_id === userId ? mine : others).push(agent);
+  }
+  return { mine, others };
+}
+
+export function NewChatMenu({
+  agents, userId, label, icon, disabled, onSelect,
+}: {
+  agents: Agent[];
+  userId: string | undefined;
+  label: string;
+  icon: React.ReactNode;
+  disabled: boolean;
+  onSelect: (agent: Agent) => void;
+}) {
+  const { t } = useT("chat");
+  const { mine, others } = groupAgents(agents, userId);
+  const groups = [
+    { label: t(($) => $.window.my_agents), agents: mine },
+    { label: t(($) => $.window.others), agents: others },
+  ];
+
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger
+        className="data-disabled:opacity-50"
+        disabled={disabled || !agents.some(isAgentRuntimeBound)}
+      >
+        {icon}{label}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-72 min-w-52 overflow-y-auto">
+        {groups.filter((group) => group.agents.length > 0).map((group) => (
+          <DropdownMenuGroup key={group.label}>
+            <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+            {group.agents.map((agent) => {
+              const runtimeBound = isAgentRuntimeBound(agent);
+              return (
+                <DropdownMenuItem
+                  key={agent.id}
+                  label={agent.name}
+                  aria-label={agent.name}
+                  aria-description={runtimeBound ? undefined : t(($) => $.window.agent_needs_runtime_hint)}
+                  disabled={!runtimeBound}
+                  onClick={() => onSelect(agent)}
+                >
+                  <AgentPickerItemContent agent={agent} runtimeBound={runtimeBound} />
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuGroup>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
 
 /**
  * Agent picker: a searchable, grouped (My agents / Others) list of agents in a
@@ -48,15 +112,7 @@ export function AgentPicker({
   const { t } = useT("chat");
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const { mine, others } = useMemo(() => {
-    const mine: Agent[] = [];
-    const others: Agent[] = [];
-    for (const a of agents) {
-      if (a.owner_id === userId) mine.push(a);
-      else others.push(a);
-    }
-    return { mine, others };
-  }, [agents, userId]);
+  const { mine, others } = useMemo(() => groupAgents(agents, userId), [agents, userId]);
 
   const query = filter.trim().toLowerCase();
   const matches = (name: string) =>
@@ -137,11 +193,25 @@ function AgentPickerItem({
       }
       onClick={() => onSelect(agent)}
     >
+      <AgentPickerItemContent agent={agent} runtimeBound={runtimeBound} enableHoverCard />
+    </PickerItem>
+  );
+}
+
+function AgentPickerItemContent({ agent, runtimeBound, enableHoverCard }: {
+  agent: Agent;
+  runtimeBound: boolean;
+  enableHoverCard?: boolean;
+}) {
+  const { t } = useT("chat");
+  return (
+    <>
       <ActorAvatar
         actorType="agent"
         actorId={agent.id}
         size="md"
-        enableHoverCard
+        enableHoverCard={enableHoverCard}
+        profileLink={enableHoverCard === true}
         showStatusDot
       />
       <span className="truncate flex-1">{agent.name}</span>
@@ -150,7 +220,7 @@ function AgentPickerItem({
           {t(($) => $.window.agent_needs_runtime)}
         </span>
       )}
-    </PickerItem>
+    </>
   );
 }
 

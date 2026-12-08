@@ -184,7 +184,7 @@ export function useCreateChatSession() {
   const wsId = useWorkspaceId();
 
   return useMutation({
-    mutationFn: (data: { agent_id: string; title?: string; project_id?: string | null }) => {
+    mutationFn: (data: { agent_id: string; title?: string; project_id?: string | null; folder_id?: string }) => {
       logger.info("createChatSession.start", {
         agent_id: data.agent_id,
         project_id: data.project_id,
@@ -194,6 +194,9 @@ export function useCreateChatSession() {
     },
     onSuccess: (session) => {
       logger.info("createChatSession.success", { sessionId: session.id, agentId: session.agent_id });
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (sessions) =>
+        sessions ? sortChatSessions([session, ...sessions.filter(({ id }) => id !== session.id)]) : sessions,
+      );
     },
     onError: (err) => {
       logger.error("createChatSession.error", err);

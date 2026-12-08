@@ -7,6 +7,25 @@
     "select_prompt": "选择一个对话，或点 + 新建",
     "agent_link_no_access": "你没有权限与该智能体聊天。"
   },
+  "folders": {
+    "add": "添加",
+    "create": "新建文件夹",
+    "rename": "重命名文件夹",
+    "delete": "删除文件夹",
+    "new_chat": "新建会话",
+    "new_chat_here": "新建会话",
+    "move": "移动到文件夹",
+    "name": "文件夹名称",
+    "agent": "智能体",
+    "destination": "目标文件夹",
+    "ungrouped": "不分组",
+    "delete_description": "仍可从最近对话中打开这些会话。",
+    "error": "保存失败，请重试。",
+    "load_error": "无法加载文件夹，点击重试",
+    "actions": "{{name}} 的操作",
+    "empty": "还没有会话",
+    "recent": "最近对话"
+  },
   "fab": {
     "running": "Multica 正在工作...",
     "unread_other": "{{count}} 条未读对话",

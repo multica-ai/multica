@@ -1731,6 +1731,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			run:  func() error { return qtx.DeleteChatPinnedAgentsByWorkspace(ctx, wsID) },
 		},
 		{
+			name: "delete chat folders",
+			run:  func() error { return qtx.DeleteChatFoldersByWorkspace(ctx, wsID) },
+		},
+		{
 			// Bounded batches. Replaces both the task-keyed arms of the old
 			// leaf data statement and the separate whole-workspace task delete.
 			name: "delete tasks",

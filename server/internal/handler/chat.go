@@ -38,6 +38,7 @@ type CreateChatSessionRequest struct {
 	AgentID   string  `json:"agent_id"`
 	Title     string  `json:"title"`
 	ProjectID *string `json:"project_id"`
+	FolderID  *string `json:"folder_id"`
 }
 
 func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +71,14 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	projectID := pgtype.UUID{Valid: false}
 	if req.ProjectID != nil && strings.TrimSpace(*req.ProjectID) != "" {
 		projectID, ok = parseUUIDOrBadRequest(w, strings.TrimSpace(*req.ProjectID), "project_id")
+		if !ok {
+			return
+		}
+	}
+
+	folderID := pgtype.UUID{}
+	if req.FolderID != nil {
+		folderID, ok = parseUUIDOrBadRequest(w, *req.FolderID, "folder_id")
 		if !ok {
 			return
 		}
@@ -135,6 +144,10 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !lockChatFolder(w, r, qtx, folderID, workspaceUUID, parseUUID(userID)) {
+		return
+	}
+
 	session, err := qtx.CreateChatSession(r.Context(), db.CreateChatSessionParams{
 		ID:          dbid.NewV7(),
 		WorkspaceID: workspaceUUID,
@@ -146,6 +159,14 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create chat session")
 		return
+	}
+	if folderID.Valid {
+		if _, err := qtx.AssignChatSessionFolder(r.Context(), db.AssignChatSessionFolderParams{
+			ID: session.ID, WorkspaceID: workspaceUUID, CreatorID: parseUUID(userID), FolderID: folderID,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to assign chat folder")
+			return
+		}
 	}
 	session, err = qtx.MarkChatSessionExplicitlyCreated(r.Context(), session.ID)
 	if err != nil {
@@ -221,6 +242,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				AgentID:     uuidToString(s.AgentID),
 				CreatorID:   uuidToString(s.CreatorID),
 				ProjectID:   uuidToPtr(s.ProjectID),
+				FolderID:    uuidToPtr(s.FolderID),
 				Title:       s.Title,
 				Status:      s.Status,
 				HasUnread:   s.UnreadCount > 0,
@@ -251,6 +273,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				AgentID:     uuidToString(s.AgentID),
 				CreatorID:   uuidToString(s.CreatorID),
 				ProjectID:   uuidToPtr(s.ProjectID),
+				FolderID:    uuidToPtr(s.FolderID),
 				Title:       s.Title,
 				Status:      s.Status,
 				HasUnread:   s.UnreadCount > 0,
@@ -2113,6 +2136,7 @@ type ChatSessionResponse struct {
 	AgentID     string  `json:"agent_id"`
 	CreatorID   string  `json:"creator_id"`
 	ProjectID   *string `json:"project_id"`
+	FolderID    *string `json:"folder_id,omitempty"`
 	Title       string  `json:"title"`
 	Status      string  `json:"status"`
 	// Only populated by list endpoints — single-session fetches return 0/false/nil.
@@ -2286,6 +2310,7 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		AgentID:     uuidToString(s.AgentID),
 		CreatorID:   uuidToString(s.CreatorID),
 		ProjectID:   uuidToPtr(s.ProjectID),
+		FolderID:    uuidToPtr(s.FolderID),
 		Title:       s.Title,
 		Status:      s.Status,
 		Pinned:      s.PinnedAt.Valid,

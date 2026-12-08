@@ -348,6 +348,8 @@ func (q *Queries) DeletePersonalAccessTokensByUser(ctx context.Context, userID p
 const deletePersonalDataByUser = `-- name: DeletePersonalDataByUser :exec
 WITH pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
+), chat_folders AS (
+    DELETE FROM chat_folder WHERE creator_id = $1
 ),
 unread AS (
     DELETE FROM issue_unread AS u WHERE u.user_id = $1
@@ -440,7 +442,7 @@ func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtyp
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, folder_id FROM chat_session
 WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC
 `
@@ -473,6 +475,7 @@ func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID
 			&i.PinnedAt,
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
+			&i.FolderID,
 		); err != nil {
 			return nil, err
 		}

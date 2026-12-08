@@ -88,7 +88,13 @@ export interface ChatChannelSource {
   route_revision: number;
 }
 
+export interface ChatFolder {
+  id: string;
+  name: string;
+}
+
 export interface ChatSession {
+  folder_id?: string | null;
   id: string;
   workspace_id: string;
   agent_id: string;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import userEvent from "@testing-library/user-event";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -100,6 +101,14 @@ function renderList(
     onPrefetchSession = vi.fn(),
     renderedSessions = sessions,
     renderedAgents = [agent],
+    folderControls,
+  }: {
+    onArchive?: ReturnType<typeof vi.fn<(session: ChatSession) => void>>;
+    onSelectSession?: ReturnType<typeof vi.fn<(session: ChatSession) => void>>;
+    onPrefetchSession?: ReturnType<typeof vi.fn<(sessionId: string) => void>>;
+    renderedSessions?: ChatSession[];
+    renderedAgents?: Agent[];
+    folderControls?: ComponentProps<typeof ChatThreadList>["folderControls"];
   } = {},
 ) {
   const makeUi = (list: ChatSession[], activeId: string | null) => (
@@ -112,6 +121,7 @@ function renderList(
           onSelectSession={onSelectSession}
           onArchive={onArchive}
           onPrefetchSession={onPrefetchSession}
+          folderControls={folderControls}
         />
       </I18nProvider>
     </VirtuosoMockContext.Provider>
@@ -127,6 +137,48 @@ function renderList(
 }
 
 const ARCHIVE_LABEL = enChat.list.archive;
+
+describe("ChatThreadList dates", () => {
+  it("uses the session update time in both rows when the last message time is empty", () => {
+    const updatedAt = new Date();
+    updatedAt.setHours(13, 14, 0, 0);
+    const session = makeSession({
+      id: "grouped",
+      folder_id: "folder-1",
+      updated_at: updatedAt.toISOString(),
+      last_message: { content: "Latest message", role: "user", created_at: "" },
+    });
+
+    renderList(null, {
+      renderedSessions: [session],
+      folderControls: {
+        folders: [{ id: "folder-1", name: "Work" }],
+        error: false,
+        chatAgents: [],
+        userId: "user-1",
+        creatingChat: false,
+        onCreateChat: vi.fn(),
+        onRetry: vi.fn(),
+        onAction: vi.fn(),
+        onDrop: vi.fn(),
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Work\s*1$/ }));
+    const expected = updatedAt.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+    expect(screen.getAllByText(session.title)).toHaveLength(2);
+    expect(screen.getAllByText(expected)).toHaveLength(2);
+  });
+
+  it("omits the time when the session has no valid timestamps", () => {
+    renderList(null, {
+      renderedSessions: [makeSession({ id: "undated", created_at: "", updated_at: "invalid" })],
+    });
+
+    expect(screen.getByText("Chat undated")).toBeInTheDocument();
+    expect(screen.queryByText("Invalid Date")).not.toBeInTheDocument();
+  });
+});
 
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {
