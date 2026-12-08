@@ -50,7 +50,9 @@ COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
-COPY server/ee/LICENSE ./server/ee/LICENSE
+# /app is the server root (/app/server is the server binary), so the ee
+# LICENSE sits at ee/LICENSE, as it does under server/ in the repository.
+COPY server/ee/LICENSE ./ee/LICENSE
 COPY docker/entrypoint.sh .
 RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 
