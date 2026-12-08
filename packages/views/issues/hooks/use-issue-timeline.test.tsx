@@ -71,6 +71,7 @@ vi.mock("@multica/core/issues/queries", () => ({
 // return for the current render.
 const queryState = vi.hoisted(() => ({
   data: undefined as unknown,
+  threadData: undefined as unknown,
   isLoading: false,
 }));
 
@@ -81,6 +82,8 @@ const cacheUpdates = vi.hoisted(() => ({
   invalidations: 0,
   cancellations: 0,
   isFetching: 0,
+  timelineCache: undefined as unknown,
+  threadCaches: [] as Array<[unknown, unknown]>,
 }));
 
 vi.mock("@tanstack/react-query", async () => {
@@ -90,7 +93,7 @@ vi.mock("@tanstack/react-query", async () => {
   return {
     ...actual,
     useQuery: (options: { queryKey: string[] }) => ({
-      data: options.queryKey.includes("thread") ? undefined : queryState.data,
+      data: options.queryKey.includes("thread") ? queryState.threadData : queryState.data,
       isLoading: options.queryKey.includes("thread") ? false : queryState.isLoading,
     }),
     useQueryClient: () => ({
@@ -102,7 +105,8 @@ vi.mock("@tanstack/react-query", async () => {
           ? (updater as (old: unknown) => unknown)(queryState.data)
           : updater;
       }),
-      getQueryData: vi.fn(),
+      getQueryData: vi.fn(() => cacheUpdates.timelineCache),
+      getQueriesData: vi.fn(() => cacheUpdates.threadCaches),
       cancelQueries: vi.fn(async () => {
         cacheUpdates.cancellations += 1;
       }),
@@ -134,11 +138,14 @@ describe("useIssueTimeline", () => {
     stableHandles.resolveMutateAsync.mockClear();
     stableHandles.toggleMutate.mockClear();
     queryState.data = [];
+    queryState.threadData = undefined;
     queryState.isLoading = false;
     cacheUpdates.last = null;
     cacheUpdates.invalidations = 0;
     cacheUpdates.cancellations = 0;
     cacheUpdates.isFetching = 0;
+    cacheUpdates.timelineCache = undefined;
+    cacheUpdates.threadCaches = [];
   });
 
   // CommentCard is wrapped in React.memo (perf fix for long timelines, see
@@ -680,5 +687,110 @@ describe("useIssueTimeline", () => {
 
     expect((cacheUpdates.last as Array<{ id: string }>).map((e) => e.id)).toEqual(["act-race"]);
     expect(cacheUpdates.invalidations).toBe(2);
+  });
+
+  it("replaces an optimistic comment reaction in place when WS reaction:added arrives", () => {
+    queryState.data = [
+      {
+        type: "comment",
+        id: "c-1",
+        author_type: "member",
+        author_id: "user-1",
+        content: "hello",
+        parent_id: null,
+        created_at: "2026-05-06T05:00:00Z",
+        updated_at: "2026-05-06T05:00:00Z",
+        revision: 1,
+        reactions: [
+          {
+            id: "optimistic-comment-reaction-1-👍",
+            comment_id: "c-1",
+            actor_type: "member",
+            actor_id: "user-1",
+            emoji: "👍",
+            created_at: "2026-05-06T05:00:01Z",
+          },
+        ],
+        attachments: [],
+      },
+    ];
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+
+    const serverReaction = {
+      id: "rx-real-1",
+      comment_id: "c-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-05-06T05:00:02Z",
+    };
+
+    act(() => {
+      wsHandlers.get("reaction:added")!({
+        issue_id: "issue-1",
+        comment_revision: 2,
+        reaction: serverReaction,
+      });
+    });
+
+    const updated = cacheUpdates.last as Array<{ id: string; reactions: unknown[] }>;
+    expect(updated[0]?.reactions).toEqual([serverReaction]);
+  });
+
+  it("finds an existing reaction on a deep-linked comment loaded only in commentThread cache", async () => {
+    const existingReaction = {
+      id: "rx-thread-1",
+      comment_id: "c-thread",
+      actor_type: "member" as const,
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-05-06T05:00:01Z",
+    };
+    const mainComment = {
+      type: "comment" as const,
+      id: "c-main",
+      author_type: "member" as const,
+      author_id: "user-2",
+      content: "main timeline comment",
+      parent_id: null,
+      created_at: "2026-05-06T04:00:00Z",
+      updated_at: "2026-05-06T04:00:00Z",
+      reactions: [],
+      attachments: [],
+    };
+    const threadComment = {
+      id: "c-thread",
+      issue_id: "issue-1",
+      author_type: "member" as const,
+      author_id: "user-2",
+      content: "deep-linked thread comment",
+      type: "comment" as const,
+      parent_id: null,
+      created_at: "2026-05-06T03:00:00Z",
+      updated_at: "2026-05-06T03:00:00Z",
+      reactions: [existingReaction],
+      attachments: [],
+    };
+
+    queryState.data = [mainComment];
+    queryState.threadData = [threadComment];
+    // Main timeline cache is present and does NOT contain c-thread; only thread cache has it.
+    cacheUpdates.timelineCache = [mainComment];
+    cacheUpdates.threadCaches = [
+      [["issues", "timeline", "issue-1", "thread", "c-thread"], [threadComment]],
+    ];
+
+    const { result } = renderHook(() => useIssueTimeline("issue-1", "user-1", "c-thread"));
+
+    await act(async () => {
+      await result.current.toggleReaction("c-thread", "👍");
+    });
+
+    expect(stableHandles.toggleMutate).toHaveBeenCalledWith({
+      commentId: "c-thread",
+      emoji: "👍",
+      existing: existingReaction,
+      actorId: "user-1",
+    });
   });
 });

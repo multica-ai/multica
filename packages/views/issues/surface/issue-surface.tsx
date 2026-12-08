@@ -319,6 +319,7 @@ function IssueSurfaceContent({
       <IssueContextMenuProvider>
       <IssueSurfaceSelectionProvider selection={controller.selection}>
       <ColumnStatusesProvider statuses={controller.columnStatuses}>
+        <div className="relative flex min-h-0 flex-1 flex-col">
         {renderHeader?.(renderContext)}
         {/* Every view opens the side peek on Shift+Click. The host wraps the
             loading and empty states too, so a view switch that briefly shows
@@ -450,6 +451,7 @@ function IssueSurfaceContent({
             }
           />
         )}
+        </div>
       </ColumnStatusesProvider>
       </IssueSurfaceSelectionProvider>
       </IssueContextMenuProvider>
