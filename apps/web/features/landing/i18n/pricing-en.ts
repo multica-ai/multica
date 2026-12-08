@@ -191,6 +191,11 @@ export const enPricingCopy: PricingDict = {
           "Pro and Business are billed per member. Members and pending invitations each take a seat; guests and agents don't. Seats added mid-cycle are prorated. When someone leaves, their seat stays available until the renewal, which then bills only the seats in use. Nothing is refunded mid-cycle.",
       },
       {
+        question: "Can I get a refund?",
+        answer:
+          "Monthly plans aren't refundable; if you cancel, your plan stays active until the end of the period you paid for. A new annual plan can be refunded in full within 14 days of purchase; renewals can't. Downgrades and removed seats aren't refunded in cash: a downgrade is credited toward your next invoice, and a removed seat isn't billed at the next renewal. Autopilot run packs are non-refundable. If we charge you in error, we refund it in full. For anything else, email support@multica.ai. None of this limits your rights under consumer protection law.",
+      },
+      {
         question: "How does the launch offer work?",
         answer:
           "Subscribe to Pro or Business with annual billing by {date} and your first year is 30% off. Renewals are at the regular annual price.",
