@@ -636,7 +636,7 @@
       "pull_requests": "Pull Request hinzufügen",
       "environments": "Umgebung hinzufügen",
       "relations": "Beziehung hinzufügen",
-      "pair": "{{first}} oder {{second}} hinzufügen",
+      "pair": "{{first}} oder {{second}}",
       "many": "Hinzufügen...",
       "noun": {
         "wakeups": "Wiedervorlage",

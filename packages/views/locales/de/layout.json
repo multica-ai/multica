@@ -124,7 +124,7 @@
     "copy_workspace_link": "Arbeitsbereichslink kopieren",
     "workspace_meta_one": "{{slug}} · {{count}} Mitglied",
     "workspace_meta_other": "{{slug}} · {{count}} Mitglieder",
-    "docs": "Dokumente"
+    "docs": "Doku"
   },
   "bottom_bar": {
     "label": "Statusleiste",
