@@ -140,6 +140,9 @@ var guestEmptyReads = []struct {
 	// has neither.
 	{compileGuestRoutes([]string{"GET /api/issue-views"})[0], `[]`},
 	{compileGuestRoutes([]string{"GET /api/project-folders"})[0], `{"folders":[],"filed":[]}`},
+	// Quick links are configured by admins for members; the header, project
+	// page and workspace entry all ask for them.
+	{compileGuestRoutes([]string{"GET /api/links"})[0], `{"links":[]}`},
 	// The members tab can mount for a moment before settings knows the viewer
 	// is a guest.
 	{compileGuestRoutes([]string{"GET /api/workspaces/*/invitations"})[0], `[]`},
