@@ -728,11 +728,13 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		// Keeping the id makes the daemon treat the resume as still possible:
 		// antigravity cannot otherwise tell a refusal from any other startup
 		// failure, and a non-empty SessionID suppresses the fresh-session
-		// fallback. Drop the refused id and say so explicitly.
+		// fallback. Drop the refused id and say so explicitly. Only a failed
+		// run counts: a timeout or cancellation also carries agy's stderr, and
+		// flagging it would discard a session that was still usable.
 		resumeRejected := false
-		if antigravityConversationMissing(finalError, opts.ResumeSessionID) {
+		if finalStatus == "failed" && antigravityConversationMissing(finalError, opts.ResumeSessionID) {
 			resumeRejected = true
-			if sessionID == opts.ResumeSessionID {
+			if strings.EqualFold(sessionID, opts.ResumeSessionID) {
 				sessionID = ""
 			}
 		}

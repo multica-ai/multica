@@ -1582,7 +1582,7 @@ cat <<'JSONL'
 
 func TestAntigravityConversationMissing(t *testing.T) {
 	t.Parallel()
-	const id = "d2050a37-f907-4e34-9eef-1ff2421f01f3"
+	const id = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
 	stored := `conversation "` + id + `" not found; agy stderr: error: conversation "` + id + `" not found`
 	if !antigravityConversationMissing(stored, id) {
 		t.Fatal("stored task error should match the resumed id")
@@ -1600,10 +1600,10 @@ func TestAntigravityConversationMissing(t *testing.T) {
 
 // The missing conversation id is echoed on the result event. Reporting it
 // would suppress the daemon's fresh-session retry, which is what left
-// QA-Neon-W failing in a few seconds on every new task.
+// an Antigravity agent failing within seconds on every new task.
 func TestAntigravityMissingConversationSignalsResumeRejected(t *testing.T) {
 	t.Parallel()
-	const gone = "d2050a37-f907-4e34-9eef-1ff2421f01f3"
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
 echo 'error: conversation "`+gone+`" not found' >&2
@@ -1631,7 +1631,7 @@ exit 1
 
 func TestAntigravityFreshRunDoesNotSignalResumeRejected(t *testing.T) {
 	t.Parallel()
-	const gone = "d2050a37-f907-4e34-9eef-1ff2421f01f3"
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
 printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
@@ -1653,5 +1653,65 @@ exit 1
 	}
 	if result.SessionID != gone {
 		t.Fatalf("SessionID = %q, want the id agy reported", result.SessionID)
+	}
+}
+
+// agy may echo the id in a different case than the daemon stored it. The
+// match is case-insensitive, so dropping the echoed id must be too; otherwise
+// the refused id survives on the result and is written back as the session.
+func TestAntigravityMissingConversationDropsIDRegardlessOfCase(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: strings.ToUpper(gone)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if !result.ResumeRejected || result.SessionID != "" {
+		t.Fatalf("result = %+v, want ResumeRejected with the echoed id dropped", result)
+	}
+}
+
+// A run that times out still carries agy's stderr in its error. Matching the
+// phrase there must not mark the resume as refused: that would discard a
+// session the next task could still continue.
+func TestAntigravityMissingConversationIgnoredWhenNotFailed(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+echo 'error: conversation "`+gone+`" not found' >&2
+exec sleep 30
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: gone, Timeout: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "timeout" {
+		t.Fatalf("status = %q, want timeout; result = %+v", result.Status, result)
+	}
+	if !strings.Contains(result.Error, "not found") {
+		t.Fatalf("error = %q, want agy's stderr attached so the guard is exercised", result.Error)
+	}
+	if result.ResumeRejected {
+		t.Fatalf("a timed-out run must not set ResumeRejected: %+v", result)
 	}
 }

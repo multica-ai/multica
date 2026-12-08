@@ -19,12 +19,12 @@ import (
 
 // TestRunTaskAntigravityMissingConversationRetriesFresh dispatches one task
 // whose prior conversation agy no longer has. The first launch must pass
-// --conversation and fail the way QA-Neon-W did; the same task must then
-// start a new conversation and finish on that id.
+// --conversation and fail with agy's "conversation not found" error; the same
+// task must then start a new conversation and finish on that id.
 func TestRunTaskAntigravityMissingConversationRetriesFresh(t *testing.T) {
 	redirectTestHome(t, t.TempDir())
 	t.Setenv("MULTICA_TASK_CONFIG_ROOT", "")
-	const gone = "d2050a37-f907-4e34-9eef-1ff2421f01f3"
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
 	dir := t.TempDir()
 	attemptFile := filepath.Join(dir, "attempts")
 	fakeBin := filepath.Join(dir, "agy")
@@ -60,7 +60,7 @@ exit 0
 	task := Task{
 		ID: "task-agy", WorkspaceID: "ws-agy", RuntimeID: "rt-agy", IssueID: "issue-agy",
 		AgentID: "agent-agy", AuthToken: "mat_agy_fixture", PriorSessionID: gone,
-		Agent: &AgentData{ID: "agent-agy", Name: "QA-Neon-W", CustomEnv: map[string]string{"AGY_ATTEMPTS": attemptFile}},
+		Agent: &AgentData{ID: "agent-agy", Name: "Antigravity Agent", CustomEnv: map[string]string{"AGY_ATTEMPTS": attemptFile}},
 	}
 	prior, err := execenv.Prepare(execenv.PrepareParams{
 		WorkspacesRoot: d.cfg.WorkspacesRoot, WorkspaceID: task.WorkspaceID,
