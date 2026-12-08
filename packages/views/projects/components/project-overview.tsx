@@ -21,6 +21,7 @@ import { TitleEditor, ContentEditor, ReadonlyContent } from "../../editor";
 import { useT } from "../../i18n";
 import { ProjectIcon } from "./project-icon";
 import { ProjectResourcesSection } from "./project-resources-section";
+import { LinksSection } from "../../links/components/links-section";
 
 const TAB_TRIGGER_CLASS = "h-full rounded-none px-2.5";
 
@@ -229,6 +230,7 @@ export function ProjectOverviewBody({
         </ObjectSection>
 
         <ProjectResourcesSection projectId={project.id} />
+        <LinksSection projectId={project.id} className="p-0" />
       </div>
     </div>
   );

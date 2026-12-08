@@ -33,7 +33,11 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock("../../links/components/links-section", () => ({ LinksSection: () => null }));
+vi.mock("../../links/components/links-section", () => ({
+  LinksSection: ({ projectId }: { projectId?: string }) => (
+    <div data-testid="project-links" data-project-id={projectId} />
+  ),
+}));
 
 vi.mock("@multica/ui/lib/clipboard", () => ({
   copyText: mocks.copyText,
@@ -479,6 +483,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByText("Ship the launch.")).toBeInTheDocument();
     expect(screen.queryByText("Agent context")).not.toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "true");
+    expect(screen.queryByTestId("project-links")).not.toBeInTheDocument();
   });
 
   it("locks the properties and passes read-only to the insights", () => {
@@ -520,6 +525,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByRole("button", { name: "Rename project" })).toBeInTheDocument();
     expect(screen.getByText("Agent context")).toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "false");
+    expect(screen.getByTestId("project-links")).toHaveAttribute("data-project-id", PROJECT.id);
     expect(within(screen.getByTestId("project-properties")).getByRole("button", { name: "No lead" }).closest("[inert]")).toBeNull();
   });
 });
