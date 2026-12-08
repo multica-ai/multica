@@ -10427,6 +10427,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			FailureReason: failureReason,
 			Usage:         usageEntries,
 		}, nil
+	case "task_budget":
+		// The run stopped itself on its tool budget or on a repeated
+		// action, and its explanation is meant for the thread — the user
+		// needs to know where it got stuck to decide whether to continue
+		// or split the task. Post it, then close the run as blocked so no
+		// auto-retry replays the same hole.
+		comment := result.Error
+		if comment == "" {
+			comment = "The run reached its task budget and stopped. Reply on this issue to continue."
+		}
+		d.postTaskBudgetNote(task, comment, taskLog)
+		return TaskResult{
+			Status:        "blocked",
+			Comment:       comment,
+			SessionID:     result.SessionID,
+			WorkDir:       env.WorkDir,
+			EnvRoot:       env.RootDir,
+			FailureReason: taskfailure.ReasonAgentBlocked.String(),
+			Usage:         usageEntries,
+		}, nil
 	case "idle_watchdog":
 		// The idle watchdog force-stopped the run because the backend
 		// went silent (e.g. claude blocked on a tool call against a
@@ -10973,6 +10993,11 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	defer drainCancel()
 
 	var toolCount atomic.Int32
+	// budget bounds a run that is busy but not converging (see task_budget.go).
+	// budgetStopFired records that the budget, not the user or the watchdog,
+	// ended the run, so the terminal path can say why.
+	budget := newTaskBudget(d.cfg.AgentTaskStepBudget, d.cfg.AgentTaskStallLimit)
+	var budgetStopFired atomic.Bool
 	// lastActivityAt records (as awakeclock nanos) when the drain loop most
 	// recently received a message from the backend. The idle watchdog
 	// reads this to decide whether the agent has gone silent for too long.
@@ -11033,6 +11058,33 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	if idleWindow > 0 {
 		taskLog.Debug("idle watchdog armed", "window", idleWindow)
 		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
+	}
+
+	// applyBudget reacts to the tracker: one wrap-up steer, or a hard stop.
+	// Both are best-effort — a provider without steer support just gets the
+	// stop at the budget instead of the warning before it.
+	applyBudget := func(verdict budgetVerdict) {
+		switch verdict {
+		case budgetWrapUp:
+			if session.Supplement == nil {
+				return
+			}
+			notice := budget.WrapUpNotice()
+			// Supplement waits for a safe point inside the running turn, which
+			// can be after a long tool call: never block the drain loop on it.
+			go func() {
+				steerCtx, cancel := context.WithTimeout(drainCtx, 30*time.Second)
+				defer cancel()
+				if err := session.Supplement(steerCtx, notice); err != nil {
+					taskLog.Debug("task budget wrap-up steer not delivered", "error", err)
+				}
+			}()
+		case budgetStop:
+			if budgetStopFired.CompareAndSwap(false, true) {
+				taskLog.Warn("task budget exhausted; stopping run", "steps", budget.Steps())
+				agentCancel()
+			}
+		}
 	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
@@ -11206,6 +11258,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					applyBudget(budget.Call(msg.CallID, msg.Tool, msg.Input))
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {
@@ -11247,6 +11300,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}
 					}
 					output, outputTruncated := toolOutputPreview(msg.Output)
+					applyBudget(budget.Result(msg.CallID, msg.Tool, msg.Output))
 					mu.Lock()
 					sealPendingLocked()
 					toolName := msg.Tool
@@ -11402,6 +11456,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
 			}
 		}
+		// Same re-tagging for a run the task budget ended: the outcome is
+		// "stopped to report", not "aborted by an unknown error".
+		if budgetStopFired.Load() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
+			result.Status = "task_budget"
+			result.Error = budget.Note()
+		}
 		return result, toolCount.Load(), nil
 	case <-drainCtx.Done():
 		// The drain loop is exiting on this same Done signal; wait for its
@@ -11409,10 +11469,35 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// hand back (and let runTask fail-and-broadcast) a still-flushing
 		// transcript either.
 		waitForDrain()
-		// Idle watchdog cancels via agentCancel(), which propagates here as
-		// context.Canceled. Check this BEFORE the generic cancelled/timeout
-		// classifiers so a watchdog-induced stop isn't misreported as a
+		// Idle watchdog and task budget both cancel via agentCancel(), which
+		// propagates here as context.Canceled. Check them BEFORE the generic
+		// cancelled/timeout classifiers so neither stop is misreported as a
 		// server cancellation.
+		// The task budget ended the run on purpose. Unlike the idle watchdog
+		// this stop is a report to the user, so runTask posts it as a comment
+		// and closes the task as blocked.
+		if budgetStopFired.Load() {
+			taskLog.Info("task budget stopped the run; reporting")
+			note := budget.Note()
+			// Give the backend one bounded chance to hand over its result: a
+			// delivered result carries the session id and token usage, and the
+			// next reply on this issue should resume the conversation rather
+			// than start over. Only the disposition is ours.
+			if result, delivered, authoritative := awaitTerminalResult("task_budget"); authoritative {
+				return result, toolCount.Load(), nil
+			} else if delivered {
+				if result.Status == "cleanup_unconfirmed" {
+					return result, toolCount.Load(), nil
+				}
+				result.Status = "task_budget"
+				result.Error = note
+				return result, toolCount.Load(), nil
+			}
+			if session.CleanupRequired {
+				return cleanupUnconfirmed()
+			}
+			return agent.Result{Status: "task_budget", Error: note}, toolCount.Load(), nil
+		}
 		if idleWatchdogFired.Load() {
 			// For a backend that publishes a terminal boundary, enter the
 			// hand-off without asking terminalObserved first. Reading a flag and

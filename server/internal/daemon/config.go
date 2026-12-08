@@ -194,13 +194,22 @@ type Config struct {
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
 	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
-	ClaudeArgs                  []string
-	CodexArgs                   []string
-	CodebuddyArgs               []string
-	QwenArgs                    []string
-	DroidArgs                   []string
-	AmpArgs                     []string
-	QwenpawArgs                 []string
+	// AgentTaskStepBudget is the tool-call budget for one run (MULTICA_AGENT_TASK_STEP_BUDGET,
+	// default DefaultAgentTaskStepBudget; <= 0 disables the budget). At three
+	// quarters of it the run is steered once to wrap up; at the limit it is
+	// stopped and reports what it was doing.
+	AgentTaskStepBudget int
+	// AgentTaskStallLimit stops a run whose identical call returned an identical
+	// result this many times within the last few steps (MULTICA_AGENT_TASK_STALL_LIMIT,
+	// default 3; <= 0 disables the check).
+	AgentTaskStallLimit int
+	ClaudeArgs          []string
+	CodexArgs           []string
+	CodebuddyArgs       []string
+	QwenArgs            []string
+	DroidArgs           []string
+	AmpArgs             []string
+	QwenpawArgs         []string
 
 	// ProfileCommandOverrides maps a custom runtime profile_id -> the absolute
 	// executable path to use for that profile on THIS machine (MUL-3284).
@@ -434,6 +443,18 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	}
 	if overrides.AgentToolWatchdog != nil {
 		agentToolWatchdog = *overrides.AgentToolWatchdog
+	}
+
+	// The task budget is deliberately independent of the watchdogs above: it
+	// measures work done, not silence, and it stops a run even while every
+	// event is flowing. A non-positive value disables that half of the check.
+	agentTaskStepBudget, err := intFromEnv("MULTICA_AGENT_TASK_STEP_BUDGET", DefaultAgentTaskStepBudget)
+	if err != nil {
+		return Config{}, err
+	}
+	agentTaskStallLimit, err := intFromEnv("MULTICA_AGENT_TASK_STALL_LIMIT", DefaultAgentTaskStallLimit)
+	if err != nil {
+		return Config{}, err
 	}
 
 	// Codex runs a semantic-inactivity timer of its own inside the app-server
@@ -756,6 +777,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
+		AgentTaskStepBudget:             agentTaskStepBudget,
+		AgentTaskStallLimit:             agentTaskStallLimit,
 		ClaudeArgs:                      claudeArgs,
 		CodexArgs:                       codexArgs,
 		CodebuddyArgs:                   codebuddyArgs,
