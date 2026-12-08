@@ -105,7 +105,7 @@ export function ProjectDetailSkeleton({
   const isMobileViewport = useMobileBreakpoint();
   const { defaultLayout } = useDefaultLayout({ id: layoutId });
   const sidebarOpen =
-    sidebar && isMobileViewport === false && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
+    sidebar && isMobileViewport !== true && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
   const restoredSidebarPercent =
     typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0
       ? defaultLayout.sidebar
@@ -300,10 +300,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const breakpointReady = isMobileViewport !== undefined;
   const isMobile = isMobileViewport === true;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  // An Overview title edit that has not been saved yet, lifted here so a
+  // layout switch that remounts the page body keeps it. Once the title is
+  // saved (or changed elsewhere) the project's own title is the source again.
   const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
+  const projectTitle = project?.title;
   useEffect(() => {
     setTitleDraft(undefined);
-  }, [projectId]);
+  }, [projectId, projectTitle]);
 
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
@@ -348,7 +352,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const sidebarOpen = !breakpointReady ? false : isMobile ? mobileSidebarOpen : desktopSidebarOpen;
   const [workflowSheetOpen, setWorkflowSheetOpen] = useState(false);
   // The flow panel is its own modal sheet; it can't stack over the mobile sidebar sheet.
   const openWorkflowSheet = useCallback(() => {

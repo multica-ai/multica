@@ -7,7 +7,7 @@ const MOBILE_BREAKPOINT = 768
 // screen or a tablet enough reading width for both panes.
 const COMPACT_BREAKPOINT = 768
 
-function useIsBelowUnresolved(breakpoint: number) {
+function useIsBelow(breakpoint: number) {
   const [isBelow, setIsBelow] = React.useState<boolean | undefined>(undefined)
 
   React.useEffect(() => {
@@ -20,18 +20,25 @@ function useIsBelowUnresolved(breakpoint: number) {
     return () => mql.removeEventListener("change", onChange)
   }, [breakpoint])
 
-  return isBelow
+  return !!isBelow
 }
 
-function useIsBelow(breakpoint: number) {
-  return !!useIsBelowUnresolved(breakpoint)
+function subscribeToMobileBreakpoint(onChange: () => void) {
+  const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
+  mql.addEventListener("change", onChange)
+  return () => mql.removeEventListener("change", onChange)
 }
 
-/** `undefined` until the first layout effect, so SSR and the first client
- *  render stay aligned. Do not mount a desktop-only layout while this is
- *  unresolved — `useIsMobile()` is `false` in that window. */
-export function useMobileBreakpoint() {
-  return useIsBelowUnresolved(MOBILE_BREAKPOINT)
+/** Whether the viewport is below the mobile breakpoint, read during render on
+ *  the client. `undefined` only while hydrating server HTML, so the first
+ *  client render matches the server. Do not mount a desktop-only layout while
+ *  it is `undefined`; `useIsMobile()` is `false` in that window. */
+export function useMobileBreakpoint(): boolean | undefined {
+  return React.useSyncExternalStore(
+    subscribeToMobileBreakpoint,
+    () => window.innerWidth < MOBILE_BREAKPOINT,
+    () => undefined,
+  )
 }
 
 export function useIsMobile() {

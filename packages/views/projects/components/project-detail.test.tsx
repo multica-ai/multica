@@ -179,8 +179,14 @@ vi.mock("../../editor", () => ({
     onBlur?: (value: string) => void;
   }) => {
     const [value, setValue] = React.useState(defaultValue);
+    const inputRef = React.useRef<HTMLInputElement>(null);
+    // Like the real editor: accept an external value unless the user is typing.
+    React.useEffect(() => {
+      if (document.activeElement !== inputRef.current) setValue(defaultValue);
+    }, [defaultValue]);
     return (
       <input
+        ref={inputRef}
         aria-label="Project title"
         value={value}
         onChange={(event) => {
@@ -772,12 +778,13 @@ describe("ProjectDetail loading skeleton", () => {
     expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
   });
 
-  it("hides the desktop sidebar placeholder until the breakpoint is known", () => {
+  it("keeps the CSS-hidden desktop sidebar placeholder until the breakpoint is known", () => {
     mocks.isMobile = undefined;
     renderProjectDetail();
 
-    expect(screen.getByTestId("project-detail-skeleton")).toBeInTheDocument();
-    expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
+    const sidebar = screen.getByTestId("project-detail-skeleton-sidebar");
+    expect(sidebar.className).toContain("hidden");
+    expect(sidebar.className).toContain("md:block");
   });
 });
 
@@ -850,5 +857,45 @@ describe("ProjectDetail mobile layout", () => {
 
     expect(screen.getByTestId("project-resizable-panel-group")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Draft title");
+  });
+
+  it("does not light the sidebar toggle before the breakpoint is known", () => {
+    mocks.isMobile = undefined;
+    renderProjectDetail();
+
+    expect(screen.getByRole("button", { name: "Toggle right sidebar" })).toHaveClass("text-muted-foreground");
+  });
+
+  it("follows an external rename after the title loses focus, in place and across the breakpoint", async () => {
+    const user = userEvent.setup();
+    const view = renderProjectDetail();
+
+    const input = screen.getByRole("textbox", { name: "Project title" });
+    await user.click(input);
+    act(() => input.blur());
+
+    act(() => {
+      qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, title: "Renamed elsewhere" });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Renamed elsewhere"),
+    );
+
+    mocks.isMobile = true;
+    view.rerender(projectDetailTree());
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Renamed elsewhere");
+  });
+
+  it("restores the saved title after the title is cleared and loses focus", async () => {
+    const user = userEvent.setup();
+    const view = renderProjectDetail();
+
+    const input = screen.getByRole("textbox", { name: "Project title" });
+    await user.clear(input);
+    act(() => input.blur());
+
+    mocks.isMobile = true;
+    view.rerender(projectDetailTree());
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Launch Plan");
   });
 });

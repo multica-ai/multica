@@ -140,7 +140,7 @@ export function ProjectOverviewBody({
   onUpdate: (data: UpdateProjectRequest) => void;
   /** In-progress Overview title, lifted so a layout remount cannot drop it. */
   titleDraft?: string;
-  onTitleDraftChange?: (value: string) => void;
+  onTitleDraftChange?: (value: string | undefined) => void;
   /** A guest's view: the project as written, with nothing to edit. */
   readOnly?: boolean;
 }) {
@@ -204,9 +204,11 @@ export function ProjectOverviewBody({
             className="min-w-0 flex-1 text-title font-semibold"
             onChange={onTitleDraftChange}
             onBlur={(value) => {
-              onTitleDraftChange?.(value);
               const trimmed = value.trim();
+              // A save keeps the draft until the new title reaches the project,
+              // so the editor does not flash the old title in between.
               if (trimmed && trimmed !== project.title) onUpdate({ title: trimmed });
+              else onTitleDraftChange?.(undefined);
             }}
           />
         </div>
