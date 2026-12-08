@@ -119,6 +119,30 @@ first subview. Metro logs `FormSheet with ScrollView expects at most 2
 subviews` when this regresses; recheck a formSheet in the simulator before
 moving the structure.
 
+## Floating composer
+
+The chat composer is an overlay, not a bottom bar. `chat.tsx` gives the
+transcript the whole content box and positions the composer (plus the
+offline / runtime banners) with `absolute inset-x-0 bottom-0` inside the
+`KeyboardAvoidingView`, so rows scroll behind it instead of stopping on its
+top edge.
+
+- The composer reports its height through `onLayout`; `ChatMessageList`
+  pads its last row by that height plus the wash, which keeps the newest
+  message fully scrollable above the glass.
+- `MessageComposer` takes `surface="floating"`, which drops the page-coloured
+  band behind the pill and the expanded card. Their own translucent token
+  surface, border and shadow are what make the composer read as a floating
+  layer; chat is the only caller that opts in.
+- `ComposerFade` stacks `bg-background` bands (almost clear at the top to
+  solid at the bottom) over the composer's height plus 40pt. It fades the
+  transcript out before the composer's gutters without pulling in a gradient
+  dependency, and it is `pointerEvents="none"` so scrolling and taps pass
+  through.
+- Keyboard: `KeyboardAvoidingView` keeps `behavior="padding"`, so the
+  overlay rides up with the keyboard while the list shrinks with the same
+  container.
+
 ## Localization
 
 New copy is limited to `issues.empty.title` (“No tasks here” / “这里没有任务”
