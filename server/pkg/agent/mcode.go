@@ -31,18 +31,20 @@ var mcodeBlockedArgs = map[string]blockedArgMode{
 // MiniMax Code owns its Runtime, Session, permission, and questionnaire loops;
 // this adapter only maps the shared ACP stream into Multica's Backend contract.
 //
-// The current public ACP surface deliberately declares loadSession:false and
-// does not expose session-scoped model selection. Resume therefore returns a
-// typed rejection so the daemon can retry on a fresh session, and model choice
-// stays managed by MiniMax Code. If a later version advertises loadSession,
-// the standard session/load path below begins working without a compatibility
-// guess or a version-string gate.
+// The current public ACP surface deliberately declares loadSession:false.
+// Resume therefore returns a typed rejection so the daemon can retry on a
+// fresh session. If a later version advertises loadSession, the standard
+// session/load path below begins working without a compatibility guess or a
+// version-string gate.
 type mcodeBackend struct {
 	cfg Config
 }
 
 var mcodeReaderDrainGrace = 2 * time.Second
 var mcodeSessionStartupReadyDelay = 100 * time.Millisecond
+
+// mcodeSupplementTimeout bounds the wait for a `mcode/session/steer` acknowledgement.
+var mcodeSupplementTimeout = 8 * time.Second
 
 var errMcodeProcessExited = errors.New("mcode process exited")
 
@@ -73,6 +75,73 @@ func (s *mcodeMessageStream) close() {
 	}
 	s.closed = true
 	close(s.ch)
+}
+
+// mcodeSupplementSession exposes MCode's `mcode/session/steer` ACP extension
+// only while the matching session/prompt request is in flight. MCode refuses a
+// steer no admitted prompt turn can take, so the window closes as soon as the
+// prompt answers.
+//
+// Observed contract (mcode 0.7.4): `mcode/session/steer {sessionId, text}`
+// answers `{"turnId": "...", "mode": "steered"}` and the running turn folds the
+// message in; a real run steered mid-turn answered mode=steered and the turn's
+// final reply carried the steered instruction.
+type mcodeSupplementSession struct {
+	client    *hermesClient
+	mu        sync.RWMutex
+	sessionID string
+	active    atomic.Bool
+}
+
+func (s *mcodeSupplementSession) stop() { s.active.Store(false) }
+
+func (s *mcodeSupplementSession) ready() bool {
+	if !s.active.Load() {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.sessionID != ""
+}
+
+func (s *mcodeSupplementSession) send(ctx context.Context, text string) error {
+	if !s.active.Load() {
+		return fmt.Errorf("mcode: %w", ErrSupplementTurnEnded)
+	}
+	s.mu.RLock()
+	sessionID := s.sessionID
+	s.mu.RUnlock()
+	if sessionID == "" {
+		return fmt.Errorf("mcode session is not ready for steering")
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, mcodeSupplementTimeout)
+	defer cancel()
+	response, err := s.client.request(rpcCtx, "mcode/session/steer", map[string]any{
+		"sessionId": sessionID,
+		"text":      text,
+	})
+	if err != nil {
+		// MCode answers -32602 when no admitted prompt turn can take the
+		// message, which is the turn-ended case rather than a rejection.
+		var rpcErr *acpRPCError
+		if errors.As(err, &rpcErr) && rpcErr.Code == -32602 {
+			return fmt.Errorf("mcode: %w (%v)", ErrSupplementTurnEnded, err)
+		}
+		return fmt.Errorf("mcode/session/steer failed: %w", err)
+	}
+	// A JSON-RPC frame alone is not proof of delivery: only mode=steered on a
+	// named turn means the running turn accepted the message.
+	var result struct {
+		TurnID string `json:"turnId"`
+		Mode   string `json:"mode"`
+	}
+	if err := json.Unmarshal(response, &result); err != nil {
+		return fmt.Errorf("mcode/session/steer returned an invalid result: %w", err)
+	}
+	if result.Mode != "steered" || result.TurnID == "" {
+		return fmt.Errorf("mcode/session/steer did not steer the running turn: %s", strings.TrimSpace(string(response)))
+	}
+	return nil
 }
 
 func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
@@ -143,6 +212,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	var streamingCurrentTurn atomic.Bool
 	promptDone := make(chan hermesPromptResult, 1)
 	activity := make(chan struct{}, 1)
+	supplements := &mcodeSupplementSession{}
 
 	c := &hermesClient{
 		cfg:          b.cfg,
@@ -175,6 +245,8 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			}
 		},
 	}
+
+	supplements.client = c
 
 	readerDone := make(chan struct{})
 	go func() {
@@ -233,6 +305,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			cwd = "."
 		}
 
+		var sessionOptions json.RawMessage
 		if opts.ResumeSessionID != "" {
 			if !mcodeLoadSessionSupported(initResult) {
 				finalStatus = "failed"
@@ -275,6 +348,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				return
 			}
 			sessionID, _ = resolveResumedSessionID(opts.ResumeSessionID, result)
+			sessionOptions = result
 		} else {
 			if err := mcodeWaitForSessionStartup(runCtx); err != nil {
 				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/new", err)
@@ -291,6 +365,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				return
 			}
 			sessionID = extractACPSessionID(result)
+			sessionOptions = result
 			if sessionID == "" {
 				resCh <- Result{
 					Status:     "failed",
@@ -302,16 +377,63 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 
 		c.sessionID = sessionID
+		supplements.mu.Lock()
+		supplements.sessionID = sessionID
+		supplements.mu.Unlock()
 		if opts.SystemPrompt != "" {
 			b.cfg.Logger.Debug("mcode ignoring ExecOptions.SystemPrompt; using cwd-scoped AGENTS.md", "cwd", opts.Cwd)
 		}
+		// A model switch rewrites the session's config options, and MCode's
+		// effort option depends on the model, so the switch response is what
+		// describes the session from here on.
+		stateIsCurrent := true
+		if opts.Model != "" && !looksLikeMcodeModelID(opts.Model) {
+			// A model id from another runtime was never a choice for MCode — an
+			// agent moved here, or a stale manual entry — so the session keeps
+			// the CLI default instead of failing on a value nobody meant here.
+			b.cfg.Logger.Warn("mcode ignoring a model id that is not a MCode model value; using the CLI default", "model", opts.Model)
+		} else if opts.Model != "" {
+			switched, err := c.request(runCtx, "session/set_config_option", map[string]any{
+				"sessionId": sessionID,
+				"configId":  "model",
+				"value":     opts.Model,
+			})
+			if err != nil {
+				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/set_config_option", err)
+				if finalStatus == "failed" {
+					// The member picked this model, so name it and say how to
+					// recover rather than surfacing a raw RPC error.
+					finalError = fmt.Sprintf("mcode rejected model %q: %v; pick another model or clear it to use the CLI default", opts.Model, err)
+				}
+				if setupFailureWithholdsSessionID(opts) {
+					sessionID = ""
+				}
+				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
+				return
+			}
+			if hasACPConfigOptions(switched) {
+				sessionOptions = switched
+			} else {
+				stateIsCurrent = false
+			}
+		}
+		applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
+			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
 		streamingCurrentTurn.Store(true)
-		_, err = c.request(runCtx, "session/prompt", map[string]any{
+		// Steering opens only once the prompt is on the wire and closes as
+		// soon as it answers, so a supplement can never target setup or a
+		// finished turn.
+		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": prompt},
 			},
+		}, func() {
+			if opts.EnableTaskSupplement {
+				supplements.active.Store(true)
+			}
 		})
+		supplements.stop()
 		if err != nil {
 			finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/prompt", err)
 			if opts.ResumeSessionID != "" && isACPSessionNotFound(err) {
@@ -363,7 +485,19 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 	}()
 
-	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+	session := &Session{Messages: msgStream.ch, Result: resCh}
+	if opts.EnableTaskSupplement {
+		session.Supplement = supplements.send
+		session.SupplementReady = supplements.ready
+	}
+	return session, nil
+}
+
+// looksLikeMcodeModelID reports whether a model string can be a MCode model
+// config value. Those are `m:<provider>:<model>:v:<variant>`; anything else
+// belongs to another runtime.
+func looksLikeMcodeModelID(model string) bool {
+	return strings.HasPrefix(model, "m:")
 }
 
 func mcodeLoadSessionSupported(result json.RawMessage) bool {

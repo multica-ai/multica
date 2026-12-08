@@ -1,4 +1,5 @@
 export { AppRail } from "./app-rail";
+export { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 export { AppBottomBar } from "./bottom-bar";
 export { AppShellProvider, useAppShell } from "./app-shell-context";
 export { CompactNavSheet } from "./compact-nav-sheet";

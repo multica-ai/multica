@@ -16,6 +16,7 @@ import {
   RefreshCw,
 } from "@multica/ui/icons";
 import { ApiError, errorCode } from "@multica/core/api";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
   useChangeWorkspacePlan,
@@ -31,6 +32,9 @@ import {
   listCheckoutHeldInvites,
   memberLimitKeys,
   memberLimitOptions,
+  appCallUsageKeys,
+  appCallUsageOptions,
+  resolveAppCallRow,
   formatStorageBytes,
   resolveStorageRow,
   storageUsageKeys,
@@ -45,7 +49,9 @@ import {
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { invitationListOptions } from "@multica/core/workspace/queries";
 import type {
+  Invitation,
   PurchaseWorkspaceSeatsRequest,
   WorkspacePlanChangePreview,
   WorkspaceSeatPurchasePreview,
@@ -102,6 +108,7 @@ import {
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { AppCallsLimitRow } from "./app-calls-limit-row";
 import {
   hasActiveWorkspaceSeatCapacity,
   resolveAutopilotUsage,
@@ -112,6 +119,7 @@ import { formatStripeMinorAmount } from "./billing-format";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
 import { BillingTrialSection } from "./billing-trial-section";
+import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
 import { settingsHref } from "./settings-navigation";
 
 export { formatStripeMinorAmount } from "./billing-format";
@@ -128,15 +136,25 @@ function latestHeldCheckoutAt(invites: HeldInvite[]): number | null {
   );
 }
 
+/**
+ * Pending member and admin invitations that have not expired: Cloud reserves a
+ * paid seat for each at checkout. Guest invitations never take a seat.
+ */
+export function countPendingSeatInvitations(invitations: Invitation[], now: number): number {
+  return invitations.filter(
+    (inv) =>
+      inv.status === "pending" &&
+      inv.role !== "guest" &&
+      Date.parse(inv.expires_at) > now,
+  ).length;
+}
+
 /** Brings the plan cards into view, as a settings deep link would. */
 function scrollToUpgrade() {
   const target = document.querySelector<HTMLElement>(
     `[${SETTINGS_ANCHOR_ATTR}="${UPGRADE_SECTION_ANCHOR}"]`,
   );
-  const reduceMotion =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  target?.scrollIntoView?.({ block: "start", behavior: reduceMotion ? "auto" : "smooth" });
+  target?.scrollIntoView?.({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
 }
 const SEAT_PURCHASE_POLL_TIMEOUT_MS = 2 * 60_000;
 const SEAT_PURCHASE_PREVIEW_DEBOUNCE_MS = 800;
@@ -234,13 +252,24 @@ function BillingTabContent() {
   const navigation = useNavigation();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
-  const returnResultParam = parseReturnResult(
-    navigation.searchParams.get("result"),
-  );
-  const returnSessionId = navigation.searchParams.get("session_id");
-  const callbackKey =
+  const hasReturnParams =
     navigation.searchParams.has("result") ||
-    navigation.searchParams.has("session_id")
+    navigation.searchParams.has("session_id");
+  // Cloud stamps every Stripe return with the workspace it authorized. A
+  // return URL configured with a fixed workspace slug lands here for every
+  // workspace, so a return that belongs to another one is handed to
+  // /billing/return, which opens the workspace that started it.
+  const returnWorkspaceId = navigation.searchParams.get("workspace_id");
+  const returnBelongsElsewhere =
+    hasReturnParams && !!wsId && !!returnWorkspaceId && returnWorkspaceId !== wsId;
+  const returnResultParam = returnBelongsElsewhere
+    ? null
+    : parseReturnResult(navigation.searchParams.get("result"));
+  const returnSessionId = returnBelongsElsewhere
+    ? null
+    : navigation.searchParams.get("session_id");
+  const callbackKey =
+    hasReturnParams && !returnBelongsElsewhere
       ? `${navigation.searchParams.get("result") ?? ""}:${returnSessionId ?? ""}`
       : null;
   const [returnState, setReturnState] = useState<{
@@ -321,6 +350,16 @@ function BillingTabContent() {
     inputKey: string;
     attempts: number;
   } | null>(null);
+  // Set when a purchase was refused because another seat purchase or plan
+  // change holds the subscription. The refetched summary would otherwise start
+  // a new quote at once and replace that explanation; the user retries by
+  // editing the seat count or reopening the dialog.
+  const seatPurchaseBlockedRef = useRef(false);
+  const blockSeatPurchase = () => {
+    seatPurchaseBlockedRef.current = true;
+    // A quote already in flight must not clear the explanation either.
+    seatPreviewInputRef.current = "";
+  };
   const consumedCallbackKeyRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
   // The invitation Members held back for the checkout this page is about to
@@ -358,6 +397,7 @@ function BillingTabContent() {
   const [heldInvitesToConfirm, setHeldInvitesToConfirm] = useState<HeldInvite[]>([]);
   const memberLimitQuery = useQuery(memberLimitOptions(wsId));
   const storageUsageQuery = useQuery(storageUsageOptions(wsId));
+  const appCallUsageQuery = useQuery(appCallUsageOptions(wsId));
 
   useEffect(() => {
     checkoutIntentRef.current = null;
@@ -382,6 +422,19 @@ function BillingTabContent() {
     setActionError(null);
     setSeatPurchaseMessage(null);
   }, [wsId]);
+
+  useEffect(() => {
+    if (!returnBelongsElsewhere) return;
+    const forward = new URLSearchParams();
+    for (const key of ["workspace_id", "result", "session_id"]) {
+      const value = navigation.searchParams.get(key);
+      if (value) forward.set(key, value);
+    }
+    const destination = `/billing/return?${forward.toString()}`;
+    if (consumedCallbackKeyRef.current === destination) return;
+    consumedCallbackKeyRef.current = destination;
+    navigation.replace(destination);
+  }, [navigation, returnBelongsElsewhere]);
 
   // Consume Stripe callback params once, then remove them with replace so a
   // refresh, copied URL, or settings-tab round trip cannot replay a banner or
@@ -434,6 +487,14 @@ function BillingTabContent() {
           : false,
   });
   const refetchSummary = summaryQuery.refetch;
+  // Checkout charges a seat for every pending member or admin invitation
+  // (MUL-10573), so the confirmation has to count them. Only people who can
+  // check out read the list; it is admin-only on the server.
+  const canCheckout = summaryQuery.data?.availableActions.checkout === true;
+  const invitationsQuery = useQuery({
+    ...invitationListOptions(wsId),
+    enabled: canCheckout && wsId.length > 0,
+  });
   useEffect(() => {
     if (awaitingHeldCheckoutAt === null) return;
     // Electron can regain focus from the system browser without a visibility change.
@@ -451,9 +512,9 @@ function BillingTabContent() {
   const dashboardHistoryLimit = entitlements?.limits.dashboardHistoryDays;
   const dashboardHistoryDays =
     dashboardHistoryLimit?.mode === "limited" ? dashboardHistoryLimit.limit : null;
-  // A confirmed upgrade or seat purchase changes the storage limit; the
-  // entitlement already carries the new one, and this refreshes the usage
-  // read behind it.
+  // A confirmed upgrade or seat purchase changes the storage and app call
+  // limits; the entitlement already carries the new ones, and this refreshes
+  // the usage reads behind them.
   const subscriptionVersion = summaryQuery.data?.entitlement.version;
   const seenSubscriptionVersionRef = useRef(subscriptionVersion);
   useEffect(() => {
@@ -461,6 +522,7 @@ function BillingTabContent() {
     seenSubscriptionVersionRef.current = subscriptionVersion;
     if (seen === undefined || subscriptionVersion === undefined || seen === subscriptionVersion) return;
     void queryClient.invalidateQueries({ queryKey: storageUsageKeys.all(wsId) });
+    void queryClient.invalidateQueries({ queryKey: appCallUsageKeys.all(wsId) });
   }, [queryClient, subscriptionVersion, wsId]);
   // Checkout is done once paid seats are in effect. Neither the plan nor
   // Checkout going away proves it: a trial already reports Business, and a
@@ -573,7 +635,7 @@ function BillingTabContent() {
   ]);
 
   useEffect(() => {
-    if (!seatPurchaseOpen) return;
+    if (!seatPurchaseOpen || seatPurchaseBlockedRef.current) return;
     const value = additionalSeatsInput.trim();
     const additionalSeats = /^\d+$/.test(value) ? Number(value) : 0;
     const currentSeats = summaryQuery.data?.seatCapacity?.purchased ?? null;
@@ -1168,6 +1230,7 @@ function BillingTabContent() {
         seatPurchaseIntentRef.current = null;
         setSeatPreview(null);
         if (purchaseErrorCode === "seat_purchase_in_progress") {
+          blockSeatPurchase();
           setSeatPurchaseError(
             t(($) => $.workspace.seat_purchase.in_progress),
           );
@@ -1178,6 +1241,7 @@ function BillingTabContent() {
           purchaseErrorCode === "plan_change_in_progress" ||
           purchaseErrorCode === "plan_change_unresolved"
         ) {
+          blockSeatPurchase();
           setSeatPurchaseError(
             purchaseErrorCode === "plan_change_unresolved"
               ? t(($) => $.workspace.seat_purchase.plan_change_unresolved)
@@ -1216,6 +1280,7 @@ function BillingTabContent() {
   const handleSeatPurchaseOpenChange = (open: boolean) => {
     if (!open && purchaseSeatsMutation.isPending) return;
     setSeatPurchaseOpen(open);
+    seatPurchaseBlockedRef.current = false;
     seatPreviewCapacityRetryRef.current = null;
     setSeatPreviewRefreshing(false);
     if (!open) {
@@ -1265,8 +1330,9 @@ function BillingTabContent() {
           <AlertDescription>
             <p>{t(($) => $.workspace.load_failed.description)}</p>
             <Button
-              className="mt-3 h-11"
+              className="mt-3"
               variant="outline"
+              size="sm"
               onClick={() => void summaryQuery.refetch()}
             >
               <RefreshCw />
@@ -1285,6 +1351,9 @@ function BillingTabContent() {
   const graceUntilValue = summaryQuery.data?.graceUntil ?? null;
   const graceUntil = formatDate(graceUntilValue, locale);
   const actualSeats = summaryQuery.data?.humanMembers ?? entitlements.seats;
+  const pendingSeatInvitations = invitationsQuery.data
+    ? countPendingSeatInvitations(invitationsQuery.data, Date.now())
+    : null;
   const seatCapacity = summaryQuery.data?.seatCapacity ?? null;
   const usedSeats = seatCapacity?.used ?? actualSeats;
   const billedSeats = seatCapacity?.purchased ?? null;
@@ -1313,6 +1382,11 @@ function BillingTabContent() {
     storageUsageQuery.data,
     storageUsageQuery.isError,
     entitlements?.limits.storageBytes,
+  );
+  const appCallRow = resolveAppCallRow(
+    appCallUsageQuery.data,
+    appCallUsageQuery.isError,
+    entitlements?.limits.appToolCalls,
   );
   // This month's add-on runs, already part of the limit Cloud reports.
   const autopilotAddon = summaryQuery.data?.autopilotAddon ?? null;
@@ -1343,6 +1417,24 @@ function BillingTabContent() {
     portalMutation.isPending ||
     purchaseSeatsMutation.isPending ||
     changePlanMutation.isPending;
+  // Checkout applies the discount exactly when Cloud sends it; the end check
+  // only hides it once a cached price list outlives the window.
+  const launchDiscount =
+    pricesQuery.data?.launchDiscount &&
+    Date.parse(pricesQuery.data.launchDiscount.endsAt) > Date.now()
+      ? pricesQuery.data.launchDiscount
+      : null;
+  const launchDiscountNote = launchDiscount
+    ? isFirstYearDiscount(launchDiscount)
+      ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+      : t(($) => $.workspace.upgrade.launch_discount_yearly, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+    : null;
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
     const price = pricesQuery.data?.[plan][interval] ?? null;
     if (!price || price.intervalCount !== 1) return null;
@@ -1383,7 +1475,9 @@ function BillingTabContent() {
   const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
     pro: [
       t(($) => $.workspace.upgrade.features.pro_members),
+      t(($) => $.workspace.upgrade.features.pro_guests),
       t(($) => $.workspace.upgrade.features.pro_autopilots),
+      t(($) => $.workspace.upgrade.features.pro_app_calls),
       t(($) => $.workspace.upgrade.features.pro_storage),
       t(($) => $.workspace.upgrade.features.pro_dashboard),
     ],
@@ -1392,7 +1486,9 @@ function BillingTabContent() {
       t(($) => $.workspace.upgrade.features.business_access),
       t(($) => $.workspace.upgrade.features.business_apps),
       t(($) => $.workspace.upgrade.features.business_autopilots),
-      t(($) => $.workspace.upgrade.features.business_reports),
+      t(($) => $.workspace.upgrade.features.business_app_calls),
+      t(($) => $.workspace.upgrade.features.business_storage),
+      t(($) => $.workspace.upgrade.features.business_dashboard),
     ],
   };
   const availablePlanChange = resolvePlanChangeTarget(summaryQuery.data);
@@ -1712,7 +1808,7 @@ function BillingTabContent() {
               }
             >
               <Button
-                className="h-11 w-full sm:w-auto"
+                size="sm"
                 variant={
                   availablePlanChange === "business" ? "default" : "outline"
                 }
@@ -1752,7 +1848,7 @@ function BillingTabContent() {
               {planChangeHold.state === "confirming" &&
               summaryQuery.data?.availableActions.checkPlanChange === true ? (
                 <Button
-                  className="h-11 w-full sm:w-auto"
+                  size="sm"
                   variant="outline"
                   aria-busy={checkPlanChangeMutation.isPending}
                   disabled={checkPlanChangeMutation.isPending || isMutating}
@@ -1791,7 +1887,7 @@ function BillingTabContent() {
           <SettingsCard>
             <div className="space-y-5 p-4 sm:p-5">
               <div
-                className="inline-flex w-full rounded-lg border border-surface-border p-1 sm:w-auto"
+                className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
                 role="group"
                 aria-label={t(($) => $.workspace.upgrade.interval_label)}
               >
@@ -1800,15 +1896,26 @@ function BillingTabContent() {
                     key={value}
                     type="button"
                     aria-pressed={interval === value}
-                    className="min-h-11 flex-1 rounded-md px-4 text-body font-medium text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-surface-selected aria-pressed:text-surface-selected-foreground aria-pressed:shadow-sm sm:min-w-32"
+                    className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:bg-input/60 sm:flex-none"
                     onClick={() => {
                       setInterval(value);
                       checkoutIntentRef.current = null;
                     }}
                   >
-                    {value === "month"
-                      ? t(($) => $.workspace.upgrade.monthly)
-                      : t(($) => $.workspace.upgrade.yearly)}
+                    {value === "month" ? (
+                      t(($) => $.workspace.upgrade.monthly)
+                    ) : (
+                      <span className="inline-flex items-center justify-center gap-1.5">
+                        {t(($) => $.workspace.upgrade.yearly)}
+                        {launchDiscount ? (
+                          <Badge variant="secondary" className="bg-brand/10 text-brand tabular-nums">
+                            {t(($) => $.workspace.upgrade.launch_discount_badge, {
+                              percent: launchDiscount.percentOff,
+                            })}
+                          </Badge>
+                        ) : null}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1846,6 +1953,11 @@ function BillingTabContent() {
                             {unitPrice}
                           </p>
                         ) : null}
+                        {interval === "year" && unitPrice && launchDiscountNote ? (
+                          <p className="text-label text-brand" data-slot="launch-discount">
+                            {launchDiscountNote}
+                          </p>
+                        ) : null}
                       </div>
                       <ul className="flex-1 space-y-2">
                         {planFeatures[plan].map((feature) => (
@@ -1862,7 +1974,7 @@ function BillingTabContent() {
                         ))}
                       </ul>
                       <Button
-                        className="h-11 w-full"
+                        className="w-full"
                         variant={recommended ? "default" : "outline"}
                         disabled={isMutating}
                         onClick={() => openPlainCheckoutConfirm(plan)}
@@ -1941,7 +2053,8 @@ function BillingTabContent() {
             >
               {!portalUnavailable ? (
                 <Button
-                  className="h-11 w-full sm:w-auto"
+                  size="sm"
+                  variant="outline"
                   disabled={isMutating}
                   onClick={() => void handlePortal()}
                 >
@@ -2111,6 +2224,14 @@ function BillingTabContent() {
                 </div>
               )}
             </SettingsRow>
+          ) : null}
+          {appCallRow ? (
+            <AppCallsLimitRow
+              wsId={wsId}
+              row={appCallRow}
+              retrying={appCallUsageQuery.isFetching}
+              onRetry={() => void appCallUsageQuery.refetch()}
+            />
           ) : null}
           {autopilotAddon ? (
             <SettingsRow
@@ -2300,7 +2421,7 @@ function BillingTabContent() {
                   {t(($) => $.workspace.seats.not_subscribed)}
                 </span>
               ) : (
-                <div className="flex flex-col gap-2 sm:items-end">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
                   <span className="tabular-nums">
                     {t(($) => $.workspace.seats.seat_count, {
                       count: billedSeats,
@@ -2308,8 +2429,9 @@ function BillingTabContent() {
                   </span>
                   {canAddSeats ? (
                     <Button
-                      className="h-11 w-full sm:w-auto"
                       type="button"
+                      variant="outline"
+                      size="sm"
                       disabled={isMutating}
                       onClick={() => handleSeatPurchaseOpenChange(true)}
                     >
@@ -2444,7 +2566,6 @@ function BillingTabContent() {
               </label>
               <Input
                 id="workspace-additional-seats"
-                className="h-11"
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -2452,6 +2573,7 @@ function BillingTabContent() {
                 value={additionalSeatsInput}
                 disabled={purchaseSeatsMutation.isPending}
                 onChange={(event) => {
+                  seatPurchaseBlockedRef.current = false;
                   seatPreviewCapacityRetryRef.current = null;
                   setSeatPreviewRefreshing(false);
                   setAdditionalSeatsInput(event.currentTarget.value);
@@ -2512,6 +2634,9 @@ function BillingTabContent() {
                   </span>
                 </div>
                 <p className="text-caption leading-5 text-muted-foreground">
+                  {t(($) => $.workspace.seat_purchase.renewal_note)}
+                </p>
+                <p className="text-caption leading-5 text-muted-foreground">
                   {t(($) => $.workspace.seat_purchase.tax_notice)}
                 </p>
               </div>
@@ -2521,7 +2646,6 @@ function BillingTabContent() {
             <Button
               type="button"
               variant="outline"
-              className="h-11"
               disabled={purchaseSeatsMutation.isPending}
               onClick={() => handleSeatPurchaseOpenChange(false)}
             >
@@ -2529,7 +2653,6 @@ function BillingTabContent() {
             </Button>
             <Button
               type="button"
-              className="h-11"
               disabled={
                 !seatPreview ||
                 formattedSeatProration === null ||
@@ -2684,7 +2807,6 @@ function BillingTabContent() {
             <Button
               type="button"
               variant="outline"
-              className="h-11"
               disabled={changePlanMutation.isPending}
               onClick={() => handlePlanChangeOpenChange(false)}
             >
@@ -2692,7 +2814,6 @@ function BillingTabContent() {
             </Button>
             <Button
               type="button"
-              className="h-11"
               disabled={
                 !planChangePreview ||
                 formattedPlanChangeProration === null ||
@@ -2729,14 +2850,31 @@ function BillingTabContent() {
               {t(($) => $.workspace.confirm.title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t(($) => $.workspace.confirm.description, {
-                plan: planLabel(checkoutPlan),
-                interval:
-                  interval === "month"
-                    ? t(($) => $.workspace.upgrade.monthly)
-                    : t(($) => $.workspace.upgrade.yearly),
-                count: actualSeats,
-              })}
+              {pendingSeatInvitations === null
+                ? t(($) => $.workspace.confirm.description_members, {
+                    plan: planLabel(checkoutPlan),
+                    interval:
+                      interval === "month"
+                        ? t(($) => $.workspace.upgrade.monthly)
+                        : t(($) => $.workspace.upgrade.yearly),
+                    count: actualSeats,
+                  })
+                : t(($) => $.workspace.confirm.description, {
+                    plan: planLabel(checkoutPlan),
+                    interval:
+                      interval === "month"
+                        ? t(($) => $.workspace.upgrade.monthly)
+                        : t(($) => $.workspace.upgrade.yearly),
+                    count:
+                      actualSeats + pendingSeatInvitations + (heldInvite ? 1 : 0),
+                  })}
+              {pendingSeatInvitations ? (
+                <span className="mt-2 block">
+                  {t(($) => $.workspace.confirm.pending, {
+                    pending: pendingSeatInvitations,
+                  })}
+                </span>
+              ) : null}
               {heldInvite ? (
                 <span className="mt-2 block">
                   {t(($) => $.workspace.confirm.held_invite, {
@@ -2748,13 +2886,11 @@ function BillingTabContent() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel
-              className="h-11"
               disabled={checkoutMutation.isPending}
             >
               {t(($) => $.workspace.actions.cancel)}
             </AlertDialogCancel>
             <AlertDialogAction
-              className="h-11"
               disabled={checkoutMutation.isPending}
               onClick={() => void handleCheckout()}
             >

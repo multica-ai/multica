@@ -1,0 +1,139 @@
+---
+title: DingTalk Bot
+description: Conecte um agente ao DingTalk e delegue tarefas a ele diretamente em DMs ou chats em grupo.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Depois de conectar um [agente](/agents) ao DingTalk, os membros do espaço de trabalho do agente podem enviar DMs ao bot, mencioná-lo com `@` em um grupo ou usar o comando `/issue` para criar uma [tarefa](/issues) do Multica diretamente. As conversas e os registros de execução são salvos no espaço de trabalho do Multica.
+
+<Callout type="info">
+A integração com o DingTalk é [mantida pela comunidade](/community-maintained) e não possui SLA oficial de suporte. Relate problemas no [GitHub Issues](https://github.com/multica-ai/multica/issues).
+</Callout>
+
+## Conectar o bot
+
+O proprietário do agente ou um proprietário/administrador do espaço de trabalho pode conectar o agente ao DingTalk. Cada agente corresponde a um DingTalk Bot.
+
+<Steps>
+<Step>
+
+### Crie um robô em modo Stream [#1-create-a-stream-mode-robot]
+
+1. Crie um **enterprise internal app** na [DingTalk Open Platform](https://open-dev.dingtalk.com).
+2. Ative o recurso de robô e defina **Message Receiving Mode** como **Stream Mode**.
+
+</Step>
+<Step>
+
+### Conceda permissões ao robô [#2-grant-permissions-to-the-robot]
+
+A permissão **Robot Message Sending** (`qyapi_robot_sendmsg`) é adicionada por padrão. Para exibir o nome do bot no Multica, adicione manualmente a permissão **DingTalk Group Basic Information Management** (`qyapi_chat_manage`).
+
+</Step>
+<Step>
+
+### Obtenha as credenciais do aplicativo [#3-get-the-application-credentials]
+
+Abra a página **Credentials & Basic Information** e copie o **Client ID (AppKey)** e o **Client Secret (AppSecret)**.
+
+</Step>
+<Step>
+
+### Conecte o agente ao DingTalk [#4-connect-the-agent-to-dingtalk]
+
+1. Volte ao Multica e abra **Agentes → _seu agente_ → Mensageria**.
+2. Clique em **Adicionar canal de mensageria** e escolha **DingTalk**.
+3. Informe o **AppKey** e o **AppSecret** e envie.
+
+</Step>
+<Step>
+
+### Vincule suas contas do DingTalk e do Multica [#5-link-your-dingtalk-and-multica-accounts]
+
+Envie uma DM ao bot no DingTalk ou mencione-o com `@` em um grupo para acionar uma solicitação de vínculo. O bot envia a você um link em uma DM (válido por cerca de 15 minutos); abra-o, e o vínculo estará concluído quando a mensagem de sucesso aparecer.
+
+</Step>
+</Steps>
+
+## Delegue trabalho ao agente no DingTalk
+
+### Mensagens diretas
+
+Envie uma mensagem ao bot. Quando o agente terminar, ele responderá com o resultado na DM.
+
+### Chats em grupo
+
+Adicione o bot a um grupo do DingTalk e envie `@your-bot <message>`. Cada mensagem de acompanhamento precisa de uma nova menção com `@`; o bot processa apenas mensagens que o mencionam com `@`.
+
+### Enviar imagens, arquivos, mensagens de voz e vídeos
+
+Em uma mensagem direta, você pode enviar imagens, arquivos, mensagens de voz e vídeos. O Multica os anexa ao chat para que o agente possa abri-los.
+
+- Imagens: PNG, JPEG, GIF, WebP ou BMP, com até 10 MB cada. Uma mensagem leva no máximo 4 imagens ao agente; as imagens excedentes não são anexadas.
+- Arquivos, mensagens de voz e vídeos: até 20 MB cada. Qualquer tipo de arquivo é aceito.
+- Em uma mensagem de voz, o agente também recebe a transcrição feita pelo reconhecimento de fala do DingTalk.
+
+Quando algo não pode ser anexado, o bot responde com o motivo e o agente é informado de que o item está faltando.
+
+Em chats em grupo, texto e imagens funcionam quando você menciona o bot com `@`. O DingTalk não permite mencionar um bot com `@` ao enviar um arquivo, uma mensagem de voz ou um vídeo, então esses itens nunca chegam ao bot a partir de um grupo: envie-os em uma mensagem direta. Citar um arquivo em um grupo entrega ao agente apenas o nome do arquivo.
+
+Em mensagens de grupo que combinam texto e imagens, o texto gerado pela menção com `@` também é enviado ao agente como parte da mensagem. Para remover o nome do bot dele, adicione a permissão **DingTalk Group Basic Information Management** (`qyapi_chat_manage`).
+
+### Continuar a conversa com uma mensagem citada
+
+Use a ação de citar do DingTalk para selecionar uma mensagem e digite sua entrada atual. Em grupos, você ainda precisa mencionar o bot com `@`. O Multica adiciona o conteúdo citado suportado fornecido pelo callback do DingTalk antes da sua mensagem atual como contexto para o agente. Um `/issue`, `/new` ou `/clear` dentro da citação é tratado como conteúdo citado, e não como um comando do turno atual. Arquivos, mensagens de voz e vídeos citados são anexados quando o DingTalk os fornece. Um histórico de chat mesclado citado chega apenas como título e resumo.
+
+### Encaminhar mensagens ao bot
+
+Mensagens encaminhadas, históricos de chat mesclados e cartões compartilhados chegam ao agente como contexto marcado como encaminhado. Um comando como `/issue` dentro de um conteúdo encaminhado não é executado.
+
+Em um histórico de chat mesclado, o agente recebe, em ordem, as mensagens de texto e as imagens incorporadas a elas. O DingTalk não fornece aos bots as imagens, mensagens de voz, vídeos e arquivos enviados separadamente em um histórico mesclado; o agente vê um marcador no lugar deles. Encaminhe esses itens um a um. Em um cartão de documento compartilhado, o agente recebe apenas o link.
+
+### Feedback de processamento de mensagens
+
+Após receber uma mensagem do DingTalk, o Multica tenta adicionar a reação `RogerThat` do DingTalk à mensagem original para indicar que ela foi entregue ao agente. Quando o agente termina e a resposta chega ao DingTalk, `RogerThat` é substituída por `Done`. Se a execução for cancelada, `RogerThat` é removida.
+
+As reações dependem da API do DingTalk e podem não ser atualizadas imediatamente. Confira a resposta do bot e o registro de execução no Multica ao verificar o resultado.
+
+### Criar uma tarefa com `/issue`
+
+Envie `/issue <title>` ou `/issue <title>{newline}<detailed description>` para criar uma nova tarefa no Multica e atribuí-la automaticamente ao agente vinculado ao bot. Imagens na mesma mensagem e anexos de uma mensagem citada também são adicionados à tarefa como anexos. Diferente das mensagens comuns de chat, o comando `/issue` não deixa registro no [Chat](/chat) do Multica.
+
+### Iniciar um novo Chat com `/new`
+
+Envie `/new` para criar um novo Chat vazio no Multica e direcionar as mensagens seguintes do DingTalk para ele. Envie `/new <message>` para criar o Chat e usar essa mensagem como seu primeiro turno. O Chat anterior continua salvo e utilizável no Multica.
+
+### Limpar o contexto atual com `/clear`
+
+Envie `/clear` para manter o Chat atual do Multica enquanto aplica um novo contexto visível para o agente à próxima mensagem. Envie `/clear <message>` para usar essa mensagem como primeiro turno após o limite. O histórico completo do Chat continua visível no Multica.
+
+## Gerenciar conexões
+
+- Em **Agentes → _seu agente_ → Mensageria**, o proprietário do agente e os proprietários/administradores do espaço de trabalho podem conectar o agente ao DingTalk ou desconectá-lo. Depois de conectado, essa página exibe o nome do bot, os grupos do DingTalk nos quais ele processou mensagens com sucesso e seus dados de status de atividade nesses grupos. Qualquer membro do espaço de trabalho com acesso de leitura ao agente pode ver essas informações. Grupos sem mensagens processadas com sucesso nos últimos 90 dias ficam em **Inativo há muito tempo** e são carregados ao expandir.
+- **Configurações → Mensageria** lista os agentes conectados que você pode visualizar, agrupados por plataforma. Selecione um agente para abrir sua seção **Mensageria**, ver a atividade do bot em grupos ou gerenciar a conexão. Após a desconexão, o bot deixa de receber mensagens, enquanto o registro de instalação é mantido para auditoria. Proprietários/administradores do espaço de trabalho também podem esquecer um grupo. Isso remove o grupo da lista sem excluir conversas nem mensagens. O grupo volta a aparecer se um membro do espaço de trabalho com uma conta do DingTalk vinculada mencionar o bot com `@` ali novamente e o Multica aceitar a mensagem.
+
+## Configuração de auto-hospedagem [#self-hosting-setup]
+
+Usuários do Multica Cloud podem pular esta seção. Uma implantação auto-hospedada precisa primeiro definir uma chave para criptografar o `AppSecret` do DingTalk:
+
+```dotenv
+MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
+```
+
+Gere uma com:
+
+```bash
+openssl rand -base64 32
+```
+
+Reinicie o serviço de API e depois conecte o DingTalk. Guarde essa chave permanentemente: se ela for perdida ou substituída diretamente, os tokens existentes não poderão ser descriptografados e a conexão precisará ser configurada novamente. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_DINGTALK_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
+
+As URLs de vínculo de conta usam `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN` quando não definida. A URL deve apontar para um endereço do Multica acessível aos membros.
+
+## Próximos passos
+
+- [Integrações de chat](/channels) — como funcionam o motor de Canais, as sessões e a autorização
+- [Agentes](/agents) · [Chat](/chat) · [Tarefas](/issues)
+- [Variáveis de ambiente](/environment-variables) — referência completa de configuração para auto-hospedagem

@@ -13,7 +13,6 @@
       "next_run": "Next run",
       "created": "Created"
     },
-    "last_run_empty": "--",
     "no_matches": "No autopilots match",
     "retry": "Retry"
   },
@@ -321,7 +320,6 @@
     "toast_update_partial": "Autopilot updated, but schedule failed to save",
     "toast_update_partial_with_reason": "Autopilot updated, but schedule failed to save: {{reason}}",
     "toast_update_failed": "Failed to update autopilot",
-    "section_agent": "Agent",
     "section_assignee": "Assignee",
     "select_agent": "Select agent",
     "select_assignee": "Select agent or squad",
@@ -331,10 +329,8 @@
     "section_output_mode": "Output mode",
     "section_subscribers": "Subscribers",
     "subscribers_hint": "Auto-subscribed to every issue this autopilot creates",
-    "subscribers_empty": "No subscribers — add a teammate to notify them on every run",
     "subscribers_add": "Add subscriber",
     "subscribers_search_placeholder": "Search members by name...",
-    "subscribers_no_results": "No matching members",
     "subscribers_remove_tooltip": "Remove",
     "section_schedule": "Schedule",
     "section_trigger_kind": "Trigger",
@@ -544,7 +540,6 @@
     "cancel": "Cancel",
     "confirm": "Turn off",
     "disabling": "Turning off...",
-    "batch_result": "Turned off: {{succeeded}}. Failed: {{failed}}.",
     "scopes": {
       "active": "Waiting or running",
       "all": "All wakeups",

@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # un zip, en JSON pour la CI
 pnpm theme:preview path/to/paper --out preview   # preview/light.png et preview/dark.png
 ```
 
-`theme:check` signale les erreurs de manifeste, le CSS bloqué, les variables non publiques, les familles de polices génériques et le contraste dans les deux modes, chacun avec sa ligne dans `theme.css`, et se termine avec le code 1 en cas d'erreur. Les avertissements, comme une couleur qu'il ne sait pas résoudre, ne le font pas échouer.
+`theme:check` signale les erreurs de manifeste, le CSS bloqué, les variables non publiques, les familles de polices génériques et le contraste dans les deux modes, chacun avec sa ligne dans `theme.css`, et se termine avec le code 1 en cas d'erreur. Les avertissements, comme une couleur qu'il ne sait pas résoudre ou un `--accent` trop proche de `--popover` pour distinguer la ligne sélectionnée dans les sélecteurs, ne le font pas échouer.
 
 `theme:preview` produit les captures que montre la boutique : une liste de tâches à côté d'une tâche ouverte, construite avec les styles de l'app, avec le thème à ses options par défaut.
 

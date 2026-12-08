@@ -96,6 +96,12 @@ func TestAntigravityToolInputNormalization(t *testing.T) {
 		{"shell command", "run_command", map[string]any{"CommandLine": "echo hello", "Cwd": "/workspace"}, map[string]any{"Cwd": "/workspace", "command": "echo hello"}},
 		{"file read", "view_file", map[string]any{"AbsolutePath": "/workspace/a.go"}, map[string]any{"file_path": "/workspace/a.go"}},
 		{
+			name: "file read by path", tool: "read_file",
+			input: map[string]any{"Path": "/workspace/a.go", "StartLine": 1, "EndLine": 20},
+			want:  map[string]any{"file_path": "/workspace/a.go", "StartLine": 1, "EndLine": 20},
+		},
+		{"file edit by path", "edit_file", map[string]any{"Path": "/workspace/a.go"}, map[string]any{"file_path": "/workspace/a.go"}},
+		{
 			name: "file write", tool: "write_to_file",
 			input: map[string]any{"TargetFile": "/workspace/a.go", "CodeContent": "package main\n"},
 			want:  map[string]any{"file_path": "/workspace/a.go", "content": "package main\n"},
@@ -139,7 +145,7 @@ func TestAntigravityToolInputNormalization(t *testing.T) {
 		{"empty path retained", "view_file", map[string]any{"AbsolutePath": ""}, map[string]any{"AbsolutePath": ""}},
 		{"canonical fields win", "run_command", map[string]any{"CommandLine": "other", "command": "original", "AbsolutePath": "other", "file_path": "original"}, map[string]any{"CommandLine": "other", "command": "original", "AbsolutePath": "other", "file_path": "original"}},
 		{"explicit canonical null retained", "run_command", map[string]any{"CommandLine": "other", "command": nil}, map[string]any{"CommandLine": "other", "command": nil}},
-		{"invalid aliases ignored", "custom", map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": ""}, map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": ""}},
+		{"invalid aliases ignored", "custom", map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": "", "Path": ""}, map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": "", "Path": ""}},
 		{"unknown parameters retained", "custom", map[string]any{"custom": true}, map[string]any{"custom": true}},
 		{"missing parameters", "run_command", nil, nil},
 	}

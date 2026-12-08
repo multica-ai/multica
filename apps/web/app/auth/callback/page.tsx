@@ -1,14 +1,22 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { sanitizeNextUrl, useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { paths, resolvePostAuthDestination } from "@multica/core/paths";
 import { api } from "@multica/core/api";
 import { createLogger } from "@multica/core/logger";
-import { validateCliCallback, redirectToCliCallback } from "@multica/views/auth";
+import {
+  CliAuthorizeCard,
+  validateCliCallback,
+  redirectToCliCallback,
+  peekGoogleOAuthState,
+  consumeGoogleOAuthState,
+  buildDesktopCallbackUrl,
+} from "@multica/views/auth";
 import {
   Card,
   CardHeader,
@@ -20,9 +28,22 @@ import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "@multica/views/i18n";
 import { Loader2 } from "@multica/ui/icons";
 import { CliCallbackError } from "@/features/auth/cli-callback-error";
+import { setLoggedInCookie } from "@/features/auth/auth-cookie";
 import { callbackErrorFrom, type CallbackError } from "./callback-error";
 
 const authLogger = createLogger("auth.callback");
+
+interface PendingCliAuth {
+  token: string;
+  email: string;
+  callbackUrl: string;
+  cliState: string;
+}
+
+interface DesktopHandoffState {
+  token: string;
+  nonce?: string;
+}
 
 function CallbackContent() {
   const { t } = useT("auth");
@@ -30,8 +51,20 @@ function CallbackContent() {
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const loginWithGoogle = useAuthStore((s) => s.loginWithGoogle);
+  const allowPrivateCliCallback = useConfigStore(
+    (s) => s.allowPrivateCliCallback,
+  );
+  const configStatus = useConfigStore((s) => s.configStatus);
   const [error, setError] = useState<CallbackError | null>(null);
-  const [desktopToken, setDesktopToken] = useState<string | null>(null);
+  const [desktopHandoff, setDesktopHandoff] =
+    useState<DesktopHandoffState | null>(null);
+  const [pendingCliAuth, setPendingCliAuth] = useState<PendingCliAuth | null>(
+    null,
+  );
+  const [cliAuthorizing, setCliAuthorizing] = useState(false);
+  // Single-use OAuth codes must only be exchanged once even if React StrictMode
+  // re-invokes mount effects in development.
+  const exchangedCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
     const code = searchParams.get("code");
@@ -51,33 +84,51 @@ function CallbackContent() {
       return;
     }
 
-    const state = searchParams.get("state") || "";
-    const stateParts = state.split(",");
-    const isDesktop = stateParts.includes("platform:desktop");
-    const nextPart = stateParts.find((p) => p.startsWith("next:"));
-    // Strip "next:" prefix, then drop anything that isn't a safe relative path
-    // so an attacker-controlled `state=next:https://evil` cannot redirect here.
-    const nextUrl = sanitizeNextUrl(nextPart ? nextPart.slice(5) : null);
+    if (exchangedCodeRef.current === code) {
+      return;
+    }
 
-    // CLI callback params — carried across the Google OAuth round-trip so
-    // headless/WSL2 `multica login` can receive the JWT after browser-based
-    // Google auth completes.
-    const cliCallbackPart = stateParts.find((p) => p.startsWith("cli_callback:"));
-    const cliStatePart = stateParts.find((p) => p.startsWith("cli_state:"));
-    let cliCallback: string | null = null;
-    let cliState = "";
-    try {
-      if (cliCallbackPart !== undefined) {
-        cliCallback = decodeURIComponent(cliCallbackPart.slice("cli_callback:".length));
-        if (!validateCliCallback(cliCallback)) {
-          setError({ kind: "invalid_cli_callback" });
-          return;
-        }
-      }
-      if (cliStatePart !== undefined) {
-        cliState = decodeURIComponent(cliStatePart.slice("cli_state:".length));
-      }
-    } catch {
+    const stateParam = searchParams.get("state");
+    const peeked = peekGoogleOAuthState(stateParam);
+    if (!peeked) {
+      exchangedCodeRef.current = code;
+      authLogger.warn("Google OAuth callback rejected due to missing or mismatched state");
+      setError({ kind: "invalid_state" });
+      return;
+    }
+
+    if (
+      peeked.cliCallback &&
+      !validateCliCallback(peeked.cliCallback, {
+        allowPrivateIps: allowPrivateCliCallback,
+      }) &&
+      (configStatus === "idle" || configStatus === "loading") &&
+      validateCliCallback(peeked.cliCallback, { allowPrivateIps: true })
+    ) {
+      return;
+    }
+
+    exchangedCodeRef.current = code;
+
+    const oauthState = consumeGoogleOAuthState(stateParam);
+    if (!oauthState) {
+      authLogger.warn("Google OAuth callback state could not be consumed");
+      setError({ kind: "invalid_state" });
+      return;
+    }
+
+    const isDesktop = oauthState.platform === "desktop";
+    const desktopNonce = oauthState.desktopNonce;
+    const nextUrl = sanitizeNextUrl(oauthState.next ?? null);
+    const cliCallback = oauthState.cliCallback ?? null;
+    const cliState = oauthState.cliState ?? "";
+
+    if (
+      cliCallback !== null &&
+      !validateCliCallback(cliCallback, {
+        allowPrivateIps: allowPrivateCliCallback,
+      })
+    ) {
       setError({ kind: "invalid_cli_callback" });
       return;
     }
@@ -85,12 +136,17 @@ function CallbackContent() {
     const redirectUri = `${window.location.origin}/auth/callback`;
 
     if (cliCallback) {
-      // CLI login flow: exchange the Google code for a JWT, then redirect the
-      // token back to the CLI's local HTTP listener (e.g. WSL2 host).
+      // CLI login flow: exchange the Google code for a JWT, then require
+      // explicit user confirmation showing the callback host before redirecting.
       api
         .googleLogin(code, redirectUri)
-        .then(({ token }) => {
-          redirectToCliCallback(cliCallback, token, cliState);
+        .then(({ token, user }) => {
+          setPendingCliAuth({
+            token,
+            email: user?.email ?? "",
+            callbackUrl: cliCallback,
+            cliState,
+          });
         })
         .catch((err) => {
           authLogger.error("CLI Google OAuth callback failed", err);
@@ -101,8 +157,8 @@ function CallbackContent() {
       api
         .googleLogin(code, redirectUri)
         .then(({ token }) => {
-          setDesktopToken(token);
-          window.location.href = `multica://auth/callback?token=${encodeURIComponent(token)}`;
+          setDesktopHandoff({ token, nonce: desktopNonce });
+          window.location.href = buildDesktopCallbackUrl(token, desktopNonce);
         })
         .catch((err) => {
           authLogger.error("Desktop Google OAuth callback failed", err);
@@ -160,13 +216,22 @@ function CallbackContent() {
           setError(callbackErrorFrom(err));
         });
     }
-  }, [searchParams, loginWithGoogle, router, qc]);
+  }, [
+    searchParams,
+    loginWithGoogle,
+    router,
+    qc,
+    allowPrivateCliCallback,
+    configStatus,
+  ]);
 
   const errorDescription = (() => {
     if (!error) return null;
     switch (error.kind) {
       case "invalid_cli_callback":
         return null;
+      case "invalid_state":
+        return t(($) => $.web.callback.invalid_state);
       case "raw":
         return error.text;
       case "missing_code":
@@ -188,7 +253,30 @@ function CallbackContent() {
     }
   })();
 
-  if (desktopToken) {
+  if (pendingCliAuth) {
+    return (
+      <CliAuthorizeCard
+        email={pendingCliAuth.email}
+        callbackUrl={pendingCliAuth.callbackUrl}
+        loading={cliAuthorizing}
+        onAuthorize={() => {
+          setCliAuthorizing(true);
+          setLoggedInCookie();
+          redirectToCliCallback(
+            pendingCliAuth.callbackUrl,
+            pendingCliAuth.token,
+            pendingCliAuth.cliState,
+          );
+        }}
+        secondaryLabel={t(($) => $.cli.cancel)}
+        onSecondaryAction={() => {
+          router.push(paths.login());
+        }}
+      />
+    );
+  }
+
+  if (desktopHandoff) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Card className="w-full max-w-sm">
@@ -204,7 +292,10 @@ function CallbackContent() {
             <Button
               variant="outline"
               onClick={() => {
-                window.location.href = `multica://auth/callback?token=${encodeURIComponent(desktopToken)}`;
+                window.location.href = buildDesktopCallbackUrl(
+                  desktopHandoff.token,
+                  desktopHandoff.nonce,
+                );
               }}
             >
               {t(($) => $.web.desktop_handoff.open_button)}

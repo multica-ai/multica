@@ -481,7 +481,7 @@ func probeServer(baseURL string) serverProbeResult {
 		return serverProbeResult{}
 	}
 
-	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: cli.DefaultTransport()}).Do(req)
 	if err != nil {
 		return serverProbeResult{}
 	}
