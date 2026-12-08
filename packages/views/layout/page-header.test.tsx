@@ -143,6 +143,22 @@ describe("PageHeader base chrome", () => {
     expect(header).not.toHaveClass(WINDOW_TITLE_BAR_CLASS);
   });
 
+  // Windows has no controls at the start of the row, so there is no inset to
+  // apply. The row must then keep the page's own gutter rather than lose it to
+  // an inline padding of zero.
+  it("keeps the page gutter when there are no controls at the row's start", () => {
+    const header = renderHeader(
+      <WindowTitleBarProvider value={{ leadingInset: 0, captionOverlay: true }}>
+        <PageHeader>
+          <h1>MUL-1</h1>
+        </PageHeader>
+      </WindowTitleBarProvider>,
+    );
+
+    expect(header.style.paddingLeft).toBe("");
+    expect(header).toHaveClass(PAGE_GUTTER);
+  });
+
   // A page with a panel beside its header does not reach the window's
   // top-right corner, so the row must not reserve room for controls that are
   // over that panel instead.

@@ -60,7 +60,10 @@ export const CAPTION_BUTTON_GAP_PX = 8;
 export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
   return {
     WebkitAppRegion: "drag",
-    paddingLeft: titleBar.leadingInset,
+    // Only a window with native controls at the row's start overrides the
+    // row's own gutter; an inline padding would otherwise replace it, so a
+    // zero inset would strip the page's left padding entirely.
+    ...(titleBar.leadingInset > 0 ? { paddingLeft: titleBar.leadingInset } : {}),
     ...(titleBar.captionOverlay === false
       ? {}
       : // Windows draws its caption buttons over the client area at the end of

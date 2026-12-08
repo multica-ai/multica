@@ -491,8 +491,12 @@ html[data-sidebar-resizing="true"] {
  * its top-right corner, which is where this sidebar starts. Drop its content
  * below the 48px header row so the title bar reads as one row across the whole
  * window. The offset is static, so it neither animates nor follows the toggle
- * transition. */
-[data-right-sidebar-panel][data-below-title-bar="true"] {
+ * transition.
+ *
+ * On the panel's child, not the panel itself: the scroll area below is
+ * `h-full`, which resolves against the panel's content box, so a padding on
+ * the panel would be outside that box and move nothing. */
+[data-right-sidebar-panel][data-below-title-bar="true"] > * {
   padding-top: 3rem;
 }
 
