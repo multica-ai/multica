@@ -342,9 +342,9 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 	details, _ := json.Marshal(map[string]any{
 		"agent_id":       uuidToString(locked.ID),
 		"agent_name":     locked.Name,
-		"added_keys":     plan.added,
-		"removed_keys":   plan.removed,
-		"changed_keys":   plan.overwritten,
+		"added_keys":     result.Added,
+		"removed_keys":   result.Removed,
+		"changed_keys":   result.Overwritten,
 		"preserved_keys": []string{},
 		"batch":          true,
 	})

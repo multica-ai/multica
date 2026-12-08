@@ -1090,6 +1090,7 @@
     "duplicate_key": "\"{{key}}\" が重複しています。",
     "preview_heading": "適用後",
     "preview_failed": "プレビューを読み込めませんでした。もう一度お試しください。",
+    "preview_retry": "再試行",
     "chip_added": "追加",
     "chip_overwritten": "上書き",
     "chip_removed": "削除",

@@ -162,6 +162,21 @@ describe("AgentBulkEnvDialog", () => {
     expect((screen.getByLabelText("value") as HTMLInputElement).value).toBe("sk-secret");
   });
 
+  it("shows why the preview failed and retries on request", async () => {
+    batchSpy.mockRejectedValueOnce(new Error("at most 200 agents per request"));
+    renderDialog();
+    fillRow("API_KEY", "sk-secret");
+
+    expect(await screen.findByText("at most 200 agents per request")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Apply to 0 agents" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Apply to 2 agents" });
+    expect(screen.queryByText("at most 200 agents per request")).toBeNull();
+  });
+
   it("flags an invalid name and does not ask the server", async () => {
     renderDialog();
     fillRow("1BAD-NAME", "x");

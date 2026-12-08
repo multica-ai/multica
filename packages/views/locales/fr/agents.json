@@ -1123,6 +1123,7 @@
     "duplicate_key": "« {{key}} » apparaît deux fois.",
     "preview_heading": "Après application",
     "preview_failed": "Impossible de charger l'aperçu. Réessayez.",
+    "preview_retry": "Réessayer",
     "chip_added": "ajoutée",
     "chip_overwritten": "remplacée",
     "chip_removed": "retirée",

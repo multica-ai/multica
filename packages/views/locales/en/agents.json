@@ -1123,6 +1123,7 @@
     "duplicate_key": "\"{{key}}\" is listed twice.",
     "preview_heading": "After applying",
     "preview_failed": "Couldn't load the preview. Try again.",
+    "preview_retry": "Retry",
     "chip_added": "added",
     "chip_overwritten": "overwritten",
     "chip_removed": "removed",

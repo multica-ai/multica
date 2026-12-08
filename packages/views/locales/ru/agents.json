@@ -1189,6 +1189,7 @@
     "duplicate_key": "«{{key}}» указано дважды.",
     "preview_heading": "После применения",
     "preview_failed": "Не удалось загрузить предпросмотр. Повторите попытку.",
+    "preview_retry": "Повторить",
     "chip_added": "добавлена",
     "chip_overwritten": "перезаписана",
     "chip_removed": "удалена",

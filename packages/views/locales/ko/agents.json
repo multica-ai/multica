@@ -1090,6 +1090,7 @@
     "duplicate_key": "\"{{key}}\"이(가) 중복되었습니다.",
     "preview_heading": "적용 후",
     "preview_failed": "미리 보기를 불러오지 못했습니다. 다시 시도하세요.",
+    "preview_retry": "다시 시도",
     "chip_added": "추가",
     "chip_overwritten": "덮어쓰기",
     "chip_removed": "삭제",

@@ -65,7 +65,10 @@ export function agentEnvBatchPreviewOptions(
         dry_run: true,
       }),
     staleTime: 0,
-    gcTime: 60 * 1000,
+    // A dry run describes env as it was when asked. Keep none once the dialog
+    // that asked is gone, so reopening it after an apply never shows a stale
+    // preview while the new one loads.
+    gcTime: 0,
     refetchOnWindowFocus: false,
   });
 }

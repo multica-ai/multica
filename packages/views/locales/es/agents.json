@@ -1123,6 +1123,7 @@
     "duplicate_key": "\"{{key}}\" aparece dos veces.",
     "preview_heading": "Después de aplicar",
     "preview_failed": "No se pudo cargar la vista previa. Inténtalo de nuevo.",
+    "preview_retry": "Reintentar",
     "chip_added": "añadida",
     "chip_overwritten": "sobrescrita",
     "chip_removed": "quitada",

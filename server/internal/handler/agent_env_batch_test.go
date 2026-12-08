@@ -239,6 +239,26 @@ func TestBatchUpdateAgentEnv_WorkspaceAdminReachesAnyAgent(t *testing.T) {
 	if got := readAgentEnvForTest(t, agentID); len(got) != 0 {
 		t.Fatalf("expected API_KEY removed, got %v", got)
 	}
+
+	// Key lists the change did not touch are recorded as [], not null, like
+	// preserved_keys.
+	var details string
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT details::text FROM activity_log
+		WHERE workspace_id = $1 AND action = 'agent_env_updated' AND details->>'agent_id' = $2
+		ORDER BY created_at DESC LIMIT 1
+	`, testWorkspaceID, agentID).Scan(&details); err != nil {
+		t.Fatalf("expected agent_env_updated activity row: %v", err)
+	}
+	var audit map[string]any
+	if err := json.Unmarshal([]byte(details), &audit); err != nil {
+		t.Fatalf("decode audit details: %v", err)
+	}
+	for _, field := range []string{"added_keys", "changed_keys", "preserved_keys"} {
+		if list, ok := audit[field].([]any); !ok || len(list) != 0 {
+			t.Errorf("audit %s = %#v; want []", field, audit[field])
+		}
+	}
 }
 
 // TestBatchUpdateAgentEnv_AgentActorRejected mirrors the single-agent

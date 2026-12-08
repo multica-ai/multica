@@ -1123,6 +1123,7 @@
     "duplicate_key": "\"{{key}}\" aparece duas vezes.",
     "preview_heading": "Depois de aplicar",
     "preview_failed": "Não foi possível carregar a prévia. Tente novamente.",
+    "preview_retry": "Tentar novamente",
     "chip_added": "adicionada",
     "chip_overwritten": "sobrescrita",
     "chip_removed": "removida",

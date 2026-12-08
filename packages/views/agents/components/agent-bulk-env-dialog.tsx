@@ -115,7 +115,25 @@ export function AgentBulkEnvDialog({
     placeholderData: keepPreviousData,
   });
   const previewCurrent =
-    ready && settledMatches && !preview.isPlaceholderData && !!preview.data && !preview.data.unconfirmed;
+    ready &&
+    settledMatches &&
+    !preview.isError &&
+    !preview.isPlaceholderData &&
+    !!preview.data &&
+    !preview.data.unconfirmed;
+  // A rejected dry run (a 400 naming a limit, a 5xx, a dropped connection) or
+  // a response that could not be read leaves Apply disabled; say why and let
+  // the user ask again instead of leaving an empty preview.
+  const previewError =
+    ready && settledMatches
+      ? preview.isError
+        ? preview.error instanceof Error && preview.error.message
+          ? preview.error.message
+          : t(($) => $.bulk_env.preview_failed)
+        : preview.data?.unconfirmed
+          ? t(($) => $.bulk_env.preview_failed)
+          : null
+      : null;
   const resultsById = useMemo(() => {
     const map = new Map<string, BatchAgentEnvResult>();
     if (ready && preview.data) {
@@ -365,10 +383,20 @@ export function AgentBulkEnvDialog({
                 />
               ))}
             </ul>
-            {preview.data?.unconfirmed && (
-              <p className="text-caption text-destructive">
-                {t(($) => $.bulk_env.preview_failed)}
-              </p>
+            {previewError && (
+              <div className="flex items-center justify-between gap-3" role="alert">
+                <p className="min-w-0 text-caption text-destructive">{previewError}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={preview.isFetching}
+                  onClick={() => void preview.refetch()}
+                >
+                  {preview.isFetching && <Loader2 className="size-3.5 animate-spin" />}
+                  {t(($) => $.bulk_env.preview_retry)}
+                </Button>
+              </div>
             )}
           </section>
         </div>

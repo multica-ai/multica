@@ -1090,6 +1090,7 @@
     "duplicate_key": "\"{{key}}\" 重复了。",
     "preview_heading": "应用后",
     "preview_failed": "预览加载失败，请重试。",
+    "preview_retry": "重试",
     "chip_added": "新增",
     "chip_overwritten": "覆盖",
     "chip_removed": "删除",
