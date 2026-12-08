@@ -26,6 +26,7 @@ export const enPricingCopy: PricingDict = {
         { label: "Unlimited agents, runtimes, squads, and skills" },
         { label: "Unlimited issues, projects, and run history" },
         { label: "200 autopilot runs / month" },
+        { label: "100 app calls / month" },
         { label: "1 GB file storage" },
         { label: "30-day usage dashboard" },
       ],
@@ -39,8 +40,9 @@ export const enPricingCopy: PricingDict = {
       includes: "Everything in Free, plus",
       features: [
         { label: "Unlimited members" },
-        { label: "Free guests who don't take a seat" },
+        { label: "Up to 5 free guests per member" },
         { label: "1,000 autopilot runs / member / month" },
+        { label: "500 app calls / member / month" },
         { label: "10 GB storage per member" },
         { label: "90-day usage dashboard" },
         { label: "Multica Cloud credits", soon: true },
@@ -56,11 +58,10 @@ export const enPricingCopy: PricingDict = {
       includes: "Everything in Pro, plus",
       features: [
         { label: "Private projects" },
-        { label: "Agent and runtime access by member or team" },
-        { label: "Team app accounts and approval rules" },
-        { label: "Google sign-in enforcement and domain auto-join" },
-        { label: "Per-member usage and cost reports" },
+        { label: "Agent and runtime access for specific members" },
+        { label: "Team app accounts" },
         { label: "3,000 autopilot runs / member / month" },
+        { label: "1,500 app calls / member / month" },
         { label: "100 GB storage per member" },
         { label: "365-day usage dashboard" },
       ],
@@ -102,7 +103,7 @@ export const enPricingCopy: PricingDict = {
         title: "Team",
         rows: [
           { label: "Members", cells: ["Up to 5", "Unlimited", "Unlimited", "Unlimited"] },
-          { label: "Guests", hint: "View and comment, free, no seat", cells: [false, true, true, true] },
+          { label: "Guests", hint: "View and comment, free, no seat", cells: [false, "5 / member", "5 / member", "Custom"] },
           { label: "Issues, projects, and run history", cells: ["Unlimited", "Unlimited", "Unlimited", "Unlimited"] },
           { label: "File storage", cells: ["1 GB", "10 GB / member", "100 GB / member", "Custom"] },
         ],
@@ -118,6 +119,11 @@ export const enPricingCopy: PricingDict = {
             cells: ["200 / month", "1,000 / member / mo", "3,000 / member / mo", "Custom"],
           },
           { label: "Extra autopilot runs", cells: [false, "$10 per 1,000", "$10 per 1,000", "Custom"] },
+          {
+            label: "App calls",
+            hint: "Calls agents make in connected apps",
+            cells: ["100 / month", "500 / member / mo", "1,500 / member / mo", "Custom"],
+          },
           { label: "Multica Cloud credits", soon: true, cells: [false, "Included", "More included", "Custom"] },
         ],
       },
@@ -125,24 +131,21 @@ export const enPricingCopy: PricingDict = {
         title: "Insights",
         rows: [
           { label: "Usage dashboard history", cells: ["30 days", "90 days", "365 days", "Custom"] },
-          { label: "Per-member usage and cost, CSV export", cells: [false, false, true, true] },
         ],
       },
       {
         title: "Access and control",
         rows: [
           { label: "Private projects", cells: [false, false, true, true] },
-          { label: "Agent access for specific members or teams", cells: [false, false, true, true] },
+          { label: "Agent access for specific members", cells: [false, false, true, true] },
           { label: "Runtime sharing with specific members", cells: [false, false, true, true] },
-          { label: "Team app accounts and approval rules", cells: [false, false, true, true] },
+          { label: "Team app accounts", cells: [false, false, true, true] },
         ],
       },
       {
         title: "Security and admin",
         rows: [
           { label: "Admin roles", cells: [true, true, true, true] },
-          { label: "Google sign-in enforcement", cells: [false, false, true, true] },
-          { label: "Domain auto-join", cells: [false, false, true, true] },
           { label: "SAML SSO and SCIM", cells: [false, false, false, true] },
           { label: "Audit log", cells: [false, false, false, true] },
           { label: "Data retention, deletion, and IP allowlist", cells: [false, false, false, true] },
@@ -175,12 +178,17 @@ export const enPricingCopy: PricingDict = {
       {
         question: "Who are guests?",
         answer:
-          "People who only need to follow along. Guests can view and comment on the projects you share with them, don't take a seat, and are free on Pro and Business.",
+          "People who only need to follow along. Guests can view and comment on the projects you share with them and don't take a seat. Pro and Business include up to 5 free guests per paid member.",
       },
       {
         question: "What happens when the trial ends?",
         answer:
-          "New workspaces get 14 days of Business without a credit card. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading.",
+          "New workspaces get 14 days of Business without a credit card, and existing workspaces can start the same trial from Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading.",
+      },
+      {
+        question: "How are seats billed?",
+        answer:
+          "Pro and Business are billed per member. Members and pending invitations each take a seat; guests and agents don't. Seats added mid-cycle are prorated. When someone leaves, their seat stays available until the renewal, which then bills only the seats in use. Nothing is refunded mid-cycle.",
       },
       {
         question: "How does the launch offer work?",

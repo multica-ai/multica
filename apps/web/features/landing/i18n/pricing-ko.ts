@@ -24,8 +24,9 @@ export const koPricingCopy: PricingDict = {
       features: [
         { label: "멤버 최대 5명" },
         { label: "에이전트, 런타임, 스쿼드, 스킬 무제한" },
-        { label: "이슈, 프로젝트, 실행 기록 무제한" },
+        { label: "태스크, 프로젝트, 실행 기록 무제한" },
         { label: "오토파일럿 실행 월 200회" },
+        { label: "앱 호출 월 100회" },
         { label: "파일 저장 공간 1 GB" },
         { label: "사용량 대시보드 30일" },
       ],
@@ -39,8 +40,9 @@ export const koPricingCopy: PricingDict = {
       includes: "Free의 모든 기능, 그리고",
       features: [
         { label: "멤버 무제한" },
-        { label: "좌석을 쓰지 않는 무료 게스트" },
+        { label: "멤버당 최대 5명의 무료 게스트" },
         { label: "오토파일럿 실행 멤버당 월 1,000회" },
+        { label: "앱 호출 멤버당 월 500회" },
         { label: "멤버당 10 GB 저장 공간" },
         { label: "사용량 대시보드 90일" },
         { label: "Multica Cloud 크레딧", soon: true },
@@ -56,11 +58,10 @@ export const koPricingCopy: PricingDict = {
       includes: "Pro의 모든 기능, 그리고",
       features: [
         { label: "비공개 프로젝트" },
-        { label: "멤버나 팀별로 에이전트와 런타임 공유" },
-        { label: "팀 앱 계정과 승인 규칙" },
-        { label: "Google 로그인 강제와 도메인 자동 참여" },
-        { label: "멤버별 사용량과 비용 보고서" },
+        { label: "특정 멤버에게 에이전트와 런타임 공유" },
+        { label: "팀 앱 계정" },
         { label: "오토파일럿 실행 멤버당 월 3,000회" },
+        { label: "앱 호출 멤버당 월 1,500회" },
         { label: "멤버당 100 GB 저장 공간" },
         { label: "사용량 대시보드 365일" },
       ],
@@ -102,8 +103,8 @@ export const koPricingCopy: PricingDict = {
         title: "팀",
         rows: [
           { label: "멤버", cells: ["최대 5명", "무제한", "무제한", "무제한"] },
-          { label: "게스트", hint: "보기와 댓글만, 무료, 좌석 미사용", cells: [false, true, true, true] },
-          { label: "이슈, 프로젝트, 실행 기록", cells: ["무제한", "무제한", "무제한", "무제한"] },
+          { label: "게스트", hint: "보기와 댓글만, 무료, 좌석 미사용", cells: [false, "멤버당 5명", "멤버당 5명", "맞춤 견적"] },
+          { label: "태스크, 프로젝트, 실행 기록", cells: ["무제한", "무제한", "무제한", "무제한"] },
           { label: "파일 저장 공간", cells: ["1 GB", "멤버당 10 GB", "멤버당 100 GB", "맞춤 견적"] },
         ],
       },
@@ -118,6 +119,11 @@ export const koPricingCopy: PricingDict = {
             cells: ["월 200회", "멤버당 월 1,000회", "멤버당 월 3,000회", "맞춤 견적"],
           },
           { label: "오토파일럿 추가 실행", cells: [false, "1,000회당 $10", "1,000회당 $10", "맞춤 견적"] },
+          {
+            label: "앱 호출",
+            hint: "연결된 앱에서 에이전트가 하는 호출",
+            cells: ["월 100회", "멤버당 월 500회", "멤버당 월 1,500회", "맞춤 견적"],
+          },
           { label: "Multica Cloud 크레딧", soon: true, cells: [false, "포함", "더 많이 포함", "맞춤 견적"] },
         ],
       },
@@ -125,24 +131,21 @@ export const koPricingCopy: PricingDict = {
         title: "분석",
         rows: [
           { label: "사용량 대시보드 기간", cells: ["30일", "90일", "365일", "맞춤 견적"] },
-          { label: "멤버별 사용량과 비용, CSV 내보내기", cells: [false, false, true, true] },
         ],
       },
       {
         title: "접근 권한과 관리",
         rows: [
           { label: "비공개 프로젝트", cells: [false, false, true, true] },
-          { label: "특정 멤버나 팀에 에이전트 공유", cells: [false, false, true, true] },
+          { label: "특정 멤버에게 에이전트 공유", cells: [false, false, true, true] },
           { label: "특정 멤버에게 런타임 공유", cells: [false, false, true, true] },
-          { label: "팀 앱 계정과 승인 규칙", cells: [false, false, true, true] },
+          { label: "팀 앱 계정", cells: [false, false, true, true] },
         ],
       },
       {
         title: "보안과 관리자",
         rows: [
           { label: "관리자 역할", cells: [true, true, true, true] },
-          { label: "Google 로그인 강제", cells: [false, false, true, true] },
-          { label: "도메인 자동 참여", cells: [false, false, true, true] },
           { label: "SAML SSO와 SCIM", cells: [false, false, false, true] },
           { label: "감사 로그", cells: [false, false, false, true] },
           { label: "데이터 보존·삭제와 IP 허용 목록", cells: [false, false, false, true] },
@@ -169,17 +172,22 @@ export const koPricingCopy: PricingDict = {
       {
         question: "오토파일럿 실행은 무엇을 말하나요?",
         answer:
-          "오토파일럿이 일정이나 트리거로 시작하는 실행 한 번 한 번입니다. 이슈 배정, 채팅, 에이전트 멘션처럼 직접 시작한 실행은 집계하지 않습니다. 실행 횟수는 워크스페이스 안에서 공유되며, Pro와 Business에서는 1,000회를 $10에 추가할 수 있습니다.",
+          "오토파일럿이 일정이나 트리거로 시작하는 실행 한 번 한 번입니다. 태스크 배정, 채팅, 에이전트 멘션처럼 직접 시작한 실행은 집계하지 않습니다. 실행 횟수는 워크스페이스 안에서 공유되며, Pro와 Business에서는 1,000회를 $10에 추가할 수 있습니다.",
       },
       {
         question: "게스트는 누구인가요?",
         answer:
-          "진행 상황만 따라가면 되는 사람입니다. 게스트는 공유받은 프로젝트를 보고 댓글을 달 수 있으며, 좌석을 쓰지 않고 Pro와 Business에서 무료입니다.",
+          "진행 상황만 따라가면 되는 사람입니다. 게스트는 공유받은 프로젝트를 보고 댓글을 달 수 있으며, 좌석을 쓰지 않습니다. Pro와 Business에서는 유료 멤버 1명당 최대 5명까지 무료로 초대할 수 있습니다.",
       },
       {
         question: "체험이 끝나면 어떻게 되나요?",
         answer:
-          "새 워크스페이스는 카드 등록 없이 Business를 14일 동안 쓸 수 있습니다. 체험이 끝나면 요금제를 고르거나 Free로 전환합니다. 데이터는 삭제되지 않고, 이미 설정한 Business 기능은 그대로 유지되며 업그레이드 후 다시 바꿀 수 있습니다.",
+          "새 워크스페이스는 카드 등록 없이 Business를 14일 동안 쓸 수 있고, 기존 워크스페이스도 '결제 및 요금제'에서 같은 체험을 시작할 수 있습니다. 체험이 끝나면 요금제를 고르거나 Free로 전환합니다. 데이터는 삭제되지 않고, 이미 설정한 Business 기능은 그대로 유지되며 업그레이드 후 다시 바꿀 수 있습니다.",
+      },
+      {
+        question: "좌석은 어떻게 청구되나요?",
+        answer:
+          "Pro와 Business는 멤버 단위로 결제합니다. 멤버와 수락 대기 중인 초대는 각각 좌석 1개를 쓰고, 게스트와 에이전트는 쓰지 않습니다. 기간 중간에 추가한 좌석은 남은 기간만큼 일할 계산됩니다. 멤버가 나가도 그 좌석은 다음 갱신까지 계속 쓸 수 있고, 갱신 때는 사용 중인 좌석만 청구됩니다. 기간 중 환불은 없습니다.",
       },
       {
         question: "출시 혜택은 어떻게 받나요?",

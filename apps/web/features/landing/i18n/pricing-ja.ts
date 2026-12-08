@@ -24,8 +24,9 @@ export const jaPricingCopy: PricingDict = {
       features: [
         { label: "メンバー 5 人まで" },
         { label: "エージェント、ランタイム、スクワッド、スキルは無制限" },
-        { label: "Issue、プロジェクト、実行履歴は無制限" },
+        { label: "タスク、プロジェクト、実行履歴は無制限" },
         { label: "オートパイロットの実行 月 200 回" },
+        { label: "アプリ呼び出し 月 100 回" },
         { label: "ファイルストレージ 1 GB" },
         { label: "利用状況ダッシュボード 30 日分" },
       ],
@@ -39,8 +40,9 @@ export const jaPricingCopy: PricingDict = {
       includes: "Free のすべてに加えて",
       features: [
         { label: "メンバー無制限" },
-        { label: "席を使わない無料のゲスト" },
+        { label: "1 人あたり最大 5 人の無料ゲスト" },
         { label: "オートパイロットの実行 1 人あたり月 1,000 回" },
+        { label: "アプリ呼び出し 1 人あたり月 500 回" },
         { label: "1 人あたり 10 GB のストレージ" },
         { label: "利用状況ダッシュボード 90 日分" },
         { label: "Multica Cloud クレジット", soon: true },
@@ -56,11 +58,10 @@ export const jaPricingCopy: PricingDict = {
       includes: "Pro のすべてに加えて",
       features: [
         { label: "非公開プロジェクト" },
-        { label: "エージェントとランタイムをメンバーやチームごとに共有" },
-        { label: "チームのアプリアカウントと承認ルール" },
-        { label: "Google ログインの必須化とドメイン自動参加" },
-        { label: "メンバー別の利用量とコストのレポート" },
+        { label: "エージェントとランタイムを特定のメンバーに共有" },
+        { label: "チームのアプリアカウント" },
         { label: "オートパイロットの実行 1 人あたり月 3,000 回" },
+        { label: "アプリ呼び出し 1 人あたり月 1,500 回" },
         { label: "1 人あたり 100 GB のストレージ" },
         { label: "利用状況ダッシュボード 365 日分" },
       ],
@@ -102,8 +103,8 @@ export const jaPricingCopy: PricingDict = {
         title: "チーム",
         rows: [
           { label: "メンバー", cells: ["5 人まで", "無制限", "無制限", "無制限"] },
-          { label: "ゲスト", hint: "閲覧とコメントのみ、無料、席を使わない", cells: [false, true, true, true] },
-          { label: "Issue、プロジェクト、実行履歴", cells: ["無制限", "無制限", "無制限", "無制限"] },
+          { label: "ゲスト", hint: "閲覧とコメントのみ、無料、席を使わない", cells: [false, "1 人あたり 5 人", "1 人あたり 5 人", "要相談"] },
+          { label: "タスク、プロジェクト、実行履歴", cells: ["無制限", "無制限", "無制限", "無制限"] },
           { label: "ファイルストレージ", cells: ["1 GB", "1 人あたり 10 GB", "1 人あたり 100 GB", "要相談"] },
         ],
       },
@@ -118,6 +119,11 @@ export const jaPricingCopy: PricingDict = {
             cells: ["月 200 回", "1 人あたり月 1,000 回", "1 人あたり月 3,000 回", "要相談"],
           },
           { label: "オートパイロットの追加実行", cells: [false, "1,000 回 $10", "1,000 回 $10", "要相談"] },
+          {
+            label: "アプリ呼び出し",
+            hint: "接続したアプリでエージェントが行う呼び出し",
+            cells: ["月 100 回", "1 人あたり月 500 回", "1 人あたり月 1,500 回", "要相談"],
+          },
           { label: "Multica Cloud クレジット", soon: true, cells: [false, "込み", "さらに多く込み", "要相談"] },
         ],
       },
@@ -125,24 +131,21 @@ export const jaPricingCopy: PricingDict = {
         title: "分析",
         rows: [
           { label: "利用状況ダッシュボードの期間", cells: ["30 日", "90 日", "365 日", "要相談"] },
-          { label: "メンバー別の利用量とコスト、CSV 出力", cells: [false, false, true, true] },
         ],
       },
       {
         title: "アクセスと管理",
         rows: [
           { label: "非公開プロジェクト", cells: [false, false, true, true] },
-          { label: "特定のメンバーやチームにエージェントを共有", cells: [false, false, true, true] },
+          { label: "特定のメンバーにエージェントを共有", cells: [false, false, true, true] },
           { label: "特定のメンバーにランタイムを共有", cells: [false, false, true, true] },
-          { label: "チームのアプリアカウントと承認ルール", cells: [false, false, true, true] },
+          { label: "チームのアプリアカウント", cells: [false, false, true, true] },
         ],
       },
       {
         title: "セキュリティと管理者",
         rows: [
           { label: "管理者ロール", cells: [true, true, true, true] },
-          { label: "Google ログインの必須化", cells: [false, false, true, true] },
-          { label: "ドメイン自動参加", cells: [false, false, true, true] },
           { label: "SAML SSO と SCIM", cells: [false, false, false, true] },
           { label: "監査ログ", cells: [false, false, false, true] },
           { label: "データの保持・削除と IP 許可リスト", cells: [false, false, false, true] },
@@ -170,17 +173,22 @@ export const jaPricingCopy: PricingDict = {
       {
         question: "オートパイロットの実行とは何ですか？",
         answer:
-          "オートパイロットがスケジュールやトリガーで開始する 1 回 1 回の実行です。Issue の割り当て、チャット、エージェントへのメンションなど、自分で開始した実行はカウントされません。回数はワークスペース内で共有され、Pro と Business では 1,000 回 $10 で追加できます。",
+          "オートパイロットがスケジュールやトリガーで開始する 1 回 1 回の実行です。タスクの割り当て、チャット、エージェントへのメンションなど、自分で開始した実行はカウントされません。回数はワークスペース内で共有され、Pro と Business では 1,000 回 $10 で追加できます。",
       },
       {
         question: "ゲストとは誰ですか？",
         answer:
-          "進捗を追うだけの人です。ゲストは共有されたプロジェクトを閲覧してコメントでき、席を使いません。Pro と Business では無料です。",
+          "進捗を追うだけの人です。ゲストは共有されたプロジェクトを閲覧してコメントでき、席を使いません。Pro と Business では、有料メンバー 1 人あたり最大 5 人まで無料で招待できます。",
       },
       {
         question: "トライアルが終わるとどうなりますか？",
         answer:
-          "新しいワークスペースでは、クレジットカードなしで Business を 14 日間使えます。終了後はプランを選ぶか、Free に切り替えます。データは削除されず、設定済みの Business の機能はそのまま有効で、アップグレード後に再び変更できます。",
+          "新しいワークスペースでは、クレジットカードなしで Business を 14 日間使えます。既存のワークスペースも、「請求とプラン」から同じトライアルを始められます。終了後はプランを選ぶか、Free に切り替えます。データは削除されず、設定済みの Business の機能はそのまま有効で、アップグレード後に再び変更できます。",
+      },
+      {
+        question: "席はどのように請求されますか？",
+        answer:
+          "Pro と Business はメンバー単位の料金です。メンバーと承諾待ちの招待はそれぞれ 1 席を使い、ゲストとエージェントは使いません。期間の途中で追加した席は日割りで請求されます。メンバーが抜けても、その席は次の更新まで引き続き使え、更新時には使用中の席の分だけ請求されます。期間途中の返金はありません。",
       },
       {
         question: "リリース特典はどう使えますか？",
