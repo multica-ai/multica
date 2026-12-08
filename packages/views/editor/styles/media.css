@@ -6,6 +6,16 @@
  * fallbacks and editor-specific constraints.
  */
 
+/* Body images share one 640×400 box. A portrait phone screenshot is much
+ * taller than it is wide, so a width-only cap made it run several screens down
+ * the page and hid its content from the editor viewport. The shorter height
+ * cap keeps a tall image small enough to take in at a glance while a landscape
+ * one still uses the full column; neither is upscaled past its pixels. */
+.rich-text-editor {
+  --rte-image-max-width: 640px;
+  --rte-image-max-height: 400px;
+}
+
 /* Images — generic fallback (non-NodeView contexts) */
 .rich-text-editor img {
   max-width: 100%;
@@ -14,13 +24,27 @@
   margin: 0.5rem 0;
 }
 
-/* Editor-only overrides: center the figure inside the NodeView and cap
- * width so an oversize paste doesn't blow out the editor column. */
+/* Editor-only overrides: center the figure inside the NodeView and cap the
+ * box so an oversize paste doesn't blow out the editor column. */
 .rich-text-editor .image-node {
   display: block !important;
   text-align: center;
 }
 
 .rich-text-editor .image-figure {
-  max-width: min(100%, 640px);
+  max-width: min(100%, var(--rte-image-max-width));
+}
+
+/* A sized figure is laid out from its width alone. Cap the height too by
+ * narrowing the figure to `height × aspect` when that is the smaller term,
+ * so the image keeps its aspect ratio instead of stretching. */
+.rich-text-editor .image-figure[data-sized] {
+  width: min(var(--image-width), 100%, var(--rte-image-max-height) * var(--image-aspect));
+}
+
+/* A markdown image with no known pixel size keeps its intrinsic size, capped
+ * on both axes. */
+.rich-text-editor .image-figure:not([data-sized], [data-pending]) .image-content {
+  width: auto;
+  max-height: var(--rte-image-max-height);
 }
