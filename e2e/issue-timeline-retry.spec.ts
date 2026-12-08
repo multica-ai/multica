@@ -30,7 +30,7 @@ test("a failed Activity read can be retried without reopening the issue", async 
     await page.screenshot({ path: test.info().outputPath("activity-error.png") });
 
     failTimeline = false;
-    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
 
     await expect(page.getByText("The saved comment is available again.", { exact: true })).toBeVisible();
     await expect(page.getByText("Could not load activity.", { exact: true })).toBeHidden();

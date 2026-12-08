@@ -649,6 +649,7 @@
   },
   "timeline": {
     "loading": "載入中…",
+    "load_failed": "無法載入動態。",
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 則新評論",
     "quiet_runs_other": "執行了 {{count}} 次，皆未發表評論",

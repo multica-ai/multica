@@ -4604,7 +4604,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 miscomputes total-height on first paint. */}
             {timelineError && (
               <div role="alert" className="mt-4 flex items-center gap-2 text-body">
-                <span className="text-destructive">{t(($) => $.inline_run.load_failed)}</span>
+                <span className="text-destructive">{t(($) => $.timeline.load_failed)}</span>
                 <Button
                   variant="outline"
                   size="sm"
@@ -4612,7 +4612,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   aria-busy={timelineFetching}
                   onClick={() => void refetchTimeline()}
                 >
-                  {t(($) => $.inline_run.try_again)}
+                  {t(($) => $.detail.load_retry)}
                 </Button>
               </div>
             )}

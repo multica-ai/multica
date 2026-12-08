@@ -20,6 +20,7 @@ vi.mock("@multica/core/issues/mutations", () => {
     useDeleteComment: mutation,
     useResolveComment: mutation,
     useToggleCommentReaction: mutation,
+    usePinComment: mutation,
   };
 });
 

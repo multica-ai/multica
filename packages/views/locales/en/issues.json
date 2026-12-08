@@ -660,6 +660,7 @@
   },
   "timeline": {
     "loading": "Loading...",
+    "load_failed": "Could not load activity.",
     "jump_to_latest": "Jump to latest",
     "new_comments_one": "{{count}} new comment",
     "new_comments_other": "{{count}} new comments",
