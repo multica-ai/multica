@@ -64,6 +64,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Pin the comments that matter",
             body: "Open a comment's ⋯ menu or right-click it, then choose Pin to top. Up to three pinned comments sit at the top of Activity; click one to jump to it. Agents read them first.",
           },
+          de: {
+            title: "Wichtige Kommentare anheften",
+            body: "Öffne das ⋯-Menü eines Kommentars oder klicke ihn mit der rechten Maustaste an und wähle Oben anheften. Bis zu drei angeheftete Kommentare stehen oben in der Aktivität; ein Klick springt zum Kommentar. Agenten lesen sie zuerst.",
+          },
           "zh-Hans": {
             title: "置顶关键评论",
             body: "在评论的 ⋯ 菜单或右键菜单中选择「置顶」。每个任务最多置顶三条，显示在「动态」顶部，点击即可跳到原评论。智能体也会先读这些评论。",
@@ -107,6 +111,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Preview issues without leaving chat",
             body: "Hover an issue mentioned in a conversation and choose Preview, or Shift+Click it. It opens beside the chat, and J or K moves to the other issues the conversation mentions.",
           },
+          de: {
+            title: "Aufgaben ansehen, ohne den Chat zu verlassen",
+            body: "Fahre mit der Maus über eine im Chat erwähnte Aufgabe und wähle Vorschau, oder klicke sie mit gedrückter Umschalttaste an. Sie öffnet sich neben dem Chat, und mit J oder K wechselst du zu den anderen Aufgaben, die im Chat erwähnt werden.",
+          },
           "zh-Hans": {
             title: "不离开聊天就能预览任务",
             body: "把鼠标悬停在对话里提到的任务上，点「预览」，或按住 Shift 点击。任务会在聊天旁打开，按 J、K 可切换到对话里提到的其他任务。",
@@ -149,6 +157,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           en: {
             title: "Set environment variables on many agents",
             body: "In Agents, select the agents, then choose Environment variables to set or remove the same variables on all of them. You see what changes for each agent before you apply.",
+          },
+          de: {
+            title: "Umgebungsvariablen für viele Agenten festlegen",
+            body: "Wähle unter Agenten die gewünschten Agenten aus und dann Umgebungsvariablen, um dieselben Variablen bei allen festzulegen oder zu entfernen. Vor dem Anwenden siehst du, was sich bei jedem Agenten ändert.",
           },
           "zh-Hans": {
             title: "一次给多个智能体设置环境变量",
@@ -202,7 +214,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           },
           de: {
             title: "Dokumente mit deinem Team und Agenten schreiben",
-            body: "Klicke in der App-Leiste auf Dokumente, um Notizen, Entscheidungen und Anleitungen festzuhalten. Markiere Text und wähle Kommentieren, um ihn zu besprechen. Erwähne dort einen Agenten mit @, um ihm die Bearbeitung zu übertragen.",
+            body: "Klicke in der App-Leiste auf Doku, um Notizen, Entscheidungen und Anleitungen festzuhalten. Markiere Text und wähle Kommentieren, um ihn zu besprechen. Erwähne dort einen Agenten mit @, um ihm die Bearbeitung zu übertragen.",
           },
           "zh-Hans": {
             title: "和团队、智能体一起写文档",
