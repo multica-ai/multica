@@ -63,7 +63,6 @@ var managedPlatformFlags = []platformFlag{
 	{featureflags.BillingWorkspaceSubscriptions, false},
 	{featureflags.ComposioMCPApps, false},
 	{featureflags.PluginsV1, false},
-	{featureflags.TriageV1, false},
 	{featureflags.LocalSearchIndex, true},
 	{featureflags.IssueDescriptionLive, false},
 	{featureflags.DashboardHistory365d, true},
