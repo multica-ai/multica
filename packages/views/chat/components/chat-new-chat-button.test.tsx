@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent } from "@multica/core/types";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
 
@@ -11,7 +14,7 @@ vi.mock("../../common/actor-avatar", () => ({
   ),
 }));
 
-import { NewChatButton } from "./new-chat-button";
+import { NewChatButton, NewChatMenu } from "./new-chat-button";
 
 const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
 
@@ -137,6 +140,59 @@ describe("NewChatButton", () => {
     fireEvent.click(screen.getByRole("button", { name: NEW_CHAT_LABEL }));
 
     expect(onStart).toHaveBeenCalledWith(agents[0]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("NewChatMenu", () => {
+  const unbound = makeAgent({ id: "unbound", name: "Unbound", owner_id: "user-1", runtime_bound: false });
+
+  function openAddMenu(availableAgents: Agent[]) {
+    const onSelect = vi.fn();
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <DropdownMenu>
+          <DropdownMenuTrigger>Add</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <NewChatMenu
+              agents={availableAgents}
+              userId="user-1"
+              label="New conversation"
+              icon={null}
+              disabled={false}
+              onSelect={onSelect}
+            />
+            <DropdownMenuItem>New folder</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    return onSelect;
+  }
+
+  it.each([
+    { scenario: "no agents", availableAgents: [] },
+    { scenario: "only an unbound agent", availableAgents: [unbound] },
+  ])("keeps folder creation available with $scenario", async ({ availableAgents }) => {
+    openAddMenu(availableAgents);
+
+    const item = await screen.findByRole("menuitem", { name: "New conversation" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "New folder" })).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("opens the agent submenu and reports the chosen agent directly", async () => {
+    const onSelect = openAddMenu([unbound, agents[2]!]);
+    const trigger = await screen.findByRole("menuitem", { name: "New conversation" });
+    fireEvent.click(trigger);
+
+    const item = await screen.findByRole("menuitem", { name: "Beta" });
+    expect(screen.getByRole("menuitem", { name: /Unbound/ })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(item);
+
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onSelect).toHaveBeenCalledWith(agents[2]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

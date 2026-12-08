@@ -122,8 +122,12 @@ vi.mock("./components/chat-wakeups", () => ({
 vi.mock("./components/chat-empty-state", () => ({
   EmptyState: () => <div>chat-empty-state</div>,
 }));
-vi.mock("./components/new-chat-button", () => ({
-  NewChatButton: () => <div>new-chat-button</div>,
+vi.mock("@multica/core/chat/folders", () => ({
+  useChatFolders: () => ({ folders: [], error: false }),
+}));
+vi.mock("@multica/core/chat/mutations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/chat/mutations")>()),
+  useCreateChatSession: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("./components/offline-banner", () => ({
   OfflineBanner: () => null,

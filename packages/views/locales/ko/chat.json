@@ -7,6 +7,25 @@
     "select_prompt": "대화를 선택하거나 +로 새로 시작하세요",
     "agent_link_no_access": "이 에이전트와 채팅할 권한이 없습니다."
   },
+  "folders": {
+    "add": "추가",
+    "create": "새 폴더",
+    "rename": "폴더 이름 변경",
+    "delete": "폴더 삭제",
+    "new_chat": "새 대화",
+    "new_chat_here": "여기에서 새 대화",
+    "move": "폴더로 이동",
+    "name": "폴더 이름",
+    "agent": "에이전트",
+    "destination": "대상 폴더",
+    "ungrouped": "폴더 없음",
+    "delete_description": "대화는 최근 대화에서 계속 열 수 있습니다.",
+    "error": "변경 사항을 저장하지 못했습니다. 다시 시도하세요.",
+    "load_error": "폴더를 불러오지 못했습니다. 다시 시도",
+    "actions": "{{name}} 작업",
+    "empty": "아직 대화가 없습니다",
+    "recent": "최근 대화"
+  },
   "fab": {
     "running": "Multica가 작업 중입니다...",
     "unread_other": "읽지 않은 채팅 {{count}}개",

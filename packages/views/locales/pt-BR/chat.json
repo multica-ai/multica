@@ -7,6 +7,25 @@
     "select_prompt": "Escolha uma conversa ou inicie uma nova com +",
     "agent_link_no_access": "Você não tem acesso para conversar com este agente."
   },
+  "folders": {
+    "add": "Adicionar",
+    "create": "Nova pasta",
+    "rename": "Renomear pasta",
+    "delete": "Excluir pasta",
+    "new_chat": "Nova conversa",
+    "new_chat_here": "Nova conversa aqui",
+    "move": "Mover para uma pasta",
+    "name": "Nome da pasta",
+    "agent": "Agente",
+    "destination": "Destino",
+    "ungrouped": "Sem pasta",
+    "delete_description": "As conversas continuarão disponíveis em Conversas recentes.",
+    "error": "Não foi possível salvar a alteração. Tente novamente.",
+    "load_error": "Não foi possível carregar as pastas. Tentar novamente",
+    "actions": "Ações de {{name}}",
+    "empty": "Ainda não há conversas",
+    "recent": "Conversas recentes"
+  },
   "fab": {
     "running": "O Multica está trabalhando...",
     "unread_one": "{{count}} chat não lido",

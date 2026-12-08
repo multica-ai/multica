@@ -7,6 +7,25 @@
     "no_agent_description": "Crea un agente, habla aquí con él sobre lo que necesitas y deja que lo convierta en tareas.",
     "no_agent_action": "Nuevo agente"
   },
+  "folders": {
+    "add": "Añadir",
+    "create": "Nueva carpeta",
+    "rename": "Cambiar nombre de la carpeta",
+    "delete": "Eliminar carpeta",
+    "new_chat": "Nueva conversación",
+    "new_chat_here": "Nueva conversación aquí",
+    "move": "Mover a una carpeta",
+    "name": "Nombre de la carpeta",
+    "agent": "Agente",
+    "destination": "Destino",
+    "ungrouped": "Sin carpeta",
+    "delete_description": "Las conversaciones seguirán disponibles en Conversaciones recientes.",
+    "error": "No se pudo guardar el cambio. Inténtalo de nuevo.",
+    "load_error": "No se pudieron cargar las carpetas. Reintentar",
+    "actions": "Acciones para {{name}}",
+    "empty": "Aún no hay conversaciones",
+    "recent": "Conversaciones recientes"
+  },
   "fab": {
     "running": "Multica está trabajando...",
     "unread_one": "{{count}} chat sin leer",

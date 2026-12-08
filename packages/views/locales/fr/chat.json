@@ -7,6 +7,25 @@
     "select_prompt": "Choisissez une conversation, ou démarrez-en une nouvelle avec +",
     "agent_link_no_access": "Vous n'avez pas accès à la discussion avec cet agent."
   },
+  "folders": {
+    "add": "Ajouter",
+    "create": "Nouveau dossier",
+    "rename": "Renommer le dossier",
+    "delete": "Supprimer le dossier",
+    "new_chat": "Nouvelle conversation",
+    "new_chat_here": "Nouvelle conversation ici",
+    "move": "Déplacer vers un dossier",
+    "name": "Nom du dossier",
+    "agent": "Agent",
+    "destination": "Destination",
+    "ungrouped": "Aucun dossier",
+    "delete_description": "Les conversations resteront accessibles dans Conversations récentes.",
+    "error": "Impossible d’enregistrer la modification. Réessayez.",
+    "load_error": "Impossible de charger les dossiers. Réessayer",
+    "actions": "Actions pour {{name}}",
+    "empty": "Aucune conversation pour le moment",
+    "recent": "Conversations récentes"
+  },
   "fab": {
     "running": "Multica travaille...",
     "unread_one": "{{count}} discussion non lue",

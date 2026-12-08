@@ -7,6 +7,25 @@
     "select_prompt": "選擇一個對話，或點 + 新建",
     "agent_link_no_access": "你沒有權限與該 AI 代理聊天。"
   },
+  "folders": {
+    "add": "新增",
+    "create": "新增資料夾",
+    "rename": "重新命名資料夾",
+    "delete": "刪除資料夾",
+    "new_chat": "新增對話",
+    "new_chat_here": "在此新增對話",
+    "move": "移至資料夾",
+    "name": "資料夾名稱",
+    "agent": "代理程式",
+    "destination": "目標資料夾",
+    "ungrouped": "未分組",
+    "delete_description": "仍可在「最近對話」中開啟這些對話。",
+    "error": "儲存失敗，請重試。",
+    "load_error": "無法載入資料夾，按此重試",
+    "actions": "{{name}} 的動作",
+    "empty": "還沒有對話",
+    "recent": "最近對話"
+  },
   "fab": {
     "running": "Multica 正在工作...",
     "unread_other": "{{count}} 條未讀對話",

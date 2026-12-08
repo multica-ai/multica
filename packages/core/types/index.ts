@@ -195,6 +195,7 @@ export {
   stripChannelMediaMarkers,
 } from "./attachment-url";
 export type {
+  ChatFolder,
   ChatSession,
   ChatLastMessage,
   ChatPinnedAgent,

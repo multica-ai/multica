@@ -2699,7 +2699,16 @@ const ChatChannelSourceSchema = z.object({
   route_revision: z.number().default(0),
 }).loose();
 
+export const ChatFolderSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+});
+
+export const ChatFolderListSchema = z.array(ChatFolderSchema.nullable().catch(null))
+  .transform((folders) => folders.filter((folder) => folder !== null));
+
 export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
+  folder_id: z.string().nullable().optional().catch(undefined),
   id: z.string(),
   workspace_id: z.string().default(""),
   agent_id: z.string().default(""),

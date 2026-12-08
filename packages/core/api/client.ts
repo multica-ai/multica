@@ -136,6 +136,7 @@ import type {
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
   Attachment,
+  ChatFolder,
   ChatSession,
   ChatPinnedAgent,
   ChatMessage,
@@ -349,6 +350,8 @@ import {
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
+  ChatFolderListSchema,
+  ChatFolderSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
@@ -4632,6 +4635,47 @@ export class ApiClient {
     });
   }
 
+  async listChatFolders(workspace: WorkspaceScope): Promise<ChatFolder[]> {
+    const raw = await this.fetch<unknown>("/api/chat/folders", { headers: workspaceHeader(workspace) });
+    return parseWithFallback(raw, ChatFolderListSchema, [], { endpoint: "GET /api/chat/folders" });
+  }
+
+  async saveChatFolder(
+    workspace: WorkspaceScope,
+    name: string,
+    folderId?: string,
+  ): Promise<ChatFolder> {
+    const raw = await this.fetch<unknown>(folderId ? `/api/chat/folders/${folderId}` : "/api/chat/folders", {
+      headers: workspaceHeader(workspace),
+      method: folderId ? "PATCH" : "POST",
+      body: JSON.stringify({ name }),
+    });
+    const folder = parseWithFallback<ChatFolder | null>(raw, ChatFolderSchema, null, {
+      endpoint: folderId ? "PATCH /api/chat/folders/:id" : "POST /api/chat/folders",
+    });
+    if (!folder) throw new Error("Invalid chat folder response");
+    return folder;
+  }
+
+  async deleteChatFolder(workspace: WorkspaceScope, folderId: string): Promise<void> {
+    await this.fetch(`/api/chat/folders/${folderId}`, {
+      headers: workspaceHeader(workspace),
+      method: "DELETE",
+    });
+  }
+
+  async moveChatSession(
+    workspace: WorkspaceScope,
+    sessionId: string,
+    folderId: string | null,
+  ): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/folder`, {
+      headers: workspaceHeader(workspace),
+      method: "PATCH",
+      body: JSON.stringify({ folder_id: folderId }),
+    });
+  }
+
   // Chat Sessions
   async listChatSessions(
     params?: { status?: string },
@@ -4658,6 +4702,7 @@ export class ApiClient {
       agent_id: string;
       title?: string;
       project_id?: string | null;
+      folder_id?: string;
     },
     workspaceSlug?: string,
   ): Promise<ChatSession> {

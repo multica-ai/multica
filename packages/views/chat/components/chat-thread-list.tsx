@@ -6,9 +6,15 @@ import {
   AlarmClock,
   Archive,
   ArchiveRestore,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Ellipsis,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  Plus,
   Link2,
   Loader2,
   Pencil,
@@ -17,6 +23,10 @@ import {
   Square,
   Trash2,
 } from "@multica/ui/icons";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
@@ -37,7 +47,7 @@ import {
   useUpdateChatSession,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
+import type { Agent, ChatFolder, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import {
@@ -53,6 +63,10 @@ import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
+import type { ChatFolderAction } from "./chat-folder-dialog";
+import { NewChatMenu } from "./new-chat-button";
+
+const CHAT_SESSION_DRAG_TYPE = "application/x-multica-chat-session";
 
 const apiLogger = createLogger("chat.api");
 
@@ -101,6 +115,7 @@ export function ChatThreadList({
   onSelectSession,
   onArchive,
   onPrefetchSession,
+  folderControls,
 }: {
   sessions: ChatSession[];
   agents: Agent[];
@@ -112,6 +127,17 @@ export function ChatThreadList({
   onArchive: (session: ChatSession) => void;
   /** Warm a session's messages and context on pointer hover or keyboard focus. */
   onPrefetchSession?: (sessionId: string) => void;
+  folderControls?: {
+    folders: ChatFolder[];
+    error: boolean;
+    chatAgents: Agent[];
+    userId: string | undefined;
+    creatingChat: boolean;
+    onCreateChat: (agent: Agent, folderId: string) => void;
+    onRetry: () => void;
+    onAction: (action: ChatFolderAction) => void;
+    onDrop: (session: ChatSession, folderId: string) => void;
+  };
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
@@ -154,11 +180,23 @@ export function ChatThreadList({
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null);
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renamingRow, setRenamingRow] = useState<string | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const groupedSessions = useMemo(() => {
+    const grouped = new Map<string, ChatSession[]>();
+    for (const session of historySessions) {
+      if (!session.folder_id) continue;
+      const group = grouped.get(session.folder_id);
+      if (group) group.push(session);
+      else grouped.set(session.folder_id, [session]);
+    }
+    return grouped;
+  }, [historySessions]);
   const updateSession = useUpdateChatSession();
   // One right-click menu for every row; it keeps the session it opened on
   // through its close animation.
-  const [contextMenu, setContextMenu] = useState<RowMenuState & { sessionId: string | null }>({
+  const [contextMenu, setContextMenu] = useState<RowMenuState & { sessionId: string | null; rowKey?: string }>({
     ...CLOSED_ROW_MENU,
     sessionId: null,
   });
@@ -290,7 +328,7 @@ export function ChatThreadList({
 
   // Menu-only entries: the touch and right-click menus have room for them,
   // the hover strip keeps its two quick actions.
-  const menuActionsFor = (session: ChatSession): RowActionItem[] => {
+  const menuActionsFor = (session: ChatSession, rowKey: string): RowActionItem[] => {
     if (view === "archived") return [];
     const href = sessionHref(session.id);
     return [
@@ -298,8 +336,16 @@ export function ChatThreadList({
         key: "rename",
         icon: <Pencil className="size-3.5" />,
         label: t(($) => $.header.rename),
-        onSelect: () => setRenamingId(session.id),
+        onSelect: () => setRenamingRow(rowKey),
       },
+      ...(folderControls && (folderControls.folders.length > 0 || session.folder_id)
+        ? [{
+            key: "move-folder",
+            icon: <FolderInput className="size-3.5" />,
+            label: t(($) => $.folders.move),
+            onSelect: () => folderControls.onAction({ kind: "move", session }),
+          }]
+        : []),
       ...(href && getShareableUrl
         ? [
             {
@@ -318,13 +364,14 @@ export function ChatThreadList({
   };
 
   const commitRename = (session: ChatSession, value: string) => {
-    setRenamingId(null);
+    setRenamingRow(null);
     const title = value.trim();
     if (!title || title === (session.title ?? "")) return;
     updateSession.mutate({ sessionId: session.id, title });
   };
 
-  const renderRow = (session: ChatSession) => {
+  const renderRow = (session: ChatSession, folderId?: string) => {
+    const rowKey = `${folderId ?? "recent"}:${session.id}`;
     const isCurrent = session.id === activeSessionId;
     const agent = agentById.get(session.agent_id) ?? null;
     const agentName = agent?.name.trim() || null;
@@ -340,7 +387,7 @@ export function ChatThreadList({
     const isConfirmingDelete = confirmingDeleteId === session.id;
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
     const isConfirmingAction = isConfirmingDelete || isConfirmingStop;
-    const isRenaming = renamingId === session.id;
+    const isRenaming = renamingRow === rowKey;
     const titleText = session.title?.trim() || t(($) => $.window.untitled);
     const last = session.last_message ?? null;
     const timeText = last
@@ -394,12 +441,18 @@ export function ChatThreadList({
     }
 
     const rowActions = rowActionsFor(session);
-    const menuActions = menuActionsFor(session);
+    const menuActions = menuActionsFor(session, rowKey);
 
     return (
       <div
         key={session.id}
         data-chat-thread-row={session.id}
+        draggable={Boolean(folderControls && view === "history" && !isRenaming && !isConfirmingAction)}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(CHAT_SESSION_DRAG_TYPE, session.id);
+          event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragEnd={() => setDropTarget(null)}
         aria-current={isCurrent ? "true" : undefined}
         tabIndex={0}
         onPointerEnter={() => {
@@ -446,7 +499,7 @@ export function ChatThreadList({
         onContextMenu={(e) => {
           if (isConfirmingAction || isRenaming || !shouldOpenRowMenu(e)) return;
           e.preventDefault();
-          setContextMenu({ open: true, point: { x: e.clientX, y: e.clientY }, sessionId: session.id });
+          setContextMenu({ open: true, point: { x: e.clientX, y: e.clientY }, sessionId: session.id, rowKey });
         }}
         className={cn(
           // Fixed height so nothing (hover actions, confirm prompts) can change
@@ -484,7 +537,7 @@ export function ChatThreadList({
                 <SessionRenameInput
                   initialValue={session.title ?? ""}
                   onSubmit={(value) => commitRename(session, value)}
-                  onCancel={() => setRenamingId(null)}
+                  onCancel={() => setRenamingRow(null)}
                 />
               </div>
             ) : (
@@ -595,7 +648,7 @@ export function ChatThreadList({
       }}
       groups={
         contextMenuSession
-          ? [rowActionsFor(contextMenuSession), menuActionsFor(contextMenuSession)]
+          ? [rowActionsFor(contextMenuSession), menuActionsFor(contextMenuSession, contextMenu.rowKey ?? `recent:${contextMenuSession.id}`)]
           : []
       }
     />
@@ -646,16 +699,92 @@ export function ChatThreadList({
     </button>
   );
 
-  if (historySessions.length === 0) {
-    return (
-      <>
-        <div className="px-3 py-1.5 text-caption text-muted-foreground">
-          {t(($) => $.window.no_previous)}
-        </div>
-        {archivedEntry}
-      </>
-    );
-  }
+  const foldersHeader = folderControls && (
+    <>
+      {folderControls.error && (
+        <button type="button" onClick={folderControls.onRetry} className="px-2 py-1 text-caption text-destructive">
+          {t(($) => $.folders.load_error)}
+        </button>
+      )}
+      {folderControls.folders.map((folder) => {
+        const children = groupedSessions.get(folder.id) ?? [];
+        const expanded = expandedFolders.has(folder.id);
+        const Icon = expanded ? FolderOpen : Folder;
+        return (
+          <section key={folder.id} data-chat-folder={folder.id} className="mb-1">
+            <div
+              className={cn("flex items-center rounded-md", dropTarget === folder.id && "bg-accent ring-1 ring-ring")}
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes(CHAT_SESSION_DRAG_TYPE)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget(folder.id);
+              }}
+              onDragLeave={(event) => {
+                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                setDropTarget(null);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDropTarget(null);
+                const id = event.dataTransfer.getData(CHAT_SESSION_DRAG_TYPE);
+                const session = historySessions.find((item) => item.id === id);
+                if (session && session.folder_id !== folder.id) folderControls.onDrop(session, folder.id);
+              }}
+            >
+              <button
+                type="button"
+                aria-expanded={expanded}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-body hover:bg-accent/50 focus-visible:ring-1 focus-visible:ring-ring"
+                onClick={() => setExpandedFolders((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(folder.id)) next.delete(folder.id);
+                  else next.add(folder.id);
+                  return next;
+                })}
+              >
+                {expanded ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
+                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                <span className="text-caption tabular-nums text-muted-foreground">{children.length}</span>
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label={t(($) => $.folders.actions, { name: folder.name })} />}>
+                  <Ellipsis />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <NewChatMenu
+                    agents={folderControls.chatAgents}
+                    userId={folderControls.userId}
+                    label={t(($) => $.folders.new_chat_here)}
+                    icon={<Plus />}
+                    disabled={folderControls.creatingChat}
+                    onSelect={(agent) => folderControls.onCreateChat(agent, folder.id)}
+                  />
+                  <DropdownMenuItem onClick={() => folderControls.onAction({ kind: "rename", folder })}>
+                    <Pencil />{t(($) => $.folders.rename)}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={() => folderControls.onAction({ kind: "delete", folder })}>
+                    <Trash2 />{t(($) => $.folders.delete)}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            {expanded && (
+              <div className="ml-4 border-l border-border pl-1">
+                {children.length > 0
+                  ? children.map((session) => renderRow(session, folder.id))
+                  : <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.folders.empty)}</p>}
+              </div>
+            )}
+          </section>
+        );
+      })}
+      <h2 className="px-2 pb-1 pt-2 text-caption font-medium text-muted-foreground">
+        {t(($) => $.folders.recent)}
+      </h2>
+    </>
+  );
 
   return (
     <>
@@ -663,7 +792,15 @@ export function ChatThreadList({
         key="history"
         sessions={historySessions}
         renderRow={renderRow}
-        footer={archivedEntry}
+        header={foldersHeader}
+        footer={
+          <>
+            {historySessions.length === 0 && (
+              <div className="px-3 py-1.5 text-caption text-muted-foreground">{t(($) => $.window.no_previous)}</div>
+            )}
+            {archivedEntry}
+          </>
+        }
         animateExit
       />
       {rowContextMenu}

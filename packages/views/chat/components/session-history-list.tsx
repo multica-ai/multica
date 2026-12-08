@@ -8,7 +8,7 @@ import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import type { ChatSession } from "@multica/core/types";
 
-type ListContext = { footer?: ReactNode };
+type ListContext = { header?: ReactNode; footer?: ReactNode };
 
 /**
  * Up to this many rows, `animateExit` renders rows directly inside
@@ -23,6 +23,7 @@ export const SESSION_LIST_VIRTUALIZE_AFTER = 60;
 // Keep component identities stable, including when there is no archive entry.
 // Passing an explicit undefined components prop breaks Virtuoso 4.18 builds.
 const COMPONENTS: Components<ChatSession, ListContext> = {
+  Header: ({ context }) => <>{context?.header}</>,
   Footer: ({ context }) => <>{context?.footer}</>,
 };
 
@@ -54,6 +55,7 @@ function SessionExitRow({ children }: { children: ReactNode }) {
 export function SessionHistoryList({
   sessions,
   renderRow,
+  header,
   footer,
   maxHeight,
   estimatedRowHeight = 56,
@@ -61,6 +63,7 @@ export function SessionHistoryList({
 }: {
   sessions: ChatSession[];
   renderRow: (session: ChatSession) => ReactNode;
+  header?: ReactNode;
   footer?: ReactNode;
   maxHeight?: number;
   estimatedRowHeight?: number;
@@ -92,11 +95,12 @@ export function SessionHistoryList({
               computeItemKey={(_, session) => session.id}
               itemContent={(_, session) => renderRow(session)}
               components={COMPONENTS}
-              context={{ footer }}
+              context={{ header, footer }}
             />
           ) : null
         ) : (
           <>
+            {header}
             <AnimatePresence initial={false}>
               {sessions.map((session) => (
                 <SessionExitRow key={session.id}>
@@ -120,7 +124,7 @@ export function SessionHistoryList({
       computeItemKey={(_, session) => session.id}
       itemContent={(_, session) => renderRow(session)}
       components={COMPONENTS}
-      context={{ footer }}
+      context={{ header, footer }}
     />
   );
 }
