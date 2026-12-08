@@ -10,7 +10,7 @@ import {
 import { useActorName } from "@multica/core/workspace/hooks";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { cn } from "@multica/ui/lib/utils";
-import { BorderBeam } from "@multica/ui/components/common/border-beam";
+import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import type { AgentTask } from "@multica/core/types";
 import { TranscriptButton } from "../../common/task-transcript";
@@ -36,7 +36,7 @@ import { groupExecutionTasksByActor } from "../surface/execution-actors";
 //   - one running agent  → avatar + "{name} is working"
 //   - multiple running   → avatar stack + "N agents working"
 //   - queued only        → "{name} is queued" / "N agents queued",
-//                          half-opacity avatars / muted text (no beam)
+//                          half-opacity avatars / muted text (no shimmer)
 //
 // Hovering the chip opens a compact Popover card with the same active rows as
 // the right panel (click / keyboard still toggle it for touch and a11y). Those
@@ -226,9 +226,11 @@ function ActiveChip({
             type="button"
             aria-label={label}
             className={cn(
-              "flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring md:h-7 md:min-w-0 md:justify-start md:px-1.5",
+              "flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-md border px-2 text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring md:h-7 md:min-w-0 md:justify-start md:px-1.5",
               round !== null ? "max-w-[14rem]" : "max-w-[11rem]",
-              anyRunning && "relative bg-brand/5",
+              anyRunning
+                ? "border-brand/25 bg-brand/6 hover:bg-brand/10 aria-expanded:bg-brand/10 dark:border-brand/35 dark:bg-brand/12 dark:hover:bg-brand/18 dark:aria-expanded:bg-brand/18"
+                : "border-transparent hover:bg-accent/60 aria-expanded:bg-accent/60",
             )}
           />
         }
@@ -240,15 +242,19 @@ function ActiveChip({
           max={3}
           opacity={anyRunning ? "full" : "half"}
         />
-        <span
-          className={cn(
-            "hidden min-w-0 truncate text-caption md:inline",
-            anyRunning ? "text-info" : "text-muted-foreground",
-          )}
-        >
-          {label}
+        <span className="hidden min-w-0 md:inline-flex">
+          <ShimmerText
+            active={anyRunning}
+            className={cn(
+              "min-w-0 truncate text-caption",
+              anyRunning
+                ? "[--shimmer-text-base:var(--brand)] [--shimmer-text-highlight:color-mix(in_oklch,var(--brand)_30%,var(--foreground))] [--shimmer-text-spread:22%]"
+                : "text-muted-foreground",
+            )}
+          >
+            {label}
+          </ShimmerText>
         </span>
-        {anyRunning && <BorderBeam />}
       </PopoverTrigger>
       <PopoverContent align="end" keepMounted className="w-80">
         <div className="text-caption font-medium text-muted-foreground">
