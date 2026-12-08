@@ -12,7 +12,8 @@
     "cancel": "キャンセル",
     "history": "履歴",
     "more": "その他",
-    "copy_link": "リンクをコピー"
+    "copy_link": "リンクをコピー",
+    "open_folder": "フォルダーを開く"
   },
   "errors": {
     "move": "項目を移動できませんでした",
@@ -37,7 +38,17 @@
     "more": "{{title}} のその他の操作",
     "empty": "ドキュメントはまだありません",
     "new_doc_in": "「{{title}}」にドキュメントを作成",
-    "empty_folder": "空のフォルダ"
+    "empty_folder": "空のフォルダ",
+    "settings": "表示と並び替え設定",
+    "sort_label": "並び順",
+    "sort_manual": "チーム順（手動）",
+    "sort_name": "名前順 (A–Z)",
+    "sort_updated": "更新日時",
+    "sort_created": "作成日時",
+    "show_count": "ドキュメント数を表示",
+    "collapse_all": "すべて折りたたむ",
+    "expand_all": "すべて展開",
+    "folder_name_placeholder": "フォルダー名..."
   },
   "editor": {
     "placeholder": "入力するか / でコマンド...",

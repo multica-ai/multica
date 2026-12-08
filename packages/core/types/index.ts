@@ -40,6 +40,7 @@ export type {
   AgentInvocationTarget,
   AgentInvocationTargetInput,
   AgentTask,
+  ReassignTaskResponse,
   TaskUsage,
   ContextReceipt,
   ContextReceiptLoad,

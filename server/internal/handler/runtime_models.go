@@ -46,7 +46,7 @@ const (
 // ModelListRequest represents a pending or completed model list request.
 // Supported is false when the provider ignores per-agent model
 // selection entirely — agent.ModelSelectionSupported is the single
-// source of truth, and it names qwenpaw and mcode. Hermes is NOT in
+// source of truth, and it names qwenpaw, zeroclaw and museapp. Hermes is NOT in
 // that set: it honours opts.Model through the ACP `session/set_model`
 // RPC, so do not "align" this list by adding it (MUL-6606 — an earlier
 // version of this comment said hermes, which would have cost Hermes its

@@ -175,6 +175,10 @@
       "full": "原尺寸",
       "hint": "縮圖讓長討論更精簡，點擊圖片可查看原圖。"
     },
+    "auto_fold_comments": {
+      "title": "自動折疊長留言",
+      "hint": "折疊較早的超長留言以維持時間軸精簡；最新、置頂和連結直達的留言會保持展開。"
+    },
     "comments_title": "評論與聊天",
     "inbox_title": "收件箱",
     "inbox_bar": {
@@ -1345,7 +1349,6 @@
     "deleted_agent": "已刪除的 AI 代理",
     "loading": "載入中…",
     "empty_title": "尚未連線機器人",
-    "identity_label": "已關聯的 Staff ID：{{identity}}",
     "disconnect": "斷開連線",
     "disconnecting": "正在斷開…",
     "disconnect_confirm_title": "斷開此釘釘機器人？",

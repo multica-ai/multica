@@ -176,6 +176,10 @@
       "full": "Tamanho original",
       "hint": "Miniaturas mantêm tópicos longos compactos; clique em uma imagem para vê-la em tamanho original."
     },
+    "auto_fold_comments": {
+      "title": "Recolher comentários longos automaticamente",
+      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos."
+    },
     "comments_title": "Comentários e chat",
     "inbox_title": "Caixa de entrada",
     "inbox_bar": {
@@ -1356,7 +1360,6 @@
     "deleted_agent": "Agente excluído",
     "loading": "Carregando...",
     "empty_title": "Nenhum bot conectado ainda",
-    "identity_label": "ID de equipe vinculado: {{identity}}",
     "disconnect": "Desconectar",
     "disconnecting": "Desconectando...",
     "disconnect_confirm_title": "Desconectar este bot do DingTalk?",

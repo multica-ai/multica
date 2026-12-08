@@ -1,19 +1,5 @@
 import { matchesPinyin } from "../editor/extensions/pinyin-match";
 
-// Row matcher shared by pages, commands and submenu options.
-//
-// Keywords match by prefix, not substring. They are invisible synonyms, so a
-// substring hit reads as a bug from the outside: "s" used to surface Inbox
-// (via "notifications") and "i" surfaced nearly every page. The visible label
-// still matches anywhere, because there the user can see what they hit.
-//
-// Pinyin is included for the same reason member search has it: under a Chinese
-// UI the localized label is the only thing the user can aim at, so typing
-// "renwu" has to reach "任务".
-export function matchesRow(label: string, keywords: readonly string[], query: string) {
-  return scoreRow(label, keywords, query) > 0;
-}
-
 const WORD_SPLIT = /[\s\-_/·.:()]+/;
 
 /**

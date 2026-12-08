@@ -175,6 +175,10 @@
       "full": "原尺寸",
       "hint": "缩略图让长讨论更紧凑，点击图片可查看原图。"
     },
+    "auto_fold_comments": {
+      "title": "自动折叠长评论",
+      "hint": "折叠较早的超长评论以保持时间线紧凑；最新、置顶和链接直达的评论保持展开。"
+    },
     "comments_title": "评论与聊天",
     "inbox_title": "收件箱",
     "inbox_bar": {
@@ -1345,7 +1349,6 @@
     "deleted_agent": "已删除的智能体",
     "loading": "加载中...",
     "empty_title": "尚未连接机器人",
-    "identity_label": "已关联的 Staff ID：{{identity}}",
     "disconnect": "断开连接",
     "disconnecting": "正在断开...",
     "disconnect_confirm_title": "断开此钉钉机器人？",

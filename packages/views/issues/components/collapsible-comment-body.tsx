@@ -21,10 +21,12 @@ import {
   COMMENT_FOLD_HEIGHT_PX,
   COMMENT_FOLD_TRIGGER_MOBILE_PX,
   COMMENT_FOLD_TRIGGER_PX,
+  COMMENT_READER_TRIGGER_MOBILE_PX,
+  COMMENT_READER_TRIGGER_PX,
   estimateCommentMetrics,
   looksLikeLongComment,
 } from "../utils/comment-body-metrics";
-import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore, useCommentComposerStore } from "@multica/core/issues/stores";
 
 /**
  * Smooth max-height expand animation matching `DynamicBlock` (dynamic-block.tsx).
@@ -113,8 +115,11 @@ export interface CollapsibleCommentBodyProps {
   content: string;
   highlighted?: boolean;
   hasDraftAnnotations?: boolean;
+  /** Exempt from automatic folding (latest comment, deep-link target, pinned). */
+  exemptFromAutoFold?: boolean;
   onOpenReader?: () => void;
   onOverflowChange?: (overflowing: boolean) => void;
+  onReaderEligibleChange?: (eligible: boolean) => void;
   className?: string;
   children: ReactNode;
 }
@@ -124,8 +129,10 @@ export function CollapsibleCommentBody({
   content,
   highlighted = false,
   hasDraftAnnotations = false,
+  exemptFromAutoFold = false,
   onOpenReader,
   onOverflowChange,
+  onReaderEligibleChange,
   className,
   children,
 }: CollapsibleCommentBodyProps) {
@@ -134,7 +141,9 @@ export function CollapsibleCommentBody({
   const isMobile = useIsMobile();
   const triggerPx = isMobile ? COMMENT_FOLD_TRIGGER_MOBILE_PX : COMMENT_FOLD_TRIGGER_PX;
   const clampPx = isMobile ? COMMENT_FOLD_HEIGHT_MOBILE_PX : COMMENT_FOLD_HEIGHT_PX;
+  const readerTriggerPx = isMobile ? COMMENT_READER_TRIGGER_MOBILE_PX : COMMENT_READER_TRIGGER_PX;
 
+  const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
   const isExpandedInStore = useCommentBodyFoldStore((s) => s.expandedIds.has(commentId));
   const isInstantExpand = useCommentBodyFoldStore((s) => s.instantExpandedIds.has(commentId));
   const isManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(commentId));
@@ -143,6 +152,7 @@ export function CollapsibleCommentBody({
   const innerRef = useRef<HTMLDivElement>(null);
   const preClamp = useMemo(() => looksLikeLongComment(content), [content]);
   const [measuredOverflowing, setMeasuredOverflowing] = useState<boolean | null>(null);
+  const [measuredReaderEligible, setMeasuredReaderEligible] = useState<boolean | null>(null);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
@@ -153,23 +163,29 @@ export function CollapsibleCommentBody({
       // when layout is unavailable.
       if (height === 0) return;
       setMeasuredOverflowing(height > triggerPx);
+      setMeasuredReaderEligible(height > readerTriggerPx);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [triggerPx, content]);
+  }, [triggerPx, readerTriggerPx, content]);
 
-  const overflowing = measuredOverflowing ?? preClamp;
+  const overflowing = measuredOverflowing ?? (autoFoldEnabled ? preClamp : false);
+  const readerEligible = measuredReaderEligible ?? preClamp;
 
   useEffect(() => {
     onOverflowChange?.(overflowing);
   }, [overflowing, onOverflowChange]);
 
-  const exemptByAnnotations = hasDraftAnnotations && !isManuallyCollapsed;
-  const expanded = isExpandedInStore || exemptByAnnotations;
-  const collapsed = overflowing && !expanded;
+  useEffect(() => {
+    onReaderEligibleChange?.(readerEligible);
+  }, [readerEligible, onReaderEligibleChange]);
+
+  const exempt = (hasDraftAnnotations || exemptFromAutoFold) && !isManuallyCollapsed;
+  const expanded = isExpandedInStore || exempt;
+  const collapsed = autoFoldEnabled && overflowing && !expanded;
 
   const expandMotion = useCommentExpandStyle(collapsed, isInstantExpand, clampPx, innerRef);
   const metrics = useMemo(() => (overflowing ? estimateCommentMetrics(content) : null), [overflowing, content]);
