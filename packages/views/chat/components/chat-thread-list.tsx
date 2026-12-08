@@ -38,6 +38,7 @@ import {
   pendingChatTasksOptions,
   chatKeys,
   myChatWakeupsOptions,
+  sessionActivityTime,
   sortChatSessions,
 } from "@multica/core/chat/queries";
 import {
@@ -71,16 +72,15 @@ const CHAT_SESSION_DRAG_TYPE = "application/x-multica-chat-session";
 const apiLogger = createLogger("chat.api");
 
 // IM-style timestamp: today → clock, this year → M/D, else full date.
-function formatChatTime(dateStr: string, locale: string): string {
-  const d = new Date(dateStr);
+function formatChatTime(date: Date, locale: string): string {
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   }
-  if (d.getFullYear() === now.getFullYear()) {
-    return d.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
   }
-  return d.toLocaleDateString(locale);
+  return date.toLocaleDateString(locale);
 }
 
 // Collapse a (possibly markdown / multi-line) message into a one-line preview.
@@ -390,9 +390,8 @@ export function ChatThreadList({
     const isRenaming = renamingRow === rowKey;
     const titleText = session.title?.trim() || t(($) => $.window.untitled);
     const last = session.last_message ?? null;
-    const timeText = last
-      ? formatChatTime(last.created_at, locale)
-      : formatChatTime(session.updated_at, locale);
+    const activityTime = sessionActivityTime(session);
+    const activityDate = activityTime === undefined ? undefined : new Date(activityTime);
 
     // The second line: typing/waiting → failed → preview.
     let previewNode: React.ReactNode;
@@ -545,7 +544,14 @@ export function ChatThreadList({
                 {titleText}
               </span>
             )}
-            <span className="ml-auto shrink-0 text-micro text-muted-foreground">{timeText}</span>
+            {activityDate && (
+              <time
+                dateTime={activityDate.toISOString()}
+                className="ml-auto shrink-0 text-micro text-muted-foreground"
+              >
+                {formatChatTime(activityDate, locale)}
+              </time>
+            )}
           </div>
 
           {/* Line 2: preview + unread badge, or an inline confirm prompt */}

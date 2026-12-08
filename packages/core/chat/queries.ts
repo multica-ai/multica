@@ -92,9 +92,14 @@ export function chatSessionsOptions(wsId: string) {
   });
 }
 
-/** Last-activity timestamp used to rank the IM list (newest first). */
-function sessionActivityTime(s: ChatSession): number {
-  return new Date(s.last_message?.created_at ?? s.updated_at).getTime();
+/** Conversation activity in milliseconds, for display and sorting. */
+export function sessionActivityTime(session: ChatSession): number | undefined {
+  for (const value of [session.last_message?.created_at, session.updated_at, session.created_at]) {
+    if (!value) continue;
+    const time = Date.parse(value);
+    if (Number.isFinite(time)) return time;
+  }
+  return undefined;
 }
 
 /**
@@ -108,12 +113,12 @@ function sessionActivityTime(s: ChatSession): number {
 export function sortChatSessions(sessions: ChatSession[]): ChatSession[] {
   // Parse dates once per session, rather than on each comparison.
   return sessions
-    .map((session) => ({ session, activity: sessionActivityTime(session) }))
+    .map((session) => ({ session, activity: sessionActivityTime(session) ?? -Infinity }))
     .sort((a, b) => {
       const ap = a.session.pinned ? 1 : 0;
       const bp = b.session.pinned ? 1 : 0;
       if (ap !== bp) return bp - ap;
-      return b.activity - a.activity;
+      return a.activity === b.activity ? 0 : b.activity - a.activity;
     })
     .map(({ session }) => session);
 }

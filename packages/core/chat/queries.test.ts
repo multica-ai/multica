@@ -171,6 +171,22 @@ describe("sortChatSessions", () => {
     expect(input.map((s) => s.id)).toEqual(snapshot);
   });
 
+  it("sorts by valid fallback timestamps and puts undated sessions last", () => {
+    const undated = session({ id: "undated", created_at: "", updated_at: "" });
+    const created = session({
+      id: "created",
+      created_at: "2026-06-01T00:00:00Z",
+      updated_at: "invalid",
+    });
+    const updated = session({
+      id: "updated",
+      updated_at: "2026-06-02T00:00:00Z",
+      last_message: { content: "x", role: "user", created_at: "" },
+    });
+
+    expect(sortChatSessions([undated, created, updated])).toEqual([updated, created, undated]);
+  });
+
   it("preserves server order and session identities when activity times tie", () => {
     const first = session({ id: "first" });
     const second = session({ id: "second" });
