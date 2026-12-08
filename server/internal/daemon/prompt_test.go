@@ -521,6 +521,7 @@ func TestBuildChatPromptChannelAwareness(t *testing.T) {
 		execenv.ChannelTypeFeishu,
 		execenv.ChannelTypeWecom,
 		execenv.ChannelTypeDingtalk,
+		execenv.ChannelTypeWeixin,
 	} {
 		t.Run(channelType+" transcript prompt does not contradict itself", func(t *testing.T) {
 			out := buildChatPrompt(Task{
@@ -534,10 +535,36 @@ func TestBuildChatPromptChannelAwareness(t *testing.T) {
 			if strings.Contains(out, "NOT in Multica") {
 				t.Errorf("transcript surface told its history is NOT in Multica, then told to read it from Multica\n--- output ---\n%s", out)
 			}
-			// The useful half of the original sentence must survive: the agent
-			// still must not go hunting through issues and comments.
-			if !strings.Contains(out, "Never look in Multica issues or comments") {
-				t.Errorf("lost the issues/comments prohibition\n--- output ---\n%s", out)
+		})
+	}
+}
+
+// TestBuildChatPromptDoesNotRestrictIssueAccess guards MUL-10272. The IM chat
+// prompt used to say "Never look in Multica issues or comments for this
+// conversation"; agents read "for this conversation" as the rule's scope and
+// refused every issue or comment lookup asked from the IM chat. The per-channel
+// history pointer is the only guard against searching issues for the chat's own
+// history, so no channel's prompt may restrict issue or comment access.
+func TestBuildChatPromptDoesNotRestrictIssueAccess(t *testing.T) {
+	for _, channelType := range []string{
+		execenv.ChannelTypeSlack,
+		execenv.ChannelTypeFeishu,
+		execenv.ChannelTypeWecom,
+		execenv.ChannelTypeDingtalk,
+		execenv.ChannelTypeTelegram,
+		execenv.ChannelTypeWeixin,
+	} {
+		t.Run(channelType, func(t *testing.T) {
+			out := buildChatPrompt(Task{
+				ChatSessionID:   "sess-1",
+				ChatChannelType: channelType,
+				ChatMessage:     "帮我查一下 MUL-123 的进展",
+			})
+			lower := strings.ToLower(out)
+			for _, banned := range []string{"never look in", "issues or comments"} {
+				if strings.Contains(lower, banned) {
+					t.Errorf("chat prompt restricts issue/comment access (%q)\n--- output ---\n%s", banned, out)
+				}
 			}
 		})
 	}
@@ -957,34 +984,31 @@ func TestBuildChatPromptSlashSkills(t *testing.T) {
 
 // TestBuildPromptDefaultScansRootsFirst pins that the catch-all fallback
 // prompt (no trigger comment, no chat, no autopilot, no quick-create)
-// starts assignment-triggered comment catch-up with a bounded roots scan and
-// only then offers the full-thread read, while still keeping older history
-// available through pagination.
+// starts assignment-triggered comment catch-up with a bounded roots scan.
+// Expanding threads and paging back through older history are workflow
+// step 2 and `## Available Commands` in the brief.
 func TestBuildPromptDefaultScansRootsFirst(t *testing.T) {
 	out := BuildPrompt(Task{IssueID: "issue-default-1"}, "claude")
-	for _, s := range []string{
-		"multica issue comment list issue-default-1 --roots-only --summary --compact --output json",
-		"--since",
-	} {
-		if !strings.Contains(out, s) {
-			t.Errorf("default BuildPrompt missing %q\n--- output ---\n%s", s, out)
-		}
+	if want := "multica issue comment list issue-default-1 --roots-only --summary --compact --output json"; !strings.Contains(out, want) {
+		t.Errorf("default BuildPrompt missing %q\n--- output ---\n%s", want, out)
 	}
 	// MUL-5372: the per-turn prompt names only the reads it wants run. Flag
-	// mechanics — cursors, the --recent saturation trap — live once in the
-	// runtime workflow file's `## Available Commands`, so restating them here
-	// would put the same reference text on every turn.
-	if strings.Contains(out, "--recent") {
-		t.Errorf("default BuildPrompt should not restate the --recent surface\n--- output ---\n%s", out)
+	// mechanics — --since polling, cursors, the --recent saturation trap —
+	// live once in the runtime workflow file's `## Available Commands`, so
+	// restating them here would put the same reference text on every turn
+	// (MUL-10559).
+	for _, s := range []string{"--recent", "--since"} {
+		if strings.Contains(out, s) {
+			t.Errorf("default BuildPrompt should not restate the %s surface\n--- output ---\n%s", s, out)
+		}
 	}
 	if strings.Contains(out, "Next thread cursor:") {
 		t.Errorf("default BuildPrompt should not restate pagination mechanics\n--- output ---\n%s", out)
 	}
-	// MUL-5372: this path now leads with a cheap roots scan, and the scan is
-	// what supplies thread ids, so a generic `--thread <thread-id>` drill-down
-	// is well-founded here. What must still never appear is a CONCRETE anchor —
-	// the default path has no trigger comment to derive one from, and an
-	// interpolated id would send the agent after a thread that does not exist.
+	// MUL-5372: the generic `--thread <id>` drill-down lives in workflow step 2.
+	// What must never appear here is a CONCRETE anchor — the default path has
+	// no trigger comment to derive one from, and an interpolated id would send
+	// the agent after a thread that does not exist.
 	for _, seg := range strings.Split(out, "--thread")[1:] {
 		if !strings.HasPrefix(seg, " <thread-id>") {
 			t.Errorf("default BuildPrompt must only use the generic --thread <thread-id> placeholder, never a concrete anchor\n--- output ---\n%s", out)
@@ -998,6 +1022,89 @@ func TestBuildPromptDefaultScansRootsFirst(t *testing.T) {
 	}
 	if strings.Contains(out, "multica issue comment list issue-default-1 --output json") {
 		t.Errorf("default BuildPrompt still presents the unbounded flat read as the assignment catch-up command\n--- output ---\n%s", out)
+	}
+}
+
+// TestBuildPromptOpeningReadsShareATurn pins MUL-10028: the per-turn issue
+// read on the assignment, comment and wakeup paths asks for the issue read in
+// the same turn as the comment reads instead of ordering it before them, which
+// is what the brief's batched-read rule requires (MUL-9919).
+func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
+	cases := map[string]struct {
+		task Task
+		want string
+	}{
+		"assignment": {
+			task: Task{IssueID: "issue-1"},
+			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.",
+		},
+		"comment": {
+			task: Task{IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
+			want: "Read the issue with `multica issue get issue-1 --output json` in the same turn as any comment reads below (workflow step 2).",
+		},
+		"wakeup": {
+			task: Task{IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(tc.task, "claude")
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("prompt missing %q\n--- output ---\n%s", tc.want, out)
+			}
+			for _, stale := range []string{"Start by running `multica issue get", "then complete it", "then decide how to proceed"} {
+				if strings.Contains(out, stale) {
+					t.Errorf("prompt still orders the issue read before the comment reads (%q)\n--- output ---\n%s", stale, out)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildPromptWakeupLeavesExpansionToWorkflow pins MUL-10759: like the
+// assignment path, the wakeup opening read hands over only the two commands
+// that carry this issue's id. Workflow step 2 owns the thread expansion, and a
+// wakeup has no real thread id to put in a `--thread` placeholder.
+func TestBuildPromptWakeupLeavesExpansionToWorkflow(t *testing.T) {
+	cases := map[string]Task{
+		"wakeup":         {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"wakeup comment": {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", TriggerCommentID: "c1"},
+	}
+	for name, task := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(task, "claude")
+			for _, stale := range []string{"--thread", "current run/comment state"} {
+				if strings.Contains(out, stale) {
+					t.Errorf("wakeup prompt still carries %q, which workflow step 2 already owns\n--- output ---\n%s", stale, out)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildPromptThreadExpansionIsCompact pins MUL-10559: every per-turn
+// thread expansion carries --compact, matching workflow step 2's
+// `--thread <id> --tail 30 --compact`. The only bare `--tail 30` allowed is the
+// flag-swap phrase "in place of `--thread ... --tail 30`".
+func TestBuildPromptThreadExpansionIsCompact(t *testing.T) {
+	cases := map[string]Task{
+		"assignment":       {IssueID: "issue-1"},
+		"comment":          {IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
+		"comment fallback": {TriggerCommentID: "c1", TriggerCommentContent: "please look"},
+		"wakeup":           {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"wakeup comment":   {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", TriggerCommentID: "c1"},
+	}
+	for name, task := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(task, "claude")
+			bare := strings.Count(out, "--tail 30") -
+				strings.Count(out, "--tail 30 --compact") -
+				strings.Count(out, "`--thread ... --tail 30`")
+			if bare != 0 {
+				t.Errorf("prompt has %d thread expansion(s) without --compact\n--- output ---\n%s", bare, out)
+			}
+		})
 	}
 }
 
@@ -1116,6 +1223,9 @@ func TestBuildPromptColdStartThreadRead(t *testing.T) {
 	// command restating the UUID (MUL-5721 OPT-1).
 	if !strings.Contains(out, "`--roots-only --summary` in place of `--thread ... --tail 30`") {
 		t.Errorf("cold start must hand over the roots scan as the wide read, got:\n%s", out)
+	}
+	if !strings.Contains(out, "The scan that workflow step 2 requires is the same command") {
+		t.Errorf("cold hint lost its scan lead-in (MUL-10028), got:\n%s", out)
 	}
 	if strings.Contains(out, "Need cross-thread background") {
 		t.Errorf("cold hint must not make the scan optional (MUL-6984), got:\n%s", out)
@@ -2107,7 +2217,7 @@ func TestBuildPromptIssueUnchangedDropsTheIssueRead(t *testing.T) {
 	task.IssueAssigneeID = "agent-7"
 	out := BuildPrompt(task, "claude")
 
-	if strings.Contains(out, "Start by running `multica issue get") {
+	if strings.Contains(out, "Read the issue with `multica issue get") {
 		t.Errorf("an unchanged issue must not carry the unconditional read imperative, got:\n%s", out)
 	}
 	for _, want := range []string{
@@ -2181,7 +2291,7 @@ func TestBuildPromptIssueStateFallsBackToTheRead(t *testing.T) {
 			task.IssueStatus = "todo"
 			mutate(&task)
 			out := BuildPrompt(task, "claude")
-			if !strings.Contains(out, "Start by running `multica issue get "+issueID+" --output json` to understand your task, then decide how to proceed.") {
+			if !strings.Contains(out, "Read the issue with `multica issue get "+issueID+" --output json` in the same turn as any comment reads below (workflow step 2).") {
 				t.Errorf("expected the unconditional issue read, got:\n%s", out)
 			}
 			if strings.Contains(out, "The issue is unchanged") {
@@ -2231,8 +2341,8 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 	}
 	full := []string{
 		"this issue's description is only the part handed to you",
-		"Before starting work, read the parent",
-		"`multica issue children parent-uuid --output json`",
+		"Read the parent in the same turn as the reads above: `multica issue get parent-uuid --output json`, `multica issue comment list parent-uuid --roots-only --summary --compact --output json`, and `multica issue children parent-uuid --output json`",
+		"Then expand the parent threads that shaped this sub-issue.",
 		"If they conflict, ask on this issue instead of picking one.",
 	}
 
@@ -2250,19 +2360,25 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 	}
 
 	resumed := BuildPrompt(Task{IssueID: "issue-1", PriorSessionID: "s1", ParentIssue: parent}, "claude")
-	for _, want := range append([]string{header, "If you have not read the parent in this session"}, readCmds...) {
+	for _, want := range append([]string{header, "If you have not read the parent in this session, read it in the same turn as the reads above"}, readCmds...) {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resumed prompt lacks %q:\n%s", want, resumed)
 		}
 	}
-	if strings.Contains(resumed, "Before starting work, read the parent") {
+	// MUL-10028: neither form may order the parent reads one after another.
+	for name, out := range map[string]string{"full": BuildPrompt(decoded, "claude"), "resumed": resumed} {
+		if strings.Contains(out, "then scan its threads") || strings.Contains(out, "--output json`, then `multica issue comment list parent-uuid") {
+			t.Errorf("%s parent block orders the parent reads:\n%s", name, out)
+		}
+	}
+	if strings.Contains(resumed, "Read the parent in the same turn") {
 		t.Errorf("resumed prompt repeats the full parent instruction:\n%s", resumed)
 	}
 
 	// A resume the server could only serve from an older session reconstructs,
 	// so it gets the full instruction.
 	fallback := BuildPrompt(Task{IssueID: "issue-1", PriorSessionID: "s0", PriorSessionResumeUnavailable: true, ParentIssue: parent}, "claude")
-	if !strings.Contains(fallback, "Before starting work, read the parent") {
+	if !strings.Contains(fallback, "Read the parent in the same turn") {
 		t.Errorf("fallback-session prompt lacks the full parent instruction:\n%s", fallback)
 	}
 

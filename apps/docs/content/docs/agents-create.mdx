@@ -108,6 +108,8 @@ Access decides which members can run this agent (assign, @-mention, or chat):
 
 Only the agent owner can change Access; workspace admins cannot. Workspace `owner`s and `admin`s can manage the rest of the configuration, but cannot use their admin role to run agents they aren't granted.
 
+After creation, **Settings → Access → Run logs** also includes **Restrict tool details**, which the agent owner or a workspace `owner` or `admin` can turn on so only they see tool inputs and outputs in run logs while everyone else still sees tool names, durations, thinking, and replies. See [Permissions and Access](/agents#permissions-and-access).
+
 ## Configuration after creation
 
 On the agent's detail page you can keep adjusting:
@@ -129,12 +131,14 @@ Editing configuration does not change runs already running. Later runs use the a
 Environment variables suit limited-privilege credentials the agent needs at run time, such as a read-only API key or a single-scope token.
 
 <Callout type="warning">
-**`custom_env` values are stored in plaintext in the Multica server database** — they are not "stays on this machine" data. Agent list and detail endpoints no longer return any env values, only an opaque count; only workspace `owner`s and `admin`s can unlock and modify values, and every read or change leaves an audit record. A running agent cannot call the admin endpoints to read another agent's variables.
+**`custom_env` values are stored in the Multica server database** (encrypted at rest with AES-256-GCM when AWS KMS encryption via `MULTICA_DATA_KEY_KMS_KEY_ID` is configured; plaintext by default on self-hosted instances) — they are not "stays on this machine" data. Agent list and detail endpoints never return env values, only an opaque count; only the agent owner and workspace `owner`s and `admin`s (human members only) can unlock and modify values, and every read or change leaves an audit record. Running agents and machine credentials cannot call the env endpoints.
 </Callout>
 
 Do not use production database admin passwords or other high-value long-lived credentials.
 
 Critical runtime variables such as `PATH`, `HOME`, and `MULTICA_*` cannot be overridden here.
+
+To change several agents at once, such as rotating an API key they share, select them in the agent list and choose **Environment variables**. You can set or remove the same variables on all of them; variables you don't list stay as they are. Before you apply, a preview shows for each agent which variables will be added, overwritten, or removed, and which agents will be skipped because you can't edit them. Values are never displayed, and each agent's change is audited like a single edit. Runs already in progress keep the old values.
 
 ## Custom arguments and MCP
 
@@ -143,7 +147,7 @@ Custom arguments are passed to the AI coding tool as an array, item by item, wit
 Arguments reserved by the runtime adapter are rejected when creating an agent, editing its custom arguments, or changing its runtime. The error names the conflicting argument. For example, Multica runs Claude Code with `--permission-mode bypassPermissions`; setting `--permission-mode dontAsk` in custom arguments is rejected. Clearing custom arguments with `[]` allows a runtime change when the saved arguments conflict with the target runtime.
 
 <Callout type="warning">
-Do not put credentials or other secrets in custom arguments. They remain in the child process's argv and may be visible to other local processes through `ps` or `/proc`; use environment variables (`custom_env`) instead. Daemon logs redact argument values, but that does not protect the operating system's process list.
+Do not put credentials or other secrets in custom arguments. They remain in the child process's argv and may be visible to other local processes through `ps` or `/proc`; use environment variables (`custom_env`) instead. Daemon logs redact argument values, and API responses mask credential-shaped values in `custom_args` as `****` (`custom_args_redacted: true`) for callers who cannot view the agent's MCP config, while custom runtime profile `fixed_args` reject credential-shaped values outright — none of that protects the operating system's process list.
 </Callout>
 
 MCP configuration may contain tokens; its storage and display rules match environment variables. Only runtimes that support managed MCP configuration show this section; tools without MCP support don't gain it just because a configuration is saved. When an agent has an MCP configuration, the daemon also merges in the MCP servers already configured on the runtime's machine; see [Local MCP configuration](/daemon-runtimes#local-mcp).

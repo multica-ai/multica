@@ -60,7 +60,8 @@ func TestPriceForModelAliasAnthropicCurrentGeneration(t *testing.T) {
 
 func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// OpenAI's standard short-context rates: cache read = 0.1x input (90%
-	// cached-input discount; 0.05x on GPT-6.1), cache write = 1.25x input.
+	// cached-input discount; 0.05x on GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1
+	// Terra), cache write = 1.25x input.
 	cases := []struct {
 		model string
 		want  ModelPrice
@@ -76,6 +77,14 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 		{
 			model: "gpt-6.1-sol",
 			want:  ModelPrice{Provider: "openai", Model: "gpt-6.1-sol", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			model: "gpt-6.2-sol",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-sol", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			model: "oai/gpt-6.2-sol",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-sol", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
 		},
 		{
 			model: "openai:gpt-6.1-sol[1m]",
@@ -138,6 +147,8 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// sides surface these as unmapped instead of silently pricing them.
 	for _, model := range []string{
 		"gpt-6-astra-pro",
+		"gpt-6.2-sol-pro",
+		"gpt-6-2-sol",
 		"gpt-6.1-sol-pro",
 		"gpt-6-1-sol",
 		"gpt-6.1-terra-pro",
@@ -283,6 +294,29 @@ func TestPriceForModelAliasMinimaxM3(t *testing.T) {
 	for _, model := range []string{"minimax-m3.5", "minimax-m3-highspeed", "some-vendor/minimax-m3-preview"} {
 		if got, ok := PriceForModelAlias(model); ok {
 			t.Fatalf("PriceForModelAlias(%q) unexpectedly resolved to %+v; want unmapped", model, got)
+		}
+	}
+}
+
+// TestPriceForModelAliasMinimaxM31Flash pins the official flat list rate and
+// keeps the new id from sharing the MiniMax-M3 row.
+func TestPriceForModelAliasMinimaxM31Flash(t *testing.T) {
+	want := ModelPrice{Provider: "minimax", Model: "m3.1-flash", InputPerM: 0.15, CacheReadPerM: 0.015, CacheWritePerM: 0.15, OutputPerM: 0.60}
+	cases := []struct {
+		model string
+		want  ModelPrice
+	}{
+		{model: "minimax-m3.1-flash", want: want},
+		{model: "codebuddy/minimax-m3.1-flash", want: want},
+		{model: "MiniMax-M3.1-Flash", want: want},
+	}
+	for _, tc := range cases {
+		got, ok := PriceForModelAlias(tc.model)
+		if !ok {
+			t.Fatalf("PriceForModelAlias(%q) did not resolve", tc.model)
+		}
+		if got != tc.want {
+			t.Fatalf("PriceForModelAlias(%q) = %+v, want %+v", tc.model, got, tc.want)
 		}
 	}
 }
@@ -549,6 +583,8 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 	// the Fable 5.1 row specifically.
 	fable51 := ModelPrice{Provider: "anthropic", Model: "claude-fable-5-1", InputPerM: 10, CacheReadPerM: 0.25, CacheWritePerM: 12.5, OutputPerM: 50}
 	fable5 := ModelPrice{Provider: "anthropic", Model: "claude-fable-5", InputPerM: 10, CacheReadPerM: 1, CacheWritePerM: 12.5, OutputPerM: 50}
+	// Fable 5.2 is its own, cheaper row.
+	fable52 := ModelPrice{Provider: "anthropic", Model: "claude-fable-5-2", InputPerM: 8, CacheReadPerM: 0.2, CacheWritePerM: 10, OutputPerM: 40}
 	cases := []struct {
 		model string
 		want  ModelPrice
@@ -575,6 +611,11 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 		{model: "claude-fable-5-1-20260901", want: fable51},
 		{model: "claude-fable-5-1-latest", want: fable51},
 		{model: "claude-fable-5-1-20260901[1m]", want: fable51},
+		{model: "claude-fable-5-2", want: fable52},
+		{model: "claude-fable-5.2", want: fable52},
+		{model: "anthropic/claude-fable-5-2", want: fable52},
+		{model: "claude-fable-5-2[1m]", want: fable52},
+		{model: "claude-fable-5-2-20261101", want: fable52},
 	}
 
 	for _, tc := range cases {
@@ -592,10 +633,11 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 	// neighbour's tier. This is the same failure the `-1` suffix had against
 	// the Fable 5 rule, so guard it on the 5.1 rule as well.
 	for _, model := range []string{
-		"claude-fable-5-2",
-		"claude-fable-5.2",
+		"claude-fable-5-3",
+		"claude-fable-5.3",
 		"claude-fable-5-10",
 		"claude-fable-5.10",
+		"claude-fable-5-2x",
 		"claude-fable-5-1x",
 	} {
 		if got, ok := PriceForModelAlias(model); ok {

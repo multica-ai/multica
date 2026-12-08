@@ -68,6 +68,7 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/analytics", () => ({ captureEvent: vi.fn() }));
 vi.mock("@multica/ui/components/common/theme-provider", () => ({
   ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useTheme: () => ({ theme: "system" }),
 }));
 vi.mock("@multica/ui/components/common/multica-icon", () => ({
   MulticaIcon: () => <div data-testid="app-loading" />,
@@ -97,9 +98,6 @@ vi.mock("./pages/auth-recovery", () => ({
 }));
 vi.mock("./components/desktop-layout", () => ({
   DesktopShell: () => <div data-testid="desktop-shell" />,
-}));
-vi.mock("./components/update-notification", () => ({
-  UpdateNotification: () => null,
 }));
 vi.mock("./components/issue-window", () => ({
   IssueWindow: () => <div data-testid="issue-window" />,
@@ -174,6 +172,7 @@ beforeEach(() => {
       closeWindow: vi.fn(),
       getLastFreeze: vi.fn(),
       onAuthToken: () => () => {},
+      onAuthCallbackRejected: () => () => {},
       onCloseActiveTab: () => () => {},
       onContextMenu: () => () => {},
       onInviteOpen: () => () => {},

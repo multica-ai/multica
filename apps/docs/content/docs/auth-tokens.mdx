@@ -33,7 +33,7 @@ Don't put a PAT in repositories, issues, comments, screenshots, or logs, and don
 
 ## The CLI and PATs
 
-When you run `multica login`, the CLI completes sign-in through the browser, then creates a PAT valid for 90 days and saves it to the current profile's config file:
+When you run `multica login`, the CLI opens the browser to an explicit authorization step, redirects back to a loopback callback (`localhost`, `127.0.0.1`, or `[::1]` by default; RFC 1918 LAN IPv4 addresses are allowed only when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`), then creates a PAT valid for 90 days and saves it to the current profile's config file:
 
 ```text
 ~/.multica/config.json
@@ -79,20 +79,19 @@ If a token may have leaked, revoke it immediately under **Settings → API Token
 
 When the daemon claims a run, the server creates a temporary token for that run, prefixed with `mat_`. It is bound to the current user, workspace, agent, and run, is valid for at most 24 hours, and is cleaned up when the run ends.
 
-The daemon injects this temporary token into the AI coding tool instead of handing the user's PAT to the agent. Requests made by the agent are therefore recorded as agent actions, and the token can't be used to reach sensitive operations restricted to users or owners.
+The daemon injects this temporary token into the AI coding tool instead of handing the user's PAT to the agent. Requests made by the agent are therefore recorded as agent actions. A `mat_` run acts with the lowest workspace role among the runtime owner, agent owner, triggering member, and accountable member, and runs with no human originator (such as system-triggered runs, or an autopilot trigger with no recorded creator) are capped at the `member` role. Sensitive operations — including workspace settings, the shared MCP server library, custom runtime profiles, VCS connections, account/membership/invitation routes, and agent permission or secret fields — refuse machine credentials (`mat_`, `mdt_`) and require a human credential.
 
 These tokens are created automatically by the server; users never need to save or manage them.
 
 ## Other machine credentials
 
-The server also recognizes two credentials used in internal or managed scenarios:
+The server also recognizes one credential used in internal scenarios:
 
 | Prefix | Purpose | Managed by |
 | --- | --- | --- |
-| `mcn_` | Multica Cloud Node connections | Multica Cloud Fleet |
 | `mdt_` | Workspace-scoped daemon authentication protocol | Internal server flows |
 
-Regular Cloud, self-hosted, and Desktop installations never need to create them manually. The user-side CLI and daemon always use `mul_` PATs; don't construct tokens with other prefixes yourself.
+Regular Cloud, self-hosted, and Desktop installations never need to create it manually. The user-side CLI and daemon always use `mul_` PATs; don't construct tokens with other prefixes yourself.
 
 ## Next steps
 

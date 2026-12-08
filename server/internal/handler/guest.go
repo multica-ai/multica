@@ -189,15 +189,40 @@ func lockMemberRole(ctx context.Context, q *db.Queries, memberID pgtype.UUID, ex
 	return m, nil
 }
 
+// errLastOwner reports that a change would leave the workspace without an
+// owner.
+var errLastOwner = errors.New("workspace must have at least one owner")
+
+// lockOtherOwner locks the workspace's owner rows and fails with errLastOwner
+// when memberID is its only owner. Taken before any member row lock, it makes
+// two owners losing their role at once apply in turn, so the second sees the
+// first's change and keeps the last owner.
+func lockOtherOwner(ctx context.Context, q *db.Queries, workspaceID, memberID pgtype.UUID) error {
+	owners, err := q.LockWorkspaceOwners(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	for _, id := range owners {
+		if id == memberID && len(owners) == 1 {
+			return errLastOwner
+		}
+	}
+	return nil
+}
+
 // writeMemberUpdateError maps a role-change failure to its response.
 func writeMemberUpdateError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errMemberRoleChanged):
 		writeMemberRoleChanged(w)
+	case errors.Is(err, errLastOwner):
+		writeError(w, http.StatusBadRequest, errLastOwner.Error())
 	case errors.Is(err, pgx.ErrNoRows):
 		writeError(w, http.StatusNotFound, "member not found")
 	case errors.Is(err, errGuestProjectNotVisible):
 		writeError(w, http.StatusBadRequest, "project not found")
+	case isLimitReached(err):
+		writeLimitReached(w, err)
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to update member")
 	}
@@ -374,12 +399,20 @@ func (h *Handler) beginMemberSeat(ctx context.Context, workspaceID, userID uuid.
 const guestSeatReservation = time.Hour
 
 // demoteMemberToGuest revokes what a member holds that a guest may not (see
-// revokeAndDemoteToGuest) and releases the member's seat.
+// revokeAndDemoteToGuest) and releases the member's seat. The new guest takes
+// a guest slot, refused over an enforced guest limit.
 func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, requester, target db.Member, projects []pgtype.UUID) (db.Member, bool) {
 	ctx := r.Context()
-	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role)
+	guestLimit, err := h.memberLimitFor(ctx, target.WorkspaceID, projectaccess.RoleGuest, false)
 	if err != nil {
-		slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
+		writeMemberUpdateError(w, err)
+		return db.Member{}, false
+	}
+	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role, guestLimit)
+	if err != nil {
+		if !isLimitReached(err) {
+			slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
+		}
 		writeMemberUpdateError(w, err)
 		return db.Member{}, false
 	}

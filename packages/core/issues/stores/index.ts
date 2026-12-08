@@ -22,6 +22,7 @@ export {
   type IssuesScopePageKey,
 } from "./issues-scope-store";
 export { useCommentCollapseStore } from "./comment-collapse-store";
+export { useCommentBodyFoldStore } from "./comment-body-fold-store";
 export {
   useIssueSidebarSectionsStore,
   selectIssueSidebarOrder,
@@ -37,7 +38,7 @@ export {
   selectExpandedResolved,
 } from "./resolved-expand-store";
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
-export { useCommentDraftStore, type CommentDraftKey } from "./comment-draft-store";
+export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {
   myIssuesViewStore,
   type MyIssuesViewState,

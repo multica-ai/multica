@@ -29,6 +29,7 @@
       "retry": "再試行",
       "retry_autopilots": "自動化の使用量を再取得",
       "retry_storage": "添付ファイルの保存容量の使用量を再試行",
+      "retry_app_calls": "アプリ呼び出しの使用量を再読み込み",
       "upgrade_to": "{{plan}} にアップグレード",
       "switch_to": "{{plan}} に切り替え",
       "manage": "請求を管理",
@@ -103,18 +104,25 @@
       "unit_price_month": "ユーザー席 1 席あたり月 {{price}}",
       "unit_price_year_monthly": "ユーザー席 1 席あたり月 {{price}}（年払い）",
       "unit_price_year": "ユーザー席 1 席あたり年 {{price}}",
-      "price_at_checkout": "チェックアウト時にアクティブなメンバー数が集計されます。お支払い前に Stripe 画面で最終的なシート単価と合計金額を確認できます。",
+      "launch_discount_badge": "{{percent}}% オフ",
+      "launch_discount_first_year": "{{date}}より前に年払いで申し込むと初年度 {{percent}}% オフ",
+      "launch_discount_yearly": "{{date}}より前に年払いで申し込むと {{percent}}% オフ",
+      "price_at_checkout": "チェックアウト時にアクティブなメンバーと保留中の招待の数が集計されます。お支払い前に Stripe 画面で最終的なシート単価と合計金額を確認できます。",
       "recommended": "おすすめ",
       "features": {
         "pro_members": "メンバー数無制限",
+        "pro_guests": "メンバー 1 人あたり最大 5 人のゲスト",
         "pro_autopilots": "メンバー 1 人あたり毎月 1,000 回の自動化実行",
+        "pro_app_calls": "メンバー 1 人あたり毎月 500 回のアプリ呼び出し",
         "pro_storage": "メンバー 1 人あたり 10 GB の添付ファイル容量",
         "pro_dashboard": "90 日間の分析履歴",
         "business_everything": "Pro のすべての機能",
         "business_access": "非公開プロジェクトとメンバー単位のアクセス設定",
-        "business_apps": "チームのアプリアカウントと承認ルール",
+        "business_apps": "チームのアプリアカウント",
         "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行",
-        "business_reports": "メンバー別の使用量とコストのレポート"
+        "business_app_calls": "メンバー 1 人あたり毎月 1,500 回のアプリ呼び出し",
+        "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
+        "business_dashboard": "365 日間の分析履歴"
       }
     },
     "management": {
@@ -142,6 +150,12 @@
       "storage": "添付ファイルの保存容量",
       "storage_description": "タスク、コメント、チャットの添付ファイル。",
       "storage_label": "添付ファイルの保存容量の使用量",
+      "app_calls": "アプリ呼び出し",
+      "app_calls_description": "エージェントが接続済みアプリで実行する呼び出し。ツールの検索はカウントされません。",
+      "app_calls_label": "アプリ呼び出しの使用量",
+      "app_calls_by_member": "メンバー別のアプリ呼び出し",
+      "app_calls_no_person": "自動実行",
+      "app_calls_former_member": "退出したメンバー",
       "addon": "追加の実行回数",
       "addon_description": "実行枠を使い切ると、翌月のリセットまたは追加購入まで自動化は停止します。",
       "addon_included": "うち追加分 {{runs}} 回",
@@ -195,6 +209,7 @@
       "seats_after": "購入後の席数",
       "charge_today": "本日の見積請求額",
       "next_invoice": "次回更新時の見積額",
+      "renewal_note": "更新時には、その時点でメンバーと保留中の招待が使っている席のみ請求されます。使われていない席は更新されません。",
       "tax_notice": "税金、クレジット、最終請求内容は Stripe が決定します。Stripe がサブスクリプション更新を確認後、新しい席を利用できます。",
       "confirm_other": "{{count}}席を追加",
       "pending_title": "席購入を処理中",
@@ -234,7 +249,9 @@
     },
     "confirm": {
       "title": "Stripe Checkout に進みますか？",
-      "description": "プラン: {{plan}}。請求期間: {{interval}}。現在のユーザーメンバー: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
+      "description": "プラン: {{plan}}。請求期間: {{interval}}。席数: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
+      "description_members": "プラン: {{plan}}。請求期間: {{interval}}。現在のユーザーメンバー: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
+      "pending": "保留中の招待も有料の席を使います（現在 {{pending}} 件）。",
       "held_invite": "{{email}} への招待用に有料席が 1 席追加されます。支払いが完了したら、請求とプランから招待を送信してください。"
     },
     "held_invite": {
@@ -284,6 +301,7 @@
       "free": "Free",
       "upgrade": "アップグレード",
       "ended_label": "Business トライアルが終了し、このワークスペースは Free になりました。請求を開いてアップグレードします。",
+      "ended_member_label": "Business トライアルが終了し、このワークスペースは Free になりました。請求を開いてプランを確認します。",
       "ending": "まもなく終了",
       "ending_label": "Business トライアルはまもなく終了します。請求を開きます。"
     },
@@ -338,6 +356,29 @@
         "after": "終了後も既存のゲストはアクセスを保持します。新しいゲストの招待には Pro または Business が必要です。"
       }
     }
+  },
+  "launch": {
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Multica に料金プランが登場",
+    "subtitle": "このワークスペースは Free プランです。エージェントとランタイムは引き続き無制限です。",
+    "trial_title_other": "Business を {{count}} 日間無料でお試し",
+    "trial_body": "カード登録は不要です。プライベートプロジェクトとメンバー単位のアクセスを利用できます。",
+    "unchanged_title": "上限はまだ適用されていません",
+    "unchanged_body": "このワークスペースはこれまでどおり使えます。",
+    "enforced_title": "Free の上限が適用されます",
+    "enforced_body": "上限を超えたら、アップグレードすると追加できます。",
+    "discount_title_first_year": "初年度 {{percent}}% オフ",
+    "discount_title_yearly": "{{percent}}% オフ",
+    "discount_body": "年払いプラン、{{date}}より前のお申し込みが対象です。",
+    "view_plans": "プランを見る",
+    "later": "あとで",
+    "start": "Business を試す",
+    "started_other": "{{count}} 日間の Business トライアルを開始しました",
+    "unavailable_title": "このワークスペースはトライアルを開始できません",
+    "unavailable_body": "すでにトライアルを利用したか、有料プランを利用しています。",
+    "failed": "トライアルを開始できませんでした。もう一度お試しください。",
+    "card_title": "Business を無料で試す",
+    "card_description_other": "カード登録なしで {{count}} 日間 Business を利用できます。トライアル終了後は Free に戻ります。"
   },
   "storage_limit": {
     "title": "{{filename}} はアップロードされませんでした",

@@ -1,0 +1,155 @@
+---
+title: Telegram Bot
+description: Conecte um agente do Multica ao seu próprio Telegram Bot para chats privados, menções em grupos, tópicos e /issue.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+
+O Multica usa um bot criado por você com o [@BotFather](https://t.me/BotFather) oficial do Telegram. Um bot corresponde a um agente do Multica. Crie um bot separado para cada agente que precisar de sua própria identidade no Telegram.
+
+<Callout type="info">
+O suporte ao Telegram é [mantido pela comunidade](/community-maintained): ele acompanha todas as versões, mas não possui SLA oficial de suporte. Relate problemas no [GitHub Issues](https://github.com/multica-ai/multica/issues).
+</Callout>
+
+## Antes de começar
+
+- Um proprietário ou administrador do espaço de trabalho do Multica deve conectar o bot.
+- O servidor de API precisa conseguir acessar `https://api.telegram.org`.
+- Você precisa do token do bot emitido pelo @BotFather. Trate-o como uma senha.
+
+## Conectar o bot
+
+<Steps>
+<Step>
+
+### Crie o bot [#1-create-the-bot]
+
+1. Abra o [@BotFather](https://t.me/BotFather) e envie `/newbot`.
+2. Escolha um nome de exibição e um nome de usuário terminado em `bot`.
+3. Copie o token da API HTTP.
+4. Deixe **Group Privacy** ativado para a configuração padrão de visibilidade mínima: assim o Telegram entrega apenas comandos, menções explícitas com `@` e respostas ao bot em grupos. Você pode desativá-lo para que o bot inclua a conversa ao redor no grupo como contexto, ao custo de o bot receber todas as mensagens do grupo; consulte [Group Privacy decide o que o bot vê](#group-privacy).
+
+<Callout type="warning">
+Nunca cole o token em uma tarefa, mensagem de chat, log ou repositório de código-fonte. Se ele for exposto, use o @BotFather para revogá-lo e reconecte o bot com o token substituto.
+</Callout>
+
+</Step>
+<Step>
+
+### Conecte o bot a um agente [#2-connect-it-to-an-agent]
+
+1. No Multica, abra **Agentes**, selecione um agente e abra **Mensageria**.
+2. Clique em **Adicionar canal de mensageria** e escolha **Telegram**.
+3. Cole o token do bot e clique em **Conectar**.
+
+O Multica chama o Telegram para verificar o bot, confere se não há nenhum webhook de saída em conflito com o long polling, criptografa o token e inicia uma conexão supervisionada de `getUpdates`. Um bot já conectado a outro agente ou espaço de trabalho deve ser desconectado lá primeiro.
+
+</Step>
+</Steps>
+
+## Primeiro uso [#first-use-and-account-binding]
+
+Na primeira vez que um membro enviar mensagem ao bot, ele receberá um link de uso único para vínculo de conta no Multica. Abra o link, entre no mesmo espaço de trabalho do Multica, volte ao Telegram e envie a mensagem novamente. O link expira após 15 minutos; envie outra mensagem ao bot para obter um novo link.
+
+Em um grupo, o bot nunca publica o link portador publicamente. Ele pede ao remetente que inicie um chat privado primeiro.
+
+Apenas membros atuais do espaço de trabalho podem usar o bot. A participação é verificada novamente a cada mensagem.
+
+## Delegue trabalho ao agente no Telegram [#use-the-bot]
+
+### Chats privados
+
+Abra o bot e envie texto diretamente. Não é necessário mencionar com `@`.
+
+### Grupos e tópicos de fórum
+
+Adicione o bot a um grupo e mencione-o com `@` ou responda diretamente a uma das mensagens dele. As mensagens aceitas permanecem na conversa contínua do Multica: cada grupo comum tem seu próprio chat, e tópicos de fórum são isolados em chats separados.
+
+<Accordions type="multiple">
+<Accordion title="Mensagens de grupo não direcionadas ao bot" id="unaddressed-group-messages">
+
+Uma mensagem de grupo que não se dirige ao bot nunca inicia uma conversa nem um turno por conta própria. No entanto, ela fica mantida em um buffer curto em memória: as últimas 10 mensagens por grupo (ou por tópico de fórum) recebidas pelo bot, limpas sempre que o servidor reinicia. Quando um membro então se dirige ao bot, por menção com `@` ou respondendo a uma de suas mensagens, essas mensagens em buffer são incluídas antes daquele turno como contexto somente leitura e salvas junto com o turno como parte da conversa.
+
+Uma foto ou arquivo em buffer aparece ali apenas como um marcador como `[Image]` seguido da legenda; o arquivo em si não é baixado. `/new` inicia um chat novo sem esse contexto.
+
+</Accordion>
+<Accordion title="Group Privacy decide o que o bot vê" id="group-privacy">
+
+O que chega ao buffer depende do que o Telegram entrega. Com **Group Privacy** ativado, isso inclui apenas comandos, menções explícitas com `@` e respostas ao bot, portanto o contexto guarda somente mensagens anteriores direcionadas a ele.
+
+Para incluir conversas comuns do grupo, desative **Group Privacy** no @BotFather e depois remova o bot do grupo e adicione-o novamente; a partir daí, o bot passa a receber todas as mensagens do grupo. Um bot que é administrador do grupo recebe todas as mensagens independentemente da configuração de privacidade, então seu contexto inclui conversas comuns sem nenhuma alteração no @BotFather.
+
+</Accordion>
+<Accordion title="Respondendo a outros membros" id="replying-to-members">
+
+Ao responder à mensagem de outra pessoa, mencione explicitamente o bot com `@`: só então o remetente citado e o texto (ou legenda) são incluídos junto com sua instrução. Responder a uma mensagem humana sem mencionar o bot não o aciona.
+
+Quando uma resposta direcionada ao bot cita uma mensagem que contém uma foto ou arquivo, esse arquivo também é anexado, independentemente de quem o enviou.
+
+</Accordion>
+</Accordions>
+
+### Comandos
+
+- `/new` cria um novo Chat vazio no Multica e direciona as mensagens seguintes da conversa do Telegram para ele. `/new <message>` cria o Chat com essa mensagem como primeiro turno. Em uma resposta a outra pessoa com menção explícita ao bot, a citação selecionada permanece anexada a esse primeiro turno.
+- `/clear` mantém o Chat atual do Multica e aplica um novo contexto visível para o agente à próxima mensagem não vazia. `/clear <message>` usa essa mensagem como primeiro turno após o limite de contexto; uma citação de resposta selecionada explicitamente permanece anexada.
+- `/issue <title>` cria uma tarefa no Multica; as linhas seguintes são usadas como sua descrição opcional. `/issue` sem título retorna instruções de uso.
+- Sufixos de comando do Telegram como `/issue@your_bot` são suportados em grupos.
+
+### Respostas e conteúdo suportado
+
+O bot transmite o texto em streaming publicando e editando uma mensagem no Telegram, cita a mensagem de origem, preserva tópicos de fórum e divide respostas longas dentro do limite de mensagens do Telegram. Enquanto o agente trabalha, a mesma mensagem lista suas etapas atuais, como executar um comando ou ler um arquivo, com o tempo decorrido. Um chat privado mostra no que cada etapa está trabalhando; um grupo mostra apenas o tipo de trabalho. Defina `MULTICA_TELEGRAM_TOOL_PROGRESS` como `off`, `summary` ou `detail` para alterar esse comportamento. Quando o agente tem **Restringir detalhes de ferramentas** ativado, o Telegram remove os argumentos das ferramentas mesmo em chats privados ou com `detail`, mostrando apenas o tipo de trabalho.
+
+Fotos, arquivos, vídeos, mensagens de voz e áudios chegam ao agente como anexos na mesma conversa, com a legenda como texto da mensagem, e os arquivos produzidos pelo agente são enviados de volta ao chat após a resposta dele. Ambas as direções exigem armazenamento de objetos no servidor (consulte a seção de auto-hospedagem abaixo).
+
+<Accordions type="multiple">
+<Accordion title="Como respostas finais são entregues e enfileiradas" id="reply-delivery">
+
+As respostas finais são entregues de forma assíncrona por uma fila em processo. Normalmente, o backoff de um chat não ocupa um worker; se a pressão de cache compactar o estado exato de backoff, outros chats da mesma instalação do bot podem sofrer atraso conservador. A fila terminal tem capacidade fixa: excedentes são rejeitados e registrados em log, e respostas na fila não são recuperadas após uma reinicialização do serviço.
+
+</Accordion>
+<Accordion title="Fotos, arquivos e outras mídias" id="media">
+
+Responder a uma mensagem que contém uma foto, arquivo, vídeo, mensagem de voz ou áudio (em um chat privado ou, ao se dirigir ao bot, em um grupo, independentemente de quem a enviou) cita essa mensagem antes da sua instrução e anexa o arquivo dela, permitindo apontar o agente para uma foto ou vídeo anterior.
+
+O Telegram permite que um bot baixe arquivos de até 20 MB. Quando um arquivo não pode ser obtido (grande demais ou falha no download), o bot avisa você e o agente vê apenas um marcador.
+
+Os arquivos produzidos pelo agente são enviados de volta como mensagens separadas: fotos de até 10 MB aparecem inline e todo o restante até 50 MB chega como arquivo. Se não for possível confirmar a entrega de um arquivo, o bot informa isso e o arquivo continua anexado à resposta no Multica.
+
+Sem armazenamento de objetos, o bot responde a mídias com o aviso de mensagem não suportada, e o agente é informado de que não pode enviar arquivos. Figurinhas, localizações, enquetes e outras mensagens que não são arquivos recebem o mesmo aviso em chats privados e quando direcionadas ao bot em grupos; mensagens de grupo desse tipo não direcionadas ao bot permanecem silenciosas.
+
+</Accordion>
+</Accordions>
+
+## Gerenciar conexões
+
+Abra **Configurações → Mensageria** para ver os agentes conectados agrupados por plataforma. Selecione um agente para abrir sua seção **Mensageria**. Proprietários e administradores do espaço de trabalho podem desconectar o bot pelo menu de gerenciamento nesse local. Desconectar interrompe o long polling e as respostas de saída, mas preserva as conversas e os registros de auditoria no Multica.
+
+## Configuração de auto-hospedagem [#self-hosting-setup]
+
+Defina uma chave de criptografia estável de 32 bytes antes de iniciar o servidor de API:
+
+```dotenv
+MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
+```
+
+Gere uma com `openssl rand -base64 32`. Guarde-a de forma permanente: perdê-la ou substituí-la diretamente torna os tokens existentes do bot ilegíveis e exige reconectar cada bot. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
+
+Os links de vínculo usam `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN`. O endereço resultante deve ser acessível aos membros. A rede ou proxy do servidor precisa permitir acesso HTTPS a `api.telegram.org`; o Go respeita as variáveis de ambiente padrão `HTTPS_PROXY` e `NO_PROXY`.
+
+## Solução de problemas
+
+- **Não foi possível verificar o bot**: verifique primeiro a conectividade do servidor e as configurações de proxy. Gere um novo token somente quando o próprio Telegram rejeitar o atual.
+- **Conflito de webhook**: remova o webhook existente do bot antes de conectá-lo. O Telegram não permite `getUpdates` enquanto um webhook estiver ativo.
+- **Conflito de polling 409**: outra instância ou processo do Multica está fazendo polling no mesmo bot. Interrompa o outro consumidor ou use um bot separado por ambiente.
+- **Sem resposta no grupo**: confirme se o bot está no grupo e se a mensagem o menciona com `@` ou responde a uma mensagem dele.
+- **Link de vínculo expirado**: envie outra mensagem privada ao bot e use o link mais recente.
+- **O bot não executa**: verifique se o agente está arquivado e se o [runtime](/daemon-runtimes) dele está online.
+
+## Próximos passos
+
+- [Integrações de chat](/channels) — compare plataformas e entenda o tratamento de sessões e identidade.
+- [Chat](/chat) — como mensagens do bot viram execuções de agente.
+- [Tarefas](/issues) — o trabalho criado pelo `/issue`.
