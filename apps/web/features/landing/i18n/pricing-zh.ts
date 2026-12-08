@@ -25,7 +25,8 @@ export const zhPricingCopy: PricingDict = {
         { label: "最多 5 位成员" },
         { label: "智能体、运行时、小队和技能不限数量" },
         { label: "任务、项目和运行记录不限" },
-        { label: "每月 200 次 Autopilot 运行" },
+        { label: "每月 200 次自动化运行" },
+        { label: "每月 100 次应用调用" },
         { label: "1 GB 文件存储" },
         { label: "统计看板最近 30 天" },
       ],
@@ -39,8 +40,9 @@ export const zhPricingCopy: PricingDict = {
       includes: "Free 的全部功能，以及",
       features: [
         { label: "成员不限" },
-        { label: "免费访客，不占席位" },
-        { label: "每人每月 1,000 次 Autopilot 运行" },
+        { label: "每人最多带 5 位免费访客" },
+        { label: "每人每月 1,000 次自动化运行" },
+        { label: "每人每月 500 次应用调用" },
         { label: "每人 10 GB 存储" },
         { label: "统计看板最近 90 天" },
         { label: "Multica Cloud 额度", soon: true },
@@ -56,11 +58,10 @@ export const zhPricingCopy: PricingDict = {
       includes: "Pro 的全部功能，以及",
       features: [
         { label: "私有项目" },
-        { label: "按成员或团队分配智能体和运行时" },
-        { label: "团队应用账号和审批规则" },
-        { label: "强制 Google 登录和域名自动加入" },
-        { label: "按成员的用量和成本报表" },
-        { label: "每人每月 3,000 次 Autopilot 运行" },
+        { label: "按成员分配智能体和运行时" },
+        { label: "团队应用账号" },
+        { label: "每人每月 3,000 次自动化运行" },
+        { label: "每人每月 1,500 次应用调用" },
         { label: "每人 100 GB 存储" },
         { label: "统计看板最近 365 天" },
       ],
@@ -102,7 +103,7 @@ export const zhPricingCopy: PricingDict = {
         title: "团队",
         rows: [
           { label: "成员", cells: ["最多 5 位", "不限", "不限", "不限"] },
-          { label: "访客", hint: "可查看和评论，免费，不占席位", cells: [false, true, true, true] },
+          { label: "访客", hint: "可查看和评论，免费，不占席位", cells: [false, "每人 5 位", "每人 5 位", "定制"] },
           { label: "任务、项目和运行记录", cells: ["不限", "不限", "不限", "不限"] },
           { label: "文件存储", cells: ["1 GB", "每人 10 GB", "每人 100 GB", "定制"] },
         ],
@@ -113,11 +114,16 @@ export const zhPricingCopy: PricingDict = {
           { label: "智能体、运行时、小队和技能", cells: ["不限", "不限", "不限", "不限"] },
           { label: "你自己发起的运行", cells: ["不限", "不限", "不限", "不限"] },
           {
-            label: "Autopilot 运行",
+            label: "自动化运行",
             hint: "在工作区内共享",
             cells: ["每月 200 次", "每人每月 1,000 次", "每人每月 3,000 次", "定制"],
           },
-          { label: "加购 Autopilot 运行", cells: [false, "$10 / 1,000 次", "$10 / 1,000 次", "定制"] },
+          { label: "加购自动化运行", cells: [false, "$10 / 1,000 次", "$10 / 1,000 次", "定制"] },
+          {
+            label: "应用调用",
+            hint: "智能体在已连接应用中的调用",
+            cells: ["每月 100 次", "每人每月 500 次", "每人每月 1,500 次", "定制"],
+          },
           { label: "Multica Cloud 额度", soon: true, cells: [false, "包含", "包含更多", "定制"] },
         ],
       },
@@ -125,24 +131,21 @@ export const zhPricingCopy: PricingDict = {
         title: "统计",
         rows: [
           { label: "统计看板查看范围", cells: ["30 天", "90 天", "365 天", "定制"] },
-          { label: "按成员的用量和成本，导出 CSV", cells: [false, false, true, true] },
         ],
       },
       {
         title: "权限和管理",
         rows: [
           { label: "私有项目", cells: [false, false, true, true] },
-          { label: "指定成员或团队使用智能体", cells: [false, false, true, true] },
+          { label: "指定成员使用智能体", cells: [false, false, true, true] },
           { label: "运行时共享给指定成员", cells: [false, false, true, true] },
-          { label: "团队应用账号和审批规则", cells: [false, false, true, true] },
+          { label: "团队应用账号", cells: [false, false, true, true] },
         ],
       },
       {
         title: "安全和管理员",
         rows: [
           { label: "管理员角色", cells: [true, true, true, true] },
-          { label: "强制 Google 登录", cells: [false, false, true, true] },
-          { label: "域名自动加入", cells: [false, false, true, true] },
           { label: "SAML 单点登录和 SCIM", cells: [false, false, false, true] },
           { label: "审计日志", cells: [false, false, false, true] },
           { label: "数据保留、删除和 IP 白名单", cells: [false, false, false, true] },
@@ -167,18 +170,23 @@ export const zhPricingCopy: PricingDict = {
         answer: "不算。你只为团队里的人付费。所有套餐的智能体、运行时、小队和技能都不限数量。",
       },
       {
-        question: "什么算一次 Autopilot 运行？",
+        question: "什么算一次自动化运行？",
         answer:
-          "Autopilot 按计划或触发条件发起的每一次运行。你自己发起的运行，比如分派任务、聊天或 @ 智能体，从不计数。运行次数在工作区内共享，Pro 和 Business 可以按 $10 / 1,000 次加购。",
+          "自动化按计划或触发条件发起的每一次运行。你自己发起的运行，比如分派任务、聊天或 @ 智能体，从不计数。运行次数在工作区内共享，Pro 和 Business 可以按 $10 / 1,000 次加购。",
       },
       {
         question: "访客是谁？",
-        answer: "只需要跟进进度的人。访客可以查看和评论分享给他们的项目，不占席位，在 Pro 和 Business 上免费。",
+        answer: "只需要跟进进度的人。访客可以查看和评论分享给他们的项目，不占席位。Pro 和 Business 每个付费成员最多可以带 5 位免费访客。",
       },
       {
         question: "试用结束后会怎样？",
         answer:
-          "新工作区可以免费试用 14 天 Business，不需要绑卡。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。",
+          "新工作区可以免费试用 14 天 Business，不需要绑卡；已有的工作区也可以在「账单与套餐」页开始同样的试用。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。",
+      },
+      {
+        question: "席位怎么计费？",
+        answer:
+          "Pro 和 Business 按成员计费。成员和待接受的邀请各占一个席位，访客和智能体不占。周期中途加的席位按剩余天数折算。有人离开后，这个席位在续费前仍然可以给别人用，续费时只按实际占用的席位收费。周期中途不退款。",
       },
       {
         question: "发布优惠怎么用？",
