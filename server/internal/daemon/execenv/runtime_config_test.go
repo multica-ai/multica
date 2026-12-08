@@ -2396,6 +2396,38 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 	}
 }
 
+// TestBriefOmitsSkillIndexForNativeProgressiveDisclosure pins the one provider
+// that gets no Skills section. cmdc discovers .commandcode/skills/ itself and
+// exposes only name + description, reading SKILL.md on invocation, so a
+// names-only index would put every skill's name in the cached brief on every
+// turn without helping the model choose one. Verified against the CLI: a skill
+// written only to .commandcode/skills/ is found and its body read on demand
+// with no brief entry.
+func TestBriefOmitsSkillIndexForNativeProgressiveDisclosure(t *testing.T) {
+	t.Parallel()
+
+	ctx := TaskContextForEnv{
+		IssueID:   "issue-1",
+		AgentName: "Eve",
+		AgentID:   "eve-1",
+		AgentSkills: []SkillContextForEnv{
+			{
+				Name:        "PR Review",
+				Description: "Use when reviewing a pull request for the Multica project.",
+				Content:     "---\nname: pr-review\n---\n\nbody",
+			},
+		},
+	}
+
+	out := buildMetaSkillContent("commandcode", ctx)
+	if strings.Contains(out, "## Skills") {
+		t.Errorf("commandcode brief must carry no Skills section:\n%s", out)
+	}
+	if strings.Contains(out, "pr-review") {
+		t.Errorf("commandcode brief must not name skills:\n%s", out)
+	}
+}
+
 // TestBriefSkillsListIsNamesOnly pins the native-discovery Skills section
 // byte-for-byte. TRAE's file-loading index has separate coverage.
 func TestBriefSkillsListIsNamesOnly(t *testing.T) {
