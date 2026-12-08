@@ -111,13 +111,18 @@
       "recommended": "推荐",
       "features": {
         "pro_members": "成员不限",
+        "pro_guests": "每人最多 5 位访客",
         "pro_autopilots": "自动化每人每月 1,000 次",
+        "pro_app_calls": "应用调用每人每月 500 次",
         "pro_storage": "每人 10 GB 附件存储",
         "pro_dashboard": "统计查看最近 90 天",
         "business_everything": "Pro 的全部功能",
         "business_access": "私有项目和按成员授权",
         "business_apps": "团队应用账号",
-        "business_autopilots": "自动化每人每月 3,000 次"
+        "business_autopilots": "自动化每人每月 3,000 次",
+        "business_app_calls": "应用调用每人每月 1,500 次",
+        "business_storage": "每人 100 GB 附件存储",
+        "business_dashboard": "统计查看最近 365 天"
       }
     },
     "management": {

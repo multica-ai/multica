@@ -111,13 +111,18 @@
       "recommended": "おすすめ",
       "features": {
         "pro_members": "メンバー数無制限",
+        "pro_guests": "メンバー 1 人あたり最大 5 人のゲスト",
         "pro_autopilots": "メンバー 1 人あたり毎月 1,000 回の自動化実行",
+        "pro_app_calls": "メンバー 1 人あたり毎月 500 回のアプリ呼び出し",
         "pro_storage": "メンバー 1 人あたり 10 GB の添付ファイル容量",
         "pro_dashboard": "90 日間の分析履歴",
         "business_everything": "Pro のすべての機能",
         "business_access": "非公開プロジェクトとメンバー単位のアクセス設定",
         "business_apps": "チームのアプリアカウント",
-        "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行"
+        "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行",
+        "business_app_calls": "メンバー 1 人あたり毎月 1,500 回のアプリ呼び出し",
+        "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
+        "business_dashboard": "365 日間の分析履歴"
       }
     },
     "management": {

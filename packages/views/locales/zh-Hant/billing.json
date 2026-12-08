@@ -111,13 +111,18 @@
       "recommended": "推薦",
       "features": {
         "pro_members": "成員不限",
+        "pro_guests": "每人最多 5 位訪客",
         "pro_autopilots": "自動化每人每月 1,000 次",
+        "pro_app_calls": "應用呼叫每人每月 500 次",
         "pro_storage": "每人 10 GB 附件儲存",
         "pro_dashboard": "90 天分析歷史記錄",
         "business_everything": "Pro 的全部功能",
         "business_access": "私有專案和按成員授權",
         "business_apps": "團隊應用帳號",
-        "business_autopilots": "自動化每人每月 3,000 次"
+        "business_autopilots": "自動化每人每月 3,000 次",
+        "business_app_calls": "應用呼叫每人每月 1,500 次",
+        "business_storage": "每人 100 GB 附件儲存",
+        "business_dashboard": "365 天分析歷史記錄"
       }
     },
     "management": {

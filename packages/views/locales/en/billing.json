@@ -112,13 +112,18 @@
       "recommended": "Recommended",
       "features": {
         "pro_members": "Unlimited members",
+        "pro_guests": "Up to 5 guests per member",
         "pro_autopilots": "1,000 autopilot runs per member each month",
+        "pro_app_calls": "500 app calls per member each month",
         "pro_storage": "10 GB of attachment storage per member",
         "pro_dashboard": "90 days of analytics history",
         "business_everything": "Everything in Pro",
         "business_access": "Private projects and member-level access",
         "business_apps": "Team app accounts",
-        "business_autopilots": "3,000 autopilot runs per member each month"
+        "business_autopilots": "3,000 autopilot runs per member each month",
+        "business_app_calls": "1,500 app calls per member each month",
+        "business_storage": "100 GB of attachment storage per member",
+        "business_dashboard": "365 days of analytics history"
       }
     },
     "management": {
