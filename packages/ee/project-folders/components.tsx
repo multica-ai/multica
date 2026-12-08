@@ -34,7 +34,9 @@ import { PillButton } from "@multica/views/common/pill-button";
 import type { ProjectFoldersExtension } from "@multica/views/extensions";
 import { CollectionRowMenu } from "@multica/views/layout/collection-list";
 import {
+  errorText,
   folderKeys,
+  revealFolder,
   useCreateFolder,
   useDeleteFolder,
   useFileProject,
@@ -88,6 +90,8 @@ function MoveFolderItems({ folder }: { folder: SidebarFolder }) {
   const move = (parentId: string | null) => {
     if (parentId !== current) moveFolder({ id: folder.id, parentId });
   };
+  // Nowhere to go: no folder outside it, and already at the top level.
+  if (targets.length === 0 && !current) return null;
 
   return (
     <DropdownMenuSub>
@@ -117,9 +121,7 @@ function MoveFolderItems({ folder }: { folder: SidebarFolder }) {
 
 function FolderMenu({ folder }: { folder: SidebarFolder }) {
   const t = useFoldersT();
-  const { folders, canFile } = useProjectFoldersState(useWorkspaceId());
-  // Another folder to move into, or a parent to move out of.
-  const canMove = folders.length > 1 || folder.parent_id !== null;
+  const { canFile } = useProjectFoldersState(useWorkspaceId());
   return (
     <CollectionRowMenu
       label={t("folder_actions", { name: folder.name })}
@@ -138,7 +140,7 @@ function FolderMenu({ folder }: { folder: SidebarFolder }) {
         <Pencil className="size-3.5" />
         {t("rename")}
       </DropdownMenuItem>
-      {canMove && <MoveFolderItems folder={folder} />}
+      <MoveFolderItems folder={folder} />
       <DropdownMenuItem variant="destructive" onClick={() => openDialog({ kind: "delete", folder })}>
         <Trash2 className="size-3.5" />
         {t("delete")}
@@ -285,12 +287,13 @@ function FolderNameDialog({
         await renameFolder.mutateAsync({ id: folder.id, name: trimmed });
       } else {
         const created = await createFolder.mutateAsync({ name: trimmed, parentId: parent?.id ?? null });
+        if (parent) revealFolder(parent.id);
         if (fileProjectId) file({ projectId: fileProjectId, folderId: created.id });
         toast.success(t("toast_created"));
       }
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : t("toast_failed"));
+      toast.error(errorText(err, t("toast_failed"), t("name_taken")));
     }
   };
 
@@ -363,7 +366,7 @@ function DeleteFolderDialog({ folder, onClose }: { folder: ProjectFolder; onClos
       await deleteFolder.mutateAsync(folder.id);
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : t("toast_delete_failed"));
+      toast.error(errorText(err, t("toast_delete_failed"), t("delete_conflict")));
     }
   };
 

@@ -24,10 +24,12 @@
   "toast_created": "Dossier créé",
   "toast_moved": "Déplacé vers {{name}}",
   "toast_failed": "Impossible d’enregistrer le dossier",
+  "name_taken": "Un dossier porte déjà ce nom ici",
   "toast_move_failed": "Impossible de déplacer le projet",
   "toast_folder_move_failed": "Impossible de déplacer le dossier",
   "delete_title": "Supprimer le dossier « {{name}} » ?",
   "delete_description": "Ses projets et sous-dossiers remontent d’un niveau. Rien d’autre ne change.",
   "delete_confirm": "Supprimer le dossier",
-  "toast_delete_failed": "Impossible de supprimer le dossier"
+  "toast_delete_failed": "Impossible de supprimer le dossier",
+  "delete_conflict": "Un sous-dossier porte le même nom qu’un dossier du niveau supérieur. Renommez-le d’abord."
 }

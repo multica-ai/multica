@@ -24,10 +24,12 @@
   "toast_created": "已建立資料夾",
   "toast_moved": "已移動到 {{name}}",
   "toast_failed": "資料夾儲存失敗",
+  "name_taken": "這裡已有同名資料夾",
   "toast_move_failed": "專案移動失敗",
   "toast_folder_move_failed": "資料夾移動失敗",
   "delete_title": "刪除資料夾「{{name}}」？",
   "delete_description": "其中的專案和子資料夾會上移一層，其他內容不受影響。",
   "delete_confirm": "刪除資料夾",
-  "toast_delete_failed": "資料夾刪除失敗"
+  "toast_delete_failed": "資料夾刪除失敗",
+  "delete_conflict": "有子資料夾與上一層的資料夾同名，請先重新命名。"
 }

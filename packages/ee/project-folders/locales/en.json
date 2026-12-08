@@ -24,10 +24,12 @@
   "toast_created": "Folder created",
   "toast_moved": "Moved to {{name}}",
   "toast_failed": "Couldn't save the folder",
+  "name_taken": "A folder with that name already exists here",
   "toast_move_failed": "Couldn't move the project",
   "toast_folder_move_failed": "Couldn't move the folder",
   "delete_title": "Delete folder “{{name}}”?",
   "delete_description": "Its projects and subfolders move up one level. Nothing else changes.",
   "delete_confirm": "Delete folder",
-  "toast_delete_failed": "Couldn't delete the folder"
+  "toast_delete_failed": "Couldn't delete the folder",
+  "delete_conflict": "A subfolder has the same name as a folder one level up. Rename it first."
 }

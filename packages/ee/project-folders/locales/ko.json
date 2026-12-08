@@ -24,10 +24,12 @@
   "toast_created": "폴더를 만들었습니다",
   "toast_moved": "{{name}}(으)로 이동했습니다",
   "toast_failed": "폴더를 저장하지 못했습니다",
+  "name_taken": "이 위치에 같은 이름의 폴더가 이미 있습니다",
   "toast_move_failed": "프로젝트를 이동하지 못했습니다",
   "toast_folder_move_failed": "폴더를 이동하지 못했습니다",
   "delete_title": "폴더 “{{name}}”을(를) 삭제할까요?",
   "delete_description": "폴더 안의 프로젝트와 하위 폴더는 한 단계 위로 이동합니다. 다른 것은 바뀌지 않습니다.",
   "delete_confirm": "폴더 삭제",
-  "toast_delete_failed": "폴더를 삭제하지 못했습니다"
+  "toast_delete_failed": "폴더를 삭제하지 못했습니다",
+  "delete_conflict": "한 단계 위에 같은 이름의 폴더가 있는 하위 폴더가 있습니다. 먼저 이름을 바꾸세요."
 }

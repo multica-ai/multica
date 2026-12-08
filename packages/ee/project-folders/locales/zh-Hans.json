@@ -24,10 +24,12 @@
   "toast_created": "已创建文件夹",
   "toast_moved": "已移动到 {{name}}",
   "toast_failed": "文件夹保存失败",
+  "name_taken": "这里已有同名文件夹",
   "toast_move_failed": "项目移动失败",
   "toast_folder_move_failed": "文件夹移动失败",
   "delete_title": "删除文件夹\"{{name}}\"？",
   "delete_description": "其中的项目和子文件夹会上移一层，其他内容不受影响。",
   "delete_confirm": "删除文件夹",
-  "toast_delete_failed": "文件夹删除失败"
+  "toast_delete_failed": "文件夹删除失败",
+  "delete_conflict": "有子文件夹与上一层的文件夹同名，请先重命名。"
 }

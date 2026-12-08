@@ -1,7 +1,9 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { z } from "zod";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
+import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
+import { projectFolderTreeKey } from "@multica/core/projects/folder-tree";
 import { parseWithFallback } from "@multica/core/api/schema";
 import { useFoldersT } from "./i18n";
 
@@ -73,8 +75,15 @@ export function projectFolderListOptions(wsId: string) {
   });
 }
 
-function errorText(err: unknown, fallback: string): string {
+/** `conflict` stands in for a 409, whose server text is not localized. */
+export function errorText(err: unknown, fallback: string, conflict?: string): string {
+  if (conflict && err instanceof ApiError && err.status === 409) return conflict;
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** Opens a folder in the sidebar, so what was just put in it shows. */
+export function revealFolder(folderId: string): void {
+  useSidebarTreeStore.getState().setExpanded(projectFolderTreeKey(folderId), true);
 }
 
 export function useCreateFolder(wsId: string) {
@@ -128,9 +137,15 @@ export function useMoveFolder(wsId: string) {
       );
       return { prev };
     },
+    onSuccess: (_folder, { parentId }, ctx) => {
+      if (!parentId) return;
+      revealFolder(parentId);
+      const target = ctx?.prev?.folders.find((f) => f.id === parentId);
+      if (target) toast.success(t("toast_moved", { name: target.name }));
+    },
     onError: (err, _vars, ctx) => {
       if (ctx?.prev) qc.setQueryData(folderKeys.list(wsId), ctx.prev);
-      toast.error(errorText(err, t("toast_folder_move_failed")));
+      toast.error(errorText(err, t("toast_folder_move_failed"), t("name_taken")));
     },
     onSettled: () => qc.invalidateQueries({ queryKey: folderKeys.list(wsId) }),
   });

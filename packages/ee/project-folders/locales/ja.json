@@ -24,10 +24,12 @@
   "toast_created": "フォルダを作成しました",
   "toast_moved": "{{name}} に移動しました",
   "toast_failed": "フォルダを保存できませんでした",
+  "name_taken": "ここには同じ名前のフォルダがすでにあります",
   "toast_move_failed": "プロジェクトを移動できませんでした",
   "toast_folder_move_failed": "フォルダを移動できませんでした",
   "delete_title": "フォルダ「{{name}}」を削除しますか？",
   "delete_description": "中のプロジェクトとサブフォルダは 1 つ上の階層に移ります。それ以外は変わりません。",
   "delete_confirm": "フォルダを削除",
-  "toast_delete_failed": "フォルダを削除できませんでした"
+  "toast_delete_failed": "フォルダを削除できませんでした",
+  "delete_conflict": "1 つ上の階層に同じ名前のフォルダがあるサブフォルダがあります。先に名前を変更してください。"
 }

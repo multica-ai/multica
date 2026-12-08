@@ -3,7 +3,8 @@ import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { setApiInstance } from "@multica/core/api";
+import { toast } from "sonner";
+import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { EMPTY_PROJECT } from "@multica/core/api/schemas";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
@@ -65,6 +66,8 @@ beforeEach(() => {
   };
   request = vi.fn().mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/api/project-folders" && !init) return list;
+    const moved = path.match(/^\/api\/project-folders\/([^/]+)\/move$/);
+    if (moved) return { id: moved[1], name: "Moved", parent_id: JSON.parse(String(init?.body)).parent_id };
     if (path === "/api/project-folders") {
       const body = JSON.parse(String(init?.body));
       return { id: "f3", name: body.name, parent_id: body.parent_id };
@@ -73,6 +76,7 @@ beforeEach(() => {
   });
   setApiInstance({ request } as unknown as ApiClient);
   useFolderDialogStore.getState().close();
+  useSidebarTreeStore.setState({ expanded: [] });
 });
 afterEach(() => {
   qc.clear();
@@ -206,6 +210,8 @@ it("creates a subfolder in the folder", async () => {
       body: JSON.stringify({ name: "Ads", parent_id: "f1" }),
     }),
   );
+  // The new subfolder shows: its parent opens.
+  await waitFor(() => expect(useSidebarTreeStore.getState().expanded).toContain("folder:f1"));
 });
 
 it("moves a folder into another, never into itself or its subfolders", async () => {
@@ -229,6 +235,27 @@ it("moves a folder into another, never into itself or its subfolders", async () 
       body: JSON.stringify({ parent_id: "f2" }),
     }),
   );
+  await waitFor(() => expect(useSidebarTreeStore.getState().expanded).toContain("folder:f2"));
+});
+
+it("offers no move for the only top-level folder, which has nowhere to go", async () => {
+  list = {
+    folders: [
+      { id: "f1", name: "Growth", parent_id: null },
+      { id: "f3", name: "Ads", parent_id: "f1" },
+    ],
+    filed: [],
+  };
+  const user = userEvent.setup();
+  renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <FolderMenu folder={{ id: "f1", name: "Growth", parent_id: null }} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "Actions for Growth" }));
+  await screen.findByRole("menuitem", { name: "Rename folder" });
+  await waitFor(() => expect(request).toHaveBeenCalledWith("/api/project-folders"));
+  expect(screen.queryByRole("menuitem", { name: "Move to folder" })).toBeNull();
 });
 
 it("moves a subfolder to the top level", async () => {
@@ -286,6 +313,15 @@ it("keeps a folder and its projects until the server deletes it", async () => {
   act(() => finish());
   await waitFor(() => expect(names).toHaveTextContent("Sales|"));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("explains a delete the server refuses over a name clash one level up", async () => {
+  const error = vi.spyOn(toast, "error");
+  await deleteGrowth(() => Promise.reject(new ApiError("a subfolder has the same name", 409, "Conflict")));
+  await waitFor(() =>
+    expect(error).toHaveBeenCalledWith("A subfolder has the same name as a folder one level up. Rename it first."),
+  );
+  error.mockRestore();
 });
 
 it("keeps a folder and its projects when deleting it fails", async () => {
