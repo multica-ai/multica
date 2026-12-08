@@ -857,7 +857,10 @@
       "find_action": "コメント内を検索",
       "locate_action": "コメントへ移動",
       "close_action": "閉じる"
-    }
+    },
+    "sending": "送信中...",
+    "retry_send": "再試行",
+    "discard_failed": "破棄"
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",
@@ -2131,5 +2134,15 @@
     "marker_notify": "すべて終了すると {{name}} に通知されます。",
     "marker_unavailable": "{{name}} は現在実行できないため、すべて終了しても自動では開始しません。",
     "marker_unassigned": "担当者がいないため、すべて終了しても自動では開始しません。"
+  },
+  "undo": {
+    "action": "元に戻す",
+    "failed": "変更を元に戻せませんでした",
+    "status_updated": "ステータスを更新しました",
+    "assignee_updated": "担当者を更新しました",
+    "priority_updated": "優先度を更新しました",
+    "project_updated": "プロジェクトを更新しました",
+    "issue_moved": "イシューを移動しました",
+    "issue_updated": "イシューを更新しました"
   }
 }

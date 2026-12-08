@@ -23,6 +23,7 @@ import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
+import { handleWorkspaceUndoKeyDown } from "../common/workspace-undo";
 import { useAppShell } from "./app-shell-context";
 import { openCreateIssueForPath } from "./global-actions";
 import { useNavigation } from "../navigation";
@@ -92,7 +93,8 @@ export function GlobalShortcuts() {
   const toggleNav = useAppShell()?.toggleNav ?? toggleSidebar;
   const navigation = useNavigation();
   const workspacePaths = useWorkspacePaths();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
+  const workspaceId = useCurrentWorkspace()?.id;
+  const guest = useIsGuest(workspaceId);
 
   // Subscribe so changing a binding in Settings immediately refreshes the
   // listener closure; getShortcut remains useful to non-React call sites.
@@ -177,6 +179,10 @@ export function GlobalShortcuts() {
       // action after the focused control already consumed the same chord.
       if (shouldIgnoreGlobalShortcutEvent(event)) return;
 
+      // Non-editable Cmd+Z / Z workspace undo runs before general shortcuts
+      // and yields to active Inbox undo toasts on plain Z.
+      if (!guest && handleWorkspaceUndoKeyDown(event, workspaceId)) return;
+
       const actionId = GLOBAL_ACTIONS.find((candidate) => {
         const action = SHORTCUT_ACTION_BY_ID[candidate];
         if (!action.allowInEditable && isEditableShortcutTarget(event.target)) {
@@ -249,7 +255,7 @@ export function GlobalShortcuts() {
       window.removeEventListener("keydown", handleSequenceKey, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [guest, navigation, overrides, toggleNav, workspacePaths]);
+  }, [guest, navigation, overrides, toggleNav, workspaceId, workspacePaths]);
 
   return null;
 }
