@@ -82,34 +82,6 @@ html[lang="zh-TW"] {
   );
 }
 
-/* Optional macOS BrowserWindow vibrancy (sidebar material on the outer app
-   shell only). `data-vibrancy="true"` is set strictly when the main process
-   confirms native vibrancy is active; page canvas stays 100% opaque for
-   WCAG AA contrast. Mix the active theme's own `--app-shell` on `<html>` into
-   `--vibrancy-frame-fill` and apply it on `[data-slot="sidebar-wrapper"]`
-   (mirroring `packages/ui/styles/appearance.css` backdrop glass) so custom
-   color themes (e.g. Pop `ink`) keep their own frame hue and text contrast
-   instead of being overwritten by default grey. */
-html[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
-  background-color: transparent;
-  --vibrancy-frame-fill: color-mix(in oklab, var(--app-shell) 54%, transparent);
-}
-
-html.dark[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
-  --vibrancy-frame-fill: color-mix(in oklab, var(--app-shell) 48%, transparent);
-}
-
-html[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) [data-slot="sidebar-wrapper"] {
-  --app-shell: var(--vibrancy-frame-fill);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  html[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
-    background-color: var(--app-shell);
-    --vibrancy-frame-fill: var(--app-shell);
-  }
-}
-
 @source "../../../../../packages/ui/**/*.tsx";
 @source "../../../../../packages/core/**/*.{ts,tsx}";
 @source "../../../../../packages/views/**/*.{ts,tsx}";

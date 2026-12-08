@@ -370,10 +370,6 @@
     "high_contrast": {
       "title": "提高对比度",
       "description": "次要文字更深，边框更明显。"
-    },
-    "window_vibrancy": {
-      "title": "窗口半透明材质",
-      "description": "为顶部标签栏与左侧导航外框启用 macOS 原生毛玻璃材质，页面内容保持不透明。在背景图主题、系统降低透明度或提高对比度时自动停用。"
     }
   },
   "shortcuts": {

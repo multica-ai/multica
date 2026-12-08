@@ -100,16 +100,10 @@ import {
   type TrayActiveTaskSummary,
 } from "../shared/daemon-tray";
 import {
-  parseWindowVibrancyState,
   WINDOW_FULLSCREEN_CHANGED_CHANNEL,
   WINDOW_FULLSCREEN_GET_CHANNEL,
   WINDOW_THEME_SET_CHANNEL,
-  WINDOW_VIBRANCY_SET_CHANNEL,
-  WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL,
-  WINDOW_VIBRANCY_STATE_GET_CHANNEL,
   type ThemeMode,
-  type WindowVibrancyRequest,
-  type WindowVibrancyState,
 } from "../shared/window-chrome";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
@@ -294,34 +288,6 @@ const desktopAPI = {
   /** Sync the active theme preference to main for native chrome & cold-start bg. */
   setThemeMode: (mode: ThemeMode) => {
     ipcRenderer.send(WINDOW_THEME_SET_CHANNEL, mode);
-  },
-  /** Sync macOS window vibrancy preference and suppression state to main. */
-  setWindowVibrancy: (request: WindowVibrancyRequest) => {
-    ipcRenderer.send(WINDOW_VIBRANCY_SET_CHANNEL, request);
-  },
-  /** Read whether native macOS vibrancy is currently active on this window (sync). */
-  getWindowVibrancyState: (): WindowVibrancyState => {
-    try {
-      const parsed = parseWindowVibrancyState(
-        ipcRenderer.sendSync(WINDOW_VIBRANCY_STATE_GET_CHANNEL),
-      );
-      return parsed ?? { active: false, reducedTransparency: false };
-    } catch {
-      return { active: false, reducedTransparency: false };
-    }
-  },
-  /** Subscribe to live macOS vibrancy active/degraded state changes. */
-  onWindowVibrancyStateChanged: (
-    callback: (state: WindowVibrancyState) => void,
-  ) => {
-    const handler = (_event: Electron.IpcRendererEvent, raw: unknown) => {
-      const parsed = parseWindowVibrancyState(raw);
-      if (parsed) callback(parsed);
-    };
-    ipcRenderer.on(WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL, handler);
-    return () => {
-      ipcRenderer.removeListener(WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL, handler);
-    };
   },
   /**
    * Update the OS dock / taskbar unread badge. Pass 0 to clear. Values

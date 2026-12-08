@@ -33,7 +33,6 @@ import { useDaemonIPCBridge } from "./platform/daemon-ipc-bridge";
 import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
 import { captureEvent } from "@multica/core/analytics";
-import { useAppearanceStore } from "@multica/core/appearance";
 import { AppearanceSync } from "@multica/views/common/appearance-sync";
 import { MotionProvider } from "@multica/views/common/motion-provider";
 import { RESOURCES } from "@multica/views/locales";
@@ -533,48 +532,6 @@ function DesktopThemeSync() {
   return null;
 }
 
-function DesktopVibrancySync() {
-  const windowVibrancy = useAppearanceStore((s) => s.windowVibrancy);
-  const highContrast = useAppearanceStore((s) => s.highContrast);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const applyState = (active: boolean) => {
-      if (active) root.dataset.vibrancy = "true";
-      else delete root.dataset.vibrancy;
-    };
-
-    const initial = window.desktopAPI.getWindowVibrancyState?.();
-    if (initial) applyState(initial.active);
-
-    const unsubscribe = window.desktopAPI.onWindowVibrancyStateChanged?.(
-      (state) => applyState(state.active),
-    );
-    return () => {
-      unsubscribe?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    const sync = () => {
-      const hasBackdrop = document.documentElement.hasAttribute("data-backdrop");
-      window.desktopAPI.setWindowVibrancy?.({
-        enabled: windowVibrancy,
-        blocked: highContrast || hasBackdrop,
-      });
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-backdrop"],
-    });
-    return () => observer.disconnect();
-  }, [windowVibrancy, highContrast]);
-
-  return null;
-}
-
 export default function App() {
   const { version, os } = window.desktopAPI.appInfo;
   const systemLocale = window.desktopAPI.systemLocale;
@@ -656,7 +613,6 @@ export default function App() {
     <MotionProvider>
       <ThemeProvider>
         <DesktopThemeSync />
-        <DesktopVibrancySync />
         <AppearanceSync />
         {runtimeConfigResult.ok ? (
           <CoreProvider

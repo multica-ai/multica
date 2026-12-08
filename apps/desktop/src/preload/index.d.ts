@@ -31,11 +31,7 @@ import type {
 } from "../shared/workspace-window";
 import type { AppMenuCommand } from "../shared/app-menu";
 import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
-import type {
-  ThemeMode,
-  WindowVibrancyRequest,
-  WindowVibrancyState,
-} from "../shared/window-chrome";
+import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
@@ -111,14 +107,6 @@ interface DesktopAPI {
   onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
   /** Sync the active theme mode ("light" | "dark" | "system") to main. */
   setThemeMode?: (mode: ThemeMode) => void;
-  /** Sync macOS window vibrancy preference and temporary suppression state to main. */
-  setWindowVibrancy?: (request: WindowVibrancyRequest) => void;
-  /** Read whether native macOS vibrancy is currently active on this window (sync). */
-  getWindowVibrancyState?: () => WindowVibrancyState;
-  /** Subscribe to live macOS vibrancy active/degraded state transitions. */
-  onWindowVibrancyStateChanged?: (
-    callback: (state: WindowVibrancyState) => void,
-  ) => () => void;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */

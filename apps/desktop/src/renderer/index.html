@@ -19,9 +19,6 @@
       html.dark[data-window-kind="issue"] {
         background-color: var(--page-canvas, #111114);
       }
-      html[data-vibrancy="true"]:not([data-window-kind="issue"]) {
-        background-color: transparent;
-      }
     </style>
     <script>
       (function () {
@@ -44,14 +41,6 @@
             window.matchMedia("(prefers-color-scheme: dark)").matches);
         root.classList.toggle("dark", isDark);
         root.style.colorScheme = isDark ? "dark" : "light";
-        if (
-          root.dataset.windowKind !== "issue" &&
-          window.desktopAPI &&
-          typeof window.desktopAPI.getWindowVibrancyState === "function" &&
-          window.desktopAPI.getWindowVibrancyState().active
-        ) {
-          root.dataset.vibrancy = "true";
-        }
       })();
     </script>
   </head>

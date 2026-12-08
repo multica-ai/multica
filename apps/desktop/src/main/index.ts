@@ -35,26 +35,18 @@ import { installWindowForegroundEvents, windowForeground } from "./window-foregr
 import {
   createWindowChromeOptions,
   installWindowFullScreenEvents,
-  loadWindowPreferences,
-  MACOS_VIBRANCY_BACKGROUND_COLOR,
-  MACOS_VIBRANCY_MATERIAL,
-  resolveEffectiveWindowVibrancy,
+  loadThemeMode,
   resolveWindowBackgroundColor,
   resolveWindowIsDark,
   resolveWindowsTitleBarOverlay,
-  saveWindowPreferences,
+  saveThemeMode,
   themePreferencesPath,
 } from "./window-theme";
 import {
   parseThemeMode,
-  parseWindowVibrancyRequest,
   WINDOW_FULLSCREEN_GET_CHANNEL,
   WINDOW_THEME_SET_CHANNEL,
-  WINDOW_VIBRANCY_SET_CHANNEL,
-  WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL,
-  WINDOW_VIBRANCY_STATE_GET_CHANNEL,
   type ThemeMode,
-  type WindowVibrancyState,
 } from "../shared/window-chrome";
 import { APP_MENU_COMMAND_CHANNEL, type AppMenuCommand } from "../shared/app-menu";
 import {
@@ -226,8 +218,6 @@ const unreadBadgeCounts = new Map<BrowserWindow, number>();
 let desktopInitialized = false;
 let authSessionGeneration = 0;
 let currentThemeMode: ThemeMode = "system";
-let currentVibrancyEnabled = false;
-let currentVibrancyBlocked = false;
 let appMenuController: ApplicationMenuController | null = null;
 let daemonTrayController: DaemonTrayController | null = null;
 
@@ -250,41 +240,11 @@ function isSystemTrayDark(): boolean {
   );
 }
 
-function isReducedTransparency(): boolean {
-  return Boolean(nativeTheme.prefersReducedTransparency);
-}
-
-function currentVibrancyStateFor(kind: "main" | "issue"): WindowVibrancyState {
-  const reducedTransparency = isReducedTransparency();
-  return {
-    active: resolveEffectiveWindowVibrancy({
-      kind,
-      platform: process.platform,
-      enabled: currentVibrancyEnabled,
-      blocked: currentVibrancyBlocked,
-      prefersReducedTransparency: reducedTransparency,
-    }),
-    reducedTransparency,
-  };
-}
-
 function syncWindowChromeTheme(): void {
   const isDark = isWindowDark();
-  const mainVibrancy = currentVibrancyStateFor("main");
   const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
     if (window.isDestroyed()) return;
-    const useVibrancy = kind === "main" && mainVibrancy.active;
-    if (process.platform === "darwin" && typeof window.setVibrancy === "function") {
-      window.setVibrancy(useVibrancy ? MACOS_VIBRANCY_MATERIAL : null);
-    }
-    window.setBackgroundColor(
-      useVibrancy
-        ? MACOS_VIBRANCY_BACKGROUND_COLOR
-        : resolveWindowBackgroundColor(kind, isDark),
-    );
-    if (kind === "main") {
-      window.webContents.send(WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL, mainVibrancy);
-    }
+    window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
     if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
       window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
     }
@@ -614,7 +574,6 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
       kind: "main",
       platform: process.platform,
       isDark: isWindowDark(),
-      vibrancy: currentVibrancyStateFor("main").active,
     }),
     show: false,
     autoHideMenuBar: true,
@@ -1182,12 +1141,10 @@ if (!gotTheLock) {
         window && !window.isDestroyed() ? window.isFullScreen() : false;
     });
 
-    // Persist the renderer's theme & macOS vibrancy preferences so cold
-    // launches, new workspace windows, and pop-out issue windows start with
-    // the matching native BrowserWindow chrome before the first paint.
-    const savedWindowPrefs = loadWindowPreferences(themePreferencesFile());
-    currentThemeMode = savedWindowPrefs.mode;
-    currentVibrancyEnabled = savedWindowPrefs.vibrancy;
+    // Persist the renderer's theme preference so cold launches, new workspace
+    // windows, and pop-out issue windows start with the matching native
+    // BrowserWindow background before the first paint.
+    currentThemeMode = loadThemeMode(themePreferencesFile());
     nativeTheme.themeSource = currentThemeMode;
 
     ipcMain.on(WINDOW_THEME_SET_CHANNEL, (_event, rawMode: unknown) => {
@@ -1195,38 +1152,12 @@ if (!gotTheLock) {
       if (!mode) return;
       if (mode !== currentThemeMode) {
         currentThemeMode = mode;
-        saveWindowPreferences(themePreferencesFile(), {
-          mode: currentThemeMode,
-          vibrancy: currentVibrancyEnabled,
-        });
+        saveThemeMode(themePreferencesFile(), mode);
       }
       if (nativeTheme.themeSource !== mode) {
         nativeTheme.themeSource = mode;
       }
       syncWindowChromeTheme();
-    });
-
-    ipcMain.on(WINDOW_VIBRANCY_SET_CHANNEL, (_event, rawRequest: unknown) => {
-      const request = parseWindowVibrancyRequest(rawRequest);
-      if (!request) return;
-      const prefChanged = request.enabled !== currentVibrancyEnabled;
-      const blockChanged = request.blocked !== currentVibrancyBlocked;
-      if (!prefChanged && !blockChanged) return;
-      currentVibrancyEnabled = request.enabled;
-      currentVibrancyBlocked = request.blocked;
-      if (prefChanged) {
-        saveWindowPreferences(themePreferencesFile(), {
-          mode: currentThemeMode,
-          vibrancy: currentVibrancyEnabled,
-        });
-      }
-      syncWindowChromeTheme();
-    });
-
-    ipcMain.on(WINDOW_VIBRANCY_STATE_GET_CHANNEL, (event) => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      const kind = window && mainWindows.has(window) ? "main" : "issue";
-      event.returnValue = currentVibrancyStateFor(kind);
     });
 
     ipcMain.on(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, (event, rawTasks: unknown) => {

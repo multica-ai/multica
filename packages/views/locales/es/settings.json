@@ -376,10 +376,6 @@
     "high_contrast": {
       "title": "Aumentar contraste",
       "description": "Texto secundario más oscuro y bordes más marcados."
-    },
-    "window_vibrancy": {
-      "title": "Translucidez de ventana",
-      "description": "Aplica el efecto translúcido de macOS al marco exterior manteniendo el contenido opaco. Se desactiva automáticamente con temas con fondo, Reducir transparencia o Aumentar contraste."
     }
   },
   "shortcuts": {
