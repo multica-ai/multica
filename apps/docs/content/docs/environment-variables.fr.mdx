@@ -41,6 +41,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Budget de nouvelles tentatives, au niveau du conteneur, partagé par la migration et le démarrage de l'API ; définissez `0` pour une seule tentative par phase, avec échec immédiat |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Délai de repli pour chaque tentative de connexion au démarrage ; le `connect_timeout` natif de pgx, `PGCONNECT_TIMEOUT` ou les paramètres de service sont prioritaires |
 | `PORT` | `8080` | Port d'écoute de l'API |
+| `LISTEN_HOST` | vide (toutes les interfaces) | Interface d'écoute de l'API, combinée à `PORT`, par exemple `127.0.0.1` derrière un proxy inverse sur le même hôte. Uniquement pour une exécution directe ou `network_mode: host` ; un conteneur Compose sur son réseau par défaut doit écouter sur toutes ses interfaces pour que son port publié fonctionne |
 | `JWT_SECRET` | obligatoire en production | Secret des JWT de connexion et de certains flux de signature ; en production, le démarrage est refusé si la valeur est vide ou correspond à une valeur d'exemple connue |
 | `APP_ENV` | vide (traité comme production) | Seules les valeurs `development`, `dev`, `local` et `test` autorisent les valeurs de repli de développement (`JWT_SECRET` par défaut et code fixe) ; une valeur vide ou toute autre valeur (`production`, `prod`, `staging` inclus) est traitée comme production |
 | `AUTH_TOKEN_TTL` | `720h` (30 jours) | Durée de vie des JWT et des cookies du navigateur ; accepte une durée Go ou un nombre entier positif de secondes. Les sessions sont glissantes : une session utilisée en continu est réémise au lieu d'expirer, à partir de la moitié de sa durée de vie. Les valeurs inférieures à `60s` sont ramenées à `60s` |
@@ -207,6 +208,7 @@ Les [documents de l'espace de travail](/workspace-docs) s'enregistrent d'eux-mê
 | `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de co-édition qu'une même IP cliente peut ouvrir simultanément sur `/collab` ; utilise `RATE_LIMIT_TRUSTED_PROXIES` derrière un proxy |
 | `MULTICA_API_URL` | collab | requis (Compose définit `http://backend:8096`) | Adresse où collab joint l'écouteur de callbacks du backend |
 | `COLLAB_PORT` | collab | `8095` | Port d'écoute du service collab |
+| `COLLAB_HOST` | collab | vide (toutes les interfaces) | Interface d'écoute du service collab. Comme `LISTEN_HOST`, uniquement pour une exécution directe ou `network_mode: host` |
 | `MULTICA_CDN_DOMAIN` | collab | vide | Doit correspondre au domaine CDN renvoyé par le backend (`CLOUDFRONT_DOMAIN` avec S3, ou l'hôte de `LOCAL_UPLOAD_BASE_URL` en stockage local ; vide sinon) |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Connexions simultanées qu'une personne ou un agent peut maintenir sur l'ensemble des documents ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |
 | `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documents ouverts simultanément en mémoire pour un espace de travail ; au-delà, les nouvelles connexions basculent sur l'enregistrement via l'API |

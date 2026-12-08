@@ -1126,3 +1126,19 @@ describe("tickets", () => {
     expect(verifyTicket(token, SECRET, 0).issuedAt).toBe(4102444800 * 1000 - 5 * 60_000);
   });
 });
+
+describe("listen address", () => {
+  it("binds COLLAB_HOST when set and every interface otherwise", async () => {
+    expect(loadConfig({ COLLAB_SECRET: SECRET, MULTICA_API_URL: apiUrl }).host).toBeUndefined();
+    const host = loadConfig({ COLLAB_SECRET: SECRET, MULTICA_API_URL: apiUrl, COLLAB_HOST: " 127.0.0.1 " }).host;
+    expect(host).toBe("127.0.0.1");
+
+    const { server } = createCollabServer(testConfig({ host }), codec, silent);
+    await server.listen(0);
+    try {
+      expect(server.address.address).toBe("127.0.0.1");
+    } finally {
+      await server.destroy();
+    }
+  });
+});

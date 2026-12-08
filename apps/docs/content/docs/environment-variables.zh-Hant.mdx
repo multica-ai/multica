@@ -41,6 +41,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | 容器啟動過程中，migration 與 API 共享的暫時性資料庫故障重試時長；設為 `0` 時每個階段只嘗試一次 |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 啟動期間單次資料庫連線的兜底超時；pgx 原生 `connect_timeout`、`PGCONNECT_TIMEOUT` 或 service 配置優先 |
 | `PORT` | `8080` | API 監聽埠 |
+| `LISTEN_HOST` | 空（所有網路介面） | API 監聽的網路介面位址，與 `PORT` 搭配使用，例如同機反向代理時設為 `127.0.0.1`。僅用於直接執行或 `network_mode: host`；使用預設網路的 Compose 容器必須監聽所有網路介面，否則發布的連接埠無法連線 |
 | `JWT_SECRET` | 生產環境必填 | 登入 JWT、部分簽名流程使用的金鑰；生產環境對空值或已知佔位值拒絕啟動 |
 | `APP_ENV` | 空（按生產處理） | 僅 `development`、`dev`、`local`、`test` 允許開發回退（預設 `JWT_SECRET` 與固定驗證碼）；為空或其他任何值（含 `production`、`prod`、`staging`）均按生產處理 |
 | `AUTH_TOKEN_TTL` | `720h`（30 天） | 瀏覽器 JWT 與 cookie 有效期；接受 Go duration 或正整數秒數。會話會滑動續期：剩餘有效期過半後，持續使用的會話會被續期而不是到期。低於 `60s` 的取值會按 `60s` 處理 |
@@ -203,6 +204,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
 | `MULTICA_API_URL` | collab | 必填（Compose 設為 `http://backend:8096`） | collab 連線至後端回呼監聽器的位址 |
 | `COLLAB_PORT` | collab | `8095` | collab 服務監聽連接埠 |
+| `COLLAB_HOST` | collab | 空（所有網路介面） | collab 服務監聽的網路介面位址。與 `LISTEN_HOST` 相同，僅用於直接執行或 `network_mode: host` |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | 須與後端回報的 CDN 網域一致（使用 S3 時為 `CLOUDFRONT_DOMAIN`，使用本機上傳時為 `LOCAL_UPLOAD_BASE_URL` 的主機名稱，未設定則留空） |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 單一人員或 AI 代理跨文件可同時保持的即時連線上限；超出後新加入會回退為透過 API 儲存 |
 | `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 單一工作區可同時常駐在記憶體中的文件上限；超出後新加入會回退為透過 API 儲存 |
