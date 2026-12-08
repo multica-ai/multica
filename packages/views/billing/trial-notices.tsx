@@ -59,8 +59,9 @@ function formatDate(value: number, locale: string): string {
  * - after Cloud confirms the end: a dialog for owners and admins, a toast for
  *   members.
  *
- * A workspace that predates automatic trials and has never had one gets the
- * launch offer instead, for owners and admins.
+ * A workspace that predates automatic trials announces the trial Cloud gave
+ * it with the launch dialog instead of the welcome card, for owners and
+ * admins.
  *
  * Each shows once per device. Nothing here decides access; the server does.
  */
@@ -74,19 +75,21 @@ export function WorkspaceTrialNotices() {
   // per device: wait until the role is known rather than guess "member".
   if (!wsId || isLoading || role === null) return null;
   const isManager = role === "owner" || role === "admin";
-  if (trial.kind === "none") {
-    // Keyed by workspace: a desktop window switches workspaces without
-    // remounting, and each workspace decides on its own offer.
-    return enabled && isManager ? <LaunchOfferDialog key={wsId} wsId={wsId} /> : null;
-  }
+  if (trial.kind === "none") return null;
 
   if (trial.kind === "active") {
+    const launchTrial = trial.source === "existing_workspace";
     return (
       <>
+        {/* Keyed by workspace: a desktop window switches workspaces without
+            remounting, and each workspace announces its own trial. */}
+        {enabled && isManager && launchTrial ? (
+          <LaunchOfferDialog key={wsId} wsId={wsId} trialEndsAt={trial.endsAt} />
+        ) : null}
         {isManager && trial.reminder !== null ? (
           <TrialReminderBanner key={trial.reminder} wsId={wsId} trial={trial} />
         ) : null}
-        {trial.day === 1 ? <TrialWelcomeCard wsId={wsId} trial={trial} /> : null}
+        {trial.day === 1 && !launchTrial ? <TrialWelcomeCard wsId={wsId} trial={trial} /> : null}
       </>
     );
   }

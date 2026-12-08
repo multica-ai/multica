@@ -39,7 +39,6 @@ function summary(
       changePlan: false,
       checkPlanChange: false,
       purchaseAutopilotRuns: false,
-      startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
@@ -87,6 +86,13 @@ describe("resolveWorkspaceTrial", () => {
       });
     },
   );
+
+  it("carries where an active trial came from", () => {
+    expect(
+      resolveWorkspaceTrial(summary({ source: "existing_workspace" }), startedAt),
+    ).toMatchObject({ kind: "active", source: "existing_workspace" });
+    expect(resolveWorkspaceTrial(summary({}), startedAt)).toMatchObject({ kind: "active", source: undefined });
+  });
 
   it("reads a stale active summary as ended once the end has passed", () => {
     expect(resolveWorkspaceTrial(summary({}), endsAt)).toEqual({

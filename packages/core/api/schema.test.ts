@@ -1623,7 +1623,6 @@ describe("workspace subscription contract", () => {
       checkPlanChange: false,
       // An older cloud sends no add-on action and no add-on summary.
       purchaseAutopilotRuns: false,
-      startTrial: false,
     });
     expect(summary?.autopilotAddon).toBeNull();
     expect(summary?.planChange).toBeNull();
@@ -1706,55 +1705,44 @@ describe("workspace subscription contract", () => {
     expect(malformed?.autopilotAddon).toBeNull();
   });
 
-  it("reads the start-trial action and starts the trial", async () => {
-    const base = {
-      entitlement,
-      billing_interval: null,
-      human_members: 3,
-      seat_capacity: null,
-      cancel_at_period_end: false,
-      grace_until: null,
-      has_stripe_customer: false,
+  it("reads where the trial came from, and nothing when Cloud does not say", async () => {
+    const trial = {
+      plan: "business",
+      state: "active",
+      started_at: "2026-12-02T00:00:00Z",
+      ends_at: "2026-12-16T00:00:00Z",
     };
-    const actions = { checkout: true, portal: false, purchase_seats: false };
     const client = new ApiClient("https://api.example.test");
+    const read = async (source: unknown) => {
+      stubFetchJson({
+        entitlement,
+        billing_interval: null,
+        human_members: 3,
+        seat_capacity: null,
+        cancel_at_period_end: false,
+        grace_until: null,
+        has_stripe_customer: false,
+        // A cloud that still sends the retired start-trial action parses too.
+        available_actions: { checkout: true, portal: false, purchase_seats: false, start_trial: true },
+        trial: source === undefined ? trial : { ...trial, source },
+      });
+      return (await client.getWorkspaceSubscriptionSummary())?.trial;
+    };
 
-    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: true } });
-    expect((await client.getWorkspaceSubscriptionSummary())?.availableActions.startTrial).toBe(true);
-    // An older cloud sends nothing, and a malformed value offers no trial.
-    for (const startTrial of [undefined, "yes"]) {
-      stubFetchJson({ ...base, available_actions: { ...actions, start_trial: startTrial } });
-      const summary = await client.getWorkspaceSubscriptionSummary();
-      expect(summary).not.toBeNull();
-      expect(summary?.availableActions.startTrial).toBe(false);
-    }
-
-    stubFetchJson({
-      ...base,
-      available_actions: { ...actions, start_trial: false },
-      trial: {
-        plan: "business",
-        state: "active",
-        started_at: "2026-12-02T00:00:00Z",
-        ends_at: "2026-12-16T00:00:00Z",
-      },
-    }, 201);
-    const started = await client.startWorkspaceTrial();
-    expect(started?.trial).toEqual({
+    expect(await read("existing_workspace")).toEqual({
       plan: "business",
       state: "active",
       startedAt: "2026-12-02T00:00:00Z",
       endsAt: "2026-12-16T00:00:00Z",
+      source: "existing_workspace",
     });
-    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
-      "https://api.example.test/api/cloud-subscriptions/trial",
-      expect.objectContaining({ method: "POST" }),
-    );
-
-    stubFetchJson({ error: "this workspace cannot start a trial", code: "trial_unavailable" }, 409);
-    const err = await client.startWorkspaceTrial().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ApiError);
-    expect((err as ApiError).status).toBe(409);
+    expect((await read("new_workspace"))?.source).toBe("new_workspace");
+    // An older cloud sends nothing, and an unknown value keeps the trial.
+    for (const source of [undefined, "migrated", 7]) {
+      const parsed = await read(source);
+      expect(parsed?.state).toBe("active");
+      expect(parsed?.source).toBeUndefined();
+    }
   });
 
   it("reads a plan change that still holds the subscription", async () => {

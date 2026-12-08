@@ -367,8 +367,7 @@
   "launch": {
     "eyebrow": "Free · Pro · Business",
     "headline": "Pay per member. Unlimited agents and runtimes.",
-    "trial_title_one": "Try Business free for {{count}} day",
-    "trial_title_other": "Try Business free for {{count}} days",
+    "trial_title": "This workspace has Business free until {{date}}",
     "trial_body": "No card needed. Includes private projects and member-level access.",
     "unchanged_title": "No limits enforced yet",
     "unchanged_body": "This workspace works the same as before.",
@@ -378,16 +377,7 @@
     "discount_title_yearly": "{{percent}}% off",
     "discount_body": "On yearly plans, before {{date}}.",
     "view_plans": "View plans",
-    "later": "Later",
-    "start": "Start Business trial",
-    "started_one": "Your {{count}}-day Business trial has started",
-    "started_other": "Your {{count}}-day Business trial has started",
-    "unavailable_title": "This workspace can't start a trial",
-    "unavailable_body": "It has already had one, or it has a paid plan.",
-    "failed": "Couldn't start the trial. Try again.",
-    "card_title": "Try Business free",
-    "card_description_one": "{{count}} day of Business with no card. The workspace moves back to Free when the trial ends.",
-    "card_description_other": "{{count}} days of Business with no card. The workspace moves back to Free when the trial ends."
+    "got_it": "Got it"
   },
   "storage_limit": {
     "title": "{{filename}} wasn't uploaded",

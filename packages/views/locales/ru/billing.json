@@ -391,10 +391,7 @@
   "launch": {
     "eyebrow": "Free · Pro · Business",
     "headline": "Оплата за участника. Агенты и среды выполнения без ограничений.",
-    "trial_title_one": "Попробуйте Business бесплатно {{count}} день",
-    "trial_title_few": "Попробуйте Business бесплатно {{count}} дня",
-    "trial_title_many": "Попробуйте Business бесплатно {{count}} дней",
-    "trial_title_other": "Попробуйте Business бесплатно {{count}} дня",
+    "trial_title": "В этом рабочем пространстве Business бесплатен до {{date}}",
     "trial_body": "Карта не нужна. Включает приватные проекты и доступ по участникам.",
     "unchanged_title": "Лимиты пока не действуют",
     "unchanged_body": "Рабочее пространство работает как раньше.",
@@ -404,20 +401,7 @@
     "discount_title_yearly": "−{{percent}}%",
     "discount_body": "Для годовых тарифов, до {{date}}.",
     "view_plans": "Посмотреть тарифы",
-    "later": "Позже",
-    "start": "Попробовать Business",
-    "started_one": "Пробный период Business на {{count}} день начался",
-    "started_few": "Пробный период Business на {{count}} дня начался",
-    "started_many": "Пробный период Business на {{count}} дней начался",
-    "started_other": "Пробный период Business на {{count}} дня начался",
-    "unavailable_title": "Это рабочее пространство не может начать пробный период",
-    "unavailable_body": "Пробный период уже был, или подключён платный тариф.",
-    "failed": "Не удалось начать пробный период. Попробуйте ещё раз.",
-    "card_title": "Попробуйте Business бесплатно",
-    "card_description_one": "{{count}} день Business без карты. После пробного периода рабочее пространство вернётся на Free.",
-    "card_description_few": "{{count}} дня Business без карты. После пробного периода рабочее пространство вернётся на Free.",
-    "card_description_many": "{{count}} дней Business без карты. После пробного периода рабочее пространство вернётся на Free.",
-    "card_description_other": "{{count}} дня Business без карты. После пробного периода рабочее пространство вернётся на Free."
+    "got_it": "Понятно"
   },
   "storage_limit": {
     "title": "Файл {{filename}} не загружен",

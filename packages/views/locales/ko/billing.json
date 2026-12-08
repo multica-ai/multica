@@ -355,7 +355,7 @@
   "launch": {
     "eyebrow": "Free · Pro · Business",
     "headline": "멤버 기준 요금, 에이전트와 런타임은 무제한",
-    "trial_title_other": "Business {{count}}일 무료 체험",
+    "trial_title": "{{date}}까지 Business를 무료로 쓸 수 있습니다",
     "trial_body": "카드가 필요 없습니다. 비공개 프로젝트와 멤버 단위 접근 권한이 포함됩니다.",
     "unchanged_title": "아직 한도가 적용되지 않습니다",
     "unchanged_body": "이 워크스페이스는 이전과 똑같이 쓸 수 있습니다.",
@@ -365,14 +365,7 @@
     "discount_title_yearly": "{{percent}}% 할인",
     "discount_body": "연간 결제, {{date}} 전까지.",
     "view_plans": "요금제 보기",
-    "later": "나중에",
-    "start": "Business 체험 시작",
-    "started_other": "{{count}}일 Business 체험이 시작되었습니다",
-    "unavailable_title": "이 워크스페이스는 체험을 시작할 수 없습니다",
-    "unavailable_body": "이미 체험했거나 유료 요금제를 사용 중입니다.",
-    "failed": "체험을 시작하지 못했습니다. 다시 시도해 주세요.",
-    "card_title": "Business 무료 체험",
-    "card_description_other": "카드 없이 {{count}}일 동안 Business를 쓸 수 있습니다. 체험이 끝나면 워크스페이스는 Free로 돌아갑니다."
+    "got_it": "확인"
   },
   "storage_limit": {
     "title": "{{filename}}을(를) 업로드하지 못했습니다",

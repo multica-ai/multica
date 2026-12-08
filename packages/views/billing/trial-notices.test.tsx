@@ -1,9 +1,8 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceTrialView } from "@multica/core/billing";
-import { useTrialNoticeStore } from "@multica/core/billing";
+import { launchOfferNoticeKey, useTrialNoticeStore } from "@multica/core/billing";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
-import { ApiError } from "@multica/core/api";
 import type {
   AutopilotQuotaUsage,
   WorkspaceLaunchDiscount,
@@ -32,16 +31,11 @@ const h = vi.hoisted(() => {
     dataUpdatedAt: Date.now(),
     /** The billing_workspace_subscriptions flag. */
     flag: true,
-    /** The summary's start-trial action. */
-    startTrial: false,
     launchDiscount: null as WorkspaceLaunchDiscount | null,
     /** The member and storage limit actions; undefined means not answered. */
     limitAction: "observe" as "off" | "observe" | "enforce" | undefined,
-    startWorkspaceTrial: vi.fn(),
     push: vi.fn(),
     toast: vi.fn(),
-    toastSuccess: vi.fn(),
-    toastError: vi.fn(),
     chat: create<{ isOpen: boolean; floatingChatEnabled: boolean }>(() => ({
       isOpen: false,
       floatingChatEnabled: true,
@@ -54,7 +48,6 @@ vi.mock("@multica/core/billing", async () => {
   return {
     ...actual,
     useWorkspaceTrial: () => h.trial,
-    useStartWorkspaceTrial: () => ({ mutateAsync: h.startWorkspaceTrial, isPending: false }),
   };
 });
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => h.flag }));
@@ -86,9 +79,6 @@ vi.mock("@tanstack/react-query", async () => {
       if (key[key.length - 1] === "usage") {
         return { data: h.usage, isPending: false, dataUpdatedAt: h.dataUpdatedAt };
       }
-      if (key[0] === "workspace-subscriptions" && key[2] === "summary") {
-        return { data: { availableActions: { startTrial: h.startTrial } }, isPending: false };
-      }
       if (key[0] === "workspace-subscriptions" && key[2] === "prices") {
         return { data: { launchDiscount: h.launchDiscount }, isPending: false };
       }
@@ -97,10 +87,7 @@ vi.mock("@tanstack/react-query", async () => {
   };
 });
 vi.mock("sonner", () => ({
-  toast: Object.assign((...args: unknown[]) => h.toast(...args), {
-    success: (...args: unknown[]) => h.toastSuccess(...args),
-    error: (...args: unknown[]) => h.toastError(...args),
-  }),
+  toast: (...args: unknown[]) => h.toast(...args),
 }));
 vi.mock("../navigation", () => ({
   useNavigation: () => ({ pathname: "/acme/issues", push: h.push }),
@@ -141,14 +128,10 @@ beforeEach(() => {
   h.featuresFailed = false;
   h.featuresRetrying = false;
   h.flag = true;
-  h.startTrial = false;
   h.launchDiscount = null;
   h.limitAction = "observe";
-  h.startWorkspaceTrial.mockReset();
   h.push.mockReset();
   h.toast.mockReset();
-  h.toastSuccess.mockReset();
-  h.toastError.mockReset();
   h.chat.setState({ isOpen: false, floatingChatEnabled: true });
   useTrialNoticeStore.setState({ seen: [] });
   useSessionPromptStore.setState({ corner: null, prompted: false, surveyPending: false });
@@ -222,6 +205,14 @@ describe("WorkspaceTrialNotices", () => {
 
     renderWithI18n(<WorkspaceTrialNotices />);
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("leaves the welcome to the launch dialog in a workspace that predates automatic trials", () => {
+    h.role = "member";
+    h.trial = active({ daysLeft: 14, day: 1, source: "existing_workspace" });
+    renderWithI18n(<WorkspaceTrialNotices />);
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(useSessionPromptStore.getState().corner).toBeNull();
   });
 
   it("leaves the corner to a card already showing there", () => {
@@ -414,34 +405,63 @@ describe("LaunchOfferDialog", () => {
     blocked_counts: null,
   };
 
+  // The launch trial Cloud gave a workspace that predates automatic trials.
+  const LAUNCH_ENDS_AT = Date.UTC(2027, 0, 15, 12);
+  const launchTrial = () =>
+    active({ endsAt: LAUNCH_ENDS_AT, startedAt: LAUNCH_ENDS_AT - 14 * DAY, day: 1, daysLeft: 14, source: "existing_workspace" });
+
   beforeEach(() => {
-    h.startTrial = true;
+    h.trial = launchTrial();
     h.usage = observedUsage;
   });
 
-  it("offers an owner the trial, the unchanged limits and the launch discount once", () => {
+  it("announces the running trial, the unchanged limits and the launch discount once", () => {
     h.launchDiscount = discount;
     const { unmount } = renderWithI18n(<WorkspaceTrialNotices />);
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Pay per member. Unlimited agents and runtimes.");
     expect(dialog).toHaveTextContent("Free · Pro · Business");
-    expect(dialog).toHaveTextContent("Try Business free for 14 days");
+    expect(dialog).toHaveTextContent("This workspace has Business free until January 15, 2027");
     expect(dialog).toHaveAccessibleDescription(
       "No card needed. Includes private projects and member-level access.",
     );
     expect(dialog).toHaveTextContent("No limits enforced yet");
     expect(dialog).toHaveTextContent("20% off the first year");
-    // It spends the session's one interruption.
+    // Nothing to claim: one acknowledgement, no trial to start.
+    expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /start/i })).not.toBeInTheDocument();
+    // It spends the session's one interruption, and the welcome card stays away.
     expect(useSessionPromptStore.getState().prompted).toBe(true);
+    expect(screen.queryByRole("heading", { name: /Welcome!/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     unmount();
 
     useSessionPromptStore.setState({ prompted: false });
     renderWithI18n(<WorkspaceTrialNotices />);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("marks itself seen on Got it without calling the server", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      renderWithI18n(<WorkspaceTrialNotices />);
+      fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(useTrialNoticeStore.getState().seen).toContain(launchOfferNoticeKey("ws-1"));
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("marks itself seen when closed", () => {
+    renderWithI18n(<WorkspaceTrialNotices />);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(useTrialNoticeStore.getState().seen).toContain(launchOfferNoticeKey("ws-1"));
   });
 
   it("says Free's limits apply once one of them blocks", () => {
@@ -468,23 +488,30 @@ describe("LaunchOfferDialog", () => {
     expect(screen.getByRole("dialog")).not.toHaveTextContent("off the first year");
   });
 
-  it("is for owners and admins of a workspace Cloud lets start a trial", () => {
+  it("is for owners and admins of a workspace in its launch trial", () => {
     h.role = "member";
     const { unmount } = renderWithI18n(<WorkspaceTrialNotices />);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     unmount();
 
     h.role = "admin";
-    h.startTrial = false;
-    const second = renderWithI18n(<WorkspaceTrialNotices />);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    second.unmount();
-
-    // A workspace in or after a trial has its own notices instead.
-    h.startTrial = true;
-    h.trial = active();
     renderWithI18n(<WorkspaceTrialNotices />);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("stays away from automatic trials, trials of unknown source, and ended trials", () => {
+    for (const trial of [
+      active({ day: 1, daysLeft: 14, source: "new_workspace" }),
+      active({ day: 1, daysLeft: 14 }),
+      { ...ended } as WorkspaceTrialView,
+      { kind: "none" } as WorkspaceTrialView,
+    ]) {
+      h.trial = trial;
+      const { unmount } = renderWithI18n(<WorkspaceTrialNotices />);
+      expect(screen.queryByRole("dialog", { name: "Pay per member. Unlimited agents and runtimes." })).not.toBeInTheDocument();
+      unmount();
+    }
+    expect(useTrialNoticeStore.getState().seen).not.toContain(launchOfferNoticeKey("ws-1"));
   });
 
   it("shows nothing while workspace subscriptions are off", () => {
@@ -500,32 +527,6 @@ describe("LaunchOfferDialog", () => {
     renderWithI18n(<WorkspaceTrialNotices />);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(useTrialNoticeStore.getState().seen).toEqual([]);
-  });
-
-  it("starts the trial and closes", async () => {
-    h.startWorkspaceTrial.mockResolvedValue({});
-    renderWithI18n(<WorkspaceTrialNotices />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(h.startWorkspaceTrial).toHaveBeenCalledTimes(1);
-    expect(h.toastSuccess).toHaveBeenCalledWith("Your 14-day Business trial has started");
-  });
-
-  it("closes when Cloud says the offer is out of date, and stays open to retry other failures", async () => {
-    h.startWorkspaceTrial.mockRejectedValueOnce(new Error("network"));
-    renderWithI18n(<WorkspaceTrialNotices />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
-    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith("Couldn't start the trial. Try again."));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-
-    h.startWorkspaceTrial.mockRejectedValueOnce(
-      new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(h.toast).toHaveBeenCalledWith("This workspace can't start a trial", expect.anything());
   });
 
   it("opens Billing from View plans", () => {

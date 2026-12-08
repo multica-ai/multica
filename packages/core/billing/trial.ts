@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { WorkspaceSubscriptionSummary } from "../types";
+import type { WorkspaceSubscriptionSummary, WorkspaceTrialSource } from "../types";
 import { autopilotKeys } from "../autopilots/queries";
 import { workspaceFeatureKeys } from "./paid-features";
 import {
@@ -68,6 +68,8 @@ export type WorkspaceTrialView =
       warning: boolean;
       /** The reminder due now, if any; the caller tracks which were seen. */
       reminder: TrialReminderMilestone | null;
+      /** How Cloud gave the trial; absent when Cloud did not say. */
+      source?: WorkspaceTrialSource;
     }
   | {
       kind: "ended";
@@ -131,6 +133,7 @@ export function resolveWorkspaceTrial(
       totalDays,
       warning: daysLeft <= TRIAL_WARNING_DAYS,
       reminder,
+      source: trial.source,
     };
   }
   // A paid plan in effect means the trial no longer matters to the shell.

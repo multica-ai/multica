@@ -3888,8 +3888,6 @@ export const WorkspaceSubscriptionSummarySchema = z
       check_plan_change: z.boolean().optional(),
       // Absent on a cloud that predates add-ons; a malformed value offers none.
       purchase_autopilot_runs: z.boolean().optional().catch(undefined),
-      // Absent on a cloud that predates starting a trial; malformed offers none.
-      start_trial: z.boolean().optional().catch(undefined),
     }).loose(),
     // Absent on an older cloud, and a malformed value reads as no add-ons:
     // the limit in the entitlement already includes them.
@@ -3925,6 +3923,11 @@ export const WorkspaceSubscriptionSummarySchema = z
         state: z.enum(["active", "expired", "converted"]),
         started_at: z.string().min(1),
         ends_at: z.string().min(1),
+        // Absent on a cloud that predates it; an unknown value reads as absent.
+        source: z
+          .enum(["new_workspace", "existing_workspace"])
+          .optional()
+          .catch(undefined),
       })
       .loose()
       .refine(
@@ -3975,7 +3978,6 @@ export const WorkspaceSubscriptionSummarySchema = z
         checkPlanChange: value.available_actions.check_plan_change ?? false,
         purchaseAutopilotRuns:
           value.available_actions.purchase_autopilot_runs ?? false,
-        startTrial: value.available_actions.start_trial ?? false,
       },
       autopilotAddon: value.autopilot_addon
         ? {
@@ -3997,6 +3999,7 @@ export const WorkspaceSubscriptionSummarySchema = z
             state: value.trial.state,
             startedAt: value.trial.started_at,
             endsAt: value.trial.ends_at,
+            source: value.trial.source,
           }
         : null,
     }),

@@ -355,7 +355,7 @@
   "launch": {
     "eyebrow": "Free · Pro · Business",
     "headline": "按成员付费，智能体、运行时不限数量",
-    "trial_title_other": "免费试用 Business {{count}} 天",
+    "trial_title": "Business 已免费开通，有效期至 {{date}}",
     "trial_body": "不需要绑卡。包含私有项目和精细权限。",
     "unchanged_title": "限制暂未生效",
     "unchanged_body": "工作区的使用方式和以前一样。",
@@ -365,14 +365,7 @@
     "discount_title_yearly": "优惠 {{percent}}%",
     "discount_body": "年付套餐，{{date}}前有效。",
     "view_plans": "查看套餐",
-    "later": "以后再说",
-    "start": "开始试用 Business",
-    "started_other": "{{count}} 天 Business 试用已开始",
-    "unavailable_title": "这个工作区不能开始试用",
-    "unavailable_body": "它已经试用过，或者已经是付费套餐。",
-    "failed": "试用没有开始，请重试。",
-    "card_title": "免费试用 Business",
-    "card_description_other": "{{count}} 天 Business，不需要绑卡。试用结束后工作区回到 Free。"
+    "got_it": "知道了"
   },
   "storage_limit": {
     "title": "无法上传 {{filename}}",
