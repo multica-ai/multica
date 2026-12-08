@@ -50,9 +50,7 @@ import {
 import {
   Alert,
   Keyboard,
-  Platform,
   Pressable,
-  StyleSheet,
   TextInput,
   View,
 } from "react-native";
@@ -61,7 +59,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { api, MAX_FILE_SIZE } from "@/data/api";
@@ -78,6 +75,7 @@ import {
   type ComposerAttachmentItem,
   type MentionChip,
 } from "@/components/issue/composer-attachment-row";
+import { GlassSurface } from "@/components/ui/glass-surface";
 import { useT } from "@/lib/i18n";
 import { isStorageLimitReached } from "@/lib/upload-error";
 import { cn } from "@/lib/utils";
@@ -161,25 +159,6 @@ interface Props {
    *  translucent token surface, border and shadow, which is what makes the
    *  composer read as a floating layer instead of a bottom bar. */
   surface?: "page" | "floating";
-}
-
-/** iOS 26+ draws the composer as real Liquid Glass over the transcript;
- *  everywhere else it keeps the translucent token surface. */
-const LIQUID_GLASS = Platform.OS === "ios" && isLiquidGlassAvailable();
-
-/**
- * Native glass layer for a composer surface. Sits behind the content as an
- * absolute fill so the pill / expanded card is the glass itself rather than a
- * flat card that merely looks like one.
- */
-function SurfaceGlass({ radius }: { radius: number }) {
-  if (!LIQUID_GLASS) return null;
-  return (
-    <GlassView
-      glassEffectStyle="regular"
-      style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
-    />
-  );
 }
 
 function makeLocalId(): string {
@@ -541,6 +520,12 @@ export function MessageComposer({
       )}
       style={{ paddingBottom: (manageKeyboard ? insets.bottom : 0) + 8 }}
     >
+      <GlassSurface
+        radius={26}
+        className="h-[52px]"
+        style={floatingSurface}
+        fallbackClassName="border border-border/60 bg-card/95"
+      >
       <Pressable
         onPress={expand}
         disabled={disabled}
@@ -548,15 +533,10 @@ export function MessageComposer({
         accessibilityLabel={pillLabel}
         accessibilityState={{ disabled }}
         className={cn(
-          "h-[52px] flex-row items-center gap-2.5 rounded-full border px-3.5",
-          LIQUID_GLASS
-            ? "overflow-hidden border-white/50 bg-transparent"
-            : "border-border/60 bg-card/95",
-          disabled ? "opacity-60" : "active:bg-secondary/60",
+          "h-[52px] flex-row items-center gap-2.5 px-3.5",
+          disabled ? "opacity-60" : "active:bg-secondary/40",
         )}
-        style={floatingSurface}
       >
-        <SurfaceGlass radius={26} />
         <View className="size-8 items-center justify-center rounded-full bg-secondary/80">
           <Ionicons
             name={pillIcon}
@@ -571,6 +551,7 @@ export function MessageComposer({
           {disabled && disabledReason ? disabledReason : resolvedPillLabel}
         </Text>
       </Pressable>
+      </GlassSurface>
     </View>
   );
 
@@ -620,16 +601,7 @@ export function MessageComposer({
         </View>
       )}
 
-      <View
-        className={cn(
-          "rounded-4xl border",
-          LIQUID_GLASS
-            ? "overflow-hidden border-white/50 bg-transparent"
-            : "border-border/60 bg-card/95",
-        )}
-        style={floatingSurface}
-      >
-        <SurfaceGlass radius={28} />
+      <GlassSurface radius={28} style={floatingSurface}>
         {(mentions.length > 0 || attachments.length > 0) ? (
           <View className="px-3 pb-1 pt-3">
             <ComposerAttachmentRow
@@ -718,7 +690,7 @@ export function MessageComposer({
             />
           )}
         </View>
-      </View>
+      </GlassSurface>
     </View>
   );
 
