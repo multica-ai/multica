@@ -219,24 +219,26 @@ describe("IssueAgentHeaderChip", () => {
 
     renderWithI18n(<IssueAgentHeaderChip issueId="issue-1" />);
 
-    const button = screen.getByRole("button", { name: "Walt is working" });
-    expect(button).toBeInTheDocument();
-    expect(button.querySelector(".shimmer-text")).toHaveTextContent("Walt is working");
+    expect(
+      screen.getByRole("button", { name: "Walt is working" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Walt is working")).toBeInTheDocument();
     expect(screen.queryByText(/events?/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/\d+[smh]/i)).not.toBeInTheDocument();
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
   });
 
-  it("uses ShimmerText with restrained brand tint while running instead of BorderBeam", () => {
+  it("wears the monochrome brand border beam only while an agent is running", () => {
     mockState.tasks = [makeTask({})];
     const { unmount } = renderWithI18n(<IssueAgentHeaderChip issueId="issue-1" />);
 
     const running = screen.getByRole("button", { name: "Walt is working" });
-    expect(running.querySelector(".border-beam-ring")).toBeNull();
-    expect(running).toHaveClass("border-brand/25", "bg-brand/6");
-    const shimmer = running.querySelector(".shimmer-text");
-    expect(shimmer).not.toBeNull();
-    expect(shimmer?.querySelector(".shimmer-text-window")).toHaveAttribute("aria-hidden", "true");
+    const ring = running.querySelector(".border-beam-ring");
+    expect(running).toHaveClass("relative", "bg-brand/4");
+    expect(ring).toHaveAttribute("aria-hidden", "true");
+    expect(ring).toHaveAttribute("data-variant", "brand");
+    expect(ring?.querySelector(".border-beam-light")).not.toBeNull();
+    expect(running.querySelector(".shimmer-text")).toBeNull();
     unmount();
 
     mockState.tasks = [makeTask({ status: "queued" })];
@@ -244,9 +246,6 @@ describe("IssueAgentHeaderChip", () => {
 
     const queued = screen.getByRole("button", { name: "Walt is queued" });
     expect(queued.querySelector(".border-beam-ring")).toBeNull();
-    expect(queued.querySelector(".shimmer-text")).toBeNull();
-    expect(queued.querySelector(".shimmer-text-window")).toBeNull();
-    expect(queued).toHaveClass("border-transparent");
   });
 
   it("keeps the header popover card with active task rows", () => {
@@ -367,9 +366,7 @@ describe("IssueAgentHeaderChip", () => {
     expect(
       screen.getByRole("button", { name: "2 active agents" }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("agent-popover-content")).toHaveTextContent(
-      "2 active agents",
-    );
+    expect(screen.getAllByText("2 active agents")).toHaveLength(2);
     expect(screen.getAllByTestId("active-task-row")).toHaveLength(2);
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
   });
@@ -381,9 +378,7 @@ describe("IssueAgentHeaderChip", () => {
       locale: "zh-Hans",
     });
 
-    expect(
-      screen.getByRole("button", { name: "Walt 在工作" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Walt 在工作")).toBeInTheDocument();
   });
 
   it("hides the visible label on mobile while preserving a larger tap target and accessible name", () => {
@@ -396,8 +391,8 @@ describe("IssueAgentHeaderChip", () => {
     expect(trigger.className).toContain("h-9 min-w-9");
     expect(trigger.className).toContain("md:h-7 md:min-w-0");
     const label = screen.getByText("Walt is queued");
-    expect(label.parentElement?.className).toContain("hidden");
-    expect(label.parentElement?.className).toContain("md:inline-flex");
+    expect(label.className).toContain("hidden");
+    expect(label.className).toContain("md:inline");
   });
 
   it("does not render when the issue has only terminal tasks", () => {
