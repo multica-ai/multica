@@ -33,7 +33,7 @@ func TestInboxListFiltersAndCommentAnchors(t *testing.T) {
 			t.Error("lost workspace or task credential")
 		}
 		_, _ = w.Write([]byte(`[
-			{"id":"n1","type":"mentioned","title":"Need input","issue_id":"i1","issue_project_id":"aaaaaaaa-1111-1111-1111-111111111111","read":false,"created_at":"2026-11-16T08:00:00Z","details":{"comment_id":"c1","original_prompt":"not a list field"}},
+			{"id":"n1","type":"mentioned","title":"Need input (old title)","issue_title":"Need input","issue_id":"i1","issue_project_id":"aaaaaaaa-1111-1111-1111-111111111111","read":false,"created_at":"2026-11-16T08:00:00Z","details":{"comment_id":"c1","original_prompt":"not a list field"}},
 			{"id":"n2","type":"mentioned","title":"Another project","issue_project_id":"bbbbbbbb-2222-2222-2222-222222222222","read":true},
 			{"id":"n3","type":"new_comment","issue_project_id":"aaaaaaaa-1111-1111-1111-111111111111","details":{}},
 			{"id":"n4","type":"system","issue_project_id":null,"details":null}
@@ -78,6 +78,9 @@ func TestInboxListFiltersAndCommentAnchors(t *testing.T) {
 				}
 				if row["id"] == "n1" && (row["comment_id"] != "c1" || row["issue_id"] != "i1" || row["read"] != false || row["created_at"] != "2026-11-16T08:00:00Z") {
 					t.Fatalf("lost notification fields: %v", row)
+				}
+				if row["id"] == "n1" && row["title"] != "Need input" {
+					t.Fatalf("title = %v, want the issue's current title", row["title"])
 				}
 				if row["id"] != "n1" {
 					if _, ok := row["comment_id"]; ok {

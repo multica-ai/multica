@@ -262,7 +262,8 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 		return
 	}
 	var rpcRequest remoteMCPRequest
-	if err := json.Unmarshal(raw, &rpcRequest); err != nil || rpcRequest.JSONRPC != "2.0" {
+	// A null id could match any response on a shared SSE stream; MCP forbids it.
+	if err := json.Unmarshal(raw, &rpcRequest); err != nil || rpcRequest.JSONRPC != "2.0" || bytes.Equal(bytes.TrimSpace(rpcRequest.ID), []byte("null")) {
 		writeRemoteMCPError(w, rpcRequest.ID, -32600, "Remote MCP request is invalid")
 		return
 	}
@@ -313,30 +314,42 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 		return
 	}
 	defer response.Body.Close()
-	responseBody, err := io.ReadAll(io.LimitReader(response.Body, remotemcp.MaxResponseBytes+1))
-	if err != nil || len(responseBody) > remotemcp.MaxResponseBytes {
-		resultClass = "remote_error"
-		writeRemoteMCPError(w, rpcRequest.ID, -32001, "Remote MCP response exceeded the allowed limit")
-		return
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		resultClass = "remote_error"
 		writeRemoteMCPError(w, rpcRequest.ID, -32000, "Remote MCP service returned an error")
 		return
 	}
-	if rpcRequest.Method == "tools/list" {
-		responseBody, err = decodeRemoteMCPSSEData(response.Header.Get("Content-Type"), responseBody)
-		if err != nil {
-			resultClass = "remote_error"
-			writeRemoteMCPError(w, rpcRequest.ID, -32000, "Remote MCP service returned an invalid response")
-			return
+	var responseBody []byte
+	isSSE := strings.HasPrefix(strings.ToLower(strings.TrimSpace(response.Header.Get("Content-Type"))), "text/event-stream")
+	decodedSSE := len(bytes.TrimSpace(rpcRequest.ID)) > 0 && isSSE
+	if rpcRequest.Method == "tools/list" || decodedSSE {
+		// Decode while reading: an SSE stream may stay open after the response.
+		responseBody, err = remotemcp.ReadResponse(response, rpcRequest.ID)
+	} else {
+		responseBody, err = io.ReadAll(io.LimitReader(response.Body, remotemcp.MaxResponseBytes+1))
+		if err == nil && len(responseBody) > remotemcp.MaxResponseBytes {
+			err = remotemcp.ErrResponseTooLarge
 		}
+	}
+	if errors.Is(err, remotemcp.ErrResponseTooLarge) {
+		resultClass = "remote_error"
+		writeRemoteMCPError(w, rpcRequest.ID, -32001, "Remote MCP response exceeded the allowed limit")
+		return
+	}
+	if err != nil {
+		resultClass = "remote_error"
+		writeRemoteMCPError(w, rpcRequest.ID, -32000, "Remote MCP service returned an invalid response")
+		return
+	}
+	if rpcRequest.Method == "tools/list" {
 		responseBody, err = proxy.filterToolsListResponse(responseBody)
 		if err != nil {
 			resultClass = "schema_drift"
 			writeRemoteMCPError(w, rpcRequest.ID, -32004, "Remote MCP tool schema changed and requires review")
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+	} else if decodedSSE {
 		w.Header().Set("Content-Type", "application/json")
 	} else if contentType := response.Header.Get("Content-Type"); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -349,21 +362,6 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(responseBody)
 	resultClass = "success"
-}
-
-func decodeRemoteMCPSSEData(contentType string, raw []byte) ([]byte, error) {
-	if !strings.HasPrefix(strings.ToLower(contentType), "text/event-stream") {
-		return raw, nil
-	}
-	for _, line := range bytes.Split(raw, []byte("\n")) {
-		if bytes.HasPrefix(line, []byte("data:")) {
-			data := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
-			if len(data) > 0 {
-				return data, nil
-			}
-		}
-	}
-	return nil, errors.New("Remote MCP SSE response contained no data")
 }
 
 func allowedRemoteMCPMethod(method string) bool {
@@ -403,7 +401,7 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 	}
 	byName := make(map[string]json.RawMessage, len(tools))
 	for _, tool := range tools {
-		canonical, err := canonicalRemoteMCPJSON(tool.InputSchema)
+		canonical, err := remotemcp.CanonicalInputSchema(tool.InputSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -424,15 +422,6 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 	result["tools"], _ = json.Marshal(filtered)
 	response["result"], _ = json.Marshal(result)
 	return json.Marshal(response)
-}
-
-func canonicalRemoteMCPJSON(raw json.RawMessage) (json.RawMessage, error) {
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, err
-	}
-	canonical, err := json.Marshal(value)
-	return json.RawMessage(canonical), err
 }
 
 func writeRemoteMCPError(w http.ResponseWriter, id json.RawMessage, code int, message string) {

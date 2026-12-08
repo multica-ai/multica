@@ -80,6 +80,63 @@ func TestPATCache_SetGetInvalidate(t *testing.T) {
 	}
 }
 
+// A lookup that read the token before its revocation committed must not
+// re-cache it after Invalidate, whichever write lands first.
+func TestPATCache_StaleFillCannotOutliveInvalidate(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	c := NewPATCache(rdb)
+	ctx := context.Background()
+
+	// The stale fill lands after the revocation.
+	c.Invalidate(ctx, "hash-A")
+	c.Set(ctx, "hash-A", "user-A", AuthCacheTTL)
+	if v, ok := c.Get(ctx, "hash-A"); ok {
+		t.Fatalf("a fill after Invalidate must not re-cache the token, got %q", v)
+	}
+
+	// The stale fill lands before the revocation.
+	c.Set(ctx, "hash-B", "user-B", AuthCacheTTL)
+	c.Invalidate(ctx, "hash-B")
+	if v, ok := c.Get(ctx, "hash-B"); ok {
+		t.Fatalf("Invalidate must replace an earlier fill, got %q", v)
+	}
+
+	ttl, err := rdb.TTL(ctx, patCacheKey("hash-A")).Result()
+	if err != nil {
+		t.Fatalf("TTL: %v", err)
+	}
+	if ttl <= 0 || ttl > AuthCacheTTL+time.Second {
+		t.Fatalf("revoked marker TTL = %v, want ~%v", ttl, AuthCacheTTL)
+	}
+}
+
+// Servers still on v1 return any present v1 value as the token's user id, so
+// the revoked marker must stay out of v1 keys, and Invalidate must clear the
+// v1 entry those servers filled.
+func TestPATCache_InvalidateClearsLegacyKeyWithoutWritingIt(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	c := NewPATCache(rdb)
+	ctx := context.Background()
+
+	legacy := legacyPATCacheKey("hash-A")
+	if err := rdb.Set(ctx, legacy, "user-A", AuthCacheTTL).Err(); err != nil {
+		t.Fatalf("seed legacy key: %v", err)
+	}
+	c.Invalidate(ctx, "hash-A")
+	if n, err := rdb.Exists(ctx, legacy).Result(); err != nil || n != 0 {
+		t.Fatalf("legacy key exists = %d (err %v), want deleted", n, err)
+	}
+
+	c.Invalidate(ctx, "hash-B")
+	if n, err := rdb.Exists(ctx, legacyPATCacheKey("hash-B")).Result(); err != nil || n != 0 {
+		t.Fatalf("Invalidate wrote a legacy key (exists = %d, err %v)", n, err)
+	}
+	c.Set(ctx, "hash-C", "user-C", AuthCacheTTL)
+	if n, err := rdb.Exists(ctx, legacyPATCacheKey("hash-C")).Result(); err != nil || n != 0 {
+		t.Fatalf("Set wrote a legacy key (exists = %d, err %v)", n, err)
+	}
+}
+
 // TestPATCache_TTL pins the contract that entries expire on AuthCacheTTL so
 // the auth middleware refreshes last_used_at at most once per window.
 //

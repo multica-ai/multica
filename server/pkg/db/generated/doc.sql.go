@@ -11,6 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bumpUnlistedDocFolderPositions = `-- name: BumpUnlistedDocFolderPositions :exec
+UPDATE doc_folder
+SET position = GREATEST(position, 0) + $1::double precision
+WHERE workspace_id = $2
+  AND parent_id IS NOT DISTINCT FROM $3
+  AND position IS NOT NULL
+  AND NOT (id = ANY($4::uuid[]))
+`
+
+type BumpUnlistedDocFolderPositionsParams struct {
+	PosOffset   float64       `json:"pos_offset"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ParentID    pgtype.UUID   `json:"parent_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) BumpUnlistedDocFolderPositions(ctx context.Context, arg BumpUnlistedDocFolderPositionsParams) error {
+	_, err := q.db.Exec(ctx, bumpUnlistedDocFolderPositions,
+		arg.PosOffset,
+		arg.WorkspaceID,
+		arg.ParentID,
+		arg.Ids,
+	)
+	return err
+}
+
+const bumpUnlistedDocPositions = `-- name: BumpUnlistedDocPositions :exec
+UPDATE doc
+SET position = GREATEST(position, 0) + $1::double precision
+WHERE workspace_id = $2
+  AND folder_id IS NOT DISTINCT FROM $3
+  AND position IS NOT NULL
+  AND NOT (id = ANY($4::uuid[]))
+`
+
+type BumpUnlistedDocPositionsParams struct {
+	PosOffset   float64       `json:"pos_offset"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	FolderID    pgtype.UUID   `json:"folder_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) BumpUnlistedDocPositions(ctx context.Context, arg BumpUnlistedDocPositionsParams) error {
+	_, err := q.db.Exec(ctx, bumpUnlistedDocPositions,
+		arg.PosOffset,
+		arg.WorkspaceID,
+		arg.FolderID,
+		arg.Ids,
+	)
+	return err
+}
+
 const countDocFolderChildren = `-- name: CountDocFolderChildren :one
 SELECT (
     (SELECT count(*) FROM doc_folder f WHERE f.workspace_id = $1 AND f.parent_id = $2::uuid)
@@ -38,7 +90,7 @@ INSERT INTO doc (
     $1, $2, $3, $4,
     $5, $6, $5, $6
 )
-RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position
 `
 
 type CreateDocParams struct {
@@ -74,6 +126,7 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
@@ -81,12 +134,12 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 const createDocComment = `-- name: CreateDocComment :one
 INSERT INTO doc_comment (
     id, workspace_id, doc_id, parent_id, author_type, author_id, content,
-    anchor_quote, anchor_prefix, anchor_suffix
+    anchor_quote, anchor_prefix, anchor_suffix, source_task_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10
+    $8, $9, $10, $11
 )
-RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at
+RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id
 `
 
 type CreateDocCommentParams struct {
@@ -100,6 +153,7 @@ type CreateDocCommentParams struct {
 	AnchorQuote  string      `json:"anchor_quote"`
 	AnchorPrefix string      `json:"anchor_prefix"`
 	AnchorSuffix string      `json:"anchor_suffix"`
+	SourceTaskID pgtype.UUID `json:"source_task_id"`
 }
 
 func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentParams) (DocComment, error) {
@@ -114,6 +168,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 		arg.AnchorQuote,
 		arg.AnchorPrefix,
 		arg.AnchorSuffix,
+		arg.SourceTaskID,
 	)
 	var i DocComment
 	err := row.Scan(
@@ -132,6 +187,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 		&i.ResolvedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceTaskID,
 	)
 	return i, err
 }
@@ -139,7 +195,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 const createDocFolder = `-- name: CreateDocFolder :one
 INSERT INTO doc_folder (workspace_id, parent_id, title, created_by_type, created_by_id)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at
+RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position
 `
 
 type CreateDocFolderParams struct {
@@ -168,6 +224,7 @@ func (q *Queries) CreateDocFolder(ctx context.Context, arg CreateDocFolderParams
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
@@ -237,7 +294,7 @@ func (q *Queries) DeleteWorkspaceDocs(ctx context.Context, workspaceID pgtype.UU
 }
 
 const getDoc = `-- name: GetDoc :one
-SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at FROM doc
+SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position FROM doc
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -263,12 +320,13 @@ func (q *Queries) GetDoc(ctx context.Context, arg GetDocParams) (Doc, error) {
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
 
 const getDocByIDForUpdate = `-- name: GetDocByIDForUpdate :one
-SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at FROM doc WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position FROM doc WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetDocByIDForUpdate(ctx context.Context, id pgtype.UUID) (Doc, error) {
@@ -288,12 +346,13 @@ func (q *Queries) GetDocByIDForUpdate(ctx context.Context, id pgtype.UUID) (Doc,
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
 
 const getDocComment = `-- name: GetDocComment :one
-SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at FROM doc_comment
+SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id FROM doc_comment
 WHERE id = $1 AND doc_id = $2 AND workspace_id = $3
 `
 
@@ -322,12 +381,13 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 		&i.ResolvedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceTaskID,
 	)
 	return i, err
 }
 
 const getDocFolder = `-- name: GetDocFolder :one
-SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at FROM doc_folder
+SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position FROM doc_folder
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -348,6 +408,7 @@ func (q *Queries) GetDocFolder(ctx context.Context, arg GetDocFolderParams) (Doc
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
@@ -386,7 +447,7 @@ func (q *Queries) GetDocForCollab(ctx context.Context, id pgtype.UUID) (GetDocFo
 }
 
 const getDocForUpdate = `-- name: GetDocForUpdate :one
-SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at FROM doc
+SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position FROM doc
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -413,6 +474,7 @@ func (q *Queries) GetDocForUpdate(ctx context.Context, arg GetDocForUpdateParams
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
@@ -550,7 +612,7 @@ func (q *Queries) InsertDocVersion(ctx context.Context, arg InsertDocVersionPara
 }
 
 const listDocComments = `-- name: ListDocComments :many
-SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at FROM doc_comment
+SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id FROM doc_comment
 WHERE doc_id = $1 AND workspace_id = $2
 ORDER BY created_at, id
 `
@@ -585,6 +647,7 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 			&i.ResolvedByID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SourceTaskID,
 		); err != nil {
 			return nil, err
 		}
@@ -597,9 +660,9 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 }
 
 const listDocFolders = `-- name: ListDocFolders :many
-SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at FROM doc_folder
+SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position FROM doc_folder
 WHERE workspace_id = $1
-ORDER BY lower(title), created_at
+ORDER BY position ASC NULLS LAST, lower(title), created_at
 `
 
 func (q *Queries) ListDocFolders(ctx context.Context, workspaceID pgtype.UUID) ([]DocFolder, error) {
@@ -620,6 +683,7 @@ func (q *Queries) ListDocFolders(ctx context.Context, workspaceID pgtype.UUID) (
 			&i.CreatedByID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Position,
 		); err != nil {
 			return nil, err
 		}
@@ -667,11 +731,14 @@ func (q *Queries) ListDocThreadParticipants(ctx context.Context, arg ListDocThre
 
 const listDocVersions = `-- name: ListDocVersions :many
 SELECT
-    doc_id, workspace_id, number, title, author_type, author_id, message, action,
-    action_ref, task_id, issue_id, contributors, created_at, updated_at
-FROM doc_version
-WHERE doc_id = $1
-ORDER BY number DESC
+    v.doc_id, v.workspace_id, v.number, v.title, v.author_type, v.author_id, v.message, v.action,
+    v.action_ref, v.task_id, v.issue_id, v.contributors, v.created_at, v.updated_at,
+    c.id AS doc_thread_id, COALESCE(c.anchor_quote, '')::text AS doc_thread_quote
+FROM doc_version v
+LEFT JOIN agent_task_queue t ON t.id = v.task_id
+LEFT JOIN doc_comment c ON c.id = t.doc_thread_id AND c.doc_id = v.doc_id AND c.parent_id IS NULL
+WHERE v.doc_id = $1
+ORDER BY v.number DESC
 LIMIT $2
 `
 
@@ -681,22 +748,26 @@ type ListDocVersionsParams struct {
 }
 
 type ListDocVersionsRow struct {
-	DocID        pgtype.UUID        `json:"doc_id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	Number       int32              `json:"number"`
-	Title        string             `json:"title"`
-	AuthorType   string             `json:"author_type"`
-	AuthorID     pgtype.UUID        `json:"author_id"`
-	Message      string             `json:"message"`
-	Action       string             `json:"action"`
-	ActionRef    pgtype.Int4        `json:"action_ref"`
-	TaskID       pgtype.UUID        `json:"task_id"`
-	IssueID      pgtype.UUID        `json:"issue_id"`
-	Contributors []byte             `json:"contributors"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	DocID          pgtype.UUID        `json:"doc_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	Number         int32              `json:"number"`
+	Title          string             `json:"title"`
+	AuthorType     string             `json:"author_type"`
+	AuthorID       pgtype.UUID        `json:"author_id"`
+	Message        string             `json:"message"`
+	Action         string             `json:"action"`
+	ActionRef      pgtype.Int4        `json:"action_ref"`
+	TaskID         pgtype.UUID        `json:"task_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	Contributors   []byte             `json:"contributors"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	DocThreadID    pgtype.UUID        `json:"doc_thread_id"`
+	DocThreadQuote string             `json:"doc_thread_quote"`
 }
 
+// An edit an agent made while answering a discussion names that discussion
+// (through the run that made it), so history can link back to it.
 func (q *Queries) ListDocVersions(ctx context.Context, arg ListDocVersionsParams) ([]ListDocVersionsRow, error) {
 	rows, err := q.db.Query(ctx, listDocVersions, arg.DocID, arg.Limit)
 	if err != nil {
@@ -721,6 +792,8 @@ func (q *Queries) ListDocVersions(ctx context.Context, arg ListDocVersionsParams
 			&i.Contributors,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DocThreadID,
+			&i.DocThreadQuote,
 		); err != nil {
 			return nil, err
 		}
@@ -733,9 +806,9 @@ func (q *Queries) ListDocVersions(ctx context.Context, arg ListDocVersionsParams
 }
 
 const listDocs = `-- name: ListDocs :many
-SELECT id, workspace_id, folder_id, title, revision, version_count,
+SELECT id, workspace_id, folder_id, title, position, revision, version_count,
 created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
-FROM doc WHERE workspace_id = $1 ORDER BY lower(title), created_at
+FROM doc WHERE workspace_id = $1 ORDER BY position ASC NULLS LAST, lower(title), created_at
 `
 
 type ListDocsRow struct {
@@ -743,6 +816,7 @@ type ListDocsRow struct {
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	FolderID      pgtype.UUID        `json:"folder_id"`
 	Title         string             `json:"title"`
+	Position      pgtype.Float8      `json:"position"`
 	Revision      int64              `json:"revision"`
 	VersionCount  int32              `json:"version_count"`
 	CreatedByType string             `json:"created_by_type"`
@@ -767,6 +841,7 @@ func (q *Queries) ListDocs(ctx context.Context, workspaceID pgtype.UUID) ([]List
 			&i.WorkspaceID,
 			&i.FolderID,
 			&i.Title,
+			&i.Position,
 			&i.Revision,
 			&i.VersionCount,
 			&i.CreatedByType,
@@ -887,9 +962,9 @@ func (q *Queries) MergeDocEditIntoVersion(ctx context.Context, arg MergeDocEditI
 }
 
 const moveDoc = `-- name: MoveDoc :one
-UPDATE doc SET folder_id = $1
+UPDATE doc SET folder_id = $1, position = NULL
 WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position
 `
 
 type MoveDocParams struct {
@@ -917,14 +992,15 @@ func (q *Queries) MoveDoc(ctx context.Context, arg MoveDocParams) (Doc, error) {
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
 
 const moveDocFolder = `-- name: MoveDocFolder :one
-UPDATE doc_folder SET parent_id = $1, updated_at = now()
+UPDATE doc_folder SET parent_id = $1, position = NULL, updated_at = now()
 WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at
+RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position
 `
 
 type MoveDocFolderParams struct {
@@ -945,6 +1021,7 @@ func (q *Queries) MoveDocFolder(ctx context.Context, arg MoveDocFolderParams) (D
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }
@@ -967,7 +1044,7 @@ func (q *Queries) PruneDocRevisions(ctx context.Context, arg PruneDocRevisionsPa
 const renameDocFolder = `-- name: RenameDocFolder :one
 UPDATE doc_folder SET title = $1, updated_at = now()
 WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at
+RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position
 `
 
 type RenameDocFolderParams struct {
@@ -988,8 +1065,61 @@ func (q *Queries) RenameDocFolder(ctx context.Context, arg RenameDocFolderParams
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
+}
+
+const reorderDocFolders = `-- name: ReorderDocFolders :execrows
+UPDATE doc_folder f
+SET parent_id = $1,
+    position = u.pos,
+    updated_at = now()
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest($3::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE f.id = u.id AND f.workspace_id = $2
+`
+
+type ReorderDocFoldersParams struct {
+	ParentID    pgtype.UUID   `json:"parent_id"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) ReorderDocFolders(ctx context.Context, arg ReorderDocFoldersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderDocFolders, arg.ParentID, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reorderDocs = `-- name: ReorderDocs :execrows
+UPDATE doc d
+SET folder_id = $1,
+    position = u.pos
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest($3::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE d.id = u.id AND d.workspace_id = $2
+`
+
+type ReorderDocsParams struct {
+	FolderID    pgtype.UUID   `json:"folder_id"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+// Reordering or moving a doc is not a content edit: revision and updated_at stay put.
+func (q *Queries) ReorderDocs(ctx context.Context, arg ReorderDocsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderDocs, arg.FolderID, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setDocCommentResolution = `-- name: SetDocCommentResolution :one
@@ -999,7 +1129,7 @@ UPDATE doc_comment SET
     resolved_by_id = $3,
     updated_at = now()
 WHERE id = $4 AND doc_id = $5 AND workspace_id = $6 AND parent_id IS NULL
-RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at
+RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id
 `
 
 type SetDocCommentResolutionParams struct {
@@ -1038,6 +1168,7 @@ func (q *Queries) SetDocCommentResolution(ctx context.Context, arg SetDocComment
 		&i.ResolvedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceTaskID,
 	)
 	return i, err
 }
@@ -1052,7 +1183,7 @@ UPDATE doc SET
     updated_by_id = $5,
     updated_at = now()
 WHERE id = $6 AND workspace_id = $7
-RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position
 `
 
 type UpdateDocContentParams struct {
@@ -1090,6 +1221,7 @@ func (q *Queries) UpdateDocContent(ctx context.Context, arg UpdateDocContentPara
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
 	)
 	return i, err
 }

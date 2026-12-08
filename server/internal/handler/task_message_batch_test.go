@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -344,6 +346,79 @@ func TestCreateTaskMessagesBatchIsAtomic(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("task_message rows after the failed batch = %d, want 1 (only the seeded row) — "+
 			"the batch persisted a prefix instead of rolling back", count)
+	}
+}
+
+// TestCreateTaskMessagesCommitsAsynchronously pins the two halves of the
+// query's async commit: its own transaction commits with synchronous_commit
+// off, and the setting dies with that transaction instead of following the
+// pooled connection into unrelated writes. The setting is observed from inside
+// an explicit transaction because an autocommit statement's transaction ends
+// before anything else can run on the connection; its commit reads the same
+// transaction-local value.
+func TestCreateTaskMessagesCommitsAsynchronously(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	taskID := seedBatchTask(t, "batch-async-commit")
+	seq := int32(0)
+	params := func() db.CreateTaskMessagesParams {
+		seq++
+		return db.CreateTaskMessagesParams{
+			TaskID:            util.MustParseUUID(taskID),
+			Ids:               []pgtype.UUID{util.MustParseUUID(uuid.NewString())},
+			Seqs:              []int32{seq},
+			Types:             []string{"text"},
+			Tools:             []string{""},
+			CallIds:           []string{""},
+			Contents:          []string{"chunk"},
+			Inputs:            []string{""},
+			Outputs:           []string{""},
+			CreatedAts:        []string{""},
+			OutputTruncations: []string{""},
+		}
+	}
+	conn, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	setting := func(q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) string {
+		t.Helper()
+		var v string
+		if err := q.QueryRow(ctx, `SELECT current_setting('synchronous_commit')`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	baseline := setting(conn)
+	if baseline == "off" {
+		t.Fatal("test database already runs with synchronous_commit off; the check below would prove nothing")
+	}
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := db.New(tx).CreateTaskMessages(ctx, params()); err != nil {
+		t.Fatal(err)
+	}
+	if got := setting(tx); got != "off" {
+		t.Fatalf("synchronous_commit inside the insert's transaction = %q, want off", got)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.New(conn).CreateTaskMessages(ctx, params()); err != nil {
+		t.Fatal(err)
+	}
+	if got := setting(conn); got != baseline {
+		t.Fatalf("synchronous_commit on the connection after the insert = %q, want %q — the setting leaked past its transaction", got, baseline)
 	}
 }
 

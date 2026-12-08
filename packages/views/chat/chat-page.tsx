@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
+import { cn } from "@multica/ui/lib/utils";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
@@ -22,7 +24,11 @@ import { useListColumnCollapsed } from "../layout/app-shell-context";
 import { ListColumn } from "../layout/list-column";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
-import { ChatMessageList, ChatMessageSkeleton } from "./components/chat-message-list";
+import {
+  ChatMessageList,
+  ChatMessageSkeleton,
+  type ChatMessageEnterTransition,
+} from "./components/chat-message-list";
 import { ChatInput } from "./components/chat-input";
 import { ChatQueue } from "./components/chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
@@ -32,6 +38,7 @@ import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatAnnotations } from "./components/use-chat-annotations";
+import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { OfflineBanner } from "./components/offline-banner";
 import { NoAgentBanner } from "./components/no-agent-banner";
 import { ArchivedAgentBanner } from "./components/archived-agent-banner";
@@ -39,6 +46,9 @@ import { AgentAccessRevokedBanner } from "./components/agent-access-revoked-bann
 import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
+import { CollapsibleSlot } from "./components/collapsible-slot";
+import { IssuePeekHost } from "../issues/components/issue-peek";
+import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -61,6 +71,7 @@ import { useRegisterCommandBarContext } from "../search/register-context";
  */
 export function ChatPage() {
   const { t } = useT("chat");
+  const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -71,9 +82,17 @@ export function ChatPage() {
   const isCurrentChatRoute = pathname === wsPaths.chat();
   const isCompact = useIsCompact();
 
+  const isSurfaceActive = isCurrentChatRoute && getCurrentSlug() === workspaceSlug;
   const c = useChatController({
-    isActive: isCurrentChatRoute && getCurrentSlug() === workspaceSlug,
+    isActive: isSurfaceActive,
   });
+  const prefetchSession = useChatSessionPrefetch({
+    wsId: c.wsId,
+    sessions: c.sessions,
+    activeSessionId: c.activeSessionId,
+    isActive: isSurfaceActive,
+  });
+  const reduceMotion = useReducedMotion();
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(c.activeSessionId ?? ""),
   );
@@ -151,8 +170,37 @@ export function ChatPage() {
     if (urlAgent) consumedAgentIntent.current = urlAgent;
   };
 
+  // Directional hint for in-page session transitions: archiving the current
+  // thread plays a subtle directional glide aligned with list order ("next" or
+  // "prev"); direct clicks or URL switches use a gentle opacity fade. Initial
+  // page load has no transition so first paint lands immediately.
+  const [sessionTransition, setSessionTransition] = useState<{
+    sessionId: string | null;
+    direction: ChatMessageEnterTransition;
+  } | null>(null);
+  const [prevActiveSessionId, setPrevActiveSessionId] = useState<string | null>(
+    c.activeSessionId,
+  );
+  if (c.activeSessionId !== prevActiveSessionId) {
+    setPrevActiveSessionId(c.activeSessionId);
+    if (
+      prevActiveSessionId !== null &&
+      c.activeSessionId !== null &&
+      sessionTransition?.sessionId !== c.activeSessionId
+    ) {
+      setSessionTransition({ sessionId: c.activeSessionId, direction: "fade" });
+    }
+  }
+  const activeTransition: ChatMessageEnterTransition | null =
+    sessionTransition?.sessionId === c.activeSessionId
+      ? sessionTransition.direction
+      : null;
+
   const handleSelect = (session: ChatSession) => {
     supersedeAgentIntent();
+    if (session.id !== c.activeSessionId) {
+      setSessionTransition({ sessionId: session.id, direction: "fade" });
+    }
     c.handleSelectSession(session);
     setComposingNew(false);
   };
@@ -166,10 +214,17 @@ export function ChatPage() {
     supersedeAgentIntent();
     if (session.id === c.activeSessionId) {
       if (isCompact) {
+        setSessionTransition(null);
         c.setActiveSession(null);
         setComposingNew(false);
       } else {
-        c.advanceSelectionAfterArchive(session);
+        const result = c.advanceSelectionAfterArchive(session);
+        if (result?.moved) {
+          setSessionTransition({
+            sessionId: result.targetSessionId,
+            direction: result.direction ?? "fade",
+          });
+        }
       }
     }
     c.archiveSession(session.id);
@@ -179,6 +234,7 @@ export function ChatPage() {
     // A manual ⊕ pick outranks a pending deep link; when called FROM the
     // intent effect the ref is already set to this param, so this is a no-op.
     supersedeAgentIntent();
+    setSessionTransition(null);
     if (agent) c.handleStartNewChat(agent);
     else c.handleNewChat();
     setComposingNew(true);
@@ -272,6 +328,7 @@ export function ChatPage() {
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
+        onPrefetchSession={prefetchSession}
       />
     </div>
   );
@@ -294,6 +351,7 @@ export function ChatPage() {
     />
   );
   const backToList = () => {
+    setSessionTransition(null);
     c.setActiveSession(null);
     setComposingNew(false);
   };
@@ -305,9 +363,33 @@ export function ChatPage() {
   // `@container`: the conversation column's gutter (CHAT_GUTTER) widens with
   // THIS pane, which the user resizes independently of the browser window.
   const queuedTasks = c.pendingTask?.queued_tasks ?? [];
+  const statusBanner = c.isAgentAccessRevoked ? (
+    <AgentAccessRevokedBanner agentName={c.activeAgent?.name} />
+  ) : c.noAgent ? (
+    <NoAgentBanner />
+  ) : c.isAgentArchived ? (
+    <ArchivedAgentBanner agentName={c.activeAgent?.name} />
+  ) : !c.isAgentRuntimeBound && c.activeAgent ? (
+    <RuntimeRequiredBanner
+      agentId={c.activeAgent.id}
+      agentName={c.activeAgent.name}
+    />
+  ) : c.availability === "offline" || c.availability === "unstable" ? (
+    <OfflineBanner agentName={c.activeAgent?.name} availability={c.availability} />
+  ) : null;
+  const hasActiveWakeup =
+    !!c.activeSessionId && wakeups.some((w) => w.status === "active");
+  const emptyEnterClass =
+    activeTransition && !reduceMotion
+      ? activeTransition === "next"
+        ? "animate-chat-enter-next"
+        : activeTransition === "prev"
+          ? "animate-chat-enter-prev"
+          : "animate-chat-enter-fade"
+      : undefined;
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
-      {c.currentSession && (
+      {c.currentSession ? (
         <ChatSessionHeader
           leading={
             compactConversation ? (
@@ -327,12 +409,22 @@ export function ChatPage() {
           agent={c.activeAgent}
           onArchive={handleArchive}
         />
-      )}
+      ) : !isCompact && !listCollapsed && c.activeSessionId ? (
+        // Keep the 48px header band reserved while the active session row
+        // resolves from the sessions query so the message area never drops
+        // down when metadata lands. When `listCollapsed` is true, the desktop
+        // wrapper below already renders a 48px `<PageHeader>` above `conversation`.
+        <PageHeader leading={false} className="bg-background">
+          {null}
+        </PageHeader>
+      ) : null}
       {c.showSkeleton ? (
         <ChatMessageSkeleton />
       ) : c.hasMessages ? (
         <ChatMessageList
           key={c.activeSessionId}
+          revealKey={c.activeSessionId}
+          enterTransition={activeTransition}
           messages={c.messages}
           pendingTask={c.pendingTask}
           availability={c.availability}
@@ -341,6 +433,7 @@ export function ChatPage() {
           isFetchingOlderMessages={c.isFetchingOlderMessages}
           onLoadOlderMessages={() => void c.fetchOlderMessages()}
           onQuickAction={(action) => c.handleSend(action.prompt)}
+          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
           quickActionsDisabled={
             !!c.pendingTaskId ||
             c.isSessionArchived ||
@@ -362,33 +455,29 @@ export function ChatPage() {
           wakeups={wakeups}
         />
       ) : (
-        <EmptyState
-          agent={c.activeAgent}
-          hasSessions={c.sessions.length > 0}
-          onPickPrompt={c.sendConversationStarter}
-        />
+        <div
+          key={c.activeSessionId ?? "new"}
+          className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+        >
+          <EmptyState
+            agent={c.activeAgent}
+            hasSessions={c.sessions.length > 0}
+            onPickPrompt={c.sendConversationStarter}
+          />
+        </div>
       )}
 
-      {c.isAgentAccessRevoked ? (
-        <AgentAccessRevokedBanner agentName={c.activeAgent?.name} />
-      ) : c.noAgent ? (
-        <NoAgentBanner />
-      ) : c.isAgentArchived ? (
-        <ArchivedAgentBanner agentName={c.activeAgent?.name} />
-      ) : !c.isAgentRuntimeBound && c.activeAgent ? (
-        <RuntimeRequiredBanner
-          agentId={c.activeAgent.id}
-          agentName={c.activeAgent.name}
-        />
-      ) : (
-        <OfflineBanner agentName={c.activeAgent?.name} availability={c.availability} />
-      )}
+      <CollapsibleSlot slotKey="chat-status-banner" visible={statusBanner !== null}>
+        {statusBanner}
+      </CollapsibleSlot>
 
       <div className="px-4">
         <ChatAppRequests sessionId={c.activeSessionId} />
       </div>
 
-      <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+        <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />
+      </CollapsibleSlot>
 
       <ChatQueue
         tasks={queuedTasks}
@@ -406,6 +495,8 @@ export function ChatPage() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}
@@ -434,6 +525,19 @@ export function ChatPage() {
     </div>
   );
 
+  // Shift+Click on an issue mention, or Preview on its hover card, opens the
+  // issue beside the conversation; the conversation narrows so both stay
+  // whole. On a phone there is no room for two columns, so it floats instead.
+  const conversationWithPeek = (
+    <IssuePeekHost
+      layout={isCompact ? "float" : "dock"}
+      scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+    >
+      <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
+      {conversation}
+    </IssuePeekHost>
+  );
+
   // -- Compact: list / conversation toggle -----------------------------------
   if (isCompact) {
     if (compactConversation) {
@@ -454,7 +558,7 @@ export function ChatPage() {
               </Button>
             </div>
           )}
-          {conversation}
+          {conversationWithPeek}
         </div>
       );
     }
@@ -484,11 +588,16 @@ export function ChatPage() {
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
         {hasTarget ? (
-          conversation
+          conversationWithPeek
         ) : noAgentPage ? (
           noAgentState
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
+              activeTransition && !reduceMotion && "animate-chat-enter-fade",
+            )}
+          >
             <MessageSquare className="h-10 w-10 text-faint-foreground" />
             <p className="text-body">{t(($) => $.page.select_prompt)}</p>
           </div>

@@ -1,0 +1,45 @@
+---
+title: Delete your account
+description: Permanently delete your Multica account, and what happens to your workspaces and content.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+You can delete your own account on the web and in the desktop app. Deletion takes effect as soon as you confirm it. There is no waiting period, and neither you nor Multica support can restore the account or anything deleted with it.
+
+## What happens to your data
+
+- **Workspaces where you are the only member** are deleted with your account, along with everything in them. The deletion screen lists them by name.
+- **Your other workspaces**: you leave them. Issues, comments, docs, and other content you wrote there stay, but no longer show your name as the author.
+- **Personal data** is deleted: your profile, private chats, personal authorizations for connected apps, personal access tokens, and the CLI and runtime credentials tied to your account.
+- **Every device** is signed out.
+
+## What has to be resolved first
+
+The deletion screen lists anything that prevents the deletion, with a link to where you fix it. **Continue** stays unavailable until nothing is left:
+
+| Blocker | What to do |
+|---|---|
+| You are the only `owner` of a workspace that has other members | Make another member an `owner` in that workspace's **Settings → Members**, or delete the workspace under **Danger zone** in **Settings → General**. See [Members and roles](/members-roles). |
+| You pay for a workspace subscription that still renews | Cancel the subscription in that workspace's **Settings → Billing**. A subscription already set to cancel doesn't block the deletion. If you can no longer open that workspace, email support@multica.ai with the workspace ID the deletion screen shows. |
+| A workspace that would be deleted with your account has a subscription that still renews | Cancel the subscription in that workspace's **Settings → Billing**. |
+| Multica couldn't check whether any of your workspace subscriptions still renews | Cancel any that does in that workspace's **Settings → Billing** (one already set to cancel is fine), then click **Check again** on the deletion screen. If the check keeps failing, email support@multica.ai. |
+
+## Delete your account
+
+1. Open **Settings → Profile** and click **Delete account** under **Danger zone**.
+2. Review what is listed, then click **Continue**.
+3. Type your account email, click **Send code**, and enter the 6-digit code sent to that address. You can request a new code once a minute.
+4. Click **Permanently delete account**.
+
+If the workspaces to delete change before you confirm, for example because the other member of a workspace left it, the deletion screen shows the new list. Review it and click **Continue** again; the code you entered still works.
+
+When the deletion is done you are back on the sign-in page, and a confirmation is sent to your email.
+
+<Callout type="info">
+Only you can delete your account. Workspace `owner` and `admin` can remove you from their workspace, but not delete your account.
+</Callout>
+
+## Sign up again
+
+You can sign up again with the same email. You get a new, empty account; nothing from the deleted account comes back.
