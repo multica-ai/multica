@@ -204,15 +204,15 @@ func NewAPIClient(baseURL, workspaceID, token string) *APIClient {
 		BaseURL:     strings.TrimRight(baseURL, "/"),
 		WorkspaceID: workspaceID,
 		Token:       token,
-		HTTPClient:  &http.Client{Timeout: httpTimeout(), Transport: defaultTransport()},
+		HTTPClient:  &http.Client{Timeout: httpTimeout(), Transport: DefaultTransport()},
 	}
 }
 
-// defaultTransport is the RoundTripper for CLI clients that otherwise use
+// DefaultTransport is the RoundTripper for CLI clients that otherwise use
 // http.DefaultTransport. It stays nil (meaning DefaultTransport) unless an
 // extra CA bundle is configured — see httptransport.RootCAs — and is built
 // once so every client shares one connection pool.
-var defaultTransport = sync.OnceValue(func() http.RoundTripper {
+var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
 	if httptransport.RootCAs() == nil {
 		return nil
 	}

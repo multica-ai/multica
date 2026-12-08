@@ -613,6 +613,25 @@ func TestHermesTaskEnvPassthroughCoversTaskEnvironment(t *testing.T) {
 	}
 }
 
+func TestTaskMulticaEnvironmentForwardsCABundle(t *testing.T) {
+	t.Setenv("MULTICA_CA_BUNDLE", "/etc/multica/ca.pem")
+	for _, provider := range []string{"claude", "codex", "hermes"} {
+		env := taskMulticaEnvironment(Task{}, provider, "", "", "", "", "", 0, 0, "/task/tmp")
+		if got := env["MULTICA_CA_BUNDLE"]; got != "/etc/multica/ca.pem" {
+			t.Errorf("%s: MULTICA_CA_BUNDLE = %q, want the daemon's bundle", provider, got)
+		}
+	}
+	if !slices.Contains(execenv.HermesTaskEnvPassthroughNames(), "MULTICA_CA_BUNDLE") {
+		t.Error("Hermes tool subprocesses would drop MULTICA_CA_BUNDLE")
+	}
+
+	t.Setenv("MULTICA_CA_BUNDLE", "")
+	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
+	if _, ok := env["MULTICA_CA_BUNDLE"]; ok {
+		t.Error("MULTICA_CA_BUNDLE injected although the daemon has none")
+	}
+}
+
 func TestTaskMulticaEnvironmentTempPolicy(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TMPDIR", "")
 	for _, provider := range []string{"claude", "codex", "pi", "opencode", "cursor"} {

@@ -30,7 +30,9 @@ import (
 // in addition. Full verification (chain, hostname, EKU) stays on; there is
 // deliberately no way to skip it.
 
-const caBundleEnv = "MULTICA_CA_BUNDLE"
+// CABundleEnv names the PEM bundle of extra trust roots. The daemon forwards
+// it into task environments so the CLI an agent runs trusts the same roots.
+const CABundleEnv = "MULTICA_CA_BUNDLE"
 
 // rootCASources carries the inputs of buildRootCAs so tests can drive it
 // without touching the process environment or the real trust store.
@@ -49,8 +51,8 @@ type rootCASources struct {
 func buildRootCAs(src rootCASources) (*x509.CertPool, []string) {
 	type bundle struct{ env, path string }
 	var bundles []bundle
-	if p := src.getenv(caBundleEnv); p != "" {
-		bundles = append(bundles, bundle{caBundleEnv, p})
+	if p := src.getenv(CABundleEnv); p != "" {
+		bundles = append(bundles, bundle{CABundleEnv, p})
 	}
 	if src.goos == "windows" || src.goos == "darwin" {
 		if p := src.getenv("SSL_CERT_FILE"); p != "" {
@@ -67,28 +69,28 @@ func buildRootCAs(src rootCASources) (*x509.CertPool, []string) {
 		// A fresh pool would replace system trust instead of extending it,
 		// which breaks every endpoint the bundle does not cover. Keep the
 		// default roots instead.
-		msg := "cannot load system certificate pool; ignoring extra CA bundles"
+		msg := "cannot load system certificate pool"
 		if err != nil {
 			msg += ": " + err.Error()
 		}
-		return nil, []string{msg}
+		return nil, []string{msg + "; ignoring extra CA bundles and using system roots"}
 	}
 
 	added := false
 	for _, b := range bundles {
 		data, err := src.readFile(b.path)
 		if err != nil {
-			warnings = append(warnings, b.env+": cannot read CA bundle "+b.path+": "+err.Error())
+			warnings = append(warnings, b.env+": cannot read CA bundle "+b.path+": "+err.Error()+"; skipping it")
 			continue
 		}
 		if !pool.AppendCertsFromPEM(data) {
-			warnings = append(warnings, b.env+": no PEM certificates found in "+b.path)
+			warnings = append(warnings, b.env+": no PEM certificates found in "+b.path+"; skipping it")
 			continue
 		}
 		added = true
 	}
 	if !added {
-		return nil, warnings
+		return nil, append(warnings, "no extra CA bundle loaded; using system roots")
 	}
 	return pool, warnings
 }
@@ -101,7 +103,7 @@ var loadRootCAs = sync.OnceValue(func() *x509.CertPool {
 		systemPool: x509.SystemCertPool,
 	})
 	for _, w := range warnings {
-		slog.Warn("tls: " + w + "; falling back to system roots")
+		slog.Warn("tls: " + w)
 	}
 	return pool
 })
@@ -124,8 +126,9 @@ func TLSClientConfig() *tls.Config {
 
 // ApplyRootCAs installs RootCAs on t, keeping any TLS settings it already
 // has. It is a no-op when no extra CA bundle is configured.
-func ApplyRootCAs(t *http.Transport) {
-	pool := RootCAs()
+func ApplyRootCAs(t *http.Transport) { applyRootCAs(t, RootCAs()) }
+
+func applyRootCAs(t *http.Transport, pool *x509.CertPool) {
 	if pool == nil {
 		return
 	}
