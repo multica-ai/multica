@@ -269,7 +269,7 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 
 守护进程启动智能体 task 时，会把 task 上下文注入运行时进程。这些值由守护进程管理；智能体的自定义环境无法覆盖任何 `MULTICA_` 变量或 task 临时目录变量。
 
-下表列出自定义运行时目前可以使用的变量。它不是完整清单，也不是有版本保证的 API。集成只能依赖标为**集成契约**的 5 个变量；其余变量仅供参考，后续可能变化。
+下表列出自定义运行时目前可以使用的变量。它不是完整清单，也不是有版本保证的 API。集成只能依赖标为**集成契约**的 6 个变量；其余变量仅供参考，后续可能变化。
 
 | 变量 | task 中的值 | 稳定性 |
 | --- | --- | --- |
@@ -277,6 +277,7 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 | `MULTICA_TASK_ID` | 当前 task 的 ID | **集成契约** |
 | `MULTICA_AGENT_ID` | 被指派智能体的 ID | **集成契约** |
 | `MULTICA_WORKSPACE_ID` | task 所属工作区的 ID | **集成契约** |
+| `MULTICA_PROJECT_ID` | 运行属于某个项目时的项目 ID；无项目时不设置 | **集成契约** |
 | `MULTICA_SERVER_URL` | 守护进程选定的 Multica 服务地址 | **集成契约** |
 | `MULTICA_TASK_CONFIG_ROOT` | 私有的 task 本地 Multica CLI 配置根目录 | 仅供参考 |
 | `MULTICA_TASK_WORKSPACES_ROOT` | 守护进程管理的 task 工作区根目录 | 仅供参考 |
@@ -288,8 +289,10 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 
 使用 `MULTICA_TOKEN` 发起请求时，作者身份由服务端决定；任务评论等写入操作会归属到被指派的智能体和当前 task。令牌的完整绑定关系、权限、归属方式、最长 24 小时的有效期和清理规则见[智能体执行的临时令牌](/auth-tokens#智能体执行的临时令牌)。
 
+守护进程还会在任务工作目录的 `.multica/daemon_task_context.json` 中写入不含密钥的任务上下文标记（包含 `managed_by`、`agent_id`、`issue_id`、`project_id`、`chat_session_id` 和 `doc_id`，空字段省略）。如果沙箱子进程清除了 `MULTICA_*` 环境变量，仍可从该标记中读取 `project_id`；缺少该字段表示当前运行不属于任何项目。
+
 <Callout type="info">
-内置的 **Codex** 和 **Claude Code** 运行时默认开启会话进程池以复用跟进轮进程。在进程池模式下，每轮都会变化的任务变量（`MULTICA_TOKEN`、`MULTICA_TASK_ID`、`MULTICA_TASK_CONFIG_ROOT`、`MULTICA_TASK_SLOT`）改由守护进程通过私有的单轮覆盖文件提供给 `multica` CLI，不再写入常驻进程的静态环境变量，因此不保证出现在 provider 进程环境或任意子脚本中。以 worktree 模式运行的本地目录任务和自定义运行时配置命令会启动新进程，并直接在进程环境中接收全部任务变量。如果内置 Codex 或 Claude Code 的工作流需要旧的直接环境变量行为，可在守护进程环境中设置 `MULTICA_WARM_POOL=0`。
+内置的 **Codex** 和 **Claude Code** 运行时默认开启会话进程池以复用跟进轮进程。在进程池模式下，每轮都会变化的任务变量（`MULTICA_TOKEN`、`MULTICA_TASK_ID`、`MULTICA_PROJECT_ID`、`MULTICA_TASK_CONFIG_ROOT`、`MULTICA_TASK_SLOT`）改由守护进程通过私有的单轮覆盖文件提供给 `multica` CLI，不再写入常驻进程的静态环境变量，因此不保证出现在 provider 进程环境或任意子脚本中。以 worktree 模式运行的本地目录任务和自定义运行时配置命令会启动新进程，并直接在进程环境中接收全部任务变量。如果内置 Codex 或 Claude Code 的工作流需要旧的直接环境变量行为，可在守护进程环境中设置 `MULTICA_WARM_POOL=0`。
 </Callout>
 
 <Callout type="warning">
