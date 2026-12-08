@@ -968,7 +968,7 @@
     "step_verb_read": "讀取",
     "step_verb_tool": "呼叫工具",
     "step_verb_thinking": "思考",
-    "step_verb_message": "智能體訊息",
+    "step_verb_message": "AI 代理訊息",
     "step_verb_error": "錯誤",
     "step_waiting_result": "等待工具回傳結果...",
     "step_raw_tool": "工具：{{tool}}",

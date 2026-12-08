@@ -340,6 +340,29 @@ describe("InlineCommentRun", () => {
     expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
   });
 
+  it("hides the Work Digest pill when showDigest is false (collapsed thread header)", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const completed = task({ status: "completed", completed_at: "2026-09-07T00:01:23Z" });
+    function Host() {
+      const viewState = useInlineCommentRunState();
+      return (
+        <TooltipProvider>
+          <QueryClientProvider client={client}>
+            <PlacedInlineCommentRun
+              run={{ task: completed, commentId: "comment", hasReply: true }}
+              presentation="header"
+              showDigest={false}
+              viewState={viewState}
+            />
+          </QueryClientProvider>
+        </TooltipProvider>
+      );
+    }
+    renderWithI18n(<Host />);
+    expect(screen.queryByRole("button", { name: /Work summary/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open full log" })).toBeInTheDocument();
+  });
+
   it("uses a readable issue identifier in live progress and expanded activity", async () => {
     const issueId = "01a07eca-8e82-775e-be06-e4a97ccfa299";
     vi.mocked(api.getIssue).mockResolvedValue({ id: issueId, identifier: "DEV-17" } as Awaited<ReturnType<typeof api.getIssue>>);

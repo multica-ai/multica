@@ -1,4 +1,9 @@
-import { stripShellWrapper, traceEventDetail, type TraceDiffLine } from "./trace-event-presenter";
+import {
+  stripShellWrapper,
+  traceEventDetail,
+  unwrapToolOutput,
+  type TraceDiffLine,
+} from "./trace-event-presenter";
 import { parseCommandExitStatus, type CommandExitStatus } from "./semantic-step";
 import { redactSecrets } from "./redact";
 import { callDetailsHidden } from "./tool-details-hidden";
@@ -183,26 +188,23 @@ export function buildRunOutcome(
         }
         break;
       }
-      case "command":
-      case "text": {
-        // Shell-shaped by input, not by tool name: every backend names its
-        // shell differently (Bash, shell, run_command, terminal) but they all
-        // pass the command in a `command` string.
-        const rawCmd = step.call.input?.command;
-        if (typeof rawCmd === "string") {
-          commandCount += 1;
-          const stripped = stripShellWrapper(rawCmd);
-          const formatted = options?.formatText ? options.formatText(stripped) : stripped;
-          const cmd = redactSecrets(formatted).trim();
-          if (cmd) {
-            commands.push({
-              command: cmd,
-              stepSeq: step.seq,
-              durationMs: step.durationMs,
-              status: parseCommandExitStatus(step.result?.output),
-              output: step.result?.output ? redactSecrets(step.result.output) : undefined,
-            });
-          }
+      case "command": {
+        commandCount += 1;
+        const stripped = stripShellWrapper(detail.command);
+        const formatted = options?.formatText ? options.formatText(stripped) : stripped;
+        const cmd = redactSecrets(formatted).trim();
+        if (cmd) {
+          commands.push({
+            command: cmd,
+            stepSeq: step.seq,
+            durationMs: step.durationMs,
+            status: parseCommandExitStatus(step.result?.output),
+            // Unwrap the persisted JSON string BEFORE redacting so `\S+` secret
+            // patterns never swallow escaped `\n` sequences or the closing quote.
+            output: step.result?.output
+              ? redactSecrets(unwrapToolOutput(step.result.output))
+              : undefined,
+          });
         }
         break;
       }

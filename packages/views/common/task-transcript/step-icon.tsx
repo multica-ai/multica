@@ -11,6 +11,7 @@ import {
   Wrench,
 } from "@multica/ui/icons";
 import { isCallStep, type TraceStep } from "./build-steps";
+import { readCommandInput } from "./trace-event-presenter";
 
 export type SemanticStepCategory =
   | "command"
@@ -34,9 +35,12 @@ export function semanticStepCategory(step: TraceStep): SemanticStepCategory {
 
   const input = step.call?.input;
   if (input) {
-    if (typeof input.command === "string" || typeof input.cmd === "string") return "command";
+    // Use readCommandInput so file-editor tools like `str_replace_editor`
+    // (`{ command: "view", path: "..." }`) stay classified as edit/read.
+    if (readCommandInput(input)) return "command";
     if (
       typeof input.old_string === "string" ||
+      typeof input.old_str === "string" ||
       Array.isArray(input.edits) ||
       Boolean(input.changes) ||
       typeof input.patch === "string"

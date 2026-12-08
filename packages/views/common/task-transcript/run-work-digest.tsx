@@ -30,7 +30,6 @@ import type {
   RunOutcome,
 } from "./run-outcome";
 import { formatStepDuration } from "./semantic-step";
-import { unwrapToolOutput } from "./trace-event-presenter";
 
 const INITIAL_VISIBLE_FILES = 5;
 const INITIAL_VISIBLE_COMMANDS = 4;
@@ -192,7 +191,8 @@ function DigestFileRow({ file }: { file: RunFileOutcome }) {
 function DigestCommandRow({ cmd }: { cmd: RunCommandOutcome }) {
   const { t } = useT("agents");
   const [open, setOpen] = useState(false);
-  const outputText = cmd.output ? unwrapToolOutput(cmd.output).trim() : "";
+  // `cmd.output` is already unwrapped and secret-redacted by `buildRunOutcome`.
+  const outputText = cmd.output?.trim() ?? "";
   const hasOutput = outputText.length > 0;
   const duration = formatStepDuration(cmd.durationMs);
 

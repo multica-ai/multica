@@ -1622,13 +1622,18 @@ function CommentCardImpl({
   const noticeRun = runs.find((run) => run.hasReply && run.commentId === entry.id && isRunFailureNotice(entry, run.task));
   const matchingRuns = (commentId: string) => runs.filter((run) => run.commentId === commentId && run.hasReply
     && (!run.anchorCommentId || run.anchorCommentId === commentId || replyFolded));
-  const renderRuns = (commentId: string, presentation: "inline" | "header" = "inline", state?: InlineCommentRunState) =>
+  const renderRuns = (
+    commentId: string,
+    presentation: "inline" | "header" = "inline",
+    options?: { state?: InlineCommentRunState; showDigest?: boolean },
+  ) =>
     matchingRuns(commentId).map((run) => (
       <PlacedInlineCommentRun
         key={run.task.id}
         run={run}
         presentation={presentation}
-        viewState={state ?? (run.commentId === entry.id ? runViewState : undefined)}
+        showDigest={options?.showDigest}
+        viewState={options?.state ?? (run.commentId === entry.id ? runViewState : undefined)}
         replacesFailureNotice={run === noticeRun}
       />
     ));
@@ -1863,7 +1868,7 @@ function CommentCardImpl({
                   <PinnedMarker entry={entry} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
-                  {renderRuns(entry.id, "header")}
+                  {renderRuns(entry.id, "header", { showDigest: open })}
                   {entry.actor_type === "agent" && entry.source_task_id && (
                     <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
                   )}

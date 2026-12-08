@@ -252,12 +252,14 @@ function RunStopControl({ task }: { task: AgentTask }) {
   </>;
 }
 
-export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: {
+export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", showDigest = true, replyTo, replacesFailureNotice = false, highlighted = false }: {
   run: CommentRun;
   className?: string;
   viewState?: InlineCommentRunState;
   showIdentity?: boolean;
   presentation?: "inline" | "header" | "quiet-row";
+  /** Hide the Work Digest trigger pill when the surrounding thread body is collapsed. */
+  showDigest?: boolean;
   /** The input this run answers, under its identity like a reply's. */
   replyTo?: ReactNode;
   /** The run's reply is only its failure notice, which this block stands in for. */
@@ -358,7 +360,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
   if (presentation === "header" && showCommentRunInHeader(run)) {
     return <span className="inline-flex shrink-0 items-center gap-1" data-run-id={task.id}>
-      {hasTranscript && viewState && (
+      {hasTranscript && showDigest && viewState && (
         <WorkDigestTriggerPill
           outcome={outcome}
           open={state.digestOpen}
@@ -375,7 +377,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const expandedSteps = (
     <Collapsible open={expanded} onOpenChange={setExpanded}>
       <CollapsibleContent>
-        <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
+        <div id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
           {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
           {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
             <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}

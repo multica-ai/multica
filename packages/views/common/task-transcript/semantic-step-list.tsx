@@ -130,8 +130,12 @@ export function SemanticStepRow({
       const hasOutput = Boolean(row.result?.output && row.result.output.trim().length > 0);
       return hasInput || hasOutput || pending;
     }
-    return Boolean(row.item.content && row.item.content.trim().length > 0);
-  }, [grouped, call, detailsHidden, row, pending]);
+    const content = row.item.content?.trim() ?? "";
+    if (!content) return false;
+    // Keep short single-line errors directly readable inline without a click.
+    if (isError && !content.includes("\n") && content.length <= 180) return false;
+    return true;
+  }, [grouped, call, detailsHidden, row, pending, isError]);
 
   const bodyRenderer = renderStepBody ?? ((item) => <StepBody item={item} />);
 

@@ -30,28 +30,33 @@ describe("semantic-step helpers", () => {
     expect(humanizeMcpTool("Bash")).toBeNull();
   });
 
-  it("reports command exit status honestly without guessing from plain stdout", () => {
+  it("reports command exit status honestly without matching mid-stdout log text", () => {
     expect(parseCommandExitStatus("Command exited with code 0.\nAll green")).toBe("passed");
-    expect(parseCommandExitStatus("Exit code: 1\nFAIL")).toBe("failed");
+    expect(parseCommandExitStatus("Command exited with code 0.\nFAIL case: expected exit code 1")).toBe("passed");
+    expect(parseCommandExitStatus("running checks...\nExit code: 1")).toBe("failed");
     expect(parseCommandExitStatus('"Command exited with code 0\\nok"')).toBe("passed");
     expect(parseCommandExitStatus("12 passed")).toBe("unknown");
+    expect(parseCommandExitStatus("FAIL test: expected exit code 1 to be handled\n1 passed")).toBe("unknown");
+    expect(parseCommandExitStatus("semantic-step.ts:53: exit code: 0")).toBe("unknown");
     expect(parseCommandExitStatus(undefined)).toBe("unknown");
   });
 
-  it("classifies steps by input shape across providers", () => {
+  it("classifies steps by input shape across providers without misclassifying editor commands", () => {
     const steps = buildSteps([
       { seq: 1, type: "tool_use", tool: "run_command", input: { command: "pnpm test" } },
       { seq: 2, type: "tool_use", tool: "multi_edit", input: { file_path: "a.ts", old_string: "a", new_string: "b" } },
       { seq: 3, type: "tool_use", tool: "write_file", input: { file_path: "b.ts", content: "hello" } },
       { seq: 4, type: "tool_use", tool: "grep_search", input: { pattern: "StepIcon" } },
       { seq: 5, type: "tool_use", tool: "read_file", input: { path: "c.ts" } },
-      { seq: 6, type: "tool_use", tool: "mcp__github__list_issues", input: { repo: "multica" } },
+      { seq: 6, type: "tool_use", tool: "str_replace_editor", input: { command: "view", path: "d.ts" } },
+      { seq: 7, type: "tool_use", tool: "mcp__github__list_issues", input: { repo: "multica" } },
     ]);
     expect(steps.map((s) => semanticStepCategory(s))).toEqual([
       "command",
       "edit",
       "write",
       "search",
+      "read",
       "read",
       "tool",
     ]);
@@ -155,6 +160,36 @@ describe("buildRunOutcome for Work Digest", () => {
         number: 12299,
       },
     ]);
+  });
+
+  it("unwraps JSON-quoted command output before redacting secrets and preserves following lines", () => {
+    const steps = buildSteps([
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "shell",
+        input: { cmd: "env | head" },
+      },
+      {
+        seq: 2,
+        type: "tool_result",
+        tool: "shell",
+        output: JSON.stringify("API_KEY=sk_live_secret123456\nnext normal line"),
+      },
+      {
+        seq: 3,
+        type: "tool_use",
+        tool: "str_replace_editor",
+        input: { command: "view", path: "src/app.ts" },
+      },
+    ]);
+    const outcome = buildRunOutcome(steps)!;
+    expect(outcome.commandCount).toBe(1);
+    expect(outcome.commands).toHaveLength(1);
+    expect(outcome.commands[0]?.command).toBe("env | head");
+    expect(outcome.commands[0]?.output).toContain("\nnext normal line");
+    expect(outcome.commands[0]?.output).not.toContain("sk_live_secret123456");
+    expect(outcome.commands[0]?.output).not.toMatch(/^"/);
   });
 
   it("never leaks detailsHidden tool calls into Work Digest", () => {

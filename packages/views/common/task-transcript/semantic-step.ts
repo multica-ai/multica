@@ -49,22 +49,42 @@ export interface SemanticStepDescription {
   tooltip: string;
 }
 
-const EXIT_CODE_RE =
-  /(?:^|\n)\s*(?:command\s+)?exited\s+with\s+(?:code|status)\s+(-?\d+)\b|\bexit\s+code[:\s]+(-?\d+)\b/i;
+const STANDALONE_EXIT_CODE_LINE_RE =
+  /^(?:(?:command\s+)?exited\s+with\s+(?:code|status)\s+(-?\d+)|exit\s+(?:code|status)\s*[:=]\s*(-?\d+))\.?$/i;
+
+function matchStandaloneExitLine(line: string): CommandExitStatus | null {
+  const match = STANDALONE_EXIT_CODE_LINE_RE.exec(line.trim());
+  const rawCode = match?.[1] ?? match?.[2];
+  if (rawCode === undefined) return null;
+  const code = Number.parseInt(rawCode, 10);
+  if (!Number.isFinite(code)) return null;
+  return code === 0 ? "passed" : "failed";
+}
 
 /**
- * Only returns "passed" or "failed" when the tool output explicitly records a
- * numeric exit code. Never guesses pass/fail from ambiguous stdout text.
+ * Only returns "passed" or "failed" when the tool output's own leading or
+ * trailing status line explicitly records a numeric exit code (e.g.
+ * `Command exited with code 0.` at the start, or `Exit code: 1` at the end).
+ * Mid-output stdout lines containing phrases like `exit code 1` are ignored
+ * so test/search logs never fabricate pass or fail badges.
  */
 export function parseCommandExitStatus(rawOutput: string | undefined): CommandExitStatus {
   if (!rawOutput) return "unknown";
-  const text = unwrapToolOutput(rawOutput);
-  const match = EXIT_CODE_RE.exec(text);
-  const rawCode = match?.[1] ?? match?.[2];
-  if (rawCode === undefined) return "unknown";
-  const code = Number.parseInt(rawCode, 10);
-  if (!Number.isFinite(code)) return "unknown";
-  return code === 0 ? "passed" : "failed";
+  const lines = unwrapToolOutput(rawOutput)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "unknown";
+
+  const firstStatus = matchStandaloneExitLine(lines[0]!);
+  if (firstStatus !== null) return firstStatus;
+
+  if (lines.length > 1) {
+    const lastStatus = matchStandaloneExitLine(lines[lines.length - 1]!);
+    if (lastStatus !== null) return lastStatus;
+  }
+
+  return "unknown";
 }
 
 const KNOWN_BRAND_TOKENS: Record<string, string> = {

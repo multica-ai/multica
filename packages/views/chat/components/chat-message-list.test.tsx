@@ -642,6 +642,28 @@ describe("ChatMessageList command tool rows", () => {
     fireEvent.click(screen.getByText("Edit"));
     expect(document.querySelector(".transcript-code")).toHaveTextContent("const a = 2;");
   });
+
+  it("renders short single-line error rows inline without requiring a click", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(0, "error", { content: "Connection reset by peer" }),
+    ]);
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[]}
+            pendingTask={{ task_id: TASK_ID, status: "running" }}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const err = await screen.findByText("Connection reset by peer");
+    expect(err.closest("button")).toBeNull();
+  });
 });
 
 describe("ChatMessageList footer spacing", () => {
