@@ -30,7 +30,9 @@ export default defineConfig({
     include: [
       "app.config.test.ts",
       "lib/**/*.test.ts",
+      "scripts/**/*.test.ts",
       "data/**/*.test.ts",
+      "plugins/**/*.test.ts",
       "components/issue/run-cancel-button.test.ts",
       "components/inbox/inbox-screen.test.ts",
       "components/issue/timeline-list.test.ts",

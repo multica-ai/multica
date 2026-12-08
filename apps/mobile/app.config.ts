@@ -1,4 +1,6 @@
 import type { ExpoConfig, ConfigContext } from "expo/config";
+import { APP_VERSION } from "./lib/app-version";
+import { readBuildNumber } from "./scripts/build-number";
 
 /**
  * Dynamic Expo config — replaces app.json so we can read APP_ENV at runtime
@@ -13,6 +15,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const env = process.env.APP_ENV ?? "development";
   const isProd = env === "production";
   const isStaging = env === "staging";
+  // Read-only: plugins/with-build-number advances the counter once the native
+  // project is written. Config evaluation happens several times per command, so
+  // writing here would hand out a different number every time expo looks at the
+  // config. See scripts/build-number.js.
+  const buildNumber = readBuildNumber();
 
   return {
     ...config,
@@ -22,7 +29,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         ? "Multica (Staging)"
         : "Multica (Dev)",
     slug: "multica-mobile",
-    version: "0.1.0",
+    version: APP_VERSION,
     orientation: "portrait",
     userInterfaceStyle: "automatic",
     scheme: "multica",
@@ -36,6 +43,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Expo keeps the top-level portrait policy for iPhone while adding all
       // iPad orientations required for multitasking when tablet support is on.
       supportsTablet: true,
+      buildNumber,
+      // Store category. "productivity" is the default for every variant; the
+      // App Store Connect listing still has to be set by hand when a release
+      // is uploaded (its value is metadata, not part of the bundle).
+      infoPlist: {
+        LSApplicationCategoryType: "public.app-category.productivity",
+      },
       // Pins DEVELOPMENT_TEAM on every prebuild. Leaving it unset is the normal
       // path — `expo run:ios` then resolves a signing identity from the Keychain
       // itself, which is right when the Apple ID owns exactly one team. With
@@ -93,6 +107,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           },
         },
       ],
+      // The template scheme ships Run on Debug. ios/ is regenerated on every
+      // prebuild, so a Release picked in Xcode's scheme editor would be lost;
+      // this plugin re-applies it to the generated scheme instead.
+      "./plugins/with-release-run",
+      // Stores the next build number once the native project is written, so
+      // every derivation consumes exactly one number.
+      "./plugins/with-build-number",
+      // Mirrors version / build number / display name into the Xcode build
+      // settings behind the General tab, which prebuild leaves at 1.0 / 1.
+      "./plugins/with-app-version",
     ],
     extra: { APP_ENV: env },
   };

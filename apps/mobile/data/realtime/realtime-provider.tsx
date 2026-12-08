@@ -36,6 +36,7 @@ import {
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import NetInfo from "@react-native-community/netinfo";
+import { APP_VERSION } from "@/lib/app-version";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { getToken } from "@/data/secure-storage";
@@ -102,7 +103,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         // reconnecting with a credential on its way to expiring.
         getToken: () => api.getToken(),
         workspaceSlug: wsSlug,
-        clientVersion: "0.1.0",
+        clientVersion: APP_VERSION,
         logger: console,
       });
       ws.connect();

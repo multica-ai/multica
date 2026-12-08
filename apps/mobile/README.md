@@ -54,6 +54,19 @@ Everything below is for app developers — you can ignore the rest if you only w
 
 Bundle id and display name switch on `APP_ENV` (see `app.config.ts`), so Dev / Staging / Production variants can coexist on the same device or simulator.
 
+### Version and build number
+
+The version is `APP_VERSION` in `lib/app-version.js`: it becomes the native
+bundle version and what the API client sends as `X-Client-Version`.
+
+The build number is the month and day plus a two-digit counter — `120801` for
+the first build on Dec 8, `120802` for the next — and starts over each day.
+Deriving is what consumes one: `app.config.ts` reads the stored number for
+`ios.buildNumber`, and `plugins/with-build-number` stores the next one after the
+native project is written. `node scripts/build-number.js` prints the number the
+next derivation will use; the counter itself is `.build-number.json` here
+(gitignored).
+
 ### Regenerating iOS after the scene lifecycle migration
 
 The app uses Expo SDK 57's scene lifecycle support for builds linked against
@@ -89,6 +102,11 @@ APP_ENV=production pnpm exec expo prebuild --clean --platform ios
 
 Use `development` or `staging` instead for those variants, then run the usual
 build script. Keep normal development builds on the incremental prebuild path.
+
+The generated scheme runs the Release configuration: `plugins/with-release-run`
+rewrites the Run action after the native project is written, because the
+template resets it to Debug on every prebuild. Change that plugin rather than
+the Run action in Xcode's scheme editor, which the next prebuild discards.
 For native validation, test a Release cold launch to sign-in, cold and warm
 `multica://` links, background/foreground transitions, and the Debug dev-client
 in each variant. Also open the image picker from profile, chat, and the issue

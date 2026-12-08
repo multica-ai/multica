@@ -40,6 +40,9 @@ describe("iOS scene lifecycle configuration", () => {
 
     expect(config.name).toBe(name);
     expect(config.ios?.bundleIdentifier).toBe(bundleIdentifier);
+    expect(config.version).toBe("0.0.1");
+    // MMDD + two-digit counter, issued per build by scripts/build-number.js.
+    expect(config.ios?.buildNumber).toMatch(/^\d{6}$/);
     expect(config.scheme).toBe("multica");
     expect(config.plugins).toContainEqual([
       "expo-build-properties",
