@@ -21,6 +21,10 @@ export interface DaemonStatus {
   deviceName?: string;
   agents?: string[];
   workspaceCount?: number;
+  /** Number of claimed/in-flight tasks currently owned by the local daemon. */
+  activeTaskCount?: number;
+  /** Number of live provider execution sessions currently running. */
+  runningTaskCount?: number;
   /** CLI profile this daemon belongs to. Empty string means the default profile. */
   profile?: string;
   /** Backend URL the daemon connects to. */

@@ -370,6 +370,10 @@
     "high_contrast": {
       "title": "提高對比",
       "description": "次要文字更深，邊框更明顯。"
+    },
+    "window_vibrancy": {
+      "title": "視窗半透明材質",
+      "description": "為頂部分頁列與左側導覽外框啟用 macOS 原生毛玻璃材質，頁面內容保持不透明。在背景圖主題、系統減少透明度或提高對比度時自動停用。"
     }
   },
   "shortcuts": {

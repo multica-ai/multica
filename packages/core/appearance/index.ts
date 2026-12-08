@@ -82,6 +82,8 @@ export interface AppearancePreferences {
   density: Density;
   reduceMotion: boolean;
   highContrast: boolean;
+  /** macOS Desktop only: enable native BrowserWindow vibrancy on the outer app shell. */
+  windowVibrancy: boolean;
 }
 
 export const DEFAULT_APPEARANCE: AppearancePreferences = {
@@ -98,6 +100,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   density: "default",
   reduceMotion: false,
   highContrast: false,
+  windowVibrancy: false,
 };
 
 export const APPEARANCE_STORAGE_KEY = "multica_appearance";
@@ -172,6 +175,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     density: pick("density", oneOf(DENSITIES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
+    windowVibrancy: pick("windowVibrancy", (v): v is boolean => typeof v === "boolean"),
   };
 }
 
@@ -363,6 +367,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     density: state.density,
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,
+    windowVibrancy: state.windowVibrancy,
   };
 }
 

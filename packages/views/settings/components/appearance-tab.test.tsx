@@ -493,4 +493,32 @@ describe("AppearanceTab", () => {
     expect(state().density).toBe("default");
     expect(reset).toBeDisabled();
   });
+
+  it("shows Window translucency only on macOS Desktop and toggles windowVibrancy", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<AppearanceTab />, { wrapper: Wrapper });
+    expect(screen.queryByRole("switch", { name: "Window translucency" })).not.toBeInTheDocument();
+    unmount();
+
+    const win = window as unknown as { desktopAPI?: unknown };
+    const previous = win.desktopAPI;
+    try {
+      win.desktopAPI = {
+        appInfo: { version: "0.14.2", os: "macos" },
+        setWindowVibrancy: vi.fn(),
+      };
+      render(<AppearanceTab />, { wrapper: Wrapper });
+
+      const toggle = screen.getByRole("switch", { name: "Window translucency" });
+      expect(toggle).not.toBeChecked();
+      expect(state().windowVibrancy).toBe(false);
+
+      await user.click(toggle);
+      expect(state().windowVibrancy).toBe(true);
+      expect(toggle).toBeChecked();
+    } finally {
+      if (previous === undefined) delete win.desktopAPI;
+      else win.desktopAPI = previous;
+    }
+  });
 });

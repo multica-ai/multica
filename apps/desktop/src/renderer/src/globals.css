@@ -82,6 +82,29 @@ html[lang="zh-TW"] {
   );
 }
 
+/* Optional macOS BrowserWindow vibrancy (sidebar material on the outer app
+   shell only). `data-vibrancy="true"` is set strictly when the main process
+   confirms native vibrancy is active; page canvas stays 100% opaque for
+   WCAG AA contrast. Custom backdrop themes (`data-backdrop`) and OS Reduce
+   Transparency fall back to opaque `--app-shell`. */
+html[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
+  background-color: transparent;
+  --app-shell: oklch(0.964435 0.001327 286.375 / 54%);
+}
+
+html.dark[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
+  --app-shell: oklch(0.148 0.005 285.823 / 48%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
+    --app-shell: oklch(0.964435 0.001327 286.375);
+  }
+  html.dark[data-vibrancy="true"]:not([data-backdrop]):not([data-window-kind="issue"]) {
+    --app-shell: oklch(0.148 0.005 285.823);
+  }
+}
+
 @source "../../../../../packages/ui/**/*.tsx";
 @source "../../../../../packages/core/**/*.{ts,tsx}";
 @source "../../../../../packages/views/**/*.{ts,tsx}";

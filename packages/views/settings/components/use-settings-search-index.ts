@@ -150,6 +150,29 @@ export function useSettingsSearchIndex(
         title: t(($) => $.appearance.high_contrast.title),
         description: t(($) => $.appearance.high_contrast.description),
       },
+      ...(typeof window !== "undefined" &&
+      (
+        window as unknown as {
+          desktopAPI?: {
+            appInfo?: { os?: string };
+            setWindowVibrancy?: unknown;
+          };
+        }
+      ).desktopAPI?.appInfo?.os === "macos" &&
+      typeof (
+        window as unknown as {
+          desktopAPI?: { setWindowVibrancy?: unknown };
+        }
+      ).desktopAPI?.setWindowVibrancy === "function"
+        ? [
+            {
+              tab: "appearance" as const,
+              anchor: "window-vibrancy",
+              title: t(($) => $.appearance.window_vibrancy.title),
+              description: t(($) => $.appearance.window_vibrancy.description),
+            },
+          ]
+        : []),
       {
         tab: "preferences",
         anchor: "sticky-comment-bar",

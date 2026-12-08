@@ -1163,16 +1163,34 @@ function CjkFontSelect({
   );
 }
 
+function supportsMacWindowVibrancy(): boolean {
+  if (typeof window === "undefined") return false;
+  const desktopAPI = (
+    window as unknown as {
+      desktopAPI?: {
+        appInfo?: { os?: string };
+        setWindowVibrancy?: unknown;
+      };
+    }
+  ).desktopAPI;
+  return (
+    desktopAPI?.appInfo?.os === "macos" &&
+    typeof desktopAPI.setWindowVibrancy === "function"
+  );
+}
+
 function LayoutSection() {
   const { t } = useT("settings");
-  const { density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { density, reduceMotion, highContrast, windowVibrancy, set } = useAppearanceStore(
     useShallow((s) => ({
       density: s.density,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
+      windowVibrancy: s.windowVibrancy,
       set: s.set,
     })),
   );
+  const showVibrancy = supportsMacWindowVibrancy();
   const densityLabel = t(($) => $.appearance.density.title);
   return (
     <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
@@ -1191,6 +1209,19 @@ function LayoutSection() {
             />
           </div>
         </SettingsRow>
+        {showVibrancy ? (
+          <SettingsRow
+            label={t(($) => $.appearance.window_vibrancy.title)}
+            description={t(($) => $.appearance.window_vibrancy.description)}
+            anchor="window-vibrancy"
+          >
+            <Switch
+              checked={windowVibrancy}
+              onCheckedChange={(checked) => set({ windowVibrancy: checked })}
+              aria-label={t(($) => $.appearance.window_vibrancy.title)}
+            />
+          </SettingsRow>
+        ) : null}
         <SettingsRow
           label={t(($) => $.appearance.reduce_motion.title)}
           description={t(($) => $.appearance.reduce_motion.description)}

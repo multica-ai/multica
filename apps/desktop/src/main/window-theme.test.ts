@@ -5,15 +5,22 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   parseThemeMode,
+  parseWindowVibrancyRequest,
+  parseWindowVibrancyState,
   WINDOW_FULLSCREEN_CHANGED_CHANNEL,
 } from "../shared/window-chrome";
 import {
   createWindowChromeOptions,
   installWindowFullScreenEvents,
   loadThemeMode,
+  loadWindowPreferences,
+  MACOS_VIBRANCY_BACKGROUND_COLOR,
+  MACOS_VIBRANCY_MATERIAL,
+  resolveEffectiveWindowVibrancy,
   resolveWindowBackgroundColor,
   resolveWindowIsDark,
   saveThemeMode,
+  saveWindowPreferences,
   themePreferencesPath,
   type FullScreenEventWindow,
 } from "./window-theme";
@@ -161,5 +168,117 @@ describe("installWindowFullScreenEvents", () => {
     destroyed = true;
     listeners.get("enter-full-screen")?.();
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("window vibrancy preferences and degradation", () => {
+  it("persists vibrancy alongside mode while staying backward-compatible with mode-only files", () => {
+    const file = themePreferencesPath(createTempDir());
+    expect(loadWindowPreferences(file)).toEqual({ mode: "system", vibrancy: false });
+
+    writeFileSync(file, JSON.stringify({ mode: "dark" }), "utf8");
+    expect(loadWindowPreferences(file)).toEqual({ mode: "dark", vibrancy: false });
+
+    saveWindowPreferences(file, { mode: "dark", vibrancy: true });
+    expect(loadWindowPreferences(file)).toEqual({ mode: "dark", vibrancy: true });
+
+    // Legacy saveThemeMode preserves vibrancy.
+    saveThemeMode(file, "light");
+    expect(loadWindowPreferences(file)).toEqual({ mode: "light", vibrancy: true });
+  });
+
+  it("parses vibrancy IPC payloads defensively", () => {
+    expect(parseWindowVibrancyRequest({ enabled: true, blocked: false })).toEqual({
+      enabled: true,
+      blocked: false,
+    });
+    expect(parseWindowVibrancyRequest({ enabled: true })).toEqual({
+      enabled: true,
+      blocked: false,
+    });
+    expect(parseWindowVibrancyRequest({ enabled: "yes" })).toBeNull();
+    expect(parseWindowVibrancyState({ active: true, reducedTransparency: false })).toEqual({
+      active: true,
+      reducedTransparency: false,
+    });
+    expect(parseWindowVibrancyState({ active: true })).toBeNull();
+  });
+
+  it("enables vibrancy only on macOS main windows and degrades on blocked / reduced transparency / other platforms", () => {
+    expect(
+      resolveEffectiveWindowVibrancy({
+        kind: "main",
+        platform: "darwin",
+        enabled: true,
+      }),
+    ).toBe(true);
+    expect(
+      resolveEffectiveWindowVibrancy({
+        kind: "issue",
+        platform: "darwin",
+        enabled: true,
+      }),
+    ).toBe(false);
+    expect(
+      resolveEffectiveWindowVibrancy({
+        kind: "main",
+        platform: "darwin",
+        enabled: true,
+        blocked: true,
+      }),
+    ).toBe(false);
+    expect(
+      resolveEffectiveWindowVibrancy({
+        kind: "main",
+        platform: "darwin",
+        enabled: true,
+        prefersReducedTransparency: true,
+      }),
+    ).toBe(false);
+    expect(
+      resolveEffectiveWindowVibrancy({
+        kind: "main",
+        platform: "win32",
+        enabled: true,
+      }),
+    ).toBe(false);
+    expect(
+      resolveEffectiveWindowVibrancy({
+        kind: "main",
+        platform: "linux",
+        enabled: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("configures sidebar vibrancy with transparent background on macOS main windows only", () => {
+    expect(
+      createWindowChromeOptions({
+        kind: "main",
+        platform: "darwin",
+        isDark: true,
+        vibrancy: true,
+      }),
+    ).toEqual({
+      backgroundColor: MACOS_VIBRANCY_BACKGROUND_COLOR,
+      titleBarStyle: "hiddenInset",
+      trafficLightPosition: { x: 16, y: 13 },
+      vibrancy: MACOS_VIBRANCY_MATERIAL,
+      visualEffectState: "followWindow",
+    });
+
+    // Dedicated issue windows remain opaque even if vibrancy is passed.
+    expect(
+      createWindowChromeOptions({
+        kind: "issue",
+        platform: "darwin",
+        isDark: true,
+        vibrancy: true,
+      }),
+    ).toEqual({
+      backgroundColor: "#111114",
+      titleBarStyle: "hiddenInset",
+      trafficLightPosition: { x: 16, y: 17 },
+    });
   });
 });

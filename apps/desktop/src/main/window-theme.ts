@@ -44,28 +44,72 @@ export const MACOS_TRAFFIC_LIGHT_POSITIONS = {
   issue: { x: 16, y: 17 },
 } as const;
 
+export const MACOS_VIBRANCY_MATERIAL = "sidebar" as const;
+export const MACOS_VIBRANCY_BACKGROUND_COLOR = "#00000000";
+
+export interface WindowPreferences {
+  mode: ThemeMode;
+  vibrancy: boolean;
+}
+
 export function themePreferencesPath(userDataPath: string): string {
   return join(userDataPath, THEME_PREFERENCES_FILENAME);
 }
 
-export function loadThemeMode(filePath: string): ThemeMode {
+export function loadWindowPreferences(filePath: string): WindowPreferences {
   try {
     const parsed = JSON.parse(readFileSync(filePath, "utf8")) as {
       mode?: unknown;
+      vibrancy?: unknown;
     } | null;
-    return parseThemeMode(parsed?.mode) ?? "system";
+    return {
+      mode: parseThemeMode(parsed?.mode) ?? "system",
+      vibrancy: typeof parsed?.vibrancy === "boolean" ? parsed.vibrancy : false,
+    };
   } catch {
-    return "system";
+    return { mode: "system", vibrancy: false };
   }
 }
 
-export function saveThemeMode(filePath: string, mode: ThemeMode): void {
+export function saveWindowPreferences(
+  filePath: string,
+  prefs: WindowPreferences,
+): void {
   try {
     mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, JSON.stringify({ mode }, null, 2), "utf8");
+    writeFileSync(
+      filePath,
+      JSON.stringify({ mode: prefs.mode, vibrancy: prefs.vibrancy }, null, 2),
+      "utf8",
+    );
   } catch {
-    // Disk full or permissions — drop silently; next launch falls back to OS theme.
+    // Disk full or permissions — drop silently; next launch falls back to OS defaults.
   }
+}
+
+export function loadThemeMode(filePath: string): ThemeMode {
+  return loadWindowPreferences(filePath).mode;
+}
+
+export function saveThemeMode(filePath: string, mode: ThemeMode): void {
+  const existing = loadWindowPreferences(filePath);
+  saveWindowPreferences(filePath, { ...existing, mode });
+}
+
+export function resolveEffectiveWindowVibrancy(options: {
+  kind: WindowKind;
+  platform: NodeJS.Platform;
+  enabled: boolean;
+  blocked?: boolean;
+  prefersReducedTransparency?: boolean;
+}): boolean {
+  return (
+    options.platform === "darwin" &&
+    options.kind === "main" &&
+    options.enabled &&
+    !options.blocked &&
+    !options.prefersReducedTransparency
+  );
 }
 
 export function resolveWindowIsDark(
@@ -110,18 +154,33 @@ export function createWindowChromeOptions(options: {
   kind: WindowKind;
   platform: NodeJS.Platform;
   isDark: boolean;
+  vibrancy?: boolean;
 }): Pick<
   BrowserWindowConstructorOptions,
-  "backgroundColor" | "titleBarStyle" | "trafficLightPosition" | "titleBarOverlay"
+  | "backgroundColor"
+  | "titleBarStyle"
+  | "trafficLightPosition"
+  | "titleBarOverlay"
+  | "vibrancy"
+  | "visualEffectState"
 > {
-  const { kind, platform, isDark } = options;
+  const { kind, platform, isDark, vibrancy = false } = options;
   const backgroundColor = resolveWindowBackgroundColor(kind, isDark);
 
   if (platform === "darwin") {
+    const useVibrancy = kind === "main" && vibrancy;
     return {
-      backgroundColor,
+      backgroundColor: useVibrancy
+        ? MACOS_VIBRANCY_BACKGROUND_COLOR
+        : backgroundColor,
       titleBarStyle: "hiddenInset",
       trafficLightPosition: MACOS_TRAFFIC_LIGHT_POSITIONS[kind],
+      ...(useVibrancy
+        ? {
+            vibrancy: MACOS_VIBRANCY_MATERIAL,
+            visualEffectState: "followWindow" as const,
+          }
+        : {}),
     };
   }
 

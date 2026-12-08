@@ -29,7 +29,13 @@ import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
-import type { ThemeMode } from "../shared/window-chrome";
+import type { AppMenuCommand } from "../shared/app-menu";
+import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
+import type {
+  ThemeMode,
+  WindowVibrancyRequest,
+  WindowVibrancyState,
+} from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
@@ -105,6 +111,14 @@ interface DesktopAPI {
   onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
   /** Sync the active theme mode ("light" | "dark" | "system") to main. */
   setThemeMode?: (mode: ThemeMode) => void;
+  /** Sync macOS window vibrancy preference and temporary suppression state to main. */
+  setWindowVibrancy?: (request: WindowVibrancyRequest) => void;
+  /** Read whether native macOS vibrancy is currently active on this window (sync). */
+  getWindowVibrancyState?: () => WindowVibrancyState;
+  /** Subscribe to live macOS vibrancy active/degraded state transitions. */
+  onWindowVibrancyStateChanged?: (
+    callback: (state: WindowVibrancyState) => void,
+  ) => () => void;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */
@@ -226,6 +240,10 @@ interface DesktopAPI {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. Returns an
    *  unsubscribe function. */
   onNewWindowShortcut: (callback: () => void) => () => void;
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand?: (callback: (command: AppMenuCommand) => void) => () => void;
+  /** Report live local-daemon tasks for this window's workspace to the system tray. */
+  reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
   /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
   getDevToolbarVisible: () => boolean;
   /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */

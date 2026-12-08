@@ -370,6 +370,10 @@
     "high_contrast": {
       "title": "대비 높이기",
       "description": "보조 텍스트를 진하게, 테두리를 뚜렷하게 합니다."
+    },
+    "window_vibrancy": {
+      "title": "창 반투명 재질",
+      "description": "상단 탭 바와 외곽 프레임에 macOS 기본 반투명 재질을 적용하며 콘텐츠 영역은 불투명하게 유지합니다. 배경 이미지 테마, 투명도 줄이기 또는 대비 증가 시 자동으로 꺼집니다."
     }
   },
   "shortcuts": {

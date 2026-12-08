@@ -376,6 +376,10 @@
     "high_contrast": {
       "title": "Increase contrast",
       "description": "Darker secondary text and stronger borders."
+    },
+    "window_vibrancy": {
+      "title": "Window translucency",
+      "description": "Use macOS vibrancy on the outer window frame while keeping page content opaque. Automatically turns off for backdrop themes, Reduce Transparency, or Increase contrast."
     }
   },
   "shortcuts": {

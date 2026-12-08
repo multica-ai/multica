@@ -35,19 +35,38 @@ import { installWindowForegroundEvents, windowForeground } from "./window-foregr
 import {
   createWindowChromeOptions,
   installWindowFullScreenEvents,
-  loadThemeMode,
+  loadWindowPreferences,
+  MACOS_VIBRANCY_BACKGROUND_COLOR,
+  MACOS_VIBRANCY_MATERIAL,
+  resolveEffectiveWindowVibrancy,
   resolveWindowBackgroundColor,
   resolveWindowIsDark,
   resolveWindowsTitleBarOverlay,
-  saveThemeMode,
+  saveWindowPreferences,
   themePreferencesPath,
 } from "./window-theme";
 import {
   parseThemeMode,
+  parseWindowVibrancyRequest,
   WINDOW_FULLSCREEN_GET_CHANNEL,
   WINDOW_THEME_SET_CHANNEL,
+  WINDOW_VIBRANCY_SET_CHANNEL,
+  WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL,
+  WINDOW_VIBRANCY_STATE_GET_CHANNEL,
   type ThemeMode,
+  type WindowVibrancyState,
 } from "../shared/window-chrome";
+import { APP_MENU_COMMAND_CHANNEL, type AppMenuCommand } from "../shared/app-menu";
+import {
+  sanitizeTrayActiveTasks,
+  TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
+import {
+  setupApplicationMenu,
+  type ApplicationMenuController,
+} from "./app-menu";
+import { setupDaemonTray, type DaemonTrayController } from "./daemon-tray";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
@@ -207,6 +226,10 @@ const unreadBadgeCounts = new Map<BrowserWindow, number>();
 let desktopInitialized = false;
 let authSessionGeneration = 0;
 let currentThemeMode: ThemeMode = "system";
+let currentVibrancyEnabled = false;
+let currentVibrancyBlocked = false;
+let appMenuController: ApplicationMenuController | null = null;
+let daemonTrayController: DaemonTrayController | null = null;
 
 function themePreferencesFile(): string {
   return themePreferencesPath(app.getPath("userData"));
@@ -216,11 +239,41 @@ function isWindowDark(): boolean {
   return resolveWindowIsDark(currentThemeMode, nativeTheme.shouldUseDarkColors);
 }
 
+function isReducedTransparency(): boolean {
+  return Boolean(nativeTheme.prefersReducedTransparency);
+}
+
+function currentVibrancyStateFor(kind: "main" | "issue"): WindowVibrancyState {
+  const reducedTransparency = isReducedTransparency();
+  return {
+    active: resolveEffectiveWindowVibrancy({
+      kind,
+      platform: process.platform,
+      enabled: currentVibrancyEnabled,
+      blocked: currentVibrancyBlocked,
+      prefersReducedTransparency: reducedTransparency,
+    }),
+    reducedTransparency,
+  };
+}
+
 function syncWindowChromeTheme(): void {
   const isDark = isWindowDark();
+  const mainVibrancy = currentVibrancyStateFor("main");
   const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
     if (window.isDestroyed()) return;
-    window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
+    const useVibrancy = kind === "main" && mainVibrancy.active;
+    if (process.platform === "darwin" && typeof window.setVibrancy === "function") {
+      window.setVibrancy(useVibrancy ? MACOS_VIBRANCY_MATERIAL : null);
+    }
+    window.setBackgroundColor(
+      useVibrancy
+        ? MACOS_VIBRANCY_BACKGROUND_COLOR
+        : resolveWindowBackgroundColor(kind, isDark),
+    );
+    if (kind === "main") {
+      window.webContents.send(WINDOW_VIBRANCY_STATE_CHANGED_CHANNEL, mainVibrancy);
+    }
     if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
       window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
     }
@@ -231,6 +284,7 @@ function syncWindowChromeTheme(): void {
   for (const window of issueWindows) {
     applyToWindow(window, "issue");
   }
+  daemonTrayController?.setDark(isDark);
 }
 const rendererRouteContexts = new WeakMap<
   Electron.WebContents,
@@ -455,6 +509,9 @@ function installLocaleRefresh(window: BrowserWindow): void {
     const current = getSystemLocale();
     if (current === lastKnownSystemLocale) return;
     lastKnownSystemLocale = current;
+    const effective = getEffectiveLocale();
+    appMenuController?.setLocale(effective);
+    daemonTrayController?.setLocale(effective);
     for (const target of BrowserWindow.getAllWindows()) {
       if (!target.isDestroyed()) {
         target.webContents.send("locale:system-changed", current);
@@ -466,7 +523,21 @@ function installLocaleRefresh(window: BrowserWindow): void {
 function installWindowShortcutHandler(window: BrowserWindow): void {
   window.webContents.on("before-input-event", (event, input) => {
     const result = handleAppShortcut(input, window.webContents);
-    if (result === "close-tab") {
+    if (result === "new-tab") {
+      event.preventDefault();
+      dispatchToMainRenderer(
+        APP_MENU_COMMAND_CHANNEL,
+        "new-tab" satisfies AppMenuCommand,
+        mainWindowFor(window),
+      );
+    } else if (result === "reopen-closed-tab") {
+      event.preventDefault();
+      dispatchToMainRenderer(
+        APP_MENU_COMMAND_CHANNEL,
+        "reopen-closed-tab" satisfies AppMenuCommand,
+        mainWindowFor(window),
+      );
+    } else if (result === "close-tab") {
       event.preventDefault();
       window.webContents.send("tab:close-active");
     } else if (result === "open-settings") {
@@ -532,6 +603,7 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
       kind: "main",
       platform: process.platform,
       isDark: isWindowDark(),
+      vibrancy: currentVibrancyStateFor("main").active,
     }),
     show: false,
     autoHideMenuBar: true,
@@ -564,7 +636,9 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
     if (mainWindows.size === 1) saveWindowSession();
   });
 
+  const windowId = window.id;
   window.on("closed", () => {
+    daemonTrayController?.clearWindowTasks(windowId);
     mainWindows.remove(window);
     authSessionCoordinator.unregisterMainWindow(window);
     mainRendererMessages.release(window, mainWindows.mostRecent());
@@ -967,9 +1041,10 @@ if (!gotTheLock) {
       event.returnValue = runtimeConfigResult;
     });
 
-    installDevToolbarToggle({
+    const devToolbarToggle = installDevToolbarToggle({
       enabled: is.dev && Boolean(viteEnv.VITE_DEV_TOOLBAR),
       preferencesPath: devToolbarPreferencesPath(app.getPath("userData")),
+      attachToMenu: false,
     });
 
     ipcMain.on(RENDERER_ROUTE_CONTEXT_CHANNEL, (event, context: unknown) => {
@@ -1064,6 +1139,7 @@ if (!gotTheLock) {
         if (accountInvalidated) {
           authSessionGeneration += 1;
           mainRendererMessages.clear("inbox:open");
+          mainRendererMessages.clear(APP_MENU_COMMAND_CHANNEL);
         }
         return;
       }
@@ -1095,11 +1171,12 @@ if (!gotTheLock) {
         window && !window.isDestroyed() ? window.isFullScreen() : false;
     });
 
-    // Persist the renderer's theme preference ("light" | "dark" | "system") so
-    // cold launches, new workspace windows, and pop-out issue windows start
-    // with the matching native BrowserWindow backgroundColor and Windows
-    // titleBarOverlay glyph color before the first paint.
-    currentThemeMode = loadThemeMode(themePreferencesFile());
+    // Persist the renderer's theme & macOS vibrancy preferences so cold
+    // launches, new workspace windows, and pop-out issue windows start with
+    // the matching native BrowserWindow chrome before the first paint.
+    const savedWindowPrefs = loadWindowPreferences(themePreferencesFile());
+    currentThemeMode = savedWindowPrefs.mode;
+    currentVibrancyEnabled = savedWindowPrefs.vibrancy;
     nativeTheme.themeSource = currentThemeMode;
 
     ipcMain.on(WINDOW_THEME_SET_CHANNEL, (_event, rawMode: unknown) => {
@@ -1107,12 +1184,46 @@ if (!gotTheLock) {
       if (!mode) return;
       if (mode !== currentThemeMode) {
         currentThemeMode = mode;
-        saveThemeMode(themePreferencesFile(), mode);
+        saveWindowPreferences(themePreferencesFile(), {
+          mode: currentThemeMode,
+          vibrancy: currentVibrancyEnabled,
+        });
       }
       if (nativeTheme.themeSource !== mode) {
         nativeTheme.themeSource = mode;
       }
       syncWindowChromeTheme();
+    });
+
+    ipcMain.on(WINDOW_VIBRANCY_SET_CHANNEL, (_event, rawRequest: unknown) => {
+      const request = parseWindowVibrancyRequest(rawRequest);
+      if (!request) return;
+      const prefChanged = request.enabled !== currentVibrancyEnabled;
+      const blockChanged = request.blocked !== currentVibrancyBlocked;
+      if (!prefChanged && !blockChanged) return;
+      currentVibrancyEnabled = request.enabled;
+      currentVibrancyBlocked = request.blocked;
+      if (prefChanged) {
+        saveWindowPreferences(themePreferencesFile(), {
+          mode: currentThemeMode,
+          vibrancy: currentVibrancyEnabled,
+        });
+      }
+      syncWindowChromeTheme();
+    });
+
+    ipcMain.on(WINDOW_VIBRANCY_STATE_GET_CHANNEL, (event) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const kind = window && mainWindows.has(window) ? "main" : "issue";
+      event.returnValue = currentVibrancyStateFor(kind);
+    });
+
+    ipcMain.on(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, (event, rawTasks: unknown) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || !mainWindows.has(window)) return;
+      const tasks = sanitizeTrayActiveTasks(rawTasks);
+      if (!tasks) return;
+      daemonTrayController?.setActiveTasksForWindow(window.id, tasks);
     });
 
     nativeTheme.on("updated", syncWindowChromeTheme);
@@ -1189,6 +1300,9 @@ if (!gotTheLock) {
 
     ipcMain.on("locale:set", (_event, rawLocale: unknown) => {
       setAppDialogLocale(typeof rawLocale === "string" ? rawLocale : null);
+      const effective = getEffectiveLocale();
+      appMenuController?.setLocale(effective);
+      daemonTrayController?.setLocale(effective);
     });
 
     desktopInitialized = true;
@@ -1196,8 +1310,31 @@ if (!gotTheLock) {
       createMainWindow(saved);
     }
 
+    const dispatchAppMenuCommand = (command: AppMenuCommand) => {
+      const focused = BrowserWindow.getFocusedWindow();
+      dispatchToMainRenderer(
+        APP_MENU_COMMAND_CHANNEL,
+        command,
+        focused ? mainWindowFor(focused) : null,
+      );
+    };
+
+    const openTaskFromTray = (task: TrayActiveTaskSummary) => {
+      const target = mainWindows.findByWorkspace(task.workspaceSlug);
+      dispatchToMainRenderer(
+        WORKSPACE_OPEN_PATH_CHANNEL,
+        { path: task.path, navigate: true },
+        target,
+      );
+    };
+
+    const focusOrCreateMainWindow = () => {
+      const win = ensureMainWindow();
+      if (win) focusWindow(win);
+    };
+
     // Register first so the update quit gate can block daemon autoStop.
-    setupAutoUpdater(() => mainWindows.all(), {
+    const updaterController = setupAutoUpdater(() => mainWindows.all(), {
       // Windows only (the updater ignores it elsewhere): stop the bundled
       // daemon before the installer runs so multica.exe is replaced. #8823
       daemonGate: {
@@ -1210,11 +1347,114 @@ if (!gotTheLock) {
             : dialog.showMessageBox(options);
         }, getEffectiveLocale),
       },
+      onDownloadStateChange: (state) => {
+        appMenuController?.setUpdateState(state);
+        daemonTrayController?.setUpdateState(state);
+      },
     });
-    setupDaemonManager(
+    const daemonController = setupDaemonManager(
       () => mainWindows.mostRecent(),
       () => mainWindows.all(),
+      {
+        onStatusChange: (status) => {
+          daemonTrayController?.setStatus(status);
+        },
+      },
     );
+
+    const handleCheckForUpdates = () => {
+      dispatchAppMenuCommand("open-updates-settings");
+      void updaterController.checkForUpdates();
+    };
+    const handleInstallUpdate = () => {
+      void updaterController.installUpdate();
+    };
+    const handleZoom = (action: "in" | "out" | "reset") => {
+      const target = BrowserWindow.getFocusedWindow() ?? mainWindows.mostRecent();
+      if (!target || target.isDestroyed()) return;
+      const wc = target.webContents;
+      if (action === "reset") {
+        wc.setZoomLevel(0);
+      } else if (action === "in") {
+        wc.setZoomLevel(Math.min(wc.getZoomLevel() + 0.5, 4.5));
+      } else {
+        wc.setZoomLevel(Math.max(wc.getZoomLevel() - 0.5, -3));
+      }
+    };
+
+    appMenuController = setupApplicationMenu({
+      appName: app.getName(),
+      initialLocale: getEffectiveLocale(),
+      isDev: is.dev,
+      devToolbar: devToolbarToggle.enabled
+        ? {
+            visible: devToolbarToggle.isVisible(),
+            onToggle: (visible) => {
+              devToolbarToggle.setVisible(visible);
+              appMenuController?.setDevToolbarVisible(visible);
+            },
+          }
+        : undefined,
+      onCommand: dispatchAppMenuCommand,
+      onOpenSettings: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        dispatchToMainRenderer(
+          "settings:open",
+          null,
+          focused ? mainWindowFor(focused) : null,
+        );
+      },
+      onNewWindow: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        dispatchToMainRenderer(
+          NEW_WINDOW_SHORTCUT_CHANNEL,
+          null,
+          focused ? mainWindowFor(focused) : null,
+        );
+      },
+      onCloseTab: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        if (focused && !focused.isDestroyed()) {
+          focused.webContents.send("tab:close-active");
+        }
+      },
+      onZoom: handleZoom,
+      onCheckForUpdates: handleCheckForUpdates,
+      onInstallUpdate: handleInstallUpdate,
+      onOpenDocs: () => {
+        void openExternalSafely("https://multica.ai/docs");
+      },
+      onReportIssue: () => {
+        void openExternalSafely("https://github.com/multica-ai/multica/issues");
+      },
+    });
+
+    daemonTrayController = setupDaemonTray({
+      appName: app.getName(),
+      initialLocale: getEffectiveLocale(),
+      initialIsDark: isWindowDark(),
+      onFocusApp: focusOrCreateMainWindow,
+      onOpenTask: openTaskFromTray,
+      onOpenDaemonMonitor: () => dispatchAppMenuCommand("open-daemon-panel"),
+      onNewWorkspaceWindow: () =>
+        dispatchToMainRenderer(NEW_WINDOW_SHORTCUT_CHANNEL, null),
+      onStartDaemon: () => {
+        void daemonController.start();
+      },
+      onRestartDaemon: () => {
+        void daemonController.restart();
+      },
+      onStopDaemon: () => {
+        void daemonController.stop();
+      },
+      onCheckForUpdates: handleCheckForUpdates,
+      onInstallUpdate: handleInstallUpdate,
+      onQuit: () => app.quit(),
+    });
+    void daemonController.getStatus().then((status) => {
+      daemonTrayController?.setStatus(status);
+    });
+
     setupLocalDirectory(() => mainWindows.mostRecent());
     setupThemeFolder();
     setupVoiceInput();
@@ -1225,6 +1465,10 @@ if (!gotTheLock) {
     app.on("before-quit", (event) => {
       if (event.defaultPrevented) return;
       freezeWindowSession();
+    });
+    app.on("will-quit", () => {
+      daemonTrayController?.destroy();
+      daemonTrayController = null;
     });
     // macOS quitAndInstall closes every window before before-quit fires.
     if (process.platform === "darwin") {
