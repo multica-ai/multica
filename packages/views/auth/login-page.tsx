@@ -392,7 +392,7 @@ export function LoginPage({
   // Email step
 
   return (
-    <div className="flex min-h-svh items-center justify-center">
+    <div className="flex min-h-svh flex-col items-center justify-center gap-6">
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
           {logo && <div className="mx-auto mb-4">{logo}</div>}
@@ -474,19 +474,20 @@ export function LoginPage({
             </Button>
           )}
           {extra && <div className="w-full pt-1 text-center">{extra}</div>}
-          {hostedService && <TermsConsent />}
         </CardFooter>
       </Card>
+      {hostedService && <TermsConsent />}
     </div>
   );
 }
 
 function TermsConsent() {
   const { t } = useT("auth");
+  // Each link stays on one line so the sentence never breaks inside a name.
   const linkClassName =
-    "font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70";
+    "whitespace-nowrap underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground/60";
   return (
-    <p className="w-full text-center text-caption text-muted-foreground">
+    <p className="max-w-xs text-balance text-center text-caption text-muted-foreground">
       {t(($) => $.signin.consent.prefix)}
       <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
         {t(($) => $.signin.consent.terms)}
