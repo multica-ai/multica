@@ -262,8 +262,14 @@ function Invoke-WebRequest {
         [int]$TimeoutSec
     )
     Add-Content -Path $ProbeLog -Value $Uri
+    if ($env:MULTICA_TEST_HEALTH_UNAVAILABLE -eq "1") {
+        throw "simulated backend health failure"
+    }
     return [pscustomobject]@{ StatusCode = 200 }
 }
+
+# Avoid sleeping between synthetic health failures.
+function Start-Sleep { param([int]$Seconds) }
 
 # The CLI install itself is out of scope for the port contract.
 function Install-Cli { }
@@ -307,7 +313,7 @@ function Invoke-InstallerCase {
     # Control the ambient environment explicitly so a CI runner's own PORT
     # cannot leak into the matrix. Absent must mean absent: an empty string is a
     # different input, and the chain treats it as "set but no value".
-    $caseVars = @("PORT", "BACKEND_PORT", "API_PORT", "SERVER_PORT", "FRONTEND_PORT", "MULTICA_TEST_COMPOSE_CONFIG", "MULTICA_TEST_STACK_RUNNING", "MULTICA_TEST_COMPOSE_REJECTS_NAME", "MULTICA_TEST_NO_COMPOSE")
+    $caseVars = @("PORT", "BACKEND_PORT", "API_PORT", "SERVER_PORT", "FRONTEND_PORT", "MULTICA_TEST_COMPOSE_CONFIG", "MULTICA_TEST_STACK_RUNNING", "MULTICA_TEST_COMPOSE_REJECTS_NAME", "MULTICA_TEST_NO_COMPOSE", "MULTICA_TEST_HEALTH_UNAVAILABLE")
     $previous = @{}
     foreach ($key in $caseVars) {
         $previous[$key] = [System.Environment]::GetEnvironmentVariable($key)
@@ -361,6 +367,26 @@ function Assert-PublishedPorts {
 
 foreach ($case in $cases) {
     Assert-PublishedPorts -Case $case -Result (Invoke-InstallerCase -Case $case)
+}
+
+$unreadyCase = @{
+    Label = "backend health never responds"
+    Env = @{ MULTICA_TEST_HEALTH_UNAVAILABLE = "1" }
+    Mutation = $null
+    Backend = "8080"
+    Frontend = "3000"
+}
+$unready = Invoke-InstallerCase -Case $unreadyCase
+Assert-PublishedPorts -Case $unreadyCase -Result $unready
+if ($unready.Output -match "Multica server is running") {
+    Write-Host $unready.Output
+    Fail-Test "installer claimed the backend was running after all health probes failed"
+}
+if ($unready.Output -notmatch "Backend readiness was not confirmed" -or
+    $unready.Output -notmatch "Multica CLI is ready" -or
+    $unready.Output -notmatch "docker compose -f docker-compose.selfhost.yml logs") {
+    Write-Host $unready.Output
+    Fail-Test "expected an unconfirmed backend status, log command, and CLI readiness"
 }
 
 # ---------------------------------------------------------------------------
