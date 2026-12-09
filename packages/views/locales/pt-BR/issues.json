@@ -854,11 +854,9 @@
     "pin": {
       "pin_action": "Fixar no topo",
       "unpin_action": "Desafixar",
-      "limit_action": "Limite de comentários fixados atingido ({{max}})",
       "pinned_marker": "Fixado",
       "pinned_by": "Fixado por {{name}}",
       "list_label": "Comentários fixados",
-      "limit_reached": "Uma tarefa pode ter no máximo {{max}} comentários fixados. Desafixe um comentário antes de fixar outro.",
       "pin_failed": "Falha ao fixar o comentário",
       "unpin_failed": "Falha ao desafixar o comentário"
     },

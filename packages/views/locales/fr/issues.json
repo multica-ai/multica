@@ -854,11 +854,9 @@
     "pin": {
       "pin_action": "Épingler en haut",
       "unpin_action": "Désépingler",
-      "limit_action": "Limite d'épinglage atteinte ({{max}})",
       "pinned_marker": "Épinglé",
       "pinned_by": "Épinglé par {{name}}",
       "list_label": "Commentaires épinglés",
-      "limit_reached": "Un ticket peut avoir au plus {{max}} commentaires épinglés. Désépinglez-en un d'abord.",
       "pin_failed": "Impossible d'épingler le commentaire",
       "unpin_failed": "Impossible de désépingler le commentaire"
     },
