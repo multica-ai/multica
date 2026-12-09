@@ -66,7 +66,6 @@ function DesktopSettingsRoute() {
           value: "storage",
           label: t(($) => $.desktop.storage.title),
           icon: HardDrive,
-          wide: true,
           content: <StorageSettingsTab />,
         },
         {

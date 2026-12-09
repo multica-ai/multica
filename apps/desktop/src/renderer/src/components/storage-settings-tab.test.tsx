@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { StorageSettingsTab } from "./storage-settings-tab";
 import type { StorageReport } from "../../../shared/daemon-types";
-
-import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
@@ -12,7 +11,6 @@ vi.mock("sonner", () => ({
 vi.mock("@multica/views/i18n", () => ({
   useT: () => ({
     t: (selector: (s: Record<string, unknown>) => unknown, vars?: Record<string, unknown>) => {
-      // Lightweight identity resolver returning the key tail + vars for assertions.
       const proxy = (prefix = ""): unknown =>
         new Proxy(() => prefix, {
           get: (_target, prop) => {
@@ -130,7 +128,14 @@ describe("StorageSettingsTab", () => {
       result: {
         mode: "safe_gc",
         dry_run: true,
-        items: [{ path: "/Users/dev/multica_workspaces/ws-1/mul-10841-22222222", action: "clean", bytes_reclaimed: 4 * 1024 ** 3, removed: false }],
+        items: [
+          {
+            path: "/Users/dev/multica_workspaces/ws-1/mul-10841-22222222",
+            action: "clean",
+            bytes_reclaimed: 4 * 1024 ** 3,
+            removed: false,
+          },
+        ],
         total_items: 1,
         total_bytes_reclaimed: 4 * 1024 ** 3,
         skipped: 0,
@@ -145,102 +150,105 @@ describe("StorageSettingsTab", () => {
     };
   });
 
-  it("renders tasks, protects active tasks, and filters to safe-to-clean items", async () => {
+  it("renders simplified workspaces without exposing internal bare repo caches and filters to cleanable items", async () => {
     render(<StorageSettingsTab />);
     await waitFor(() => expect(screen.getByText("MUL-10884")).toBeTruthy());
     expect(screen.getByText("MUL-10841")).toBeTruthy();
     expect(screen.getByText("chat-33333333")).toBeTruthy();
-    expect(screen.getByText("legacy-demo")).toBeTruthy();
+    // Internal `.repos` bare cache rows are intentionally hidden from end users.
+    expect(screen.queryByText("legacy-demo")).toBeNull();
 
-    // Switch to "Safe to clean" tab: only MUL-10841 should remain visible.
-    const safeTab = screen.getByRole("tab", { name: /desktop\.storage\.filter_safe/ });
-    fireEvent.click(safeTab);
+    const cleanableTab = screen.getByRole("tab", { name: /desktop\.storage\.filter_cleanable/ });
+    fireEvent.click(cleanableTab);
     expect(screen.getByText("MUL-10841")).toBeTruthy();
     expect(screen.queryByText("MUL-10884")).toBeNull();
     expect(screen.queryByText("chat-33333333")).toBeNull();
   });
 
-  it("opens dry-run preview before running one-click safe cleanup", async () => {
+  it("checks reclaimable space via dry-run and shows a concise confirmation without raw internal paths", async () => {
     render(<StorageSettingsTab />);
     await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
 
-    const cleanBtn = screen.getByRole("button", { name: /desktop\.storage\.clean_reclaimable/ });
+    const cleanBtn = screen.getByRole("button", { name: /desktop\.storage\.clean_space/ });
     fireEvent.click(cleanBtn);
 
     await waitFor(() =>
       expect(cleanStorage).toHaveBeenCalledWith({ mode: "safe_gc", dry_run: true }),
     );
-    expect(await screen.findByText("desktop.storage.preview_title")).toBeTruthy();
+    expect(await screen.findByText("desktop.storage.cleanup_title")).toBeTruthy();
+    expect(screen.queryByText(/ws-1\/mul-10841/)).toBeNull();
   });
 
-  it("warns explicitly before force-deleting a dirty task directory", async () => {
+  it("warns explicitly before force-deleting a dirty workspace", async () => {
     render(<StorageSettingsTab />);
     await waitFor(() => expect(screen.getByText("chat-33333333")).toBeTruthy());
 
     const deleteButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
-    // Second delete button belongs to the dirty chat row (MUL-10884 is active/locked, MUL-10841 is first).
     fireEvent.click(deleteButtons[1]!);
 
-    expect(
-      await screen.findByText(/desktop\.storage\.confirm_dirty_warning/),
-    ).toBeTruthy();
+    expect(await screen.findByText("desktop.storage.delete_dirty_warning")).toBeTruthy();
   });
 
-  it("shows error toast instead of success toast when clean returns errors with zero items cleaned", async () => {
+  it("shows error toast instead of success toast when deletion fails with zero items cleaned", async () => {
     cleanStorage.mockResolvedValueOnce({
       ok: true,
       result: {
-        mode: "artifacts",
+        mode: "delete",
         dry_run: false,
-        items: [
-          {
-            path: sampleReport.tasks[1]!.path,
-            action: "artifacts",
-            bytes_reclaimed: 0,
-            removed: false,
-            error: "task became active before artifact cleanup",
-          },
-        ],
+        items: [],
         total_items: 0,
         total_bytes_reclaimed: 0,
         skipped: 1,
-        errors: ["task became active before artifact cleanup"],
+        errors: ["task became active before deletion"],
       },
     });
 
     render(<StorageSettingsTab />);
     await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
 
-    const artifactButtons = screen.getAllByRole("button", {
-      name: "desktop.storage.action_clean_artifacts",
-    });
-    fireEvent.click(artifactButtons[0]!);
+    const deleteButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
+    fireEvent.click(deleteButtons[0]!);
+    const confirmBtn = await screen.findByRole("button", { name: "desktop.storage.confirm_delete" });
+    fireEvent.click(confirmBtn);
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("shows warning toast when clean partially succeeds with errors", async () => {
-    cleanStorage.mockResolvedValueOnce({
-      ok: true,
-      result: {
-        mode: "artifacts",
-        dry_run: false,
-        items: [],
-        total_items: 1,
-        total_bytes_reclaimed: 1024 ** 3,
-        skipped: 1,
-        errors: ["active task protected"],
-      },
-    });
+  it("shows warning toast when safe cleanup partially succeeds with errors", async () => {
+    cleanStorage
+      .mockResolvedValueOnce({
+        ok: true,
+        result: {
+          mode: "safe_gc",
+          dry_run: true,
+          items: [],
+          total_items: 2,
+          total_bytes_reclaimed: 4 * 1024 ** 3,
+          skipped: 0,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        result: {
+          mode: "safe_gc",
+          dry_run: false,
+          items: [],
+          total_items: 1,
+          total_bytes_reclaimed: 2 * 1024 ** 3,
+          skipped: 1,
+          errors: ["active task protected"],
+        },
+      });
 
     render(<StorageSettingsTab />);
     await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
 
-    const artifactButtons = screen.getAllByRole("button", {
-      name: "desktop.storage.action_clean_artifacts",
+    fireEvent.click(screen.getByRole("button", { name: /desktop\.storage\.clean_space/ }));
+    const confirmBtn = await screen.findByRole("button", {
+      name: "desktop.storage.confirm_cleanup",
     });
-    fireEvent.click(artifactButtons[0]!);
+    fireEvent.click(confirmBtn);
 
     await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
     expect(toast.success).not.toHaveBeenCalled();
