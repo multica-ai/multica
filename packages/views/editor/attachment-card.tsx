@@ -47,7 +47,10 @@ function AttachmentCardChrome({
   const { downloading, handleDownload } = useAttachmentDownloadState(onDownload);
   return (
     <div
-      className="relative flex items-center gap-2 overflow-hidden rounded-md border border-border bg-muted/50 px-2.5 py-1 transition-colors hover:bg-muted"
+      className={cn(
+        "relative flex items-center gap-2 rounded-md border border-border bg-muted/50 px-2.5 py-1 transition-colors hover:bg-muted",
+        uploading && "overflow-hidden",
+      )}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {uploading ? (
@@ -235,7 +238,13 @@ export function AttachmentFileCard({
   const open = canPreview ? onPreview : canDownload ? handleDownload : undefined;
 
   return (
-    <div ref={scopeRef} className="group/file-card relative flex min-w-0 items-center gap-3 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/50">
+    <div
+      ref={scopeRef}
+      className={cn(
+        "group/file-card relative flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/50",
+        uploading && "overflow-hidden",
+      )}
+    >
       {/* The card's click target, under the content so text stays
           selectable-looking but every click lands here; the action buttons
           sit above it. */}

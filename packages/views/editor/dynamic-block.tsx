@@ -305,7 +305,7 @@ export function DynamicBlock({
             >
               <RotateCw
                 style={{ rotate: `${reloadSpinCount * 360}deg` }}
-                className="transition-[rotate] duration-300 ease-ui-out motion-reduce:transition-none"
+                className="transition-[rotate] duration-200 ease-ui-out motion-reduce:transition-none"
               />
             </IconButton>
           )}

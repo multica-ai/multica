@@ -74,11 +74,14 @@ function useCommentExpandStyle(
 
   useEffect(() => {
     if (motionState?.phase !== "collapsing-measure") return;
+    // Flush layout so the `collapsing-measure` max-height (`transition: none`)
+    // commits before transitioning to `clampPx`.
+    void innerRef.current?.offsetHeight;
     const raf = requestAnimationFrame(() => {
       setMotionState({ phase: "collapsing", height: clampPx });
     });
     return () => cancelAnimationFrame(raf);
-  }, [motionState?.phase, clampPx]);
+  }, [motionState?.phase, clampPx, innerRef]);
 
   const onTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && event.propertyName === "max-height") {

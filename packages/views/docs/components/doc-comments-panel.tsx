@@ -425,7 +425,7 @@ function ThreadPresenceSlot({
   return (
     <motion.div
       inert={!isPresent || undefined}
-      initial={reduceMotion ? false : { opacity: 0, height: 0 }}
+      initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
       animate={{
         opacity: 1,
         height: "auto",
@@ -442,7 +442,6 @@ function ThreadPresenceSlot({
             }
       }
       transition={reduceMotion ? { duration: 0 } : UI_SPRING_GENTLE}
-      style={{ overflow: "hidden" }}
     >
       {children}
     </motion.div>
