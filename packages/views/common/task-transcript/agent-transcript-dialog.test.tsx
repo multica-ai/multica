@@ -303,6 +303,16 @@ describe("AgentTranscriptDialog", () => {
     }
   });
 
+  it("shows the recorded tokens and spend in a completed transcript", async () => {
+    const usage = [{ model: "sample", input_tokens: 1, output_tokens: 12, cache_read_tokens: 70, cache_write_tokens: 0, cost_usd_ticks: 2_500_000_000 }];
+    renderDialog([], { task: { ...baseTask, usage } });
+    expect(screen.getByTitle("Tokens and estimated cost for this run")).toHaveTextContent("83");
+    await userEvent.click(screen.getByRole("button", { name: "Run details" }));
+    expect(screen.getByText("Cache read").parentElement).toHaveTextContent("70");
+    expect(screen.getByText("Output").parentElement).toHaveTextContent("12");
+    expect(screen.getByText("Cost").parentElement).toHaveTextContent("$0.25");
+  });
+
   it("shows what was asked, whole, under the header", () => {
     // The lists that open this dialog cut the ask to one line; here it wraps.
     const ask = "Merge the three split-out sub-issues back into this PR &amp; ship conditions, history and runaway protection together";

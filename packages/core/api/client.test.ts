@@ -1333,6 +1333,18 @@ describe("ApiClient", () => {
     );
   });
 
+  it("returns recorded usage for agent history transcripts when requested", async () => {
+    const usage = [{ model: "sample", input_tokens: 0, output_tokens: 24, cache_read_tokens: 500, cache_write_tokens: 0, cost_usd_ticks: 1000000 }];
+    const fetchMock = vi.fn((url: string) => Promise.resolve(Response.json([{
+      id: "task-1", status: "completed",
+      usage: new URL(url).searchParams.get("include_usage") === "true" ? usage : undefined,
+    }])));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const page = await client.listAgentTasksPage("agent-1", { includeUsage: true });
+    expect(page.tasks[0]?.usage).toEqual(usage);
+  });
+
   it("reads a lossless task cursor and passes it to the next bounded request", async () => {
     const cursor = "2026-09-24T01:02:03.123456Z|00000000-0000-0000-0000-000000000001";
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(
