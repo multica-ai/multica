@@ -1,9 +1,10 @@
 import { matchLocale, type SupportedLocale } from "@multica/core/i18n";
 
-export {
+import {
   INSTALL_RUNTIME_ISSUE_TITLE,
   INSTALL_RUNTIME_ISSUE_BODY,
 } from "./install-runtime-issue";
+export { INSTALL_RUNTIME_ISSUE_TITLE, INSTALL_RUNTIME_ISSUE_BODY };
 export {
   getMikaOnboarding,
   type MikaContentLang,
@@ -36,4 +37,13 @@ export function pickContentLang(
   language: string | null | undefined,
 ): ContentLang {
   return CONTENT_LANG_BY_LOCALE[matchLocale(language ? [language] : [])];
+}
+
+export function getInstallRuntimeIssue(language: string | null | undefined) {
+  const locale = matchLocale(language ? [language] : []);
+  const contentLang = locale === "ru" ? "ru" : CONTENT_LANG_BY_LOCALE[locale];
+  return {
+    title: INSTALL_RUNTIME_ISSUE_TITLE[contentLang],
+    description: INSTALL_RUNTIME_ISSUE_BODY[contentLang],
+  };
 }
