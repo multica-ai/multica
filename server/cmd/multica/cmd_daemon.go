@@ -2258,8 +2258,8 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		return out, nil
 	}
 	// Keep finding pre-existing flat roots even if their profile config
-	// is missing. A bare parent of a configured nested profile is a
-	// namespace, unless it is also itself a configured profile.
+	// is missing. A parent of a nested profile can still own legacy runs;
+	// omit it as a namespace only after the combined scan excludes its children.
 	configured := make(map[string]bool, len(names))
 	namespaces := make(map[string]bool)
 	for _, name := range names {
@@ -2272,7 +2272,7 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		if entries, err := os.ReadDir(profilesRoot); err == nil {
 			for _, entry := range entries {
 				name := entry.Name()
-				if entry.IsDir() && !configured[name] && !namespaces[name] {
+				if entry.IsDir() && !configured[name] {
 					names = append(names, name)
 				}
 			}
@@ -2281,7 +2281,7 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		root, err := resolveWorkspacesRootForProfile(name, "")
-		if err != nil || containsDiskUsageRoot(out, root) {
+		if err != nil {
 			continue
 		}
 		// Skip profile roots that were never created on disk — a configured
@@ -2289,18 +2289,22 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		if info, statErr := os.Stat(root); statErr != nil || !info.IsDir() {
 			continue
 		}
-		out = append(out, daemon.DiskUsageRoot{Profile: name, Root: root})
+		out = appendDiskUsageRoot(out, daemon.DiskUsageRoot{Profile: name, Root: root, OmitIfEmpty: namespaces[name] && !configured[name]})
 	}
 	return out, nil
 }
 
-func containsDiskUsageRoot(roots []daemon.DiskUsageRoot, candidate string) bool {
-	for _, root := range roots {
-		if samePath(root.Root, candidate) {
-			return true
+func appendDiskUsageRoot(roots []daemon.DiskUsageRoot, candidate daemon.DiskUsageRoot) []daemon.DiskUsageRoot {
+	for i := range roots {
+		if samePath(roots[i].Root, candidate.Root) {
+			// Prefer a real profile over an inferred namespace sharing its root.
+			if roots[i].OmitIfEmpty && !candidate.OmitIfEmpty {
+				roots[i] = candidate
+			}
+			return roots
 		}
 	}
-	return false
+	return append(roots, candidate)
 }
 
 func printAggregateDiskUsage(w io.Writer, agg daemon.AggregateDiskUsageReport, byWorkspace bool) {
