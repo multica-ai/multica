@@ -39,6 +39,13 @@ func taskGitWorkRetentionReason(ctx context.Context, taskDir string) (string, er
 		if status != "" {
 			return "uncommitted work", nil
 		}
+		stash, err := runGitGCCommandContext(ctx, checkout, "for-each-ref", "--format=%(objectname)", "refs/stash")
+		if err != nil {
+			return "repository stash unavailable", fmt.Errorf("inspect %s: %w", checkout, err)
+		}
+		if stash != "" {
+			return "stashed work", nil
+		}
 		unpushed, err := runGitGCCommandContext(ctx, checkout, "rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes")
 		if err != nil {
 			return "repository history unavailable", fmt.Errorf("inspect %s: %w", checkout, err)

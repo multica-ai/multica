@@ -76,6 +76,42 @@ func configureGCPreservationTestEnvironment(t *testing.T) {
 	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
 }
 
+func TestRunGCRequirePushedRetainsStashedWork(t *testing.T) {
+	configureGCPreservationTestEnvironment(t)
+	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issues":[{"id":"issue1","found":true,"status":"in_progress","category":"started"}]}`))
+	}))
+	d.cfg.GCRequirePushed = true
+	d.cfg.GCCompletedTaskTTL = time.Hour
+	d.cfg.GCArtifactTTL = 0
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+		Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: time.Now().Add(-48 * time.Hour),
+	})
+	repo := newPushedGCTestCheckout(t, taskDir, "workdir")
+	file := filepath.Join(repo, "README.md")
+	const work = "work saved only in the stash\n"
+	if err := os.WriteFile(file, []byte(work), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, repo, "stash", "push", "-m", "unfinished work")
+
+	d.runGC(context.Background())
+	if _, err := os.Stat(taskDir); err != nil {
+		t.Fatalf("cleanup removed a checkout containing stashed work: %v", err)
+	}
+	runGitForGC(t, repo, "stash", "apply")
+	if got, err := os.ReadFile(file); err != nil || string(got) != work {
+		t.Fatalf("stashed work could not be restored: %q (%v)", got, err)
+	}
+	runGitForGC(t, repo, "reset", "--hard", "HEAD")
+	runGitForGC(t, repo, "stash", "drop")
+	d.runGC(context.Background())
+	if _, err := os.Stat(taskDir); !os.IsNotExist(err) {
+		t.Fatalf("clean pushed checkout without a stash was retained: %v", err)
+	}
+}
+
 func TestRunGCSupersededTTLRequiresPushedWork(t *testing.T) {
 	for _, tc := range []struct {
 		name                                             string
