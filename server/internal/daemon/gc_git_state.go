@@ -125,6 +125,9 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 		return checkoutStateUnknown
 	}
 	isIsolated := gitMetaInfo.IsDir()
+	if nested, err := checkoutContainsNestedGit(ctx, repoDir); err != nil || nested {
+		return checkoutStateUnknown
+	}
 
 	gitDirRaw, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-dir")
 	if err != nil || gitDirRaw == "" {
@@ -197,6 +200,85 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 	}
 
 	return classifyAheadCheckoutPushState(ctx, repoDir, branch)
+}
+
+// A parent's Git status does not describe ignored nested repositories. Retain
+// the containing checkout unless its entire deletion boundary is understood.
+func checkoutContainsNestedGit(ctx context.Context, repoDir string) (bool, error) {
+	found := false
+	err := filepath.WalkDir(repoDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Name() == ".git" {
+			if filepath.Dir(path) != repoDir {
+				found = true
+				return filepath.SkipAll
+			}
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			info, err := os.Lstat(path)
+			if err != nil {
+				return err
+			}
+			if info.Mode()&linkedDirModes != 0 {
+				return filepath.SkipDir
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
+// Whole-task Git-aware eviction must prove every checkout safe, including a Git
+// repository at workdir itself or beneath an otherwise non-Git directory.
+func taskWorkdirCheckoutsAreCleanAndPushed(ctx context.Context, taskDir string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	workdir := filepath.Join(taskDir, "workdir")
+	if _, err := os.Lstat(workdir); errors.Is(err, os.ErrNotExist) {
+		return true
+	} else if err != nil {
+		return false
+	}
+	safe := true
+	err := filepath.WalkDir(workdir, func(path string, entry os.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&linkedDirModes != 0 {
+			return filepath.SkipDir
+		}
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+			if !inspectCheckoutGitState(ctx, path).isCleanAndPushed() {
+				safe = false
+				return filepath.SkipAll
+			}
+			return filepath.SkipDir
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	return err == nil && safe
 }
 
 func checkoutHasActiveOperationOrLock(gitDir string) bool {

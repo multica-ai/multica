@@ -1005,7 +1005,7 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 					}) &&
 					anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
 						return s == checkoutStateMerged
-					}) {
+					}) && taskWorkdirCheckoutsAreCleanAndPushed(ctx, taskDir) {
 					return gcActionClean, gcRemovalDetails{
 						reason:                  "merged branch retention expired",
 						status:                  result.Status,
@@ -2355,7 +2355,7 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 		return false
 	}
 	checkouts, hasNonCheckoutContent := inspectTaskWorkdirCheckouts(ctx, taskDir)
-	if hasNonCheckoutContent || len(checkouts) == 0 {
+	if hasNonCheckoutContent || len(checkouts) == 0 || !taskWorkdirCheckoutsAreCleanAndPushed(ctx, taskDir) {
 		return false
 	}
 	return allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
