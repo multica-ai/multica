@@ -104,7 +104,7 @@ function statusSubtitle(
 export interface TrayPopoverViewProps {
   state: TrayPopoverState;
   nowMs?: number;
-  onAction: (action: TrayPopoverAction) => void;
+  onAction: (action: TrayPopoverAction) => Promise<boolean | void> | boolean | void;
   onDismiss?: () => void;
 }
 
@@ -184,17 +184,34 @@ export function TrayPopoverView({
     onAction({ type: "stop-daemon" });
   };
 
+  const clearStoppingTask = (taskId: string) => {
+    setStoppingTaskIds((prev) => {
+      if (!prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.delete(taskId);
+      return next;
+    });
+  };
+
   const handleStopTask = (task: TrayActiveTaskSummary) => {
     setStoppingTaskIds((prev) => {
       const next = new Set(prev);
       next.add(task.taskId);
       return next;
     });
-    onAction({
-      type: "stop-task",
-      taskId: task.taskId,
-      workspaceSlug: task.workspaceSlug || undefined,
-    });
+    void Promise.resolve(
+      onAction({
+        type: "stop-task",
+        taskId: task.taskId,
+        workspaceSlug: task.workspaceSlug || undefined,
+      }),
+    )
+      .then((result) => {
+        if (result === false) clearStoppingTask(task.taskId);
+      })
+      .catch(() => {
+        clearStoppingTask(task.taskId);
+      });
   };
 
   const visibleActive = state.activeTasks.slice(0, MAX_TRAY_ACTIVE_TASKS);
@@ -346,7 +363,7 @@ export function TrayPopoverView({
                   return (
                     <div
                       key={task.taskId}
-                      className="group flex items-start gap-2 rounded-[7px] px-2 py-[7px] transition-colors hover:bg-surface-hover"
+                      className="group flex items-start gap-2 rounded-md px-2 py-[7px] transition-colors hover:bg-surface-hover"
                     >
                       <button
                         type="button"
@@ -358,7 +375,7 @@ export function TrayPopoverView({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-baseline gap-1.5">
-                            {task.identifier && (
+                            {task.identifier && title !== task.identifier && (
                               <span className="shrink-0 font-mono text-micro text-muted-foreground">
                                 {task.identifier}
                               </span>
@@ -417,7 +434,7 @@ export function TrayPopoverView({
                             handleStopTask(task);
                           }}
                           className={cn(
-                            "mt-1 hidden h-[22px] shrink-0 items-center gap-1 rounded-[5px] border border-surface-border bg-surface px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive disabled:opacity-60 group-hover:inline-flex",
+                            "mt-1 hidden h-[22px] shrink-0 items-center gap-1 rounded-sm border border-surface-border bg-surface px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive disabled:opacity-60 group-hover:inline-flex",
                             isStopping && "inline-flex",
                           )}
                         >
@@ -432,7 +449,7 @@ export function TrayPopoverView({
                   <button
                     type="button"
                     onClick={() => onAction({ type: "focus-app" })}
-                    className="rounded-[7px] px-2 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                    className="rounded-md px-2 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                   >
                     +{hiddenActiveCount} …
                   </button>
@@ -443,7 +460,7 @@ export function TrayPopoverView({
                 <button
                   type="button"
                   onClick={() => onAction({ type: "focus-app" })}
-                  className="w-full rounded-[7px] px-2 py-2 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                  className="w-full rounded-md px-2 py-2 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                 >
                   {copy.openToViewActive(state.activeCount)}
                 </button>
@@ -477,7 +494,7 @@ export function TrayPopoverView({
                         key={task.taskId}
                         type="button"
                         onClick={() => onAction({ type: "open-task", task })}
-                        className="flex w-full items-start gap-2 rounded-[7px] px-2 py-[7px] text-left transition-colors hover:bg-surface-hover"
+                        className="flex w-full items-start gap-2 rounded-md px-2 py-[7px] text-left transition-colors hover:bg-surface-hover"
                       >
                         <span className="mt-[2px] shrink-0">
                           {isFailed ? (
@@ -490,7 +507,7 @@ export function TrayPopoverView({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-baseline gap-1.5">
-                            {task.identifier && (
+                            {task.identifier && title !== task.identifier && (
                               <span className="shrink-0 font-mono text-micro text-muted-foreground">
                                 {task.identifier}
                               </span>
@@ -661,7 +678,7 @@ export function TrayPopoverView({
           <button
             type="button"
             onClick={() => onAction({ type: "open-daemon-logs" })}
-            className="inline-flex h-[22px] items-center gap-1 rounded-[5px] px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+            className="inline-flex h-[22px] items-center gap-1 rounded-sm px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
           >
             <ScrollText className="size-3" aria-hidden="true" />
             <span>{copy.logs}</span>
@@ -675,7 +692,7 @@ export function TrayPopoverView({
                   setMoreOpen(false);
                   onAction({ type: "restart-daemon" });
                 }}
-                className="inline-flex h-[22px] items-center gap-1 rounded-[5px] px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                className="inline-flex h-[22px] items-center gap-1 rounded-sm px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
               >
                 <RotateCw className="size-3" aria-hidden="true" />
                 <span>{copy.restart}</span>
@@ -684,7 +701,7 @@ export function TrayPopoverView({
                 type="button"
                 onClick={handleStopDaemonClick}
                 className={cn(
-                  "inline-flex h-[22px] items-center gap-1 rounded-[5px] px-1.5 text-micro font-medium transition-colors hover:bg-surface-hover hover:text-foreground",
+                  "inline-flex h-[22px] items-center gap-1 rounded-sm px-1.5 text-micro font-medium transition-colors hover:bg-surface-hover hover:text-foreground",
                   confirmStopDaemon
                     ? "bg-surface-hover text-foreground"
                     : "text-muted-foreground",
@@ -705,7 +722,7 @@ export function TrayPopoverView({
               setMoreOpen((prev) => !prev);
             }}
             className={cn(
-              "inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] transition-colors hover:bg-surface-hover hover:text-foreground",
+              "inline-flex h-[22px] w-[22px] items-center justify-center rounded-sm transition-colors hover:bg-surface-hover hover:text-foreground",
               moreOpen
                 ? "bg-surface-hover text-foreground"
                 : "text-muted-foreground",
@@ -761,9 +778,7 @@ export function TrayPopoverApp() {
     <div ref={containerRef} className="w-full overflow-hidden">
       <TrayPopoverView
         state={state}
-        onAction={(action) => {
-          void window.trayPopoverAPI?.dispatch(action);
-        }}
+        onAction={(action) => window.trayPopoverAPI?.dispatch(action)}
         onDismiss={() => window.trayPopoverAPI?.hide()}
       />
     </div>

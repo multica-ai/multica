@@ -488,6 +488,31 @@ describe("setupDaemonTray", () => {
     expect(onHidePopover).toHaveBeenCalledTimes(1);
     expect(tray.popUpContextMenu).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps native context menu and focus-on-click on Linux/Windows when popover is disabled", () => {
+    const onFocusApp = vi.fn();
+    setupDaemonTray({
+      platform: "linux",
+      appName: "Multica",
+      initialLocale: "en",
+      initialIsDark: false,
+      onFocusApp,
+      onOpenTask: vi.fn(),
+      onOpenDaemonMonitor: vi.fn(),
+      onNewWorkspaceWindow: vi.fn(),
+      onStartDaemon: vi.fn(),
+      onRestartDaemon: vi.fn(),
+      onStopDaemon: vi.fn(),
+      onCheckForUpdates: vi.fn(),
+      onInstallUpdate: vi.fn(),
+      onQuit: vi.fn(),
+    });
+
+    const tray = electronMock.instances[0]!;
+    expect(tray.setContextMenu).toHaveBeenCalled();
+    tray.listeners.get("click")?.();
+    expect(onFocusApp).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("mergeDaemonAndRendererTasks & calculateTrayPopoverBounds", () => {

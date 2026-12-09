@@ -415,6 +415,9 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
   const queryClient = useQueryClient();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
+  const { data: workspaces = [] } = useQuery(workspaceListOptions());
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
   const [localDaemonId, setLocalDaemonId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -432,18 +435,32 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
   }, []);
 
   useEffect(() => {
-    return window.desktopAPI.onTrayCancelTask?.(({ taskId }) => {
+    return window.desktopAPI.onTrayCancelTask?.(({ requestId, taskId, workspaceSlug }) => {
+      let targetWorkspaceId: string | undefined;
+      if (workspaceSlug) {
+        const matched = workspacesRef.current.find((w) => w.slug === workspaceSlug);
+        if (!matched) {
+          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
+          return;
+        }
+        targetWorkspaceId = matched.id;
+      }
       void api
-        .cancelTaskById(taskId)
+        .cancelTaskById(
+          taskId,
+          targetWorkspaceId ? { workspace: { workspaceId: targetWorkspaceId } } : undefined,
+        )
         .then(() => {
-          if (wsId) {
+          const invalidateWsId = targetWorkspaceId || wsId;
+          if (invalidateWsId) {
             void queryClient.invalidateQueries({
-              queryKey: agentTaskSnapshotOptions(wsId).queryKey,
+              queryKey: agentTaskSnapshotOptions(invalidateWsId).queryKey,
             });
           }
+          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, true);
         })
         .catch(() => {
-          // Task may have already finished or user lacks permission; ignore quietly.
+          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
         });
     });
   }, [queryClient, wsId]);

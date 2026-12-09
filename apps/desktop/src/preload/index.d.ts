@@ -244,6 +244,8 @@ interface DesktopAPI {
   reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
   /** Listen for task stop requests triggered from the tray popover. */
   onTrayCancelTask?: (callback: (payload: TrayCancelTaskPayload) => void) => () => void;
+  /** Report completion status for a tray-initiated task cancellation. */
+  reportTrayCancelTaskResult?: (requestId: string, ok: boolean) => void;
   /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
   getDevToolbarVisible: () => boolean;
   /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */
@@ -305,7 +307,7 @@ interface UpdaterAPI {
 interface TrayPopoverAPI {
   getState: () => Promise<TrayPopoverState>;
   onStateChange: (callback: (state: TrayPopoverState) => void) => () => void;
-  dispatch: (action: TrayPopoverAction) => Promise<void>;
+  dispatch: (action: TrayPopoverAction) => Promise<boolean | void>;
   resize: (height: number) => void;
   hide: () => void;
 }

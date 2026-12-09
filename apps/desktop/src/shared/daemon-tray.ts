@@ -9,6 +9,7 @@ import { parseWorkspaceSlug, parseWorkspaceWindowPath } from "./workspace-window
 
 export const TRAY_ACTIVE_TASKS_REPORT_CHANNEL = "tray:active-tasks:report";
 export const TRAY_CANCEL_TASK_CHANNEL = "tray:cancel-task";
+export const TRAY_CANCEL_TASK_RESULT_CHANNEL = "tray:cancel-task:result";
 
 export const TRAY_POPOVER_WINDOW_ARG = "--multica-tray-popover";
 export const TRAY_POPOVER_GET_STATE_CHANNEL = "tray-popover:get-state";
@@ -70,6 +71,7 @@ export type TrayPopoverAction =
   | { type: "quit" };
 
 export interface TrayCancelTaskPayload {
+  requestId: string;
   taskId: string;
   workspaceSlug?: string;
 }

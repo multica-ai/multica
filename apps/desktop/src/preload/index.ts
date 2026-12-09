@@ -102,6 +102,7 @@ import {
 import {
   TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
   TRAY_CANCEL_TASK_CHANNEL,
+  TRAY_CANCEL_TASK_RESULT_CHANNEL,
   TRAY_POPOVER_ACTION_CHANNEL,
   TRAY_POPOVER_GET_STATE_CHANNEL,
   TRAY_POPOVER_HIDE_CHANNEL,
@@ -519,14 +520,20 @@ const desktopAPI = {
     subscribeToMainRendererChannel(TRAY_CANCEL_TASK_CHANNEL, (raw: unknown) => {
       if (!raw || typeof raw !== "object") return;
       const obj = raw as Record<string, unknown>;
+      if (typeof obj.requestId !== "string" || !obj.requestId.trim()) return;
       if (typeof obj.taskId !== "string" || !obj.taskId.trim()) return;
       callback({
+        requestId: obj.requestId.trim(),
         taskId: obj.taskId.trim(),
         ...(typeof obj.workspaceSlug === "string" && obj.workspaceSlug.trim()
           ? { workspaceSlug: obj.workspaceSlug.trim() }
           : {}),
       });
     }),
+  /** Report completion status for a tray-initiated task cancellation. */
+  reportTrayCancelTaskResult: (requestId: string, ok: boolean) => {
+    ipcRenderer.send(TRAY_CANCEL_TASK_RESULT_CHANNEL, { requestId, ok });
+  },
   /** Whether View → Show Dev Toolbar is checked. Always false unless the
    *  dev build was started with VITE_DEV_TOOLBAR. */
   getDevToolbarVisible: (): boolean => {
@@ -653,7 +660,7 @@ const trayPopoverAPI = {
     ipcRenderer.on(TRAY_POPOVER_STATE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(TRAY_POPOVER_STATE_CHANNEL, handler);
   },
-  dispatch: (action: TrayPopoverAction): Promise<void> =>
+  dispatch: (action: TrayPopoverAction): Promise<boolean | void> =>
     ipcRenderer.invoke(TRAY_POPOVER_ACTION_CHANNEL, action),
   resize: (height: number): void => {
     ipcRenderer.send(TRAY_POPOVER_RESIZE_CHANNEL, height);

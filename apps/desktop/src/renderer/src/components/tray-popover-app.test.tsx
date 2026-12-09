@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TrayPopoverState } from "../../../shared/daemon-tray";
 import { TrayPopoverView } from "./tray-popover-app";
 
@@ -182,5 +182,49 @@ describe("TrayPopoverView", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears stopping state when stop-task fails and avoids duplicating identifier when title equals identifier", async () => {
+    const onAction = vi.fn().mockResolvedValue(false);
+    render(
+      <TrayPopoverView
+        state={makeState({
+          activeCount: 1,
+          activeTasks: [
+            {
+              taskId: "task-untitled",
+              agentName: "Lambda",
+              provider: "claude",
+              kind: "issue",
+              identifier: "MUL-10999",
+              title: "MUL-10999",
+              workspaceSlug: "other-ws",
+              path: "/other-ws/issues/MUL-10999",
+              phase: "running",
+              startedAt: "2026-12-09T14:14:30Z",
+            },
+          ],
+        })}
+        nowMs={NOW_MS}
+        onAction={onAction}
+      />,
+    );
+
+    // Identifier must appear only once when title equals identifier.
+    expect(screen.getAllByText("MUL-10999")).toHaveLength(1);
+
+    const stopButtons = screen.getAllByRole("button", { name: "停止" });
+    fireEvent.click(stopButtons[0]!);
+    expect(onAction).toHaveBeenCalledWith({
+      type: "stop-task",
+      taskId: "task-untitled",
+      workspaceSlug: "other-ws",
+    });
+
+    // When dispatch resolves false (404 / 403 / offline), the button recovers.
+    await waitFor(() => {
+      expect(screen.queryByText("停止中…")).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("button", { name: "停止" })[0]).not.toBeDisabled();
   });
 });
