@@ -258,7 +258,7 @@ export function AgentBatchToolbar({
               }}
             >
               {busy ? (
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+                <Loader2 className="mr-1 size-3.5 animate-spin motion-reduce:animate-none" />
               ) : null}
               {t(($) => $.row_actions.archive_dialog_confirm)}
             </Button>
@@ -336,7 +336,7 @@ export function AgentBatchToolbar({
               }}
             >
               {busy ? (
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+                <Loader2 className="mr-1 size-3.5 animate-spin motion-reduce:animate-none" />
               ) : null}
               {t(($) => $.row_actions.set_access_dialog_confirm)}
             </Button>

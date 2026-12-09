@@ -5300,6 +5300,48 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
   });
 
+  it("folds autopilot-generated descriptions by default and expands locally without saving", async () => {
+    const autopilotIssue: Issue = {
+      ...mockIssue,
+      description: "Automated PR patrol SOP.\n\n---\n*Autopilot run triggered at 2026-12-09 09:00 UTC.*",
+      autopilot_origin: {
+        autopilot_id: "ap-42",
+        autopilot_title: "PR risk patrol",
+        trigger_source: "webhook",
+        triggered_at: "2026-12-09T09:00:00Z",
+        webhook_event: "pull_request.opened",
+      },
+    };
+    mockApiObj.getIssue.mockResolvedValue(autopilotIssue);
+
+    const { container } = renderIssueDetail();
+
+    const expandButton = await screen.findByRole("button", { name: "Expand" });
+    const block = container.querySelector('[data-slot="autopilot-description-block"]');
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(screen.getByText("PR risk patrol")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Automation" })).toHaveAttribute(
+      "href",
+      "/test/autopilots/ap-42",
+    );
+
+    fireEvent.click(expandButton);
+    expect(block).toHaveAttribute("data-open", "true");
+    expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+  });
+
+  it("renders regular non-autopilot issues without the autopilot collapse container", async () => {
+    const { container } = renderIssueDetail();
+
+    await screen.findByDisplayValue("Add JWT auth to the backend");
+    expect(container.querySelector('[data-slot="autopilot-description-block"]')).toBeNull();
+  });
+
 });
 
 describe("groupSubIssuesByStage", () => {

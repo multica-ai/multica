@@ -1803,12 +1803,15 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A running turn receives text only, so a comment that carries files is
-	// always a normal trigger. A member's explicit skill selection is the
-	// same: the text-only channel cannot invoke a skill, so the comment
-	// needs a turn of its own.
+	// A member's explicit skill selection cannot ride the running-turn channel:
+	// the text-only injection cannot invoke a skill, so the comment needs a
+	// turn of its own. Attachments ride fine: the composer inlines each one's
+	// `/api/attachments/<id>/download` markdown into the content — the same
+	// reference shape the channel ingest uses — and the claim response carries
+	// structured metadata, so the running turn receives the references plus
+	// download instructions instead of silently losing files.
 	steer := commentSteerRequest{TaskIDs: steerTaskIDs, All: req.Steer}
-	if len(attachmentIDs) > 0 || (authorType == "member" && strings.Contains(req.Content, "](slash://skill/")) {
+	if authorType == "member" && strings.Contains(req.Content, "](slash://skill/") {
 		steer = commentSteerRequest{}
 	}
 

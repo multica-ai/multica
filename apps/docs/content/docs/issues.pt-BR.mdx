@@ -23,6 +23,8 @@ Uma tarefa é a unidade básica do Multica para organizar trabalho: um recurso, 
 | **Atividade e log de execução** | Comentários, mudanças de status, execuções e resultados retornados por agentes. |
 | **Entregáveis** | Arquivos enviados em comentários, mantendo novos envios do mesmo arquivo como versões. |
 
+As descrições de tarefa usam o mesmo editor por blocos dos [documentos do espaço de trabalho](/workspace-docs): digite `/` para inserir títulos, listas, destaques, blocos recolhíveis, blocos de código (com seletor de linguagem pesquisável), diagramas Mermaid, tabelas ou arquivos; use as alças de bloco na página da tarefa ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) para reordenar blocos; arraste as bordas das imagens para redimensionar e adicionar legendas; e digite `#` para vincular outra tarefa rapidamente. O menu de blocos `/` também funciona no diálogo de criação manual.
+
 ![Detalhes da tarefa: descrição, discussão, propriedades à direita e log de execução](/images/docs/quickstart-run-result.webp)
 
 ## Criar uma tarefa
@@ -191,6 +193,8 @@ Se algumas tarefas não puderem receber uma alteração, as demais ainda são at
 - Quando a seleção abrange vários projetos, o menu de status oferece apenas status permitidos pelo fluxo de trabalho de todas as tarefas selecionadas. Uma tarefa que não suporta uma mudança mantém seu valor, e as demais são atualizadas.
 - Mudanças de status em lote são aplicadas diretamente. Tarefas atribuídas a agentes que saem de `backlog` começam a rodar normalmente.
 - Atribuir em lote a um agente ou squad pede confirmação antes das execuções que serão iniciadas; se todas as tarefas selecionadas estiverem em `backlog`, a atribuição é aplicada diretamente.
+
+Alterações reversíveis em uma tarefa (status, responsável, prioridade, projeto), movimentações por arrastar e soltar em listas e quadros e edições em lote exibem um aviso **Desfazer** por 8 segundos. Fora de campos de texto e diálogos, pressionar `⌘Z` (`Ctrl+Z` no Windows e Linux) ou `Z` também reverte a última alteração sem iniciar execuções de agente.
 
 ## Relações [#relations]
 

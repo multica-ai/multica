@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "원본에 첨부 파일이 {{count}}개 있습니다. 제한은 100개입니다.",
     "error_attachment_size_limit": "원본 첨부 파일의 총 크기는 {{size}}바이트입니다. 제한은 500 MiB입니다."
   },
+  "autopilot_origin": {
+    "triggered_by": "자동화 {{name}}에서 트리거됨",
+    "triggered_by_unknown": "자동화에서 트리거됨",
+    "source_schedule": "일정",
+    "source_webhook": "Webhook",
+    "source_manual": "수동",
+    "source_api": "API",
+    "approx_length": "약 {{amount}}자",
+    "includes_webhook_payload": "Webhook 페이로드 포함",
+    "open_autopilot": "자동화",
+    "expand": "펼치기",
+    "collapse": "접기"
+  },
   "revision": {
     "conflict": "태스크 또는 댓글이 변경되었습니다. 최신 버전으로 새로 고쳤으니 비교한 후 다시 저장하세요.",
     "compare_title": "제목이 동시에 변경되었습니다. 두 버전을 비교하세요.",
@@ -649,6 +662,7 @@
   },
   "timeline": {
     "loading": "불러오는 중...",
+    "load_failed": "활동을 불러올 수 없습니다.",
     "jump_to_latest": "최신으로 이동",
     "new_comments_other": "새 댓글 {{count}}개",
     "quiet_runs_other": "{{count}}회 실행, 댓글 없음",
@@ -822,7 +836,7 @@
       "unpin_failed": "고정을 해제하지 못했습니다"
     },
     "recipient_steer": "현재 실행에 추가",
-    "recipient_steer_desc": "{{name}}이(가) 현재 단계가 끝난 뒤 읽고 원래 작업을 계속합니다. 텍스트만 가능합니다.",
+    "recipient_steer_desc": "{{name}}이(가) 현재 단계가 끝난 뒤 읽고 원래 작업을 계속합니다.",
     "recipient_after_run": "이번 실행 후 시작",
     "recipient_after_run_desc": "현재 실행을 방해하지 않고, 끝난 뒤 새 실행에서 처리합니다.",
     "recipient_restart": "중지하고 다시 시작",
@@ -833,7 +847,6 @@
     "recipient_state_starting": "시작 중",
     "recipient_state_queued": "대기 중",
     "recipient_count_other": "에이전트 {{count}}개가 받습니다",
-    "steer_attachment_notice": "진행 중인 실행에는 텍스트만 추가할 수 있으며, 파일이 포함된 메시지는 실행이 끝난 후 처리됩니다.",
     "restart_send": "중지하고 보내기",
     "restart_failed": "현재 실행을 중지하지 못했습니다. 메시지는 보내지 않았습니다.",
     "reply_action": "답글 달기",

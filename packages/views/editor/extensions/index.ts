@@ -47,6 +47,7 @@ import {
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { AnyExtension } from "@tiptap/core";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
+import type { AgentSkillSummary } from "@multica/core/types";
 import { shouldAutoLink } from "@multica/ui/markdown/linkify";
 import { BaseMentionExtension } from "./mention-extension";
 import { createMentionSuggestion, type MentionItem } from "./mention-suggestion";
@@ -150,11 +151,13 @@ export interface EditorExtensionsOptions {
   enableSlashCommands?: boolean;
   /**
    * Which `/` menu to attach when enableSlashCommands is true:
-   * - "skill" (default) — the chat picker listing the active agent's skills.
+   * - "skill" (default) — the chat picker listing `getSlashSkills()`.
    * - "command" — Issue quick actions, skills matching a nonempty query, and /note.
    * - "blocks" — the document block menu: headings, lists, code, tables, uploads.
    */
   slashCommandMode?: "skill" | "command" | "blocks";
+  /** Skills the "skill" `/` menu lists, read on every keystroke. */
+  getSlashSkills?: () => AgentSkillSummary[];
   /**
    * Quick actions and Issue target-agent skills offered in the "command" `/`
    * menu, plus the resolver that turns a quick-action pick into draft text.
@@ -283,9 +286,7 @@ export function createEditorExtensions(
           ? createBlockInsertSuggestion(options.onUploadFileRef)
           : options.slashCommandMode === "command"
             ? createBuiltinCommandSuggestion(options.quickActionMenu)
-            : options.queryClient
-              ? createSlashCommandSuggestion(options.queryClient)
-              : { char: "/", allow: () => false },
+            : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
     }),
     Typography,
     Placeholder.configure({ placeholder: placeholderText }),

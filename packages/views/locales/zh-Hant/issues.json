@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "來源包含 {{count}} 個附件，上限為 100 個。",
     "error_attachment_size_limit": "來源附件合計 {{size}} 位元組，上限為 500 MiB。"
   },
+  "autopilot_origin": {
+    "triggered_by": "由自動化 {{name}} 觸發",
+    "triggered_by_unknown": "由自動化觸發",
+    "source_schedule": "排程",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 字",
+    "includes_webhook_payload": "含 Webhook 負載",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "收合"
+  },
   "revision": {
     "conflict": "任務或評論已發生變化。已重新整理到最新版本，請比較後重新儲存。",
     "compare_title": "標題存在併發修改，請比較兩個版本。",
@@ -649,6 +662,7 @@
   },
   "timeline": {
     "loading": "載入中…",
+    "load_failed": "無法載入動態。",
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 則新評論",
     "quiet_runs_other": "執行了 {{count}} 次，皆未發表評論",
@@ -822,7 +836,7 @@
       "unpin_failed": "取消置頂失敗"
     },
     "recipient_steer": "插話到當前執行",
-    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",
+    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。",
     "recipient_after_run": "本輪結束後開始",
     "recipient_after_run_desc": "不打斷當前執行，結束後作為新一輪處理。",
     "recipient_restart": "停止並重新開始",
@@ -833,7 +847,6 @@
     "recipient_state_starting": "正在啟動",
     "recipient_state_queued": "排隊中",
     "recipient_count_other": "{{count}} 個 AI 代理會收到",
-    "steer_attachment_notice": "進行中的執行僅支援追加文字；附帶檔案的訊息會在執行結束後處理。",
     "restart_send": "停止併傳送",
     "restart_failed": "沒能停止當前執行，訊息還沒有傳送。",
     "reply_action": "回覆",

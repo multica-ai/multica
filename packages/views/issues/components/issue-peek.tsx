@@ -267,7 +267,7 @@ export function IssuePeekHost({
               // panel's entry; it follows the divider without easing.
               <div
                 data-resizing={dragWidth !== null ? "" : undefined}
-                className="flex min-h-0 min-w-0 flex-1 flex-col transition-[margin] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none data-[resizing]:transition-none"
+                className="flex min-h-0 min-w-0 flex-1 flex-col transition-[margin] duration-200 ease-ui-out motion-reduce:transition-none data-[resizing]:transition-none"
                 style={{ marginRight: openId ? DOCK_WIDTH : 0 }}
               >
                 {children}
@@ -344,7 +344,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             "inset-y-0 right-0 w-(--issue-peek-dock-render-width) border-l border-border bg-background"
           : cn(
               "right-2 top-2 w-[min(var(--issue-peek-width),calc(100%-1rem))] overflow-hidden",
-              "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+              "rounded-xl bg-background shadow-floating ring-1 ring-floating-border",
               // Stops above the chat launcher, which owns the dashboard's
               // bottom-right corner — the panel's composer would sit under it.
               "above-chat-launcher",

@@ -408,6 +408,7 @@ Daemon behavior is configured via flags or environment variables:
 | GC Hermes memory TTL (per-agent `memories/`) | — | `MULTICA_GC_HERMES_MEMORY_TTL` | `2160h` (90d; set `0` to disable) |
 | GC Hermes session TTL (per-conversation `state.db`) | — | `MULTICA_GC_HERMES_SESSION_TTL` | `336h` (14d; set `0` to disable) |
 | GC task temp legacy TTL (pre-lock `multica-task-*`) | — | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` (disabled; set a duration to opt in) |
+| Extra TLS CA bundle | — | `MULTICA_CA_BUNDLE` | empty (PEM file of extra CAs trusted in addition to the system store for CLI and daemon API TLS; on Windows and macOS `SSL_CERT_FILE` is trusted too; forwarded into agent runs) |
 
 #### Workspace garbage collection
 

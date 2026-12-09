@@ -91,7 +91,7 @@ function RealtimeSubscriptions() {
 
 /**
  * Workspace context layout. Reads the slug from the URL (the route is the
- * source of truth — see apps/mobile/CLAUDE.md "Behavioral parity"), validates
+ * source of truth), validates
  * membership against the workspaces list, then syncs id+slug into the
  * Zustand store so ApiClient.fetch can read the slug synchronously when
  * injecting the X-Workspace-Slug header.

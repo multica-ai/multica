@@ -149,6 +149,19 @@
     "error_attachment_count_limit": "La source contient {{count}} pièces jointes ; la limite est de 100.",
     "error_attachment_size_limit": "Les pièces jointes source totalisent {{size}} octets ; la limite est de 500 Mio."
   },
+  "autopilot_origin": {
+    "triggered_by": "Déclenché par {{name}}",
+    "triggered_by_unknown": "Déclenché par une automatisation",
+    "source_schedule": "Planifié",
+    "source_webhook": "Webhook",
+    "source_manual": "Manuel",
+    "source_api": "API",
+    "approx_length": "~{{amount}} mots",
+    "includes_webhook_payload": "inclut le payload webhook",
+    "open_autopilot": "Automatisation",
+    "expand": "Déplier",
+    "collapse": "Replier"
+  },
   "revision": {
     "conflict": "La tâche ou le commentaire a changé. La dernière version a été rechargée ; comparez-les avant d'enregistrer à nouveau.",
     "compare_title": "Le titre a été modifié en parallèle. Comparez les deux versions.",
@@ -660,6 +673,7 @@
   },
   "timeline": {
     "loading": "Chargement...",
+    "load_failed": "Impossible de charger l'activité.",
     "jump_to_latest": "Aller au plus récent",
     "new_comments_one": "{{count}} nouveau commentaire",
     "new_comments_other": "{{count}} nouveaux commentaires",
@@ -849,7 +863,7 @@
       "unpin_failed": "Impossible de désépingler le commentaire"
     },
     "recipient_steer": "Ajouter à l'exécution en cours",
-    "recipient_steer_desc": "{{name}} le lit après l'étape en cours et poursuit la tâche d'origine. Texte uniquement.",
+    "recipient_steer_desc": "{{name}} le lit après l'étape en cours et poursuit la tâche d'origine.",
     "recipient_after_run": "Démarrer après cette exécution",
     "recipient_after_run_desc": "N'interrompt pas l'exécution en cours ; traité ensuite dans une nouvelle exécution.",
     "recipient_restart": "Arrêter et recommencer",
@@ -861,7 +875,6 @@
     "recipient_state_queued": "En file",
     "recipient_count_one": "{{count}} agent recevra ce message",
     "recipient_count_other": "{{count}} agents recevront ce message",
-    "steer_attachment_notice": "Seul du texte peut être ajouté à une exécution active ; les messages contenant des fichiers sont traités après sa fin.",
     "restart_send": "Arrêter et envoyer",
     "restart_failed": "Impossible d'arrêter l'exécution en cours. Votre message n'a pas été envoyé.",
     "reply_action": "Répondre",

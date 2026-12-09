@@ -2306,9 +2306,10 @@ export class ApiClient {
     });
   }
 
-  async listTimeline(issueId: string): Promise<TimelineEntry[]> {
+  async listTimeline(issueId: string, options?: { signal?: AbortSignal }): Promise<TimelineEntry[]> {
     const raw = await this.fetch<unknown>(
       `/api/issues/${issueId}/timeline`,
+      options,
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
@@ -6352,11 +6353,21 @@ export class ApiClient {
   }
 
   /** Starts connecting an account; the browser is sent to the returned URL
-   * and comes back to `returnTo` (an app path) when given. */
-  async connectApp(scope: AppAccountScope, toolkitSlug: string, returnTo?: string): Promise<ComposioConnectInitResponse> {
+   * and comes back to `returnTo` (an app path) when given. When `options.desktop`
+   * is true, the callback hands off back to Desktop instead of the web app. */
+  async connectApp(
+    scope: AppAccountScope,
+    toolkitSlug: string,
+    returnTo?: string,
+    options?: { desktop?: boolean },
+  ): Promise<ComposioConnectInitResponse> {
     const raw = await this.fetch<unknown>(`/api/apps/${scope}/connect`, {
       method: "POST",
-      body: JSON.stringify({ toolkit_slug: toolkitSlug, ...(returnTo ? { return_to: returnTo } : {}) }),
+      body: JSON.stringify({
+        toolkit_slug: toolkitSlug,
+        ...(returnTo ? { return_to: returnTo } : {}),
+        ...(options?.desktop ? { desktop: true } : {}),
+      }),
     });
     const endpoint = `POST /api/apps/${scope}/connect`;
     const parsed = parseWithFallback<ComposioConnectInitResponse | null>(raw, AppConnectInitSchema, null, { endpoint });

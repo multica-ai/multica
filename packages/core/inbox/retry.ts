@@ -2,7 +2,7 @@
  * Retry policy for inbox reads (MUL-9635).
  *
  * The server bounds inbox reads and answers `503` with `Retry-After` when it
- * is busy (docs/inbox-read-protection.md). One busy answer must not leave the
+ * is busy. One busy answer must not leave the
  * Inbox looking empty until the next refresh, so a transient failure is tried
  * again a few times — never sooner than the server asked, backing off and
  * spreading clients apart so a busy server is not hit in lockstep. Any other

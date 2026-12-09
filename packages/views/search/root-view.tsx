@@ -523,7 +523,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
   const { t } = useT("search");
   const palette = usePalette();
   return (
-    <div className="px-2 py-1">
+    <div className="px-1.5 py-1">
       <CommandPrimitive.Item
         data-mc="palette-item"
         data-type="command"
@@ -538,7 +538,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
         }}
         className={ROW_CLASS}
       >
-        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand")} />
+        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand group-data-selected/row:text-brand")} />
         <span className="min-w-0 flex-1 truncate">{t(($) => $.delegate.row, { prompt: seed.prompt })}</span>
         <RowHint>{t(($) => $.delegate.hint)}</RowHint>
       </CommandPrimitive.Item>
@@ -549,7 +549,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
 function LoadingRow() {
   return (
     <div className="flex items-center justify-center py-10">
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      <Loader2 className="size-5 animate-spin motion-reduce:animate-none text-muted-foreground" />
     </div>
   );
 }

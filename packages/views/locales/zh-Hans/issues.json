@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "来源包含 {{count}} 个附件，上限为 100 个。",
     "error_attachment_size_limit": "来源附件合计 {{size}} 字节，上限为 500 MiB。"
   },
+  "autopilot_origin": {
+    "triggered_by": "由自动化 {{name}} 触发",
+    "triggered_by_unknown": "由自动化触发",
+    "source_schedule": "定时",
+    "source_webhook": "Webhook",
+    "source_manual": "手动",
+    "source_api": "API",
+    "approx_length": "约 {{amount}} 字",
+    "includes_webhook_payload": "含 Webhook 载荷",
+    "open_autopilot": "自动化",
+    "expand": "展开",
+    "collapse": "收起"
+  },
   "revision": {
     "conflict": "任务或评论已发生变化。已刷新到最新版本，请比较后重新保存。",
     "compare_title": "标题存在并发修改，请比较两个版本。",
@@ -649,6 +662,7 @@
   },
   "timeline": {
     "loading": "加载中...",
+    "load_failed": "无法加载动态。",
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 条新评论",
     "quiet_runs_other": "运行了 {{count}} 次，均未发表评论",
@@ -822,7 +836,7 @@
       "unpin_failed": "取消置顶失败"
     },
     "recipient_steer": "插话到当前运行",
-    "recipient_steer_desc": "{{name}} 会在当前步骤结束后读到，并继续完成原任务。仅支持文字。",
+    "recipient_steer_desc": "{{name}} 会在当前步骤结束后读到，并继续完成原任务。",
     "recipient_after_run": "本轮结束后开始",
     "recipient_after_run_desc": "不打断当前运行，结束后作为新一轮处理。",
     "recipient_restart": "停止并重新开始",
@@ -833,7 +847,6 @@
     "recipient_state_starting": "正在启动",
     "recipient_state_queued": "排队中",
     "recipient_count_other": "{{count}} 个智能体会收到",
-    "steer_attachment_notice": "插话只支持文字，带附件的消息会在本轮结束后处理。",
     "restart_send": "停止并发送",
     "restart_failed": "没能停止当前运行，消息还没有发送。",
     "reply_action": "回复",

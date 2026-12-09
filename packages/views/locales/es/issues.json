@@ -139,6 +139,19 @@
     "error_attachment_count_limit": "La fuente tiene {{count}} adjuntos; el límite es 100.",
     "error_attachment_size_limit": "Los adjuntos de origen suman {{size}} bytes; el límite es 500 MiB."
   },
+  "autopilot_origin": {
+    "triggered_by": "Activado por {{name}}",
+    "triggered_by_unknown": "Activado por automatización",
+    "source_schedule": "Programado",
+    "source_webhook": "Webhook",
+    "source_manual": "Manual",
+    "source_api": "API",
+    "approx_length": "~{{amount}} palabras",
+    "includes_webhook_payload": "incluye carga webhook",
+    "open_autopilot": "Automatización",
+    "expand": "Expandir",
+    "collapse": "Contraer"
+  },
   "revision": {
     "conflict": "La tarea o el comentario cambiaron. Se actualizó a la última versión; compárala antes de guardar de nuevo.",
     "compare_title": "El título se cambió al mismo tiempo. Compara ambas versiones.",
@@ -639,6 +652,7 @@
   },
   "timeline": {
     "loading": "Cargando...",
+    "load_failed": "No se ha podido cargar la actividad.",
     "jump_to_latest": "Ir a lo más reciente",
     "new_comments_one": "{{count}} comentario nuevo",
     "new_comments_other": "{{count}} comentarios nuevos",
@@ -828,7 +842,7 @@
       "unpin_failed": "No se pudo desfijar el comentario"
     },
     "recipient_steer": "Añadir a la ejecución actual",
-    "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original. Solo texto.",
+    "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original.",
     "recipient_after_run": "Empezar tras esta ejecución",
     "recipient_after_run_desc": "No interrumpe la ejecución actual; se procesa en una ejecución nueva después.",
     "recipient_restart": "Detener y empezar de nuevo",
@@ -840,7 +854,6 @@
     "recipient_state_queued": "En cola",
     "recipient_count_one": "{{count}} agente recibirá esto",
     "recipient_count_other": "{{count}} agentes recibirán esto",
-    "steer_attachment_notice": "Solo se puede añadir texto a una ejecución activa; los mensajes con archivos se atienden cuando termine.",
     "restart_send": "Detener y enviar",
     "restart_failed": "No se ha podido detener la ejecución actual. Tu mensaje no se envió.",
     "reply_action": "Responder",

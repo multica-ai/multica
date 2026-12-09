@@ -38,6 +38,7 @@ const mockRecordAssigneePick = vi.hoisted(() => vi.fn());
 const assigneePickerProps = vi.hoisted(() => ({ recordPicks: undefined as boolean | undefined }));
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
+const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
 
 // Voice input has its own tests; here only its wiring to the editor matters.
 vi.mock("../voice", () => ({
@@ -379,6 +380,7 @@ vi.mock("../editor", async () => {
     "../editor/use-composer-submit",
   );
   const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, attachments }: any, ref: any) => {
+    contentEditorRenders.count += 1;
     const valueRef = useRef(defaultValue || "");
     const [value, setValue] = useState(defaultValue || "");
     // Mirrors the real editor's `uploading` node attrs: the placeholder is in
@@ -903,6 +905,23 @@ describe("CreateIssueModal", () => {
 
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/TES-123");
     expect(mockToastDismiss).toHaveBeenCalledWith("toast-1");
+  });
+
+  // MUL-10485: every title input event (IME composition updates included)
+  // used to re-render the whole form, which made typing lag on slower
+  // machines. Only the empty/non-empty flip may re-render it.
+  it("does not re-render the form on each title keystroke", async () => {
+    const user = userEvent.setup();
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const title = screen.getByPlaceholderText("Issue title");
+
+    await user.type(title, "S");
+    const afterFirstKey = contentEditorRenders.count;
+    await user.type(title, "hip the fix");
+
+    expect(contentEditorRenders.count).toBe(afterFirstKey);
+    expect(mockSetManual).toHaveBeenLastCalledWith({ title: "Ship the fix" });
+    expect(screen.getByRole("button", { name: "Create issue" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("records only the assignee picked by hand and finally submitted", async () => {

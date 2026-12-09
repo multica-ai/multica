@@ -149,6 +149,19 @@
     "error_attachment_count_limit": "A origem tem {{count}} anexos; o limite é 100.",
     "error_attachment_size_limit": "Os anexos de origem somam {{size}} bytes; o limite é 500 MiB."
   },
+  "autopilot_origin": {
+    "triggered_by": "Acionado por {{name}}",
+    "triggered_by_unknown": "Acionado por automação",
+    "source_schedule": "Agendamento",
+    "source_webhook": "Webhook",
+    "source_manual": "Manual",
+    "source_api": "API",
+    "approx_length": "~{{amount}} palavras",
+    "includes_webhook_payload": "inclui payload webhook",
+    "open_autopilot": "Automação",
+    "expand": "Expandir",
+    "collapse": "Recolher"
+  },
   "revision": {
     "conflict": "A tarefa ou o comentário foi alterado. A versão mais recente foi carregada; compare antes de salvar novamente.",
     "compare_title": "O título foi alterado simultaneamente. Compare as duas versões.",
@@ -660,6 +673,7 @@
   },
   "timeline": {
     "loading": "Carregando...",
+    "load_failed": "Não foi possível carregar a atividade.",
     "jump_to_latest": "Ir para o mais recente",
     "new_comments_one": "{{count}} novo comentário",
     "new_comments_other": "{{count}} novos comentários",
@@ -849,7 +863,7 @@
       "unpin_failed": "Falha ao desafixar o comentário"
     },
     "recipient_steer": "Adicionar à execução atual",
-    "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original. Somente texto.",
+    "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original.",
     "recipient_after_run": "Iniciar após esta execução",
     "recipient_after_run_desc": "Não interrompe a execução atual; é tratada em uma nova execução depois.",
     "recipient_restart": "Parar e recomeçar",
@@ -861,7 +875,6 @@
     "recipient_state_queued": "Na fila",
     "recipient_count_one": "{{count}} agente receberá isso",
     "recipient_count_other": "{{count}} agentes receberão isso",
-    "steer_attachment_notice": "Somente texto pode ser adicionado a uma execução ativa; mensagens com arquivos são tratadas depois que ela terminar.",
     "restart_send": "Parar e enviar",
     "restart_failed": "Não foi possível parar a execução atual. Sua mensagem não foi enviada.",
     "reply_action": "Responder",

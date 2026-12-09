@@ -20,6 +20,7 @@ import {
   InputOTPSlot,
 } from "@multica/ui/components/ui/input-otp";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
@@ -36,6 +37,9 @@ import {
 } from "./google-oauth-state";
 
 export { validateCliCallback, formatCliCallbackHost, redirectToCliCallback };
+
+const TERMS_URL = "https://multica.ai/terms";
+const PRIVACY_URL = "https://multica.ai/privacy";
 
 // Types
 
@@ -104,6 +108,9 @@ export function LoginPage({
   // the app having lost their work for no reason.
   const sessionExpired = useAuthStore((state) => state.expired);
   const accessNotAllowed = useAuthStore((state) => state.accessNotAllowed);
+  // The Terms of Service cover the hosted service only; a self-hosted
+  // instance is governed by its operator, so it shows no consent line.
+  const hostedService = useConfigStore((s) => s.daemonSetupTarget === "cloud");
 
   // Check for existing session when CLI callback is present.
   // Prioritises cookie auth (= current browser session) to avoid authorising
@@ -385,7 +392,7 @@ export function LoginPage({
   // Email step
 
   return (
-    <div className="flex min-h-svh items-center justify-center">
+    <div className="flex min-h-svh flex-col items-center justify-center gap-6">
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
           {logo && <div className="mx-auto mb-4">{logo}</div>}
@@ -469,6 +476,27 @@ export function LoginPage({
           {extra && <div className="w-full pt-1 text-center">{extra}</div>}
         </CardFooter>
       </Card>
+      {hostedService && <TermsConsent />}
     </div>
+  );
+}
+
+function TermsConsent() {
+  const { t } = useT("auth");
+  // Each link stays on one line so the sentence never breaks inside a name.
+  const linkClassName =
+    "whitespace-nowrap underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground/60";
+  return (
+    <p className="max-w-xs text-balance text-center text-caption text-muted-foreground">
+      {t(($) => $.signin.consent.prefix)}
+      <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+        {t(($) => $.signin.consent.terms)}
+      </a>
+      {t(($) => $.signin.consent.and)}
+      <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+        {t(($) => $.signin.consent.privacy)}
+      </a>
+      {t(($) => $.signin.consent.suffix)}
+    </p>
   );
 }
