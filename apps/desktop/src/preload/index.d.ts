@@ -4,6 +4,7 @@ import type { NavigationGesture } from "../shared/navigation-gestures";
 import type { ContextMenuCommand, ContextMenuRequest } from "../shared/context-menu";
 import type { RendererRouteContextInput } from "../shared/renderer-route-context";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
+import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
 import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
@@ -79,6 +80,10 @@ interface DesktopAPI {
   onInviteOpen: (callback: (invitationId: string) => void) => () => void;
   /** Listen for issue links from the web once authentication is ready. */
   onIssueOpen: (callback: (url: string) => void) => () => void;
+  /** Listen for Connect App OAuth callbacks delivered via deep link. */
+  onAppConnectCallback?: (
+    callback: (payload: AppConnectDeepLink) => void,
+  ) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
   /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */

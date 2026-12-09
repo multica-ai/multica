@@ -41,6 +41,7 @@ import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
 import { DesktopAuthSessionBridge } from "./platform/auth-session-bridge";
 import { WorkspaceWindowBridge } from "./platform/workspace-window-bridge";
+import { AppConnectDeepLinkBridge } from "./platform/app-connect-deep-link-bridge";
 import { IssueDeepLinkBridge } from "./platform/issue-deep-link-bridge";
 import {
   launchWorkspaceSlug,
@@ -630,6 +631,7 @@ export default function App() {
             localeAdapter={localeAdapter}
           >
             <DesktopAuthSessionBridge />
+            <AppConnectDeepLinkBridge />
             <NativeContextMenu />
             {windowContext.kind === "main" && <DiagnosticRouteReporter />}
             {windowContext.kind === "main" && <WorkspaceWindowBridge />}

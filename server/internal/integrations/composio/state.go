@@ -50,7 +50,10 @@ type stateClaims struct {
 	// ReturnTo is the app path the browser goes back to, e.g. the issue whose
 	// connect card started the flow. Validated by SafeReturnPath at sign time.
 	ReturnTo string `json:"r,omitempty"`
-	Exp      int64  `json:"e"`
+	// Desktop is true when the connect flow started from the Desktop app and
+	// opened in the system browser, so the callback hands off back to Desktop.
+	Desktop bool  `json:"d,omitempty"`
+	Exp     int64 `json:"e"`
 }
 
 // SafeReturnPath reports whether p is a same-origin app path: absolute,

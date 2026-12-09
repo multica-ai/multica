@@ -74,6 +74,10 @@ import {
   type VoiceTranscribeResult,
 } from "../shared/voice";
 import {
+  APP_CONNECT_CALLBACK_CHANNEL,
+  type AppConnectDeepLink,
+} from "../shared/app-connect-deep-link";
+import {
   MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
   NEW_WINDOW_SHORTCUT_CHANNEL,
   parseTabSelectionShortcutKey,
@@ -232,6 +236,21 @@ const desktopAPI = {
     subscribeToMainRendererChannel("invite:open", callback),
   onIssueOpen: (callback: (url: string) => void) =>
     subscribeToMainRendererChannel("issue:open", callback),
+  onAppConnectCallback: (callback: (payload: AppConnectDeepLink) => void) => {
+    if (windowContext.kind === "main") {
+      return subscribeToMainRendererChannel(
+        APP_CONNECT_CALLBACK_CHANNEL,
+        callback,
+      );
+    }
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: AppConnectDeepLink,
+    ) => callback(payload);
+    ipcRenderer.on(APP_CONNECT_CALLBACK_CHANNEL, handler);
+    return () =>
+      ipcRenderer.removeListener(APP_CONNECT_CALLBACK_CHANNEL, handler);
+  },
   /** Open a URL in the default browser */
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
   /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
