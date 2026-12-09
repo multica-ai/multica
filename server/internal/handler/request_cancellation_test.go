@@ -192,7 +192,7 @@ func TestSearchIndexRequestCancellation(t *testing.T) {
 		call  func(*Handler, http.ResponseWriter, *http.Request)
 	}{
 		{"manifest", "GetSearchIndexManifest", (*Handler).GetSearchIndexManifest},
-		{"snapshot", "ListSearchIndexIssuesPage", (*Handler).GetSearchIndexSnapshot},
+		{"snapshot", "ListSearchIndexIssueSizes", (*Handler).GetSearchIndexSnapshot},
 		{"changes", "SearchIndexSinceIsPruned", (*Handler).ListSearchIndexChanges},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
