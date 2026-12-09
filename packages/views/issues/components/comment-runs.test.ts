@@ -32,6 +32,18 @@ describe("groupCommentRuns", () => {
     expect(view.standaloneRuns).toHaveLength(0);
   });
 
+  it("keeps an unchanged thread's earlier-log map when another thread changes", () => {
+    const run = task("run", { trigger_comment_id: "input", status: "completed" });
+    const output = { actor_type: "agent", source_task_id: run.id } as const;
+    const timeline = [comment("input"), comment("early", output), comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" })];
+    const before = buildCommentRunView([run], timeline);
+    const after = buildCommentRunView([run], [...timeline, comment("other")], before.runs, undefined, before.earlierLogs);
+    expect(after.earlierLogs.get("input")).toBe(before.earlierLogs.get("input"));
+    const changed = { ...run, status: "failed" as const };
+    expect(buildCommentRunView([changed], timeline, before.runs, undefined, before.earlierLogs).earlierLogs.get("input"))
+      .not.toBe(before.earlierLogs.get("input"));
+  });
+
   it("moves one run after each accepted supplement and keeps the final answer in that block", () => {
     const root = comment("root");
     const supplement = comment("supplement", {

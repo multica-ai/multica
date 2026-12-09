@@ -77,6 +77,7 @@ export function buildCommentRunView(
   timeline: readonly TimelineEntry[],
   previous = new Map<string, CommentRun[]>(),
   anchorRedirects: ReadonlyMap<string, string | null> = EMPTY_ANCHOR_REDIRECTS,
+  previousEarlierLogs: ReadonlyMap<string, Map<string, AgentTask>> = new Map(),
 ): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[]; earlierLogs: Map<string, Map<string, AgentTask>> } {
   // Quick create owns the issue's creation, not a turn inside the issue. The
   // backend links that task to the issue after success so it remains available
@@ -238,6 +239,13 @@ export function buildCommentRunView(
     const logs = earlierLogs.get(root.id) ?? new Map<string, AgentTask>();
     logs.set(entry.id, task);
     earlierLogs.set(root.id, logs);
+  }
+  // Keep an unchanged thread's map so its memoized comment card does not rerender.
+  for (const [root, logs] of earlierLogs) {
+    const prior = previousEarlierLogs.get(root);
+    if (prior?.size === logs.size && [...logs].every(([id, task]) => prior.get(id) === task)) {
+      earlierLogs.set(root, prior);
+    }
   }
   const grouped = new Map<string, CommentRun[]>();
   for (const run of placements) {

@@ -1576,7 +1576,7 @@ function CommentCardImpl({
 
   const renderRunHeader = (commentId: string) => {
     const task = earlierLogs?.get(commentId);
-    return task ? <CommentRunLogButton task={task} /> : renderRuns(commentId, "header");
+    return task ? <CommentRunLogButton task={task} earlierOutput /> : renderRuns(commentId, "header");
   };
 
   // A run slot renders the run's latest comment, or its activity until it
