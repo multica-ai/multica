@@ -51,6 +51,8 @@
     "dingtalk-bot-integration",
     "telegram-bot-integration",
     "weixin-bot-integration",
+    "max-bot-integration",
+    "express-bot-integration",
     "github-integration",
     "vcs-integration",
     "---Aplicativos---",

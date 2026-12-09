@@ -184,6 +184,7 @@
     "./wecom/queries": "./wecom/queries.ts",
     "./weixin": "./weixin/index.ts",
     "./telegram": "./telegram/index.ts",
+    "./messaging-channels": "./messaging-channels/index.ts",
     "./telegram/queries": "./telegram/queries.ts",
     "./feedback": "./feedback/index.ts",
     "./feedback/mutations": "./feedback/mutations.ts",

@@ -1446,6 +1446,22 @@
     "scan_error_rate_limited": "試行回数が多すぎます。数分待ってから再試行してください。",
     "byo_failed_toast": "WeCom ボットを接続できませんでした"
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "MAX でエージェントとテキストメッセージをやり取りできます。",
+    "bot_token_label": "ボットトークン"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "eXpress でエージェントとテキストメッセージをやり取りできます。",
+    "server_url_label": "社内サーバーの URL",
+    "bot_id_label": "ボット ID",
+    "bot_secret_label": "ボットシークレット",
+    "callback_hint": "eXpress 管理ポータルでボットのプロトコルをバージョン 4 に設定し、このコールバック URL を入力してください。",
+    "copy_callback_url": "コールバック URL をコピー",
+    "callback_url_copied": "コールバック URL をコピーしました",
+    "callback_url_copy_failed": "コールバック URL をコピーできませんでした"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram でエージェントと対話し、/issue でタスクを作成できます。",

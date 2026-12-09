@@ -1,0 +1,26 @@
+---
+title: MAX 机器人集成
+description: 通过经过验证的 Webhook 将机器人连接到 Multica 智能体。
+---
+
+## 配置
+
+工作区所有者或管理员在 **Agents → Messaging → Add messaging channel** 中连接机器人。
+
+部署需要消息平台能够访问的稳定回调地址。设置 `MULTICA_PUBLIC_URL`、`MULTICA_APP_URL` 和下列加密密钥。使用 `openssl rand -base64 32` 为每个平台生成独立密钥，然后重启服务器。
+
+```bash
+MULTICA_MAX_SECRET_KEY=
+```
+
+在 MAX for Business 创建机器人，将令牌粘贴到 Multica。Multica 验证机器人并配置经过验证的 HTTPS Webhook。若机器人已连接其他应用，先断开原 Webhook。生产环境不使用长轮询。
+
+## 使用与限制
+
+私聊机器人，打开一次性账号绑定链接，以工作区成员身份登录，再发送消息。群聊中必须明确提及机器人。每条消息都会检查成员身份和智能体调用权限。
+
+仅接收文本并发送完整的最终回复，不支持文件、语音、交互卡片或流式工具进度。命令包括 `/help`、`/new`、`/clear` 和 `/issue <title>`。断开连接会停止收发，已有聊天保留。
+
+自动化测试使用本地 HTTP 协议测试服务。投入生产前仍需单独验证真实机器人和 CTS 环境。
+
+[API](https://dev.max.ru/docs-api)

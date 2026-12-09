@@ -1479,6 +1479,22 @@
     "scan_error_rate_limited": "Слишком много попыток. Подождите несколько минут и попробуйте снова.",
     "byo_failed_toast": "Не удалось подключить бота WeCom"
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "Обменивайтесь текстовыми сообщениями с агентами в MAX.",
+    "bot_token_label": "Токен бота"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "Обменивайтесь текстовыми сообщениями с агентами в eXpress.",
+    "server_url_label": "URL корпоративного сервера",
+    "bot_id_label": "ID бота",
+    "bot_secret_label": "Секрет бота",
+    "callback_hint": "В настройках бота на портале eXpress выберите версию протокола 4 и укажите этот URL обратного вызова.",
+    "copy_callback_url": "Скопировать URL обратного вызова",
+    "callback_url_copied": "URL обратного вызова скопирован",
+    "callback_url_copy_failed": "Не удалось скопировать URL обратного вызова"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Общайтесь с агентами в Telegram или создавайте задачи через /issue.",

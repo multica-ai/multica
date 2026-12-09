@@ -120,7 +120,12 @@ func (b *Box) OpenWithAAD(sealed, additionalData []byte) ([]byte, error) {
 // A re-encryption pass uses it to find rows still sealed under a
 // previous key.
 func (b *Box) SealedWithCurrent(sealed []byte) bool {
-	_, current, err := b.open(sealed, nil)
+	return b.SealedWithCurrentAAD(sealed, nil)
+}
+
+// SealedWithCurrentAAD checks the current key using the ciphertext's original additional data.
+func (b *Box) SealedWithCurrentAAD(sealed, additionalData []byte) bool {
+	_, current, err := b.open(sealed, additionalData)
 	return err == nil && current
 }
 

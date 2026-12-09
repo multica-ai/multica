@@ -233,6 +233,9 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | base64로 인코딩한 32바이트 스마트 봇 시크릿 암호화 키 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64로 인코딩한 32바이트 Bot token 암호화 키 |
+| MAX | `MULTICA_MAX_SECRET_KEY` | base64로 인코딩한 32바이트 Bot token 암호화 키 |
+| eXpress | `MULTICA_EXPRESS_SECRET_KEY` | base64로 인코딩한 32바이트 Bot token 암호화 키 |
+| eXpress CTS | `MULTICA_EXPRESS_ALLOWED_HOSTS` | CTS 호스트명이 사설 네트워크 주소로 확인되면 운영자가 정확한 호스트명을 `MULTICA_EXPRESS_ALLOWED_HOSTS`에 쉼표로 구분하여 등록해야 합니다. TLS 검증은 유지되며 루프백과 링크 로컬 주소는 계속 차단됩니다. |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat 자격 증명과 QR 상태를 암호화하는 Base64 인코딩 32바이트 키 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 스트리밍 응답에 표시할 도구 단계. `auto`(기본값: 개인 채팅은 상세, 그룹은 작업 종류만), `off`, `summary`, `detail`(**도구 세부 정보 제한**이 켜진 에이전트는 도구 인자를 표시하지 않음) |
 | 자체 호스팅 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 연동 스위치. compose에서는 기본 활성화 |

@@ -1,0 +1,28 @@
+---
+title: eXpress Bot 連携
+description: 認証付き Webhook で Bot を Multica エージェントに接続します。
+---
+
+## 設定
+
+ワークスペースの所有者または管理者が **Agents → Messaging → Add messaging channel** から接続します。
+
+プラットフォームから到達できる固定コールバック URL が必要です。`MULTICA_PUBLIC_URL`、`MULTICA_APP_URL` と以下の暗号化キーを設定します。`openssl rand -base64 32` で個別のキーを生成し、サーバーを再起動してください。
+
+```bash
+MULTICA_EXPRESS_SECRET_KEY=
+```
+
+CTS 管理者に Bot API v4 の Bot 作成を依頼します。Bot ID、Secret key、企業サーバーの HTTPS URL を Multica に入力し、表示されたコールバックのベース URL を CTS の Bot 設定に登録します。エンドポイントは `/command`、`/notification/callback`、`/status` です。TLS 証明書の検証を無効にしないでください。
+
+CTS がプライベートネットワークに解決される場合、運用者は正確なホスト名を `MULTICA_EXPRESS_ALLOWED_HOSTS` にカンマ区切りで登録します。TLS 検証は有効なままで、ループバックとリンクローカルのアドレスは許可されません。
+
+## 使い方と制限
+
+Bot への DM で一度限りのアカウント連携リンクを開き、ワークスペースのメンバーとしてログインします。連携後に再送してください。グループでは Bot を明示的にメンションします。メンバー資格とエージェント実行権限は毎回確認されます。
+
+テキストの受信と最終回答の送信に対応します。ファイル、音声、カード、ツール進捗のストリーミングには対応しません。コマンドは `/help`、`/new`、`/clear`、`/issue <title>` です。切断すると送受信が停止し、既存のチャットは保持されます。
+
+自動テストはローカル HTTP フィクスチャを使用します。本番利用前に実際の Bot と CTS 環境を別途確認してください。
+
+[API](https://docs.express.ms/chatbots/developer-guide/api/bot-api/)

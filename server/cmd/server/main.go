@@ -824,6 +824,13 @@ func main() {
 	if h.TelegramOutbound != nil {
 		h.TelegramOutbound.Start(sweepCtx)
 	}
+	if h.MaxOutbound != nil {
+		h.MaxOutbound.Start(sweepCtx)
+	}
+	if h.Express != nil {
+		h.Express.Start(sweepCtx)
+	}
+
 	if h.WeixinOutbound != nil {
 		h.WeixinOutbound.Start(sweepCtx)
 	}
@@ -1040,6 +1047,13 @@ func main() {
 			}
 		},
 		JoinTelegram: func() {
+			if h.MaxOutbound != nil && !h.MaxOutbound.WaitWithTimeout(5*time.Second) {
+				slog.Warn("MAX outbound workers did not exit within shutdown timeout")
+			}
+			if h.Express != nil && !h.Express.WaitWithTimeout(5*time.Second) {
+				slog.Warn("eXpress workers did not exit within shutdown timeout")
+			}
+
 			if h.WeixinOutbound != nil && !h.WeixinOutbound.WaitWithTimeout(5*time.Second) {
 				slog.Warn("weixin outbound workers did not exit within shutdown timeout")
 			}

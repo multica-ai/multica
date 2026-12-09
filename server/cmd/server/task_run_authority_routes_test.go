@@ -442,10 +442,10 @@ func TestTaskRunJudgesOwnershipByEveryoneBehindIt(t *testing.T) {
 // run, even one the owner started on their own runtime with their own agent.
 func TestEveryIntegrationRouteRefusesTaskTokens(t *testing.T) {
 	f := newRunAuthorityFixture(t)
-	platforms := []string{"lark", "slack", "wecom", "dingtalk", "weixin", "telegram"}
+	platforms := []string{"lark", "slack", "wecom", "dingtalk", "weixin", "telegram", "max", "express"}
 	routes := f.walk(t, func(method, pattern string) bool {
 		for _, platform := range platforms {
-			if strings.HasPrefix(pattern, "/api/workspaces/{id}/"+platform+"/") || pattern == "/api/"+platform+"/binding/redeem" {
+			if strings.HasPrefix(pattern, "/api/workspaces/{id}/"+platform+"/") || pattern == "/api/"+platform+"/binding/redeem" || pattern == "/api/"+platform+"/bind" {
 				return true
 			}
 		}

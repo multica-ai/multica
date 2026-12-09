@@ -1457,6 +1457,22 @@
     "scan_error_rate_limited": "Too many attempts. Wait a few minutes and try again.",
     "byo_failed_toast": "Could not connect the WeCom bot"
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "Exchange text messages with agents in MAX.",
+    "bot_token_label": "Bot token"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "Exchange text messages with agents in eXpress.",
+    "server_url_label": "Corporate server URL",
+    "bot_id_label": "Bot ID",
+    "bot_secret_label": "Bot secret",
+    "callback_hint": "In the eXpress admin portal, set the bot protocol to version 4 and enter this callback URL.",
+    "copy_callback_url": "Copy callback URL",
+    "callback_url_copied": "Callback URL copied",
+    "callback_url_copy_failed": "Could not copy the callback URL"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chat with agents in Telegram or use /issue to create an issue.",

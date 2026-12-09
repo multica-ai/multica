@@ -1,0 +1,26 @@
+---
+title: MAX Bot 連携
+description: 認証付き Webhook で Bot を Multica エージェントに接続します。
+---
+
+## 設定
+
+ワークスペースの所有者または管理者が **Agents → Messaging → Add messaging channel** から接続します。
+
+プラットフォームから到達できる固定コールバック URL が必要です。`MULTICA_PUBLIC_URL`、`MULTICA_APP_URL` と以下の暗号化キーを設定します。`openssl rand -base64 32` で個別のキーを生成し、サーバーを再起動してください。
+
+```bash
+MULTICA_MAX_SECRET_KEY=
+```
+
+MAX for Business で Bot を作成し、トークンを Multica に入力します。Multica は Bot を確認し、認証付き HTTPS Webhook を設定します。他のアプリの Webhook がある場合は先に解除してください。本番環境ではロングポーリングを使用しません。
+
+## 使い方と制限
+
+Bot への DM で一度限りのアカウント連携リンクを開き、ワークスペースのメンバーとしてログインします。連携後に再送してください。グループでは Bot を明示的にメンションします。メンバー資格とエージェント実行権限は毎回確認されます。
+
+テキストの受信と最終回答の送信に対応します。ファイル、音声、カード、ツール進捗のストリーミングには対応しません。コマンドは `/help`、`/new`、`/clear`、`/issue <title>` です。切断すると送受信が停止し、既存のチャットは保持されます。
+
+自動テストはローカル HTTP フィクスチャを使用します。本番利用前に実際の Bot と CTS 環境を別途確認してください。
+
+[API](https://dev.max.ru/docs-api)

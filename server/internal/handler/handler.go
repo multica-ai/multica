@@ -33,8 +33,10 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	"github.com/multica-ai/multica/server/internal/integrations/express"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
+	"github.com/multica-ai/multica/server/internal/integrations/max"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -428,6 +430,13 @@ type Handler struct {
 	// The process owner starts and joins it; the synchronous event bus only
 	// enqueues EventChatDone work.
 	TelegramOutbound *telegram.Outbound
+
+	// MAX and eXpress use authenticated callbacks instead of supervised sockets.
+	MaxInstall       *max.InstallService
+	MaxBindingTokens *max.BindingTokenService
+	MaxChannel       *max.Channel
+	MaxOutbound      *max.Outbound
+	Express          *express.Service
 
 	WeixinInstall  *weixin.InstallService
 	WeixinOutbound *weixin.Outbound

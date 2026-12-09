@@ -96,6 +96,20 @@
     "error_not_member": "Has iniciado sesión en una cuenta de Multica que no es miembro de este espacio de trabajo.",
     "error_unknown": "Algo ha ido mal. Inténtalo de nuevo y, si el problema persiste, contacta con el administrador del espacio de trabajo."
   },
+  "bot_channel_bind": {
+    "page_title": "Vincula tu cuenta de {{platform}}",
+    "redeeming": "Vinculando tu cuenta…",
+    "needs_auth_description": "Inicia sesión para conectar tu cuenta de {{platform}} con tu cuenta de Multica.",
+    "sign_in": "Iniciar sesión",
+    "done_title": "Cuenta vinculada",
+    "done_description": "Tu próximo mensaje al bot en {{platform}} irá directamente al agente. Puedes cerrar esta pestaña.",
+    "error_title": "No se ha podido completar la vinculación",
+    "error_missing_token": "Al enlace le falta el token. Envía un mensaje de nuevo al bot en {{platform}} para obtener uno nuevo.",
+    "error_expired": "Este enlace no es válido o ha caducado. Envía un mensaje de nuevo para obtener uno nuevo.",
+    "error_already_bound": "Esta cuenta de {{platform}} ya está vinculada a otra cuenta de Multica. Desvincúlala primero de esa cuenta antes de vincularla aquí.",
+    "error_not_member": "Has iniciado sesión en una cuenta de Multica que no es miembro de este espacio de trabajo.",
+    "error_unknown": "Algo ha ido mal. Inténtalo de nuevo y, si el problema persiste, contacta con el administrador del espacio de trabajo."
+  },
   "telegram_bind": {
     "page_title": "Vincula tu cuenta de Telegram",
     "redeeming": "Vinculando tu cuenta…",
