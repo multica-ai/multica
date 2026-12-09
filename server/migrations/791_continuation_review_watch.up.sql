@@ -9,12 +9,11 @@
 --
 -- The pair stays an ordinary pair of event rules, so capture, dispatch, runaway
 -- protection and the timeline all apply unchanged. review_watch marks the rows
--- as platform-owned and bounds an issue to one rule of each kind.
+-- as platform-owned and bounds an issue to one rule of each kind. The two
+-- bounding indexes are built concurrently in 792 and 793, one statement each,
+-- because issue_wakeup is written on every card the platform watches.
 ALTER TABLE issue_wakeup
  ADD COLUMN IF NOT EXISTS review_watch text CHECK (review_watch IN ('forward','mirror'));
-
-CREATE UNIQUE INDEX IF NOT EXISTS issue_wakeup_review_forward_idx ON issue_wakeup (issue_id) WHERE review_watch='forward';
-CREATE UNIQUE INDEX IF NOT EXISTS issue_wakeup_review_mirror_idx  ON issue_wakeup (issue_id) WHERE review_watch='mirror';
 
 -- The pair is written for every agent-assigned issue, so it must not compete
 -- for the 32-per-issue and 1000-per-workspace budget people and agents share:

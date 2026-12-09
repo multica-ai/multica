@@ -16,7 +16,6 @@ END $$;
 -- Rules already armed stay as ordinary event rules: they still wake the reviewer
 -- and the assignee, they just lose the platform marker and rejoin the shared
 -- capacity count. Disable/drain them before rolling this back if the workspace
--- is close to the cap.
-DROP INDEX IF EXISTS issue_wakeup_review_forward_idx;
-DROP INDEX IF EXISTS issue_wakeup_review_mirror_idx;
+-- is close to the cap. The two bounding indexes are dropped concurrently in 793
+-- and 792, which run before this file on the way down.
 ALTER TABLE issue_wakeup DROP COLUMN IF EXISTS review_watch;
