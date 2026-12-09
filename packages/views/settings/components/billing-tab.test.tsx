@@ -500,7 +500,7 @@ describe("BillingTab", () => {
 
   it("shows the plan's analytics history range only when Cloud reports it", () => {
     const { unmount } = renderWithI18n(<BillingTab />);
-    expect(screen.queryByText("Analytics history")).toBeNull();
+    expect(screen.queryByText(/Analytics history/)).toBeNull();
     unmount();
 
     mocks.entitlements.limits = {
@@ -508,8 +508,7 @@ describe("BillingTab", () => {
       dashboardHistoryDays: { mode: "limited", limit: 30 },
     };
     renderWithI18n(<BillingTab />);
-    expect(screen.getByText("Analytics history")).toBeInTheDocument();
-    expect(screen.getByText("Last 30 days")).toBeInTheDocument();
+    expect(screen.getByText("Analytics history: 30 days")).toBeInTheDocument();
   });
 
   it("shows server prices and keeps the selected interval in sync", async () => {
@@ -1063,7 +1062,8 @@ describe("BillingTab", () => {
       expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace-storage-usage", expect.any(String)] });
     });
 
-    it("shows this month's app calls against the plan's limit, for every person (MUL-10047)", () => {
+    it("shows this month's app calls against the plan's limit, expanding per-person breakdown on demand (MUL-10047)", async () => {
+      const user = userEvent.setup();
       const names = ["Ada", "Ben", "Cy", "Di", "Ed", "Flo"];
       mocks.members = names.map((name) => ({ user_id: `user-${name}`, name }));
       mocks.appCallUsage = {
@@ -1081,6 +1081,13 @@ describe("BillingTab", () => {
 
       expect(screen.getByText("App calls")).toBeInTheDocument();
       expect(screen.getByText("230 / 1,500")).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "App calls by person" })).not.toBeInTheDocument();
+
+      const toggle = screen.getByRole("button", { name: "By member (7)" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+
       const byPerson = screen.getByRole("list", { name: "App calls by person" });
       expect(within(byPerson).getAllByRole("listitem")).toHaveLength(7);
       for (const name of names) expect(within(byPerson).getByText(name)).toBeInTheDocument();
@@ -1435,16 +1442,16 @@ describe("BillingTab", () => {
 
     renderWithI18n(<BillingTab />);
 
-    expect(screen.getByText("Monthly")).toBeInTheDocument();
-    expect(screen.getByText("5 seats")).toBeInTheDocument();
-    expect(screen.getByText("4 seats")).toBeInTheDocument();
-    expect(screen.getByText("1 seat")).toBeInTheDocument();
-    expect(screen.getByText("0 seats")).toBeInTheDocument();
+    expect(
+      screen.getByText(`Monthly · Renews ${FEB_1_2030}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText("5 / 5 used")).toBeInTheDocument();
+    expect(screen.getAllByText("4 members")).toHaveLength(1);
+    expect(screen.getByText("1 pending")).toBeInTheDocument();
+    expect(screen.getByText("0 available")).toBeInTheDocument();
     expect(
       screen.getByText(new RegExp(`4 seats from ${FEB_1_2030}`)),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("4 members")).toHaveLength(1);
-    expect(screen.getByText("Available seats").closest("summary")).toBeNull();
     const formula = "Purchased seats minus members and reserved invitations.";
     expect(screen.queryByText(formula)).not.toBeInTheDocument();
     const help = screen.getByRole("button", { name: "How available seats are calculated" });
@@ -1990,7 +1997,6 @@ describe("BillingTab", () => {
     renderWithI18n(<BillingTab />);
 
     expect(screen.getByText("Includes 2,000 add-on runs")).toBeInTheDocument();
-    expect(screen.getByText("2,000 bought this month")).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "Buy · $10.00 / 1,000 runs" }),
     );
@@ -1999,7 +2005,7 @@ describe("BillingTab", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows add-on runs without a purchase button to a member", () => {
+  it("hides add-on noise and purchase button for a member with zero add-on runs", () => {
     Object.assign(mocks.entitlements, { plan: "business", status: "active" });
     Object.assign(mocks.summary, {
       autopilotAddon: {
@@ -2016,7 +2022,7 @@ describe("BillingTab", () => {
 
     renderWithI18n(<BillingTab />);
 
-    expect(screen.getByText("None this month")).toBeInTheDocument();
+    expect(screen.queryByText(/Includes .* add-on runs/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /^Buy/ }),
     ).not.toBeInTheDocument();
@@ -2041,7 +2047,6 @@ describe("BillingTab", () => {
     renderWithI18n(<BillingTab />);
 
     expect(screen.getByText("9 / 7")).toBeInTheDocument();
-    expect(screen.getByText("Current usage")).toBeInTheDocument();
     expect(screen.queryByText("Limit reached")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Usage is temporarily unavailable"),
@@ -2181,8 +2186,8 @@ describe("BillingTab", () => {
     expect(
       screen.getByText(new RegExp(`4 seats from ${APR_1_2030}`)),
     ).toBeInTheDocument();
-    expect(screen.getByText(APR_1_2030)).toBeInTheDocument();
-    expect(screen.queryByText(MAR_1_2030)).not.toBeInTheDocument();
+    expect(screen.getByText(`Ends ${APR_1_2030}`)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(MAR_1_2030))).not.toBeInTheDocument();
     expect(
       screen.queryByText(new RegExp(`subscription will cancel on ${MAR_1_2030}`)),
     ).not.toBeInTheDocument();
@@ -2205,7 +2210,7 @@ describe("BillingTab", () => {
     renderWithI18n(<BillingTab />);
 
     expect(
-      screen.getByRole("button", { name: "Manage billing" }),
+      screen.getByRole("button", { name: "Billing & invoices" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Unlimited")).toBeInTheDocument();
     expect(screen.queryByText("5 / 7")).not.toBeInTheDocument();
@@ -2275,7 +2280,7 @@ describe("BillingTab", () => {
       renderWithI18n(<BillingTab />);
 
       expect(
-        screen.getByRole("button", { name: "Manage billing" }),
+        screen.getByRole("button", { name: "Billing & invoices" }),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Upgrade to Pro" }),
@@ -2317,7 +2322,7 @@ describe("BillingTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/keep Pro access/)).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Manage billing" }),
+      screen.getByRole("button", { name: "Billing & invoices" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Upgrade to Pro" }),
@@ -2838,7 +2843,8 @@ describe("BillingTab", () => {
       return endsAt;
     }
 
-    it("shows where the trial stands and what each Business feature keeps", () => {
+    it("shows where the trial stands and expands post-trial Business feature rules on demand", async () => {
+      const user = userEvent.setup();
       const endsAt = setTrial("active", Date.now() - 4.5 * DAY);
       renderWithI18n(<BillingTab />);
 
@@ -2850,6 +2856,13 @@ describe("BillingTab", () => {
         ),
       ).toBeInTheDocument();
       expect(screen.getAllByText("Day 5 of 14").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Private projects")).not.toBeInTheDocument();
+
+      const toggle = screen.getByRole("button", { name: "What happens after the trial?" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+
       expect(screen.getByText("Private projects")).toBeInTheDocument();
       expect(
         screen.getByText("Stay private after the trial. Their access lists become read-only."),
@@ -2910,6 +2923,82 @@ describe("BillingTab", () => {
       setTrial("active", Date.now() - 14 * DAY - 1000);
       renderWithI18n(<BillingTab />);
       expect(screen.queryByText("Business trial ended")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("compare plans dialog on paid plans", () => {
+    it("loads prices lazily when a paid manager opens Compare plans and transitions to plan change", async () => {
+      const user = userEvent.setup();
+      Object.assign(mocks.entitlements, {
+        plan: "pro",
+        status: "active",
+        currentPeriodEnd: "2030-02-01T00:00:00Z",
+      });
+      mocks.summary.billingInterval = "year";
+      mocks.summary.hasStripeCustomer = true;
+      setSeatCapacity({ humanMembers: 4, purchased: 5 });
+      mocks.summary.availableActions.changePlan = true;
+      mocks.previewPlanChange.mockResolvedValue({
+        currentPlan: "pro",
+        targetPlan: "business",
+        interval: "year",
+        seats: 5,
+        subscriptionVersion: 1,
+        currency: "usd",
+        prorationAmount: 4200,
+        nextInvoiceAmount: 144000,
+        invoiceNow: true,
+        quotedAt: "2030-01-01T00:00:00Z",
+        autopilotRunsLimitAfter: null,
+      });
+
+      renderWithI18n(<BillingTab />);
+
+      expect(mocks.useQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryKey: ["workspace-subscriptions", "workspace-1", "prices"],
+          enabled: false,
+        }),
+      );
+      expect(screen.queryByText("No scheduled change")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Compare plans" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Compare plans" });
+      expect(mocks.useQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryKey: ["workspace-subscriptions", "workspace-1", "prices"],
+          enabled: true,
+        }),
+      );
+      expect(within(dialog).getByText("$12.00 per human seat / month, billed yearly")).toBeInTheDocument();
+      expect(within(dialog).getByText("$24.00 per human seat / month, billed yearly")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Current plan" })).toBeDisabled();
+
+      await user.click(within(dialog).getByRole("button", { name: "Monthly" }));
+      expect(within(dialog).getByText("$15.00 per human seat / month")).toBeInTheDocument();
+      expect(within(dialog).getByText("$30.00 per human seat / month")).toBeInTheDocument();
+
+      await user.click(within(dialog).getByRole("button", { name: "Upgrade to Business" }));
+      expect(await screen.findByRole("dialog", { name: "Upgrade to Business" })).toBeInTheDocument();
+      expect(mocks.previewPlanChange).toHaveBeenCalledWith({ plan: "business" });
+    });
+
+    it("lets a paid member compare plans read-only without exposing plan mutations", async () => {
+      const user = userEvent.setup();
+      Object.assign(mocks.entitlements, { plan: "business", status: "active" });
+      mocks.summary.billingInterval = "month";
+      setSeatCapacity({ humanMembers: 4, purchased: 5 });
+      mocks.summary.availableActions.portal = false;
+      mocks.summary.availableActions.purchaseSeats = false;
+      mocks.summary.availableActions.changePlan = false;
+
+      renderWithI18n(<BillingTab />);
+
+      await user.click(screen.getByRole("button", { name: "Compare plans" }));
+      const dialog = await screen.findByRole("dialog", { name: "Compare plans" });
+      expect(within(dialog).getByRole("button", { name: "Current plan" })).toBeDisabled();
+      expect(within(dialog).queryByRole("button", { name: "Switch to Pro" })).not.toBeInTheDocument();
     });
   });
 });

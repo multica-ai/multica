@@ -322,7 +322,7 @@ function SubscriberPopoverContent({
     : activeAgents;
 
   return (
-    <PopoverContent align="end" className="w-64 p-0">
+    <PopoverContent align="end" className="w-64 overflow-hidden rounded-menu p-0">
       <Command shouldFilter={false}>
         <CommandInput
           placeholder={t(($) => $.detail.change_subscribers_placeholder)}

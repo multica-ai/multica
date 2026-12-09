@@ -36,7 +36,9 @@
       "add_seats": "新增席位",
       "cancel": "取消",
       "continue_to_stripe": "前往 Stripe",
-      "check_status": "檢查狀態"
+      "check_status": "檢查狀態",
+      "billing_and_invoices": "帳單與發票",
+      "compare_plans": "比較方案"
     },
     "errors": {
       "action_title": "帳單操作失敗",
@@ -93,7 +95,11 @@
       "plan_change_confirming": "正在切換到 {{plan}}，等待 Stripe 確認。確認之前不能更換套餐或增加席位。",
       "plan_change_unresolved": "切換到 {{plan}} 的結果沒有確認。請聯絡支援處理；處理完成之前不能更換套餐或增加席位。",
       "plan_change_state_confirming": "確認中",
-      "plan_change_state_unresolved": "需要支援處理"
+      "plan_change_state_unresolved": "需要支援處理",
+      "title_with_seats": "訂閱與席位",
+      "renews_on": "{{date}} 續訂",
+      "ends_on": "{{date}} 結束",
+      "dashboard_history_meta": "分析歷史記錄 {{days}} 天"
     },
     "upgrade": {
       "title": "升級",
@@ -128,7 +134,7 @@
     "management": {
       "title": "訂閱管理",
       "description": "付款方式、發票和取消訂閱。",
-      "portal": "Stripe Billing Portal",
+      "portal": "帳單與發票",
       "portal_unavailable": "這個工作區暫時沒有可用的 Stripe Billing Portal。"
     },
     "limits": {
@@ -164,7 +170,10 @@
       "addon_buy": "加購 · {{price}} / {{runs}} 次",
       "addon_buy_fallback": "加購執行次數",
       "dashboard_history": "統計查看範圍",
-      "dashboard_history_days": "最近 {{days}} 天"
+      "dashboard_history_days": "最近 {{days}} 天",
+      "app_calls_by_member_toggle": "依成員 ({{count}})",
+      "app_calls_total": "共 {{total}} 次",
+      "addon_buy_compact": "加購 · {{price}}"
     },
     "seats": {
       "title": "席位",
@@ -189,7 +198,11 @@
       "members_over_capacity_description": "當前工作區有 {{actual}} 名成員，但只購買了 {{purchased}} 個席位。繼續邀請前，請補足席位或移除成員。",
       "occupancy_over_capacity_description": "當前工作區已佔用 {{occupied}} 個席位，但只購買了 {{purchased}} 個（{{members}} 名成員和 {{reserved}} 個待接受邀請）。繼續邀請前，請補足席位、移除成員或撤銷待接受邀請。",
       "updated": "席位購買已提交",
-      "available_help": "可用席位如何計算"
+      "available_help": "可用席位如何計算",
+      "agents_free": "智能體不佔席位",
+      "occupied_summary": "已佔 {{occupied}} / {{purchased}}",
+      "pending_short": "{{count}} 待接受邀請",
+      "available_short": "{{count}} 可用"
     },
     "seat_purchase": {
       "title": "新增席位",
@@ -261,6 +274,12 @@
       "role_member": "成員",
       "send": "發送邀請",
       "discard": "不發了"
+    },
+    "compare": {
+      "title": "比較方案",
+      "description": "智能體與執行環境在所有方案中均不限量、不佔席位。",
+      "current_badge": "目前方案",
+      "active_plan": "使用中"
     }
   },
   "return_page": {
@@ -354,7 +373,8 @@
       "guests": {
         "name": "訪客",
         "after": "到期後既有訪客保留存取權限，邀請新訪客需要 Pro 或 Business。"
-      }
+      },
+      "toggle": "試用結束後的功能說明"
     }
   },
   "launch": {
