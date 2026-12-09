@@ -240,7 +240,7 @@ func init() {
 		cmd.Flags().String("output", "json", "Output format: table or json")
 	}
 	docCreateCmd.Flags().String("folder", "", "Folder id (default: root)")
-	docCreateCmd.Flags().String("visibility", "", "Document visibility: workspace or private (inherits parent folder when --folder is set)")
+	docCreateCmd.Flags().String("visibility", "", "Document visibility: workspace or private (inherits parent folder when --folder is set; defaults to private in 1-on-1 chats and private doc discussions, workspace otherwise)")
 	docUpdateCmd.Flags().Int64("base-revision", 0, "Revision from doc get (required)")
 	docEditCmd.Flags().String("old", "", "Exact text to replace (this or --old-file is required)")
 	docEditCmd.Flags().String("old-file", "", "Read the text to replace from a UTF-8 file")
@@ -253,7 +253,7 @@ func init() {
 	docFolderListCmd.Flags().String("output", "table", "Output format: table or json")
 	docFolderCreateCmd.Flags().String("title", "", "Folder title (required)")
 	docFolderCreateCmd.Flags().String("parent", "", "Parent folder id or unique prefix, or \"root\" for the top level (default: root)")
-	docFolderCreateCmd.Flags().String("visibility", "", "Folder visibility: workspace or private (inherits parent folder when --parent is set)")
+	docFolderCreateCmd.Flags().String("visibility", "", "Folder visibility: workspace or private (inherits parent folder when --parent is set; defaults to private in 1-on-1 chats and private doc discussions, workspace otherwise)")
 	docFolderCreateCmd.Flags().String("output", "json", "Output format: table or json")
 	docFolderUpdateCmd.Flags().String("title", "", "Folder title (required)")
 	docFolderUpdateCmd.Flags().String("output", "json", "Output format: table or json")

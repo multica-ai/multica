@@ -76,7 +76,7 @@ multica doc folder create --title "Runbooks"
 - `doc edit` substitui o trecho que você cita e não precisa de revisão, então é seguro mesmo com outras pessoas editando. Prefira-o para mudanças pequenas.
 - `doc update` substitui o documento inteiro. Passe a revisão obtida com `doc get` em `--base-revision`. Com coedição ao vivo, edições salvas nesse meio-tempo são mescladas, a menos que tenham alterado o mesmo parágrafo; sem ela, qualquer salvamento mais recente faz a atualização ser recusada. Se for recusada, execute `doc get` de novo e refaça sua alteração sobre o conteúdo atual.
 - `doc list`, `doc search` e `doc folder list` aceitam `--scope workspace|private|all`. Execuções de agentes usam `workspace` por padrão para não puxar rascunhos privados sem pedido explícito.
-- `doc create` e `doc folder create` aceitam `--visibility workspace|private` (pessoas também podem alterar a visibilidade com `doc move` / `doc folder move --visibility`).
+- `doc create` e `doc folder create` aceitam `--visibility workspace|private`. Quando nem pasta nem visibilidade são informadas, execuções de agentes em chats privados e discussões de documentos privados usam `private` por padrão, enquanto tarefas, documentos do espaço de trabalho e chamadas humanas usam `workspace` (pessoas também podem alterar a visibilidade com `doc move` / `doc folder move --visibility`).
 - `doc history` e `doc restore` consultam e restauram versões. `doc comment list` e `doc comment add` leem as discussões de um documento e respondem nelas.
 
 ## Próximos passos

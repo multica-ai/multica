@@ -635,3 +635,197 @@ func TestReclaimCancelsAndBlocksForeignOwnedAgentRun(t *testing.T) {
 		t.Fatalf("failed claim must not populate private doc content: %+v", resp)
 	}
 }
+
+func TestDocCreateDefaultVisibilityByTaskContext(t *testing.T) {
+	ws := dbfx.Workspace(t, "doc create default vis", "doc-defvis-"+uuid.NewString())
+	alice := dbfx.User(t, "Alice", "alice-defvis-"+uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Bob", "bob-defvis-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "member")
+	dbfx.Member(t, ws, bob, "member")
+
+	rt := dbfx.Runtime(t, "shared-defvis-rt", testutil.Cols{"workspace_id": ws, "owner_id": bob, "status": "online"})
+	aliceAgent := dbfx.Agent(t, "Alice DefVis Agent", rt, testutil.Cols{"workspace_id": ws, "owner_id": alice})
+	bobAgent := dbfx.Agent(t, "Bob DefVis Agent", rt, testutil.Cols{"workspace_id": ws, "owner_id": bob})
+
+	reqAs := func(user, method, path string, body any) *http.Request {
+		r := newRequestAs(user, method, path, body)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	agentReq := func(taskID, agentID, method, path string, body any) *http.Request {
+		r := newRequestAs(bob, method, path, body)
+		r.Header.Set("X-Workspace-ID", ws)
+		r.Header.Set("X-Actor-Source", "task_token")
+		r.Header.Set("X-Agent-ID", agentID)
+		r.Header.Set("X-Task-ID", taskID)
+		return r
+	}
+	withPreferTrigger := func(h http.HandlerFunc) http.HandlerFunc {
+		mw := testHandler.PreferTrigger(h)
+		return func(w http.ResponseWriter, r *http.Request) {
+			if run, ok := testHandler.taskRun(r); ok {
+				r = r.WithContext(middleware.WithTaskRun(r.Context(), run))
+			}
+			mw.ServeHTTP(w, r)
+		}
+	}
+
+	// Seed a workspace folder, a workspace doc, a private doc, an issue, and a 1-on-1 chat session.
+	var wsFolder DocFolderResponse
+	testutil.Call(t, testHandler.CreateDocFolder, reqAs(alice, "POST", "/api/doc-folders", map[string]any{
+		"title": "Team Specs",
+	})).Want(http.StatusCreated).JSON(&wsFolder)
+
+	var wsDoc, privDoc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, reqAs(alice, "POST", "/api/docs", map[string]any{
+		"title": "Team Doc",
+	})).Want(http.StatusCreated).JSON(&wsDoc)
+	testutil.Call(t, testHandler.CreateDoc, reqAs(alice, "POST", "/api/docs", map[string]any{
+		"title":      "Alice Private Doc",
+		"visibility": "private",
+	})).Want(http.StatusCreated).JSON(&privDoc)
+
+	issueID := dbfx.Insert(t, "issue", testutil.Cols{
+		"workspace_id": ws,
+		"number":       1,
+		"title":        "Public Issue",
+		"status":       "todo",
+		"creator_type": "member",
+		"creator_id":   alice,
+	})
+	chatSessionID := dbfx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id": ws,
+		"agent_id":     aliceAgent,
+		"creator_id":   alice,
+		"title":        "1-on-1 Chat",
+	})
+
+	chatTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            aliceAgent,
+		"runtime_id":          rt,
+		"chat_session_id":     chatSessionID,
+		"status":              "running",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+	})
+	privDocTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            aliceAgent,
+		"runtime_id":          rt,
+		"doc_id":              privDoc.ID,
+		"status":              "running",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+	})
+	wsDocTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            aliceAgent,
+		"runtime_id":          rt,
+		"doc_id":              wsDoc.ID,
+		"status":              "running",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+	})
+	issueTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            aliceAgent,
+		"runtime_id":          rt,
+		"issue_id":            issueID,
+		"status":              "running",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+	})
+	foreignChatTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            bobAgent,
+		"runtime_id":          rt,
+		"chat_session_id":     chatSessionID,
+		"status":              "running",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+	})
+
+	// 1. 1-on-1 Chat: omitted folder & visibility defaults to private for Alice (both doc and folder).
+	var chatDoc DocResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(chatTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title": "Chat Note",
+	})).Want(http.StatusCreated).JSON(&chatDoc)
+	if chatDoc.Visibility != "private" || chatDoc.OwnerID == nil || *chatDoc.OwnerID != alice {
+		t.Fatalf("chat default doc = %+v, want private owned by alice", chatDoc)
+	}
+	var chatFolder DocFolderResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDocFolder), agentReq(chatTaskID, aliceAgent, "POST", "/api/doc-folders", map[string]any{
+		"title": "Chat Folder",
+	})).Want(http.StatusCreated).JSON(&chatFolder)
+	if chatFolder.Visibility != "private" || chatFolder.OwnerID == nil || *chatFolder.OwnerID != alice {
+		t.Fatalf("chat default folder = %+v, want private owned by alice", chatFolder)
+	}
+
+	// 1b. 1-on-1 Chat: explicit visibility="workspace" or workspace folder_id overrides the private default.
+	var chatExplicitWS DocResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(chatTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title":      "Explicit Team Doc from Chat",
+		"visibility": "workspace",
+	})).Want(http.StatusCreated).JSON(&chatExplicitWS)
+	if chatExplicitWS.Visibility != "workspace" || chatExplicitWS.OwnerID != nil {
+		t.Fatalf("chat explicit workspace doc = %+v", chatExplicitWS)
+	}
+	var chatInWSFolder DocResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(chatTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title":     "Folder Inherited Doc from Chat",
+		"folder_id": wsFolder.ID,
+	})).Want(http.StatusCreated).JSON(&chatInWSFolder)
+	if chatInWSFolder.Visibility != "workspace" || chatInWSFolder.OwnerID != nil {
+		t.Fatalf("chat doc inside workspace folder = %+v", chatInWSFolder)
+	}
+
+	// 2. Private doc discussion: defaults to private owned by Alice.
+	var fromPrivDoc DocResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(privDocTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title": "Split Draft",
+	})).Want(http.StatusCreated).JSON(&fromPrivDoc)
+	if fromPrivDoc.Visibility != "private" || fromPrivDoc.OwnerID == nil || *fromPrivDoc.OwnerID != alice {
+		t.Fatalf("private-doc task default = %+v, want private owned by alice", fromPrivDoc)
+	}
+
+	// 3. Public issue & workspace doc discussion: default to workspace, explicit private overrides.
+	var fromIssueDefault, fromIssuePrivate, fromWSDoc DocResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(issueTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title": "Issue Shared Doc",
+	})).Want(http.StatusCreated).JSON(&fromIssueDefault)
+	if fromIssueDefault.Visibility != "workspace" || fromIssueDefault.OwnerID != nil {
+		t.Fatalf("issue default doc = %+v, want workspace", fromIssueDefault)
+	}
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(issueTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title":      "Issue Explicit Private Doc",
+		"visibility": "private",
+	})).Want(http.StatusCreated).JSON(&fromIssuePrivate)
+	if fromIssuePrivate.Visibility != "private" || fromIssuePrivate.OwnerID == nil || *fromIssuePrivate.OwnerID != alice {
+		t.Fatalf("issue explicit private doc = %+v, want private owned by alice", fromIssuePrivate)
+	}
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(wsDocTaskID, aliceAgent, "POST", "/api/docs", map[string]any{
+		"title": "Workspace Doc Followup",
+	})).Want(http.StatusCreated).JSON(&fromWSDoc)
+	if fromWSDoc.Visibility != "workspace" || fromWSDoc.OwnerID != nil {
+		t.Fatalf("workspace-doc task default = %+v, want workspace", fromWSDoc)
+	}
+
+	// 4. Foreign-owned agent in Alice's chat cannot create private docs for Alice (explicit private -> 403, default -> workspace).
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(foreignChatTaskID, bobAgent, "POST", "/api/docs", map[string]any{
+		"title":      "Forbidden Private",
+		"visibility": "private",
+	})).Want(http.StatusForbidden)
+	var foreignDefault DocResponse
+	testutil.Call(t, withPreferTrigger(testHandler.CreateDoc), agentReq(foreignChatTaskID, bobAgent, "POST", "/api/docs", map[string]any{
+		"title": "Foreign Agent Default",
+	})).Want(http.StatusCreated).JSON(&foreignDefault)
+	if foreignDefault.Visibility != "workspace" || foreignDefault.OwnerID != nil {
+		t.Fatalf("foreign agent chat default = %+v, want workspace", foreignDefault)
+	}
+}

@@ -76,7 +76,7 @@ multica doc folder create --title "Runbooks"
 - `doc edit` 取代你引用的那段文字，不需要提供 revision，別人正在編輯時也能安全使用。小改動優先用它。
 - `doc update` 取代整份文件，需要把 `doc get` 回傳的 revision 傳給 `--base-revision`。開啟即時協作時，之後別人儲存的修改只要不在同一段落，就會被合併進來；沒有即時協作時，只要有更新的儲存，這次更新就會被拒絕。被拒絕後，重新執行 `doc get`，在目前內容上重做你的修改。
 - `doc list`、`doc search` 和 `doc folder list` 支援 `--scope workspace|private|all`。AI 代理執行時預設為 `workspace`，除非明確指定否則不會把個人草稿帶入共享任務。
-- `doc create` 和 `doc folder create` 支援 `--visibility workspace|private`（人類呼叫端也可透過 `doc move` / `doc folder move --visibility` 切換可見性）。
+- `doc create` 和 `doc folder create` 支援 `--visibility workspace|private`。未指定資料夾與可見性時，1 對 1 私人對話與私密文件評論觸發的 AI 代理執行預設建立為 `private`，任務、工作區文件及人類呼叫預設建立為 `workspace`（人類呼叫端也可透過 `doc move` / `doc folder move --visibility` 切換可見性）。
 - `doc history` 和 `doc restore` 用來查看和還原版本。`doc comment list` 和 `doc comment add` 用來讀取文件討論並在其中回覆。
 
 ## 接下來

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -55,6 +56,36 @@ func (h *Handler) docViewerID(r *http.Request) pgtype.UUID {
 		return pgtype.UUID{}
 	}
 	return parseUUIDOrInvalid(viewer)
+}
+
+// defaultCreateDocVisibility returns the default (visibility, ownerID) when a
+// create request specifies neither a destination folder nor an explicit
+// visibility. Human callers and team-scoped runs default to "workspace"; agent
+// runs originating from a private context (a 1-on-1 chat session or a private
+// doc discussion owned by viewer) default to "private" so casual doc creation
+// from private conversations cannot accidentally publish to the whole team.
+func (h *Handler) defaultCreateDocVisibility(ctx context.Context, q *db.Queries, r *http.Request, wsUUID, viewer pgtype.UUID) (string, pgtype.UUID) {
+	if !isTaskTokenRequest(r) || !viewer.Valid {
+		return docVisibilityWorkspace, pgtype.UUID{}
+	}
+	taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID"))
+	if err != nil {
+		return docVisibilityWorkspace, pgtype.UUID{}
+	}
+	task, err := q.GetAgentTask(ctx, taskID)
+	if err != nil {
+		return docVisibilityWorkspace, pgtype.UUID{}
+	}
+	if task.ChatSessionID.Valid {
+		return docVisibilityPrivate, viewer
+	}
+	if task.DocID.Valid {
+		doc, err := q.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
+		if err == nil && doc.Visibility == docVisibilityPrivate && doc.OwnerID.Valid && doc.OwnerID == viewer {
+			return docVisibilityPrivate, viewer
+		}
+	}
+	return docVisibilityWorkspace, pgtype.UUID{}
 }
 
 func canAccessDoc(visibility string, ownerID, viewerID pgtype.UUID) bool {

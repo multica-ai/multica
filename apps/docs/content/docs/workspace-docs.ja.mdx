@@ -76,7 +76,7 @@ multica doc folder create --title "Runbooks"
 - `doc edit` は引用したテキストを置き換えるコマンドで、revision が不要なため、ほかの人が編集中でも安全に使えます。小さな変更にはこちらを使ってください。
 - `doc update` はドキュメント全体を置き換えます。`doc get` で得た revision を `--base-revision` に渡します。リアルタイム共同編集が有効なら、その後に保存された編集は同じ段落を変更していない限りマージされます。無効なら、より新しい保存があると更新は拒否されます。拒否されたら `doc get` をやり直し、現在の内容に対して変更をやり直してください。
 - `doc list`、`doc search`、`doc folder list` は `--scope workspace|private|all` を受け付けます。エージェント実行時は既定で `workspace` になり、明示的に指定しない限り個人用下書きを共有タスクへ取り込みません。
-- `doc create` と `doc folder create` は `--visibility workspace|private` に対応しています（人間の操作では `doc move` / `doc folder move --visibility` で公開範囲を切り替えられます）。
+- `doc create` と `doc folder create` は `--visibility workspace|private` に対応しています。フォルダと公開範囲をどちらも指定しない場合、1対1のチャットや非公開ドキュメントの議論から実行されたエージェントは既定で `private`、タスクやワークスペースドキュメント、人間の操作は既定で `workspace` になります（人間の操作では `doc move` / `doc folder move --visibility` で公開範囲を切り替えられます）。
 - `doc history` と `doc restore` はバージョンの確認と復元に使います。`doc comment list` と `doc comment add` はドキュメントの議論を読み、返信するために使います。
 
 ## 次のステップ

@@ -446,6 +446,8 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		visibility = docVisibilityPrivate
 		ownerID = viewer
+	} else if req.Visibility == "" {
+		visibility, ownerID = h.defaultCreateDocVisibility(ctx, qtx, r, wsUUID, viewer)
 	}
 	doc, err := qtx.CreateDoc(ctx, db.CreateDocParams{
 		WorkspaceID: wsUUID,
@@ -972,6 +974,8 @@ func (h *Handler) CreateDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		visibility = docVisibilityPrivate
 		ownerID = viewer
+	} else if req.Visibility == "" {
+		visibility, ownerID = h.defaultCreateDocVisibility(ctx, qtx, r, wsUUID, viewer)
 	}
 	folder, err := qtx.CreateDocFolder(ctx, db.CreateDocFolderParams{
 		WorkspaceID:   wsUUID,
