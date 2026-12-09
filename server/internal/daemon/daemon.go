@@ -5009,6 +5009,19 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 	if catalog.Fallback {
 		d.logger.Warn("model discovery incomplete; reporting the catalog as non-authoritative",
 			"runtime_id", rt.ID, "provider", rt.Provider, "path", execPath, "count", len(models))
+		if rt.Provider == "opencode" {
+			// OpenCode's fallback holds plain IDs with no capability evidence.
+			// A completed response replaces the live picker's catalog even
+			// when the server keeps its persistent snapshot, so a previously
+			// complete catalog loses its thinking levels without any signal.
+			// Use the existing failure contract so old and new clients retain
+			// their full catalog and show a retry hint.
+			d.reportModelListResult(ctx, rt, requestID, map[string]any{
+				"status": "failed",
+				"error":  "OpenCode model discovery is incomplete. Check the runtime's plugin configuration and retry refreshing models.",
+			})
+			return
+		}
 	}
 	if rt.Provider == "codearts" && len(models) == 0 {
 		if home, homeErr := os.UserHomeDir(); homeErr == nil {

@@ -88,6 +88,42 @@ func fakeExecutable(t *testing.T, name string) string {
 	return path
 }
 
+// A completed ID-only OpenCode fallback overwrites the current picker's full
+// catalog even though the server keeps its persistent snapshot, so the
+// incomplete refresh must arrive through the failure contract instead.
+func TestHandleModelList_OpenCodeIncompleteRefreshFails(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider string
+		catalog        agent.Catalog
+		status         string
+	}{
+		{"plain IDs", "opencode", agent.Catalog{Models: []agent.Model{{ID: "provider/model"}}, Fallback: true}, "failed"},
+		{"empty fallback", "opencode", agent.Catalog{Fallback: true}, "failed"},
+		{"verified plain model", "opencode", agent.Catalog{Models: []agent.Model{{ID: "provider/plain"}}}, "completed"},
+		{"other provider static fallback", "claude", agent.Catalog{Models: []agent.Model{{ID: "claude-sonnet"}}, Fallback: true}, "completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newModelListFixture(t)
+			d := fx.daemon
+			d.cfg.Agents = map[string]AgentEntry{tc.provider: {Path: fakeExecutable(t, tc.provider)}}
+			listModels = func(context.Context, string, agent.Command) (agent.Catalog, error) { return tc.catalog, nil }
+			d.handleModelList(context.Background(), Runtime{ID: "rt-builtin", Provider: tc.provider}, "req-1")
+			_, _, _, report := fx.snapshot()
+			if report["status"] != tc.status {
+				t.Fatalf("report = %v, want status %s", report, tc.status)
+			}
+			if tc.status == "failed" {
+				if message, _ := report["error"].(string); !strings.Contains(message, "incomplete") {
+					t.Fatalf("missing actionable discovery error: %v", report)
+				}
+				if _, ok := report["models"]; ok {
+					t.Fatal("failed discovery must not replace the picker catalog")
+				}
+			}
+		})
+	}
+}
+
 // TestHandleModelList_CustomProfileEnumeratesProfileBinary pins the core of
 // MUL-5789: a profile-backed runtime must have its models discovered from the
 // binary the profile pinned, not from the built-in CLI of the same protocol
