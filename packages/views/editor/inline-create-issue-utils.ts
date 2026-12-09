@@ -136,6 +136,21 @@ export function isEligibleTaskItem(taskItemNode: PMNode): boolean {
  */
 export function resolveTaskItemTarget(doc: PMNode, pos: number): TaskItemTarget | null {
   const clamped = Math.max(0, Math.min(pos, doc.content.size));
+  // When `posAtCoords` lands on the start boundary of a nested `taskItem`
+  // (e.g. hovering its checkbox), resolve that child directly instead of
+  // walking up to its parent `taskItem`.
+  const directNode = doc.nodeAt(clamped);
+  if (directNode && directNode.type.name === "taskItem") {
+    const firstChild = directNode.firstChild;
+    if (firstChild && firstChild.isTextblock) {
+      return {
+        pos: clamped,
+        node: directNode,
+        paragraphPos: clamped + 1,
+        paragraphNode: firstChild,
+      };
+    }
+  }
   const $pos = doc.resolve(clamped);
   for (let depth = $pos.depth; depth >= 1; depth--) {
     const node = $pos.node(depth);
@@ -193,7 +208,7 @@ export function buildDocBacklinkMarkdown({
 }): string {
   const safeTitle = escapeMarkdownLabel(docTitle.trim() || docId);
   const mention = `[${safeTitle}](mention://doc/${docId})`;
-  const line = backlinkTemplate.replace("{{doc}}", mention);
+  const line = backlinkTemplate.replace("{{doc}}", () => mention);
   const trimmedQuote = quoteText?.trim();
   if (!trimmedQuote) return line;
   const quoted = trimmedQuote

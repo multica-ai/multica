@@ -243,9 +243,10 @@ export function DocInlineIssueCreate({
       }
     };
 
+    const editorDom = editor.view.dom;
     container.addEventListener("mousemove", onMove);
     container.addEventListener("mouseleave", hideSoon);
-    editor.view.dom.addEventListener("keydown", hide);
+    editorDom.addEventListener("keydown", hide);
     editor.on("update", hide);
     editor.on("selectionUpdate", onSelectionUpdate);
 
@@ -254,31 +255,49 @@ export function DocInlineIssueCreate({
       cancelHide();
       container.removeEventListener("mousemove", onMove);
       container.removeEventListener("mouseleave", hideSoon);
-      editor.view.dom.removeEventListener("keydown", hide);
+      editorDom.removeEventListener("keydown", hide);
       editor.off("update", hide);
       editor.off("selectionUpdate", onSelectionUpdate);
     };
   }, [editor, containerRef]);
 
   // Keep tracked positions mapped across concurrent transactions (Yjs / typing).
+  // If a collaborator deletes the tracked task item or selection outright, drop
+  // the target rather than letting it drift onto a sibling row.
   useEffect(() => {
     const onTransaction = ({
       transaction,
     }: {
-      transaction: { docChanged: boolean; mapping: { map: (pos: number, assoc?: number) => number } };
+      transaction: {
+        docChanged: boolean;
+        mapping: {
+          mapResult: (pos: number, assoc?: number) => { pos: number; deleted: boolean };
+        };
+      };
     }) => {
       const current = trackedRef.current;
       if (!current || !transaction.docChanged) return;
       if (current.kind === "task-item") {
+        const mapped = transaction.mapping.mapResult(current.taskItemPos, 1);
+        if (mapped.deleted) {
+          trackedRef.current = null;
+          return;
+        }
         trackedRef.current = {
           ...current,
-          taskItemPos: transaction.mapping.map(current.taskItemPos, 1),
+          taskItemPos: mapped.pos,
         };
       } else {
+        const mappedFrom = transaction.mapping.mapResult(current.from, 1);
+        const mappedTo = transaction.mapping.mapResult(current.to, -1);
+        if ((mappedFrom.deleted && mappedTo.deleted) || mappedFrom.pos >= mappedTo.pos) {
+          trackedRef.current = null;
+          return;
+        }
         trackedRef.current = {
           ...current,
-          from: transaction.mapping.map(current.from, 1),
-          to: transaction.mapping.map(current.to, -1),
+          from: mappedFrom.pos,
+          to: mappedTo.pos,
         };
       }
     };
@@ -348,12 +367,12 @@ export function DocInlineIssueCreate({
 
   const handleCreated = useCallback(
     (issue: Issue) => {
-      const target = trackedRef.current ?? session;
+      const target = trackedRef.current;
       if (!target) return;
-      applyCreatedIssue(target, issue);
       trackedRef.current = null;
+      applyCreatedIssue(target, issue);
     },
-    [applyCreatedIssue, session],
+    [applyCreatedIssue],
   );
 
   const handleOpenFullForm = useCallback(
@@ -382,10 +401,14 @@ export function DocInlineIssueCreate({
         assignee_type: draft.assigneeType ?? null,
         assignee_id: draft.assigneeId ?? null,
         on_created: (created: Issue) => {
-          const latestTarget = trackedRef.current ?? current;
-          applyCreatedIssue(latestTarget, created);
+          // Consume the handoff strictly once: if "Create another" (keepOpen)
+          // is enabled in CreateIssueDialog, subsequent creates must not reuse
+          // the stale range and overwrite the newly inserted chip or prose.
+          if (!handedOffRef.current || !trackedRef.current) return;
+          const target = trackedRef.current;
           handedOffRef.current = false;
           trackedRef.current = null;
+          applyCreatedIssue(target, created);
         },
       });
     },

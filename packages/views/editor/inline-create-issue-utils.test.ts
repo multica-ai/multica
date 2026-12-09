@@ -95,6 +95,12 @@ describe("inline-create-issue-utils", () => {
     const target = resolveTaskItemTarget(editor.state.doc, childTextPos);
     expect(target).not.toBeNull();
     expect(extractTaskItemPlainText(target!.node)).toBe("Child item");
+
+    // Hovering right on the nested taskItem's boundary position also resolves
+    // the child directly rather than walking up to its parent.
+    const boundaryTarget = resolveTaskItemTarget(editor.state.doc, target!.pos);
+    expect(boundaryTarget?.pos).toBe(target!.pos);
+    expect(extractTaskItemPlainText(boundaryTarget!.node)).toBe("Child item");
     editor.destroy();
   });
 
@@ -234,5 +240,12 @@ describe("inline-create-issue-utils", () => {
         quoteText: "Line 1\nLine 2",
       }),
     ).toBe("Created from doc [Sprint 14](mention://doc/doc-1).\n\n> Line 1\n> Line 2");
+    expect(
+      buildDocBacklinkMarkdown({
+        docId: "doc-1",
+        docTitle: "Q4 $& $$ Budget",
+        backlinkTemplate: "Created from doc {{doc}}.",
+      }),
+    ).toBe("Created from doc [Q4 $& $$ Budget](mention://doc/doc-1).");
   });
 });

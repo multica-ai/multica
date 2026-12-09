@@ -346,14 +346,17 @@
 
 /* Leading issue chip in a task item followed by text: collapse to key-only
    (status icon + identifier) so the task text is not repeated inside the chip.
-   When the chip is the only content of the task item, the full title stays. */
-.rich-text-editor [data-task-prefix-chip="true"] span.issue-mention > :nth-child(3),
+   When the chip is the only content of the task item, the full title stays.
+   Scope the first selector to `span[data-task-prefix-chip]` (the editor's
+   mention node decoration) so it never leaks to `li.task-list-item`'s
+   remaining sibling chips or nested sublists in ReadonlyContent. */
+.rich-text-editor span[data-task-prefix-chip="true"] span.issue-mention > :nth-child(3),
 .rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type span.issue-mention > :nth-child(3),
 .rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type span.issue-mention > :nth-child(3) {
   display: none;
 }
 
-.rich-text-editor [data-task-prefix-chip="true"] span.issue-mention,
+.rich-text-editor span[data-task-prefix-chip="true"] span.issue-mention,
 .rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type span.issue-mention,
 .rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type span.issue-mention {
   margin-inline-start: 0;

@@ -258,6 +258,7 @@ describe("EditorBubbleMenu accessibility", () => {
 
     fireEvent.click(createBtn);
     expect(onCreateIssue).toHaveBeenCalledTimes(1);
+    expect(editor.commands.setTextSelection).toHaveBeenCalledWith(2);
 
     // Code block hides Create issue while keeping Comment
     formatState.codeBlock = true;
