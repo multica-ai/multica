@@ -404,12 +404,16 @@ func runRepoRemove(cmd *cobra.Command, args []string) error {
 func runRepoCheckout(cmd *cobra.Command, args []string) error {
 	repoURL := args[0]
 
-	if repoCheckoutNoSparse && len(repoCheckoutSparsePaths) > 0 {
+	sparsePathsChanged := cmd != nil && cmd.Flags().Changed("sparse-paths")
+	if repoCheckoutNoSparse && (len(repoCheckoutSparsePaths) > 0 || sparsePathsChanged) {
 		return fmt.Errorf("--no-sparse cannot be combined with --sparse-paths")
 	}
 	sparsePaths, err := util.NormalizeSparsePaths(repoCheckoutSparsePaths)
 	if err != nil {
 		return err
+	}
+	if sparsePathsChanged && len(sparsePaths) == 0 {
+		return fmt.Errorf("--sparse-paths requires at least one directory (use --no-sparse for a full checkout)")
 	}
 
 	daemonPort := os.Getenv("MULTICA_DAEMON_PORT")

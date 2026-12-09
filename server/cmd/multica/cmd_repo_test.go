@@ -477,6 +477,17 @@ func TestRunRepoCheckoutForwardsSparseOptionsAndRejectsInvalid(t *testing.T) {
 	if err := runRepoCheckout(&cobra.Command{}, []string{"https://github.com/org/mono.git"}); err == nil || !strings.Contains(err.Error(), "invalid sparse checkout path") {
 		t.Fatalf("expected invalid path error, got %v", err)
 	}
+
+	// Explicitly passing empty --sparse-paths "" fails locally instead of silently falling back.
+	emptyFlagCmd := &cobra.Command{}
+	emptyFlagCmd.Flags().StringSliceVar(&repoCheckoutSparsePaths, "sparse-paths", nil, "")
+	if err := emptyFlagCmd.Flags().Set("sparse-paths", ""); err != nil {
+		t.Fatal(err)
+	}
+	repoCheckoutNoSparse = false
+	if err := runRepoCheckout(emptyFlagCmd, []string{"https://github.com/org/mono.git"}); err == nil || !strings.Contains(err.Error(), "--sparse-paths requires at least one directory") {
+		t.Fatalf("expected empty --sparse-paths error, got %v", err)
+	}
 }
 
 func TestRepoCheckoutSparseNotice(t *testing.T) {
