@@ -60,7 +60,7 @@ func transcriptOwnershipLine(t *testing.T, cwd string) []byte {
 }
 
 func TestClaudeOrphanSessionsRequireRecordedOwnership(t *testing.T) {
-	for _, scenario := range []string{"owned", "missing_cwd", "malformed", "wrong_project", "mixed_sessions", "live_task", "linked_transcript", "linked_workspace"} {
+	for _, scenario := range []string{"owned", "missing_cwd", "malformed", "wrong_project", "mixed_sessions", "live_task", "linked_transcript", "linked_workspace", "dangling_workspace_link", "dangling_task_link", "internal_dir"} {
 		t.Run(scenario, func(t *testing.T) {
 			base := t.TempDir()
 			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
@@ -68,6 +68,9 @@ func TestClaudeOrphanSessionsRequireRecordedOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			cwd := filepath.Join(root, "ws", "gone", "workdir")
+			if scenario == "internal_dir" {
+				cwd = filepath.Join(root, ".repos", "gone", "workdir")
+			}
 			dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
@@ -92,6 +95,17 @@ func TestClaudeOrphanSessionsRequireRecordedOwnership(t *testing.T) {
 			case "live_task":
 				if err := os.MkdirAll(filepath.Dir(cwd), 0o700); err != nil {
 					t.Fatal(err)
+				}
+			case "dangling_workspace_link":
+				if err := os.Symlink(filepath.Join(base, "unmounted"), filepath.Join(root, "ws")); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			case "dangling_task_link":
+				if err := os.Mkdir(filepath.Join(root, "ws"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(base, "unmounted"), filepath.Join(root, "ws", "gone")); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
 				}
 			case "linked_workspace":
 				outside := filepath.Join(base, "personal")
@@ -146,6 +160,58 @@ func TestClaudeOrphanSessionsRequireRecordedOwnership(t *testing.T) {
 			}
 			if want == 0 && err != nil {
 				t.Errorf("ambiguous transcript removed: %v", err)
+			}
+		})
+	}
+}
+
+func TestClaudeOrphanSessionsSweepBudgetStopsInspection(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		bytes     int64
+		dirs      int
+		wantFound int
+	}{
+		{name: "unbounded", bytes: 1 << 20, dirs: 100, wantFound: 3},
+		{name: "dir_cap", bytes: 1 << 20, dirs: 2, wantFound: 2},
+		{name: "byte_cap", bytes: 8, dirs: 100, wantFound: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldBytes, oldDirs := claudeOwnershipMaxBytesPerSweep, claudeOwnershipMaxDirsPerSweep
+			claudeOwnershipMaxBytesPerSweep, claudeOwnershipMaxDirsPerSweep = tc.bytes, tc.dirs
+			t.Cleanup(func() {
+				claudeOwnershipMaxBytesPerSweep, claudeOwnershipMaxDirsPerSweep = oldBytes, oldDirs
+			})
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			old := now.Add(-20 * 24 * time.Hour)
+			for _, task := range []string{"a", "b", "c"} {
+				cwd := filepath.Join(root, "ws", task, "workdir")
+				dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				file := filepath.Join(dir, "session.jsonl")
+				if err := os.WriteFile(file, transcriptOwnershipLine(t, cwd), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				for _, p := range []string{file, dir} {
+					if err := os.Chtimes(p, old, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+			if count != tc.wantFound {
+				t.Errorf("preview count = %d, want %d", count, tc.wantFound)
+			}
+			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+			if removed != tc.wantFound {
+				t.Errorf("removed = %d, want %d", removed, tc.wantFound)
 			}
 		})
 	}
