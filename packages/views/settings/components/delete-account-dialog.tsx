@@ -121,6 +121,7 @@ function DeleteAccountFlow({
   const [cooldown, setCooldown] = useState(0);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeShakeKey, setCodeShakeKey] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -166,6 +167,7 @@ function DeleteAccountFlow({
       case "invalid_code":
         setCode("");
         setCodeError(t(($) => $.account.delete.dialog.code_invalid));
+        setCodeShakeKey((k) => k + 1);
         return;
       case "rate_limited":
         if (request === "send") {
@@ -174,6 +176,7 @@ function DeleteAccountFlow({
           return;
         }
         setCode("");
+        setCodeShakeKey((k) => k + 1);
         setCodeError(
           failure.retryAfterMs != null
             ? t(($) => $.account.delete.dialog.too_many_attempts_until, {
@@ -301,6 +304,7 @@ function DeleteAccountFlow({
                   }}
                   disabled={deleting}
                   aria-invalid={!!codeError}
+                  invalidShakeKey={codeShakeKey}
                 >
                   <InputOTPGroup>
                     {Array.from({ length: CODE_LENGTH }, (_, index) => (
@@ -312,6 +316,7 @@ function DeleteAccountFlow({
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="tabular-nums"
                   onClick={handleSendCode}
                   disabled={!emailMatches || sendCode.isPending || cooldown > 0 || deleting}
                   aria-busy={sendCode.isPending || undefined}
