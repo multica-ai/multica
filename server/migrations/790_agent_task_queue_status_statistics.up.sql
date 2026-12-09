@@ -1,0 +1,25 @@
+-- Enlarge the ANALYZE sample for agent_task_queue so it reliably sees the
+-- in-flight rows that the active-status partial indexes cover
+-- (idx_agent_task_queue_runtime_active from 606, idx_agent_task_queue_agent_active
+-- from 789).
+--
+-- ANALYZE sets a partial index's pg_class.reltuples to the fraction of sampled
+-- heap rows that match its predicate, scaled to the table. In-flight tasks are
+-- a tiny fraction of a queue table that keeps all of its history, so the
+-- default sample (300 x default_statistics_target = 30,000 rows) can contain
+-- none of them. The planner then believes both partial indexes are empty,
+-- costs them identically, and may pick the runtime index for a per-agent
+-- lookup, scanning every in-flight task instead of one agent's. A new index
+-- alone does not fix that: its reltuples comes from the same sample.
+--
+-- The per-column target raises the sample to 300 x 5000 = 1.5M rows, which
+-- makes an empty in-flight sample practically impossible. It applies to every
+-- later ANALYZE, including autovacuum's, which now reads a larger sample of
+-- this table. Both statements take SHARE UPDATE EXCLUSIVE, which does not
+-- block reads or writes.
+--
+-- Separate file because 789 must stay a single-statement concurrent build.
+-- The ANALYZE refreshes reltuples for both partial indexes now instead of
+-- waiting for autovacuum's next analyze of the table.
+ALTER TABLE agent_task_queue ALTER COLUMN status SET STATISTICS 5000;
+ANALYZE agent_task_queue;
