@@ -679,6 +679,85 @@ func (q *Queries) ListTaskSupplementsByCommentIDs(ctx context.Context, arg ListT
 	return items, nil
 }
 
+const listUnansweredSteeredMemberComments = `-- name: ListUnansweredSteeredMemberComments :many
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id FROM comment c
+JOIN task_supplement s
+  ON s.comment_id = c.id
+ AND s.task_id = $1
+ AND s.workspace_id = c.workspace_id
+WHERE c.issue_id = $2
+  AND c.author_type = 'member'
+  AND c.deleted_at IS NULL
+  AND s.status = 'delivered'
+  AND s.delivered_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM comment answered
+      WHERE answered.issue_id = c.issue_id
+        AND answered.source_task_id = s.task_id
+        AND answered.author_type = 'agent'
+        AND answered.deleted_at IS NULL
+        AND answered.created_at >= s.delivered_at
+  )
+ORDER BY c.created_at ASC, c.id ASC
+`
+
+type ListUnansweredSteeredMemberCommentsParams struct {
+	TaskID  pgtype.UUID `json:"task_id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+// Member guidance delivered to one run after which that run posted no comment
+// at all. A member comment that steers a running turn is bound to the turn and
+// is skipped by completion reconciliation (ListReconcilableCommentsForIssueSince),
+// on the assumption that the turn answers it. When the guidance lands while the
+// agent is only writing its final answer, the turn can end without acting on
+// it and without replying, so nothing answers the member. Completion replays
+// these like an ordinary reply. A receipt without delivered_at cannot be
+// ordered against the run's comments and is left alone.
+func (q *Queries) ListUnansweredSteeredMemberComments(ctx context.Context, arg ListUnansweredSteeredMemberCommentsParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listUnansweredSteeredMemberComments, arg.TaskID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Content,
+			&i.Type,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+			&i.WorkspaceID,
+			&i.ResolvedAt,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.SourceTaskID,
+			&i.QuickActionID,
+			&i.ViaPluginID,
+			&i.Revision,
+			&i.RecoverySettledAt,
+			&i.DeletedAt,
+			&i.SuppressedAgentIds,
+			&i.PinnedAt,
+			&i.PinnedByType,
+			&i.PinnedByID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUndeliveredTaskSupplementCommentIDs = `-- name: ListUndeliveredTaskSupplementCommentIDs :many
 SELECT comment_id FROM task_supplement
 WHERE task_id = $1 AND status <> 'delivered'

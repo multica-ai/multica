@@ -326,3 +326,32 @@ FOR UPDATE;
 -- name: DeleteTaskSupplementByComment :exec
 DELETE FROM task_supplement
 WHERE comment_id = @comment_id AND workspace_id = @workspace_id;
+
+-- name: ListUnansweredSteeredMemberComments :many
+-- Member guidance delivered to one run after which that run posted no comment
+-- at all. A member comment that steers a running turn is bound to the turn and
+-- is skipped by completion reconciliation (ListReconcilableCommentsForIssueSince),
+-- on the assumption that the turn answers it. When the guidance lands while the
+-- agent is only writing its final answer, the turn can end without acting on
+-- it and without replying, so nothing answers the member. Completion replays
+-- these like an ordinary reply. A receipt without delivered_at cannot be
+-- ordered against the run's comments and is left alone.
+SELECT c.* FROM comment c
+JOIN task_supplement s
+  ON s.comment_id = c.id
+ AND s.task_id = @task_id
+ AND s.workspace_id = c.workspace_id
+WHERE c.issue_id = @issue_id
+  AND c.author_type = 'member'
+  AND c.deleted_at IS NULL
+  AND s.status = 'delivered'
+  AND s.delivered_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM comment answered
+      WHERE answered.issue_id = c.issue_id
+        AND answered.source_task_id = s.task_id
+        AND answered.author_type = 'agent'
+        AND answered.deleted_at IS NULL
+        AND answered.created_at >= s.delivered_at
+  )
+ORDER BY c.created_at ASC, c.id ASC;
