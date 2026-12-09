@@ -68,10 +68,14 @@ func (c *controller) finish(cmd *exec.Cmd) error {
 	if err := signalGroup(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && !onlyExitingMembers(err) {
 		return err
 	}
+	// Keep killing rather than only probing: when group signals are denied,
+	// members are found by a /proc scan, and one forked after that scan is
+	// only reached by a later pass. SIGKILL is harmless to zombies, and an
+	// empty group still answers ESRCH.
 	deadline := time.Now().Add(processTreeFinishTimeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		lastErr = signalGroup(pid, 0)
+		lastErr = signalGroup(pid, syscall.SIGKILL)
 		if errors.Is(lastErr, syscall.ESRCH) {
 			return nil
 		}
@@ -131,10 +135,11 @@ func processGroupMembers(pgid int) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
+	self := os.Getpid()
 	var members []int
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
+		if err != nil || pid == self {
 			continue
 		}
 		stat, err := os.ReadFile("/proc/" + entry.Name() + "/stat")

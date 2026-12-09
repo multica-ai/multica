@@ -63,6 +63,22 @@ func TestCombinedOutputCancelsTreeWhenGroupSignalsAreDenied(t *testing.T) {
 	}
 }
 
+func TestCombinedOutputStopsTreeIgnoringSIGTERMWhenGroupSignalsAreDenied(t *testing.T) {
+	denyGroupSignals(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err := CombinedOutput(ctx,
+		exec.Command("sh", "-c", "trap '' TERM; sleep 30 & wait"), 250*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CombinedOutput error = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("CombinedOutput took %s, want SIGKILL fallback after the graceful stop", elapsed)
+	}
+}
+
 func TestStatProcessGroup(t *testing.T) {
 	t.Parallel()
 
