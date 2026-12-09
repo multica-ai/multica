@@ -175,4 +175,18 @@ capacity_config="$(
 )"
 require_rendered_value "$capacity_config" 'MULTICA_CLOUD_URL: "https://multica-cloud.internal"'
 
+digest="sha256:$(printf '%064d' 1)"
+images=$(helm template multica "$CHART_DIR" --set collab.enabled=true \
+  --set-string "images.backend.digest=$digest,images.frontend.tag=edge,images.collab.digest=$digest,images.postgres.digest=$digest")
+require_rendered_value "$images" "ghcr.io/multica-ai/multica-backend@$digest"
+require_rendered_value "$images" 'ghcr.io/multica-ai/multica-web:edge'
+require_rendered_value "$images" "ghcr.io/multica-ai/multica-collab@$digest"
+require_rendered_value "$images" "pgvector/pgvector@$digest"
+for image in backend frontend collab postgres; do
+  if helm template multica "$CHART_DIR" --set-string "images.$image.digest=sha256:bad" >/dev/null 2>&1; then
+    echo "Invalid $image digest rendered successfully"
+    exit 1
+  fi
+done
+
 echo "helm config rendering ok"

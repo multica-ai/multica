@@ -39,7 +39,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: "{{ .Values.images.postgres.repository }}:{{ .Values.images.postgres.tag }}"
+          image: {{ include "multica.imageRef" (dict "repository" .Values.images.postgres.repository "tag" .Values.images.postgres.tag "digest" .Values.images.postgres.digest) | quote }}
           imagePullPolicy: {{ .Values.images.postgres.pullPolicy }}
           ports:
             - containerPort: 5432
