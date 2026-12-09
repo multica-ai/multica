@@ -1,3 +1,4 @@
+import type { CompletedDownload } from "../shared/saved-download";
 import { ElectronAPI } from "@electron-toolkit/preload";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
 import type { NavigationGesture } from "../shared/navigation-gestures";
@@ -101,6 +102,8 @@ interface DesktopAPI {
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;
+  onDownloadComplete: (listener: (download: CompletedDownload) => void) => () => void;
+  revealDownload: (id: string) => Promise<void>;
   /** Hide macOS traffic lights for full-screen modals; restore when false. */
   setImmersiveMode: (immersive: boolean) => Promise<void>;
   /** Show a native OS notification for an inbox item or chat reply. */

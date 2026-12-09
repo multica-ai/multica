@@ -61,6 +61,7 @@
     "download_failed": "Couldn't fetch a download link. Try again in a moment.",
     "preparing_download": "Preparing file...",
     "download_ready": "{{filename}} is ready",
+    "show_in_folder": "Show in folder",
     "save_file": "Save",
     "copy_contents": "Copy contents",
     "contents_copied": "Contents copied",

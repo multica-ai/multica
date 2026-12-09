@@ -25,6 +25,7 @@ import { setupLocalDirectory } from "./local-directory";
 import { setupThemeFolder } from "./theme-folder";
 import { setupVoiceInput } from "./voice";
 import { configureLinuxFileDialogs } from "./linux-file-dialog";
+import { trackSavedDownload, revealSavedDownload } from "./saved-download";
 import { openExternalSafely, downloadURLSafely } from "./external-url";
 import { installContextMenu } from "./context-menu";
 import { devToolbarPreferencesPath, installDevToolbarToggle } from "./dev-toolbar-toggle";
@@ -151,7 +152,8 @@ function installDownloadSaveDialogHandler(window: BrowserWindow): void {
   const { session } = window.webContents;
   if (downloadDialogSessions.has(session)) return;
   downloadDialogSessions.add(session);
-  session.on("will-download", (_event, item) => {
+  session.on("will-download", (_event, item, owner) => {
+    if (owner && BrowserWindow.fromWebContents(owner)) trackSavedDownload(item, owner);
     item.setSaveDialogOptions({
       defaultPath: join(app.getPath("downloads"), item.getFilename()),
     });
@@ -1012,6 +1014,8 @@ if (!gotTheLock) {
       createIssueWindow(context);
       return { ok: true } as const;
     });
+
+    ipcMain.handle("file:reveal-download", (event, id: string) => revealSavedDownload(event.sender, id));
 
     ipcMain.handle("file:download-url", (event, url: string) => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender);
