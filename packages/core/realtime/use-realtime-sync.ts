@@ -99,6 +99,7 @@ import {
   QUICK_ACTIONS_PENDING_TIMEOUT_MS,
 } from "../chat/queries";
 import { useChatStore } from "../chat";
+import { refetchChatSessionsAfterCommit } from "../chat/session-list";
 import { connectedAppsKeys } from "../connected-apps/queries";
 import { upsertChatMessageToCaches } from "../chat/message-cache";
 import {
@@ -2164,7 +2165,11 @@ export function useRealtimeSync(
       const payload = p as ChatSessionCreatedPayload;
       chatWsLogger.info("chat:session_created (global)", payload);
       if (payload.workspace_id !== getCurrentWsId()) return;
-      invalidateSessionLists();
+      // A bare invalidate joins a sessions-list request that is already in
+      // flight. If that request started before this session was committed,
+      // its stale response wins and staleTime: Infinity keeps the new row
+      // hidden. Cancel first so the refetch starts after the commit.
+      void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(payload.workspace_id));
     });
 
     // chat:session_updated fires after the creator renames, pins, or archives
