@@ -367,7 +367,10 @@
       "title": "减少动态效果",
       "description": "关闭动画和过渡效果。未开启此选项时，仍遵循系统设置。"
     },
-    "stable_status_colors": "切换主题时保留默认任务状态颜色",
+    "stable_status_colors": {
+      "title": "切换主题时保留默认任务状态颜色",
+      "description": "内置状态使用默认主题的颜色，自定义状态保留各自的颜色。"
+    },
     "high_contrast": {
       "title": "提高对比度",
       "description": "次要文字更深，边框更明显。"

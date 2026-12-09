@@ -153,7 +153,8 @@ export function useSettingsSearchIndex(
       {
         tab: "appearance",
         anchor: "stable-status-colors",
-        title: t(($) => $.appearance.stable_status_colors),
+        title: t(($) => $.appearance.stable_status_colors.title),
+        description: t(($) => $.appearance.stable_status_colors.description),
       },
       {
         tab: "appearance",

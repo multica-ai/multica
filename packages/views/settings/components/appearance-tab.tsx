@@ -1204,13 +1204,14 @@ function LayoutSection() {
           />
         </SettingsRow>
         <SettingsRow
-          label={t(($) => $.appearance.stable_status_colors)}
+          label={t(($) => $.appearance.stable_status_colors.title)}
+          description={t(($) => $.appearance.stable_status_colors.description)}
           anchor="stable-status-colors"
         >
           <Switch
             checked={stableStatusColors}
             onCheckedChange={(checked) => set({ stableStatusColors: checked })}
-            aria-label={t(($) => $.appearance.stable_status_colors)}
+            aria-label={t(($) => $.appearance.stable_status_colors.title)}
           />
         </SettingsRow>
         <SettingsRow
