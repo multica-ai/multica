@@ -31,7 +31,7 @@ const (
 // opt-in), while a GitHub App installation links only while the workspace's
 // GitHub and auto-link settings are on.
 func (h *Handler) prAutoLinkStatus(ctx context.Context, ws db.Workspace) (prAutoLinkResponse, error) {
-	if h.isVCSAvailable() {
+	if h.isVCSAvailable(ctx) {
 		conns, err := h.Queries.ListVCSConnectionsByWorkspace(ctx, ws.ID)
 		if err != nil {
 			return prAutoLinkResponse{}, err
