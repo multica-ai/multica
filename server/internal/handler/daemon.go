@@ -83,6 +83,12 @@ func (h *Handler) requireDaemonWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		return true
 	}
 
+	// Workspace-bound PAT: refuse any daemon route targeting a different workspace.
+	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" && pat.WorkspaceID != workspaceID {
+		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+		return false
+	}
+
 	// PAT/JWT fallback: check membership cache before hitting DB.
 	userID := requestUserID(r)
 	if userID != "" && !isTaskTokenRequest(r) {

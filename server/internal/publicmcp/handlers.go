@@ -455,7 +455,9 @@ func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, 
 		params.Set("project_id", projectID)
 		params.Set("limit", strconv.Itoa(maxIssues))
 		if !includeClosed {
-			params.Set("open_only", "true")
+			// Use status_categories rather than open_only=true so the backend
+			// applies limit/offset pagination and avoids unbounded full scans.
+			params.Set("status_categories", "unstarted,started")
 		}
 		var resp struct {
 			Issues []map[string]any `json:"issues"`
@@ -537,7 +539,9 @@ func (s *Service) handleListIssues(ctx context.Context, cc *callContext, ws work
 		params.Set("assignee_id", v)
 	}
 	if boolArg(args, "open_only", false) {
-		params.Set("open_only", "true")
+		// Use status_categories so limit, offset, status, and priority filters
+		// are all honored together (the backend's open_only shortcut ignores them).
+		params.Set("status_categories", "unstarted,started")
 	}
 	limit := clampInt(intArg(args, "limit", 25), 1, 50)
 	offset := clampInt(intArg(args, "offset", 0), 0, 10000)
@@ -701,7 +705,7 @@ func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext
 		}
 		squads = make([]map[string]any, 0, len(raw))
 		for _, sq := range raw {
-			squads = append(squads, pickFields(sq, "id", "name", "description", "leader_agent_id", "member_count"))
+			squads = append(squads, pickFields(sq, "id", "name", "description", "leader_id", "member_count"))
 		}
 		return nil
 	})
@@ -765,16 +769,36 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 	}
 
 	payload := map[string]any{}
+	nullableFields := map[string]bool{
+		"project_id":      true,
+		"parent_issue_id": true,
+		"assignee_type":   true,
+		"assignee_id":     true,
+	}
 	for _, field := range []string{"title", "status", "priority", "project_id", "parent_issue_id", "assignee_type", "assignee_id", "description"} {
-		if _, exists := args[field]; exists {
-			payload[field] = args[field]
+		if val, exists := args[field]; exists {
+			if nullableFields[field] {
+				if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {
+					payload[field] = nil
+					continue
+				}
+			}
+			payload[field] = val
 		}
 	}
 	if _, exists := args["description_base_revision"]; exists {
 		payload["description_base_revision"] = intArg(args, "description_base_revision", 0)
 	}
 	if _, exists := args["expected_revision"]; exists {
-		payload["expected_revision"] = intArg(args, "expected_revision", 0)
+		expectedRev := intArg(args, "expected_revision", 0)
+		// If step 1 (/description/edits) ran and bumped revision in the same
+		// call, carry forward its updated revision so step 2 does not self-409.
+		if updated != nil {
+			if newRev := intVal(updated["revision"]); newRev > 0 {
+				expectedRev = newRev
+			}
+		}
+		payload["expected_revision"] = expectedRev
 	}
 
 	if len(payload) == 0 && updated == nil {
@@ -990,6 +1014,19 @@ func boolArg(args map[string]any, key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+func intVal(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 func intArg(args map[string]any, key string, fallback int) int {

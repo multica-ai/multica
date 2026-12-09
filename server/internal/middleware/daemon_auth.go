@@ -235,6 +235,12 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 					}
 					r.Header.Set("X-User-ID", entry.UserID)
 					ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
+					ctx = WithPersonalAccessToken(ctx, PATAuth{
+						UserID:      entry.UserID,
+						TokenPrefix: entry.TokenPrefix,
+						Scopes:      entry.Scopes,
+						WorkspaceID: entry.WorkspaceID,
+					})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -285,6 +291,12 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				go queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
 
 				ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
+				ctx = WithPersonalAccessToken(ctx, PATAuth{
+					UserID:      userID,
+					TokenPrefix: pat.TokenPrefix,
+					Scopes:      pat.Scopes,
+					WorkspaceID: wsID,
+				})
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}

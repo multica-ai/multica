@@ -101,6 +101,14 @@ const nextConfig: NextConfig = {
               destination: `${remoteApiUrl}/health`,
             },
             {
+              source: "/mcp",
+              destination: `${remoteApiUrl}/mcp`,
+            },
+            {
+              source: "/w/:slug/mcp",
+              destination: `${remoteApiUrl}/w/:slug/mcp`,
+            },
+            {
               source: "/auth/:path*",
               destination: `${remoteApiUrl}/auth/:path*`,
             },

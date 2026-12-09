@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -211,6 +212,8 @@ func (h *Handler) ListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	boundWorkspaceID := ""
 	if r.Header.Get("X-Actor-Source") == "task_token" {
 		boundWorkspaceID = r.Header.Get("X-Workspace-ID")
+	} else if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
+		boundWorkspaceID = pat.WorkspaceID
 	}
 
 	resp := make([]WorkspaceResponse, 0, len(workspaces))

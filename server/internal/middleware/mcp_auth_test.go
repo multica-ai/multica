@@ -65,6 +65,34 @@ func TestDaemonAuth_RejectsMCPScopedPAT(t *testing.T) {
 	}
 }
 
+func TestDaemonAuth_AttachesWorkspaceBoundPATContext(t *testing.T) {
+	rawToken := "mul_full_ws_bound_daemon_123456"
+	hash := auth.HashToken(rawToken)
+
+	rdb, mock := redismock.NewClientMock()
+	cache := auth.NewPATCache(rdb)
+	mock.ExpectGet("mul:auth:pat:v3:" + hash).SetVal(`{"u":"user-1","p":"mul_full_ws_","s":["full"],"w":"ws-locked"}`)
+
+	var gotPAT PATAuth
+	var hasPAT bool
+	h := DaemonAuth(nil, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPAT, hasPAT = PersonalAccessTokenFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/daemon/workspaces", nil)
+	req.Header.Set("Authorization", "Bearer "+rawToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !hasPAT || gotPAT.WorkspaceID != "ws-locked" {
+		t.Fatalf("expected PATAuth with WorkspaceID=ws-locked in context, got (%+v, %v)", gotPAT, hasPAT)
+	}
+}
+
 func TestMCPAuth_EnforcesPATOnlyAndStampsMCPActorSource(t *testing.T) {
 	t.Run("rejects missing bearer", func(t *testing.T) {
 		h := MCPAuth(nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -223,13 +223,13 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 	r.Get("/api/agents", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
 		writeJSON(w, http.StatusOK, []map[string]any{
-			{"id": "ag-1", "name": "Lambda", "status": "idle", "custom_env": map[string]string{"SECRET": "should-not-leak"}},
+			{"id": "ag-1", "name": "Coder", "status": "idle", "custom_env": map[string]string{"SECRET": "should-not-leak"}},
 		})
 	})
 	r.Get("/api/squads", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
 		writeJSON(w, http.StatusOK, []map[string]any{
-			{"id": "sq-1", "name": "JSquad", "leader_agent_id": "ag-0", "member_count": 4},
+			{"id": "sq-1", "name": "Engineering Squad", "leader_id": "ag-0", "member_count": 4},
 		})
 	})
 
@@ -528,11 +528,15 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		t.Fatalf("expected deep link on get_doc, got %v", docRes["doc"])
 	}
 
-	// 8. list_agents_and_squads (must NOT leak custom_env!)
+	// 8. list_agents_and_squads (must NOT leak custom_env, and must preserve squad leader_id!)
 	asRes := callTool(toolListAgentsAndSquads, map[string]any{})
 	agent0 := asRes["agents"].([]any)[0].(map[string]any)
 	if _, leaked := agent0["custom_env"]; leaked {
 		t.Fatalf("list_agents_and_squads leaked custom_env")
+	}
+	squad0 := asRes["squads"].([]any)[0].(map[string]any)
+	if squad0["leader_id"] != "ag-0" {
+		t.Fatalf("list_agents_and_squads squad leader_id = %v, want ag-0", squad0["leader_id"])
 	}
 
 	// 9. create_issue
@@ -545,10 +549,13 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		t.Fatalf("unexpected create_issue result: %v", created)
 	}
 
-	// 10. update_issue with description_edits + status
+	// 10. update_issue with description_edits + status + empty-string field clears
 	_ = callTool(toolUpdateIssue, map[string]any{
 		"issue":             "ACM-42",
 		"status":            "in_review",
+		"project_id":        "",
+		"assignee_id":       "",
+		"assignee_type":     "",
 		"description_edits": []map[string]any{{"old_text": "a", "new_text": "b"}},
 	})
 
@@ -579,6 +586,8 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		t.Fatal("expected backend calls")
 	}
 	foundIdem := false
+	foundNullClear := false
+	foundStatusCategories := false
 	for _, c := range calls {
 		if c.ActorSource != "mcp" {
 			t.Fatalf("call %s %s had X-Actor-Source=%q, want mcp", c.Method, c.Path, c.ActorSource)
@@ -589,9 +598,25 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		if c.Path == "/api/issues/ACM-42/comments" && c.IdemKey == "idem-123" {
 			foundIdem = true
 		}
+		if c.Method == http.MethodPut && c.Path == "/api/issues/ACM-42" {
+			if v, ok := c.Body["project_id"]; ok && v == nil {
+				if a, okA := c.Body["assignee_id"]; okA && a == nil {
+					foundNullClear = true
+				}
+			}
+		}
+		if c.Method == http.MethodGet && c.Path == "/api/issues" && strings.Contains(c.Query, "status_categories=unstarted%2Cstarted") {
+			foundStatusCategories = true
+		}
 	}
 	if !foundIdem {
 		t.Fatal("Idempotency-Key header was not forwarded on add_comment")
+	}
+	if !foundNullClear {
+		t.Fatal("update_issue did not convert empty-string project_id/assignee_id to JSON null")
+	}
+	if !foundStatusCategories {
+		t.Fatal("get_project_context did not use status_categories=unstarted,started for bounded open issues")
 	}
 }
 

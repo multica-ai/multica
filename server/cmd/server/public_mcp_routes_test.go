@@ -223,6 +223,157 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 			t.Fatal("private project issue leaked to non-member via MCP list_issues")
 		}
 	}
+
+	// 6. update_issue with empty strings clears project_id and assignee fields cleanly (no 400).
+	_, assignedIssue, assignErr := callMCP(ownerRWToken, "/w/"+wsASlug+"/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      10,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "update_issue",
+			"arguments": map[string]any{
+				"issue":         issueIdent,
+				"assignee_type": "member",
+				"assignee_id":   fx.UserID,
+				"priority":      "high",
+			},
+		},
+	})
+	if assignErr {
+		t.Fatalf("update_issue assign failed: %v", assignedIssue)
+	}
+	_, clearedIssue, clearErr := callMCP(ownerRWToken, "/w/"+wsASlug+"/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      11,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "update_issue",
+			"arguments": map[string]any{
+				"issue":         issueIdent,
+				"project_id":    "",
+				"assignee_type": "",
+				"assignee_id":   "",
+			},
+		},
+	})
+	if clearErr {
+		t.Fatalf("update_issue clear fields failed: %v", clearedIssue)
+	}
+	clearedMap := clearedIssue["issue"].(map[string]any)
+	if clearedMap["project_id"] != nil || clearedMap["assignee_id"] != nil || clearedMap["assignee_type"] != nil {
+		t.Fatalf("expected project_id/assignee_id/assignee_type cleared to nil, got %v", clearedMap)
+	}
+
+	// 7. list_issues with open_only=true still honors limit and priority filters (uses status_categories).
+	fx.Issue(t, "Second high open task", dbfx.Cols{"priority": "high"})
+	_, filteredIssues, filterErr := callMCP(ownerROToken, "/w/"+wsASlug+"/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      12,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "list_issues",
+			"arguments": map[string]any{
+				"open_only": true,
+				"priority":  "high",
+				"limit":     1,
+			},
+		},
+	})
+	if filterErr {
+		t.Fatalf("list_issues open_only+priority+limit failed: %v", filteredIssues)
+	}
+	if got := filteredIssues["issues"].([]any); len(got) != 1 {
+		t.Fatalf("expected limit=1 open high issue, got %d (%v)", len(got), got)
+	}
+
+	// 8. list_agents_and_squads preserves squad leader_id from real SquadResponse.
+	rt := fx.Runtime(t, "MCP Test Runtime")
+	leaderAgent := fx.Agent(t, "Squad Leader", rt)
+	q := db.New(testPool)
+	if _, err := q.CreateSquad(context.Background(), db.CreateSquadParams{
+		WorkspaceID: parseUUID(wsA),
+		Name:        "Core Engineering",
+		LeaderID:    parseUUID(leaderAgent),
+		CreatorID:   parseUUID(fx.UserID),
+	}); err != nil {
+		t.Fatalf("create squad: %v", err)
+	}
+	_, asPayload, asErr := callMCP(ownerROToken, "/w/"+wsASlug+"/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      13,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "list_agents_and_squads", "arguments": map[string]any{}},
+	})
+	if asErr {
+		t.Fatalf("list_agents_and_squads failed: %v", asPayload)
+	}
+	squads := asPayload["squads"].([]any)
+	if len(squads) == 0 || squads[0].(map[string]any)["leader_id"] != leaderAgent {
+		t.Fatalf("expected squad leader_id=%q, got %v", leaderAgent, squads)
+	}
+
+	// 9. Workspace-bound full PAT isolation: cannot mint unrestricted tokens, cross Daemon workspaces, or cross WS workspaces.
+	wsALockedFull := mintScopedPATDirect(t, fx.UserID, []string{auth.PATScopeFull}, wsA)
+
+	// 9a. Cannot mint a new unrestricted PAT or session JWT.
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/tokens", `{"name":"escalated"}`},
+		{"/api/cli-token", `{}`},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+wsALockedFull)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("workspace-locked full PAT on POST %s: status = %d, want 403 (body: %s)", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 9b. Daemon routes: wsB denied (403), wsA allowed (200), /api/daemon/workspaces filtered to wsA only.
+	reqDaemonB := httptest.NewRequest(http.MethodGet, "/api/daemon/workspaces/"+wsB+"/repos", nil)
+	reqDaemonB.Header.Set("Authorization", "Bearer "+wsALockedFull)
+	recDaemonB := httptest.NewRecorder()
+	router.ServeHTTP(recDaemonB, reqDaemonB)
+	if recDaemonB.Code != http.StatusForbidden {
+		t.Fatalf("workspace-locked full PAT on daemon wsB: status = %d, want 403 (body: %s)", recDaemonB.Code, recDaemonB.Body.String())
+	}
+
+	reqDaemonA := httptest.NewRequest(http.MethodGet, "/api/daemon/workspaces/"+wsA+"/repos", nil)
+	reqDaemonA.Header.Set("Authorization", "Bearer "+wsALockedFull)
+	recDaemonA := httptest.NewRecorder()
+	router.ServeHTTP(recDaemonA, reqDaemonA)
+	if recDaemonA.Code != http.StatusOK {
+		t.Fatalf("workspace-locked full PAT on daemon wsA: status = %d, want 200 (body: %s)", recDaemonA.Code, recDaemonA.Body.String())
+	}
+
+	reqDaemonList := httptest.NewRequest(http.MethodGet, "/api/daemon/workspaces", nil)
+	reqDaemonList.Header.Set("Authorization", "Bearer "+wsALockedFull)
+	recDaemonList := httptest.NewRecorder()
+	router.ServeHTTP(recDaemonList, reqDaemonList)
+	if recDaemonList.Code != http.StatusOK {
+		t.Fatalf("daemon workspaces list status = %d, want 200", recDaemonList.Code)
+	}
+	var daemonWS []map[string]any
+	_ = json.Unmarshal(recDaemonList.Body.Bytes(), &daemonWS)
+	if len(daemonWS) != 1 || daemonWS[0]["id"] != wsA {
+		t.Fatalf("expected daemon workspaces filtered to wsA only, got %v", daemonWS)
+	}
+
+	// 9c. WebSocket PAT resolver enforces workspace binding.
+	pr := &patResolver{queries: q}
+	if _, ok := pr.ResolveToken(context.Background(), wsALockedFull); ok {
+		t.Fatal("ResolveToken without workspace must reject workspace-locked PAT")
+	}
+	if _, ok := pr.ResolveTokenForWorkspace(context.Background(), wsALockedFull, wsB); ok {
+		t.Fatal("ResolveTokenForWorkspace must reject mismatched workspace wsB")
+	}
+	if uid, ok := pr.ResolveTokenForWorkspace(context.Background(), wsALockedFull, wsA); !ok || uid != fx.UserID {
+		t.Fatalf("ResolveTokenForWorkspace(wsA) = (%q, %v), want (%q, true)", uid, ok, fx.UserID)
+	}
 }
 
 func mintScopedPATDirect(t *testing.T, userID string, scopes []string, workspaceID string) string {
