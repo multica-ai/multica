@@ -1,5 +1,6 @@
 import reactConfig from "@multica/eslint-config/react";
 import { NO_ROUND_CONTROLS } from "@multica/eslint-config/control-shape";
+import { NO_RAW_CHECKBOX } from "@multica/eslint-config/raw-checkbox";
 
 export default [
   ...reactConfig,
@@ -7,7 +8,7 @@ export default [
     files: ["**/*.tsx"],
     ignores: ["**/*.test.tsx"],
     rules: {
-      "no-restricted-syntax": ["error", NO_ROUND_CONTROLS],
+      "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX],
     },
   },
   {

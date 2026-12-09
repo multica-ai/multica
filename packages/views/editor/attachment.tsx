@@ -109,6 +109,10 @@ export type AttachmentInput =
        */
       width?: number;
       height?: number;
+      /** User-chosen display width (px) from editor edge drag-resize. */
+      displayWidth?: number;
+      /** Optional inline caption (Markdown image `title`). */
+      caption?: string;
       /**
        * Structural hint from the call site: "this slot is definitionally an
        * image / file / ...". Bypasses `getPreviewKind` autodetect, which
@@ -129,6 +133,12 @@ export interface AttachmentProps {
   selected?: boolean;
   /** Editor hint — wired to Tiptap deleteNode(). */
   onDelete?: () => void;
+  /** Editor hint — wired to Tiptap updateAttributes({ displayWidth }). */
+  onResize?: (width: number | null) => void;
+  /** Editor hint — wired to Tiptap updateAttributes({ title }). */
+  onCaptionChange?: (caption: string) => void;
+  /** Editor hint — return focus to the document after pressing Enter in caption. */
+  onCaptionEnter?: () => void;
   /**
    * "block" (default) renders each kind at full width, as a body renders it.
    * "card" is the form a list of standalone attachments lays out: an image
@@ -149,6 +159,8 @@ interface Normalized {
   uploading: boolean;
   width?: number;
   height?: number;
+  displayWidth?: number;
+  caption?: string;
 }
 
 function recordImageFields(
@@ -216,6 +228,8 @@ function normalize(
     uploading: !!input.uploading,
     width: ownSize ? input.width : fromRecord.width,
     height: ownSize ? input.height : fromRecord.height,
+    displayWidth: input.displayWidth,
+    caption: input.caption,
   };
 }
 
@@ -315,6 +329,9 @@ export function Attachment({
   editable,
   selected,
   onDelete,
+  onResize,
+  onCaptionChange,
+  onCaptionEnter,
   layout = "block",
   badge,
   className,
@@ -477,11 +494,16 @@ export function Attachment({
           uploading={state.uploading}
           width={state.width}
           height={state.height}
+          displayWidth={state.displayWidth}
+          caption={state.caption}
           editable={editable}
           selected={selected}
           onView={openPreview}
           onDownload={handleDownload}
           onDelete={onDelete}
+          onResize={onResize}
+          onCaptionChange={onCaptionChange}
+          onCaptionEnter={onCaptionEnter}
           onError={showThumbnail ? () => setFailedThumbnail(thumbnailPath) : undefined}
           onContextMenu={showThumbnail ? openImageMenu : undefined}
           scopeRef={scopeRef}
@@ -580,11 +602,16 @@ interface ImageAttachmentViewProps {
   uploading: boolean;
   width?: number;
   height?: number;
+  displayWidth?: number;
+  caption?: string;
   editable?: boolean;
   selected?: boolean;
   onView: () => void;
   onDownload: () => void | Promise<unknown>;
   onDelete?: () => void;
+  onResize?: (width: number | null) => void;
+  onCaptionChange?: (caption: string) => void;
+  onCaptionEnter?: () => void;
   /** Called when `src` fails to load. */
   onError?: () => void;
   /** Replaces the host's right-click menu on the image. */
@@ -594,6 +621,8 @@ interface ImageAttachmentViewProps {
   className?: string;
 }
 
+const IMAGE_MIN_WIDTH = 160;
+
 function ImageAttachmentView({
   src,
   linkUrl,
@@ -601,11 +630,16 @@ function ImageAttachmentView({
   uploading,
   width,
   height,
+  displayWidth,
+  caption,
   editable,
   selected,
   onView,
   onDownload,
   onDelete,
+  onResize,
+  onCaptionChange,
+  onCaptionEnter,
   onError,
   onContextMenu,
   scopeRef,
@@ -702,14 +736,101 @@ function ImageAttachmentView({
   const imgRef = useCallback((img: HTMLImageElement | null) => {
     if (img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
   }, [src]);
+
+  // Edge drag-resize state (editable surfaces only).
+  const [dragState, setDragState] = useState<{ width: number; pct: number } | null>(null);
+  const [captionDraft, setCaptionDraft] = useState(caption ?? "");
+  const [captionFocused, setCaptionFocused] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!captionFocused) setCaptionDraft(caption ?? "");
+  }, [caption, captionFocused]);
+
+  const canResize = !!editable && !uploading && !!onResize;
+  const startResize = (side: "left" | "right", event: React.PointerEvent<HTMLSpanElement>) => {
+    if (!canResize || !figureRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resizeCleanupRef.current?.();
+    const handle = event.currentTarget;
+    handle.setPointerCapture?.(event.pointerId);
+    const startX = event.clientX;
+    const figureRect = figureRef.current.getBoundingClientRect();
+    const startWidth = figureRect.width;
+    const initialWidth = Math.round(startWidth);
+    const parentWidth =
+      figureRef.current.parentElement?.getBoundingClientRect().width || startWidth;
+    const maxWidth = Math.max(IMAGE_MIN_WIDTH, Math.round(parentWidth));
+    let latestWidth = initialWidth;
+    let moved = false;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      if (!moved && Math.abs(dx) < 2) return;
+      moved = true;
+      // Figures are centered inside `.image-node`, so pulling one edge grows
+      // both sides equally (2× delta keeps the edge pinned under the cursor).
+      const signed = side === "right" ? dx * 2 : -dx * 2;
+      latestWidth = Math.round(
+        Math.min(maxWidth, Math.max(IMAGE_MIN_WIDTH, startWidth + signed)),
+      );
+      const pct = Math.min(100, Math.max(1, Math.round((latestWidth / maxWidth) * 100)));
+      setDragState({ width: latestWidth, pct });
+    };
+
+    const onPointerUp = () => {
+      cleanup();
+      setDragState(null);
+      if (moved && latestWidth !== initialWidth) {
+        onResize?.(latestWidth);
+      }
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      setDragState(null);
+    };
+
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+  };
+
+  const activeWidth = dragState?.width ?? displayWidth;
   const sized = !!width && !!height;
-  const pending = !loaded && !sized && !uploading;
-  const sizeStyle = sized
-    ? ({
-        "--image-width": `${width}px`,
-        "--image-aspect": `${width! / height!}`,
-      } as CSSProperties)
-    : undefined;
+  const pending = !loaded && !sized && !uploading && !activeWidth;
+  const sizeStyle: CSSProperties | undefined = (() => {
+    const vars: Record<string, string> = {};
+    if (sized) {
+      vars["--image-width"] = `${width}px`;
+      vars["--image-aspect"] = `${width! / height!}`;
+    }
+    if (activeWidth) {
+      vars["--image-display-width"] = `${activeWidth}px`;
+    }
+    return Object.keys(vars).length > 0 ? (vars as CSSProperties) : undefined;
+  })();
+
+  const showCaptionEditor = !!editable && !uploading && !!onCaptionChange && (selected || captionFocused || !!captionDraft);
+  const showReadonlyCaption = !editable && !!caption;
 
   // DOM mirrors the original ReadonlyImage (span-only chain so it stays
   // valid HTML5 when rendered inside a markdown <p>). In editor surfaces
@@ -722,10 +843,12 @@ function ImageAttachmentView({
         className={cn(
           "image-figure",
           selected && editable && "image-selected",
+          dragState && "image-resizing",
           className,
         )}
         data-clickable={clickable || undefined}
         data-sized={sized || undefined}
+        data-display-sized={activeWidth ? "" : undefined}
         data-pending={pending || undefined}
         style={sizeStyle}
         contentEditable={false}
@@ -759,6 +882,32 @@ function ImageAttachmentView({
             onError?.();
           }}
         />
+        {canResize && (
+          <>
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t(($) => $.image.resize_left)}
+              className="image-resize-handle image-resize-handle-left"
+              onPointerDown={(event) => startResize("left", event)}
+            />
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t(($) => $.image.resize_right)}
+              className="image-resize-handle image-resize-handle-right"
+              onPointerDown={(event) => startResize("right", event)}
+            />
+          </>
+        )}
+        {dragState && (
+          <span className="image-width-badge" aria-live="polite">
+            {t(($) => $.image.resize_badge, {
+              width: dragState.width,
+              percent: dragState.pct,
+            })}
+          </span>
+        )}
         {hasToolbar && (
           <span
             ref={toolbarRef}
@@ -785,7 +934,7 @@ function ImageAttachmentView({
                   aria-label={t(($) => $.image.download)}
                 >
                   {downloading ? (
-                    <Loader2 className="size-3.5 animate-spin" />
+                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
                     <Download className="size-3.5" />
                   )}
@@ -813,6 +962,51 @@ function ImageAttachmentView({
           </span>
         )}
       </span>
+      {showCaptionEditor && (
+        <span className="image-caption-wrap" contentEditable={false}>
+          <input
+            type="text"
+            value={captionDraft}
+            placeholder={t(($) => $.image.caption_placeholder)}
+            aria-label={t(($) => $.image.caption_label)}
+            className="image-caption-input"
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onPaste={(event) => event.stopPropagation()}
+            onCopy={(event) => event.stopPropagation()}
+            onCut={(event) => event.stopPropagation()}
+            onDrop={(event) => event.stopPropagation()}
+            onFocus={() => setCaptionFocused(true)}
+            onChange={(event) => setCaptionDraft(event.target.value)}
+            onBlur={() => {
+              setCaptionFocused(false);
+              const trimmed = captionDraft.trim();
+              if (trimmed !== (caption ?? "")) {
+                onCaptionChange?.(trimmed);
+              }
+            }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const trimmed = captionDraft.trim();
+                if (trimmed !== (caption ?? "")) {
+                  onCaptionChange?.(trimmed);
+                }
+                event.currentTarget.blur();
+                onCaptionEnter?.();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setCaptionDraft(caption ?? "");
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        </span>
+      )}
+      {showReadonlyCaption && (
+        <span className="image-caption-text">{caption}</span>
+      )}
     </span>
   );
 }

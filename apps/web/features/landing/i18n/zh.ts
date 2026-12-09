@@ -9,11 +9,15 @@ export function createZhDict(): LandingDict {
     label: "\u5e38\u89c1\u95ee\u9898",
     headline: "\u95ee\u4e0e\u7b54\u3002",
     items: [
-      { question: "可以在微信里与智能体聊天吗？", answer: "可以。打开你拥有的智能体，在「消息渠道」中选择「添加消息渠道」→「微信」，用你自己的微信扫码连接。扫码账号的私聊消息会按你的工作区权限执行，回复和支持的附件会返回同一对话。暂不支持群聊；自托管服务需先启用微信集成。" },
+      {
+        question: "这和直接用编码智能体有什么区别？",
+        answer:
+          "Antigravity、Claude Code、Codex 这类工具让个人写代码很快，但提示词、进度和上下文都锁在各自终端里，同事没法共用和交接。Multica 是面向研发团队的 Agent 工作台，把 31 款现有编码工具接入同一张共享任务看板，补齐多人协同、后台定时巡检、执行日志与人工验收，支持跑在自有机器或云端。",
+      },
       {
         question: "Multica 支持哪些编码智能体？",
         answer:
-          "Multica 开箱即用支持 31 款 AI 编程工具：Amp、Antigravity、Claude Code、CodeBuddy、CodeArts、Codex、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode。守护进程会自动检测本机已安装的 CLI 并为每款注册一个运行时。因为源码公开，你也可以自己添加后端。自托管部署还可以使用 Qoder PAT 和 Qoder Cloud Agents 中已有的智能体，将 Qoder Cloud Agents 配置为执行任务的托管远程运行时。",
+          "Multica 开箱即用支持 31 款 AI 编程工具：Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode。守护进程会自动检测本机已安装的 CLI 并为每款注册一个运行时。因为源码公开，你也可以自己添加后端。自托管部署还可以使用 Qoder PAT 和 Qoder Cloud Agents 中已有的智能体，将 Qoder Cloud Agents 配置为执行任务的托管远程运行时。",
       },
       {
         question: "需要自托管吗，还是有云版本？",
@@ -23,15 +27,10 @@ export function createZhDict(): LandingDict {
       {
         question: "可以商用吗？",
         answer:
-          "可以。在你自己的组织内部使用 Multica 是免费的，包括为整个团队自托管。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
+          "可以。在你自己的组织内部使用 Multica 是免费的，包括用官方 Docker 镜像为整个团队自托管，目前镜像里的全部功能都包括在内。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
       },
       {
-        question: "这和直接用编码智能体有什么区别？",
-        answer:
-          "编码智能体擅长执行。Multica 添加的是管理层：任务队列、团队协作、技能复用、运行时监控，以及每个智能体在做什么的统一视图。把它想象成你的智能体的项目经理。",
-      },
-      {
-        question: "智能体能自主处理长时间任务吗？",
+        question: "智能体能在后台持续处理长时间任务吗？",
         answer:
           "可以。Multica 管理完整的任务生命周期——入队、领取、执行、完成或失败。智能体主动报告阻塞并实时推送进度。你可以随时查看，也可以让它们运行整晚。",
       },
@@ -151,6 +150,13 @@ export function createZhDict(): LandingDict {
           "署名：如果你只基于 Multica 的后端、守护进程或 CLI 构建产品、不使用 Multica 界面，需要保留版权和 NOTICE 信息，并在面向用户的文档中注明产品基于 Multica 构建，附上 [GitHub 仓库](https://github.com/multica-ai/multica)链接。",
           "Fork：公开发布 fork 的源代码不算托管服务，不需要商业授权。但任何用这个 fork 运营托管服务的人，都需要各自获得商业授权。",
           "商业授权和品牌豁免是两项独立的授权，获得其中一项不代表获得另一项。",
+        ],
+      },
+      {
+        heading: "官方镜像中的功能",
+        paragraphs: [
+          "官方 Docker 镜像和桌面端里有一部分功能（例如项目文件夹）的代码在 server/ee 和 packages/ee 目录下，这些文件有[单独的许可证](https://github.com/multica-ai/multica/blob/main/server/ee/LICENSE)。目前可以免费使用和修改，不需要 license key，条件和 Multica 其他部分一样：在组织内部自托管官方镜像（包括这些功能）免费，提供给组织外部使用需要商业授权。",
+          "以后的版本可能会要求这些功能使用 license key，只从那个版本开始生效；你已经在用的版本继续按它发布时附带的条款执行。",
         ],
       },
       {
@@ -285,6 +291,85 @@ export function createZhDict(): LandingDict {
       fixes: "问题修复",
     },
     entries: [
+      {
+        version: "0.14.2",
+        date: "2026-12-08",
+        title: "评论置顶、在聊天旁预览 Issue、项目多层文件夹、批量设置智能体环境变量",
+        changes: [],
+        features: [
+          "每个 Issue 最多可置顶三条评论，成员和智能体会最先看到。",
+          "聊天中提到的 Issue 可在对话旁打开：在悬停卡片上点「预览」，或按住 Shift 点击。",
+          "项目文件夹可以多层嵌套，从文件夹的 + 菜单新建子文件夹。",
+          "在智能体列表中选中多个智能体，可一次设置或删除相同的环境变量。",
+          "排队中的运行可通过「切换」按钮改派给其他智能体。",
+          "Issue 时间线可只看评论或系统动态，较早的动态和未留言的运行会合并成一行摘要。",
+          "长评论可用「阅读模式」阅读，也可在「设置 → 偏好设置」开启自动折叠长评论。",
+          "知识库里的文件夹和文档可拖动排序，顺序全队共享，侧栏会记住展开状态。",
+          "在 Issue 描述、文档和评论里编辑表格时，可直接插入或删除行和列。",
+          "钉钉机器人可把文件、语音及转写、视频、合并转发和共享文档卡片交给智能体。",
+          "MiniMax Code 智能体可指定模型和思考级别，运行中也能接收追加指令。",
+          "Antigravity 和 Cursor 在本地目录的独立 worktree 中工作时，也能接收追加指令。",
+          "CLI 新增：可设置自定义运行时的固定启动参数，auth status 会显示服务器版本。",
+        ],
+        improvements: [
+          "文档上限为 65,536 字符，已有的超长文档改为单人编辑，仍可缩短。",
+          "智能体只在被要求时新建文档，任务结果（包括长报告）都写在评论里。",
+          "在智能体页面打开当前或最近的运行，会直接跳到触发它的评论。",
+          "智能体工作状态、唤醒和 PR 检查跟踪对服务器的压力更小。",
+          "CLI 的 Issue 列表默认不显示已取消和其他已关闭的 Issue。",
+          "ee/ 目录下的代码（如项目文件夹）可以免费使用，条件与 Multica 其他部分相同。",
+          "官方后端镜像升级到仍在支持期内的 Alpine 版本。",
+        ],
+        fixes: [
+          "运行结束后，打开着的 Issue 页面会显示智能体的最终评论，实时连接悄悄断开时也一样。",
+          "等待 PR 检查的唤醒，在同一提交上有更多检查完成时会正常触发。",
+          "被唤醒的智能体在成员的讨论串里回复后，不会再被该串的后续回复一起触发。",
+          "小队成员交接时，如果提及的智能体和小队都被拒绝，Issue 会交回队长。",
+          "小队创建、之后指派给单个智能体的子 Issue，不再显示为小队在工作。",
+          "评论里的 @名称 只是纯文本或提及被拒绝时，CLI 会给出警告。",
+          "CLI 和守护进程会信任 MULTICA_CA_BUNDLE 或 SSL_CERT_FILE 中的证书，可在 Antigravity 和 TLS 检查代理下使用。",
+          "自动化 Webhook 传入的内容会标为不可信数据，智能体不会把它当作指令。",
+          "Claude 的回复带有隐去的思考内容时，运行结束后不再消失。",
+          "后续运行换了新的 worktree 时，Antigravity 会开启新对话，命令不再执行失败。",
+          "Remote MCP 不再因工具缺少输入 schema 而列不出工具，工具调用也不再超时。",
+          "守护进程检测智能体 CLI 版本时，不再触发 mise 安装。",
+          "飞书中引用或转发的卡片，智能体能看到其中文字，以及机器人自身卡片里的图片。",
+          "在飞书群里 @ 机器人后，如果绑定卡片发到了私聊，机器人会在群里提示。",
+          "修复了移动端键盘弹出时的聊天面板、Blueprint 深色菜单、非 GitHub 仓库名和删除账号说明的小问题。",
+        ],
+      },
+      {
+        version: "0.14.1",
+        date: "2026-12-04",
+        title: "自助删除账号、折叠未留言的运行，任务投递更稳定",
+        changes: [],
+        features: [
+          "可在网页端和桌面端的「设置 → 个人资料」里删除自己的账号。连接 Multica Cloud 的服务器，需等 Cloud 端的删除前检查就绪后才能使用。",
+          "Issue 里连续未留言的运行会折叠成一行，点开即可查看。",
+          "在运行时列表里，从机器行的 ⋯ 菜单直接打开某个运行时的设置。",
+          "可在「设置 → 偏好设置」里关闭收件箱操作栏，收件箱快捷键照常可用。",
+        ],
+        improvements: [
+          "搜索完整的 Issue 编号会直接返回这个 Issue，表格和侧栏的刷新也更少。",
+          "收件箱、Issue 列表、评论、聊天、运行记录和智能体状态对服务器的压力更小。",
+          "Issue 描述、评论和自动化 Prompt 限 65,536 字符，超长旧内容仍可缩短。运行 collab 服务的自托管部署，请先更新 collab 服务再更新 API。",
+          "知识库为空的页面和文件夹可直接新建文档，加载失败时可重试。",
+          "智能体更好地遵循小队交接模式、项目进度和提及规则，CLI 帮助列出文档与环境命令。",
+        ],
+        fixes: [
+          "发往守护进程途中丢失的任务会重新投递，不再一直卡住。更新守护进程后可立即补投。",
+          "删除工作区不再中途卡住，大型工作区也一样，附件会一并清理。",
+          "评论触发的运行不再触发 Azure OpenAI 内容过滤，遭拦截时会说明且不重试。",
+          "服务器短暂出错时，CLI 和运行中的智能体不再把令牌当作失效。",
+          "OpenCode 遇到 Bun 连接短暂中断时会自动重试。",
+          "飞书在任务自动重试期间不再提前发送失败卡片。",
+          "Issue 改名后，网页端、桌面端、移动端和 CLI 的收件箱立即显示新标题。",
+          "在桌面端切回知识库标签页时，保持原来的阅读位置。",
+          "模型在跟进建议后多写了内容时，聊天仍会保留这些建议。",
+          "Windows 守护进程自启动会提示把智能体 CLI 路径加到用户 PATH。",
+          "路径有歧义的插件请求会被拒绝，权限检查与实际处理的路由保持一致。",
+        ],
+      },
       {
         version: "0.14.0",
         date: "2026-12-02",

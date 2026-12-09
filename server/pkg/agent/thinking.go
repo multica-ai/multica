@@ -1056,6 +1056,15 @@ var acpCatalogThinkingProviders = map[string]bool{
 	"hermes": true,
 	// dim (dimcode 0.3.10+): session/new advertises thought_level.
 	"dim": true,
+	// mcode (MiniMax Code 0.7.4): session/new advertises option id
+	// `thinkingEffort` (category `thought_level`) built from the selected
+	// model's own effortOptions, and set_config_option validates the level
+	// against that list before re-selecting the session model with
+	// `thinking.effort`. A real run on `m:minimax:MiniMax-M4:v:thinking`
+	// produced 166 thought characters at `low` and 331 at `max` for the same
+	// prompt, so the level reaches the provider request. The option disappears
+	// for variants that do not think, so the catalog is per model.
+	"mcode": true,
 }
 
 // usesDynamicThinkingCatalog reports whether a provider's effort vocabulary is

@@ -65,7 +65,7 @@ describe("recipient actions", () => {
   });
 
   it("drops a choice that is no longer available", () => {
-    // Files cannot go into a running turn.
+    // An editing composer cannot steer.
     expect(resolveRecipientAction(steerable, "steer", { ...inThread, canSteer: false })).toBe("after_run");
     // The turn ended while the message was being written.
     expect(resolveRecipientAction({ kind: "idle" }, "steer", inThread)).toBe("start");

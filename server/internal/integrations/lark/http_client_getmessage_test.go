@@ -26,6 +26,9 @@ func TestHTTPClient_GetMessageSingle(t *testing.T) {
 		if r.URL.Query().Get("user_id_type") != "open_id" {
 			t.Errorf("missing user_id_type=open_id: %q", r.URL.RawQuery)
 		}
+		if r.URL.Query().Get("card_msg_content_type") != "user_card_content" {
+			t.Errorf("missing card_msg_content_type=user_card_content: %q", r.URL.RawQuery)
+		}
 		writeJSON(w, map[string]any{
 			"code": 0, "msg": "ok",
 			"data": map[string]any{

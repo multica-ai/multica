@@ -653,6 +653,9 @@ deleted_child_events AS (
 deleted_unread AS (
  DELETE FROM issue_unread WHERE workspace_id=$1
 ),
+deleted_notify_cursors AS (
+ DELETE FROM issue_notify_cursor WHERE workspace_id=$1
+),
 deleted_description_collab_state AS (
  DELETE FROM issue_description_collab_state WHERE workspace_id=$1
 ),

@@ -123,7 +123,7 @@ export function ProjectBoard({
         {active ? (
           <div
             style={{ width: CARD_WIDTH }}
-            className="rotate-1 cursor-grabbing opacity-90 shadow-lg shadow-black/10"
+            className="rotate-1 cursor-grabbing opacity-90 shadow-floating shadow-black/10"
           >
             <ProjectBoardCardContent project={active} onUpdate={() => {}} />
           </div>
@@ -235,14 +235,14 @@ function ProjectBoardCardContent({
   const progress = getProjectProgress(project);
 
   return (
-    <div className="flex flex-col gap-2 rounded-board-card border-[0.5px] border-board-card-border bg-board-card px-[var(--board-card-padding-x,0.625rem)] py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] shadow-[var(--board-card-shadow,var(--surface-shadow))] transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-board-card-hover">
+    <div className="flex flex-col gap-2 rounded-board-card border-[0.5px] border-board-card-border bg-board-card px-[var(--board-card-padding-x,0.625rem)] py-[var(--board-card-padding-y,var(--space-sm,0.75rem))] shadow-board-card transition-colors group-hover/card:border-foreground/15 group-hover/card:bg-board-card-hover">
       <div className="flex min-w-0 items-center gap-2 pr-6">
         <ProjectIcon project={project} size="sm" />
         <span className="min-w-0 flex-1 truncate text-body font-medium">{project.title}</span>
       </div>
       {progress.scope > 0 ? (
         <div className="h-1 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${progress.percent}%` }} />
+          <div className="h-full rounded-full bg-success" style={{ width: `${progress.percent}%` }} />
         </div>
       ) : null}
       <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">

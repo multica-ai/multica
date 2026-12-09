@@ -230,7 +230,7 @@ export function DynamicBlock({
       data-dynamic-block-view={editing ? view : undefined}
       // No outer margin: the lazy shell around the block owns that spacing.
       className={cn(
-        "group/dynamic-block gap-0 overflow-hidden rounded-lg border bg-surface shadow-[var(--surface-shadow)]",
+        "group/dynamic-block gap-0 overflow-hidden rounded-lg border bg-surface shadow-surface",
         error && view === "preview" && "border-destructive/35",
         editing?.selected && "outline-2 outline-offset-2 outline-brand",
         className,
@@ -526,7 +526,7 @@ function CollapsibleBody({
 
   return (
     <div
-      className="relative overflow-hidden transition-[max-height] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+      className="relative overflow-hidden transition-[max-height] duration-200 ease-ui-out motion-reduce:transition-none"
       data-collapsed={collapsed ? "" : undefined}
       style={expandProps.style}
       onTransitionEnd={expandProps.onTransitionEnd}
@@ -539,7 +539,7 @@ function CollapsibleBody({
             type="button"
             variant="outline"
             size="sm"
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-surface shadow-[var(--surface-shadow)]"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-surface shadow-surface"
             onClick={onExpand}
           >
             <ChevronDown />
@@ -585,7 +585,7 @@ function SelfCollapsingBody({ children }: { children: ReactNode }) {
 
   return (
     <div
-      className="relative overflow-hidden transition-[max-height] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+      className="relative overflow-hidden transition-[max-height] duration-200 ease-ui-out motion-reduce:transition-none"
       data-collapsed={collapsed ? "" : undefined}
       style={expandProps.style}
       onTransitionEnd={expandProps.onTransitionEnd}
@@ -598,7 +598,7 @@ function SelfCollapsingBody({ children }: { children: ReactNode }) {
             type="button"
             variant="outline"
             size="sm"
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-surface shadow-[var(--surface-shadow)]"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-surface shadow-surface"
             onClick={() => setExpanded(true)}
           >
             <ChevronDown />

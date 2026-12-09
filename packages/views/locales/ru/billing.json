@@ -36,7 +36,9 @@
       "add_seats": "Добавить места",
       "cancel": "Отменить",
       "continue_to_stripe": "Перейти в Stripe",
-      "check_status": "Проверить статус"
+      "check_status": "Проверить статус",
+      "billing_and_invoices": "Оплата и счета",
+      "compare_plans": "Сравнить тарифы"
     },
     "errors": {
       "action_title": "Не удалось выполнить действие с биллингом",
@@ -96,7 +98,11 @@
       "plan_change_confirming": "Переход на {{plan}}. Ожидается подтверждение от Stripe; до этого нельзя изменить места и тариф.",
       "plan_change_unresolved": "Не удалось подтвердить переход на {{plan}}. Обратитесь в поддержку; до решения нельзя изменить места и тариф.",
       "plan_change_state_confirming": "Подтверждается",
-      "plan_change_state_unresolved": "Нужна поддержка"
+      "plan_change_state_unresolved": "Нужна поддержка",
+      "title_with_seats": "Подписка и места",
+      "renews_on": "Продление {{date}}",
+      "ends_on": "Завершится {{date}}",
+      "dashboard_history_meta": "История аналитики: {{days}} дн."
     },
     "upgrade": {
       "title": "Повысить тариф",
@@ -114,19 +120,24 @@
       "recommended": "Рекомендуем",
       "features": {
         "pro_members": "Неограниченное число участников",
+        "pro_guests": "До 5 гостей на участника",
         "pro_autopilots": "1 000 запусков автоматизации на участника в месяц",
+        "pro_app_calls": "500 вызовов приложений на участника в месяц",
         "pro_storage": "10 ГБ для вложений на участника",
         "pro_dashboard": "90 дней истории аналитики",
         "business_everything": "Всё, что есть в Pro",
         "business_access": "Приватные проекты и доступ по участникам",
         "business_apps": "Командные аккаунты приложений",
-        "business_autopilots": "3 000 запусков автоматизации на участника в месяц"
+        "business_autopilots": "3 000 запусков автоматизации на участника в месяц",
+        "business_app_calls": "1 500 вызовов приложений на участника в месяц",
+        "business_storage": "100 ГБ для вложений на участника",
+        "business_dashboard": "365 дней истории аналитики"
       }
     },
     "management": {
       "title": "Управление подпиской",
       "description": "Способы оплаты, счета и отмена подписки.",
-      "portal": "Stripe Billing Portal",
+      "portal": "Оплата и счета",
       "portal_unavailable": "Stripe Billing Portal недоступен для этого рабочего пространства."
     },
     "limits": {
@@ -162,7 +173,10 @@
       "addon_buy": "Купить · {{price}} за {{runs}}",
       "addon_buy_fallback": "Купить запуски",
       "dashboard_history": "История аналитики",
-      "dashboard_history_days": "Последние {{days}} дн."
+      "dashboard_history_days": "Последние {{days}} дн.",
+      "app_calls_by_member_toggle": "По участникам ({{count}})",
+      "app_calls_total": "Всего {{total}}",
+      "addon_buy_compact": "Докупить · {{price}}"
     },
     "seats": {
       "title": "Места",
@@ -193,7 +207,11 @@
       "seat_count_few": "{{count}} места",
       "seat_count_many": "{{count}} мест",
       "pending_with_date_few": "{{count}} места с {{date}}",
-      "pending_with_date_many": "{{count}} мест с {{date}}"
+      "pending_with_date_many": "{{count}} мест с {{date}}",
+      "agents_free": "Агенты не занимают места.",
+      "occupied_summary": "Занято {{occupied}} / {{purchased}}",
+      "pending_short": "Ожидают: {{count}}",
+      "available_short": "Свободно: {{count}}"
     },
     "seat_purchase": {
       "title": "Добавить места",
@@ -274,6 +292,12 @@
       "role_member": "участник",
       "send": "Отправить приглашение",
       "discard": "Отменить"
+    },
+    "compare": {
+      "title": "Сравнить тарифы",
+      "description": "Агенты и среды выполнения не ограничены ни на одном тарифе и не занимают места.",
+      "current_badge": "Текущий тариф",
+      "active_plan": "Текущий тариф"
     }
   },
   "return_page": {
@@ -385,29 +409,26 @@
       "guests": {
         "name": "Гости",
         "after": "Текущие гости сохраняют доступ после пробного периода. Для приглашения новых гостей нужен Pro или Business."
-      }
+      },
+      "toggle": "Что будет после окончания пробного периода?"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "Оплата за участника. Агенты и среды выполнения без ограничений.",
-    "intro": "В Multica Cloud появились три тарифа: Free, Pro и Business. Агенты, среды выполнения и запуски, которые вы начинаете сами, не ограничены ни на одном тарифе.",
-    "trial_title_one": "{{workspace}} может бесплатно попробовать Business {{count}} день",
-    "trial_title_few": "{{workspace}} может бесплатно попробовать Business {{count}} дня",
-    "trial_title_many": "{{workspace}} может бесплатно попробовать Business {{count}} дней",
-    "trial_title_other": "{{workspace}} может бесплатно попробовать Business {{count}} дня",
-    "trial_title_without_name_one": "Это рабочее пространство может бесплатно попробовать Business {{count}} день",
-    "trial_title_without_name_few": "Это рабочее пространство может бесплатно попробовать Business {{count}} дня",
-    "trial_title_without_name_many": "Это рабочее пространство может бесплатно попробовать Business {{count}} дней",
-    "trial_title_without_name_other": "Это рабочее пространство может бесплатно попробовать Business {{count}} дня",
-    "trial_body": "Карта не нужна. Приватные проекты, доступ по участникам и командные аккаунты приложений работают с первого дня.",
-    "unchanged_title": "Сегодня ничего не меняется",
-    "unchanged_body": "Пока лимиты только подсчитываются и ничего не блокируют.",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Представляем тарифы Multica",
+    "subtitle": "Рабочее пространство на тарифе Free; агенты и среды выполнения по-прежнему без ограничений.",
+    "trial_title_one": "Попробуйте Business бесплатно {{count}} день",
+    "trial_title_few": "Попробуйте Business бесплатно {{count}} дня",
+    "trial_title_many": "Попробуйте Business бесплатно {{count}} дней",
+    "trial_title_other": "Попробуйте Business бесплатно {{count}} дня",
+    "trial_body": "Карта не нужна. Включает приватные проекты и доступ по участникам.",
+    "unchanged_title": "Лимиты пока не действуют",
+    "unchanged_body": "Рабочее пространство работает как раньше.",
     "enforced_title": "Действуют лимиты Free",
-    "enforced_body": "После превышения действующего лимита Free добавить больше нельзя, пока рабочее пространство не перейдёт на платный тариф.",
-    "discount_title_first_year": "Предложение к запуску: −{{percent}}% на первый год",
-    "discount_title_yearly": "Предложение к запуску: −{{percent}}%",
-    "discount_body": "Оформите годовую подписку Pro или Business до {{date}}.",
+    "enforced_body": "После превышения лимита перейдите на платный тариф, чтобы добавить больше.",
+    "discount_title_first_year": "−{{percent}}% на первый год",
+    "discount_title_yearly": "−{{percent}}%",
+    "discount_body": "Для годовых тарифов, до {{date}}.",
     "view_plans": "Посмотреть тарифы",
     "later": "Позже",
     "start": "Попробовать Business",

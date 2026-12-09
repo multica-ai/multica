@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -400,6 +401,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: created.CreatedAt, UpdatedAt: created.UpdatedAt, ParentID: created.ParentID,
 		WorkspaceID: created.WorkspaceID, ResolvedAt: created.ResolvedAt,
 		ResolvedByType: created.ResolvedByType, ResolvedByID: created.ResolvedByID,
+		PinnedAt: created.PinnedAt, PinnedByType: created.PinnedByType, PinnedByID: created.PinnedByID,
 		SourceTaskID: created.SourceTaskID, QuickActionID: created.QuickActionID,
 		ViaPluginID: created.ViaPluginID, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
@@ -426,6 +428,94 @@ func (h *Handler) notifyTaskSupplementAvailable(task db.AgentTaskQueue) {
 		return
 	}
 	h.DaemonTaskSupplement.NotifyTaskSupplementAvailable(uuidToString(task.RuntimeID), uuidToString(task.ID))
+}
+
+// TaskSupplementAttachment is one attachment on a steered comment or chat
+// message. The mirror struct on the daemon side lives in
+// internal/daemon/types.go and uses the same JSON field names; the agent
+// fetches each file with `multica attachment download <id>`.
+type TaskSupplementAttachment struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+}
+
+func supplementAttachmentMetas(atts []db.Attachment) []TaskSupplementAttachment {
+	metas := make([]TaskSupplementAttachment, 0, len(atts))
+	for _, a := range atts {
+		metas = append(metas, TaskSupplementAttachment{
+			ID:          uuidToString(a.ID),
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+			SizeBytes:   a.SizeBytes,
+		})
+	}
+	return metas
+}
+
+// inlineSupplementAttachmentMarkdown renders the same reference shape the
+// channel ingest uses: images inline, everything else a labeled link.
+func inlineSupplementAttachmentMarkdown(a db.Attachment) string {
+	path := util.AttachmentDownloadPath(uuidToString(a.ID))
+	if strings.HasPrefix(a.ContentType, "image/") {
+		return "![](" + path + ")"
+	}
+	return "[" + a.Filename + "](" + path + ")"
+}
+
+// supplementContentWithAttachments appends a reference for every attachment
+// the message content does not already name. The web/desktop composer and the
+// CLI inline the reference themselves; this is the fallback for API callers
+// that bind attachments without referencing them, so a steered turn always
+// SEES each file (the daemon adds the download instructions from the
+// metadata, and daemons predating the metadata field — which read only the
+// content — still carry the references into the provider).
+func supplementContentWithAttachments(content string, atts []db.Attachment) string {
+	missing := make([]db.Attachment, 0, len(atts))
+	for _, a := range atts {
+		if !strings.Contains(content, util.AttachmentDownloadPath(uuidToString(a.ID))) {
+			missing = append(missing, a)
+		}
+	}
+	if len(missing) == 0 {
+		return content
+	}
+	var b strings.Builder
+	b.WriteString(content)
+	b.WriteString("\n\nAttachments on this steered message:\n")
+	for _, a := range missing {
+		b.WriteString(inlineSupplementAttachmentMarkdown(a))
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// loadSupplementClaimAttachments reads the attachments bound to a claimed
+// comment (issue carrier). A failed read is non-fatal: the steer still
+// delivers, minus its attachment metadata.
+func (h *Handler) loadSupplementClaimAttachments(ctx context.Context, commentID, workspaceID pgtype.UUID) ([]db.Attachment, bool) {
+	atts, err := h.Queries.ListAttachmentsByComment(ctx, db.ListAttachmentsByCommentParams{
+		CommentID: commentID, WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		slog.Warn("load comment attachments for supplement claim failed", "error", err, "comment_id", uuidToString(commentID))
+		return nil, false
+	}
+	return atts, true
+}
+
+// loadChatSupplementAttachments is the chat-carrier variant: attachments bind
+// to the ingested chat message instead of a comment.
+func loadChatSupplementAttachments(ctx context.Context, q *db.Queries, messageID, workspaceID pgtype.UUID) ([]db.Attachment, bool) {
+	atts, err := q.ListAttachmentsByChatMessage(ctx, db.ListAttachmentsByChatMessageParams{
+		ChatMessageID: messageID, WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		slog.Warn("load chat attachments for supplement claim failed", "error", err, "message_id", uuidToString(messageID))
+		return nil, false
+	}
+	return atts, true
 }
 
 func (h *Handler) writeExistingTaskSupplement(w http.ResponseWriter, r *http.Request, existing db.TaskSupplement) {
@@ -482,10 +572,11 @@ type ackTaskSupplementRequest struct {
 
 func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
-	task, ok := h.requireDaemonTaskAccess(w, r, taskID)
+	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
 	if !ok {
 		return
 	}
+	wsUUID := parseUUID(workspaceID)
 	if task.ChatSessionID.Valid && !task.IssueID.Valid {
 		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), task.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -493,8 +584,17 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to claim chat guidance")
 		} else {
+			content := row.Content
+			atts, attsOK := loadChatSupplementAttachments(r.Context(), h.Queries, row.MessageID, wsUUID)
+			if attsOK {
+				content = supplementContentWithAttachments(content, atts)
+			}
+			body := map[string]any{"comment_id": uuidToString(row.MessageID), "author_type": "member", "author_name": row.AuthorName, "content": content}
+			if attsOK && len(atts) > 0 {
+				body["attachments"] = supplementAttachmentMetas(atts)
+			}
 			// Keep the daemon wire contract: this opaque id names a chat message.
-			writeJSON(w, http.StatusOK, map[string]any{"comment_id": uuidToString(row.MessageID), "author_type": "member", "author_name": row.AuthorName, "content": row.Content})
+			writeJSON(w, http.StatusOK, body)
 		}
 		return
 	}
@@ -517,10 +617,19 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to claim additional message")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	content := row.Content
+	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
+	if attsOK {
+		content = supplementContentWithAttachments(content, atts)
+	}
+	body := map[string]any{
 		"comment_id": uuidToString(row.CommentID), "author_type": row.AuthorType, "author_name": row.AuthorName,
-		"content": row.Content,
-	})
+		"content": content,
+	}
+	if attsOK && len(atts) > 0 {
+		body["attachments"] = supplementAttachmentMetas(atts)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
@@ -634,7 +743,27 @@ func (h *Handler) publishCommentSupplementUpdate(ctx context.Context, workspaceI
 	if err != nil {
 		return
 	}
-	resp := commentToResponse(comment, nil, nil)
+	// Clients replace their cached comment with this payload, so it carries the
+	// comment's reactions and attachments, not just the receipts.
+	var reactions []ReactionResponse
+	if rows, err := h.Queries.ListReactionsByCommentIDs(ctx, []pgtype.UUID{commentID}); err == nil {
+		for _, rx := range rows {
+			reactions = append(reactions, reactionToResponse(rx))
+		}
+	} else {
+		slog.Warn("load reactions for comment supplement update failed", "error", err, "comment_id", uuidToString(commentID))
+	}
+	var attachments []AttachmentResponse
+	if rows, err := h.Queries.ListAttachmentsByCommentIDs(ctx, db.ListAttachmentsByCommentIDsParams{
+		Column1: []pgtype.UUID{commentID}, WorkspaceID: workspaceID,
+	}); err == nil {
+		for _, a := range rows {
+			attachments = append(attachments, h.attachmentToResponse(a, attachmentURLModeSigned))
+		}
+	} else {
+		slog.Warn("load attachments for comment supplement update failed", "error", err, "comment_id", uuidToString(commentID))
+	}
+	resp := commentToResponse(comment, reactions, attachments)
 	applyCommentSupplements(&resp, h.listCommentSupplements(ctx, workspaceID, []pgtype.UUID{commentID})[uuidToString(commentID)])
 	h.publish(protocol.EventCommentUpdated, uuidToString(workspaceID), "system", "", map[string]any{"comment": resp})
 }

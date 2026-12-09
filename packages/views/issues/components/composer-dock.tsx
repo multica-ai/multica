@@ -88,7 +88,7 @@ export function JumpToLatestButton({
           aria-label={label}
           onClick={onClick}
           // eslint-disable-next-line no-restricted-syntax -- jump to latest, round beside the chat launcher's column
-          className="relative size-10 rounded-full bg-background shadow-lg dark:bg-background dark:hover:bg-muted"
+          className="relative size-10 rounded-full bg-background shadow-floating dark:bg-background dark:hover:bg-muted"
         >
           <ArrowDown />
           {count > 0 && (

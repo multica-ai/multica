@@ -36,7 +36,9 @@
       "add_seats": "Add seats",
       "cancel": "Cancel",
       "continue_to_stripe": "Continue to Stripe",
-      "check_status": "Check status"
+      "check_status": "Check status",
+      "billing_and_invoices": "Billing & invoices",
+      "compare_plans": "Compare plans"
     },
     "errors": {
       "action_title": "Billing action failed",
@@ -94,7 +96,11 @@
       "plan_change_confirming": "Switching to {{plan}}. Waiting for Stripe to confirm; seats and the plan can't be changed until then.",
       "plan_change_unresolved": "The switch to {{plan}} could not be confirmed. Contact support to settle it; seats and the plan can't be changed until then.",
       "plan_change_state_confirming": "Confirming",
-      "plan_change_state_unresolved": "Needs support"
+      "plan_change_state_unresolved": "Needs support",
+      "title_with_seats": "Subscription & seats",
+      "renews_on": "Renews {{date}}",
+      "ends_on": "Ends {{date}}",
+      "dashboard_history_meta": "Analytics history: {{days}} days"
     },
     "upgrade": {
       "title": "Upgrade",
@@ -112,19 +118,24 @@
       "recommended": "Recommended",
       "features": {
         "pro_members": "Unlimited members",
+        "pro_guests": "Up to 5 guests per member",
         "pro_autopilots": "1,000 autopilot runs per member each month",
+        "pro_app_calls": "500 app calls per member each month",
         "pro_storage": "10 GB of attachment storage per member",
         "pro_dashboard": "90 days of analytics history",
         "business_everything": "Everything in Pro",
         "business_access": "Private projects and member-level access",
         "business_apps": "Team app accounts",
-        "business_autopilots": "3,000 autopilot runs per member each month"
+        "business_autopilots": "3,000 autopilot runs per member each month",
+        "business_app_calls": "1,500 app calls per member each month",
+        "business_storage": "100 GB of attachment storage per member",
+        "business_dashboard": "365 days of analytics history"
       }
     },
     "management": {
       "title": "Subscription management",
       "description": "Payment methods, invoices, and cancellation.",
-      "portal": "Stripe Billing Portal",
+      "portal": "Billing & invoices",
       "portal_unavailable": "No Stripe Billing Portal is available for this workspace."
     },
     "limits": {
@@ -160,7 +171,10 @@
       "addon_buy": "Buy · {{price}} / {{runs}} runs",
       "addon_buy_fallback": "Buy more runs",
       "dashboard_history": "Analytics history",
-      "dashboard_history_days": "Last {{days}} days"
+      "dashboard_history_days": "Last {{days}} days",
+      "app_calls_by_member_toggle": "By member ({{count}})",
+      "app_calls_total": "{{total}} total",
+      "addon_buy_compact": "Buy · {{price}}"
     },
     "seats": {
       "title": "Seats",
@@ -187,7 +201,11 @@
       "members_over_capacity_description": "This workspace has {{actual}} members but only {{purchased}} purchased seats. Add enough seats or remove members before sending more invitations.",
       "occupancy_over_capacity_description": "This workspace occupies {{occupied}} of {{purchased}} purchased seats ({{members}} members and {{reserved}} pending invitations). Add seats, remove a member, or revoke a pending invitation before inviting someone else.",
       "updated": "Seat purchase submitted",
-      "available_help": "How available seats are calculated"
+      "available_help": "How available seats are calculated",
+      "agents_free": "Agents never use a seat.",
+      "occupied_summary": "{{occupied}} / {{purchased}} used",
+      "pending_short": "{{count}} pending",
+      "available_short": "{{count}} available"
     },
     "seat_purchase": {
       "title": "Add seats",
@@ -262,6 +280,12 @@
       "role_member": "a member",
       "send": "Send invitation",
       "discard": "Discard"
+    },
+    "compare": {
+      "title": "Compare plans",
+      "description": "Agents and runtimes are unlimited on every plan and never use a seat.",
+      "current_badge": "Current plan",
+      "active_plan": "Current plan"
     }
   },
   "return_page": {
@@ -361,25 +385,24 @@
       "guests": {
         "name": "Guests",
         "after": "Existing guests keep their access after the trial. New guests need Pro or Business."
-      }
+      },
+      "toggle": "What happens after the trial?"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "Pay per member. Unlimited agents and runtimes.",
-    "intro": "Multica Cloud now has three plans: Free, Pro, and Business. Agents, runtimes, and the runs you start yourself are unlimited on every plan.",
-    "trial_title_one": "{{workspace}} can try Business free for {{count}} day",
-    "trial_title_other": "{{workspace}} can try Business free for {{count}} days",
-    "trial_title_without_name_one": "This workspace can try Business free for {{count}} day",
-    "trial_title_without_name_other": "This workspace can try Business free for {{count}} days",
-    "trial_body": "No card needed. Private projects, member-level access, and team app accounts work from day one.",
-    "unchanged_title": "Nothing changes today",
-    "unchanged_body": "For now, limits are only counted, never enforced.",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Introducing Multica plans",
+    "subtitle": "Your workspace is on Free — agents and runtimes stay unlimited.",
+    "trial_title_one": "Try Business free for {{count}} day",
+    "trial_title_other": "Try Business free for {{count}} days",
+    "trial_body": "No card needed. Includes private projects and member-level access.",
+    "unchanged_title": "No limits enforced yet",
+    "unchanged_body": "This workspace works the same as before.",
     "enforced_title": "Free limits apply",
-    "enforced_body": "Past a Free limit that is enforced, adding more is blocked until the workspace upgrades.",
-    "discount_title_first_year": "Launch offer: {{percent}}% off the first year",
-    "discount_title_yearly": "Launch offer: {{percent}}% off",
-    "discount_body": "Subscribe to Pro or Business yearly before {{date}}.",
+    "enforced_body": "Past a limit, upgrade to add more.",
+    "discount_title_first_year": "{{percent}}% off the first year",
+    "discount_title_yearly": "{{percent}}% off",
+    "discount_body": "On yearly plans, before {{date}}.",
     "view_plans": "View plans",
     "later": "Later",
     "start": "Start Business trial",

@@ -130,7 +130,7 @@ export function useJumpToLiveEnd(
   return { visible, hasNewReply, jump };
 }
 
-const FLOATING = "rounded-full bg-background shadow-md dark:bg-background dark:hover:bg-muted";
+const FLOATING = "rounded-full bg-background shadow-menu dark:bg-background dark:hover:bg-muted";
 
 export function JumpToLiveEndButton({
   hasNewReply,
@@ -156,7 +156,7 @@ export function JumpToLiveEndButton({
       onClick={onClick}
       className={cn(
         FLOATING,
-        "pointer-events-auto gap-0 transition-[padding] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        "pointer-events-auto gap-0 transition-[padding] duration-150 ease-ui-out motion-reduce:transition-none",
         hasNewReply ? "h-8 px-3" : "size-8 px-0",
       )}
     >

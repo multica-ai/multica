@@ -467,7 +467,7 @@ export function WakeupsSection({
               >
                 <span className="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
                   <ChevronRight
-                    className={`size-3 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${historyOpen ? "rotate-90" : ""}`}
+                    className={`size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none ${historyOpen ? "rotate-90" : ""}`}
                   />
                 </span>
                 {t(($) => $.wakeups.ended, { count: history.length })}

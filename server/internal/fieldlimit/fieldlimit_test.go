@@ -118,3 +118,52 @@ func TestTruncateCommentContent(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckDocContent(t *testing.T) {
+	max := DocContentMaxChars
+	if max != 65536 {
+		t.Fatalf("DocContentMaxChars = %d", max)
+	}
+	if err := CheckDocContent(strings.Repeat("界", max), ""); err != nil {
+		t.Fatalf("CJK at the limit: %v", err)
+	}
+	var tooLong *TooLongError
+	if err := CheckDocContent(strings.Repeat("a", max+1), ""); !errors.As(err, &tooLong) || tooLong.Field != "content" || tooLong.Actual != max+1 {
+		t.Fatalf("one over: %v", err)
+	}
+	if err := CheckDocContent(strings.Repeat("a", max+1), strings.Repeat("b", max+2)); err != nil {
+		t.Fatalf("a stored doc over the limit can shrink: %v", err)
+	}
+	if err := CheckDocContent(strings.Repeat("a", max+3), strings.Repeat("b", max+2)); !errors.As(err, &tooLong) {
+		t.Fatalf("a stored doc over the limit cannot grow: %v", err)
+	}
+}
+
+func TestDocContentOverLimit(t *testing.T) {
+	max := DocContentMaxChars
+	for _, tc := range []struct {
+		content string
+		want    bool
+	}{
+		{"", false},
+		{strings.Repeat("a", max), false},
+		{strings.Repeat("a", max+1), true},
+		// Characters, not bytes.
+		{strings.Repeat("界", max), false},
+		{strings.Repeat("🙂", max+1), true},
+	} {
+		if got := DocContentOverLimit(tc.content); got != tc.want {
+			t.Errorf("DocContentOverLimit(%d chars, %d bytes) = %v, want %v", utf8.RuneCountInString(tc.content), len(tc.content), got, tc.want)
+		}
+	}
+}
+
+func TestDocEditMaxBytes(t *testing.T) {
+	if got := DocEditMaxBytes("short"); got != 4*DocContentMaxChars {
+		t.Fatalf("under the limit: %d", got)
+	}
+	// A doc from before the limit may keep its length in four-byte characters.
+	if got := DocEditMaxBytes(strings.Repeat("a", 100_000)); got != 400_000 {
+		t.Fatalf("over the limit: %d", got)
+	}
+}
