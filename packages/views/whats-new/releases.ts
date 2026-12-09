@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, PanelRight, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Quote, Server, Sparkles, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,139 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.14.3",
+    date: "2026-12-09",
+    highlights: [
+      {
+        id: "block-editing",
+        icon: Blocks,
+        hero: BLOCK_EDITING_HERO,
+        copy: {
+          en: {
+            title: "Write in blocks in issues, projects, and docs",
+            body: "Type / in an issue description, project overview, or doc to add a callout, toggle, or code block, and drag the handle beside a block to move it. Type # to link another issue.",
+          },
+          "zh-Hans": {
+            title: "任务、项目和文档都能按块编辑",
+            body: "在任务描述、项目概览或文档里输入 /，可插入提示块、折叠块或代码块；拖动内容块旁的手柄即可移动它。输入 # 可链接其他任务。",
+          },
+          "zh-Hant": {
+            title: "任務、專案和文件都能按區塊編輯",
+            body: "在任務描述、專案概覽或文件中輸入 /，可插入提示區塊、摺疊區塊或程式碼區塊；拖曳區塊旁的把手即可移動它。輸入 # 可連結其他任務。",
+          },
+          ja: {
+            title: "タスク、プロジェクト、ドキュメントをブロックで編集",
+            body: "タスクの説明、プロジェクトの概要、ドキュメントで / を入力すると、コールアウト、トグル、コードブロックを追加できます。ブロック横のハンドルをドラッグすると移動でき、# で別のタスクにリンクできます。",
+          },
+          ko: {
+            title: "태스크, 프로젝트, 문서를 블록으로 편집하기",
+            body: "태스크 설명, 프로젝트 개요, 문서에서 /를 입력해 콜아웃, 토글, 코드 블록을 추가하고, 블록 옆 핸들을 드래그해 옮기세요. #을 입력하면 다른 태스크를 연결할 수 있습니다.",
+          },
+          fr: {
+            title: "Écrivez en blocs dans les tâches, les projets et les documents",
+            body: "Tapez / dans la description d'une tâche, l'aperçu d'un projet ou un document pour ajouter un encadré, une section dépliable ou un bloc de code, et faites glisser la poignée d'un bloc pour le déplacer. Tapez # pour lier une autre tâche.",
+          },
+          es: {
+            title: "Escribe en bloques en tareas, proyectos y documentos",
+            body: "Escribe / en la descripción de una tarea, el resumen de un proyecto o un documento para añadir un aviso, un desplegable o un bloque de código, y arrastra el asa de un bloque para moverlo. Escribe # para enlazar otra tarea.",
+          },
+          ru: {
+            title: "Пишите блоками в задачах, проектах и документах",
+            body: "Введите / в описании задачи, обзоре проекта или документе, чтобы добавить выноску, спойлер или блок кода, и перетащите маркер рядом с блоком, чтобы его переместить. Введите #, чтобы сослаться на другую задачу.",
+          },
+          "pt-BR": {
+            title: "Escreva em blocos em tarefas, projetos e documentos",
+            body: "Digite / na descrição de uma tarefa, na visão geral de um projeto ou em um documento para adicionar um destaque, um bloco recolhível ou um bloco de código, e arraste a alça de um bloco para movê-lo. Digite # para vincular outra tarefa.",
+          },
+        },
+      },
+      {
+        id: "issue-undo",
+        icon: Undo2,
+        copy: {
+          en: {
+            title: "Undo changes to issues",
+            body: "After you change an issue's status, assignee, priority, or project, drag it on a board, or edit several at once, click Undo on the notice, or press Z while it shows.",
+          },
+          "zh-Hans": {
+            title: "撤销任务改动",
+            body: "修改任务的状态、负责人、优先级或项目，在看板上拖动任务，或批量编辑之后，趁提示还在时点「撤销」或按 Z 即可恢复。",
+          },
+          "zh-Hant": {
+            title: "復原任務變更",
+            body: "修改任務的狀態、負責人、優先順序或專案，在看板上拖曳任務，或批次編輯之後，趁提示還在時點「復原」或按 Z 即可還原。",
+          },
+          ja: {
+            title: "タスクの変更を元に戻す",
+            body: "タスクのステータス、担当者、優先度、プロジェクトを変えたり、ボードでドラッグしたり、まとめて編集したりしたあと、通知が出ている間に「元に戻す」を押すか Z キーを押します。",
+          },
+          ko: {
+            title: "태스크 변경 되돌리기",
+            body: "태스크의 상태, 담당자, 우선순위, 프로젝트를 바꾸거나 보드에서 드래그하거나 여러 개를 한 번에 편집한 뒤, 알림이 떠 있는 동안 '실행 취소'를 누르거나 Z를 누르세요.",
+          },
+          fr: {
+            title: "Annulez les changements sur les tâches",
+            body: "Après avoir changé le statut, l'assigné, la priorité ou le projet d'une tâche, l'avoir déplacée sur un tableau ou modifié plusieurs tâches à la fois, cliquez sur Annuler dans la notification, ou appuyez sur Z tant qu'elle est affichée.",
+          },
+          es: {
+            title: "Deshaz cambios en las tareas",
+            body: "Después de cambiar el estado, el responsable, la prioridad o el proyecto de una tarea, arrastrarla en un tablero o editar varias a la vez, haz clic en Deshacer en el aviso, o pulsa Z mientras se muestra.",
+          },
+          ru: {
+            title: "Отменяйте изменения задач",
+            body: "Изменили статус, исполнителя, приоритет или проект задачи, перетащили её на доске или отредактировали несколько задач сразу? Пока видно уведомление, нажмите «Отменить» или клавишу Z.",
+          },
+          "pt-BR": {
+            title: "Desfaça alterações em tarefas",
+            body: "Depois de mudar o status, o responsável, a prioridade ou o projeto de uma tarefa, arrastá-la em um quadro ou editar várias de uma vez, clique em Desfazer no aviso, ou pressione Z enquanto ele aparece.",
+          },
+        },
+      },
+      {
+        id: "desktop-tray",
+        icon: Monitor,
+        copy: {
+          en: {
+            title: "Check local runs from the menu bar",
+            body: "In the desktop app, click the Multica icon in the macOS menu bar or the Windows and Linux system tray to see runs in progress on this computer, jump to one, or start, restart, or stop the local daemon.",
+          },
+          "zh-Hans": {
+            title: "在菜单栏查看本地运行",
+            body: "在桌面端点击 macOS 菜单栏或 Windows、Linux 系统托盘里的 Multica 图标，可查看这台电脑上正在进行的运行并直接跳转，也能启动、重启或停止本地守护进程。",
+          },
+          "zh-Hant": {
+            title: "在選單列查看本地執行",
+            body: "在桌面端點選 macOS 選單列或 Windows、Linux 系統匣中的 Multica 圖示，可查看這台電腦上正在進行的執行並直接跳轉，也能啟動、重新啟動或停止本地守護程序。",
+          },
+          ja: {
+            title: "メニューバーからローカルの実行を確認",
+            body: "デスクトップアプリで、macOS のメニューバーか Windows・Linux のシステムトレイにある Multica アイコンをクリックすると、このコンピューターで進行中の実行を確認して移動したり、ローカルデーモンを起動・再起動・停止したりできます。",
+          },
+          ko: {
+            title: "메뉴 막대에서 로컬 실행 확인하기",
+            body: "데스크톱 앱에서 macOS 메뉴 막대나 Windows·Linux 시스템 트레이의 Multica 아이콘을 누르면, 이 컴퓨터에서 진행 중인 실행을 보고 바로 이동하거나 로컬 데몬을 시작, 재시작, 중지할 수 있습니다.",
+          },
+          fr: {
+            title: "Suivez les exécutions locales depuis la barre des menus",
+            body: "Dans l'app de bureau, cliquez sur l'icône Multica dans la barre des menus de macOS ou la zone de notification de Windows et Linux pour voir les exécutions en cours sur cet ordinateur, ouvrir l'une d'elles, ou démarrer, redémarrer ou arrêter le daemon local.",
+          },
+          es: {
+            title: "Consulta las ejecuciones locales desde la barra de menús",
+            body: "En la app de escritorio, haz clic en el icono de Multica en la barra de menús de macOS o en la bandeja del sistema de Windows y Linux para ver las ejecuciones en curso en este equipo, abrir una, o iniciar, reiniciar o detener el daemon local.",
+          },
+          ru: {
+            title: "Следите за локальными запусками из строки меню",
+            body: "В десктопном приложении нажмите значок Multica в строке меню macOS или в системном трее Windows и Linux, чтобы увидеть текущие запуски на этом компьютере, перейти к любому из них, а также запустить, перезапустить или остановить локальный демон.",
+          },
+          "pt-BR": {
+            title: "Acompanhe execuções locais pela barra de menus",
+            body: "No app desktop, clique no ícone do Multica na barra de menus do macOS ou na bandeja do sistema do Windows e do Linux para ver as execuções em andamento neste computador, abrir uma delas, ou iniciar, reiniciar ou parar o daemon local.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.14.2",
     date: "2026-12-08",
