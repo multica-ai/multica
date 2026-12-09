@@ -1027,6 +1027,8 @@
     "cancel_task_aria": "Cancel run",
     "retry_task_tooltip": "Retry run",
     "retry_task_aria": "Retry run",
+    "reply_to_continue": "Reply & continue",
+    "reply_to_continue_aria": "Reply to continue this run",
     "retry_failed": "Failed to retry run",
     "retry_blocked": "Not retried — you don't have permission to use this agent",
     "transcript_tooltip": "View transcript",

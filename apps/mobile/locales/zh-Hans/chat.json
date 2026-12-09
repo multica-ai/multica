@@ -115,7 +115,7 @@
     "cleanup_unconfirmed": "未能确认智能体进程已退出",
     "cleanup_blocked": "上次运行可能尚未结束。确认已停止后，如有该智能体的失败任务运行，可在网页版或桌面版重试。",
     "iteration_limit": "达到迭代次数上限",
-    "agent_blocked": "等待人工输入",
+    "agent_blocked": "已暂停 · 回复可继续",
     "api_invalid_request": "模型 API 拒绝了请求",
     "skill_bundle_unavailable": "无法下载智能体的技能包",
     "runtime_cli_timeout": "本地运行时 CLI 超时",

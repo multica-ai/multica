@@ -128,7 +128,7 @@ export function IssueRunsDialog({ open, onOpenChange, ...props }: IssueRunsDialo
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Each opening inherits the sidebar scope; edits remain local to this session. */}
-      {open && <IssueRunsDialogContent key={props.issueId} {...props} />}
+      {open && <IssueRunsDialogContent key={props.issueId} {...props} onContinue={() => onOpenChange(false)} />}
     </Dialog>
   );
 }
@@ -139,7 +139,11 @@ function IssueRunsDialogContent({
   issueTitle,
   hasChildren = false,
   includeDescendants = false,
-}: Omit<IssueRunsDialogProps, "open" | "onOpenChange">) {
+  onContinue,
+}: Omit<IssueRunsDialogProps, "open" | "onOpenChange"> & {
+  /** Closes this dialog so a stopped run's reply can reach the composer. */
+  onContinue?: () => void;
+}) {
   const { t } = useT("issues");
   const [includeChildren, setIncludeChildren] = useState(includeDescendants);
   const scopeLabelId = useId();
@@ -212,7 +216,7 @@ function IssueRunsDialogContent({
             {/* `min-h-0`: the dialog is a flex column; without it this flex
                 item sizes to its content and the list never scrolls. */}
             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
-              <RunDayList timeline={timeline} issueId={issueId} showIssue={includeChildren} />
+              <RunDayList timeline={timeline} issueId={issueId} showIssue={includeChildren} onContinue={onContinue} />
               <div className="mt-4 space-y-1 text-micro text-muted-foreground">
                 {unmapped.length > 0 && (
                   <p>{t(($) => $.runs_timeline.note_unmapped, { models: unmapped.join(", ") })}</p>
@@ -793,7 +797,7 @@ const COL = {
   toggle: "w-6 shrink-0",
 } as const;
 
-function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; issueId: string; showIssue: boolean }) {
+function RunDayList({ timeline, issueId, showIssue, onContinue }: { timeline: RunTimeline; issueId: string; showIssue: boolean; onContinue?: () => void }) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -853,7 +857,7 @@ function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; i
               </span>
             </div>
             {group.runs.map((run) => (
-              <RunListRow key={run.task.id} run={run} issueId={run.task.issue_id || issueId} showIssue={showIssue} costWidth={costWidth} />
+              <RunListRow key={run.task.id} run={run} issueId={run.task.issue_id || issueId} showIssue={showIssue} costWidth={costWidth} onContinue={onContinue} />
             ))}
           </section>
         );
@@ -881,7 +885,7 @@ function useStatusReason(task: AgentTask): string | null {
   return [cancelledBy, reason].filter(Boolean).join(" · ") || null;
 }
 
-function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; issueId: string; showIssue: boolean; costWidth: string }) {
+function RunListRow({ run, issueId, showIssue, costWidth, onContinue }: { run: TimelineRun; issueId: string; showIssue: boolean; costWidth: string; onContinue?: () => void }) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -1000,7 +1004,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
             isLive={task.status === "running"}
             title={t(($) => $.execution_log.transcript_tooltip)}
           />
-          {canRetryRun(task) && <RetryRunButton task={task} issueId={issueId} />}
+          {canRetryRun(task) && <RetryRunButton task={task} issueId={issueId} onContinue={onContinue} />}
         </span>
         <span className={cn(COL.toggle, "flex justify-end")}>
           <DeferredTooltip

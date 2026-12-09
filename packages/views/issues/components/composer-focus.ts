@@ -22,6 +22,21 @@ export function composerFocusFor(issueId: string): (() => void) | null {
 }
 
 /**
+ * Focuses `issueId`'s comment composer and brings it into view, for an action
+ * whose whole point is to put the caret there (a run that stopped itself and
+ * can only be continued by replying). The newest composer in the document is
+ * the one the registry resolves to: a peek's over the page's.
+ */
+export function revealComposerFor(issueId: string): boolean {
+  const focus = composerFocusFor(issueId);
+  if (!focus) return false;
+  focus();
+  const mounted = document.querySelectorAll<HTMLElement>('[data-mc="comment-composer"]');
+  mounted[mounted.length - 1]?.scrollIntoView({ block: "center", behavior: "smooth" });
+  return true;
+}
+
+/**
  * Registers a mounted thread `ReplyInput` keyed by its draft key
  * (`reply:${issueId}:${rootId}`) so failed-reply recovery can focus it.
  */

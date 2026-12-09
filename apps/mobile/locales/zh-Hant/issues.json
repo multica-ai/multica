@@ -318,7 +318,7 @@
       "runtime_recovery": "執行時重啟",
       "timeout": "超時",
       "iteration_limit": "迭代達上限",
-      "agent_blocked": "需要輸入",
+      "agent_blocked": "回覆繼續",
       "api_invalid_request": "請求被拒",
       "skill_bundle_unavailable": "skill 下載失敗",
       "runtime_cli_timeout": "執行時 CLI 超時",

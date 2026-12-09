@@ -112,7 +112,7 @@ Os motivos de falha exibidos no registro de execução e em [Análises](/analyti
 | `cancelled` | Interrompida manualmente ou cancelada junto com um arquivamento ou exclusão | Nada a fazer |
 | `timeout` | Excedeu o limite de tempo de execução configurado no daemon | Reduza o escopo da tarefa ou ajuste `agent_timeout` no daemon |
 | `iteration_limit` | Atingiu o limite de iterações de uma execução | Reduza o escopo da tarefa |
-| `agent_blocked` | O agente informou que não consegue prosseguir | Forneça o que foi pedido no comentário dele |
+| `agent_blocked` | A execução parou por conta própria — orçamento de chamadas de ferramenta esgotado, ou uma ação repetida — e explicou em um comentário onde travou | Responda na issue com uma instrução específica; a mesma sessão continua |
 | `api_invalid_request` | A API do modelo recusou esta conversa: a solicitação foi rejeitada como inválida (por exemplo, uma imagem ilegível) ou o modelo se recusou a responder | A próxima execução inicia automaticamente uma nova sessão. Se a mesma solicitação continuar sendo recusada, reformule-a ou troque de modelo |
 | `codex_semantic_inactivity` | O Codex ficou tempo demais sem produzir saída útil e foi considerado travado | Tente novamente ou ajuste o tempo limite de inatividade do Codex |
 

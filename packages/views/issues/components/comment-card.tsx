@@ -5,6 +5,8 @@ import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
 import { BookOpen, CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { issueTasksOptions } from "@multica/core/issues/queries";
 import { Card } from "@multica/ui/components/ui/card";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
@@ -64,6 +66,7 @@ import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
+import { ContinueByReplyButton } from "./continue-by-reply-button";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
@@ -341,6 +344,20 @@ function TaskCommentRetryButton({
 }) {
   const { t } = useT("issues");
   const [retrying, setRetrying] = useState(false);
+  // A run that stopped itself is continued by replying, not replayed: its own
+  // row says which, and the issue's task list is already cached here.
+  const { data: tasks } = useQuery({ ...issueTasksOptions(issueId), enabled: false });
+  const stoppedForInput = tasks?.some(
+    (task) => task.id === taskId && task.failure_reason === "agent_blocked",
+  ) ?? false;
+
+  if (stoppedForInput) {
+    return (
+      <div className={cn("flex", className)}>
+        <ContinueByReplyButton issueId={issueId} size="sm" />
+      </div>
+    );
+  }
 
   const handleRetry = async () => {
     if (retrying) return;

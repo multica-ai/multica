@@ -1004,7 +1004,7 @@
       "cleanup_unconfirmed": "Impossible de confirmer l'arrêt du processus de l'agent",
       "cleanup_blocked": "Exécution précédente peut-être en cours ; relancez",
       "iteration_limit": "Limite d'itérations atteinte",
-      "agent_blocked": "En attente d'une réponse humaine",
+      "agent_blocked": "Arrêté — répondez pour continuer",
       "api_invalid_request": "Rejetée par l'API du modèle",
       "skill_bundle_unavailable": "Impossible de télécharger les skills de l'agent",
       "runtime_cli_timeout": "Délai du CLI du runtime local dépassé",

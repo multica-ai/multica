@@ -834,7 +834,7 @@
       "cleanup_unconfirmed": "에이전트 프로세스 종료를 확인하지 못함",
       "cleanup_blocked": "이전 실행이 남아 있을 수 있음. 수동 재실행",
       "iteration_limit": "반복 횟수 제한에 도달함",
-      "agent_blocked": "사용자 입력 대기 중",
+      "agent_blocked": "중지됨 — 답글을 남기면 계속",
       "api_invalid_request": "모델 API에서 요청을 거부함",
       "skill_bundle_unavailable": "에이전트 스킬을 다운로드할 수 없음",
       "runtime_cli_timeout": "로컬 런타임 CLI 시간 초과",

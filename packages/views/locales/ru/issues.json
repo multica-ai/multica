@@ -1100,6 +1100,8 @@
     "cancel_task_aria": "Отменить запуск",
     "retry_task_tooltip": "Повторить запуск",
     "retry_task_aria": "Повторить запуск",
+    "reply_to_continue": "Ответить и продолжить",
+    "reply_to_continue_aria": "Ответьте, чтобы продолжить этот запуск",
     "retry_failed": "Не удалось повторить запуск",
     "retry_blocked": "Не повторено — у вас нет прав на использование этого агента",
     "transcript_tooltip": "Просмотреть журнал",

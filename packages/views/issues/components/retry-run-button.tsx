@@ -11,6 +11,7 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
+import { ContinueByReplyIconButton } from "./continue-by-reply-button";
 
 /** Retry only makes sense for terminal-but-not-success runs that weren't switched away. */
 export function canRetryRun(task: AgentTask): boolean {
@@ -19,9 +20,19 @@ export function canRetryRun(task: AgentTask): boolean {
 
 // Re-runs one specific past run. Shared by the execution log's rows and the
 // Runs dialog so a failed run retries the same way wherever it is listed.
-export function RetryRunButton({ task, issueId }: { task: AgentTask; issueId: string }) {
+// A run that stopped itself is the exception: it can only be continued from
+// the thread, so that row points at the comment composer instead.
+export function RetryRunButton({ task, issueId, onContinue }: {
+  task: AgentTask;
+  issueId: string;
+  /** Closes a surface covering the composer before it takes focus. */
+  onContinue?: () => void;
+}) {
   const { t } = useT("issues");
   const [retrying, setRetrying] = useState(false);
+  if (task.failure_reason === "agent_blocked") {
+    return <ContinueByReplyIconButton issueId={issueId} onContinue={onContinue} />;
+  }
 
   const handleRetry = async () => {
     if (retrying) return;

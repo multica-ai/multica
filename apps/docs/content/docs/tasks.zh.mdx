@@ -112,7 +112,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `cancelled` | 被手动停止，或随归档、删除一并取消 | 无需处理 |
 | `timeout` | 超过守护进程配置的执行时长上限 | 缩小任务范围，或调整守护进程的 `agent_timeout` |
 | `iteration_limit` | 达到执行轮次上限 | 缩小任务范围 |
-| `agent_blocked` | 智能体主动报告无法继续 | 按它在评论中的说明补充信息 |
+| `agent_blocked` | 运行自行停止——工具调用预算用完，或反复执行同一个动作——并在评论里说明卡在哪里 | 在该任务的评论里给出明确指令，从同一会话继续 |
 | `api_invalid_request` | 模型 API 拒绝了这段对话：请求被判为无效（例如图片无法读取），或模型拒绝回答 | 下一次运行会自动开启新会话。如果同样的请求一直被拒，换个说法或换个模型 |
 | `codex_semantic_inactivity` | Codex 长时间无有效输出被判停滞 | 重试，或调整 Codex 停滞超时 |
 

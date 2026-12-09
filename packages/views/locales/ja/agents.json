@@ -834,7 +834,7 @@
       "cleanup_unconfirmed": "エージェントプロセスの終了を確認できませんでした",
       "cleanup_blocked": "前回の実行が未終了の可能性。手動で再実行",
       "iteration_limit": "反復回数の上限に達しました",
-      "agent_blocked": "人による入力を待機中",
+      "agent_blocked": "停止 — 返信で続行",
       "api_invalid_request": "モデル API に拒否されました",
       "skill_bundle_unavailable": "エージェントのスキルをダウンロードできませんでした",
       "runtime_cli_timeout": "ローカルランタイム CLI がタイムアウトしました",

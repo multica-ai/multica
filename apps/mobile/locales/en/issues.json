@@ -322,7 +322,7 @@
       "runtime_recovery": "Runtime recovery",
       "timeout": "Timeout",
       "iteration_limit": "Iteration limit",
-      "agent_blocked": "Needs input",
+      "agent_blocked": "Reply to continue",
       "api_invalid_request": "Request rejected",
       "skill_bundle_unavailable": "Skill download failed",
       "runtime_cli_timeout": "Runtime CLI timeout",

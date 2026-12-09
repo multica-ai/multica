@@ -979,7 +979,7 @@
       "cleanup_unconfirmed": "No se pudo confirmar que el proceso del agente se detuvo",
       "cleanup_blocked": "Una ejecución previa puede seguir activa; reinicia a mano",
       "iteration_limit": "Se alcanzó el límite de iteraciones",
-      "agent_blocked": "Esperando entrada humana",
+      "agent_blocked": "Detenido: responde para continuar",
       "api_invalid_request": "Rechazada por la API del modelo",
       "skill_bundle_unavailable": "No se han podido descargar las skills del agente",
       "runtime_cli_timeout": "La CLI del runtime local agotó el tiempo",

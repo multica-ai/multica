@@ -34,6 +34,7 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { ContinueByReplyButton } from "./continue-by-reply-button";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
@@ -224,6 +225,9 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
   const needsAction = failureNeedsAction(task);
+  // The run stopped itself and left its account in the thread: a retry would
+  // replay the same ground, so the row points at the composer instead.
+  const stoppedForInput = ended && task.failure_reason === "agent_blocked";
   // Without a reply, how the run ended is the block's content, not metadata.
   const outcomeIsContent = showIdentity && ended;
   const active = isActiveCommentRun(task);
@@ -343,6 +347,8 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
               </button>
               {elapsed && <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground max-sm:hidden">{elapsed}</span>}
               {hasTranscript && fullLogButton}
+              {stoppedForInput && <ContinueByReplyButton issueId={task.issue_id} size="xs" variant="ghost"
+                className="shrink-0 px-1.5 text-micro" />}
               <Tooltip>
                 <TooltipTrigger render={
                   <span className="shrink-0 cursor-default whitespace-nowrap text-caption text-muted-foreground">
@@ -408,13 +414,17 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
         {task.status === "queued" && <SwitchQueuedAgentPicker task={task} issueId={task.issue_id} variant="button" compactOnNarrow={showIdentity} />}
         {hasTranscript && fullLogButton}
         {stopButton}
-        {(!hasReply || replacesFailureNotice) && ended && <Button
-          size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
-          onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
-            dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
-          ) })}>
-          <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
-        </Button>}
+        {(!hasReply || replacesFailureNotice) && ended && (stoppedForInput
+          ? <ContinueByReplyButton issueId={task.issue_id}
+              className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")}
+              labelClassName={cn(showIdentity && "@max-[32rem]/run:sr-only")} />
+          : <Button
+            size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
+            onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
+              dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
+            ) })}>
+            <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
+          </Button>)}
       </div>
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}

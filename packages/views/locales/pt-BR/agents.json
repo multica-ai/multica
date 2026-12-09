@@ -1004,7 +1004,7 @@
       "cleanup_unconfirmed": "Não foi possível confirmar se o processo do agente parou",
       "cleanup_blocked": "A execução anterior pode ainda estar ativa; execute novamente manualmente",
       "iteration_limit": "Limite de iterações atingido",
-      "agent_blocked": "Aguardando resposta humana",
+      "agent_blocked": "Parado — responda para continuar",
       "api_invalid_request": "Rejeitada pela API do modelo",
       "skill_bundle_unavailable": "Não foi possível baixar as skills do agente",
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",

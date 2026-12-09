@@ -1006,6 +1006,8 @@
     "cancel_task_aria": "Cancelar ejecución",
     "retry_task_tooltip": "Reintentar ejecución",
     "retry_task_aria": "Reintentar ejecución",
+    "reply_to_continue": "Responder y continuar",
+    "reply_to_continue_aria": "Responde para continuar esta ejecución",
     "retry_failed": "No se ha podido reintentar la ejecución",
     "retry_blocked": "No se reintentó: no tienes permiso para usar este agente",
     "transcript_tooltip": "Ver transcripción",
