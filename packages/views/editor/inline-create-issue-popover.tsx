@@ -41,7 +41,7 @@ import {
 import { StatusPicker } from "../issues/components/pickers/status-picker";
 import { StatusIcon } from "../issues/components/status-icon";
 import { useStatusLabel } from "../issues/utils/status-label";
-import { CreateRunHint } from "../modals/create-issue";
+import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useOptionalNavigation } from "../navigation";
 import {
   buildDocBacklinkMarkdown,

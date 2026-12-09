@@ -106,7 +106,7 @@ vi.mock("../issues/components/pickers/assignee-picker", () => ({
   useRecordAssigneePick: () => recordAssigneePickMock,
 }));
 
-vi.mock("../modals/create-issue", () => ({
+vi.mock("../issues/components/create-run-hint", () => ({
   CreateRunHint: ({ status, assigneeId }: { status: string; assigneeId?: string }) => (
     <div data-testid="create-run-hint">
       hint:{status}:{assigneeId}
