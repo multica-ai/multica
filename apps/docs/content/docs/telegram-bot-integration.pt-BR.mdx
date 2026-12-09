@@ -135,7 +135,7 @@ Defina uma chave de criptografia estável de 32 bytes antes de iniciar o servido
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Gere uma com `openssl rand -base64 32`. Guarde-a de forma permanente: perdê-la ou rotacioná-la torna os tokens existentes do bot ilegíveis e exige reconectar cada bot.
+Gere uma com `openssl rand -base64 32`. Guarde-a de forma permanente: perdê-la ou substituí-la diretamente torna os tokens existentes do bot ilegíveis e exige reconectar cada bot. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 Os links de vínculo usam `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN`. O endereço resultante deve ser acessível aos membros. A rede ou proxy do servidor precisa permitir acesso HTTPS a `api.telegram.org`; o Go respeita as variáveis de ambiente padrão `HTTPS_PROXY` e `NO_PROXY`.
 

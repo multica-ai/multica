@@ -20,7 +20,7 @@ export function StatusHeading({
         <StatusIcon category={categoryOf(status)} color={colorOf(status)} icon={iconOf(status)} status={status} className="h-3 w-3" />
         {labelOf(status)}
       </span>
-      <span className="text-caption text-muted-foreground">{count}</span>
+      <span className="text-caption tabular-nums text-muted-foreground">{count}</span>
     </div>
   );
 }

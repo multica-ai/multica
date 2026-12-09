@@ -258,7 +258,7 @@ func Discover(ctx context.Context, rawEndpoint string, allowedHosts, protocolVer
 			return nil, "", errors.New("remote MCP returned an invalid or duplicate tool name")
 		}
 		seen[tool.Name] = true
-		canonical, err := canonicalJSON(tool.InputSchema)
+		canonical, err := CanonicalInputSchema(tool.InputSchema)
 		if err != nil {
 			return nil, "", fmt.Errorf("tool %q input schema: %w", tool.Name, err)
 		}
@@ -396,8 +396,9 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // readSSEResponse dispatches SSE events per the WHATWG framing and returns the
-// data of the first message event that answers requestID. Notifications,
-// server requests, other event types and responses to other IDs are skipped.
+// first JSON-RPC response that answers requestID, looking inside batched
+// events too. Notifications, server requests, other event types and responses
+// to other IDs are skipped; data that is not a JSON-RPC message is an error.
 func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 	wantID := bytes.TrimSpace(requestID)
 	if isNullJSON(wantID) {
@@ -409,11 +410,35 @@ func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 	scanner.Split(scanSSELines())
 
 	var (
-		eventType    string
-		dataLines    [][]byte
-		firstInvalid []byte
-		sawResponse  bool
+		eventType   string
+		dataLines   [][]byte
+		sawInvalid  bool
+		sawResponse bool
 	)
+	match := func(payload []byte) bool {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			sawInvalid = true
+			return false
+		}
+		if msg.Method != "" {
+			return false
+		}
+		if len(msg.Result) == 0 && len(msg.Error) == 0 {
+			sawInvalid = true
+			return false
+		}
+		if len(wantID) > 0 && !sameJSONRPCID(msg.ID, wantID) && !(isNullJSON(msg.ID) && len(bytes.TrimSpace(msg.Error)) > 0) {
+			sawResponse = true
+			return false
+		}
+		return true
+	}
 	dispatch := func() ([]byte, bool) {
 		defer func() {
 			eventType = ""
@@ -426,25 +451,21 @@ func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 		if len(payload) == 0 {
 			return nil, false
 		}
-		var msg struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-			Error  json.RawMessage `json:"error"`
+		if payload[0] != '[' {
+			return payload, match(payload)
 		}
-		if err := json.Unmarshal(payload, &msg); err != nil {
-			if firstInvalid == nil {
-				firstInvalid = payload
+		// Protocol 2025-03-26 allows one event to carry a JSON-RPC batch.
+		var batch []json.RawMessage
+		if err := json.Unmarshal(payload, &batch); err != nil {
+			sawInvalid = true
+			return nil, false
+		}
+		for _, item := range batch {
+			if item = bytes.TrimSpace(item); match(item) {
+				return item, true
 			}
-			return nil, false
 		}
-		if msg.Method != "" {
-			return nil, false
-		}
-		if len(wantID) > 0 && !sameJSONRPCID(msg.ID, wantID) && !(isNullJSON(msg.ID) && len(bytes.TrimSpace(msg.Error)) > 0) {
-			sawResponse = true
-			return nil, false
-		}
-		return payload, true
+		return nil, false
 	}
 
 	for scanner.Scan() {
@@ -479,8 +500,8 @@ func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 	if payload, ok := dispatch(); ok {
 		return payload, nil
 	}
-	if firstInvalid != nil {
-		return firstInvalid, nil
+	if sawInvalid {
+		return nil, errors.New("remote MCP SSE response contained invalid JSON-RPC data")
 	}
 	if sawResponse {
 		return nil, errors.New("remote MCP SSE response contained no matching JSON-RPC response")
@@ -545,7 +566,9 @@ func sameJSONRPCID(a, b json.RawMessage) bool {
 	}
 }
 
-func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
+// CanonicalInputSchema is the one normalization approval digests are computed
+// over; discovery and the daemon broker must share it. Omitted means any object.
+func CanonicalInputSchema(raw json.RawMessage) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{"type":"object"}`)
 	}
@@ -560,7 +583,7 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 func ToolSetDigest(tools []Tool) (string, error) {
 	copyTools := append([]Tool(nil), tools...)
 	for i := range copyTools {
-		canonical, err := canonicalJSON(copyTools[i].InputSchema)
+		canonical, err := CanonicalInputSchema(copyTools[i].InputSchema)
 		if err != nil {
 			return "", fmt.Errorf("tool %q input schema: %w", copyTools[i].Name, err)
 		}

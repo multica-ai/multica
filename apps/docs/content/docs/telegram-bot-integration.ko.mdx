@@ -135,7 +135,7 @@ API 서버를 시작하기 전에 오래 유지할 32바이트 암호화 키를 
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-`openssl rand -base64 32`로 생성할 수 있습니다. 이 키를 잃어버리거나 교체하면 기존 Bot token을 복호화할 수 없어 Bot마다 다시 연결해야 합니다.
+`openssl rand -base64 32`로 생성할 수 있습니다. 이 키를 잃어버리거나 바로 교체하면 기존 Bot token을 복호화할 수 없어 Bot마다 다시 연결해야 합니다. 기존 연결을 끊지 않고 키를 순환하려면 이전 키를 `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS`에 설정한 뒤 `server/cmd/rekey_secrets`로 저장된 레코드를 다시 암호화하세요. 자세한 내용은 [환경 변수](/environment-variables#external-integrations)를 참고하세요.
 
 연결 링크는 `MULTICA_APP_URL`을 사용하며, 없으면 `FRONTEND_ORIGIN`으로 대체합니다. 만들어진 주소는 멤버가 접속할 수 있어야 합니다. 서버 네트워크나 proxy는 `api.telegram.org`에 대한 HTTPS 접속을 허용해야 하며, Go는 표준 `HTTPS_PROXY` / `NO_PROXY` 환경 변수를 읽습니다.
 

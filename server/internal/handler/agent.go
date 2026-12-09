@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -137,19 +138,19 @@ type AgentResponse struct {
 	// members infer another member's integration footprint. Redacted to
 	// `nil` + `composio_toolkit_allowlist_redacted=true` for non-owners,
 	// mirroring the existing mcp_config redaction contract.
-	ComposioToolkitAllowlist         []string               `json:"composio_toolkit_allowlist,omitempty"`
-	ComposioToolkitAllowlistRedacted bool                   `json:"composio_toolkit_allowlist_redacted,omitempty"`
+	ComposioToolkitAllowlist         []string `json:"composio_toolkit_allowlist,omitempty"`
+	ComposioToolkitAllowlistRedacted bool     `json:"composio_toolkit_allowlist_redacted,omitempty"`
 	// ToolDetailsVisibility is who can read the inputs and outputs of the
 	// agent's tool calls in its run logs: "everyone" who can see the run, or
 	// "restricted" to the agent's owner and workspace owners/admins.
-	ToolDetailsVisibility string              `json:"tool_details_visibility"`
-	OwnerID               *string             `json:"owner_id"`
-	Skills                           []AgentSkillSummary    `json:"skills"`
-	DisabledRuntimeSkills            []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
-	CreatedAt                        string                 `json:"created_at"`
-	UpdatedAt                        string                 `json:"updated_at"`
-	ArchivedAt                       *string                `json:"archived_at"`
-	ArchivedBy                       *string                `json:"archived_by"`
+	ToolDetailsVisibility string                 `json:"tool_details_visibility"`
+	OwnerID               *string                `json:"owner_id"`
+	Skills                []AgentSkillSummary    `json:"skills"`
+	DisabledRuntimeSkills []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
+	CreatedAt             string                 `json:"created_at"`
+	UpdatedAt             string                 `json:"updated_at"`
+	ArchivedAt            *string                `json:"archived_at"`
+	ArchivedBy            *string                `json:"archived_by"`
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -405,6 +406,8 @@ type AgentTaskResponse struct {
 
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
+	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
+	ReassignedToAgentID      string                 `json:"reassigned_to_agent_id,omitempty"`
 	CancelledBy              *TaskCancellationActor `json:"cancelled_by,omitempty"`
 
 	ID                   string                 `json:"id"`
@@ -463,7 +466,7 @@ type AgentTaskResponse struct {
 	ParentTaskID       *string                  `json:"parent_task_id,omitempty"`
 	IsLeaderTask       bool                     `json:"is_leader_task,omitempty"`
 	LeaderRoleResolved bool                     `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
-	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // the docs_v1 flag at claim time. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents are not pointed at an API that answers 403 docs_disabled. Mirror field: internal/daemon/types.go, same JSON name
+	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
 	Agent              *TaskAgentData           `json:"agent,omitempty"`
 	ConnectedApps      []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	Repos              []RepoData               `json:"repos,omitempty"`
@@ -521,6 +524,8 @@ type AgentTaskResponse struct {
 	SupplementCommentIDs  []string               `json:"supplement_comment_ids,omitempty"`
 	CanSupplement         bool                   `json:"can_supplement,omitempty"`
 	TriggerThreadID       string                 `json:"trigger_thread_id,omitempty"`       // root comment ID for the triggering thread
+	TriggerReplyOverride  bool                   `json:"trigger_reply_override,omitempty"`  // when true, the daemon routes replies to TriggerReplyParentID (or top-level when empty) instead of nesting under TriggerCommentID
+	TriggerReplyParentID  string                 `json:"trigger_reply_parent_id,omitempty"` // explicit --parent target when TriggerReplyOverride is true; empty means post a top-level comment
 	TriggerCommentContent string                 `json:"trigger_comment_content,omitempty"` // content of the triggering comment
 	TriggerSummary        *string                `json:"trigger_summary,omitempty"`         // canonical short description snapshot — comment text / autopilot title — taken at task creation; survives source edits/deletes
 	TriggerAuthorType     string                 `json:"trigger_author_type,omitempty"`     // "agent" or "member" — author kind of the triggering comment
@@ -823,8 +828,10 @@ type CoalescedCommentData struct {
 	// MUL-8218: set when this comment was edited after the run whose session
 	// this claim resumes had started (see triggerCommentEditedSince). omitempty
 	// so old daemons ignore both.
-	EditedAt string `json:"edited_at,omitempty"`
-	Revision int64  `json:"revision,omitempty"`
+	EditedAt            string `json:"edited_at,omitempty"`
+	Revision            int64  `json:"revision,omitempty"`
+	ReplyParentOverride bool   `json:"reply_parent_override,omitempty"`
+	ReplyParentID       string `json:"reply_parent_id,omitempty"`
 
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.
@@ -906,9 +913,16 @@ func effectiveTaskSquadID(t db.AgentTaskQueue) pgtype.UUID {
 
 func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	var cancellation struct {
-		TaskID string `json:"comment_change_cancelled_task_id"`
+		TaskID                  string `json:"comment_change_cancelled_task_id"`
+		ReassignedCancelledTask string `json:"reassigned_cancelled_task_id"`
+		ReassignedToTaskID      string `json:"reassigned_to_task_id"`
+		ReassignedToAgentID     string `json:"reassigned_to_agent_id"`
 	}
 	_ = json.Unmarshal(t.Context, &cancellation)
+	taskIDStr := uuidToString(t.ID)
+	reassignedMatch := t.Status == "cancelled" &&
+		cancellation.ReassignedCancelledTask != "" &&
+		cancellation.ReassignedCancelledTask == taskIDStr
 	var result any
 	if t.Result != nil {
 		json.Unmarshal(t.Result, &result)
@@ -940,8 +954,20 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	}
 	return AgentTaskResponse{
 		// Task-scoped provenance must not transfer through copied retry context.
-		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == uuidToString(t.ID),
-		CancelledBy:              taskCancellationActorToResponse(t),
+		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
+		ReassignedToTaskID: func() string {
+			if reassignedMatch {
+				return cancellation.ReassignedToTaskID
+			}
+			return ""
+		}(),
+		ReassignedToAgentID: func() string {
+			if reassignedMatch {
+				return cancellation.ReassignedToAgentID
+			}
+			return ""
+		}(),
+		CancelledBy: taskCancellationActorToResponse(t),
 
 		ID:                     uuidToString(t.ID),
 		AgentID:                uuidToString(t.AgentID),
@@ -3241,10 +3267,17 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tasks, err := h.Queries.ListAgentTasks(r.Context(), db.ListAgentTasksParams{
-		AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
-		PageLimit: int32(limit + 1),
-	})
+	// Run history is a display read the client refetches after task events, so
+	// it reads the replica when one is configured; the access checks above and
+	// the redaction below still read primary. A lagging replica can show a run's
+	// previous state until the next task event refetches it.
+	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
+				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+				PageLimit: int32(limit + 1),
+			})
+		})
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -3460,24 +3493,29 @@ func (h *Handler) ListWorkspaceWorkingAgents(w http.ResponseWriter, r *http.Requ
 			writeProjectAccessError(w, r, workspaceID, err)
 			return
 		}
-		// A missing parent is not hidden; the query below finds nothing.
-		if err == nil && !hidden.CanSeeProject(parentProjectID) {
+		// A parent primary no longer has answers empty too: a lagging replica
+		// can still list its children.
+		if err != nil || !hidden.CanSeeProject(parentProjectID) {
 			writeJSON(w, http.StatusOK, []WorkspaceWorkingAgent{})
 			return
 		}
 	}
 
-	rows, err := h.Queries.ListWorkspaceWorkingAgents(
-		r.Context(),
-		db.ListWorkspaceWorkingAgentsParams{
-			WorkspaceID:   parseUUID(workspaceID),
-			WorkType:      workType,
-			MineRelation:  mineRelation,
-			MemberID:      memberID,
-			ParentIssueID: parentIssueID,
-			ProjectID:     projectID,
-		},
-	)
+	// Working-agent presence is a display read that clients refetch after task
+	// lifecycle events, so it reads the replica when one is configured. Agent
+	// access and hidden projects are still resolved on primary below. A lagging
+	// replica can show the previous membership until the next task event.
+	rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessWorkingAgents, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListWorkspaceWorkingAgentsRow, error) {
+			return q.ListWorkspaceWorkingAgents(ctx, db.ListWorkspaceWorkingAgentsParams{
+				WorkspaceID:   parseUUID(workspaceID),
+				WorkType:      workType,
+				MineRelation:  mineRelation,
+				MemberID:      memberID,
+				ParentIssueID: parentIssueID,
+				ProjectID:     projectID,
+			})
+		})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list workspace working agents")
 		return
@@ -3634,6 +3672,9 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Stays on primary: the rows carry each agent's latest run output, which a
+	// lagging replica could still return after an admin purged that run's log,
+	// and the issue menu's Stop action picks its tasks from this snapshot.
 	tasks, err := h.Queries.ListWorkspaceAgentTaskSnapshot(r.Context(), parseUUID(workspaceID))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")

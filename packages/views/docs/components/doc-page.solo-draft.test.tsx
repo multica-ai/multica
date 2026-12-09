@@ -2,9 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { useDocDraftStore } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Doc } from "@multica/core/types";
 import { DocPage } from "./doc-page";
 import enDocs from "../../locales/en/docs.json";
@@ -129,7 +127,6 @@ const doc: Doc = {
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   apiMock.getDoc.mockResolvedValue(doc);
@@ -175,4 +172,28 @@ it("keeps text typed inside the pause in the backup when the latest copy is load
   expect(useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.backup?.content).toBe(
     "Edit typed after the conflict",
   );
+});
+
+it("says why a doc refused as too long is not saved, and saves again once it is shorter", async () => {
+  apiMock.updateDoc.mockRejectedValueOnce(
+    new ApiError("too long", 413, "Payload Too Large", {
+      code: "field_too_long", field: "content", max_chars: 65536, actual_chars: 65600,
+    }),
+  );
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  fireEvent.change(body, { target: { value: "A doc grown past the limit" } });
+  fireEvent.blur(body);
+
+  const alert = await screen.findByRole("alert", {}, { timeout: 4000 });
+  expect(alert.textContent).toBe(
+    "Docs can be up to 65,536 characters; this one has 65,600. Changes aren't saved until you shorten it.",
+  );
+  expect(screen.queryByText("Saved")).toBeNull();
+
+  apiMock.updateDoc.mockResolvedValue({ ...doc, content: "Shorter", revision: 2 });
+  fireEvent.change(body, { target: { value: "Shorter" } });
+  fireEvent.blur(body);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2), { timeout: 4000 });
 });

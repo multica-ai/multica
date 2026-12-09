@@ -95,7 +95,7 @@ Once ready:
 
 > **Note:** If you prefer to run the Docker Compose steps manually, see [Manual Docker Compose Setup](#manual-docker-compose-setup) below.
 
-> **Live doc co-editing (optional):** Docs are off until `FF_DOCS_V1=true` is set in `.env`, and then save through the API on their own. To let everyone in a doc edit it together in real time, add `COLLAB_SECRET=<output of openssl rand -hex 32>` and `COMPOSE_PROFILES=collab` to `.env` and run `make selfhost` again; this starts the `collab` service. Set both together. See [Advanced Configuration → Live Doc Co-editing](SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+> **Live doc co-editing (optional):** Docs save through the API on their own. To let everyone in a doc edit it together in real time, add `COLLAB_SECRET=<output of openssl rand -hex 32>` and `COMPOSE_PROFILES=collab` to `.env` and run `make selfhost` again; this starts the `collab` service. Set both together. See [Advanced Configuration → Live Doc Co-editing](SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
 
 ### Step 2 — Log In
 
@@ -148,6 +148,11 @@ You also need at least one AI agent CLI installed:
 - [QwenPaw](https://github.com/agentscope-ai/QwenPaw) (`qwenpaw` on PATH; pick its model in QwenPaw's own configuration)
 - [MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) (`mcode` 0.1.2+ on PATH). Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`), run `npm install --global @minimax-ai/code@latest`, then `mcode login`.
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh` on PATH with the Multica runtime profile installed; set `DEEPSEEK_API_KEY`)
+- [Devin CLI](https://docs.devin.ai/cli/quickstart) (`devin` 3000.3.22+ on PATH; run `devin auth login` first)
+- [Muse Code](https://dev.meta.ai/docs/muse-code) (`muse` 1.4.10+ on PATH)
+- [Oh-My-Pi](https://omp.sh) (`omp` on PATH)
+- [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw/blob/master/docs/book/src/getting-started/quickstart.md#install) (`zeroclaw` 0.8.0+ on PATH)
+- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux)
 
 ### b) One-command setup
 
@@ -178,8 +183,8 @@ multica daemon status
 ### Step 4 — Verify & Start Using
 
 1. Open your workspace in the web app at http://localhost:3000
-2. Navigate to **Settings → Runtimes** — you should see your machine listed
-3. Go to **Settings → Agents** and create a new agent
+2. Navigate to **Team → Runtimes** in the sidebar — you should see your machine listed
+3. Go to **Team → Agents** and create a new agent
 4. Create an issue and assign it to your agent — it will pick up the task automatically
 
 ---
@@ -273,7 +278,7 @@ If the backend has to reach services whose certificates come from an internal CA
 
 #### Live doc co-editing (optional)
 
-`collab.enabled` is off by default, and the chart then renders exactly what it did before. Turning it on runs one `multica-collab` pod and points the backend at it. Docs themselves are off until `backend.config.featureFlags.docs_v1=true` (see [Advanced Configuration → Feature Flags](SELF_HOSTING_ADVANCED.md#feature-flags-optional)). Add the shared secret to `multica-secrets` first, then upgrade:
+`collab.enabled` is off by default, and the chart then renders exactly what it did before. Turning it on runs one `multica-collab` pod and points the backend at it. Add the shared secret to `multica-secrets` first, then upgrade:
 
 ```bash
 kubectl -n multica patch secret multica-secrets --type=merge \
@@ -282,7 +287,6 @@ helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
   --version <chart-version> \
   -n multica \
   -f my-values.yaml \
-  --set backend.config.featureFlags.docs_v1=true \
   --set collab.enabled=true
 ```
 

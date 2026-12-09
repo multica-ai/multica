@@ -15,16 +15,31 @@ import (
 // deployments require no additional secret to roll out safely.
 const VerificationCodeSecretEnv = "MULTICA_VERIFICATION_CODE_SECRET"
 
-const verificationCodeHKDFInfo = "multica:verification-code-hmac:v1"
+// Verification code purposes. A code is stored, rate-limited and redeemed
+// within one purpose only, and its digest is keyed per purpose, so a sign-in
+// code can never confirm an account deletion even if the rows were mixed up.
+const (
+	VerificationPurposeLogin           = "login"
+	VerificationPurposeAccountDeletion = "account_deletion"
+)
+
+const (
+	verificationCodeHKDFInfo                = "multica:verification-code-hmac:v1"
+	accountDeletionVerificationCodeHKDFInfo = "multica:verification-code-hmac:account-deletion:v1"
+)
 
 func verificationCodeHMACKey() []byte {
+	return verificationCodeHMACKeyFor(verificationCodeHKDFInfo)
+}
+
+func verificationCodeHMACKeyFor(info string) []byte {
 	var root []byte
 	if dedicated := strings.TrimSpace(os.Getenv(VerificationCodeSecretEnv)); dedicated != "" {
 		root = []byte(dedicated)
 	} else {
 		root = JWTSecret()
 	}
-	key, err := hkdf.Key(sha256.New, root, nil, verificationCodeHKDFInfo, sha256.Size)
+	key, err := hkdf.Key(sha256.New, root, nil, info, sha256.Size)
 	if err != nil {
 		// hkdf.Key only errors if requested length exceeds 255*HashLen (8160 bytes for SHA-256).
 		panic("auth: derive verification code HMAC key: " + err.Error())
@@ -49,14 +64,30 @@ func hashVerificationCodeWithKey(key []byte, email, code string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// HashVerificationCodeFor is HashVerificationCode under the key of purpose.
+// Sign-in codes keep the original key, so codes issued before purposes
+// existed still verify.
+func HashVerificationCodeFor(purpose, email, code string) string {
+	if purpose == VerificationPurposeAccountDeletion {
+		return hashVerificationCodeWithKey(verificationCodeHMACKeyFor(accountDeletionVerificationCodeHKDFInfo), email, code)
+	}
+	return HashVerificationCode(email, code)
+}
+
 // VerifyVerificationCodeHash checks code against a stored HMAC-SHA256 hex
 // digest in constant time.
 func VerifyVerificationCodeHash(email, code, expectedHash string) bool {
+	return VerifyVerificationCodeHashFor(VerificationPurposeLogin, email, code, expectedHash)
+}
+
+// VerifyVerificationCodeHashFor checks a code of the given purpose against a
+// stored digest in constant time.
+func VerifyVerificationCodeHashFor(purpose, email, code, expectedHash string) bool {
 	expected, err := hex.DecodeString(strings.TrimSpace(expectedHash))
 	if err != nil || len(expected) != sha256.Size {
 		return false
 	}
-	actual, err := hex.DecodeString(HashVerificationCode(email, code))
+	actual, err := hex.DecodeString(HashVerificationCodeFor(purpose, email, code))
 	if err != nil || len(actual) != sha256.Size {
 		return false
 	}

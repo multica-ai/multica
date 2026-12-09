@@ -37,9 +37,11 @@ const (
 	// antigravityRuleFileMarker follows the frontmatter of every file the
 	// daemon writes; cleanup only deletes files that carry it.
 	antigravityRuleFileMarker = "<!-- MULTICA-RUNTIME rule file (auto-managed; do not edit) -->"
-	// antigravityGitExcludePattern matches the rule files at any depth, since a
-	// local directory resource can be a subdirectory of the repository.
-	antigravityGitExcludePattern = "**/.agents/rules/" + antigravityRuleFilePrefix + "*.md"
+	// AntigravityRuleFilesGitExcludePattern matches the rule files at any
+	// depth, since a local directory resource can be a subdirectory of the
+	// repository, and under any directory name, since .agents/rules can be a
+	// link to another directory of the repository that git sees the files in.
+	AntigravityRuleFilesGitExcludePattern = "**/" + antigravityRuleFilePrefix + "*.md"
 )
 
 // antigravityRuleDescriptions is what agy shows for each file. It is the only
@@ -175,7 +177,10 @@ func freeAntigravityRuleNames(dir string, n int) ([]string, error) {
 }
 
 // cleanupAntigravityRuleFiles deletes the files the daemon wrote, then the
-// rules dir and its .agents parent if that left them empty.
+// rules dir and its .agents parent if that left them empty. A repository can
+// make either directory a link, to share rules between tools or checkouts;
+// writes follow the link like they do for AGENTS.md and .agents/skills, and
+// cleanup removes only the files behind it, never the link itself.
 func cleanupAntigravityRuleFiles(workDir string) error {
 	dir := antigravityRulesDir(workDir)
 	entries, err := os.ReadDir(dir)
@@ -206,10 +211,21 @@ func cleanupAntigravityRuleFiles(workDir string) error {
 		}
 	}
 	// rmdir fails on a non-empty dir, which keeps anything the user put there.
-	if os.Remove(dir) == nil {
-		_ = os.Remove(filepath.Dir(dir))
+	// os.Remove also unlinks a symlink or junction whatever it points to, so
+	// only plain directories are removed.
+	if isPlainDir(dir) && os.Remove(dir) == nil {
+		if parent := filepath.Dir(dir); isPlainDir(parent) {
+			_ = os.Remove(parent)
+		}
 	}
 	return nil
+}
+
+// isPlainDir reports whether path is a directory itself, not a symlink or a
+// Windows junction (which Lstat reports as an irregular directory).
+func isPlainDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().Type() == fs.ModeDir
 }
 
 // isAntigravityRuleFile reports whether content is a rule file the daemon
@@ -289,8 +305,9 @@ func splitBriefSections(text string) []string {
 	return sections
 }
 
-// ExcludeRuntimeRuleFilesFromGit keeps the rule files out of the agent's
-// commits when the workdir is the user's repository. It adds a
+// ExcludeRuntimeFilesFromGit keeps files the daemon places in the workdir —
+// the rule files, a steering hooks file — out of the agent's commits when the
+// workdir is the user's repository. patterns are gitignore patterns. It adds a
 // core.excludesFile to agentEnv through GIT_CONFIG_COUNT (git 2.31+), so only
 // git run by the agent sees it. A .gitignore or .git/info/exclude would also
 // hide the files from agy's own file viewer, which honors git ignore files but
@@ -299,7 +316,7 @@ func splitBriefSections(text string) []string {
 //
 // The override replaces whatever core.excludesFile the user configured, so the
 // new file, written under envRoot, starts with that file's patterns.
-func ExcludeRuntimeRuleFilesFromGit(agentEnv map[string]string, workDir, envRoot string) error {
+func ExcludeRuntimeFilesFromGit(agentEnv map[string]string, workDir, envRoot string, patterns ...string) error {
 	env := os.Environ()
 	for k, v := range agentEnv {
 		env = append(env, k+"="+v)
@@ -315,7 +332,9 @@ func ExcludeRuntimeRuleFilesFromGit(agentEnv map[string]string, workDir, envRoot
 			content.WriteString("\n")
 		}
 	}
-	content.WriteString(antigravityGitExcludePattern + "\n")
+	for _, pattern := range patterns {
+		content.WriteString(pattern + "\n")
+	}
 	path := filepath.Join(envRoot, "multica-git-excludes")
 	if err := os.WriteFile(path, []byte(content.String()), 0o644); err != nil {
 		return fmt.Errorf("write git excludes file: %w", err)

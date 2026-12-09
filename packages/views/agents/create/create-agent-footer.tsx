@@ -102,7 +102,7 @@ export function CreateAgentFooter({
         </Button>
       ) : null}
       <Button type="button" onClick={onCreate} disabled={!canCreate}>
-        {creating && <Loader2 className="size-4 animate-spin" />}
+        {creating && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />}
         {creating
           ? t(($) => $.creation_studio.creating)
           : squad

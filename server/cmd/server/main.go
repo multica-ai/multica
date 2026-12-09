@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -618,7 +619,7 @@ func main() {
 	// so subscribers must be written first within the same synchronous event dispatch.
 	registerSubscriberListeners(bus, pool)
 	registerActivityListeners(bus, queries)
-	registerNotificationListeners(bus, queries)
+	registerNotificationListeners(bus, pool)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
 	registerIssueUnreadListeners(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
@@ -702,6 +703,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Every credential check refuses a deleted account (MUL-10578). Set
+	// before the router starts serving, like the access allowlist above.
+	auth.SetAccountStates(auth.NewAccountStates(storeRedis, accountDeletedLookup(queries)))
+
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
@@ -723,14 +728,17 @@ func main() {
 	// stops writing it as well as sending the snapshot.
 	h.TaskService.RecordMemberActivity = telemetryConfig.Enabled
 	h.InboxTrimmer = inboxTrimmer
-	var replicaQueries *db.Queries
+	// A nil *pgxpool.Pool must reach the selector as an untyped nil, which is
+	// how it knows no replica is configured.
+	var replica dbreader.ReplicaPool
 	if replicaPool != nil {
-		replicaQueries = db.New(replicaPool)
+		replica = replicaPool
 	}
 	// Reuse the handler's primary Queries handle so replica routing does not
 	// create a second wrapper around the same primary pool.
-	h.ReadSelector = dbreader.New(h.Queries, replicaQueries, readRecorder)
+	h.ReadSelector = dbreader.New(h.Queries, replica, readRecorder)
 	h.PRRefresh.SetReadSelector(h.ReadSelector)
+	h.TaskService.ReadSelector = h.ReadSelector
 
 	// Reconciled race recoveries in the batched scheduler reuse the same
 	// daemon:register refresh the sync transition path publishes. Wired before
@@ -738,6 +746,7 @@ func main() {
 	heartbeatScheduler.RecoveryNotifier = h
 
 	srv := newMainHTTPServer(":"+port, r)
+	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
 	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
 	if maintenanceErr != nil {
@@ -793,6 +802,7 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
+	go runIssueNotifySweeper(sweepCtx, pool, queries, bus)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}
@@ -837,6 +847,12 @@ func main() {
 
 	if h.LarkTyping != nil {
 		go h.LarkTyping.Run(sweepCtx)
+	}
+
+	// Deleted workspaces' stored objects; retries what DeleteWorkspace's own
+	// pass could not finish.
+	if h.WorkspaceObjectPurger != nil {
+		go h.WorkspaceObjectPurger.Run(sweepCtx)
 	}
 
 	// Media intent-ledger reconciler (PR #5580): settles uploaded-but-unbound
@@ -899,6 +915,14 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.PluginHookScheduleDispatchJob(queries, h.PluginService)); err != nil {
 		slog.Warn("scheduler: failed to register plugin_hook_schedule_dispatch job", "error", err)
 	}
+	// MUL-10578: finishes account deletions — leaving or deleting the
+	// account's workspaces and removing its personal data — and retries any
+	// the deletion request's own pass did not finish.
+	if err := schedulerMgr.Register(scheduler.AccountDeletionCleanupJob(func(ctx context.Context) int {
+		return h.RunAccountDeletionCleanup(ctx, pgtype.UUID{})
+	})); err != nil {
+		slog.Error("scheduler: register account deletion cleanup", "error", err)
+	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
 	}()
@@ -945,6 +969,17 @@ func main() {
 		}
 	}()
 
+	if collabCallbackServer != nil {
+		go func() {
+			slog.Info("collab callback server starting", "addr", collabCallbackServer.Addr)
+			if err := collabCallbackServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				// Live editing cannot load or save without it. The API keeps
+				// serving, and editors fall back to saving through it.
+				slog.Error("collab callback server disabled after startup error", "error", err)
+			}
+		}()
+	}
+
 	go func() {
 		slog.Info("server starting", "port", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -988,6 +1023,13 @@ func main() {
 				os.Exit(1)
 			}
 			apiShutdownCancel()
+			if collabCallbackServer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if err := collabCallbackServer.Shutdown(ctx); err != nil {
+					slog.Error("collab callback server forced to shutdown", "error", err)
+				}
+				cancel()
+			}
 		},
 		StopOutboundRelay: stopRelay,
 		CancelWorkers:     sweepCancel,

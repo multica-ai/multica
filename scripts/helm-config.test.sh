@@ -109,7 +109,17 @@ reject_rendered_value "$default_all" 'COLLAB_'
 collab_all="$(helm template multica "$CHART_DIR" --set collab.enabled=true)"
 require_rendered_value "$collab_all" 'name: multica-collab'
 require_rendered_value "$collab_all" 'image: "ghcr.io/multica-ai/multica-collab:'
-require_rendered_value "$collab_all" 'value: "http://multica-backend:8080"'
+# Collab calls the backend back on a port of its own, which no Ingress routes
+# to, and only a NetworkPolicy asked for keeps other pods off it.
+require_rendered_value "$collab_all" 'value: "http://multica-backend:8096"'
+require_rendered_value "$collab_all" 'value: "--max-old-space-size=768"'
+reject_rendered_value "$collab_all" 'kind: NetworkPolicy'
+reject_rendered_value "$(helm template multica "$CHART_DIR" --set collab.enabled=true --show-only templates/ingress.yaml)" '8096'
+collab_policy="$(helm template multica "$CHART_DIR" --set collab.enabled=true --set collab.networkPolicy.enabled=true \
+  --set 'collab.networkPolicy.extraBackendPorts={9090}' --show-only templates/networkpolicy.yaml)"
+require_rendered_value "$collab_policy" 'name: multica-backend-collab-callback'
+require_rendered_value "$collab_policy" 'port: 8096'
+require_rendered_value "$collab_policy" 'port: 9090'
 collab_deployment="$(helm template multica "$CHART_DIR" --set collab.enabled=true --show-only templates/collab.yaml | sed -n '/kind: Deployment/,$p')"
 require_rendered_value "$collab_deployment" 'replicas: 1'
 require_rendered_value "$collab_deployment" 'type: Recreate'
@@ -128,6 +138,8 @@ collab_backend="$(helm template multica "$CHART_DIR" --set collab.enabled=true -
 require_rendered_value "$collab_backend" 'value: "http://multica-collab:8095"'
 require_rendered_value "$collab_backend" 'key: COLLAB_SECRET'
 require_rendered_value "$collab_backend" 'optional: true'
+require_rendered_value "$collab_backend" 'name: COLLAB_CALLBACK_ADDR'
+require_rendered_value "$collab_backend" 'name: collab-callback'
 # External postgres and no extra CAs leave the backend env block otherwise empty.
 collab_backend_external="$(helm template multica "$CHART_DIR" --set collab.enabled=true \
   --set postgres.external.enabled=true --show-only templates/backend.yaml)"
@@ -141,11 +153,11 @@ reject_rendered_value "$default_all" 'FF_'
 flags_config="$(
   helm template multica "$CHART_DIR" \
     --show-only templates/configmap.yaml \
-    --set backend.config.featureFlags.docs_v1=true \
+    --set backend.config.featureFlags.issue_description_live=true \
     --set backend.config.featureFlags.local_search_index=false \
     --set-string 'backend.config.featureFlags.checkout\.algo-v2=25%'
 )"
-require_rendered_value "$flags_config" 'FF_DOCS_V1: "true"'
+require_rendered_value "$flags_config" 'FF_ISSUE_DESCRIPTION_LIVE: "true"'
 require_rendered_value "$flags_config" 'FF_LOCAL_SEARCH_INDEX: "false"'
 require_rendered_value "$flags_config" 'FF_CHECKOUT_ALGO_V2: "25%"'
 # `helm upgrade --reuse-values` from a chart without featureFlags.

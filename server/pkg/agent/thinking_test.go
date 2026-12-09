@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1077,23 +1079,14 @@ func TestValidateThinkingLevel_OpenCodeEmptyModelUsesAdvertisedVariants(t *testi
 
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "opencode")
-	script := `#!/bin/sh
-if [ "$1" = "models" ]; then
-  cat <<'EOF'
-opencode/deepseek-v4
-{
-  "id": "deepseek-v4",
-  "reasoning": true,
-  "variants": {
-    "high": {},
-    "max": {}
-  }
-}
-EOF
-  exit 0
-fi
-echo "opencode 9.9.9"
-`
+	endpoint := openCodeCatalogServer(t, `{"data":[{"providerID":"opencode","id":"deepseek-v4","variants":[{"id":"high"},{"id":"max"}]}]}`, http.StatusOK)
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+  --version) echo 'opencode v2.0.32' ;;
+  serve) echo '{"url":"%s"}'; cat >/dev/null ;;
+  *) exit 1 ;;
+esac
+`, endpoint)
 	writeTestExecutable(t, fake, []byte(script))
 
 	ctx := context.Background()

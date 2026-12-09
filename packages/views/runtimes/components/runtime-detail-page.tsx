@@ -1,8 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, MoreHorizontal, Pencil, Plus, Server } from "@multica/ui/icons";
+import {
+  AlertCircle,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Server,
+  Trash2,
+} from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -14,13 +22,14 @@ import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
-import type { MemberWithUser } from "@multica/core/types";
+import type { AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -39,16 +48,18 @@ import {
   ObjectSectionCard,
   ObjectSectionEmpty,
 } from "../../layout/object-page";
-import { AppLink } from "../../navigation";
+import { AppLink, useNavigation } from "../../navigation";
 import { buildWorkloadIndex, RuntimeList } from "./runtime-list";
 import {
   buildRuntimeMachines,
   sharedCustomName,
   type RuntimeMachine,
 } from "./runtime-machines";
+import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
+import { canDeleteRuntime } from "./runtime-permissions";
 import {
   MachineCliSection,
   machineHasCliInfo,
@@ -126,6 +137,7 @@ export function RuntimeDetailPage({
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const qc = useQueryClient();
+  const navigation = useNavigation();
   const healthLabel = useHealthLabel();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const { data: runtimes = [], isLoading } = useQuery(runtimeListOptions(wsId));
@@ -139,6 +151,12 @@ export function RuntimeDetailPage({
   const machineLocator = decodeRouteParam(runtimeId);
   const [renameOpen, setRenameOpen] = useState(false);
   const [createProfileOpen, setCreateProfileOpen] = useState(false);
+  // Holds the runtime being confirmed so a refetch that changes the machine's
+  // runtime count cannot unmount the dialog mid-confirmation or mid-exit.
+  const [deletingRuntime, setDeletingRuntime] = useState<AgentRuntime | null>(
+    null,
+  );
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const workloadIndex = useMemo(
     () => buildWorkloadIndex(agents, tasks),
     [agents, tasks],
@@ -210,6 +228,21 @@ export function RuntimeDetailPage({
       currentName: sharedCustomName(machine.runtimes) ?? "",
     };
   }, [machine, isAdmin, currentUserId]);
+  // Mirrors the row's Delete only when it is unambiguous: one listed runtime,
+  // and not one started from a custom profile, whose row action deletes the
+  // workspace-wide profile instead.
+  const soleRuntime = machineRuntimes.length === 1 ? machineRuntimes[0]! : null;
+  const deleteTarget =
+    soleRuntime &&
+    !soleRuntime.profile_id &&
+    canDeleteRuntime({
+      runtime: soleRuntime,
+      profile: null,
+      isAdmin,
+      userId: currentUserId,
+    })
+      ? soleRuntime
+      : null;
 
   if (
     isQoderLocator(machineLocator, runtimes) ||
@@ -292,8 +325,18 @@ export function RuntimeDetailPage({
           </span>
         }
         actions={
-          renameTarget ? (
-            <MachineActionsMenu onRename={() => setRenameOpen(true)} />
+          renameTarget || deleteTarget ? (
+            <MachineActionsMenu
+              onRename={renameTarget ? () => setRenameOpen(true) : undefined}
+              onDelete={
+                deleteTarget
+                  ? () => {
+                      setDeletingRuntime(deleteTarget);
+                      setDeleteOpen(true);
+                    }
+                  : undefined
+              }
+            />
           ) : undefined
         }
         panel={<MachineProperties machine={machine} members={members} />}
@@ -382,6 +425,19 @@ export function RuntimeDetailPage({
           currentName={renameTarget.currentName}
         />
       )}
+      {deletingRuntime && (
+        <DeleteRuntimeDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          runtime={deletingRuntime}
+          wsId={wsId}
+          onDeleted={() => {
+            setDeleteOpen(false);
+            navigation.replace(paths.runtimes());
+            toast.success(t(($) => $.detail.toast_deleted));
+          }}
+        />
+      )}
       {canAddRuntime && createProfileOpen && (
         <RuntimeProfilesDialog
           wsId={wsId}
@@ -395,7 +451,13 @@ export function RuntimeDetailPage({
   );
 }
 
-function MachineActionsMenu({ onRename }: { onRename: () => void }) {
+function MachineActionsMenu({
+  onRename,
+  onDelete,
+}: {
+  onRename?: () => void;
+  onDelete?: () => void;
+}) {
   const { t } = useT("runtimes");
   const { t: tCommon } = useT("common");
   return (
@@ -412,10 +474,19 @@ function MachineActionsMenu({ onRename }: { onRename: () => void }) {
         }
       />
       <DropdownMenuContent align="end" className="w-auto">
-        <DropdownMenuItem onClick={onRename}>
-          <Pencil className="size-3.5" />
-          {t(($) => $.machine.rename)}
-        </DropdownMenuItem>
+        {onRename && (
+          <DropdownMenuItem onClick={onRename}>
+            <Pencil className="size-3.5" />
+            {t(($) => $.machine.rename)}
+          </DropdownMenuItem>
+        )}
+        {onRename && onDelete && <DropdownMenuSeparator />}
+        {onDelete && (
+          <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            <Trash2 className="size-3.5" />
+            {t(($) => $.detail.delete_button)}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

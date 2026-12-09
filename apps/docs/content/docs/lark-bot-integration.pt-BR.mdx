@@ -102,7 +102,7 @@ Gere uma assim:
 openssl rand -base64 32
 ```
 
-Reinicie o servidor de API e depois conecte o bot na seção **Mensageria** do agente. Guarde essa chave de forma permanente: se ela for rotacionada ou perdida, as credenciais existentes não poderão mais ser descriptografadas e o bot precisará ser reconectado.
+Reinicie o servidor de API e depois conecte o bot na seção **Mensageria** do agente. Guarde essa chave de forma permanente: se ela for perdida ou substituída diretamente, as credenciais existentes não poderão mais ser descriptografadas e o bot precisará ser reconectado. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_LARK_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 `MULTICA_LARK_HTTP_BASE_URL` e `MULTICA_LARK_CALLBACK_BASE_URL` existem apenas para implantações especiais, como proxies e testes; deixe-as sem valor em operação normal.
 

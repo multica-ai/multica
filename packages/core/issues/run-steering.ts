@@ -75,7 +75,7 @@ export type RecipientAction =
   | "skip";
 
 export interface RecipientActionOptions {
-  /** False while editing, or when the message carries files: a running turn takes text only. */
+  /** False while editing (or when the recipient's turn cannot take input). */
   canSteer: boolean;
   /** False while editing: an edit never stops a run. */
   canRestart: boolean;

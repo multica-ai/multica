@@ -141,4 +141,12 @@ describe("ListRow theme hooks", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     expect(row).toHaveAttribute("data-selected", "true");
   });
+
+  it("renders design-system Checkbox and tabular-nums identifier", () => {
+    renderRow();
+    const checkbox = screen.getByRole("checkbox");
+    expect(checkbox).toHaveAttribute("data-slot", "checkbox");
+    expect(checkbox.tagName).not.toBe("INPUT");
+    expect(screen.getByText("MUL-1")).toHaveClass("tabular-nums");
+  });
 });

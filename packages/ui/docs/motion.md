@@ -16,7 +16,7 @@ Motion explains a change where it happens: where the selection went, what opened
 
 - Keep UI motion at 200ms or less. An exit is shorter than its entry.
 - Never block input. A click during an animation acts on the end state, and the animation retargets from where it is.
-- In class names, write the curve as `ease-[cubic-bezier(0.23,1,0.32,1)]`; in JavaScript, use the constants.
+- In class names, write the curves as `ease-ui-out` / `ease-ui-in` (defined in `packages/ui/styles/tokens.css`); in JavaScript, use the constants.
 - In Tailwind v4, `translate-*`, `scale-*` and `rotate-*` write the standalone `translate`, `scale` and `rotate` properties, not `transform`. A hand-written transition names them, as in `transition-[translate,opacity]`; with `transition-[transform,opacity]` they snap. `transition` and `transition-transform` already cover all four. The 3D `rotate-x/y/z-*` still compose `transform`. `pnpm check:ui-transitions` reports the mix-up.
 
 ## Rules by interaction
@@ -26,7 +26,7 @@ Motion explains a change where it happens: where the selection went, what opened
 Dialog, AlertDialog, Sheet, Popover, DropdownMenu, ContextMenu, Select, HoverCard, Tooltip.
 
 - Enter: fade and scale from 95% toward the trigger (Sheet slides in from its edge), 100–150ms, `UI_EASE_OUT`. Exit: reverse, at most as long.
-- Use the components in `packages/ui/components/ui/` as they are. Dialog timing lives in the `--dialog-*` tokens (`dialog.md`); do not override an overlay's animation at a call site.
+- Use the components in `packages/ui/components/ui/` as they are. Dialog timing lives in the `--dialog-*` tokens (`packages/ui/styles/tokens.css`); do not override an overlay's animation at a call site.
 - Keep the content mounted until the exit finishes. Do not gate the popup's children with `{open && …}`, and do not unmount the root when it closes. Base UI's Portal unmounts after the exit. A host that renders one modal at a time keeps the last modal and its data until `onOpenChangeComplete(false)`.
 - Keep the content and its data unchanged during the exit, too. `open` turns false on the exit's first frame: do not pass it to a data hook, a query's `enabled`, or an effect that resets state, or the list empties and the panel shrinks while it fades. Use `open` only to stop input, such as key listeners. The palette in `packages/views/search/search-command.tsx` calls `useRootModel(…, { active: true })` and lets the Portal unmount it after the exit.
 - Tooltips that open instantly while the pointer moves across a toolbar skip their animation by zeroing its duration (`data-[instant]:animation-duration-0`). Never remove an exit animation while it plays (`animate-none` on a state that can turn on mid-exit): Base UI then never unmounts the popup, and it stays on screen.
@@ -116,6 +116,8 @@ These stay instant:
 - Do not read layout on every frame of an animation: no `getBoundingClientRect()` in `onUpdate` or a `requestAnimationFrame` loop. Measure once in a layout effect, then animate between the measured values.
 - Prefer `transform` and `opacity`. Animate width or height only on the container whose size actually changes.
 - Pause looping motion while it is off screen (`useRunAnimationVisibility`).
+- A spinner that stays up while something runs (an agent run, pending checks, a waiting runtime) uses `Spinner`, passing `icon` for a glyph other than `Loader2`. Chromium does not composite transform animations on `<svg>`, so `animate-spin` on an icon repaints every frame; `Spinner` rotates an HTML wrapper instead. A spinner shown only while a button request is in flight may keep `animate-spin` on the icon.
+- Unmount a looping animation once it is hidden. Do not rely on `transitionend` to do it: no event fires when the transition never ran.
 
 ## Shared primitives
 
@@ -138,6 +140,7 @@ These stay instant:
 | Live arrivals in virtualized lists | `useNewRunIds`, `useRunCommentMotion`, `useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | Changing numbers | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
 | Copy confirmation | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
+| Spinning icon | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | Loading placeholder | `.animate-skeleton` | `packages/ui/styles/base.css` |
 
 Add a row when you add a primitive, and point the rules above at it.

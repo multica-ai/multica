@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -220,7 +222,10 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 		req.Header.Set("X-User-ID", userID)
 		req.Header.Set("X-Workspace-ID", workspaceID)
 		if machine {
-			req = req.WithContext(withCloudNode(req.Context(), userID))
+			// A run nobody triggered is capped at the member role.
+			owner := util.MustParseUUID(userID)
+			run := NewTaskRun(owner, owner, pgtype.UUID{}, pgtype.UUID{})
+			req = req.WithContext(WithTaskRun(req.Context(), run))
 		}
 		w := httptest.NewRecorder()
 		gate.ServeHTTP(w, req)

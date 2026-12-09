@@ -102,7 +102,7 @@ Générez-en une ainsi :
 openssl rand -base64 32
 ```
 
-Redémarrez le serveur API, puis connectez le bot depuis la page **Messagerie** de l'agent. Conservez cette clé durablement : si elle est renouvelée ou perdue, les identifiants existants ne peuvent plus être déchiffrés et le bot doit être reconnecté.
+Redémarrez le serveur API, puis connectez le bot depuis la page **Messagerie** de l'agent. Conservez cette clé durablement : si elle est perdue ou remplacée directement, les identifiants existants ne peuvent plus être déchiffrés et le bot doit être reconnecté. Pour la renouveler sans reconnecter le bot, déployez l'ancienne clé dans `MULTICA_LARK_SECRET_KEY_PREVIOUS` et rechiffrez les entrées stockées avec `server/cmd/rekey_secrets` ; voir [Variables d'environnement](/environment-variables#external-integrations).
 
 `MULTICA_LARK_HTTP_BASE_URL` et `MULTICA_LARK_CALLBACK_BASE_URL` n'existent que pour des déploiements particuliers, comme les proxys et les tests ; laissez-les non définies en fonctionnement normal.
 

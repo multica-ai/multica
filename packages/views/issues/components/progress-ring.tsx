@@ -45,7 +45,7 @@ export function ProgressRing({
         strokeDashoffset={offset}
         strokeLinecap="round"
         transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        className="transition-[stroke-dashoffset] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+        className="transition-[stroke-dashoffset] duration-200 ease-ui-out motion-reduce:transition-none"
       />
     </svg>
   );

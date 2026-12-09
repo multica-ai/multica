@@ -1,0 +1,28 @@
+{
+  "atUsers": [
+    {
+      "dingtalkId": "<dingtalkId-1>"
+    }
+  ],
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<dingtalkId-1>",
+  "conversationId": "<conversationId-2>",
+  "conversationTitle": "Test Group",
+  "conversationType": "2",
+  "createAt": 1796147732379,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "isInAtList": true,
+  "msgId": "<msgId-14>",
+  "msgtype": "text",
+  "openThreadId": "<conversationId-2>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>",
+  "text": {
+    "content": " 1. 纯文本测试"
+  }
+}
