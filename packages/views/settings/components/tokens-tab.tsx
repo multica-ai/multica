@@ -1,15 +1,23 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Trash2, Info } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
-import type { PersonalAccessToken } from "@multica/core/types";
+import type {
+  CreatePersonalAccessTokenResponse,
+  PersonalAccessToken,
+  PersonalAccessTokenScope,
+} from "@multica/core/types";
+import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { Alert, AlertDescription } from "@multica/ui/components/ui/alert";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import {
   Select,
   SelectTrigger,
@@ -42,21 +50,119 @@ import { useLocale, useT } from "../../i18n";
 import { SettingsSection, SettingsTab } from "./settings-layout";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
+const SCOPE_PRESET_KEYS = ["full", "mcp_rw", "mcp_ro"] as const;
+type ScopePreset = (typeof SCOPE_PRESET_KEYS)[number];
+type SetupClientTab = "claude" | "codex" | "cursor" | "cli";
+
+const ALL_WORKSPACES_VALUE = "__all__";
+
+function scopesForPreset(preset: ScopePreset): PersonalAccessTokenScope[] {
+  switch (preset) {
+    case "mcp_rw":
+      return ["mcp:read", "mcp:write"];
+    case "mcp_ro":
+      return ["mcp:read"];
+    default:
+      return ["full"];
+  }
+}
+
+function scopePresetOf(scopes?: PersonalAccessTokenScope[]): ScopePreset {
+  if (!scopes || scopes.length === 0 || scopes.includes("full")) {
+    return "full";
+  }
+  if (scopes.includes("mcp:write")) {
+    return "mcp_rw";
+  }
+  return "mcp_ro";
+}
+
+function buildMCPEndpointURL(workspaceSlug?: string | null): string {
+  let base = api.getBaseUrl().trim().replace(/\/+$/, "");
+  if (!base && typeof window !== "undefined" && window.location?.origin) {
+    base = window.location.origin.replace(/\/+$/, "");
+  }
+  if (!base) {
+    base = "https://api.multica.ai";
+  }
+  if (workspaceSlug) {
+    return `${base}/w/${encodeURIComponent(workspaceSlug)}/mcp`;
+  }
+  return `${base}/mcp`;
+}
+
+function buildSetupSnippet(
+  client: SetupClientTab,
+  token: string,
+  preset: ScopePreset,
+  workspaceSlug?: string | null,
+): string {
+  const mcpUrl = buildMCPEndpointURL(workspaceSlug);
+  switch (client) {
+    case "claude":
+      return `claude mcp add --transport http multica ${mcpUrl} --header "Authorization: Bearer ${token}"`;
+    case "codex":
+      return [
+        "[mcp_servers.multica]",
+        `url = "${mcpUrl}"`,
+        `http_headers = { Authorization = "Bearer ${token}" }`,
+      ].join("\n");
+    case "cursor":
+      return JSON.stringify(
+        {
+          mcpServers: {
+            multica: {
+              url: mcpUrl,
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            },
+          },
+        },
+        null,
+        2,
+      );
+    case "cli":
+      if (preset === "full") {
+        return `multica login --token ${token}`;
+      }
+      return workspaceSlug
+        ? `MULTICA_TOKEN=${token} multica mcp --workspace ${workspaceSlug}`
+        : `MULTICA_TOKEN=${token} multica mcp`;
+  }
+}
 
 export function TokensTab() {
   const { t } = useT("settings");
   const locale = useLocale();
+  const { data: workspaces = [] } = useQuery(workspaceListOptions());
+
   const expiryItems = EXPIRY_KEYS.map((value) => ({
     value,
     label: t(($) => $.tokens.expiry[value]),
   }));
+  const scopeItems = SCOPE_PRESET_KEYS.map((value) => ({
+    value,
+    label: t(($) => $.tokens.scopes[value]),
+  }));
+  const workspaceItems = useMemo(
+    () => [
+      { value: ALL_WORKSPACES_VALUE, label: t(($) => $.tokens.all_workspaces) },
+      ...workspaces.map((ws) => ({ value: ws.id, label: ws.name })),
+    ],
+    [t, workspaces],
+  );
+
   const [tokens, setTokens] = useState<PersonalAccessToken[]>([]);
   const [tokenName, setTokenName] = useState("");
   const [tokenExpiry, setTokenExpiry] = useState("90");
+  const [tokenScope, setTokenScope] = useState<ScopePreset>("full");
+  const [tokenWorkspaceId, setTokenWorkspaceId] = useState<string>(ALL_WORKSPACES_VALUE);
   const [tokenCreating, setTokenCreating] = useState(false);
-  const [newToken, setNewToken] = useState<string | null>(null);
+  const [createdToken, setCreatedToken] = useState<CreatePersonalAccessTokenResponse | null>(null);
+  const [setupTab, setSetupTab] = useState<SetupClientTab>("claude");
   const [tokenCopied, setTokenCopied] = useState(false);
-  const [commandCopied, setCommandCopied] = useState(false);
+  const [snippetCopied, setSnippetCopied] = useState(false);
   const [storedConfirmed, setStoredConfirmed] = useState(false);
   const [tokenRevoking, setTokenRevoking] = useState<string | null>(null);
   const [revokeConfirmId, setRevokeConfirmId] = useState<string | null>(null);
@@ -76,16 +182,28 @@ export function TokensTab() {
     }
   }, [t]);
 
-  useEffect(() => { loadTokens(); }, [loadTokens]);
+  useEffect(() => {
+    loadTokens();
+  }, [loadTokens]);
 
   const handleCreateToken = async () => {
     setTokenCreating(true);
     try {
       const expiresInDays = tokenExpiry === "never" ? undefined : Number(tokenExpiry);
-      const result = await api.createPersonalAccessToken({ name: tokenName, expires_in_days: expiresInDays });
-      setNewToken(result.token);
+      const scopes = scopesForPreset(tokenScope);
+      const workspaceId = tokenWorkspaceId === ALL_WORKSPACES_VALUE ? undefined : tokenWorkspaceId;
+      const result = await api.createPersonalAccessToken({
+        name: tokenName,
+        expires_in_days: expiresInDays,
+        scopes,
+        workspace_id: workspaceId,
+      });
+      setCreatedToken(result);
+      setSetupTab(tokenScope === "full" ? "cli" : "claude");
       setTokenName("");
       setTokenExpiry("90");
+      setTokenScope("full");
+      setTokenWorkspaceId(ALL_WORKSPACES_VALUE);
       await loadTokens();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.tokens.toast_create_failed));
@@ -108,33 +226,36 @@ export function TokensTab() {
   };
 
   const handleCopyToken = async () => {
-    if (!newToken) return;
-    if (await copyText(newToken)) {
+    if (!createdToken) return;
+    if (await copyText(createdToken.token)) {
       setTokenCopied(true);
       setTimeout(() => setTokenCopied(false), 2000);
     }
   };
 
-  const handleCopyCommand = async () => {
-    if (!newToken) return;
-    if (await copyText(`multica login --token ${newToken}`)) {
-      setCommandCopied(true);
-      setTimeout(() => setCommandCopied(false), 2000);
+  const createdPreset = createdToken ? scopePresetOf(createdToken.scopes) : "full";
+  const activeSnippet = createdToken
+    ? buildSetupSnippet(setupTab, createdToken.token, createdPreset, createdToken.workspace_slug)
+    : "";
+
+  const handleCopySnippet = async () => {
+    if (!activeSnippet) return;
+    if (await copyText(activeSnippet)) {
+      setSnippetCopied(true);
+      setTimeout(() => setSnippetCopied(false), 2000);
     }
   };
 
   const closeCreatedDialog = () => {
-    setNewToken(null);
+    setCreatedToken(null);
     setTokenCopied(false);
-    setCommandCopied(false);
+    setSnippetCopied(false);
     setStoredConfirmed(false);
   };
 
   return (
     <SettingsTab title={t(($) => $.tokens.title)} description={t(($) => $.tokens.purpose)} scope="account">
-      <SettingsSection
-        description={t(($) => $.tokens.security_note)}
-      >
+      <SettingsSection description={t(($) => $.tokens.security_note)}>
         <details className="text-caption text-muted-foreground">
           <summary className="cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
             {t(($) => $.tokens.usage_help)}
@@ -156,21 +277,62 @@ export function TokensTab() {
               <Select
                 items={expiryItems}
                 value={tokenExpiry}
-                onValueChange={(v) => { if (v) setTokenExpiry(v); }}
+                onValueChange={(v) => {
+                  if (v) setTokenExpiry(v);
+                }}
               >
-                <SelectTrigger
-                  size="sm"
-                  aria-label={t(($) => $.tokens.title)}
-                ><SelectValue /></SelectTrigger>
+                <SelectTrigger size="sm" aria-label={t(($) => $.tokens.title)}>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   {expiryItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <Button onClick={handleCreateToken} disabled={tokenCreating || !tokenName.trim()}>
                 {tokenCreating ? t(($) => $.tokens.creating) : t(($) => $.tokens.create)}
               </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                items={scopeItems}
+                value={tokenScope}
+                onValueChange={(v) => {
+                  if (v) setTokenScope(v as ScopePreset);
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={t(($) => $.tokens.scope_label)}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {scopeItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                items={workspaceItems}
+                value={tokenWorkspaceId}
+                onValueChange={(v) => {
+                  if (v) setTokenWorkspaceId(v);
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={t(($) => $.tokens.workspace_label)}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {workspaceItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </CardContent>
         </Card>
@@ -199,50 +361,67 @@ export function TokensTab() {
           </Card>
         ) : (
           <div className="space-y-2">
-            {tokens.map((token) => (
-              <Card key={token.id}>
-                <CardContent className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-body font-medium truncate">{token.name}</div>
-                    <div className="text-caption text-muted-foreground">
-                      {t(($) => $.tokens.metadata_prefix, {
-                        prefix: token.token_prefix,
-                        created: new Date(token.created_at).toLocaleDateString(locale),
-                        lastUsed: token.last_used_at
-                          ? t(($) => $.tokens.last_used_with_date, {
-                              date: new Date(token.last_used_at!).toLocaleDateString(locale),
-                            })
-                          : t(($) => $.tokens.last_used_never),
-                      })}
-                      {token.expires_at && t(($) => $.tokens.expires_with_date, {
-                        date: new Date(token.expires_at!).toLocaleDateString(locale),
-                      })}
+            {tokens.map((token) => {
+              const preset = scopePresetOf(token.scopes);
+              return (
+                <Card key={token.id}>
+                  <CardContent className="flex items-center gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-body font-medium">{token.name}</span>
+                        <Badge variant="secondary">
+                          {t(($) => $.tokens.scope_badges[preset])}
+                        </Badge>
+                        {token.workspace_name && (
+                          <Badge variant="outline">{token.workspace_name}</Badge>
+                        )}
+                      </div>
+                      <div className="text-caption text-muted-foreground">
+                        {t(($) => $.tokens.metadata_prefix, {
+                          prefix: token.token_prefix,
+                          created: new Date(token.created_at).toLocaleDateString(locale),
+                          lastUsed: token.last_used_at
+                            ? t(($) => $.tokens.last_used_with_date, {
+                                date: new Date(token.last_used_at!).toLocaleDateString(locale),
+                              })
+                            : t(($) => $.tokens.last_used_never),
+                        })}
+                        {token.expires_at &&
+                          t(($) => $.tokens.expires_with_date, {
+                            date: new Date(token.expires_at!).toLocaleDateString(locale),
+                          })}
+                      </div>
                     </div>
-                  </div>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => setRevokeConfirmId(token.id)}
-                          disabled={tokenRevoking === token.id}
-                          aria-label={t(($) => $.tokens.revoke_aria, { name: token.name })}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>{t(($) => $.tokens.revoke_tooltip)}</TooltipContent>
-                  </Tooltip>
-                </CardContent>
-              </Card>
-            ))}
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => setRevokeConfirmId(token.id)}
+                            disabled={tokenRevoking === token.id}
+                            aria-label={t(($) => $.tokens.revoke_aria, { name: token.name })}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        }
+                      />
+                      <TooltipContent>{t(($) => $.tokens.revoke_tooltip)}</TooltipContent>
+                    </Tooltip>
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
         )}
       </SettingsSection>
 
-      <AlertDialog open={!!revokeConfirmId} onOpenChange={(v) => { if (!v) setRevokeConfirmId(null); }}>
+      <AlertDialog
+        open={!!revokeConfirmId}
+        onOpenChange={(v) => {
+          if (!v) setRevokeConfirmId(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.tokens.revoke_dialog.title)}</AlertDialogTitle>
@@ -265,7 +444,12 @@ export function TokensTab() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={!!newToken} onOpenChange={(v) => { if (!v) closeCreatedDialog(); }}>
+      <Dialog
+        open={!!createdToken}
+        onOpenChange={(v) => {
+          if (!v) closeCreatedDialog();
+        }}
+      >
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{t(($) => $.tokens.created_dialog.title)}</DialogTitle>
@@ -274,13 +458,15 @@ export function TokensTab() {
             <Info />
             <AlertDescription>
               {t(($) => $.tokens.created_dialog.warning_prefix)}
-              <span className="font-medium text-foreground">{t(($) => $.tokens.created_dialog.warning_emphasis)}</span>
+              <span className="font-medium text-foreground">
+                {t(($) => $.tokens.created_dialog.warning_emphasis)}
+              </span>
               {t(($) => $.tokens.created_dialog.warning_suffix)}
             </AlertDescription>
           </Alert>
           <div className="flex min-w-0 items-center gap-2">
             <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 text-body select-all">
-              {newToken}
+              {createdToken?.token}
             </code>
             <Tooltip>
               <TooltipTrigger
@@ -298,28 +484,58 @@ export function TokensTab() {
               <TooltipContent>{t(($) => $.tokens.created_dialog.copy_tooltip)}</TooltipContent>
             </Tooltip>
           </div>
-          <div className="min-w-0 space-y-1.5">
-            <p className="text-caption text-muted-foreground">{t(($) => $.tokens.created_dialog.cli_hint)}</p>
-            <div className="flex min-w-0 items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 text-body select-all">
-                {`multica login --token ${newToken}`}
-              </code>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={handleCopyCommand}
-                      aria-label={t(($) => $.tokens.created_dialog.copy_command_tooltip)}
-                    >
-                      <CopyCheckIcon copied={commandCopied} className="size-4" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>{t(($) => $.tokens.created_dialog.copy_command_tooltip)}</TooltipContent>
-              </Tooltip>
-            </div>
+          <div className="min-w-0 space-y-2">
+            <p className="text-caption text-muted-foreground">
+              {t(($) => $.tokens.created_dialog.mcp_setup_hint)}
+            </p>
+            <Tabs
+              value={setupTab}
+              onValueChange={(v) => {
+                setSetupTab(v as SetupClientTab);
+                setSnippetCopied(false);
+              }}
+            >
+              <TabsList>
+                <TabsTrigger value="claude">
+                  {t(($) => $.tokens.created_dialog.clients.claude)}
+                </TabsTrigger>
+                <TabsTrigger value="codex">
+                  {t(($) => $.tokens.created_dialog.clients.codex)}
+                </TabsTrigger>
+                <TabsTrigger value="cursor">
+                  {t(($) => $.tokens.created_dialog.clients.cursor)}
+                </TabsTrigger>
+                <TabsTrigger value="cli">
+                  {t(($) => $.tokens.created_dialog.clients.cli)}
+                </TabsTrigger>
+              </TabsList>
+              {(["claude", "codex", "cursor", "cli"] as const).map((tabKey) => (
+                <TabsContent key={tabKey} value={tabKey}>
+                  <div className="flex min-w-0 items-start gap-2">
+                    <pre className="max-h-48 min-w-0 flex-1 overflow-x-auto rounded-md border bg-muted/50 px-3 py-2 text-caption select-all">
+                      <code>{activeSnippet}</code>
+                    </pre>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            onClick={handleCopySnippet}
+                            aria-label={t(($) => $.tokens.created_dialog.copy_command_tooltip)}
+                          >
+                            <CopyCheckIcon copied={snippetCopied} className="size-4" />
+                          </Button>
+                        }
+                      />
+                      <TooltipContent>
+                        {t(($) => $.tokens.created_dialog.copy_command_tooltip)}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                </TabsContent>
+              ))}
+            </Tabs>
           </div>
           <DialogFooter className="items-center sm:justify-between">
             <label className="flex items-center gap-2 text-body">

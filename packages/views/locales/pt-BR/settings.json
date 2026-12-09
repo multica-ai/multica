@@ -1105,8 +1105,8 @@
   },
   "tokens": {
     "title": "Tokens de API",
-    "description": "Os tokens de acesso pessoal permitem que a CLI e integrações externas se autentiquem na sua conta. Use um via multica login --token ou como token Bearer ao chamar a API.",
-    "security_note": "Um token concede acesso total à sua conta — trate-o como uma senha.",
+    "description": "Tokens de acesso pessoal permitem que a CLI, scripts de API e clientes MCP externos (Claude Code, Codex, Cursor) acessem sua conta. Escolha um escopo somente MCP para limitar o token às ferramentas MCP e, opcionalmente, fixe-o em um único workspace.",
+    "security_note": "Tokens de acesso total dão acesso a toda a conta; prefira um escopo MCP ou limite a um workspace.",
     "empty": "Nenhum token de API ainda.",
     "load_failed": "Não foi possível carregar seus tokens de API. Recarregue a página para tentar novamente.",
     "name_placeholder": "Nome do token (ex.: Minha CLI)",
@@ -1143,10 +1143,30 @@
       "copy_tooltip": "Copiar token",
       "cli_hint": "Entre na CLI com:",
       "copy_command_tooltip": "Copiar comando",
-      "done": "Concluído"
+      "done": "Concluído",
+      "mcp_setup_hint": "Configuração rápida para clientes MCP ou CLI:",
+      "clients": {
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "cursor": "Cursor",
+        "cli": "CLI"
+      }
     },
-    "purpose": "Autenticar a CLI e a API.",
-    "usage_help": "Uso"
+    "purpose": "Autenticar a CLI, a API e clientes MCP externos.",
+    "usage_help": "Uso",
+    "scope_label": "Escopo do token",
+    "workspace_label": "Acesso aos workspaces",
+    "all_workspaces": "Todos os workspaces",
+    "scopes": {
+      "full": "Acesso total (CLI e API)",
+      "mcp_rw": "MCP (Leitura e escrita)",
+      "mcp_ro": "MCP (Somente leitura)"
+    },
+    "scope_badges": {
+      "full": "Acesso total",
+      "mcp_rw": "MCP Leitura/escrita",
+      "mcp_ro": "MCP Somente leitura"
+    }
   },
   "workspace": {
     "section_general": "Detalhes do espaço de trabalho",

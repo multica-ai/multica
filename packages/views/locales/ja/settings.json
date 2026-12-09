@@ -1095,8 +1095,8 @@
   },
   "tokens": {
     "title": "API トークン",
-    "description": "個人アクセストークンを使うと、CLI や外部連携があなたのアカウントで認証できます。multica login --token で使用するか、API 呼び出し時に Bearer トークンとして送信します。",
-    "security_note": "トークンはアカウントへのフルアクセスを付与します。パスワードと同じように厳重に管理してください。",
+    "description": "パーソナルアクセストークンを使うと、CLI、API スクリプト、外部 MCP クライアント（Claude Code、Codex、Cursor）からアカウントを認証できます。MCP 専用スコープを選び、必要に応じて単一のワークスペースに限定できます。",
+    "security_note": "フルアクセストークンはアカウント全体にアクセスできます。外部ツールには MCP スコープやワークスペース限定の利用を推奨します。",
     "empty": "API トークンはありません。",
     "load_failed": "API トークンを読み込めませんでした。ページを再読み込みしてもう一度お試しください。",
     "name_placeholder": "トークン名（例: My CLI）",
@@ -1133,10 +1133,30 @@
       "copy_tooltip": "トークンをコピー",
       "cli_hint": "次のコマンドで CLI にログインできます:",
       "copy_command_tooltip": "コマンドをコピー",
-      "done": "完了"
+      "done": "完了",
+      "mcp_setup_hint": "MCP クライアントまたは CLI のクイック設定：",
+      "clients": {
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "cursor": "Cursor",
+        "cli": "CLI"
+      }
     },
-    "purpose": "CLI と API の認証に使用します。",
-    "usage_help": "使い方"
+    "purpose": "CLI、API、および外部 MCP クライアントの認証に使用します。",
+    "usage_help": "使い方",
+    "scope_label": "トークンスコープ",
+    "workspace_label": "ワークスペース範囲",
+    "all_workspaces": "すべてのワークスペース",
+    "scopes": {
+      "full": "フルアクセス (CLI & API)",
+      "mcp_rw": "MCP (読み取り・書き込み)",
+      "mcp_ro": "MCP (読み取り専用)"
+    },
+    "scope_badges": {
+      "full": "フルアクセス",
+      "mcp_rw": "MCP 読み書き",
+      "mcp_ro": "MCP 読み取り専用"
+    }
   },
   "workspace": {
     "section_general": "ワークスペース情報",

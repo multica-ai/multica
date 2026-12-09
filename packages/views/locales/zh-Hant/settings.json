@@ -1095,8 +1095,8 @@
   },
   "tokens": {
     "title": "API Token",
-    "description": "個人訪問 token 讓 CLI 和外部整合可以代表你的帳號進行身份驗證。可透過 multica login --token 使用，或在呼叫 API 時作為 Bearer token 傳送。",
-    "security_note": "Token 擁有你帳號的完整訪問權限，請像密碼一樣妥善保管。",
+    "description": "個人存取權杖可供 CLI、API 腳本及外部 MCP 用戶端（Claude Code、Codex、Cursor）代表你的帳號操作。可選擇僅限 MCP 的權限範圍，並視需要鎖定至單一工作區。",
+    "security_note": "完整權限權杖可存取你的全部帳號能力；接入外部工具時建議選用 MCP 權限並鎖定工作區。",
     "empty": "暫無 API token。",
     "load_failed": "無法載入 API token，請重新整理頁面重試。",
     "name_placeholder": "Token 名稱（例如：我的 CLI）",
@@ -1133,10 +1133,30 @@
       "copy_tooltip": "複製 token",
       "cli_hint": "使用以下命令登入 CLI：",
       "copy_command_tooltip": "複製命令",
-      "done": "完成"
+      "done": "完成",
+      "mcp_setup_hint": "快速設定 MCP 用戶端或 CLI：",
+      "clients": {
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "cursor": "Cursor",
+        "cli": "CLI"
+      }
     },
-    "purpose": "用於 CLI 和 API 身份驗證。",
-    "usage_help": "使用方法"
+    "purpose": "用於 CLI、API 與外部 MCP 用戶端的身分驗證。",
+    "usage_help": "使用方法",
+    "scope_label": "權限範圍",
+    "workspace_label": "工作區範圍",
+    "all_workspaces": "全部工作區",
+    "scopes": {
+      "full": "完整權限（CLI 與 API）",
+      "mcp_rw": "MCP（讀寫）",
+      "mcp_ro": "MCP（唯讀）"
+    },
+    "scope_badges": {
+      "full": "完整權限",
+      "mcp_rw": "MCP 讀寫",
+      "mcp_ro": "MCP 唯讀"
+    }
   },
   "workspace": {
     "section_general": "工作區資訊",

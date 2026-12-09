@@ -1095,8 +1095,8 @@
   },
   "tokens": {
     "title": "API 토큰",
-    "description": "개인 액세스 토큰을 사용하면 CLI와 외부 연동이 내 계정으로 인증할 수 있습니다. multica login --token 으로 사용하거나 API 호출 시 Bearer 토큰으로 보낼 수 있습니다.",
-    "security_note": "토큰은 계정에 대한 전체 접근 권한을 부여하므로 비밀번호처럼 안전하게 보관하세요.",
+    "description": "개인 액세스 토큰으로 CLI, API 스크립트 및 외부 MCP 클라이언트(Claude Code, Codex, Cursor)에서 계정을 인증할 수 있습니다. MCP 전용 범위를 선택하고 필요 시 단일 워크스페이스로 제한할 수 있습니다.",
+    "security_note": "전체 액세스 토큰은 계정 전체에 접근할 수 있습니다. 외부 도구에는 MCP 범위와 워크스페이스 제한을 권장합니다.",
     "empty": "API 토큰이 없습니다.",
     "load_failed": "API 토큰을 불러오지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.",
     "name_placeholder": "토큰 이름(예: 내 CLI)",
@@ -1133,10 +1133,30 @@
       "copy_tooltip": "토큰 복사",
       "cli_hint": "다음 명령으로 CLI에 로그인하세요:",
       "copy_command_tooltip": "명령 복사",
-      "done": "완료"
+      "done": "완료",
+      "mcp_setup_hint": "MCP 클라이언트 또는 CLI 빠른 설정:",
+      "clients": {
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "cursor": "Cursor",
+        "cli": "CLI"
+      }
     },
-    "purpose": "CLI 및 API 인증에 사용합니다.",
-    "usage_help": "사용 방법"
+    "purpose": "CLI, API 및 외부 MCP 클라이언트를 인증합니다.",
+    "usage_help": "사용 방법",
+    "scope_label": "토큰 범위",
+    "workspace_label": "워크스페이스 범위",
+    "all_workspaces": "모든 워크스페이스",
+    "scopes": {
+      "full": "전체 액세스 (CLI 및 API)",
+      "mcp_rw": "MCP (읽기 및 쓰기)",
+      "mcp_ro": "MCP (읽기 전용)"
+    },
+    "scope_badges": {
+      "full": "전체 액세스",
+      "mcp_rw": "MCP 읽기/쓰기",
+      "mcp_ro": "MCP 읽기 전용"
+    }
   },
   "workspace": {
     "section_general": "워크스페이스 정보",

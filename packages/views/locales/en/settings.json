@@ -1105,8 +1105,8 @@
   },
   "tokens": {
     "title": "API tokens",
-    "description": "Personal access tokens allow the CLI and external integrations to authenticate with your account. Use one via multica login --token, or as a Bearer token when calling the API.",
-    "security_note": "A token grants full access to your account — treat it like a password.",
+    "description": "Personal access tokens let the CLI, API scripts, and external MCP clients (Claude Code, Codex, Cursor) act on your account. Choose an MCP-only scope to restrict a token to MCP tools, and optionally lock it to a single workspace.",
+    "security_note": "Full-access tokens can use your whole account; choose an MCP scope or lock to one workspace for least privilege.",
     "empty": "No API tokens yet.",
     "load_failed": "Could not load your API tokens. Reload the page to try again.",
     "name_placeholder": "Token name (e.g. My CLI)",
@@ -1143,10 +1143,30 @@
       "copy_tooltip": "Copy token",
       "cli_hint": "Sign in to the CLI with:",
       "copy_command_tooltip": "Copy command",
-      "done": "Done"
+      "done": "Done",
+      "mcp_setup_hint": "Quick setup for MCP clients or CLI:",
+      "clients": {
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "cursor": "Cursor",
+        "cli": "CLI"
+      }
     },
-    "purpose": "Authenticate the CLI and API.",
-    "usage_help": "Usage"
+    "purpose": "Authenticate the CLI, API, and external MCP clients.",
+    "usage_help": "Usage",
+    "scope_label": "Token scope",
+    "workspace_label": "Workspace access",
+    "all_workspaces": "All workspaces",
+    "scopes": {
+      "full": "Full access (CLI & API)",
+      "mcp_rw": "MCP (Read & Write)",
+      "mcp_ro": "MCP (Read-only)"
+    },
+    "scope_badges": {
+      "full": "Full access",
+      "mcp_rw": "MCP Read & Write",
+      "mcp_ro": "MCP Read-only"
+    }
   },
   "workspace": {
     "section_general": "Workspace details",

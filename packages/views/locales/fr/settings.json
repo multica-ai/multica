@@ -1105,8 +1105,8 @@
   },
   "tokens": {
     "title": "Jetons d'API",
-    "description": "Les jetons d'accès personnels permettent au CLI et aux intégrations externes de s'authentifier avec votre compte. Utilisez-en un via multica login --token, ou comme jeton Bearer lors des appels à l'API.",
-    "security_note": "Un jeton donne un accès complet à votre compte — traitez-le comme un mot de passe.",
+    "description": "Les jetons d'accès personnels permettent à la CLI, aux scripts API et aux clients MCP externes (Claude Code, Codex, Cursor) d'agir sur votre compte. Choisissez une portée MCP pour limiter le jeton aux outils MCP, et verrouillez-le éventuellement sur un seul espace de travail.",
+    "security_note": "Un jeton complet donne accès à tout votre compte ; choisissez une portée MCP ou limitez-le à un espace de travail.",
     "empty": "Aucun token API pour l’instant.",
     "load_failed": "Impossible de charger vos jetons d'API. Rechargez la page pour réessayer.",
     "name_placeholder": "Nom du jeton (ex. Mon CLI)",
@@ -1143,10 +1143,30 @@
       "copy_tooltip": "Copier le jeton",
       "cli_hint": "Connectez-vous au CLI avec :",
       "copy_command_tooltip": "Copier la commande",
-      "done": "Terminé"
+      "done": "Terminé",
+      "mcp_setup_hint": "Configuration rapide pour les clients MCP ou la CLI :",
+      "clients": {
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "cursor": "Cursor",
+        "cli": "CLI"
+      }
     },
-    "purpose": "S’authentifier auprès du CLI et de l’API.",
-    "usage_help": "Utilisation"
+    "purpose": "Authentifier la CLI, l'API et les clients MCP externes.",
+    "usage_help": "Utilisation",
+    "scope_label": "Portée du jeton",
+    "workspace_label": "Accès aux espaces de travail",
+    "all_workspaces": "Tous les espaces de travail",
+    "scopes": {
+      "full": "Accès complet (CLI et API)",
+      "mcp_rw": "MCP (Lecture et écriture)",
+      "mcp_ro": "MCP (Lecture seule)"
+    },
+    "scope_badges": {
+      "full": "Accès complet",
+      "mcp_rw": "MCP Lecture/écriture",
+      "mcp_ro": "MCP Lecture seule"
+    }
   },
   "workspace": {
     "section_general": "Détails de l'espace de travail",
