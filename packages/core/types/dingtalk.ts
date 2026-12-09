@@ -34,6 +34,19 @@ export interface ListDingTalkInstallationsResponse {
    * compat; optional so an older desktop build that predates it treats it as
    * off. */
   install_supported?: boolean;
+  /** QR setup is optional on existing self-hosted backends. */
+  scan_install_supported?: boolean;
+}
+
+export interface DingTalkScanSession {
+  session_id: string;
+  qr_code_url: string;
+  expires_in_seconds: number;
+  poll_interval_seconds: number;
+}
+
+export interface DingTalkScanStatus {
+  status: "pending" | "connected" | "expired" | "failed" | "conflict";
 }
 
 /** One connected Multica bot observed in a DingTalk group. */

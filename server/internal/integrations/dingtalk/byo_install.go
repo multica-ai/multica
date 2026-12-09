@@ -55,6 +55,10 @@ type RegisterBYOParams struct {
 // credentials lives in dingtalk_channel.go; this method only persists the
 // installation.
 func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (db.ChannelInstallation, error) {
+	return s.register(ctx, p, false)
+}
+
+func (s *InstallService) register(ctx context.Context, p RegisterBYOParams, requireUnconnected bool) (db.ChannelInstallation, error) {
 	appKey := strings.TrimSpace(p.AppKey)
 	appSecret := strings.TrimSpace(p.AppSecret)
 	if appKey == "" {
@@ -91,10 +95,11 @@ func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (
 	// reclaims a DEAD prior owner of that AppKey so the robot can move to this
 	// agent, and refuses a LIVE owner with an accurate conflict sentinel.
 	return s.persistInstall(ctx, installPersist{
-		wsID:        p.WorkspaceID,
-		agentID:     p.AgentID,
-		installerID: p.InitiatorID,
-		appIDKey:    appKey,
-		configJSON:  cfgJSON,
+		wsID:               p.WorkspaceID,
+		agentID:            p.AgentID,
+		installerID:        p.InitiatorID,
+		appIDKey:           appKey,
+		configJSON:         cfgJSON,
+		requireUnconnected: requireUnconnected,
 	})
 }
