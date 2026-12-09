@@ -20,7 +20,7 @@ These rules apply only to `apps/mobile/`, in addition to the [root instructions]
 ### Theming model
 
 - `global.css` defines mobile color variables, `tailwind.config.js` maps classes, and `lib/theme.ts` supplies native style/navigation values (`THEME`, `NAV_THEME`). Update all three together when changing tokens.
-- Preserve class-based light/dark/system switching via `lib/use-color-scheme.ts` and secure-store persistence. Keep mobile tokens local (never import web/desktop CSS). Read [docs/markdown-rendering-adr.md](docs/markdown-rendering-adr.md) before changing Markdown rendering or its native styling.
+- Preserve class-based light/dark/system switching via `lib/use-color-scheme.ts` and secure-store persistence. Keep mobile tokens local (never import web/desktop CSS).
 
 ### Sheets and navigation
 
