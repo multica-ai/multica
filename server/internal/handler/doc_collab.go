@@ -647,6 +647,16 @@ type collabStoreRequest struct {
 	StateOnly bool `json:"state_only"`
 }
 
+// The collab service treats a 413 as non-retryable and handles the oversized document.
+func writeCollabStoreDecodeError(w http.ResponseWriter, err error) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	writeError(w, http.StatusBadRequest, "invalid request body")
+}
+
 // StoreCollabDoc saves the live document: a version crediting everyone whose
 // edits it carries, the new content, and the Yjs state behind it.
 func (h *Handler) StoreCollabDoc(w http.ResponseWriter, r *http.Request) {
@@ -657,7 +667,7 @@ func (h *Handler) StoreCollabDoc(w http.ResponseWriter, r *http.Request) {
 	var req collabStoreRequest
 	r.Body = http.MaxBytesReader(w, r.Body, docCollabBodyMaxBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeCollabStoreDecodeError(w, err)
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)
