@@ -383,6 +383,25 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 			res.BytesReclaimed = m.artifactReclaimableBytes
 			return res
 		}
+		release, reserved := d.reserveEnvRootForGC(taskDir)
+		if !reserved {
+			res.Reason = "active_task_protected"
+			res.Error = "task became active before artifact cleanup"
+			return res
+		}
+		defer release()
+
+		if d.environments != nil && d.environments.servesFrom(taskDir) {
+			res.Reason = "active_task_protected"
+			res.Error = "local environment started serving from directory before artifact cleanup"
+			return res
+		}
+		if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
+			res.Reason = "unowned_directory"
+			res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
+			return res
+		}
+
 		removed, bytesReclaimed, _ := d.cleanTaskArtifacts(ctx, taskDir, d.cfg.GCArtifactPatterns)
 		res.BytesReclaimed = bytesReclaimed
 		res.Removed = removed > 0
@@ -411,6 +430,25 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 	}
 	defer release()
 
+	if d.environments != nil && d.environments.servesFrom(taskDir) {
+		res.Reason = "active_task_protected"
+		res.Error = "local environment started serving from directory before deletion"
+		return res
+	}
+	if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
+		res.Reason = "unowned_directory"
+		res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
+		return res
+	}
+	if !force {
+		gitState, protReason, safe = classifyTaskStorageSafety(ctx, taskDir)
+		if !safe {
+			res.Reason = protReason
+			res.Error = fmt.Sprintf("refusing to delete task directory with git state %q without force=true", gitState)
+			return res
+		}
+	}
+
 	bytesReclaimed, removed := d.cleanTaskDir(taskDir)
 	res.BytesReclaimed = bytesReclaimed
 	res.Removed = removed
@@ -430,27 +468,50 @@ func (d *Daemon) cleanSingleRepoCache(reposRoot, rawPath string, dryRun bool) St
 	}
 	res.Path = repoPath
 
-	if wtCount := countLinkedWorktreesInBareRepo(repoPath); wtCount > 0 {
-		res.Reason = "active_worktrees"
-		res.Error = fmt.Sprintf("cannot remove repo cache with %d active linked worktree(s)", wtCount)
+	if strings.HasSuffix(filepath.Base(repoPath), ".shared") || !isBareRepo(repoPath) {
+		res.Reason = "not_bare_repo"
+		res.Error = "target is not a bare repository cache"
 		return res
 	}
 
-	bytes := physicalReclaimableDirBytes(repoPath)
-	res.BytesReclaimed = bytes
 	if dryRun {
-		return res
-	}
-	if d.trash != nil {
-		if _, err := d.trash.Enqueue(repoPath); err != nil {
-			res.Error = err.Error()
+		if wtCount := countLinkedWorktreesInBareRepo(repoPath); wtCount > 0 {
+			res.Reason = "active_worktrees"
+			res.Error = fmt.Sprintf("cannot remove repo cache with %d active linked worktree(s)", wtCount)
 			return res
 		}
-	} else if err := removeTreeLinkSafe(repoPath); err != nil {
-		res.Error = err.Error()
+		res.BytesReclaimed = physicalReclaimableDirBytes(repoPath)
 		return res
 	}
-	res.Removed = true
+
+	runRemoval := func() error {
+		if strings.HasSuffix(filepath.Base(repoPath), ".shared") || !isBareRepo(repoPath) {
+			res.Reason = "not_bare_repo"
+			res.Error = "target is not a bare repository cache"
+			return nil
+		}
+		if wtCount := countLinkedWorktreesInBareRepo(repoPath); wtCount > 0 {
+			res.Reason = "active_worktrees"
+			res.Error = fmt.Sprintf("cannot remove repo cache with %d active linked worktree(s)", wtCount)
+			return nil
+		}
+		res.BytesReclaimed = physicalReclaimableDirBytes(repoPath)
+		if err := d.removeDirAsyncOrSync(repoPath); err != nil {
+			res.Error = err.Error()
+			return nil
+		}
+		res.Removed = true
+		return nil
+	}
+
+	if d.repoCache != nil {
+		if lockErr := d.repoCache.WithRepoLock(repoPath, runRemoval); lockErr != nil {
+			res.Error = "acquire repo cache lock: " + lockErr.Error()
+			res.Removed = false
+		}
+		return res
+	}
+	_ = runRemoval()
 	return res
 }
 

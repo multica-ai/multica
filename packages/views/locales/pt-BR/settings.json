@@ -1730,7 +1730,8 @@
       "confirm_force_delete": "Excluir mesmo assim",
       "toast_cleaned": "Freed {{size}} across {{count}} items",
       "toast_clean_failed": "Cleanup failed: {{error}}",
-      "sort_locked_hint": "Row order paused while items are selected"
+      "sort_locked_hint": "Row order paused while items are selected",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})"
     }
   },
   "members": {

@@ -194,6 +194,11 @@ export function StorageSettingsTab() {
           setReport(fastRes.report);
           setSource(fastRes.source);
           setLoading(false);
+          // Offline CLI fallback already returns the full local scan; skip a
+          // redundant second CLI invocation when the daemon is stopped.
+          if (fastRes.source === "cli") {
+            return;
+          }
         }
       }
 
@@ -329,24 +334,47 @@ export function StorageSettingsTab() {
     }
   }, [t]);
 
+  const reportCleanOutcome = useCallback(
+    (result: StorageCleanResponse) => {
+      const errs = result.errors ?? [];
+      if (errs.length > 0) {
+        if (result.total_items === 0) {
+          toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: errs[0]! }));
+          return;
+        }
+        toast.warning(
+          t(($) => $.desktop.storage.toast_cleaned_partial, {
+            count: result.total_items,
+            size: formatStorageBytes(result.total_bytes_reclaimed),
+            failed: errs.length,
+            error: errs[0]!,
+          }),
+        );
+        return;
+      }
+      toast.success(
+        t(($) => $.desktop.storage.toast_cleaned, {
+          count: result.total_items,
+          size: formatStorageBytes(result.total_bytes_reclaimed),
+        }),
+      );
+    },
+    [t],
+  );
+
   const handleConfirmSafeGC = useCallback(async () => {
     setCleaning(true);
     const res = await window.daemonAPI.cleanStorage({ mode: "safe_gc", dry_run: false });
     setCleaning(false);
     setPreviewOpen(false);
     if (res.ok) {
-      toast.success(
-        t(($) => $.desktop.storage.toast_cleaned, {
-          count: res.result.total_items,
-          size: formatStorageBytes(res.result.total_bytes_reclaimed),
-        }),
-      );
+      reportCleanOutcome(res.result);
       setSelectedPaths(new Set());
       void loadStorage({ refresh: true });
     } else {
       toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
     }
-  }, [loadStorage, t]);
+  }, [loadStorage, reportCleanOutcome, t]);
 
   const handleCleanArtifacts = useCallback(
     async (paths: string[]) => {
@@ -355,19 +383,14 @@ export function StorageSettingsTab() {
       const res = await window.daemonAPI.cleanStorage({ mode: "artifacts", target_paths: paths });
       setCleaning(false);
       if (res.ok) {
-        toast.success(
-          t(($) => $.desktop.storage.toast_cleaned, {
-            count: res.result.total_items,
-            size: formatStorageBytes(res.result.total_bytes_reclaimed),
-          }),
-        );
+        reportCleanOutcome(res.result);
         setSelectedPaths(new Set());
         void loadStorage({ refresh: true });
       } else {
         toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
       }
     },
-    [loadStorage, t],
+    [loadStorage, reportCleanOutcome, t],
   );
 
   const handleConfirmDeleteTargets = useCallback(async () => {
@@ -382,18 +405,13 @@ export function StorageSettingsTab() {
     setCleaning(false);
     setDeleteDialogTargets(null);
     if (res.ok) {
-      toast.success(
-        t(($) => $.desktop.storage.toast_cleaned, {
-          count: res.result.total_items,
-          size: formatStorageBytes(res.result.total_bytes_reclaimed),
-        }),
-      );
+      reportCleanOutcome(res.result);
       setSelectedPaths(new Set());
       void loadStorage({ refresh: true });
     } else {
       toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
     }
-  }, [deleteDialogTargets, loadStorage, t]);
+  }, [deleteDialogTargets, loadStorage, reportCleanOutcome, t]);
 
   const handleCleanRepoCaches = useCallback(
     async (caches: StorageRepoCacheItem[]) => {
@@ -403,18 +421,13 @@ export function StorageSettingsTab() {
       const res = await window.daemonAPI.cleanStorage({ mode: "repo_cache", target_paths: paths });
       setCleaning(false);
       if (res.ok) {
-        toast.success(
-          t(($) => $.desktop.storage.toast_cleaned, {
-            count: res.result.total_items,
-            size: formatStorageBytes(res.result.total_bytes_reclaimed),
-          }),
-        );
+        reportCleanOutcome(res.result);
         void loadStorage({ refresh: true });
       } else {
         toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
       }
     },
-    [loadStorage, t],
+    [loadStorage, reportCleanOutcome, t],
   );
 
   const handleRevealPath = useCallback(async (targetPath: string) => {
@@ -480,7 +493,12 @@ export function StorageSettingsTab() {
               onClick={() => void loadStorage({ refresh: true })}
               disabled={refreshing || loading || cleaning}
             >
-              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  refreshing && "animate-spin motion-reduce:animate-none",
+                )}
+              />
             </Button>
             <Button
               size="sm"

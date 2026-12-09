@@ -435,13 +435,37 @@ func isStrictlyWithin(root, target string) bool {
 }
 
 func ensureSafeParentDir(absRoot, resolvedRoot, parentDir string) error {
-	if filepath.Clean(parentDir) == absRoot {
+	cleanParent := filepath.Clean(parentDir)
+	if cleanParent == absRoot {
 		return nil
 	}
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
-		return err
+	rel, err := filepath.Rel(absRoot, cleanParent)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("parent directory %s escapes worktree root", parentDir)
 	}
-	resolvedParent := resolvePathBestEffort(parentDir)
+	// Walk every segment from absRoot downward and verify no existing component
+	// is a symlink/junction before creating any subdirectory on disk.
+	cur := absRoot
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("invalid parent directory segment in %s", parentDir)
+		}
+		cur = filepath.Join(cur, seg)
+		info, statErr := os.Lstat(cur)
+		if statErr == nil {
+			if isLinkMode(info.Mode()) || !info.IsDir() {
+				return fmt.Errorf("parent directory component %s is not a real directory", cur)
+			}
+			continue
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
+		}
+		if mkErr := os.Mkdir(cur, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			return mkErr
+		}
+	}
+	resolvedParent := resolvePathBestEffort(cleanParent)
 	if resolvedParent != resolvedRoot && !isStrictlyWithin(resolvedRoot, resolvedParent) {
 		return fmt.Errorf("parent directory %s escapes worktree root", parentDir)
 	}

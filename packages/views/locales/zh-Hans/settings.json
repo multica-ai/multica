@@ -1714,7 +1714,8 @@
       "confirm_force_delete": "仍要删除",
       "toast_cleaned": "已清理 {{count}} 项，释放 {{size}}",
       "toast_clean_failed": "清理失败：{{error}}",
-      "sort_locked_hint": "勾选期间已暂停自动重排"
+      "sort_locked_hint": "勾选期间已暂停自动重排",
+      "toast_cleaned_partial": "已清理 {{count}} 项并释放 {{size}}，另有 {{failed}} 项失败：{{error}}"
     }
   },
   "members": {

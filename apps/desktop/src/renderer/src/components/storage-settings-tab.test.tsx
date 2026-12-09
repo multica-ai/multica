@@ -3,8 +3,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { StorageSettingsTab } from "./storage-settings-tab";
 import type { StorageReport } from "../../../shared/daemon-types";
 
+import { toast } from "sonner";
+
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@multica/views/i18n", () => ({
@@ -182,5 +184,74 @@ describe("StorageSettingsTab", () => {
     expect(
       await screen.findByText(/desktop\.storage\.confirm_dirty_warning/),
     ).toBeTruthy();
+  });
+
+  it("shows error toast instead of success toast when clean returns errors with zero items cleaned", async () => {
+    cleanStorage.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        mode: "artifacts",
+        dry_run: false,
+        items: [
+          {
+            path: sampleReport.tasks[1]!.path,
+            action: "artifacts",
+            bytes_reclaimed: 0,
+            removed: false,
+            error: "task became active before artifact cleanup",
+          },
+        ],
+        total_items: 0,
+        total_bytes_reclaimed: 0,
+        skipped: 1,
+        errors: ["task became active before artifact cleanup"],
+      },
+    });
+
+    render(<StorageSettingsTab />);
+    await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
+
+    const artifactButtons = screen.getAllByRole("button", {
+      name: "desktop.storage.action_clean_artifacts",
+    });
+    fireEvent.click(artifactButtons[0]!);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("shows warning toast when clean partially succeeds with errors", async () => {
+    cleanStorage.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        mode: "artifacts",
+        dry_run: false,
+        items: [],
+        total_items: 1,
+        total_bytes_reclaimed: 1024 ** 3,
+        skipped: 1,
+        errors: ["active task protected"],
+      },
+    });
+
+    render(<StorageSettingsTab />);
+    await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
+
+    const artifactButtons = screen.getAllByRole("button", {
+      name: "desktop.storage.action_clean_artifacts",
+    });
+    fireEvent.click(artifactButtons[0]!);
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("avoids duplicate CLI scan when daemon is offline on initial progressive load", async () => {
+    getStorage.mockResolvedValue({ ok: true, report: sampleReport, source: "cli" });
+
+    render(<StorageSettingsTab />);
+    await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
+
+    expect(getStorage).toHaveBeenCalledTimes(1);
   });
 });

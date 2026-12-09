@@ -354,3 +354,106 @@ func TestStorageHTTPHandlersSafetyAndClean(t *testing.T) {
 	// Clean up async trash so t.TempDir() tears down cleanly.
 	d.trash.DrainOnce(context.Background())
 }
+
+func TestStorageCleanRepoCacheValidationAndArtifactsLock(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsID := "22222222-2222-2222-2222-222222222222"
+	reposWsDir := filepath.Join(wsRoot, reposDirName, wsID)
+
+	// 1. Real bare repo cache (should be accepted & moved to .gc-trash).
+	bareRepo := filepath.Join(reposWsDir, "demo-1234.git")
+	if err := os.MkdirAll(bareRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "--bare", bareRepo).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare failed: %v\n%s", err, out)
+	}
+
+	// 2. Shared cache directory `<bare>.shared` (must be rejected even though worktree count is 0).
+	sharedDir := bareRepo + ".shared"
+	if err := os.MkdirAll(filepath.Join(sharedDir, ".cache"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Plain non-bare directory inside .repos (must be rejected).
+	notBare := filepath.Join(reposWsDir, "random-dir")
+	if err := os.MkdirAll(notBare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Owned task directory for artifacts cleanup reservation check.
+	taskDir := filepath.Join(wsRoot, wsID, "mul-200-444444444444")
+	nmDir := filepath.Join(taskDir, "workdir", "node_modules")
+	if err := os.MkdirAll(nmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(nmDir, "pkg.js"), []byte("x"), 0o644)
+	ownerBytes, _ := json.Marshal(execenv.EnvRootOwner{
+		WorkspaceID: wsID,
+		TaskID:      "dddddddd-4444-4444-4444-444444444444",
+	})
+	_ = os.WriteFile(filepath.Join(taskDir, ".task_owner"), ownerBytes, 0o644)
+
+	d := New(Config{
+		WorkspacesRoot:     wsRoot,
+		GCArtifactPatterns: []string{"node_modules"},
+	}, slog.Default())
+
+	// Repo cache clean: rejects sharedDir and notBare, removes real bareRepo.
+	resp, err := d.CleanStorage(context.Background(), StorageCleanRequest{
+		Mode:        "repo_cache",
+		TargetPaths: []string{sharedDir, notBare, bareRepo},
+	})
+	if err != nil {
+		t.Fatalf("CleanStorage repo_cache failed: %v", err)
+	}
+	if resp.TotalItems != 1 || resp.Skipped != 2 {
+		t.Fatalf("expected 1 bare repo removed and 2 skipped, got %+v", resp)
+	}
+	if _, err := os.Stat(sharedDir); err != nil {
+		t.Fatalf("shared directory must be preserved, err=%v", err)
+	}
+	if _, err := os.Stat(notBare); err != nil {
+		t.Fatalf("non-bare directory must be preserved, err=%v", err)
+	}
+	if _, err := os.Stat(bareRepo); !os.IsNotExist(err) {
+		t.Fatalf("expected bare repo removed, err=%v", err)
+	}
+
+	// Artifacts cleanup must respect active env-root reservation.
+	release, ok := d.reserveEnvRootForGC(taskDir)
+	if !ok {
+		t.Fatal("failed to reserve env root for test")
+	}
+	artBlocked, err := d.CleanStorage(context.Background(), StorageCleanRequest{
+		Mode:        "artifacts",
+		TargetPaths: []string{taskDir},
+	})
+	release()
+	if err != nil {
+		t.Fatalf("CleanStorage artifacts failed: %v", err)
+	}
+	if artBlocked.TotalItems != 0 || artBlocked.Skipped != 1 {
+		t.Fatalf("expected reserved task dir skipped during artifacts cleanup, got %+v", artBlocked)
+	}
+	if _, err := os.Stat(nmDir); err != nil {
+		t.Fatalf("expected node_modules preserved while reserved, err=%v", err)
+	}
+
+	// Once released, artifacts cleanup removes node_modules asynchronously into .gc-trash.
+	artOK, err := d.CleanStorage(context.Background(), StorageCleanRequest{
+		Mode:        "artifacts",
+		TargetPaths: []string{taskDir},
+	})
+	if err != nil {
+		t.Fatalf("CleanStorage artifacts after release failed: %v", err)
+	}
+	if artOK.TotalItems != 1 {
+		t.Fatalf("expected artifacts cleaned after release, got %+v", artOK)
+	}
+	if _, err := os.Stat(nmDir); !os.IsNotExist(err) {
+		t.Fatalf("expected node_modules removed, err=%v", err)
+	}
+
+	d.trash.DrainOnce(context.Background())
+}
