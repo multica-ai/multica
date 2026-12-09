@@ -1,14 +1,18 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -397,5 +401,237 @@ func TestPrivateDocAgentPreferTriggerAndDefaultScope(t *testing.T) {
 	testutil.Call(t, withPreferTrigger(testHandler.ListDocTree), agentReq(bobTaskID, bobAgent, "GET", "/api/docs?scope=private", nil)).Want(http.StatusOK).JSON(&bobPrivTree)
 	if len(bobPrivTree.Docs) != 0 {
 		t.Fatalf("bob agent saw private docs: %+v", bobPrivTree.Docs)
+	}
+}
+
+func TestPrivateDocTaskIsolation(t *testing.T) {
+	ws := dbfx.Workspace(t, "private doc tasks", "priv-doc-tasks-"+uuid.NewString())
+	alice := dbfx.User(t, "Alice", "alice-doctask-"+uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Bob", "bob-doctask-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "member")
+	dbfx.Member(t, ws, bob, "member")
+
+	rt := dbfx.Runtime(t, "rt-priv-doc", testutil.Cols{"workspace_id": ws, "owner_id": alice, "status": "online"})
+	// Unowned workspace-visible agent so Bob genuinely passes agent access checks
+	// and is blocked solely by our private-doc task isolation.
+	agentID := dbfx.Agent(t, "Shared Unowned Bot", rt, testutil.Cols{
+		"workspace_id":    ws,
+		"visibility":      "workspace",
+		"permission_mode": "public_to",
+	})
+	dbfx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id, created_by) VALUES ($1, 'workspace', $2, NULL)`, agentID, ws)
+
+	reqAs := func(user, method, path string, body any) *http.Request {
+		r := newRequestAs(user, method, path, body)
+		r.Header.Set("X-Workspace-ID", ws)
+		r = r.WithContext(middleware.SetMemberContext(r.Context(), ws, db.Member{Role: "member"}))
+		return r
+	}
+
+	var privDoc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, reqAs(alice, "POST", "/api/docs", map[string]any{
+		"title":      "Alice Private Strategy",
+		"content":    "Top secret private doc body",
+		"visibility": "private",
+	})).Want(http.StatusCreated).JSON(&privDoc)
+
+	commentID := dbfx.Insert(t, "doc_comment", testutil.Cols{
+		"doc_id":       privDoc.ID,
+		"workspace_id": ws,
+		"author_type":  "member",
+		"author_id":    alice,
+		"content":      "Please summarize this private draft",
+	})
+	ctxJSON, _ := json.Marshal(map[string]string{
+		"type":         "doc_comment",
+		"workspace_id": ws,
+	})
+	taskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            agentID,
+		"runtime_id":          rt,
+		"doc_id":              privDoc.ID,
+		"doc_thread_id":       commentID,
+		"doc_comment_id":      commentID,
+		"status":              "running",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+		"context":             string(ctxJSON),
+		"result":              `{"output":"Secret summary of Alice's private strategy"}`,
+	})
+	dbfx.Insert(t, "task_message", testutil.Cols{
+		"task_id": taskID,
+		"seq":     1,
+		"type":    "text",
+		"content": "Private transcript line",
+	})
+
+	// 1. ResolveTaskScopeChecked marks private doc tasks as DocPrivate owned by Alice.
+	taskRow, err := testHandler.Queries.GetAgentTask(context.Background(), parseUUID(taskID))
+	if err != nil {
+		t.Fatalf("get task: %v", err)
+	}
+	scope, err := testHandler.TaskService.ResolveTaskScopeChecked(context.Background(), taskRow)
+	if err != nil {
+		t.Fatalf("ResolveTaskScopeChecked: %v", err)
+	}
+	if !scope.DocPrivate || scope.DocOwnerID != alice {
+		t.Fatalf("scope = %+v, want DocPrivate=true DocOwnerID=%s", scope, alice)
+	}
+
+	// 2. Transcript read: Alice gets 200, Bob gets 404.
+	testutil.Call(t, testHandler.ListTaskMessagesByUser, withURLParam(reqAs(alice, "GET", "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)).Want(http.StatusOK)
+	testutil.Call(t, testHandler.ListTaskMessagesByUser, withURLParam(reqAs(bob, "GET", "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)).Want(http.StatusNotFound)
+
+	// 3. ListAgentTasks & ListWorkspaceAgentTaskSnapshot: Alice sees doc_id + result; Bob sees restricted task without doc_id/result.
+	var aliceTasks, bobTasks []AgentTaskResponse
+	testutil.Call(t, testHandler.ListAgentTasks, withURLParam(reqAs(alice, "GET", "/api/agents/"+agentID+"/tasks", nil), "id", agentID)).Want(http.StatusOK).JSON(&aliceTasks)
+	testutil.Call(t, testHandler.ListAgentTasks, withURLParam(reqAs(bob, "GET", "/api/agents/"+agentID+"/tasks", nil), "id", agentID)).Want(http.StatusOK).JSON(&bobTasks)
+	if len(aliceTasks) != 1 || aliceTasks[0].Restricted || aliceTasks[0].DocID != privDoc.ID || aliceTasks[0].Result == nil {
+		t.Fatalf("alice ListAgentTasks = %+v", aliceTasks)
+	}
+	if len(bobTasks) != 1 || !bobTasks[0].Restricted || bobTasks[0].DocID != "" || bobTasks[0].Result != nil || bobTasks[0].Error != nil {
+		t.Fatalf("bob ListAgentTasks leaked private doc task: %+v", bobTasks)
+	}
+
+	var bobSnap []AgentTaskResponse
+	testutil.Call(t, testHandler.ListWorkspaceAgentTaskSnapshot, reqAs(bob, "GET", "/api/agents/task-snapshot", nil)).Want(http.StatusOK).JSON(&bobSnap)
+	for _, st := range bobSnap {
+		if st.ID == taskID && (!st.Restricted || st.DocID != "" || st.Result != nil) {
+			t.Fatalf("bob snapshot leaked private doc task: %+v", st)
+		}
+	}
+
+	// 4. CancelTaskByUser: Bob gets 404 and cannot cancel Alice's private doc task.
+	testutil.Call(t, testHandler.CancelTaskByUser, withURLParam(reqAs(bob, "POST", "/api/tasks/"+taskID+"/cancel", nil), "taskId", taskID)).Want(http.StatusNotFound)
+
+	// 5. After Alice deletes her private doc, Bob STILL gets 404 on transcript and restricted in ListAgentTasks.
+	testutil.Call(t, testHandler.DeleteDoc, withURLParam(reqAs(alice, "DELETE", "/api/docs/"+privDoc.ID, nil), "id", privDoc.ID)).Want(http.StatusNoContent)
+	testutil.Call(t, testHandler.ListTaskMessagesByUser, withURLParam(reqAs(bob, "GET", "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)).Want(http.StatusNotFound)
+	testutil.Call(t, testHandler.ListTaskMessagesByUser, withURLParam(reqAs(alice, "GET", "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)).Want(http.StatusOK)
+
+	var bobTasksAfterDelete []AgentTaskResponse
+	testutil.Call(t, testHandler.ListAgentTasks, withURLParam(reqAs(bob, "GET", "/api/agents/"+agentID+"/tasks", nil), "id", agentID)).Want(http.StatusOK).JSON(&bobTasksAfterDelete)
+	if len(bobTasksAfterDelete) != 1 || !bobTasksAfterDelete[0].Restricted || bobTasksAfterDelete[0].Result != nil {
+		t.Fatalf("bob ListAgentTasks after delete leaked task: %+v", bobTasksAfterDelete)
+	}
+}
+
+func TestReclaimCancelsAndBlocksForeignOwnedAgentRun(t *testing.T) {
+	ws := dbfx.Workspace(t, "reclaim foreign agent", "reclaim-agent-"+uuid.NewString())
+	alice := dbfx.User(t, "Alice", "alice-reclaim-"+uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Bob", "bob-reclaim-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "member")
+	dbfx.Member(t, ws, bob, "member")
+
+	aliceRT := dbfx.Runtime(t, "alice-rt", testutil.Cols{"workspace_id": ws, "owner_id": alice, "status": "online"})
+	bobRT := dbfx.Runtime(t, "bob-rt", testutil.Cols{"workspace_id": ws, "owner_id": bob, "status": "online"})
+	aliceAgent := dbfx.Agent(t, "Alice Bot", aliceRT, testutil.Cols{"workspace_id": ws, "owner_id": alice})
+	bobAgent := dbfx.Agent(t, "Bob Shared Bot", bobRT, testutil.Cols{"workspace_id": ws, "owner_id": bob})
+
+	reqAs := func(user, method, path string, body any) *http.Request {
+		r := newRequestAs(user, method, path, body)
+		r.Header.Set("X-Workspace-ID", ws)
+		r = r.WithContext(middleware.SetMemberContext(r.Context(), ws, db.Member{Role: "member"}))
+		return r
+	}
+
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, reqAs(alice, "POST", "/api/docs", map[string]any{
+		"title":   "Shared Draft",
+		"content": "Initial team draft",
+	})).Want(http.StatusCreated).JSON(&doc)
+
+	commentID := dbfx.Insert(t, "doc_comment", testutil.Cols{
+		"doc_id":       doc.ID,
+		"workspace_id": ws,
+		"author_type":  "member",
+		"author_id":    alice,
+		"content":      "Help edit this doc",
+	})
+	ctxJSON, _ := json.Marshal(map[string]string{
+		"type":         "doc_comment",
+		"workspace_id": ws,
+	})
+
+	// Alice originates two queued tasks on the workspace doc: one on Bob's agent, one on Alice's own agent.
+	bobAgentTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            bobAgent,
+		"runtime_id":          bobRT,
+		"doc_id":              doc.ID,
+		"doc_thread_id":       commentID,
+		"doc_comment_id":      commentID,
+		"status":              "queued",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+		"context":             string(ctxJSON),
+	})
+	aliceAgentTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            aliceAgent,
+		"runtime_id":          aliceRT,
+		"doc_id":              doc.ID,
+		"doc_thread_id":       commentID,
+		"doc_comment_id":      commentID,
+		"status":              "queued",
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+		"context":             string(ctxJSON),
+	})
+
+	// Alice reclaims the doc to private.
+	testutil.Call(t, testHandler.MoveDoc, withURLParam(reqAs(alice, "POST", "/api/docs/"+doc.ID+"/move", map[string]any{
+		"folder_id":  nil,
+		"visibility": "private",
+	}), "id", doc.ID)).Want(http.StatusOK)
+
+	// Task on Bob's agent MUST be cancelled; task on Alice's own agent stays queued.
+	bobTask, err := testHandler.Queries.GetAgentTask(context.Background(), parseUUID(bobAgentTaskID))
+	if err != nil {
+		t.Fatalf("get bob task: %v", err)
+	}
+	if bobTask.Status != "cancelled" {
+		t.Fatalf("bob-owned agent task status = %q, want cancelled", bobTask.Status)
+	}
+	aliceTask, err := testHandler.Queries.GetAgentTask(context.Background(), parseUUID(aliceAgentTaskID))
+	if err != nil {
+		t.Fatalf("get alice task: %v", err)
+	}
+	if aliceTask.Status != "queued" {
+		t.Fatalf("alice-owned agent task status = %q, want queued", aliceTask.Status)
+	}
+
+	// Defense-in-depth: applyDocCommentClaim also blocks a claim if a task targeting Bob's agent reaches claim on Alice's private doc.
+	lateTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":            bobAgent,
+		"runtime_id":          bobRT,
+		"doc_id":              doc.ID,
+		"doc_thread_id":       commentID,
+		"doc_comment_id":      commentID,
+		"status":              "dispatched",
+		"dispatched_at":       time.Now().UTC(),
+		"priority":            1,
+		"originator_user_id":  alice,
+		"accountable_user_id": alice,
+		"originator_source":   "human",
+		"context":             string(ctxJSON),
+	})
+	lateTask, err := testHandler.Queries.GetAgentTask(context.Background(), parseUUID(lateTaskID))
+	if err != nil {
+		t.Fatalf("get late task: %v", err)
+	}
+	claimReq := newRequestAs(bob, "POST", "/api/daemon/tasks/claim", nil)
+	claimReq.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityDocCommentV1)
+	var resp AgentTaskResponse
+	failure := testHandler.applyDocCommentClaim(claimReq, &lateTask, &resp, bobRT, ws)
+	if failure == nil || failure.outcome != "error_doc_private" {
+		t.Fatalf("expected error_doc_private rejecting Bob-owned agent claiming Alice's private doc; got failure=%+v resp=%+v", failure, resp)
+	}
+	if resp.DocTitle != "" || resp.DocCommentContent != "" {
+		t.Fatalf("failed claim must not populate private doc content: %+v", resp)
 	}
 }

@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { Doc, DocTree } from "../types";
 import { docKeys } from "./queries";
-import { applyDocUpdated, holdLiveDoc } from "./realtime";
+import { applyDocFolderUpdated, applyDocUpdated, holdLiveDoc } from "./realtime";
 
 const WS = "ws-1";
 const summary = (revision: number, title = "Plan") => ({
@@ -93,6 +93,28 @@ describe("applyDocUpdated", () => {
     const qc = setup();
     applyDocUpdated(qc, WS, { doc: { id: "doc-1" } });
     expect(invalidated(qc, docKeys.tree(WS))).toBe(true);
+    expect(invalidated(qc, docKeys.comments(WS, "doc-1"))).toBe(true);
+  });
+});
+
+describe("applyDocFolderUpdated", () => {
+  it("invalidates only the tree for ordinary folder updates", () => {
+    const qc = setup();
+    applyDocFolderUpdated(qc, WS, { folder: { id: "f1" } });
+    expect(invalidated(qc, docKeys.tree(WS))).toBe(true);
+    expect(invalidated(qc, docKeys.detail(WS, "doc-1"))).toBe(false);
+    expect(invalidated(qc, docKeys.comments(WS, "doc-1"))).toBe(false);
+  });
+
+  it("invalidates doc details and comments when folder visibility changes", () => {
+    const qc = setup();
+    applyDocFolderUpdated(qc, WS, {
+      folder_id: "f1",
+      doc_ids: ["doc-1"],
+      visibility_changed: true,
+    });
+    expect(invalidated(qc, docKeys.tree(WS))).toBe(true);
+    expect(invalidated(qc, docKeys.detail(WS, "doc-1"))).toBe(true);
     expect(invalidated(qc, docKeys.comments(WS, "doc-1"))).toBe(true);
   });
 });

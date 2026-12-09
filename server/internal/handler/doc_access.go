@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -133,4 +134,53 @@ func (h *Handler) requireDocVisibilityChange(
 		return pgtype.UUID{}, false
 	}
 	return parseUUID(actorID), true
+}
+
+// redactHiddenDocTasks replaces every run tied to a private doc the viewer
+// does not own (or a deleted doc the viewer did not originate) with
+// restrictedTaskResponse, keeping agent workload counts accurate without
+// exposing doc_id, result, or error to other workspace members.
+func (h *Handler) redactHiddenDocTasks(ctx context.Context, workspaceID pgtype.UUID, viewerID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) error {
+	seen := make(map[pgtype.UUID]bool)
+	var docIDs []pgtype.UUID
+	for _, t := range tasks {
+		if t.DocID.Valid && !seen[t.DocID] {
+			seen[t.DocID] = true
+			docIDs = append(docIDs, t.DocID)
+		}
+	}
+	if len(docIDs) == 0 {
+		return nil
+	}
+	rows, err := h.Queries.ListDocVisibilityByIDs(ctx, db.ListDocVisibilityByIDsParams{
+		WorkspaceID: workspaceID,
+		Ids:         docIDs,
+	})
+	if err != nil {
+		return err
+	}
+	byID := make(map[pgtype.UUID]db.ListDocVisibilityByIDsRow, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	for i, t := range tasks {
+		if !t.DocID.Valid {
+			continue
+		}
+		row, ok := byID[t.DocID]
+		if !ok {
+			if viewerID != "" && t.OriginatorUserID.Valid && uuidToString(t.OriginatorUserID) == viewerID {
+				continue
+			}
+			resp[i] = restrictedTaskResponse(resp[i])
+			continue
+		}
+		if row.Visibility == docVisibilityPrivate {
+			if viewerID != "" && row.OwnerID.Valid && uuidToString(row.OwnerID) == viewerID {
+				continue
+			}
+			resp[i] = restrictedTaskResponse(resp[i])
+		}
+	}
+	return nil
 }

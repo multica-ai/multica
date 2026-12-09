@@ -968,6 +968,44 @@ func (q *Queries) ListDocVersions(ctx context.Context, arg ListDocVersionsParams
 	return items, nil
 }
 
+const listDocVisibilityByIDs = `-- name: ListDocVisibilityByIDs :many
+SELECT id, visibility, owner_id
+FROM doc
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+`
+
+type ListDocVisibilityByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListDocVisibilityByIDsRow struct {
+	ID         pgtype.UUID `json:"id"`
+	Visibility string      `json:"visibility"`
+	OwnerID    pgtype.UUID `json:"owner_id"`
+}
+
+func (q *Queries) ListDocVisibilityByIDs(ctx context.Context, arg ListDocVisibilityByIDsParams) ([]ListDocVisibilityByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listDocVisibilityByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocVisibilityByIDsRow{}
+	for rows.Next() {
+		var i ListDocVisibilityByIDsRow
+		if err := rows.Scan(&i.ID, &i.Visibility, &i.OwnerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDocsByIDs = `-- name: ListDocsByIDs :many
 SELECT id, folder_id, visibility, owner_id
 FROM doc

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { useAuthStore } from "../auth";
 import { useWorkspaceId } from "../hooks";
 import type {
   CreateDocCommentRequest,
@@ -104,19 +105,26 @@ export function useMoveDoc() {
       void qc.cancelQueries({ queryKey: docKeys.detail(wsId, id) });
       const prevTree = qc.getQueryData<DocTree>(docKeys.tree(wsId));
       const prevDetail = qc.getQueryData<Doc>(docKeys.detail(wsId, id));
+      const visPatch = visibility
+        ? {
+            visibility,
+            ownerId:
+              visibility === "private"
+                ? (useAuthStore.getState?.()?.user?.id ?? null)
+                : null,
+          }
+        : {};
       update((tree) => ({
         ...tree,
         docs: tree.docs.map((d) =>
-          d.id === id
-            ? { ...d, folderId, ...(visibility ? { visibility } : {}) }
-            : d,
+          d.id === id ? { ...d, folderId, ...visPatch } : d,
         ),
       }));
       if (prevDetail) {
         qc.setQueryData<Doc>(docKeys.detail(wsId, id), {
           ...prevDetail,
           folderId,
-          ...(visibility ? { visibility } : {}),
+          ...visPatch,
         });
       }
       return { prevTree, prevDetail };
@@ -230,20 +238,29 @@ export function useMoveDocFolder() {
             }
           }
         }
+        const visPatch = visibility
+          ? {
+              visibility,
+              ownerId:
+                visibility === "private"
+                  ? (useAuthStore.getState?.()?.user?.id ?? null)
+                  : null,
+            }
+          : {};
         return {
           ...tree,
           folders: tree.folders.map((f) => {
             if (f.id === id) {
-              return { ...f, parentId, ...(visibility ? { visibility } : {}) };
+              return { ...f, parentId, ...visPatch };
             }
             if (visibility && subtreeIds.has(f.id)) {
-              return { ...f, visibility };
+              return { ...f, ...visPatch };
             }
             return f;
           }),
           docs: visibility
             ? tree.docs.map((d) =>
-                d.folderId && subtreeIds.has(d.folderId) ? { ...d, visibility } : d,
+                d.folderId && subtreeIds.has(d.folderId) ? { ...d, ...visPatch } : d,
               )
             : tree.docs,
         };

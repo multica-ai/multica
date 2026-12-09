@@ -105,14 +105,21 @@ RETURNING *;
 
 -- name: CancelAgentTasksByDocExceptOriginator :many
 -- Visibility reclaim cleanup: when a workspace doc becomes private, cancel
--- active runs not originated by its new owner.
-UPDATE agent_task_queue
+-- active runs not originated by its new owner, as well as runs targeting an
+-- agent owned by another member (which must not execute on the owner's
+-- private doc).
+UPDATE agent_task_queue t
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
-WHERE doc_id = @doc_id
-  AND originator_user_id IS DISTINCT FROM @owner_id::uuid
-  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-RETURNING *;
+FROM agent a
+WHERE t.agent_id = a.id
+  AND t.doc_id = @doc_id
+  AND (
+    t.originator_user_id IS DISTINCT FROM @owner_id::uuid
+    OR (a.owner_id IS NOT NULL AND a.owner_id IS DISTINCT FROM @owner_id::uuid)
+  )
+  AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+RETURNING t.*;
 
 -- name: CancelAgentTasksByDocThread :many
 -- Discussion deletion cleanup, the counterpart of CancelAgentTasksByDoc.

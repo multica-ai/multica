@@ -208,11 +208,23 @@ func (h *Handler) applyDocCommentClaim(r *http.Request, task *db.AgentTaskQueue,
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "doc", uuidToString(task.DocID))
 	}
-	if doc.Visibility == docVisibilityPrivate && (!doc.OwnerID.Valid || task.OriginatorUserID != doc.OwnerID) {
-		return h.failClaimedTaskBeforeLaunch(ctx, task,
-			"This doc is private and no longer accessible to this run.",
-			taskfailure.ReasonInvalidTaskIdentity,
-			"error_doc_private", http.StatusConflict, "doc is private to another member")
+	if doc.Visibility == docVisibilityPrivate {
+		if !doc.OwnerID.Valid || task.OriginatorUserID != doc.OwnerID {
+			return h.failClaimedTaskBeforeLaunch(ctx, task,
+				"This doc is private and no longer accessible to this run.",
+				taskfailure.ReasonInvalidTaskIdentity,
+				"error_doc_private", http.StatusConflict, "doc is private to another member")
+		}
+		agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: wsUUID})
+		if err != nil {
+			return h.rejectClaimSourceLoad(ctx, task, err, "agent", uuidToString(task.AgentID))
+		}
+		if agent.OwnerID.Valid && agent.OwnerID != doc.OwnerID {
+			return h.failClaimedTaskBeforeLaunch(ctx, task,
+				"This doc is private and cannot run on another member's agent.",
+				taskfailure.ReasonInvalidTaskIdentity,
+				"error_doc_private", http.StatusConflict, "agent is owned by another member")
+		}
 	}
 	root, err := h.Queries.GetDocComment(ctx, db.GetDocCommentParams{ID: task.DocThreadID, DocID: doc.ID, WorkspaceID: wsUUID})
 	if err != nil {

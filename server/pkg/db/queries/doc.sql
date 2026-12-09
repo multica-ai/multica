@@ -138,6 +138,12 @@ WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 SELECT * FROM doc
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListDocVisibilityByIDs :many
+SELECT id, visibility, owner_id
+FROM doc
+WHERE workspace_id = @workspace_id
+  AND id = ANY(@ids::uuid[]);
+
 -- name: GetDocForUpdate :one
 SELECT * FROM doc
 WHERE id = $1 AND workspace_id = $2
