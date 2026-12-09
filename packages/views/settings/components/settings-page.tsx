@@ -76,6 +76,7 @@ export interface ExtraSettingsTab {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   content: React.ReactNode;
+  wide?: boolean;
 }
 
 interface SettingsPageProps {

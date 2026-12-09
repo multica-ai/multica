@@ -14,12 +14,17 @@ import {
   unwatchFile,
   type StatsListener,
 } from "fs";
-import { join } from "path";
+import { isAbsolute, join, relative, resolve } from "path";
 import { homedir, hostname } from "os";
 import type {
   DaemonStatus,
   DaemonPrefs,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResponse,
+  StorageCleanResult,
+  StorageFetchResult,
+  StorageReport,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
@@ -254,6 +259,121 @@ async function focusEnvironment(key: unknown): Promise<FocusEnvironmentResult> {
   });
   if (!health || health.status !== "running") return { ok: false, reason: "unavailable" };
   return focusEnvironmentAt(health.port, key);
+}
+
+let lastObservedWorkspacesRoot: string | null = null;
+
+async function resolveRunningDaemonPort(): Promise<number | null> {
+  const active = await ensureActiveProfile();
+  if (!active) return null;
+  const health = await probeProfileHealth(active.name, async (port) => {
+    const payload = await fetchHealthAtPort(port);
+    return payload ? { ...payload, port } : null;
+  });
+  if (!health || health.status !== "running") return null;
+  return health.port;
+}
+
+async function fetchStorageReport(opts?: {
+  includeGit?: boolean;
+  refresh?: boolean;
+}): Promise<StorageFetchResult> {
+  const includeGit = opts?.includeGit !== false;
+  const refresh = opts?.refresh === true;
+
+  const port = await resolveRunningDaemonPort();
+  if (port !== null) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const qs = new URLSearchParams({
+        include_git: includeGit ? "true" : "false",
+        refresh: refresh ? "true" : "false",
+      });
+      const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+      }
+      const report = (await res.json()) as StorageReport;
+      if (report.workspaces_root) {
+        lastObservedWorkspacesRoot = report.workspaces_root;
+      }
+      return { ok: true, report, source: "daemon" };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Fallback when the daemon is stopped: run bundled CLI read-only disk-usage scan.
+  const active = await ensureActiveProfile();
+  const bin = await resolveCliBinary();
+  if (!active || !bin) {
+    return { ok: false, error: "Local daemon is not running and CLI is unavailable." };
+  }
+  try {
+    const stdout = await new Promise<string>((res, rej) => {
+      execFile(
+        bin,
+        ["daemon", "disk-usage", "--profile", active.name, "--output", "json"],
+        { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+        (err, out) => (err ? rej(err) : res(out)),
+      );
+    });
+    const report = JSON.parse(stdout) as StorageReport;
+    if (report.workspaces_root) {
+      lastObservedWorkspacesRoot = report.workspaces_root;
+    }
+    return { ok: true, report, source: "cli" };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
+  const port = await resolveRunningDaemonPort();
+  if (port === null) {
+    return { ok: false, error: "Start the local daemon to clean workspace directories." };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/storage/clean`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+    }
+    const result = (await res.json()) as StorageCleanResponse;
+    return { ok: true, result };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function revealStoragePath(targetPath: unknown): Promise<{ ok: boolean; error?: string }> {
+  if (typeof targetPath !== "string" || targetPath.trim() === "") {
+    return { ok: false, error: "Invalid path" };
+  }
+  if (!lastObservedWorkspacesRoot) {
+    return { ok: false, error: "Storage root not loaded yet" };
+  }
+  const resolvedRoot = resolve(lastObservedWorkspacesRoot);
+  const resolvedTarget = resolve(targetPath);
+  const rel = relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    return { ok: false, error: "Path is outside managed workspaces root" };
+  }
+  shell.showItemInFolder(resolvedTarget);
+  return { ok: true };
 }
 
 /**
@@ -1543,6 +1663,13 @@ export function setupDaemonManager(
   ipcMain.handle("daemon:get-status", () => fetchHealth());
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
+  ipcMain.handle("daemon:get-storage", (_e, opts?: { includeGit?: boolean; refresh?: boolean }) =>
+    fetchStorageReport(opts),
+  );
+  ipcMain.handle("daemon:clean-storage", (_e, req: StorageCleanRequest) => runStorageClean(req));
+  ipcMain.handle("daemon:reveal-storage-path", (_e, targetPath: unknown) =>
+    revealStoragePath(targetPath),
+  );
   // The host's OS name, available regardless of daemon state. The Runtimes
   // page uses it as a fallback identity for "this machine" when no
   // app-managed daemon is reporting a device name (e.g. the daemon runs

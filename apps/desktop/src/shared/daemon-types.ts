@@ -124,3 +124,136 @@ export function daemonStateDescription(state: DaemonState, runtimeCount: number)
       return "Sign-in expired · sign in again to bring this device back online.";
   }
 }
+
+export type StorageGitState =
+  | "running"
+  | "merged"
+  | "unchanged"
+  | "pushed_unmerged"
+  | "dirty"
+  | "unpushed"
+  | "no_repo"
+  | "unknown";
+
+export interface StorageTaskItem {
+  workspace_id: string;
+  workspace_short: string;
+  task_short: string;
+  display_label?: string;
+  path: string;
+  kind: string;
+  parent_id?: string;
+  parent_status: string;
+  local_directory?: boolean;
+  age_seconds: number;
+  size_bytes: number;
+  artifact_size_bytes: number;
+  physical_bytes: number;
+  reclaimable_bytes: number;
+  artifact_reclaimable_bytes: number;
+  dedup_saved_bytes?: number;
+  has_pnpm_virtual_store?: boolean;
+  scan_truncated?: boolean;
+  git_state?: StorageGitState;
+  is_active?: boolean;
+  protection_reason?: string;
+  safe_to_delete?: boolean;
+}
+
+export interface StorageRepoCacheItem {
+  workspace_id: string;
+  name: string;
+  path: string;
+  size_bytes: number;
+  physical_bytes: number;
+  worktree_count: number;
+  last_modified?: string;
+  safe_to_remove: boolean;
+}
+
+export interface StorageWorkspaceSummary {
+  workspace_id: string;
+  workspace_short: string;
+  task_count: number;
+  size_bytes: number;
+  artifact_size_bytes: number;
+  physical_bytes: number;
+  reclaimable_bytes: number;
+  artifact_reclaimable_bytes: number;
+  artifact_ratio: number;
+  oldest_age_seconds: number;
+}
+
+export interface StorageReport {
+  workspaces_root: string;
+  generated_at: string;
+  tasks: StorageTaskItem[];
+  workspaces: StorageWorkspaceSummary[];
+  repo_caches?: StorageRepoCacheItem[];
+  total_task_count: number;
+  total_workspace_count: number;
+  total_size_bytes: number;
+  total_artifact_size_bytes: number;
+  total_physical_bytes: number;
+  total_reclaimable_bytes: number;
+  total_artifact_reclaimable_bytes: number;
+  total_artifact_ratio: number;
+  repo_cache_size_bytes: number;
+  repo_cache_physical_bytes: number;
+  repo_cache_count: number;
+  trash_size_bytes?: number;
+  trash_entry_count?: number;
+  orphan_session_bytes?: number;
+  orphan_session_count?: number;
+  max_bytes?: number;
+  safe_reclaimable_bytes?: number;
+}
+
+export type StorageCleanMode = "safe_gc" | "artifacts" | "delete" | "repo_cache" | "trash";
+
+export interface StorageCleanRequest {
+  mode: StorageCleanMode;
+  target_paths?: string[];
+  force?: boolean;
+  dry_run?: boolean;
+}
+
+export interface StorageCleanItemResult {
+  path: string;
+  action: string;
+  reason?: string;
+  bytes_reclaimed: number;
+  removed: boolean;
+  error?: string;
+}
+
+export interface StorageCleanResponse {
+  mode: string;
+  dry_run: boolean;
+  items: StorageCleanItemResult[];
+  total_items: number;
+  total_bytes_reclaimed: number;
+  skipped: number;
+  errors?: string[];
+}
+
+export type StorageFetchResult =
+  | { ok: true; report: StorageReport; source: "daemon" | "cli" }
+  | { ok: false; error: string };
+
+export type StorageCleanResult =
+  | { ok: true; result: StorageCleanResponse }
+  | { ok: false; error: string };
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const decimals = unit === 0 ? 0 : value >= 100 ? 0 : 1;
+  return `${value.toFixed(decimals)} ${units[unit]}`;
+}

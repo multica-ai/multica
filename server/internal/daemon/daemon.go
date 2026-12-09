@@ -591,6 +591,14 @@ type Daemon struct {
 	// Unowned directories remain untouched; warn once per path per daemon.
 	gcUnownedWarnings sync.Map
 
+	// trash stages deleted task/artifact directories via O(1) same-volume
+	// rename into .gc-trash/ and removes them serially in the background.
+	trash *trashManager
+
+	// storageCache caches local /disk-usage snapshots briefly so repeated UI
+	// queries do not rescan WorkspacesRoot back-to-back.
+	storageCache storageReportCache
+
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
 	//
@@ -901,6 +909,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		activeStores:                make(map[string]int),
 		deletingStores:              make(map[string]bool),
 		localPathLocks:              NewLocalPathLocker(),
+		trash:                       newTrashManager(cfg.WorkspacesRoot, logger),
 		runtimeGoneInflight:         make(map[string]struct{}),
 		pendingWorkInflight:         make(map[string]struct{}),
 		pendingWorkLastRun:          make(map[string]time.Time),
@@ -2302,6 +2311,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	taskWakeups := make(chan taskWakeup, 256)
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
+	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
