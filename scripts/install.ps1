@@ -21,6 +21,7 @@ $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else
 # the summary so the health check and the printed URLs cannot diverge.
 $script:SelfHostBackendPort  = $null
 $script:SelfHostFrontendPort = $null
+$script:SelfHostBackendReady = $false
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -580,21 +581,19 @@ function Install-Server {
     }
 
     Write-Info "Waiting for backend to be ready..."
-    $ready = $false
+    $script:SelfHostBackendReady = $false
     for ($i = 1; $i -le 45; $i++) {
         try {
             $null = Invoke-WebRequest -Uri "http://localhost:$($script:SelfHostBackendPort)/health" -UseBasicParsing -TimeoutSec 2
-            $ready = $true
+            $script:SelfHostBackendReady = $true
             break
         } catch {
             Start-Sleep -Seconds 2
         }
     }
 
-    if ($ready) {
-        Write-Ok "Multica server is running"
-    } else {
-        Write-Warn "Server is still starting. Check logs with:"
+    if (-not $script:SelfHostBackendReady) {
+        Write-Warn "Backend readiness was not confirmed. Check logs with:"
         Write-Host "  cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs"
     }
 
@@ -641,9 +640,11 @@ function Start-LocalInstall {
     Install-Cli
 
     Write-Host ""
-    Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
-    Write-Host "  ============================================" -ForegroundColor Green
+    if ($script:SelfHostBackendReady) {
+        Write-Ok "Multica server is running and CLI is ready!"
+    } else {
+        Write-Ok "Multica CLI is ready. Check backend readiness before connecting."
+    }
     Write-Host ""
     Write-Host "  Frontend:  http://localhost:$($script:SelfHostFrontendPort)"
     Write-Host "  Backend:   http://localhost:$($script:SelfHostBackendPort)"
