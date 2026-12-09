@@ -31,7 +31,9 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { QUIET_SEND_CLASS } from "../../issues/components/composer-frame";
 import { useT, useTimeAgo } from "../../i18n";
-import type { DocAnchor } from "./doc-comment-anchors";
+import { docAnchorRange, type DocAnchor } from "./doc-comment-anchors";
+import { captureCommentSelection } from "../../issues/components/comment-annotation-selection";
+import { CommentSelectionBubble } from "../../issues/components/comment-selection-bubble";
 import { DocThreadRun, docThreadRuns } from "./doc-thread-runs";
 
 export interface DocThread {
@@ -53,10 +55,12 @@ function Composer({
   autoFocus,
   onSubmit,
   onCancel,
+  focusKey,
 }: {
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
+  focusKey?: number;
   onSubmit: (content: string) => Promise<unknown>;
   onCancel?: () => void;
 }) {
@@ -65,8 +69,8 @@ function Composer({
   const [empty, setEmpty] = useState(true);
   const [pending, setPending] = useState(false);
   useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+    if (autoFocus || focusKey) ref.current?.focus();
+  }, [autoFocus, focusKey]);
   const submit = () => {
     const content = ref.current?.getMarkdown().trim() ?? "";
     if (!content || pending) return;
@@ -156,7 +160,7 @@ function Message({
           </IconButton>
         )}
       </div>
-      <div className={cn("mt-0.5 pl-7 text-body", clamp && "line-clamp-2")}>
+      <div data-comment-content={comment.id} className={cn("mt-0.5 pl-7 text-body", clamp && "line-clamp-2")}>
         <ReadonlyContent content={comment.content} />
       </div>
     </div>
@@ -289,6 +293,51 @@ function ThreadCard({
   const remove = useDeleteDocComment(docId);
   const ref = useRef<HTMLDivElement>(null);
   const resolved = !!thread.root.resolvedAt;
+  const [selection, setSelection] = useState<ReturnType<typeof captureCommentSelection>>(null);
+  const [draftQuote, setDraftQuote] = useState<(DocAnchor & { sourceId: string }) | null>(null);
+  const [focusKey, setFocusKey] = useState(0);
+  const [missingQuotes, setMissingQuotes] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!active || resolved) return;
+    const update = () => {
+      const card = ref.current;
+      const captured = card && captureCommentSelection(card, window.getSelection());
+      setSelection(captured && Array.from(captured.quote).length <= 4000 ? captured : null);
+    };
+    document.addEventListener("selectionchange", update);
+    return () => document.removeEventListener("selectionchange", update);
+  }, [active, resolved]);
+
+  useEffect(() => {
+    if (!active || !ref.current) return;
+    const card = ref.current;
+    const quotes = thread.replies.filter((reply) => reply.quoteSourceId);
+    if (!quotes.length) return;
+    const check = () => {
+      const missing = new Set<string>();
+      for (const reply of quotes) {
+        const source = card.querySelector<HTMLElement>(`[data-comment-content="${CSS.escape(reply.quoteSourceId!)}"]`);
+        if (!source || !docAnchorRange(source, {
+          quote: reply.anchorQuote, prefix: reply.anchorPrefix, suffix: reply.anchorSuffix,
+        })) missing.add(reply.id);
+      }
+      setMissingQuotes((previous) => previous.size === missing.size &&
+        [...missing].every((id) => previous.has(id)) ? previous : missing);
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(card, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, [active, thread.replies]);
+
+  const submitReply = async (content: string) => {
+    await reply.mutateAsync(draftQuote ? {
+      content, parentId: draftQuote.sourceId, anchorQuote: draftQuote.quote,
+      anchorPrefix: draftQuote.prefix, anchorSuffix: draftQuote.suffix,
+    } : { content, parentId: thread.root.id });
+    setDraftQuote(null);
+  };
   const scrollIntoView = () => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -344,6 +393,7 @@ function ThreadCard({
       role="group"
       aria-label={thread.root.anchorQuote}
       data-thread-id={thread.root.id}
+      data-annotation-thread
       tabIndex={active ? undefined : 0}
       // Clicks inside the open discussion (its reply box, its buttons) must not
       // scroll the doc back to the quote.
@@ -362,6 +412,19 @@ function ThreadCard({
         active ? "border-input shadow-menu" : "cursor-pointer hover:border-input",
       )}
     >
+      {active && !resolved && selection && (
+        <CommentSelectionBubble range={selection.range} source={selection.root} owner={thread.root.id}>
+          <Button size="xs" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={() => {
+            setDraftQuote({ sourceId: selection.sourceCommentId, quote: selection.quote,
+              prefix: selection.prefix, suffix: selection.suffix });
+            setFocusKey((key) => key + 1);
+            window.getSelection()?.removeAllRanges();
+            setSelection(null);
+          }}>
+            <MessageSquare />{t(($) => $.comments.reply)}
+          </Button>
+        </CommentSelectionBubble>
+      )}
       <Quote text={thread.root.anchorQuote} missing={missing} painted={!resolved || active}>
         {action}
       </Quote>
@@ -372,12 +435,10 @@ function ThreadCard({
       />
       <Reveal show={active} onShown={scrollIntoView}>
         {thread.replies.map((c) => (
-          <Message
-            key={c.id}
-            comment={c}
-            className="mt-3"
-            onDelete={own(c) ? () => void del(c) : undefined}
-          />
+          <div key={c.id} className="mt-3">
+            {c.quoteSourceId && <Quote text={c.anchorQuote} missing={missingQuotes.has(c.id)} />}
+            <Message comment={c} onDelete={own(c) ? () => void del(c) : undefined} />
+          </div>
         ))}
       </Reveal>
       {runs.map((run) => (
@@ -396,10 +457,17 @@ function ThreadCard({
         </div>
       ) : (
         <Reveal show={active} onShown={scrollIntoView}>
+          {draftQuote && (
+            <Quote text={draftQuote.quote}>
+              <IconButton size="icon-xs" variant="ghost" label={t(($) => $.comments.cancel)}
+                onClick={() => setDraftQuote(null)}><X /></IconButton>
+            </Quote>
+          )}
           <Composer
+            focusKey={focusKey}
             placeholder={t(($) => $.comments.reply_placeholder)}
             submitLabel={t(($) => $.comments.reply)}
-            onSubmit={(content) => reply.mutateAsync({ content, parentId: thread.root.id })}
+            onSubmit={submitReply}
           />
         </Reveal>
       )}

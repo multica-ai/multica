@@ -848,12 +848,14 @@ func runDocCommentList(cmd *cobra.Command, args []string) error {
 	}
 	rows := make([][]string, 0, len(threads))
 	for _, c := range threads {
-		replyTo, status, quote := strVal(c, "parent_id"), "", ""
+		replyTo, status, quote := strVal(c, "parent_id"), "", oneLine(strVal(c, "anchor_quote"), 40)
 		if replyTo == "" {
-			replyTo, status, quote = "-", "open", oneLine(strVal(c, "anchor_quote"), 40)
+			replyTo, status = "-", "open"
 			if strVal(c, "resolved_at") != "" {
 				status = "resolved"
 			}
+		} else if source := strVal(c, "quote_source_id"); source != "" {
+			replyTo = source
 		}
 		rows = append(rows, []string{
 			strVal(c, "id"), replyTo, docActor(c, "author_type", "author_id"),

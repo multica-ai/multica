@@ -49,7 +49,7 @@ func TestDocCommentsDiscussNotifyAndResolve(t *testing.T) {
 
 	var root DocCommentResponse
 	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{
-		"content":       "Can index-only migrations rehearse the same day? [@Li Ran](mention://member/" + other + ") " +
+		"content": "Can index-only migrations rehearse the same day? [@Li Ran](mention://member/" + other + ") " +
 			"[@Zhou Kai](mention://member/" + guest + ") [@Chen Yu](mention://member/" + outsider + ")",
 		"anchor_quote":  "Original",
 		"anchor_prefix": "# First\n\n",
@@ -71,9 +71,13 @@ func TestDocCommentsDiscussNotifyAndResolve(t *testing.T) {
 	var reply DocCommentResponse
 	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{"content": "Yes, with CONCURRENTLY.", "parent_id": root.ID}, other)).Want(http.StatusCreated).JSON(&reply)
 	var nested DocCommentResponse
-	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{"content": "Thanks", "parent_id": reply.ID}, third)).Want(http.StatusCreated).JSON(&nested)
+	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{"content": "Thanks", "parent_id": reply.ID, "anchor_quote": "CONCURRENTLY", "anchor_prefix": "with ", "anchor_suffix": "."}, third)).Want(http.StatusCreated).JSON(&nested)
 	if reply.ParentID == nil || *reply.ParentID != root.ID || nested.ParentID == nil || *nested.ParentID != root.ID {
 		t.Fatalf("replies must hang off the root: %+v %+v", reply, nested)
+	}
+	if nested.QuoteSourceID == nil || *nested.QuoteSourceID != reply.ID || nested.AnchorQuote != "CONCURRENTLY" ||
+		nested.AnchorPrefix != "with " || nested.AnchorSuffix != "." {
+		t.Fatalf("nested reply lost its source anchor: %+v", nested)
 	}
 	// Participants hear about later replies; the third member was neither
 	// mentioned nor in the discussion when the first reply came.

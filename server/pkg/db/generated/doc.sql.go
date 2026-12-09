@@ -152,26 +152,27 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 const createDocComment = `-- name: CreateDocComment :one
 INSERT INTO doc_comment (
     id, workspace_id, doc_id, parent_id, author_type, author_id, content,
-    anchor_quote, anchor_prefix, anchor_suffix, source_task_id
+    anchor_quote, anchor_prefix, anchor_suffix, source_task_id, quote_source_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11
+    $8, $9, $10, $11, $12
 )
-RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id
+RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id, quote_source_id
 `
 
 type CreateDocCommentParams struct {
-	ID           pgtype.UUID `json:"id"`
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
-	DocID        pgtype.UUID `json:"doc_id"`
-	ParentID     pgtype.UUID `json:"parent_id"`
-	AuthorType   string      `json:"author_type"`
-	AuthorID     pgtype.UUID `json:"author_id"`
-	Content      string      `json:"content"`
-	AnchorQuote  string      `json:"anchor_quote"`
-	AnchorPrefix string      `json:"anchor_prefix"`
-	AnchorSuffix string      `json:"anchor_suffix"`
-	SourceTaskID pgtype.UUID `json:"source_task_id"`
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	DocID         pgtype.UUID `json:"doc_id"`
+	ParentID      pgtype.UUID `json:"parent_id"`
+	AuthorType    string      `json:"author_type"`
+	AuthorID      pgtype.UUID `json:"author_id"`
+	Content       string      `json:"content"`
+	AnchorQuote   string      `json:"anchor_quote"`
+	AnchorPrefix  string      `json:"anchor_prefix"`
+	AnchorSuffix  string      `json:"anchor_suffix"`
+	SourceTaskID  pgtype.UUID `json:"source_task_id"`
+	QuoteSourceID pgtype.UUID `json:"quote_source_id"`
 }
 
 func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentParams) (DocComment, error) {
@@ -187,6 +188,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 		arg.AnchorPrefix,
 		arg.AnchorSuffix,
 		arg.SourceTaskID,
+		arg.QuoteSourceID,
 	)
 	var i DocComment
 	err := row.Scan(
@@ -206,6 +208,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SourceTaskID,
+		&i.QuoteSourceID,
 	)
 	return i, err
 }
@@ -422,7 +425,7 @@ func (q *Queries) GetDocByIDForUpdate(ctx context.Context, id pgtype.UUID) (Doc,
 }
 
 const getDocComment = `-- name: GetDocComment :one
-SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id FROM doc_comment
+SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id, quote_source_id FROM doc_comment
 WHERE id = $1 AND doc_id = $2 AND workspace_id = $3
 `
 
@@ -452,6 +455,7 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SourceTaskID,
+		&i.QuoteSourceID,
 	)
 	return i, err
 }
@@ -686,7 +690,7 @@ func (q *Queries) InsertDocVersion(ctx context.Context, arg InsertDocVersionPara
 }
 
 const listDocComments = `-- name: ListDocComments :many
-SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id FROM doc_comment
+SELECT id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id, quote_source_id FROM doc_comment
 WHERE doc_id = $1 AND workspace_id = $2
 ORDER BY created_at, id
 `
@@ -722,6 +726,7 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SourceTaskID,
+			&i.QuoteSourceID,
 		); err != nil {
 			return nil, err
 		}
@@ -1469,7 +1474,7 @@ UPDATE doc_comment SET
     resolved_by_id = $3,
     updated_at = now()
 WHERE id = $4 AND doc_id = $5 AND workspace_id = $6 AND parent_id IS NULL
-RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id
+RETURNING id, workspace_id, doc_id, parent_id, author_type, author_id, content, anchor_quote, anchor_prefix, anchor_suffix, resolved_at, resolved_by_type, resolved_by_id, created_at, updated_at, source_task_id, quote_source_id
 `
 
 type SetDocCommentResolutionParams struct {
@@ -1509,6 +1514,7 @@ func (q *Queries) SetDocCommentResolution(ctx context.Context, arg SetDocComment
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SourceTaskID,
+		&i.QuoteSourceID,
 	)
 	return i, err
 }
