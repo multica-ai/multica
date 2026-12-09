@@ -111,7 +111,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
-import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { isPendingCommentId, usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { ActivityStreamBlock, ProcessActivityBlock } from "./process-activity-block";
@@ -127,6 +127,7 @@ import {
 } from "../utils/process-timeline";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
+import { AutopilotDescriptionBlock } from "./autopilot-description-block";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { CommentInput } from "./comment-input";
 import { useCommentAnnotations } from "./use-comment-annotations";
@@ -1616,12 +1617,52 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useMarkIssueReadWhileViewing(wsId, issue?.id ?? "");
   useMarkIssueInboxReadWhileViewing(wsId, issue?.id ?? "", readsInbox);
   const descriptionSourceId = `description:${id}`;
+  // Autopilot-generated issues default to a collapsed instruction block so the
+  // agent's timeline reply stays above the fold. Purely local UI state (never
+  // mutates Yjs/DB); resets when navigating between issues and auto-expands
+  // when a description annotation draft exists or Cmd+F / annotation click
+  // targets the description.
+  const [autopilotDescExpanded, setAutopilotDescExpanded] = useState(false);
+  const [autopilotDescInstantReveal, setAutopilotDescInstantReveal] = useState(false);
+  useEffect(() => {
+    setAutopilotDescExpanded(false);
+    setAutopilotDescInstantReveal(false);
+  }, [id]);
+  const revealAutopilotDescription = useCallback(() => {
+    setAutopilotDescInstantReveal(true);
+    setAutopilotDescExpanded(true);
+  }, []);
+  const handleAutopilotDescExpandedChange = useCallback((next: boolean) => {
+    setAutopilotDescInstantReveal(false);
+    setAutopilotDescExpanded(next);
+  }, []);
+  const hasDescriptionAnnotationDraft = useCommentDraftStore((s) => {
+    const draft = s.drafts[`new:${id}`];
+    if (!draft) return false;
+    if (draft.pendingAnnotation?.annotation.sourceCommentId === descriptionSourceId) {
+      return true;
+    }
+    return (draft.annotations ?? []).some(
+      (annotation) => annotation.sourceCommentId === descriptionSourceId,
+    );
+  });
+  useEffect(() => {
+    if (hasDescriptionAnnotationDraft && issue?.autopilot_origin) {
+      setAutopilotDescExpanded(true);
+    }
+  }, [hasDescriptionAnnotationDraft, issue?.autopilot_origin]);
+
   const descriptionAnnotations = useCommentAnnotations({
     issueId: id,
     draftKey: `new:${id}`,
     sources: [{ id: descriptionSourceId, name: "Description", revision: issue?.revision }],
     enabled: !!user && !!issue,
     editable: true,
+    onRevealCollapsed: (sourceId) => {
+      if (sourceId === descriptionSourceId) {
+        revealAutopilotDescription();
+      }
+    },
   });
   const canAnnotateDescription = !!user;
   const descriptionSelectionAction = useMemo(() => canAnnotateDescription ? {
@@ -1917,8 +1958,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, []);
   const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
   const revealCollapsedCommentBody = useCallback((commentId: string) => {
+    if (commentId === descriptionSourceId) {
+      revealAutopilotDescription();
+      return;
+    }
     useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
-  }, []);
+  }, [descriptionSourceId, revealAutopilotDescription]);
   const find = useInPageFind({
     container: scrollContainerEl,
     contentKey: items.length,
@@ -4227,123 +4272,143 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           )}
 
-          <div
-            {...(guest ? {} : descDropZoneProps)}
-            {...descriptionAnnotations.captureProps}
-            ref={descriptionAnnotations.cardRef}
-            className="relative mt-5 rounded-lg"
-            onFocusCapture={() => {
-              if (!descriptionEditingRef.current) {
-                descriptionEditingRef.current = true;
-              }
-              if (!showLiveDesc) setDescSoloHeld(true);
-            }}
-            onBlurCapture={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                descriptionEditingRef.current = false;
-                setDescSoloHeld(false);
-              }
-            }}
-          >
-            {descriptionAnnotations.popup}
-            <div ref={descContentRef} data-comment-content={descriptionSourceId}>
-              {guest ? (
-                <ReadonlyContent content={issue.description ?? ""} attachments={descEditorAttachments} />
-              ) : (
-              <>
-              {descLive?.ready && (
-                <div hidden={!showLiveDesc}>
+          {(() => {
+            const descriptionBody = (
+              <div
+                {...(guest ? {} : descDropZoneProps)}
+                {...descriptionAnnotations.captureProps}
+                ref={descriptionAnnotations.cardRef}
+                className={cn("relative rounded-lg", !issue.autopilot_origin && "mt-5")}
+                onFocusCapture={() => {
+                  if (!descriptionEditingRef.current) {
+                    descriptionEditingRef.current = true;
+                  }
+                  if (!showLiveDesc) setDescSoloHeld(true);
+                }}
+                onBlurCapture={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    descriptionEditingRef.current = false;
+                    setDescSoloHeld(false);
+                  }
+                }}
+              >
+                {descriptionAnnotations.popup}
+                <div ref={descContentRef} data-comment-content={descriptionSourceId}>
+                  {guest ? (
+                    <ReadonlyContent content={issue.description ?? ""} attachments={descEditorAttachments} />
+                  ) : (
+                  <>
+                  {descLive?.ready && (
+                    <div hidden={!showLiveDesc}>
+                      <ContentEditor
+                        ref={showLiveDesc ? descEditorRef : undefined}
+                        key={`${id}:${descLive.generation}`}
+                        collaboration={descLive.collaboration}
+                        onReady={() => setDescLiveReadyFor(descLive.generation)}
+                        placeholder={t(($) => $.detail.desc_placeholder)}
+                        enableSlashCommands
+                        slashCommandMode="blocks"
+                        showBlockHandles={!isPeek}
+                        onUploadFile={handleDescriptionUpload}
+                        currentIssueId={id}
+                        selectionAction={descriptionSelectionAction}
+                        attachments={descEditorAttachments}
+                      />
+                    </div>
+                  )}
+                  {!showLiveDesc && (
                   <ContentEditor
-                    ref={showLiveDesc ? descEditorRef : undefined}
-                    key={`${id}:${descLive.generation}`}
-                    collaboration={descLive.collaboration}
-                    onReady={() => setDescLiveReadyFor(descLive.generation)}
+                    ref={descEditorRef}
+                    key={id}
+                    value={issue.description ?? ""}
                     placeholder={t(($) => $.detail.desc_placeholder)}
                     enableSlashCommands
                     slashCommandMode="blocks"
                     showBlockHandles={!isPeek}
+                    onUpdate={(md, baseMarkdown) => {
+                      // Bind any pending uploads still referenced in the markdown
+                      // so they appear in `issueAttachments` after refresh and the
+                      // editor's text/code preview keeps working past reload.
+                      //
+                      // Match with `contentReferencesAttachment`, NOT `md.includes(a.url)`:
+                      // the editor persists the durable `markdownLink`
+                      // (`/api/attachments/<id>/download` / `markdown_url`) into the
+                      // body, never the raw storage `a.url`. A bare `md.includes(a.url)`
+                      // therefore never matches, so the upload is never linked via
+                      // `attachment_ids`. After reload it's absent from
+                      // `issueAttachments`, the renderer can't resolve it to a
+                      // freshly-signed `download_url`, and the persisted auth-gated
+                      // download endpoint fails to load as a native <img> on clients
+                      // whose origin isn't the API host (Desktop/Electron, mobile
+                      // webview) — while still working on web via the cookie/proxy.
+                      // This mirrors the comment/reply/chat composers, which already
+                      // bind via `contentReferencesAttachment` (MUL-3130 / MUL-3192).
+                      const ids = descPendingAttachmentsRef.current
+                        .filter((a) => contentReferencesAttachment(md, a))
+                        .map((a) => a.id);
+                      queueDescriptionSave({
+                        markdown: md,
+                        baseMarkdown,
+                        attachmentIds: ids,
+                      });
+                    }}
                     onUploadFile={handleDescriptionUpload}
+                    debounceMs={1500}
+                    // Closing the issue modal must save what the user last saw —
+                    // without the flush, a paste followed by a quick close loses
+                    // the image markdown and its attachment_ids bind (MUL-3254).
+                    flushPendingOnUnmount
                     currentIssueId={id}
                     selectionAction={descriptionSelectionAction}
                     attachments={descEditorAttachments}
                   />
+                  )}
+                  </>
+                  )}
                 </div>
-              )}
-              {!showLiveDesc && (
-              <ContentEditor
-                ref={descEditorRef}
-                key={id}
-                value={issue.description ?? ""}
-                placeholder={t(($) => $.detail.desc_placeholder)}
-                enableSlashCommands
-                slashCommandMode="blocks"
-                showBlockHandles={!isPeek}
-                onUpdate={(md, baseMarkdown) => {
-                  // Bind any pending uploads still referenced in the markdown
-                  // so they appear in `issueAttachments` after refresh and the
-                  // editor's text/code preview keeps working past reload.
-                  //
-                  // Match with `contentReferencesAttachment`, NOT `md.includes(a.url)`:
-                  // the editor persists the durable `markdownLink`
-                  // (`/api/attachments/<id>/download` / `markdown_url`) into the
-                  // body, never the raw storage `a.url`. A bare `md.includes(a.url)`
-                  // therefore never matches, so the upload is never linked via
-                  // `attachment_ids`. After reload it's absent from
-                  // `issueAttachments`, the renderer can't resolve it to a
-                  // freshly-signed `download_url`, and the persisted auth-gated
-                  // download endpoint fails to load as a native <img> on clients
-                  // whose origin isn't the API host (Desktop/Electron, mobile
-                  // webview) — while still working on web via the cookie/proxy.
-                  // This mirrors the comment/reply/chat composers, which already
-                  // bind via `contentReferencesAttachment` (MUL-3130 / MUL-3192).
-                  const ids = descPendingAttachmentsRef.current
-                    .filter((a) => contentReferencesAttachment(md, a))
-                    .map((a) => a.id);
-                  queueDescriptionSave({
-                    markdown: md,
-                    baseMarkdown,
-                    attachmentIds: ids,
-                  });
-                }}
-                onUploadFile={handleDescriptionUpload}
-                debounceMs={1500}
-                // Closing the issue modal must save what the user last saw —
-                // without the flush, a paste followed by a quick close loses
-                // the image markdown and its attachment_ids bind (MUL-3254).
-                flushPendingOnUnmount
-                currentIssueId={id}
-                selectionAction={descriptionSelectionAction}
-                attachments={descEditorAttachments}
-              />
-              )}
-              </>
-              )}
-            </div>
-            {descStorageRefusal && (
-              <StorageLimitNotice
-                refusal={descStorageRefusal}
-                onDismiss={dismissDescStorageRefusal}
-                className="mt-2"
-              />
-            )}
+                {descStorageRefusal && (
+                  <StorageLimitNotice
+                    refusal={descStorageRefusal}
+                    onDismiss={dismissDescStorageRefusal}
+                    className="mt-2"
+                  />
+                )}
 
-            <div className="flex items-center gap-1 mt-3">
-              <ReactionBar
-                reactions={issueReactions}
-                currentUserId={user?.id}
-                onToggle={handleToggleIssueReaction}
-                getActorName={getActorName}
-              />
-              {!guest && (
-                <FileUploadButton
-                  size="sm"
-                  multiple
-                  onSelect={(file) => descEditorRef.current?.uploadFile(file)}
-                />
-              )}
-            </div>
-            {descDragOver && <FileDropOverlay />}
-          </div>
+                <div className="flex items-center gap-1 mt-3">
+                  <ReactionBar
+                    reactions={issueReactions}
+                    currentUserId={user?.id}
+                    onToggle={handleToggleIssueReaction}
+                    getActorName={getActorName}
+                  />
+                  {!guest && (
+                    <FileUploadButton
+                      size="sm"
+                      multiple
+                      onSelect={(file) => descEditorRef.current?.uploadFile(file)}
+                    />
+                  )}
+                </div>
+                {descDragOver && <FileDropOverlay />}
+              </div>
+            );
+
+            return issue.autopilot_origin ? (
+              <AutopilotDescriptionBlock
+                origin={issue.autopilot_origin}
+                description={issue.description}
+                expanded={autopilotDescExpanded}
+                instantReveal={autopilotDescInstantReveal}
+                onExpandedChange={handleAutopilotDescExpandedChange}
+                collapseRevealId={descriptionSourceId}
+                showAutopilotLink={!guest}
+              >
+                {descriptionBody}
+              </AutopilotDescriptionBlock>
+            ) : (
+              descriptionBody
+            );
+          })()}
 
           </div>
 

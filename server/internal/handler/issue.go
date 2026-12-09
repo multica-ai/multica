@@ -121,6 +121,9 @@ type IssueResponse struct {
 	// SourceContext is detail-only. List, board, search, and children responses
 	// deliberately omit the potentially large immutable snapshot.
 	SourceContext *sourceContextDetailResponse `json:"source_context,omitempty"`
+	// AutopilotOrigin is detail-only. List, board, search, and children
+	// responses omit it; GetIssue populates it when origin_type = 'autopilot'.
+	AutopilotOrigin *autopilotOriginResponse `json:"autopilot_origin,omitempty"`
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
@@ -2746,6 +2749,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
 		return
 	}
+
+	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return

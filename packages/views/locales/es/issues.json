@@ -139,6 +139,19 @@
     "error_attachment_count_limit": "La fuente tiene {{count}} adjuntos; el límite es 100.",
     "error_attachment_size_limit": "Los adjuntos de origen suman {{size}} bytes; el límite es 500 MiB."
   },
+  "autopilot_origin": {
+    "triggered_by": "Activado por {{name}}",
+    "triggered_by_unknown": "Activado por automatización",
+    "source_schedule": "Programado",
+    "source_webhook": "Webhook",
+    "source_manual": "Manual",
+    "source_api": "API",
+    "approx_length": "~{{amount}} palabras",
+    "includes_webhook_payload": "incluye carga webhook",
+    "open_autopilot": "Automatización",
+    "expand": "Expandir",
+    "collapse": "Contraer"
+  },
   "revision": {
     "conflict": "La tarea o el comentario cambiaron. Se actualizó a la última versión; compárala antes de guardar de nuevo.",
     "compare_title": "El título se cambió al mismo tiempo. Compara ambas versiones.",

@@ -148,6 +148,19 @@
     "preview_summary_few": "Контекст из {{identifier}} · описание задачи + {{count}} комментария",
     "preview_summary_many": "Контекст из {{identifier}} · описание задачи + {{count}} комментариев"
   },
+  "autopilot_origin": {
+    "triggered_by": "Запущено автоматизацией {{name}}",
+    "triggered_by_unknown": "Запущено автоматизацией",
+    "source_schedule": "Расписание",
+    "source_webhook": "Webhook",
+    "source_manual": "Вручную",
+    "source_api": "API",
+    "approx_length": "~{{amount}} слов",
+    "includes_webhook_payload": "содержит payload webhook",
+    "open_autopilot": "Автоматизация",
+    "expand": "Развернуть",
+    "collapse": "Свернуть"
+  },
   "revision": {
     "conflict": "Задача или комментарий были изменены. Загружена последняя версия; сравните её перед повторным сохранением.",
     "compare_title": "Заголовок был изменён параллельно. Сравните обе версии.",
