@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"sort"
 
@@ -249,6 +250,7 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	// the member ids already present in this authorised issue response; lookup
 	// failure is display-only and must not make the timeline unavailable.
 	h.hydrateTimelineMemberActors(ctx, entries)
+	h.hydrateTimelineAgentActors(ctx, issue.WorkspaceID, entries)
 	if entries == nil {
 		entries = []TimelineEntry{}
 	}
@@ -418,6 +420,61 @@ func (h *Handler) hydrateTimelineMemberActors(ctx context.Context, entries []Tim
 		entry.ActorName = user.Name
 		if user.AvatarUrl.Valid {
 			entry.ActorAvatarURL = h.resolveAvatarURL(user.AvatarUrl.String)
+		}
+	}
+}
+
+// hydrateTimelineAgentActors adds the display name and avatar of each agent
+// that authored a row of this already-authorised timeline. A plain member
+// cannot list another member's private agents, so the page otherwise named
+// their comments "Unknown Agent". Only the name and avatar leave the server;
+// the agent's settings stay behind the agent endpoints. Lookup failure is
+// display-only and never fails the timeline.
+func (h *Handler) hydrateTimelineAgentActors(ctx context.Context, workspaceID pgtype.UUID, entries []TimelineEntry) {
+	seen := make(map[string]struct{})
+	ids := make([]pgtype.UUID, 0)
+	for i := range entries {
+		entry := &entries[i]
+		if entry.ActorType != "agent" || entry.ActorID == "" || entry.ActorName != "" {
+			continue
+		}
+		if _, ok := seen[entry.ActorID]; ok {
+			continue
+		}
+		id, err := util.ParseUUID(entry.ActorID)
+		if err != nil {
+			continue
+		}
+		seen[entry.ActorID] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	agents, err := h.Queries.ListTimelineAgentNames(ctx, db.ListTimelineAgentNamesParams{
+		WorkspaceID: workspaceID,
+		Ids:         ids,
+	})
+	if err != nil {
+		slog.Warn("timeline agent names lookup failed", "error", err)
+		return
+	}
+	byID := make(map[string]db.ListTimelineAgentNamesRow, len(agents))
+	for _, a := range agents {
+		byID[uuidToString(a.ID)] = a
+	}
+	for i := range entries {
+		entry := &entries[i]
+		if entry.ActorType != "agent" || entry.ActorName != "" {
+			continue
+		}
+		a, ok := byID[entry.ActorID]
+		if !ok {
+			continue
+		}
+		entry.ActorName = a.Name
+		if a.AvatarUrl.Valid && entry.ActorAvatarURL == "" {
+			entry.ActorAvatarURL = h.resolveAvatarURL(a.AvatarUrl.String)
 		}
 	}
 }

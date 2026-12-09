@@ -7039,6 +7039,46 @@ func (q *Queries) ListTasksByIssueSubtree(ctx context.Context, arg ListTasksByIs
 	return items, nil
 }
 
+const listTimelineAgentNames = `-- name: ListTimelineAgentNames :many
+SELECT id, name, avatar_url FROM agent
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+`
+
+type ListTimelineAgentNamesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListTimelineAgentNamesRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Name      string      `json:"name"`
+	AvatarUrl pgtype.Text `json:"avatar_url"`
+}
+
+// Display names for agent-authored timeline rows. The ids come from an issue
+// the caller may read, so this reveals only who wrote what is already visible,
+// never an agent's settings. Archived agents keep their name.
+func (q *Queries) ListTimelineAgentNames(ctx context.Context, arg ListTimelineAgentNamesParams) ([]ListTimelineAgentNamesRow, error) {
+	rows, err := q.db.Query(ctx, listTimelineAgentNames, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTimelineAgentNamesRow{}
+	for rows.Next() {
+		var i ListTimelineAgentNamesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.AvatarUrl); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserAgentIDsByRuntime = `-- name: ListUserAgentIDsByRuntime :many
 SELECT id FROM agent
 WHERE runtime_id = $1 AND kind = 'user'
