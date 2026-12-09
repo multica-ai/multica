@@ -1888,11 +1888,11 @@ function DocumentSheet({
   children: ReactNode;
 }) {
   return (
-    <div className="h-full overflow-y-auto bg-background" onClick={onBackdropClick}>
+    <div className="h-full overflow-y-auto bg-muted" onClick={onBackdropClick}>
       <div
         className={cn(
           "mx-auto min-h-full w-full rounded-t-lg bg-background text-foreground",
-          width === "prose" ? "max-w-[max(48rem,80%)]" : "max-w-full",
+          width === "prose" ? "max-w-5xl" : "max-w-full",
         )}
       >
         {children}
