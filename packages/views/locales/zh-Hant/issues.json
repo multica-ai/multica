@@ -834,7 +834,6 @@
     "recipient_state_starting": "正在啟動",
     "recipient_state_queued": "排隊中",
     "recipient_count_other": "{{count}} 個 AI 代理會收到",
-    "steer_attachment_notice": "進行中的執行僅支援追加文字；附帶檔案的訊息會在執行結束後處理。",
     "restart_send": "停止併傳送",
     "restart_failed": "沒能停止當前執行，訊息還沒有傳送。",
     "reply_action": "回覆",
