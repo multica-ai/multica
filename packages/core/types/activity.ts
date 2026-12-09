@@ -45,4 +45,8 @@ export interface TimelineEntry {
   deleted_at?: string | null;
   /** Set by frontend coalescing when consecutive identical activities are merged. */
   coalesced_count?: number;
+  /** Client-only optimistic delivery state for newly submitted comments. */
+  optimistic_status?: "pending" | "failed";
+  /** Optional error text shown when `optimistic_status === "failed"`. */
+  optimistic_error?: string;
 }

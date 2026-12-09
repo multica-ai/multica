@@ -301,7 +301,7 @@ export function AvatarUploadControl({
       {!disabled && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
           {busy ? (
-            <Loader2 className="h-5 w-5 animate-spin text-white" />
+            <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none text-white" />
           ) : (
             <Camera className="h-5 w-5 text-white" />
           )}
@@ -418,7 +418,7 @@ export function AvatarUploadControl({
               onClear();
             }}
             // eslint-disable-next-line no-restricted-syntax -- avatar: remove badge pinned to the avatar's corner
-            className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
+            className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-surface transition-colors hover:bg-muted hover:text-foreground"
             aria-label={t(($) => $.avatar_upload.remove)}
           >
             <X className="h-3 w-3" />

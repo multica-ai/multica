@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -444,12 +445,41 @@ func (d *Daemon) shutdownHandler() http.HandlerFunc {
 	}
 }
 
+// gcHandler runs an on-demand GC cycle (or dry-run preview) inside the live
+// daemon process so active tasks, running local environments, and repo locks
+// are respected atomically. Bound to 127.0.0.1 only.
+func (d *Daemon) gcHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var opts ManualGCOptions
+		if r.Body != nil {
+			dec := json.NewDecoder(r.Body)
+			if err := dec.Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		if opts.HasMaxBytes && opts.MaxBytes < 0 {
+			http.Error(w, "max_bytes must be >= 0", http.StatusBadRequest)
+			return
+		}
+		report := d.RunManualGC(r.Context(), opts)
+		report.ViaDaemon = true
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(report)
+	}
+}
+
 // serveHealth runs the health HTTP server on the given listener.
 // Blocks until ctx is cancelled.
 func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
 	mux.HandleFunc("/shutdown", d.shutdownHandler())
+	mux.HandleFunc("/gc", d.gcHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())

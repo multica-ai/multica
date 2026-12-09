@@ -176,6 +176,10 @@
       "full": "Taille réelle",
       "hint": "Les miniatures raccourcissent les longs fils ; cliquez sur une image pour l’afficher en taille réelle."
     },
+    "auto_fold_comments": {
+      "title": "Replier automatiquement les longs commentaires",
+      "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés."
+    },
     "comments_title": "Commentaires et discussion",
     "inbox_title": "Boîte de réception",
     "inbox_bar": {
@@ -498,6 +502,14 @@
         "label": "Répondre",
         "description": "Place le curseur dans la zone de commentaire de la tâche ouverte."
       },
+      "copyIssueLink": {
+        "label": "Copier le lien de la tâche",
+        "description": "Copie le lien partageable de la tâche."
+      },
+      "copyIssueId": {
+        "label": "Copier l’identifiant de la tâche",
+        "description": "Copie l’identifiant de la tâche (ex. MUL-123)."
+      },
       "showShortcuts": {
         "label": "Afficher les raccourcis clavier",
         "description": "Ouvre la liste des raccourcis, ceux de la page actuelle en premier."
@@ -604,6 +616,13 @@
         "list_clear": "Effacer la sélection",
         "editor_leave": "Quitter le champ"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "Descendre (liste)",
+      "listMoveUp": "Monter (liste)",
+      "listSelect": "Sélectionner (liste)",
+      "listPeek": "Aperçu (liste)",
+      "collectionSearch": "Filtrer la liste"
     }
   },
   "chat": {
@@ -954,7 +973,7 @@
         "to_delete_title": "Supprimés avec votre compte",
         "to_delete_hint": "Vous êtes le seul membre de ces espaces de travail.",
         "to_leave_title": "Espaces de travail que vous quittez",
-        "to_leave_hint": "Ce que vous y avez écrit reste, attribué à \"Utilisateur supprimé\".",
+        "to_leave_hint": "Ce que vous y avez écrit reste, mais votre nom n'apparaît plus comme auteur.",
         "private_data": "Vos discussions privées, autorisations personnelles et jetons sont supprimés.",
         "sign_out": "Vous êtes déconnecté sur tous vos appareils.",
         "continue": "Continuer",
@@ -1356,7 +1375,6 @@
     "deleted_agent": "Agent supprimé",
     "loading": "Chargement…",
     "empty_title": "Aucun bot connecté pour l'instant",
-    "identity_label": "Identifiant de personnel associé : {{identity}}",
     "disconnect": "Déconnecter",
     "disconnecting": "Déconnexion…",
     "disconnect_confirm_title": "Déconnecter ce bot DingTalk ?",

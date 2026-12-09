@@ -4,13 +4,13 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ExternalLink,
-  Loader2,
   Pencil,
   Trash2,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { CurrencyNumberFlow } from "@multica/ui/components/ui/number-flow";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import type {
   Agent,
   AgentRuntime,
@@ -242,7 +242,7 @@ function HealthCell({
         {warning ? (
           <AlertTriangle className="size-3.5 shrink-0 text-warning" />
         ) : (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-info" />
+          <Spinner aria-hidden className="size-3.5 text-info" />
         )}
         <span className="min-w-0 truncate text-foreground">
           {warning

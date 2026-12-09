@@ -175,6 +175,10 @@
       "full": "原尺寸",
       "hint": "缩略图让长讨论更紧凑，点击图片可查看原图。"
     },
+    "auto_fold_comments": {
+      "title": "自动折叠长评论",
+      "hint": "折叠较早的超长评论以保持时间线紧凑；最新、置顶和链接直达的评论保持展开。"
+    },
     "comments_title": "评论与聊天",
     "inbox_title": "收件箱",
     "inbox_bar": {
@@ -492,6 +496,14 @@
         "label": "回复",
         "description": "聚焦当前任务的评论框。"
       },
+      "copyIssueLink": {
+        "label": "复制任务链接",
+        "description": "复制当前任务的可分享链接。"
+      },
+      "copyIssueId": {
+        "label": "复制任务编号",
+        "description": "复制当前任务编号（如 MUL-123）。"
+      },
       "showShortcuts": {
         "label": "显示快捷键",
         "description": "打开快捷键列表，当前页面相关的排在前面。"
@@ -598,6 +610,13 @@
         "list_clear": "取消选择",
         "editor_leave": "离开输入框"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "列表下移",
+      "listMoveUp": "列表上移",
+      "listSelect": "列表选中",
+      "listPeek": "列表预览",
+      "collectionSearch": "筛选列表"
     }
   },
   "chat": {
@@ -944,7 +963,7 @@
         "to_delete_title": "随账号一起删除",
         "to_delete_hint": "这些工作区只有你一个成员。",
         "to_leave_title": "你将退出的工作区",
-        "to_leave_hint": "你在其中留下的内容会保留，显示为\"已注销用户\"。",
+        "to_leave_hint": "你在其中留下的内容会保留，但作者处不再显示你的名字。",
         "private_data": "你的私人对话、个人授权和 token 会被删除。",
         "sign_out": "所有设备都会退出登录。",
         "continue": "继续",
@@ -1345,7 +1364,6 @@
     "deleted_agent": "已删除的智能体",
     "loading": "加载中...",
     "empty_title": "尚未连接机器人",
-    "identity_label": "已关联的 Staff ID：{{identity}}",
     "disconnect": "断开连接",
     "disconnecting": "正在断开...",
     "disconnect_confirm_title": "断开此钉钉机器人？",

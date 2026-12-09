@@ -129,32 +129,6 @@ func (q *Queries) DeleteWorkspaceMcpServer(ctx context.Context, arg DeleteWorksp
 	return result.RowsAffected(), nil
 }
 
-const getWorkspaceMcpServer = `-- name: GetWorkspaceMcpServer :one
-SELECT id, workspace_id, name, config, created_by, created_at, updated_at, config_sealed FROM workspace_mcp_server
-WHERE id = $1 AND workspace_id = $2
-`
-
-type GetWorkspaceMcpServerParams struct {
-	ID          pgtype.UUID `json:"id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-}
-
-func (q *Queries) GetWorkspaceMcpServer(ctx context.Context, arg GetWorkspaceMcpServerParams) (WorkspaceMcpServer, error) {
-	row := q.db.QueryRow(ctx, getWorkspaceMcpServer, arg.ID, arg.WorkspaceID)
-	var i WorkspaceMcpServer
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Name,
-		&i.Config,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.ConfigSealed,
-	)
-	return i, err
-}
-
 const listAgentMcpServers = `-- name: ListAgentMcpServers :many
 SELECT s.id, s.workspace_id, s.name, s.config, s.config_sealed, s.created_at, s.updated_at, ams.enabled
 FROM workspace_mcp_server s

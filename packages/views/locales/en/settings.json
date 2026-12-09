@@ -176,6 +176,10 @@
       "full": "Full size",
       "hint": "Thumbnails keep long threads short; click an image to see it full size."
     },
+    "auto_fold_comments": {
+      "title": "Auto-fold long comments",
+      "hint": "Collapse older long comments to keep timelines scannable. The latest, pinned, and linked comments stay expanded."
+    },
     "comments_title": "Comments & chat",
     "inbox_title": "Inbox",
     "inbox_bar": {
@@ -498,6 +502,14 @@
         "label": "Reply",
         "description": "Focus the open issue's comment box."
       },
+      "copyIssueLink": {
+        "label": "Copy issue link",
+        "description": "Copy the shareable link to the issue."
+      },
+      "copyIssueId": {
+        "label": "Copy issue ID",
+        "description": "Copy the issue identifier (e.g. MUL-123)."
+      },
       "showShortcuts": {
         "label": "Show keyboard shortcuts",
         "description": "Open the list of shortcuts, with the current page's first."
@@ -604,6 +616,13 @@
         "list_clear": "Clear selection",
         "editor_leave": "Leave the field"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "Move down (list)",
+      "listMoveUp": "Move up (list)",
+      "listSelect": "Select (list)",
+      "listPeek": "Preview (list)",
+      "collectionSearch": "Filter list"
     }
   },
   "chat": {
@@ -954,7 +973,7 @@
         "to_delete_title": "Deleted with your account",
         "to_delete_hint": "You're the only member of these workspaces.",
         "to_leave_title": "Workspaces you'll leave",
-        "to_leave_hint": "What you wrote there stays, shown as \"Deleted user\".",
+        "to_leave_hint": "What you wrote there stays, but no longer shows your name as the author.",
         "private_data": "Your private chats, personal authorizations and tokens are deleted.",
         "sign_out": "You're signed out on every device.",
         "continue": "Continue",
@@ -1356,7 +1375,6 @@
     "deleted_agent": "Deleted Agent",
     "loading": "Loading...",
     "empty_title": "No bots connected yet",
-    "identity_label": "Linked staff ID: {{identity}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
     "disconnect_confirm_title": "Disconnect this DingTalk bot?",

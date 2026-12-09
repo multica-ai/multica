@@ -176,6 +176,10 @@
       "full": "Tamaño completo",
       "hint": "Las miniaturas acortan los hilos largos; haz clic en una imagen para verla a tamaño completo."
     },
+    "auto_fold_comments": {
+      "title": "Plegar comentarios largos automáticamente",
+      "hint": "Contrae los comentarios largos anteriores para mantener la línea de tiempo legible. El último comentario, los fijados y el comentario enlazado permanecen expandidos."
+    },
     "comments_title": "Comentarios",
     "inbox_title": "Bandeja de entrada",
     "inbox_bar": {
@@ -498,6 +502,14 @@
         "label": "Responder",
         "description": "Enfoca el cuadro de comentarios de la tarea abierta."
       },
+      "copyIssueLink": {
+        "label": "Copiar enlace de la tarea",
+        "description": "Copia el enlace para compartir de la tarea."
+      },
+      "copyIssueId": {
+        "label": "Copiar ID de la tarea",
+        "description": "Copia el identificador de la tarea (p. ej. MUL-123)."
+      },
       "showShortcuts": {
         "label": "Mostrar atajos de teclado",
         "description": "Abre la lista de atajos, con los de la página actual primero."
@@ -604,6 +616,13 @@
         "list_clear": "Quitar la selección",
         "editor_leave": "Salir del campo"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "Bajar (lista)",
+      "listMoveUp": "Subir (lista)",
+      "listSelect": "Seleccionar (lista)",
+      "listPeek": "Vista previa (lista)",
+      "collectionSearch": "Filtrar lista"
     }
   },
   "chat": {
@@ -954,7 +973,7 @@
         "to_delete_title": "Se eliminan con tu cuenta",
         "to_delete_hint": "Eres el único miembro de estos espacios de trabajo.",
         "to_leave_title": "Espacios de trabajo que abandonarás",
-        "to_leave_hint": "Lo que escribiste en ellos se conserva y aparece como \"Usuario eliminado\".",
+        "to_leave_hint": "Lo que escribiste en ellos se conserva, pero tu nombre ya no aparece como autor.",
         "private_data": "Se eliminan tus chats privados, autorizaciones personales y tokens.",
         "sign_out": "Se cerrará tu sesión en todos los dispositivos.",
         "continue": "Continuar",
@@ -1356,7 +1375,6 @@
     "deleted_agent": "Agente eliminado",
     "loading": "Cargando…",
     "empty_title": "Aún no hay bots conectados",
-    "identity_label": "ID de empleado vinculado: {{identity}}",
     "disconnect": "Desconectar",
     "disconnecting": "Desconectando…",
     "disconnect_confirm_title": "¿Desconectar este bot de DingTalk?",

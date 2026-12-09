@@ -328,3 +328,54 @@ func TestTaskGitWorkRetentionFailsClosedOnInvalidRepository(t *testing.T) {
 		t.Fatalf("invalid repository allowed cleanup: %q, %v", reason, err)
 	}
 }
+
+func TestGCRequirePushedAppliesToQuotaOutsideWorkdir(t *testing.T) {
+	for _, state := range []string{"dirty", "stash"} {
+		t.Run(state, func(t *testing.T) {
+			configureGCPreservationTestEnvironment(t)
+			d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"issues":[{"id":"issue1","found":true,"status":"done","category":"done","updated_at":"` + time.Now().Add(-time.Hour).UTC().Format(time.RFC3339) + `"}]}`))
+			}))
+			d.cfg.GCRequirePushed = true
+			d.cfg.GCTTL = 24 * time.Hour
+			d.cfg.GCCompletedTaskTTL = 14 * 24 * time.Hour
+			d.cfg.GCArtifactTTL = 0
+			taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+				Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: time.Now().Add(-time.Hour),
+			})
+			if err := os.MkdirAll(filepath.Join(taskDir, "output"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			repo := newPushedGCTestCheckout(t, taskDir, "output/repo")
+			file := filepath.Join(repo, "README.md")
+			const work = "unpublished retained output\n"
+			if err := os.WriteFile(file, []byte(work), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if state == "stash" {
+				runGitForGC(t, repo, "stash", "push", "-m", "unfinished output")
+			}
+			preview := d.RunManualGC(context.Background(), ManualGCOptions{DryRun: true, HasMaxBytes: true, MaxBytes: 1})
+			for _, item := range preview.Items {
+				if item.Action == "remove_task_dir" && item.Path == taskDir {
+					t.Error("quota preview ignores requested whole-directory Git preservation")
+				}
+			}
+			d.RunManualGC(context.Background(), ManualGCOptions{HasMaxBytes: true, MaxBytes: 1})
+			if state == "stash" {
+				runGitForGC(t, repo, "stash", "pop")
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != work {
+				t.Fatalf("quota ignored requested Git preservation: %q (%v)", got, err)
+			}
+			runGitForGC(t, repo, "add", "README.md")
+			runGitForGC(t, repo, "-c", "commit.gpgsign=false", "commit", "-m", "publish retained output")
+			runGitForGC(t, repo, "push", "origin", "HEAD")
+			d.RunManualGC(context.Background(), ManualGCOptions{HasMaxBytes: true, MaxBytes: 1})
+			if _, err := os.Stat(taskDir); !os.IsNotExist(err) {
+				t.Fatalf("quota did not reclaim the published control: %v", err)
+			}
+		})
+	}
+}

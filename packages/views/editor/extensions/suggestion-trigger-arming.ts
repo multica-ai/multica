@@ -41,7 +41,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
  */
 
 /** Trigger characters any suggestion in this editor listens for. */
-const TRIGGER_CHARS = new Set(["@", "/"]);
+const TRIGGER_CHARS = new Set(["@", "/", "#"]);
 
 /**
  * Latest armed position per editor.

@@ -245,7 +245,7 @@ export function Leaderboard({
                     {agent?.name ?? row.agentId}
                   </span>
                   {isLeader ? (
-                    <span className="shrink-0 rounded-md bg-amber-100 px-1 py-0.5 text-micro font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                    <span className="shrink-0 rounded-md bg-warning/15 px-1 py-0.5 text-micro font-medium text-warning">
                       {tSquads(($) => $.members_tab.leader_chip)}
                     </span>
                   ) : null}

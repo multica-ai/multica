@@ -346,10 +346,6 @@ JOIN membership m ON m.root_id = p.root_id
 JOIN comment c ON c.id = m.id
 ORDER BY p.last_activity_at ASC, p.root_id ASC, c.created_at ASC, c.id ASC;
 
--- name: CountComments :one
-SELECT count(*) FROM comment
-WHERE issue_id = $1 AND workspace_id = $2;
-
 -- name: CountNewCommentsSince :one
 -- Counts comments on an issue created strictly after @since, ACROSS THE WHOLE
 -- ISSUE (every thread, not just the triggering one). Excludes the triggering
@@ -655,13 +651,6 @@ SELECT EXISTS (
       AND deleted_at IS NULL
 ) AS commented;
 
--- name: HasAgentRepliedInThread :one
--- Returns true if the given agent has posted a reply in the thread rooted at
--- the specified parent comment. Used to detect agent participation in a
--- member-started thread so that follow-up member replies still trigger the agent.
-SELECT count(*) > 0 AS has_replied FROM comment
-WHERE parent_id = @parent_id AND author_type = 'agent' AND author_id = @agent_id;
-
 -- name: LockCommentForDelete :one
 -- First statement of the comment delete transaction (#8296). Defense-in-depth:
 -- workspace_id is a SQL-layer tenant guard. See DeleteIssue.
@@ -849,17 +838,8 @@ UPDATE comment SET
 WHERE id = $1
 RETURNING *;
 
--- name: CountOtherPinnedCommentsForIssue :one
--- Pins on the issue besides @comment_id, so re-pinning a pinned comment is
--- never refused by the limit.
-SELECT count(*)::int FROM comment
-WHERE issue_id = @issue_id AND workspace_id = @workspace_id
-  AND id <> @comment_id
-  AND pinned_at IS NOT NULL AND deleted_at IS NULL;
-
 -- name: PinComment :one
--- Idempotent: re-pinning keeps the original pinned_at + pinner. The handler
--- holds the issue lock and checks the per-issue limit in the same transaction.
+-- Idempotent: re-pinning keeps the original pinned_at + pinner.
 UPDATE comment SET
     pinned_at = COALESCE(pinned_at, now()),
     pinned_by_type = COALESCE(pinned_by_type, @pinned_by_type),

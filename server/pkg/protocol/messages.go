@@ -233,8 +233,13 @@ type TaskProgressPayload struct {
 
 // TaskUsageUpdatedPayload invalidates cached usage after a successful report.
 // It carries no usage values; clients refetch through their authorized APIs.
+// The run's scope, like every other task event's, lets a client refresh only
+// the issue, chat or doc the run belongs to.
 type TaskUsageUpdatedPayload struct {
-	TaskID string `json:"task_id"`
+	TaskID        string `json:"task_id"`
+	IssueID       string `json:"issue_id,omitempty"`
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
 }
 
 // TaskFailRequest reports the terminal failure of a daemon task.
@@ -506,7 +511,7 @@ type ChatSessionUpdatedPayload struct {
 	// Status is set only by the archive/unarchive path ("active"/"archived");
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket

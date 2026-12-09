@@ -12,7 +12,8 @@
     "cancel": "Cancelar",
     "history": "Historial",
     "more": "Más",
-    "copy_link": "Copiar enlace"
+    "copy_link": "Copiar enlace",
+    "open_folder": "Abrir carpeta"
   },
   "errors": {
     "move": "No se pudo mover el elemento",
@@ -37,7 +38,17 @@
     "more": "Más acciones para {{title}}",
     "empty": "Aún no hay documentos",
     "new_doc_in": "Nuevo documento en {{title}}",
-    "empty_folder": "Carpeta vacía"
+    "empty_folder": "Carpeta vacía",
+    "settings": "Ajustes de visualización",
+    "sort_label": "Orden",
+    "sort_manual": "Orden del equipo (manual)",
+    "sort_name": "Nombre (A–Z)",
+    "sort_updated": "Actualizado recientemente",
+    "sort_created": "Fecha de creación",
+    "show_count": "Mostrar recuento",
+    "collapse_all": "Contraer todo",
+    "expand_all": "Expandir todo",
+    "folder_name_placeholder": "Nombre de la carpeta..."
   },
   "editor": {
     "placeholder": "Escribe o pulsa / para ver los comandos...",
@@ -47,6 +58,8 @@
     "save_failed": "Sin guardar · Reintentar",
     "retry": "Reintentar",
     "conflict": "{{name}} actualizó el documento. Tu borrador se conserva. Recarga para continuar.",
+    "too_long": "Un documento puede tener hasta {{max}} caracteres; este tiene {{actual}}. Los cambios no se guardan hasta que lo acortes.",
+    "too_long_uncounted": "Un documento puede tener hasta {{max}} caracteres. Los cambios no se guardan hasta que acortes este.",
     "reload": "Cargar última versión",
     "draft": "Tu borrador guardado",
     "unsaved_changes": "Cambios sin guardar",

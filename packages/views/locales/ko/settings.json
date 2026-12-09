@@ -175,6 +175,10 @@
       "full": "원본 크기",
       "hint": "썸네일로 보면 긴 스레드도 짧게 유지됩니다. 이미지를 클릭하면 원본 크기로 볼 수 있습니다."
     },
+    "auto_fold_comments": {
+      "title": "긴 댓글 자동 접기",
+      "hint": "오래된 긴 댓글을 접어 타임라인을 간결하게 유지합니다. 최신, 고정, 링크로 이동한 댓글은 펼쳐진 상태로 유지됩니다."
+    },
     "comments_title": "댓글 및 채팅",
     "inbox_title": "인박스",
     "inbox_bar": {
@@ -492,6 +496,14 @@
         "label": "답글",
         "description": "열린 태스크의 댓글 입력란에 포커스합니다."
       },
+      "copyIssueLink": {
+        "label": "태스크 링크 복사",
+        "description": "태스크의 공유 링크를 복사합니다."
+      },
+      "copyIssueId": {
+        "label": "태스크 ID 복사",
+        "description": "태스크 식별자(예: MUL-123)를 복사합니다."
+      },
       "showShortcuts": {
         "label": "키보드 단축키 보기",
         "description": "단축키 목록을 엽니다. 현재 페이지의 단축키가 먼저 나옵니다."
@@ -598,6 +610,13 @@
         "list_clear": "선택 해제",
         "editor_leave": "입력란에서 나가기"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "아래로 이동(목록)",
+      "listMoveUp": "위로 이동(목록)",
+      "listSelect": "선택(목록)",
+      "listPeek": "미리보기(목록)",
+      "collectionSearch": "목록 필터"
     }
   },
   "chat": {
@@ -944,7 +963,7 @@
         "to_delete_title": "계정과 함께 삭제",
         "to_delete_hint": "멤버가 나뿐인 워크스페이스입니다.",
         "to_leave_title": "나가게 되는 워크스페이스",
-        "to_leave_hint": "그곳에 작성한 내용은 남으며 \"삭제된 사용자\"로 표시됩니다.",
+        "to_leave_hint": "그곳에 작성한 내용은 남지만 작성자로 더 이상 이름이 표시되지 않습니다.",
         "private_data": "비공개 채팅, 개인 인증, 토큰이 삭제됩니다.",
         "sign_out": "모든 기기에서 로그아웃됩니다.",
         "continue": "계속",
@@ -1668,7 +1687,6 @@
     "deleted_agent": "삭제된 에이전트",
     "loading": "불러오는 중…",
     "empty_title": "아직 연결된 봇이 없어요",
-    "identity_label": "연결된 Staff ID: {{identity}}",
     "disconnect": "연결 해제",
     "disconnecting": "연결 해제 중…",
     "disconnect_confirm_title": "이 DingTalk 봇을 연결 해제할까요?",

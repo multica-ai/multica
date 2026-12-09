@@ -9,11 +9,15 @@ export function createEnDict(): LandingDict {
     label: "FAQ",
     headline: "Questions & answers.",
     items: [
-      { question: "Can I chat with an agent from WeChat?", answer: "Yes. Open an agent you own, choose Add messaging channel under Messaging, pick WeChat, and scan the QR code with your own WeChat. Private messages from the scanning account run with your workspace permissions, and replies and supported attachments return to the same conversation. Group chats are not supported; self-hosted servers must enable the WeChat integration." },
+      {
+        question: "How is this different from just using coding agents directly?",
+        answer:
+          "Personal CLIs like Antigravity, Claude Code, and Codex speed up solo coding, but prompts, progress, and context stay trapped in private terminals. Multica gives engineering teams a shared workspace across 31 coding tools — with shared issues, scheduled background checks, run logs, and human review on your own machines or in the cloud.",
+      },
       {
         question: "What coding agents does Multica support?",
         answer:
-          "Multica supports 31 coding tools out of the box: Amp, Antigravity, Claude Code, CodeBuddy, CodeArts, Codex, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, and ZCode. The daemon auto-detects whichever CLIs you already have installed and registers a runtime for each one. Since the source code is public, you can also add your own backends. Self-hosted deployments can also configure Qoder Cloud Agents as a managed remote runtime for issue runs, using a Qoder PAT and an existing agent in Qoder Cloud Agents.",
+          "Multica supports 31 coding tools out of the box: Antigravity, Claude Code, Codex, Amp, CodeBuddy, CodeArts, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, and ZCode. The daemon auto-detects whichever CLIs you already have installed and registers a runtime for each one. Since the source code is public, you can also add your own backends. Self-hosted deployments can also configure Qoder Cloud Agents as a managed remote runtime for issue runs, using a Qoder PAT and an existing agent in Qoder Cloud Agents.",
       },
       {
         question: "Do I need to self-host, or is there a cloud version?",
@@ -23,16 +27,10 @@ export function createEnDict(): LandingDict {
       {
         question: "Can I use Multica commercially?",
         answer:
-          "Yes. Using Multica inside your own organization is free, including self-hosting it for your whole team. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
+          "Yes. Using Multica inside your own organization is free, including self-hosting the official Docker images for your whole team. For now, that covers every feature in the images. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
       },
       {
-        question:
-          "How is this different from just using coding agents directly?",
-        answer:
-          "Coding agents are great at executing. Multica adds the management layer: task queues, team coordination, skill reuse, runtime monitoring, and a unified view of what every agent is doing. Think of it as the project manager for your agents.",
-      },
-      {
-        question: "Can agents work on long-running tasks autonomously?",
+        question: "Can agents work on long-running tasks in the background?",
         answer:
           "Yes. Multica manages the full task lifecycle \u2014 enqueue, claim, execute, complete or fail. Agents report blockers proactively and stream progress in real time. You can check in whenever you want or let them run overnight.",
       },
@@ -171,6 +169,13 @@ export function createEnDict(): LandingDict {
         ],
       },
       {
+        heading: "Features in the official images",
+        paragraphs: [
+          "The official Docker images and the desktop app include some features whose code lives in the server/ee and packages/ee directories, such as project folders. These files have [their own license](https://github.com/multica-ai/multica/blob/main/server/ee/LICENSE). For now they are free to use and modify with no license key, on the same terms as the rest of Multica: self-hosting the official images inside your organization, these features included, is free, and offering them to others needs a commercial license.",
+          "A later release may require a license key for these features. That will apply only from that release on; a release you already run keeps the terms it shipped with.",
+        ],
+      },
+      {
         heading: "Getting a commercial license",
         paragraphs: [
           "Tell us about your use case through [Contact Sales](/contact-sales) and we\u2019ll get back to you within three business days. Not sure whether your setup needs a license? Ask us on [Discord](" + discordUrl + ") or through the same form.",
@@ -301,6 +306,98 @@ export function createEnDict(): LandingDict {
       fixes: "Bug Fixes",
     },
     entries: [
+      {
+        version: "0.14.3",
+        date: "2026-12-09",
+        title: "Block editing in Issues, undo with Z, desktop menu bar and tray, and quieter agent notifications",
+        changes: [],
+        features: [
+          "Issue descriptions and project overviews edit in blocks like docs: type / to insert, drag a handle to move.",
+          "Add callouts and collapsible toggles from the / menu in Issues, project overviews, and docs.",
+          "Type # to link an Issue, and press ⌥↑ or ⌥↓ to move a block or list item.",
+          "Pick a code block's language from a searchable list, resize images by dragging their edges, and add captions.",
+          "Undo Issue status, assignee, priority, and project changes, drags, and bulk edits with Z, ⌘Z, or the Undo button.",
+          "The desktop app gets a native menu, plus ⌘T for a new tab and ⇧⌘T to reopen a closed one.",
+          "On desktop, a menu bar or tray icon shows active local runs and starts, restarts, or stops the local daemon.",
+          "Hover a row in an Issue list to set its priority, status, project, dates, or assignee in place.",
+          "Add to current run works with attached files too, in comments, chat, and the CLI.",
+          "⌘K finds commands from loose abbreviations, ranks the ones you use most first, and lists recent docs, chats, and views.",
+          "On an Issue, press ⇧L to copy its link or ⌘. to copy its ID.",
+          "Multica Cloud's Terms of Service are at multica.ai/terms, and its sign-in page links to them and the Privacy Policy.",
+        ],
+        improvements: [
+          "The Inbox delivers an agent's or squad's report when its work on an Issue finishes, not at every handoff. To follow each step, turn on Include squad handoffs in Settings → Notifications.",
+          "An Issue waiting on a wakeup shows a waiting mark in the sidebar instead of an unread dot.",
+          "Comments show up as soon as you send them; if sending fails, retry, edit, or discard without losing your text.",
+          "Doc renames and moves, Inbox bulk archives, and reactions update instantly, and Issues you move to with J/K open faster.",
+          "In ⌘K, Esc steps back one level before closing, and focus returns to where you were once it closes.",
+          "Images in docs, Issues, comments, and chat fit within 640×400, so tall screenshots no longer fill the page.",
+          "Pages keep their layout while loading, dark mode separates surfaces more clearly, and animations follow your reduced motion setting.",
+          "On desktop, a downloaded update shows as a button in the app bar instead of covering toasts and chat.",
+        ],
+        fixes: [
+          "On desktop, dark mode no longer flashes white at launch, and the title bar fits fullscreen, Windows, and Linux.",
+          "Connecting an app from desktop returns you to the desktop app after you approve it in the browser.",
+          "In Chat, / lists the skills of the chat's own agent, and new chats no longer briefly show Invalid Date.",
+          "When an Issue's Activity fails to load, it offers Retry, and it no longer sticks on placeholders when you return.",
+          "While an agent runs, Issue and chat pages use less CPU.",
+          "Typing a title when creating an Issue or project no longer lags, even with an input method.",
+          "Links in Slack replies stay clickable next to CJK characters or full-width punctuation.",
+          "GitLab merge requests linked to an Issue show their +x −y line counts.",
+          "Antigravity starts a new conversation when the one it resumes is gone, instead of failing within seconds.",
+          "Refreshing models keeps the full list and reasoning levels when a runtime such as OpenCode finds only some of them.",
+          "The Runtimes list no longer counts archived agents, and usage estimates include MiniMax-M4 prices.",
+          "In the CLI, issue pull-requests says when PRs can't link to Issues, and daemon start explains TLS handshake timeouts.",
+          "Idle agents no longer show a warning icon.",
+        ],
+      },
+      {
+        version: "0.14.2",
+        date: "2026-12-08",
+        title: "Pin comments, preview Issues beside chat, nested project folders, and environment variables across agents",
+        changes: [],
+        features: [
+          "Pin up to three comments to the top of an Issue, where teammates and agents see them first.",
+          "In Chat, open a mentioned Issue beside the conversation: choose Preview on its hover card, or Shift+Click it.",
+          "Project folders can hold subfolders to any depth; add one from a folder's + menu.",
+          "Select agents in the Agents list to set or remove the same environment variables on all of them.",
+          "Switch a queued run to another agent with the Switch button on the run.",
+          "Filter an Issue's timeline to just comments or activity; older activity and runs without comments fold into one summary.",
+          "Read a long comment in Reading mode, or turn on Auto-fold long comments in Settings → Preferences.",
+          "Drag to reorder folders and docs in Docs for the whole team, and the sidebar remembers which folders are open.",
+          "Insert or delete table rows and columns right from the table in Issue descriptions, docs, and comments.",
+          "DingTalk bots pass files, voice messages and transcripts, videos, forwarded chats, and shared doc cards to agents.",
+          "MiniMax Code agents can use a chosen model and thinking level, and accept extra instructions mid-run.",
+          "Antigravity and Cursor accept extra instructions mid-run when they work in an isolated worktree of a local directory.",
+          "New in the CLI: set a custom runtime's fixed launch arguments, and see the server version in auth status.",
+        ],
+        improvements: [
+          "Docs hold up to 65,536 characters; longer existing docs are edited without live co-editing and can be shortened.",
+          "Agents create workspace docs only when asked and keep task results, even long reports, in their comments.",
+          "On an agent's page, opening a current or recent run jumps to the comment that started it.",
+          "Agent working status, wakeups, and PR check tracking are lighter on the server.",
+          "In the CLI, issue list leaves out cancelled and other closed Issues by default.",
+          "Code under ee/, such as project folders, is licensed for free use, on the same terms as Multica.",
+          "The official backend image moves to a supported Alpine release.",
+        ],
+        fixes: [
+          "After a run finishes, an open Issue page shows the agent's final comment, even if the live connection silently dropped.",
+          "Wakeups waiting on PR checks fire when more checks finish on the same commit.",
+          "When a woken agent replies in a member's thread, later replies there no longer start it as well.",
+          "If a squad member's handoff mentions only refused agents or squads, the Issue goes back to the squad leader.",
+          "Sub-Issues a squad created and later assigned to one agent no longer show the squad as working.",
+          "The CLI warns when a comment's @name is plain text or a refused mention that won't reach anyone.",
+          "The CLI and daemon trust CAs from MULTICA_CA_BUNDLE or SSL_CERT_FILE, so they work under Antigravity and behind TLS-inspecting proxies.",
+          "Content from an Autopilot webhook is marked as untrusted data, so agents don't take it as instructions.",
+          "Claude replies that come with redacted thinking no longer vanish when the run ends.",
+          "Antigravity starts a fresh conversation when a later run gets a new worktree, so its commands no longer fail.",
+          "Remote MCP servers no longer fail to list tools without an input schema, and tool calls no longer time out.",
+          "The daemon no longer starts mise installs when checking agent CLI versions.",
+          "Agents in Lark see the text of quoted or forwarded cards, and images in the bot's own cards.",
+          "A Lark bot @mentioned in a group tells you when it sends your binding card to a private chat.",
+          "Smaller fixes to mobile chat with the keyboard open, Blueprint dark menus, non-GitHub repository names, and account deletion wording.",
+        ],
+      },
       {
         version: "0.14.1",
         date: "2026-12-04",
@@ -4618,7 +4715,7 @@ export function createEnDict(): LandingDict {
   contactSales: {
     pageTitle: "Contact Sales",
     pageDescription:
-      "Talk to the Multica team about rolling out human + agent workflows at your company.",
+      "Talk to the Multica team about bringing your engineering team and coding agents onto one workspace.",
     eyebrow: "Contact Sales",
     title: "Let’s understand your needs",
     fields: {

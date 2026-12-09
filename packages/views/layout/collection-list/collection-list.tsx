@@ -628,7 +628,7 @@ export function CollectionList<T>({
             onClick={onLoadMore}
             className="text-muted-foreground"
           >
-            {loadingMore ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            {loadingMore ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : null}
             {loadingMore
               ? t(($) => $.collection.loading_more)
               : t(($) => $.collection.load_more)}

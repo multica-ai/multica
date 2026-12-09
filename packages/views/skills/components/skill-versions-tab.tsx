@@ -282,7 +282,7 @@ export function SkillVersionsTab({
                   className={cn(
                     "h-6 rounded-xs px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     mode === value
-                      ? "bg-surface text-foreground shadow-sm"
+                      ? "bg-surface text-foreground shadow-surface"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -362,7 +362,7 @@ export function SkillVersionsTab({
             <Button type="button" onClick={handleRestore} disabled={restoring}>
               {restoring ? (
                 <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                   {t(($) => $.detail.versions.dialog.restoring)}
                 </>
               ) : (

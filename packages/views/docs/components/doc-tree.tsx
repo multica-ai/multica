@@ -1,29 +1,61 @@
 "use client";
 import {
+  useCallback,
+  useEffect,
   useMemo,
+  useRef,
   useState,
-  type DragEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragMoveEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
 import { toast } from "sonner";
 import {
+  ArrowUpDown,
+  Check,
   ChevronRight,
+  ExternalLink,
   FileText,
   Folder,
   FolderInput,
+  FolderOpen,
+  FolderPlus,
+  Link as LinkIcon,
+  ListChevronsDownUp,
+  ListChevronsUpDown,
   MoreHorizontal,
   Pencil,
   Plus,
+  SlidersHorizontal,
   Trash2,
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
-import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Input } from "@multica/ui/components/ui/input";
+import { Switch } from "@multica/ui/components/ui/switch";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@multica/ui/components/ui/popover";
 import {
   Dialog,
   DialogContent,
@@ -45,41 +77,63 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
+  computeFolderStats,
   docTreeOptions,
+  folderAncestry,
+  removeDocDraft,
+  sortDocNodes,
   useCreateDoc,
   useCreateDocFolder,
+  useDeleteDoc,
+  useDeleteDocFolder,
+  useDocSidebarStore,
   useMoveDoc,
   useMoveDocFolder,
   useRenameDocFolder,
+  useReorderDocTree,
   useUpdateDoc,
-  useDeleteDoc,
-  useDeleteDocFolder,
-  removeDocDraft,
+  type DocTreeSort,
 } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { DocSummary, DocFolder } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
+import type { DocFolder, DocSummary } from "@multica/core/types";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import {
   PANEL_ROW_CLASS,
   PanelBody,
+  PanelCount,
+  PanelDisclosure,
   PanelHeader,
   PanelList,
+  isPathWithin,
   panelRowAnchor,
   panelRowStateClass,
 } from "../../layout/panel-nav";
 import { TREE_ROW_BUTTON_CLASS } from "../../layout/panels/sidebar-tree";
+import { useDragClickGuard } from "../../layout/use-drag-click-guard";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import { useCanDeleteDoc } from "./use-can-delete-doc";
 import { usePrefetchDoc, useWarmDocPage } from "./use-prefetch-doc";
+import {
+  DOC_ROOT_DROP_ID,
+  canDropInto,
+  computeReorderedIds,
+  docTreeItemId,
+  folderAndDescendants,
+  resolveDocDropIntent,
+  type DocDropIntent,
+  type DocTreeItem,
+} from "./doc-tree-dnd";
 
-type Item =
-  | { kind: "doc"; item: DocSummary }
-  | { kind: "folder"; item: DocFolder };
+export { canDropInto, folderAndDescendants };
+
+type Item = DocTreeItem;
 
 /** A new folder under `parentId`, or a rename of `target`. */
 export type DocNameForm = {
@@ -88,7 +142,13 @@ export type DocNameForm = {
   target?: Item;
 };
 
+type InlineEditState =
+  | { mode: "create-folder"; parentId: string | null }
+  | { mode: "rename"; target: Item };
+
 type RowMenu = ReturnType<typeof useRowMenu>;
+
+const SPRING_EXPAND_DELAY_MS = 500;
 
 const ROW_ACTION_CLASS = cn(
   TREE_ROW_BUTTON_CLASS,
@@ -104,35 +164,31 @@ const ROW_ACTIONS_CLASS =
 const ROW_MENU_OPEN_CLASS =
   "data-menu-open:bg-nav-item-hover data-menu-open:text-nav-item-hover-foreground";
 
-/** Folders a folder cannot move into: itself and everything beneath it. */
-export function folderAndDescendants(
-  folders: readonly Pick<DocFolder, "id" | "parentId">[],
-  id: string,
-): Set<string> {
-  const blocked = new Set([id]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const f of folders) {
-      if (f.parentId && blocked.has(f.parentId) && !blocked.has(f.id)) {
-        blocked.add(f.id);
-        grew = true;
-      }
-    }
-  }
-  return blocked;
-}
+/** Matches Work panel's `TREE_ROW_LOCATED_CLASS`: marks a collapsed ancestor of the open doc. */
+const FOLDER_LOCATED_CLASS =
+  "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
 
-/** Where a dragged item may land: a folder id, or `null` for the top level. */
-export function canDropInto(
-  dragged: Item,
-  destination: string | null,
-  folders: readonly Pick<DocFolder, "id" | "parentId">[],
-): boolean {
-  if (dragged.kind === "doc") return dragged.item.folderId !== destination;
-  if (dragged.item.parentId === destination) return false;
-  return destination === null || !folderAndDescendants(folders, dragged.item.id).has(destination);
-}
+const DRAG_OVERLAY_CLASS =
+  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground shadow-menu ring-1 ring-surface-border";
+
+const DOC_SORTS: {
+  value: DocTreeSort;
+  labelKey: "sort_manual" | "sort_name" | "sort_updated" | "sort_created";
+}[] = [
+  { value: "manual", labelKey: "sort_manual" },
+  { value: "name", labelKey: "sort_name" },
+  { value: "updated", labelKey: "sort_updated" },
+  { value: "created", labelKey: "sort_created" },
+];
+
+/** Prefer row targets over the fallback root drop zone so a nested row never leaks to root. */
+const docTreeCollisionDetection: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  const nonRoot = hits.filter((hit) => hit.id !== DOC_ROOT_DROP_ID);
+  if (nonRoot.length > 0) return nonRoot;
+  return hits;
+};
+
 export function DeleteDocDialog({
   target,
   onOpenChange,
@@ -321,87 +377,518 @@ export function DocNameDialog({
   );
 }
 
+function DropInsertionLine({ position }: { position: "before" | "after" }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-drop-line={position}
+      className={cn(
+        "pointer-events-none absolute right-2.5 left-3 z-20 h-0.5 rounded-full bg-brand",
+        position === "before" ? "-top-px" : "-bottom-px",
+      )}
+    >
+      <span className="absolute -top-[2.5px] -left-[3px] size-[7px] rounded-full bg-brand" />
+    </div>
+  );
+}
+
+function InlineNameInput({
+  initialValue,
+  placeholder,
+  maxLength,
+  ariaLabel,
+  onCommit,
+  onCancel,
+}: {
+  initialValue: string;
+  placeholder?: string;
+  maxLength: number;
+  ariaLabel: string;
+  onCommit: (value: string) => void | Promise<void>;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const finishedRef = useRef(false);
+  const readyForBlurRef = useRef(false);
+
+  useEffect(() => {
+    const focusInput = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      if (initialValue) el.select();
+    };
+    focusInput();
+    // Base UI DropdownMenu restores focus to its trigger after closing; re-assert
+    // focus on the next frame so opening inline edit from a menu never blurs away.
+    const raf = requestAnimationFrame(() => {
+      focusInput();
+      readyForBlurRef.current = true;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [initialValue]);
+
+  const finish = (commit: boolean) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    const trimmed = value.trim();
+    if (commit && trimmed && trimmed !== initialValue.trim()) {
+      void onCommit(trimmed);
+    } else {
+      onCancel();
+    }
+  };
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      aria-label={ariaLabel}
+      value={value}
+      maxLength={maxLength}
+      placeholder={placeholder}
+      onChange={(e) => setValue(e.target.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={() => {
+        if (!readyForBlurRef.current) return;
+        finish(true);
+      }}
+      onKeyDown={(e) => {
+        if (isImeComposing(e.nativeEvent)) return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      }}
+      className="relative z-10 h-6 min-w-0 flex-1 rounded-md border border-ring bg-surface px-1.5 text-body text-foreground outline-none ring-2 ring-ring/25"
+    />
+  );
+}
+
+function DocTreeSettingsPopover({
+  folderIds,
+  expandedCount,
+}: {
+  folderIds: readonly string[];
+  expandedCount: number;
+}) {
+  const { t } = useT("docs");
+  const sort = useDocSidebarStore((s) => s.sort);
+  const showCount = useDocSidebarStore((s) => s.showCount);
+  const setSort = useDocSidebarStore((s) => s.setSort);
+  const setShowCount = useDocSidebarStore((s) => s.setShowCount);
+  const collapseAll = useDocSidebarStore((s) => s.collapseAllFolders);
+  const expandAll = useDocSidebarStore((s) => s.expandAllFolders);
+  const hasFolders = folderIds.length > 0;
+  const allExpanded = hasFolders && expandedCount >= folderIds.length;
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <IconButton
+            label={t(($) => $.tree.settings)}
+            tooltipSide="bottom"
+            className="text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
+          >
+            <SlidersHorizontal />
+          </IconButton>
+        }
+      />
+      <PopoverContent align="end" sideOffset={6} className="w-56 gap-0 p-1.5">
+        <div className="px-2 py-1 text-caption font-medium text-muted-foreground">
+          {t(($) => $.tree.sort_label)}
+        </div>
+        <div role="radiogroup" aria-label={t(($) => $.tree.sort_label)} className="space-y-0.5">
+          {DOC_SORTS.map((option) => {
+            const selected = sort === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setSort(option.value)}
+                className={cn(
+                  "flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-label outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                  selected ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span className="flex size-3.5 shrink-0 items-center justify-center">
+                  {option.value === "manual" ? <ArrowUpDown className="size-3.5" /> : null}
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {t(($) => $.tree[option.labelKey])}
+                </span>
+                {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
+              </button>
+            );
+          })}
+        </div>
+        <div className="my-1.5 h-px bg-border" />
+        <label className="flex h-7 cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-label text-foreground hover:bg-accent">
+          <span className="truncate">{t(($) => $.tree.show_count)}</span>
+          <Switch size="sm" checked={showCount} onCheckedChange={setShowCount} />
+        </label>
+        <div className="my-1.5 h-px bg-border" />
+        <div className="space-y-0.5">
+          <button
+            type="button"
+            disabled={expandedCount === 0}
+            onClick={collapseAll}
+            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-label text-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ListChevronsDownUp className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">{t(($) => $.tree.collapse_all)}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!hasFolders || allExpanded}
+            onClick={() => expandAll(folderIds)}
+            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-label text-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ListChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">{t(($) => $.tree.expand_all)}</span>
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function DocTree() {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
-  const { pathname } = useNavigation();
+  const navigation = useNavigation();
+  const { pathname, push } = navigation;
   const tree = useQuery(docTreeOptions(wsId));
   const prefetchDoc = usePrefetchDoc();
   useWarmDocPage(tree.data?.docs[0]?.id);
   const { newDoc, pending: creatingDoc } = useNewDoc();
+  const createFolder = useCreateDocFolder();
+  const renameFolder = useRenameDocFolder();
+  const updateDoc = useUpdateDoc();
   const moveDoc = useMoveDoc();
   const moveFolder = useMoveDocFolder();
-  const [dragged, setDragged] = useState<Item | null>(null);
-  // `undefined`: no drop target; `null`: the top level; otherwise a folder id.
-  const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
+  const reorderTree = useReorderDocTree();
+
+  const expandedFolderIds = useDocSidebarStore((s) => s.expandedFolderIds);
+  const sort = useDocSidebarStore((s) => s.sort);
+  const showCount = useDocSidebarStore((s) => s.showCount);
+  const setFolderExpanded = useDocSidebarStore((s) => s.setFolderExpanded);
+  const revealTarget = useDocSidebarStore((s) => s.revealTarget);
+  const setSort = useDocSidebarStore((s) => s.setSort);
+
   const folders = useMemo(() => tree.data?.folders ?? [], [tree.data]);
-  const [form, setForm] = useState<DocNameForm | null>(null);
+  const docs = useMemo(() => tree.data?.docs ?? [], [tree.data]);
+  const expandedSet = useMemo(() => new Set(expandedFolderIds), [expandedFolderIds]);
+  const allFolderIds = useMemo(() => folders.map((f) => f.id), [folders]);
+  const expandedExistingCount = useMemo(
+    () => allFolderIds.filter((id) => expandedSet.has(id)).length,
+    [allFolderIds, expandedSet],
+  );
+
+  const { docCounts, latestUpdated } = useMemo(
+    () => computeFolderStats(folders, docs),
+    [folders, docs],
+  );
+
+  const activeDoc = useMemo(
+    () => docs.find((d) => isPathWithin(pathname, p.docDetail(d.id))) ?? null,
+    [docs, pathname, p],
+  );
+  const activeFolder = useMemo(
+    () => folders.find((f) => pathname === p.docFolder(f.id)) ?? null,
+    [folders, pathname, p],
+  );
+  const activeAncestorIds = useMemo(() => {
+    if (activeDoc?.folderId) {
+      return new Set(folderAncestry(folders, activeDoc.folderId).map((f) => f.id));
+    }
+    if (activeFolder?.parentId) {
+      return new Set(folderAncestry(folders, activeFolder.parentId).map((f) => f.id));
+    }
+    return new Set<string>();
+  }, [activeDoc, activeFolder, folders]);
+
+  // Reveal the active doc's ancestor chain once per navigation (persisted in
+  // the store so space switches and page reloads respect manual collapses).
+  const activeTargetKey = activeDoc
+    ? `doc:${activeDoc.id}`
+    : activeFolder
+      ? `folder:${activeFolder.id}`
+      : null;
+  useEffect(() => {
+    if (!tree.data || !activeTargetKey) return;
+    revealTarget(activeTargetKey, Array.from(activeAncestorIds));
+  }, [tree.data, activeTargetKey, activeAncestorIds, revealTarget]);
+
+  // Pre-sorted siblings per parent so rendering and DnD reorder see identical order.
+  const foldersByParent = useMemo(() => {
+    const grouped = new Map<string | null, DocFolder[]>();
+    for (const f of folders) {
+      const list = grouped.get(f.parentId);
+      if (list) list.push(f);
+      else grouped.set(f.parentId, [f]);
+    }
+    for (const [key, list] of grouped) {
+      grouped.set(key, sortDocNodes(list, sort, latestUpdated));
+    }
+    return grouped;
+  }, [folders, sort, latestUpdated]);
+
+  const docsByParent = useMemo(() => {
+    const grouped = new Map<string | null, DocSummary[]>();
+    for (const d of docs) {
+      const list = grouped.get(d.folderId);
+      if (list) list.push(d);
+      else grouped.set(d.folderId, [d]);
+    }
+    for (const [key, list] of grouped) {
+      grouped.set(key, sortDocNodes(list, sort));
+    }
+    return grouped;
+  }, [docs, sort]);
+
+  const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
   const [moving, setMoving] = useState<MoveTarget | null>(null);
   const [deleting, setDeleting] = useState<Item | null>(null);
   const canDelete = useCanDeleteDoc();
-  const dragProps = (item: Item) => ({
-    draggable: true,
-    onDragStart: (event: DragEvent) => {
-      event.stopPropagation();
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", item.item.title);
-      setDragged(item);
+
+  // --- Drag & drop (@dnd-kit) ---
+  const [dragged, setDragged] = useState<Item | null>(null);
+  const [dropIntent, setDropIntent] = useState<DocDropIntent | null>(null);
+  const dragStartPointerYRef = useRef<number | null>(null);
+  const springExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const springExpandTargetRef = useRef<string | null>(null);
+  const { arm: armClickGuard, release: releaseClickGuard } = useDragClickGuard();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+
+  const clearSpringExpand = useCallback(() => {
+    if (springExpandTimerRef.current) clearTimeout(springExpandTimerRef.current);
+    springExpandTimerRef.current = null;
+    springExpandTargetRef.current = null;
+  }, []);
+
+  useEffect(() => clearSpringExpand, [clearSpringExpand]);
+
+  const updateSpringExpand = useCallback(
+    (intent: DocDropIntent | null) => {
+      const folderId =
+        intent?.kind === "into" && intent.folderId && !expandedSet.has(intent.folderId)
+          ? intent.folderId
+          : null;
+      if (folderId === springExpandTargetRef.current) return;
+      clearSpringExpand();
+      if (!folderId) return;
+      springExpandTargetRef.current = folderId;
+      springExpandTimerRef.current = setTimeout(() => {
+        setFolderExpanded(folderId, true);
+        clearSpringExpand();
+      }, SPRING_EXPAND_DELAY_MS);
     },
-    onDragEnd: () => {
-      setDragged(null);
-      setDropTarget(undefined);
-    },
-  });
-  // Every row is the drop target its position means: a folder row is that
-  // folder, a doc row is the doc's folder, the blank tree is the top level.
-  // The innermost target always answers and stops the event, even to refuse:
-  // a refusal that bubbled would reach the top-level zone and move the item
-  // to the root.
-  const dropProps = (destination: string | null) => ({
-    onDragOver: (event: DragEvent) => {
-      if (!dragged) return;
-      event.stopPropagation();
-      if (!canDropInto(dragged, destination, folders)) {
-        setDropTarget(undefined);
-        return;
+    [expandedSet, clearSpringExpand, setFolderExpanded],
+  );
+
+  const computeIntentFromEvent = useCallback(
+    (event: DragOverEvent | DragMoveEvent | DragEndEvent, activeItem: Item | null): DocDropIntent | null => {
+      if (!activeItem || !event.over) return null;
+      const overId = String(event.over.id);
+      if (overId === DOC_ROOT_DROP_ID) {
+        return resolveDocDropIntent({
+          dragged: activeItem,
+          overItem: null,
+          overIsRoot: true,
+          pointerRatioY: 0.5,
+          overFolderExpanded: false,
+          folders,
+        });
       }
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-      setDropTarget(destination);
-    },
-    onDragLeave: (event: DragEvent) => {
-      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-      setDropTarget((current) => (current === destination ? undefined : current));
-    },
-    onDrop: (event: DragEvent) => {
-      if (!dragged) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!canDropInto(dragged, destination, folders)) {
-        setDragged(null);
-        setDropTarget(undefined);
-        return;
-      }
-      const item = dragged;
-      setDragged(null);
-      setDropTarget(undefined);
-      const move =
-        item.kind === "doc"
-          ? moveDoc.mutateAsync({ id: item.item.id, folderId: destination })
-          : moveFolder.mutateAsync({ id: item.item.id, parentId: destination });
-      move.catch((error: unknown) => {
-        toast.error(
-          error instanceof Error ? error.message : t(($) => $.errors.move),
-        );
+      const overItem = (event.over.data.current as { item?: Item } | undefined)?.item ?? null;
+      if (!overItem) return null;
+      const rect = event.over.rect;
+      const activeRect = event.active.rect.current.translated ?? event.active.rect.current.initial;
+      const pointerY =
+        dragStartPointerYRef.current !== null
+          ? dragStartPointerYRef.current + event.delta.y
+          : activeRect
+            ? activeRect.top + activeRect.height / 2
+            : rect.top + rect.height / 2;
+      const ratio = rect.height > 0 ? Math.min(1, Math.max(0, (pointerY - rect.top) / rect.height)) : 0.5;
+      return resolveDocDropIntent({
+        dragged: activeItem,
+        overItem,
+        overIsRoot: false,
+        pointerRatioY: ratio,
+        overFolderExpanded: overItem.kind === "folder" && expandedSet.has(overItem.item.id),
+        folders,
       });
     },
-  });
-  const openForm = (
-    kind: "doc" | "folder",
-    parentId: string | null,
-    target?: Item,
-  ) => setForm({ kind, parentId, target });
+    [folders, expandedSet],
+  );
+
+  const onDragStart = useCallback(
+    (event: DragStartEvent) => {
+      const item = (event.active.data.current as { item?: Item } | undefined)?.item ?? null;
+      if (!item) return;
+      armClickGuard();
+      const startEvent = event.activatorEvent;
+      if (startEvent && "clientY" in startEvent && typeof startEvent.clientY === "number") {
+        dragStartPointerYRef.current = startEvent.clientY;
+      } else {
+        dragStartPointerYRef.current = null;
+      }
+      setDragged(item);
+      setDropIntent(null);
+    },
+    [armClickGuard],
+  );
+
+  const onDragMoveOrOver = useCallback(
+    (event: DragMoveEvent | DragOverEvent) => {
+      const activeItem =
+        dragged ?? (event.active.data.current as { item?: Item } | undefined)?.item ?? null;
+      const intent = computeIntentFromEvent(event, activeItem);
+      setDropIntent(intent);
+      updateSpringExpand(intent);
+    },
+    [computeIntentFromEvent, dragged, updateSpringExpand],
+  );
+
+  const onDragCancel = useCallback(() => {
+    releaseClickGuard();
+    clearSpringExpand();
+    dragStartPointerYRef.current = null;
+    setDragged(null);
+    setDropIntent(null);
+  }, [releaseClickGuard, clearSpringExpand]);
+
+  const onDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      releaseClickGuard();
+      clearSpringExpand();
+      const activeItem = dragged ?? (event.active.data.current as { item?: Item } | undefined)?.item ?? null;
+      const intent = computeIntentFromEvent(event, activeItem) ?? dropIntent;
+      dragStartPointerYRef.current = null;
+      setDragged(null);
+      setDropIntent(null);
+      if (!activeItem || !intent) return;
+
+      const onError = (error: unknown) => {
+        toast.error(error instanceof Error ? error.message : t(($) => $.errors.move));
+      };
+
+      if (intent.kind === "into") {
+        if (intent.folderId) setFolderExpanded(intent.folderId, true);
+        const move =
+          activeItem.kind === "doc"
+            ? moveDoc.mutateAsync({ id: activeItem.item.id, folderId: intent.folderId })
+            : moveFolder.mutateAsync({ id: activeItem.item.id, parentId: intent.folderId });
+        move.catch(onError);
+        return;
+      }
+
+      const targetParentId = intent.parentId;
+      const currentSiblings =
+        activeItem.kind === "folder"
+          ? (foldersByParent.get(targetParentId) ?? []).map((f) => f.id)
+          : (docsByParent.get(targetParentId) ?? []).map((d) => d.id);
+      const currentParentId =
+        activeItem.kind === "folder" ? activeItem.item.parentId : activeItem.item.folderId;
+      const orderedIds = computeReorderedIds({
+        currentSiblingIds: currentSiblings,
+        draggedId: activeItem.item.id,
+        sameParent: currentParentId === targetParentId,
+        targetId: intent.targetId,
+        placement: intent.kind,
+      });
+      if (!orderedIds) return;
+      if (targetParentId) setFolderExpanded(targetParentId, true);
+      if (sort !== "manual") setSort("manual");
+      reorderTree
+        .mutateAsync({
+          kind: activeItem.kind,
+          parentId: targetParentId,
+          orderedIds,
+        })
+        .catch(onError);
+    },
+    [
+      releaseClickGuard,
+      clearSpringExpand,
+      dragged,
+      dropIntent,
+      computeIntentFromEvent,
+      foldersByParent,
+      docsByParent,
+      moveDoc,
+      moveFolder,
+      reorderTree,
+      setFolderExpanded,
+      sort,
+      setSort,
+      t,
+    ],
+  );
+
+  // --- Inline create & rename ---
+  const startNewFolder = (parentId: string | null) => {
+    if (parentId) setFolderExpanded(parentId, true);
+    setInlineEdit({ mode: "create-folder", parentId });
+  };
+
+  const handleNewDocInFolder = (folderId: string | null) => {
+    if (folderId) setFolderExpanded(folderId, true);
+    void newDoc(folderId);
+  };
+
+  const commitInlineCreateFolder = async (parentId: string | null, title: string) => {
+    setInlineEdit(null);
+    try {
+      await createFolder.mutateAsync({ title, parentId });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t(($) => $.errors.save));
+    }
+  };
+
+  const commitInlineRename = async (target: Item, title: string) => {
+    setInlineEdit(null);
+    try {
+      if (target.kind === "doc") {
+        await updateDoc.mutateAsync({
+          id: target.item.id,
+          title,
+          baseRevision: target.item.revision,
+        });
+      } else {
+        await renameFolder.mutateAsync({
+          id: target.item.id,
+          title,
+        });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t(($) => $.errors.save));
+    }
+  };
+
+  const copyItemLink = (href: string) => {
+    const shareable =
+      typeof navigation.getShareableUrl === "function"
+        ? navigation.getShareableUrl(href)
+        : href;
+    void copyText(shareable).then((ok) => {
+      if (ok) toast.success(t(($) => $.link_copied));
+    });
+  };
+
   // Right-click opens the same menu at the cursor.
   const menu = (target: Item, rowMenu: RowMenu) => (
     <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
@@ -410,6 +897,7 @@ export function DocTree() {
           <button
             type="button"
             aria-label={t(($) => $.tree.more, { title: target.item.title })}
+            onPointerDown={(e) => e.stopPropagation()}
             className={ROW_ACTION_CLASS}
           />
         }
@@ -422,21 +910,36 @@ export function DocTree() {
       >
         {target.kind === "folder" && (
           <>
-            <DropdownMenuItem onClick={() => void newDoc(target.item.id)}>
+            <DropdownMenuItem onClick={() => handleNewDocInFolder(target.item.id)}>
               <Plus />
               {t(($) => $.actions.new_doc)}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => openForm("folder", target.item.id)}
-            >
-              <Folder />
+            <DropdownMenuItem onClick={() => startNewFolder(target.item.id)}>
+              <FolderPlus />
               {t(($) => $.actions.new_folder)}
             </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => push(p.docFolder(target.item.id))}>
+              <ExternalLink />
+              {t(($) => $.actions.open_folder)}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
           </>
         )}
-        <DropdownMenuItem onClick={() => openForm(target.kind, null, target)}>
+        <DropdownMenuItem onClick={() => setInlineEdit({ mode: "rename", target })}>
           <Pencil />
           {t(($) => $.actions.rename)}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() =>
+            copyItemLink(
+              target.kind === "folder"
+                ? p.docFolder(target.item.id)
+                : p.docDetail(target.item.id),
+            )
+          }
+        >
+          <LinkIcon />
+          {t(($) => $.actions.copy_link)}
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() =>
@@ -451,83 +954,151 @@ export function DocTree() {
           {t(($) => $.actions.move)}
         </DropdownMenuItem>
         {canDelete(target.item) && (
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setDeleting(target)}
-          >
-            <Trash2 />
-            {t(($) => $.actions.delete)}
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => setDeleting(target)}
+            >
+              <Trash2 />
+              {t(($) => $.actions.delete)}
+            </DropdownMenuItem>
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+
   const isEmptyFolder = (id: string) =>
-    !folders.some((f) => f.parentId === id) &&
-    !tree.data?.docs.some((d) => d.folderId === id);
-  // Nested rows hang off a connector on the folder icon's centre line
-  // (`ml-5`), with their icons on the folder's label column: 1px border + 5px
-  // + the row's 12px padding reaches the folder row's 12px + 16px icon + 10px
-  // gap.
+    !(foldersByParent.get(id)?.length) &&
+    !(docsByParent.get(id)?.length) &&
+    !(inlineEdit?.mode === "create-folder" && inlineEdit.parentId === id);
+
   const branch = (
     parent: string | null,
     ancestors: Set<string>,
-  ): React.ReactNode => (
-    <PanelList>
-      {tree.data?.folders
-        .filter((f) => f.parentId === parent && !ancestors.has(f.id))
-        .map((folder) => (
-          <DocFolderItem
-            key={folder.id}
-            folderId={folder.id}
-            title={folder.title}
-            isDropTarget={dropTarget === folder.id}
-            dragProps={dragProps({ kind: "folder", item: folder })}
-            dropProps={dropProps(folder.id)}
-            actions={(rowMenu) => (
-              <>
-                <button
-                  type="button"
-                  aria-label={t(($) => $.tree.new_doc_in, { title: folder.title })}
-                  title={t(($) => $.actions.new_doc)}
-                  className={ROW_ACTION_CLASS}
-                  disabled={creatingDoc}
-                  onClick={() => void newDoc(folder.id)}
-                >
-                  <Plus className="size-3.5" />
-                </button>
-                {menu({ kind: "folder", item: folder }, rowMenu)}
-              </>
-            )}
-          >
-            {isEmptyFolder(folder.id) ? (
-              <p className={cn(PANEL_ROW_CLASS, "text-caption text-faint-foreground")}>
-                {t(($) => $.tree.empty_folder)}
-              </p>
-            ) : (
-              branch(folder.id, new Set([...ancestors, folder.id]))
-            )}
-          </DocFolderItem>
-        ))}
-      {tree.data?.docs
-        .filter((d) => d.folderId === parent)
-        .map((doc) => {
-          const active = pathname === p.docDetail(doc.id);
+  ): ReactNode => {
+    const childFolders = (foldersByParent.get(parent) ?? []).filter(
+      (f) => !ancestors.has(f.id),
+    );
+    const childDocs = docsByParent.get(parent) ?? [];
+    const creatingHere =
+      inlineEdit?.mode === "create-folder" && inlineEdit.parentId === parent;
+
+    return (
+      <PanelList>
+        {creatingHere && (
+          <li className={cn(PANEL_ROW_CLASS, "text-foreground")}>
+            <Folder className="size-4 shrink-0 text-muted-foreground" />
+            <InlineNameInput
+              initialValue=""
+              placeholder={t(($) => $.tree.folder_name_placeholder)}
+              maxLength={200}
+              ariaLabel={t(($) => $.actions.new_folder)}
+              onCommit={(title) => void commitInlineCreateFolder(parent, title)}
+              onCancel={() => setInlineEdit(null)}
+            />
+          </li>
+        )}
+        {childFolders.map((folder) => {
+          const item: Item = { kind: "folder", item: folder };
+          const open = expandedSet.has(folder.id);
+          const located = !open && activeAncestorIds.has(folder.id);
+          const isRenaming =
+            inlineEdit?.mode === "rename" &&
+            inlineEdit.target.kind === "folder" &&
+            inlineEdit.target.item.id === folder.id;
+          const dropLine =
+            dropIntent &&
+            (dropIntent.kind === "before" || dropIntent.kind === "after") &&
+            dropIntent.targetKind === "folder" &&
+            dropIntent.targetId === folder.id
+              ? dropIntent.kind
+              : null;
+          const isDropTarget =
+            dropIntent?.kind === "into" && dropIntent.folderId === folder.id;
+
+          return (
+            <DocFolderItem
+              key={folder.id}
+              item={item}
+              open={open}
+              onOpenChange={(next) => setFolderExpanded(folder.id, next)}
+              located={located}
+              docCount={showCount ? (docCounts.get(folder.id) ?? 0) : 0}
+              isRenaming={isRenaming}
+              onCommitRename={(title) => void commitInlineRename(item, title)}
+              onCancelRename={() => setInlineEdit(null)}
+              isDropTarget={isDropTarget}
+              dropLine={dropLine}
+              isDragging={
+                dragged?.kind === "folder" && dragged.item.id === folder.id
+              }
+              actions={(rowMenu) => (
+                <>
+                  <button
+                    type="button"
+                    aria-label={t(($) => $.tree.new_doc_in, {
+                      title: folder.title,
+                    })}
+                    title={t(($) => $.actions.new_doc)}
+                    className={ROW_ACTION_CLASS}
+                    disabled={creatingDoc}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => handleNewDocInFolder(folder.id)}
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                  {menu(item, rowMenu)}
+                </>
+              )}
+            >
+              {isEmptyFolder(folder.id) ? (
+                <p className="flex h-7 items-center px-3 text-caption text-faint-foreground">
+                  {t(($) => $.tree.empty_folder)}
+                </p>
+              ) : (
+                branch(folder.id, new Set([...ancestors, folder.id]))
+              )}
+            </DocFolderItem>
+          );
+        })}
+        {childDocs.map((doc) => {
+          const item: Item = { kind: "doc", item: doc };
+          const active = activeDoc?.id === doc.id;
+          const isRenaming =
+            inlineEdit?.mode === "rename" &&
+            inlineEdit.target.kind === "doc" &&
+            inlineEdit.target.item.id === doc.id;
+          const dropLine =
+            dropIntent &&
+            (dropIntent.kind === "before" || dropIntent.kind === "after") &&
+            dropIntent.targetKind === "doc" &&
+            dropIntent.targetId === doc.id
+              ? dropIntent.kind
+              : null;
+
           return (
             <DocItem
               key={doc.id}
+              item={item}
               href={p.docDetail(doc.id)}
               title={doc.title || t(($) => $.untitled)}
               active={active}
-              dragProps={dragProps({ kind: "doc", item: doc })}
-              dropProps={dropProps(doc.folderId)}
+              isRenaming={isRenaming}
+              onCommitRename={(title) => void commitInlineRename(item, title)}
+              onCancelRename={() => setInlineEdit(null)}
+              dropLine={dropLine}
+              isDragging={dragged?.kind === "doc" && dragged.item.id === doc.id}
               linkProps={prefetchDoc(doc.id)}
-              actions={(rowMenu) => menu({ kind: "doc", item: doc }, rowMenu)}
+              actions={(rowMenu) => menu(item, rowMenu)}
             />
           );
         })}
-    </PanelList>
-  );
+      </PanelList>
+    );
+  };
+
   return (
     <>
       <PanelHeader
@@ -540,6 +1111,10 @@ export function DocTree() {
           </AppLink>
         }
       >
+        <DocTreeSettingsPopover
+          folderIds={allFolderIds}
+          expandedCount={expandedExistingCount}
+        />
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -553,43 +1128,64 @@ export function DocTree() {
             }
           />
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => void newDoc(null)}>
+            <DropdownMenuItem onClick={() => handleNewDocInFolder(null)}>
+              <Plus />
               {t(($) => $.actions.new_doc)}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => openForm("folder", null)}>
+            <DropdownMenuItem onClick={() => startNewFolder(null)}>
+              <FolderPlus />
               {t(($) => $.actions.new_folder)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </PanelHeader>
       <PanelBody>
-        {/* The blank space under the tree is the top-level drop zone. */}
-        <div
-          {...dropProps(null)}
-          className={cn(
-            "min-h-full rounded-nav-item",
-            dropTarget === null && "bg-nav-item-hover/50",
-          )}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={docTreeCollisionDetection}
+          onDragStart={onDragStart}
+          onDragMove={onDragMoveOrOver}
+          onDragOver={onDragMoveOrOver}
+          onDragEnd={onDragEnd}
+          onDragCancel={onDragCancel}
         >
-          {tree.isError ? (
-            <Button variant="ghost" onClick={() => void tree.refetch()}>
-              {t(($) => $.editor.retry)}
-            </Button>
-          ) : tree.isPending ? (
-            <p className="px-3 py-1.5 text-caption text-muted-foreground">
-              {t(($) => $.history.loading)}
-            </p>
-          ) : (
-            branch(null, new Set())
-          )}
-          {tree.data && !tree.data.docs.length && !tree.data.folders.length && (
-            <p className="px-3 py-1.5 text-caption text-muted-foreground">
-              {t(($) => $.tree.empty)}
-            </p>
-          )}
-        </div>
+          <RootDropZone isDropTarget={dropIntent?.kind === "into" && dropIntent.folderId === null}>
+            {tree.isError ? (
+              <Button variant="ghost" onClick={() => void tree.refetch()}>
+                {t(($) => $.editor.retry)}
+              </Button>
+            ) : tree.isPending ? (
+              <p className="px-3 py-1.5 text-caption text-muted-foreground">
+                {t(($) => $.history.loading)}
+              </p>
+            ) : (
+              branch(null, new Set())
+            )}
+            {tree.data &&
+              !tree.data.docs.length &&
+              !tree.data.folders.length &&
+              inlineEdit?.mode !== "create-folder" && (
+                <p className="px-3 py-1.5 text-caption text-muted-foreground">
+                  {t(($) => $.tree.empty)}
+                </p>
+              )}
+          </RootDropZone>
+          <DragOverlay dropAnimation={null}>
+            {dragged && (
+              <div className={DRAG_OVERLAY_CLASS}>
+                {dragged.kind === "folder" ? (
+                  <Folder className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <FileText className="size-4 shrink-0 text-muted-foreground" />
+                )}
+                <span className="min-w-0 truncate">
+                  {dragged.item.title || t(($) => $.untitled)}
+                </span>
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
       </PanelBody>
-      <DocNameDialog form={form} onClose={() => setForm(null)} />
       <MoveDialog
         target={moving}
         onOpenChange={(open) => {
@@ -606,6 +1202,27 @@ export function DocTree() {
   );
 }
 
+function RootDropZone({
+  isDropTarget,
+  children,
+}: {
+  isDropTarget: boolean;
+  children: ReactNode;
+}) {
+  const { setNodeRef } = useDroppable({ id: DOC_ROOT_DROP_ID });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "min-h-full rounded-nav-item transition-colors",
+        isDropTarget && "bg-nav-item-hover/50",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 function openRowMenu(rowMenu: RowMenu) {
   return (event: MouseEvent) => {
     if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
@@ -613,28 +1230,56 @@ function openRowMenu(rowMenu: RowMenu) {
 }
 
 function DocItem({
+  item,
   href,
   title,
   active,
-  dragProps,
-  dropProps,
+  isRenaming,
+  onCommitRename,
+  onCancelRename,
+  dropLine,
+  isDragging,
   linkProps,
   actions,
 }: {
+  item: Extract<Item, { kind: "doc" }>;
   href: string;
   title: string;
   active: boolean;
-  dragProps: Record<string, unknown>;
-  dropProps: Record<string, unknown>;
+  isRenaming: boolean;
+  onCommitRename: (title: string) => void;
+  onCancelRename: () => void;
+  dropLine: "before" | "after" | null;
+  isDragging: boolean;
   linkProps: Record<string, unknown>;
   actions: (rowMenu: RowMenu) => ReactNode;
 }) {
+  const { t } = useT("docs");
   const rowMenu = useRowMenu();
+  const id = docTreeItemId(item);
+  const { listeners, setNodeRef: setDragRef } = useDraggable({
+    id,
+    data: { item },
+    disabled: isRenaming,
+  });
+  const { setNodeRef: setDropRef } = useDroppable({
+    id,
+    data: { item },
+  });
+  const setRowRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      setDragRef(node);
+      setDropRef(node);
+    },
+    [setDragRef, setDropRef],
+  );
+
   return (
     <li
-      {...dragProps}
-      {...dropProps}
+      ref={setRowRef}
+      {...listeners}
       {...panelRowAnchor(active)}
+      data-doc-id={item.item.id}
       data-menu-open={rowMenu.menu.open ? "" : undefined}
       onContextMenu={openRowMenu(rowMenu)}
       className={cn(
@@ -642,92 +1287,188 @@ function DocItem({
         panelRowStateClass(active),
         !active && ROW_MENU_OPEN_CLASS,
         "group/row relative",
+        active && "font-medium [&_svg_.icon-body]:fill-current [&_svg_.icon-body]:[fill-opacity:0.2]",
+        isDragging && "opacity-40",
       )}
     >
+      {dropLine && <DropInsertionLine position={dropLine} />}
       <FileText className="size-4 shrink-0" />
-      <TruncatedTooltip content={title} side="right">
-        {/* Stretched over the row, under its actions, so the whole
-            row opens the doc. */}
-        <AppLink
-          href={href}
-          aria-current={active ? "page" : undefined}
-          {...linkProps}
-          className="min-w-0 flex-1 truncate outline-none after:absolute after:inset-0 after:rounded-nav-item focus-visible:after:outline-2 focus-visible:after:outline-ring"
-        >
-          {title}
-        </AppLink>
-      </TruncatedTooltip>
-      <span className={ROW_ACTIONS_CLASS}>{actions(rowMenu)}</span>
+      {isRenaming ? (
+        <InlineNameInput
+          initialValue={item.item.title}
+          maxLength={300}
+          ariaLabel={t(($) => $.actions.rename)}
+          onCommit={onCommitRename}
+          onCancel={onCancelRename}
+        />
+      ) : (
+        <>
+          <TruncatedTooltip content={title} side="right">
+            {/* Stretched over the row, under its actions, so the whole
+                row opens the doc. */}
+            <AppLink
+              href={href}
+              draggable={false}
+              aria-current={active ? "page" : undefined}
+              {...linkProps}
+              className="min-w-0 flex-1 truncate outline-none after:absolute after:inset-0 after:rounded-nav-item focus-visible:after:outline-2 focus-visible:after:outline-ring"
+            >
+              {title}
+            </AppLink>
+          </TruncatedTooltip>
+          <span className={ROW_ACTIONS_CLASS}>{actions(rowMenu)}</span>
+        </>
+      )}
     </li>
   );
 }
 
 function DocFolderItem({
-  folderId,
-  title,
+  item,
+  open,
+  onOpenChange,
+  located,
+  docCount,
+  isRenaming,
+  onCommitRename,
+  onCancelRename,
   isDropTarget,
-  dragProps,
-  dropProps,
+  dropLine,
+  isDragging,
   actions,
   children,
 }: {
-  folderId: string;
-  title: string;
+  item: Extract<Item, { kind: "folder" }>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  located: boolean;
+  docCount: number;
+  isRenaming: boolean;
+  onCommitRename: (title: string) => void;
+  onCancelRename: () => void;
   isDropTarget: boolean;
-  dragProps: Record<string, unknown>;
-  dropProps: Record<string, unknown>;
+  dropLine: "before" | "after" | null;
+  isDragging: boolean;
   actions: (rowMenu: RowMenu) => ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
+  const { t } = useT("docs");
   const rowMenu = useRowMenu();
+  const folder = item.item;
+  const id = docTreeItemId(item);
+  const { listeners, setNodeRef: setDragRef } = useDraggable({
+    id,
+    data: { item },
+    disabled: isRenaming,
+  });
+  const { setNodeRef: setDropRef } = useDroppable({
+    id,
+    data: { item },
+  });
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setDragRef(node);
+      setDropRef(node);
+    },
+    [setDragRef, setDropRef],
+  );
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "ArrowRight" && !open) {
+      event.preventDefault();
+      onOpenChange(true);
+    } else if (event.key === "ArrowLeft" && open) {
+      event.preventDefault();
+      onOpenChange(false);
+    }
+  };
 
   return (
-    <Collapsible open={open} render={<li />}>
+    <li>
       <div
-        data-doc-folder={folderId}
-        {...dragProps}
-        {...dropProps}
+        ref={setRowRef}
+        data-doc-folder={folder.id}
+        data-located={located ? "" : undefined}
         data-menu-open={rowMenu.menu.open ? "" : undefined}
+        {...listeners}
         onContextMenu={openRowMenu(rowMenu)}
         className={cn(
           PANEL_ROW_CLASS,
           panelRowStateClass(false),
           ROW_MENU_OPEN_CLASS,
+          FOLDER_LOCATED_CLASS,
           "group/row relative transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
-          isDropTarget && "bg-nav-item-hover ring-1 ring-ring",
+          open && "text-foreground",
+          isDropTarget && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-ring",
+          isDragging && "opacity-40",
         )}
       >
-        <ChevronRight
-          aria-hidden="true"
-          className={cn(
-            "size-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-            open && "rotate-90",
-          )}
-        />
-        <Folder className="size-4 shrink-0" />
-        <TruncatedTooltip content={title} side="right">
-          {/* Stretched over the row, under its actions, so the whole row
-              toggles the folder while the actions stay sibling controls. */}
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-            className="min-w-0 flex-1 cursor-pointer truncate text-left outline-none after:absolute after:inset-0 after:rounded-nav-item focus-visible:after:outline-2 focus-visible:after:outline-ring"
+        {dropLine && <DropInsertionLine position={dropLine} />}
+        {/* Matches Work panel's TreeToggleRow: FolderOpen/Folder at rest, ChevronRight on hover/focus. */}
+        <span className="relative flex size-4 shrink-0 items-center justify-center">
+          <span
+            className={cn(
+              "flex",
+              !isRenaming &&
+                "group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0 [@media(pointer:coarse)]:opacity-0",
+            )}
           >
-            {title}
-          </button>
-        </TruncatedTooltip>
-        <span className={ROW_ACTIONS_CLASS}>{actions(rowMenu)}</span>
+            {open ? (
+              <FolderOpen className="size-4 shrink-0" />
+            ) : (
+              <Folder className="size-4 shrink-0" />
+            )}
+          </span>
+          {!isRenaming && (
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-150 ease-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
+                open && "rotate-90",
+              )}
+            />
+          )}
+        </span>
+        {isRenaming ? (
+          <InlineNameInput
+            initialValue={folder.title}
+            maxLength={200}
+            ariaLabel={t(($) => $.actions.rename)}
+            onCommit={onCommitRename}
+            onCancel={onCancelRename}
+          />
+        ) : (
+          <>
+            <TruncatedTooltip content={folder.title} side="right">
+              {/* Stretched over the row, under its actions, so the whole row
+                  toggles the folder while the actions stay sibling controls. */}
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => onOpenChange(!open)}
+                onKeyDown={onKeyDown}
+                className="min-w-0 flex-1 cursor-pointer truncate text-left outline-none after:absolute after:inset-0 after:rounded-nav-item focus-visible:after:outline-2 focus-visible:after:outline-ring"
+              >
+                {folder.title}
+              </button>
+            </TruncatedTooltip>
+            {docCount > 0 && (
+              <PanelCount
+                value={docCount}
+                className="group-hover/row:hidden group-has-[:focus-visible]/row:hidden group-data-menu-open/row:hidden [@media(pointer:coarse)]:hidden"
+              />
+            )}
+            <span className={ROW_ACTIONS_CLASS}>{actions(rowMenu)}</span>
+          </>
+        )}
       </div>
-      <CollapsibleContent>
-        <div
-          className="ml-5 border-l border-surface-border pl-[5px]"
-          {...dropProps}
-        >
+      <PanelDisclosure open={open}>
+        {/* Connector sits on the folder icon's centre line (`ml-5`):
+            12px row padding + 8px half-icon = 20px. */}
+        <div className="ml-5 border-l border-surface-border pl-[5px]">
           {children}
         </div>
-      </CollapsibleContent>
-    </Collapsible>
+      </PanelDisclosure>
+    </li>
   );
 }

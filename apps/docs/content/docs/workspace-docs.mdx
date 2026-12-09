@@ -12,8 +12,9 @@ Docs and folders belong to the workspace: every member can open and edit every d
 ## Create and organize docs
 
 - Click the **+** button (**New**) at the top of the Docs sidebar and choose **New doc** or **New folder**. To create a doc inside a folder, use the **+** button on the folder's row. A new doc opens right away with the cursor in its title.
-- Type `/` in the body to insert a heading, list, checklist, quote, code block, Mermaid diagram, table, divider, image, or file. Pasted or dropped images and files are uploaded as attachments.
-- To reorganize, drag a doc or folder onto a folder, or onto the empty space below the tree to move it to the top level. You can also choose **Move to...** from its menu: the **...** button on the row, or right-click it. The same menu has **Rename** and **Delete**.
+- Type `/` in the body to insert a heading, list, checklist, quote, callout (Note, Tip, Important, Warning, or Caution), toggle (collapsible section), code block, Mermaid diagram, table, divider, image, or file. Use the handle beside a block to drag and reorder it, turn it into another block, duplicate it, or delete it, or press `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to move a block or list item from the keyboard. Code blocks include a searchable language picker (including `mermaid` and `html` previews), pasted or dropped images can be resized from either edge with an inline caption, and typing `#` searches and links an issue. Pasted or dropped images and files are uploaded as attachments.
+- To reorganize, drag a doc or folder between siblings to set a shared **Team order (manual)**, drop it onto a folder to nest it (hovering a collapsed folder opens it automatically), or drop it onto a root-level edge or the empty space below the tree to move it to the top level. You can also choose **Move to...** from its menu: the **...** button on the row, or right-click it. The same menu has **Rename** (inline), **Copy link**, **Open folder** (for folders), and **Delete**.
+- Use the **Display settings** button in the Docs sidebar header to switch between **Team order (manual)** and local view sorts (**Name (A–Z)**, **Recently updated**, **Created date**), toggle **Show doc count**, or **Collapse all** / **Expand all**. Folder collapse state is remembered per workspace on your device, and `←` / `→` collapse or expand the focused folder.
 
 ## Share and find docs
 
@@ -28,6 +29,8 @@ How edits reach other people depends on your Multica server.
 With live co-editing, everyone in a doc sees each other's changes and cursors as they type. The top bar shows **Live**, next to the avatars of the people editing now. If the connection drops, it shows **Reconnecting...** and catches up once it is back. Self-hosted servers need the optional collab service for this; see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
 
 Without it, your edits save after a short pause and the top bar shows **Saving...** and then **Saved**. If someone else saved the doc while you were editing, Multica stops saving, keeps your draft, and shows who updated it. Click **Reload latest** to load their version. Your text stays available above the title under **Your saved draft**; copy over the parts you want to keep.
+
+A doc holds at most 65,536 characters, counted the same way for every language. A longer doc saved before this limit can still be edited and shortened, but not made longer, and it is edited without live co-editing until it is under the limit.
 
 On a wide window, a doc with three or more headings shows its outline on the right. Click a heading to jump to it.
 

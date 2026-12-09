@@ -13,7 +13,6 @@
     "title": "Profile",
     "name": "Name",
     "email": "Email",
-    "save": "Save profile",
     "saving": "Saving..."
   },
   "appearance": {
@@ -37,8 +36,7 @@
     "chat": "Chat",
     "mentions": "Mentions",
     "assignments": "Assignments",
-    "status_changes": "Status changes",
-    "saved": "Notification settings saved"
+    "status_changes": "Status changes"
   },
   "workspace": {
     "switch": "Switch workspace",

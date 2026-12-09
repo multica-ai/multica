@@ -10,18 +10,18 @@ vi.mock("../../platform/storage", () => ({
   },
 }));
 
-import { useIssueOpeningStore } from "./issue-opening-store";
+import { DOCKED_PEEK_WIDTH, useIssueOpeningStore } from "./issue-opening-store";
 
 beforeEach(() => {
   storage.clear();
-  useIssueOpeningStore.setState({ openMode: "page" });
+  useIssueOpeningStore.setState({ openMode: "page", dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
 });
 
 describe("issue opening preference", () => {
   it("restores the saved choice on rehydration", async () => {
     useIssueOpeningStore.getState().setOpenMode("peek");
     const saved = storage.get("multica_issue_opening")!;
-    expect(JSON.parse(saved).state).toEqual({ openMode: "peek" });
+    expect(JSON.parse(saved).state).toMatchObject({ openMode: "peek" });
     useIssueOpeningStore.getState().setOpenMode("page");
     storage.set("multica_issue_opening", saved);
     await useIssueOpeningStore.persist.rehydrate();
@@ -33,5 +33,16 @@ describe("issue opening preference", () => {
     storage.set("multica_issue_opening", JSON.stringify({ state, version: 0 }));
     await useIssueOpeningStore.persist.rehydrate();
     expect(useIssueOpeningStore.getState().openMode).toBe("page");
+  });
+
+  it("restores a clamped docked width from storage", async () => {
+    storage.set("multica_issue_opening", JSON.stringify({ state: { dockedPeekWidth: 99999 }, version: 0 }));
+    await useIssueOpeningStore.persist.rehydrate();
+    expect(useIssueOpeningStore.getState().dockedPeekWidth).toBe(DOCKED_PEEK_WIDTH.max);
+  });
+
+  it("clamps the docked width it is given", () => {
+    useIssueOpeningStore.getState().setDockedPeekWidth(10);
+    expect(useIssueOpeningStore.getState().dockedPeekWidth).toBe(DOCKED_PEEK_WIDTH.min);
   });
 });
