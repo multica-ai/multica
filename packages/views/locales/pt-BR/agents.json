@@ -374,6 +374,7 @@
       "next": "Próximos passos",
       "assign_title": "Atribuir a primeira tarefa",
       "mention_title": "Mencionar em uma tarefa",
+      "chat_title": "Conversar com ele",
       "squad_title": "Adicionar a um squad",
       "open_squad_title": "Abrir {{squad}}",
       "open_agent": "Abrir agente",
