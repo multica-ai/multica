@@ -21,7 +21,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 
 | Ferramenta | Comando detectado | Retomada de sessão | MCP gerenciado pelo Multica | Modelo escolhido no Multica | Caminho de injeção de skills |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -145,9 +145,11 @@ As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks
 
 ## Configuração de MCP
 
-Amp, Factory Droid, Antigravity, GitHub Copilot CLI, DevEco Code, Muse Code e ZeroClaw ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
+Amp, Factory Droid, GitHub Copilot CLI, DevEco Code, Muse Code e ZeroClaw ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
 
 A entrega de MCP gerenciado para o Pi exige Pi 0.99.0 ou posterior. Versões anteriores do Pi continuam executando agentes que não possuem configuração de MCP.
+
+A entrega de MCP gerenciado para o Antigravity exige agy 1.5.27 ou posterior. Versões anteriores do agy continuam executando agentes que não possuem configuração de MCP.
 
 <Callout type="warning">
 Comandos, argumentos e variáveis de ambiente de servidores MCP são salvos no servidor junto com a configuração do agente. Não escreva na configuração credenciais locais que você não precisa compartilhar.

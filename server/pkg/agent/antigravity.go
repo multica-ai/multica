@@ -422,6 +422,16 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}
 
+	mcpServers, err := buildAntigravityMcpServers(opts.McpConfig, opts.Cwd, b.cfg.Logger)
+	if err != nil {
+		return nil, err
+	}
+	if len(mcpServers) > 0 {
+		if err := validateAntigravityMcpVersion(b.cfg.CLIVersion); err != nil {
+			return nil, err
+		}
+	}
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
@@ -437,8 +447,24 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
 	}
 
+	mcpDir, err := writeAntigravityMcpPlugin(mcpServers)
+	if err != nil {
+		cancel()
+		_ = os.Remove(logPath)
+		return nil, err
+	}
+	removeMcpDir := func() {
+		if mcpDir != "" {
+			_ = os.RemoveAll(mcpDir)
+		}
+	}
+
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
 	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
+	if mcpDir != "" {
+		// agy loads the plugin's MCP servers from this added directory.
+		args = append(args, "--add-dir", mcpDir)
+	}
 
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
 	hideAgentWindow(cmd)
@@ -453,6 +479,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if err != nil {
 		cancel()
 		_ = os.Remove(logPath)
+		removeMcpDir()
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
 
@@ -474,6 +501,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		supplements.close()
 		cancel()
 		_ = os.Remove(logPath)
+		removeMcpDir()
 		return nil, fmt.Errorf("start agy: %w", err)
 	}
 
@@ -492,6 +520,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		defer close(msgCh)
 		defer close(resCh)
 		defer os.Remove(logPath)
+		defer removeMcpDir()
 		defer supplements.close()
 
 		startTime := time.Now()
