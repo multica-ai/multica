@@ -1,15 +1,13 @@
 import { lazy, useLayoutEffect } from "react";
 import { createMemoryRouter, Outlet, useLocation } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
-import { useT } from "@multica/views/i18n";
-import { Download, HardDrive, Server } from "@multica/ui/icons";
-import { DaemonSettingsTab } from "./components/daemon-settings-tab";
-import { StorageSettingsTab } from "./components/storage-settings-tab";
-import { UpdatesSettingsTab } from "./components/updates-settings-tab";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
 import { useRenderedRouteStore } from "./stores/rendered-route-store";
+// Static on purpose: the shell (tab titles, inbox panel, search, create-issue
+// modal) already imports this barrel, so a lazy import would not split it.
+import { IssuesPage } from "@multica/views/issues/components";
 
 const DocsHomePage = lazy(() => import("@multica/views/docs").then((m) => ({ default: m.DocsHomePage })));
 const DocRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocRoute })));
@@ -26,7 +24,6 @@ const MemberDetailPage = lazy(() => import("./pages/member-detail-page").then((m
 const RuntimeDetailPage = lazy(() => import("./pages/runtime-detail-page").then((m) => ({ default: m.RuntimeDetailPage })));
 const RuntimeSettingsPage = lazy(() => import("./pages/runtime-detail-page").then((m) => ({ default: m.RuntimeSettingsPage })));
 const AttachmentPreviewRoute = lazy(() => import("./pages/attachment-preview-page").then((m) => ({ default: m.AttachmentPreviewRoute })));
-const IssuesPage = lazy(() => import("@multica/views/issues/components").then((m) => ({ default: m.IssuesPage })));
 const ProjectsPage = lazy(() => import("@multica/views/projects/components").then((m) => ({ default: m.ProjectsPage })));
 const DashboardPage = lazy(() => import("@multica/views/dashboard").then((m) => ({ default: m.DashboardPage })));
 const AutopilotsPage = lazy(() => import("@multica/views/autopilots/components").then((m) => ({ default: m.AutopilotsPage })));
@@ -43,43 +40,10 @@ const SquadDetailPageView = lazy(() => import("@multica/views/squads/components"
 const AllViewsPage = lazy(() => import("@multica/views/issue-views").then((m) => ({ default: m.AllViewsPage })));
 const InboxPage = lazy(() => import("@multica/views/inbox").then((m) => ({ default: m.InboxPage })));
 const ChatPage = lazy(() => import("@multica/views/chat").then((m) => ({ default: m.ChatPage })));
-const SettingsPage = lazy(() => import("@multica/views/settings").then((m) => ({ default: m.SettingsPage })));
+const DesktopSettingsRoute = lazy(() => import("./pages/settings-page").then((m) => ({ default: m.DesktopSettingsRoute })));
 
 const WORKSPACE_VIEW_SCOPE = { scope_type: "workspace" } as const;
 const MY_VIEW_SCOPE = { scope_type: "my" } as const;
-
-/**
- * Wraps `SettingsPage` so the desktop-only extra tabs can pull their labels
- * from i18n. The route element has to be a component (not a literal JSX
- * value) for `useT` to run.
- */
-function DesktopSettingsRoute() {
-  const { t } = useT("settings");
-  return (
-    <SettingsPage
-      extraDeviceTabs={[
-        {
-          value: "daemon",
-          label: t(($) => $.desktop.daemon.title),
-          icon: Server,
-          content: <DaemonSettingsTab />,
-        },
-        {
-          value: "storage",
-          label: t(($) => $.desktop.storage.title),
-          icon: HardDrive,
-          content: <StorageSettingsTab />,
-        },
-        {
-          value: "updates",
-          label: t(($) => $.desktop.tabs.updates),
-          icon: Download,
-          content: <UpdatesSettingsTab />,
-        },
-      ]}
-    />
-  );
-}
 
 /**
  * Publishes the committed pathname. A layout effect, so the shell's update
