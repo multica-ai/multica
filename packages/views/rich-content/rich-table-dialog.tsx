@@ -8,7 +8,7 @@
  * Markdown cells, so links, mentions and inline code behave as they do inline.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   getCoreRowModel,
   getFilteredRowModel,
@@ -19,7 +19,8 @@ import {
   type Row,
   type SortingState,
 } from "@tanstack/react-table";
-import { Check, Copy, Search, X } from "@multica/ui/icons";
+import { Search, X } from "@multica/ui/icons";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { DataTable } from "@multica/ui/components/ui/data-table";
@@ -66,10 +67,13 @@ function isNumeric(values: string[]): boolean {
 
 function useCopyFeedback() {
   const [copied, setCopied] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
   const copy = async (id: string, text: string) => {
     if (await copyText(text)) {
       setCopied(id);
-      setTimeout(() => setCopied((current) => (current === id ? null : current)), 2000);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied((current) => (current === id ? null : current)), 2000);
     }
   };
   return { copied, copy };
@@ -199,7 +203,7 @@ export function RichTableDialog({ model, open, onOpenChange, getMarkdown }: Rich
             )}
           </div>
           <Button type="button" variant="outline" size="sm" onClick={() => copy("markdown", getMarkdown())}>
-            {copied === "markdown" ? <Check /> : <Copy />}
+            <CopyCheckIcon copied={copied === "markdown"} />
             {t(($) => $.table.copy_markdown)}
           </Button>
           <Button
@@ -208,7 +212,7 @@ export function RichTableDialog({ model, open, onOpenChange, getMarkdown }: Rich
             size="sm"
             onClick={() => copy("csv", tableToCsv(model.headerText, model.rowText))}
           >
-            {copied === "csv" ? <Check /> : <Copy />}
+            <CopyCheckIcon copied={copied === "csv"} />
             {t(($) => $.table.copy_csv)}
           </Button>
           <DialogClose

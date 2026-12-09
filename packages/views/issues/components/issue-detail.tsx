@@ -12,8 +12,9 @@ import { useStatusLabel } from "../utils/status-label";
 import { activityLabels, latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
-import { AnimatePresence } from "motion/react";
-import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { AnimatePresence, motion } from "motion/react";
+import { UI_INDICATOR_SPRING, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
@@ -1410,6 +1411,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => landingAtMount);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
   const reduceMotion = useReducedMotion();
+  const timelineFilterIndicatorId = useId();
   const pendingInboxTransition = useInboxSelectionStore((s) =>
     wsId ? s.transitionByWorkspace[wsId] : undefined,
   );
@@ -4279,8 +4281,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 return (
                   <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 shrink-0">
                     <ProgressRing done={done} total={parentChildIssues.length} size={11} />
-                    <span className="tabular-nums text-micro font-medium">
-                      {done}/{parentChildIssues.length}
+                    <span className="inline-flex items-baseline tabular-nums text-micro font-medium">
+                      <NumberFlow value={done} format={{ maximumFractionDigits: 0 }} />
+                      <span>/</span>
+                      <NumberFlow value={parentChildIssues.length} format={{ maximumFractionDigits: 0 }} />
                     </span>
                   </span>
                 );
@@ -4499,8 +4503,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </button>
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
                     <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
-                    <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                      {doneChildCount}/{childIssues.length}
+                    <span className="inline-flex items-baseline text-micro text-muted-foreground tabular-nums font-medium">
+                      <NumberFlow value={doneChildCount} format={{ maximumFractionDigits: 0 }} />
+                      <span>/</span>
+                      <NumberFlow value={childIssues.length} format={{ maximumFractionDigits: 0 }} />
                     </span>
                   </div>
                   {/* issue.id, not the route param — the endpoint takes a
@@ -4618,15 +4624,28 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           aria-selected={active}
                           onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
-                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "relative inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
-                              ? "bg-surface text-foreground shadow-surface"
+                              ? "text-foreground"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <span>{tab.label}</span>
+                          {active && (
+                            <motion.span
+                              layoutId={timelineFilterIndicatorId}
+                              transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                              aria-hidden="true"
+                              data-slot="timeline-filter-indicator"
+                              className="pointer-events-none absolute inset-0 rounded-sm bg-surface shadow-surface"
+                            />
+                          )}
+                          <span className="relative z-10">{tab.label}</span>
                           {tab.count !== null && (
-                            <span className="text-micro tabular-nums text-muted-foreground">{tab.count}</span>
+                            <NumberFlow
+                              value={tab.count}
+                              format={{ maximumFractionDigits: 0 }}
+                              className="relative z-10 text-micro text-muted-foreground"
+                            />
                           )}
                         </button>
                       );

@@ -18,6 +18,7 @@ import {
 import { Calendar } from "@multica/ui/icons";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { Project, UpdateProjectRequest } from "@multica/core/types";
 import { AppLink } from "../../navigation";
@@ -156,7 +157,7 @@ function ProjectBoardColumnView({
         {column.icon}
         <span className="min-w-0 truncate text-body font-medium">{column.label}</span>
         <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-          {column.projects.length}
+          <NumberFlow value={column.projects.length} format={{ maximumFractionDigits: 0 }} />
         </span>
       </div>
       <div
@@ -242,7 +243,10 @@ function ProjectBoardCardContent({
       </div>
       {progress.scope > 0 ? (
         <div className="h-1 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-success" style={{ width: `${progress.percent}%` }} />
+          <div
+            className="h-full rounded-full bg-success transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
+            style={{ width: `${progress.percent}%` }}
+          />
         </div>
       ) : null}
       <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">

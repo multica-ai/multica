@@ -1,5 +1,9 @@
 "use client";
 
+import { useId } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import {
   ArrowDown,
   ArrowUpCircle,
@@ -42,39 +46,58 @@ export function BillingIntervalToggle({
   launchDiscount: WorkspaceLaunchDiscount | null;
 }) {
   const { t } = useT("billing");
+  const indicatorId = useId();
+  const reduceMotion = useReducedMotion();
   return (
     <div
       className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
       role="group"
       aria-label={t(($) => $.workspace.upgrade.interval_label)}
     >
-      {(["month", "year"] as const).map((value) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={interval === value}
-          className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-surface dark:aria-pressed:bg-input/60 sm:flex-none"
-          onClick={() => onChange(value)}
-        >
-          {value === "month" ? (
-            t(($) => $.workspace.upgrade.monthly)
-          ) : (
-            <span className="inline-flex items-center justify-center gap-1.5">
-              {t(($) => $.workspace.upgrade.yearly)}
-              {launchDiscount ? (
-                <Badge
-                  variant="secondary"
-                  className="bg-brand/10 text-brand tabular-nums"
-                >
-                  {t(($) => $.workspace.upgrade.launch_discount_badge, {
-                    percent: launchDiscount.percentOff,
-                  })}
-                </Badge>
-              ) : null}
+      {(["month", "year"] as const).map((value) => {
+        const active = interval === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={active}
+            className={cn(
+              "relative inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:flex-none",
+              active ? "text-foreground" : "text-muted-foreground",
+            )}
+            onClick={() => onChange(value)}
+          >
+            {active && (
+              <motion.span
+                layoutId={indicatorId}
+                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                aria-hidden="true"
+                data-slot="billing-interval-indicator"
+                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface dark:bg-input/60"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
+              {value === "month" ? (
+                t(($) => $.workspace.upgrade.monthly)
+              ) : (
+                <>
+                  {t(($) => $.workspace.upgrade.yearly)}
+                  {launchDiscount ? (
+                    <Badge
+                      variant="secondary"
+                      className="bg-brand/10 text-brand tabular-nums"
+                    >
+                      {t(($) => $.workspace.upgrade.launch_discount_badge, {
+                        percent: launchDiscount.percentOff,
+                      })}
+                    </Badge>
+                  ) : null}
+                </>
+              )}
             </span>
-          )}
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 }
