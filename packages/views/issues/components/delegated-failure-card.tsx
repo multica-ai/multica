@@ -8,9 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import { cn } from "@multica/ui/lib/utils";
 import type { DelegatedFailureContext, TimelineEntry } from "@multica/core/types";
 import { api, dispatchReasonCode } from "@multica/core/api";
-import { useWorkspaceId } from "@multica/core/hooks";
-import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { AppLink } from "../../navigation";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
@@ -38,13 +36,12 @@ function CrossIssueLink({
   identifier: string;
 }) {
   const paths = useWorkspacePaths();
-  const linkRef = useIssueRouteRef(useWorkspaceId(), issueId ?? "");
   if (!issueId) {
     return <span className="font-medium text-foreground">{identifier}</span>;
   }
   return (
     <AppLink
-      href={paths.issueDetail(linkRef)}
+      href={paths.issueDetail(issueRouteRef({ id: issueId, identifier }))}
       newTabTitle={identifier}
       className="font-medium text-foreground underline decoration-muted-foreground/45 underline-offset-4 hover:decoration-foreground"
     >
@@ -135,7 +132,7 @@ export function DelegatedFailureActivityRow({
   );
 
   return (
-    <div className="text-label text-muted-foreground" data-mc="delegated-failure-activity">
+    <div className="text-label text-muted-foreground" data-testid="delegated-failure-activity">
       <div className="flex items-center">
         <div className="relative z-10 mr-2 flex w-4 shrink-0 justify-center bg-background">
           <XCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
@@ -218,7 +215,7 @@ export function DelegatedFailureLegacyRootStrip({
   }
 
   return (
-    <div className="px-4 max-md:px-3 py-2.5 bg-muted/40" data-mc="delegated-failure-legacy-root">
+    <div className="px-4 max-md:px-3 py-2.5 bg-muted/40" data-testid="delegated-failure-legacy-root">
       <div className="flex items-center gap-2 text-label text-muted-foreground">
         <RotateCcw className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">
@@ -332,7 +329,7 @@ export function DelegatedFailureExhaustionBanner({
   return (
     <div
       className="flex items-start gap-3 px-4 max-md:px-3 py-3.5 bg-destructive/5"
-      data-mc="delegated-failure-exhausted"
+      data-testid="delegated-failure-exhausted"
     >
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
       <div className="min-w-0 flex-1 space-y-1">

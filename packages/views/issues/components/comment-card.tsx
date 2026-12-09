@@ -34,6 +34,8 @@ import { QuickEmojiPicker } from "@multica/ui/components/common/quick-emoji-pick
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { useLocale, useTimeAgo } from "../../i18n";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, ReadonlyContent, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
@@ -960,6 +962,7 @@ function CommentRow({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
+  const isGuest = useIsGuest(useCurrentWorkspace()?.id);
   const [isFoldableBody, setIsFoldableBody] = useState(false);
   const [isReaderEligible, setIsReaderEligible] = useState(false);
   const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
@@ -1029,7 +1032,7 @@ function CommentRow({
       <DelegatedFailureExhaustionBanner
         issueId={issueId}
         entry={entry}
-        canRetry={Boolean(currentUserId)}
+        canRetry={Boolean(currentUserId) && !isGuest}
       />
     );
   }
@@ -1473,6 +1476,7 @@ function CommentCardImpl({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
+  const isGuest = useIsGuest(useCurrentWorkspace()?.id);
   const replyTarget = useCommentDraftStore((s) => s.drafts[`reply:${issueId}:${entry.id}`]?.replyTarget);
   const replyTargetId = replyTarget?.commentId ?? entry.id;
   // A deleted target's tombstone is as gone as a removed row.
@@ -1786,7 +1790,7 @@ function CommentCardImpl({
         <DelegatedFailureExhaustionBanner
           issueId={issueId}
           entry={entry}
-          canRetry={Boolean(currentUserId)}
+          canRetry={Boolean(currentUserId) && !isGuest}
         />
       ) : isLegacyRecoveryRoot ? (
         <DelegatedFailureLegacyRootStrip entry={entry} />

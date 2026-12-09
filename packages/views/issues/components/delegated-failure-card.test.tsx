@@ -26,19 +26,15 @@ vi.mock("@multica/core/api", async () => {
   };
 });
 
-vi.mock("@multica/core/hooks", () => ({
-  useWorkspaceId: () => "ws-1",
-}));
-
-vi.mock("@multica/core/paths", () => ({
-  useWorkspacePaths: () => ({
-    issueDetail: (ref: string) => `/acme/issues/${ref}`,
-  }),
-}));
-
-vi.mock("@multica/core/issues/canonical-id", () => ({
-  useIssueRouteRef: (_wsId: string, issueId: string) => issueId || "MUL-10855",
-}));
+vi.mock("@multica/core/paths", async () => {
+  const actual = await vi.importActual<typeof import("@multica/core/paths")>("@multica/core/paths");
+  return {
+    ...actual,
+    useWorkspacePaths: () => ({
+      issueDetail: (ref: string) => `/acme/issues/${ref}`,
+    }),
+  };
+});
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
@@ -108,7 +104,7 @@ describe("delegated failure UI components", () => {
     );
 
     const link = screen.getByRole("link", { name: "MUL-10855" });
-    expect(link).toHaveAttribute("href", "/acme/issues/issue-child");
+    expect(link).toHaveAttribute("href", "/acme/issues/MUL-10855");
     expect(screen.getByText(/notified Xeon/)).toBeInTheDocument();
     expect(screen.getByText("run failed")).toBeInTheDocument();
   });
@@ -141,7 +137,10 @@ describe("delegated failure UI components", () => {
     );
 
     expect(screen.getByText(/Automatic recovery stopped/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "MUL-10855" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "MUL-10855" })).toHaveAttribute(
+      "href",
+      "/acme/issues/MUL-10855",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: /Retry run/i }));
     await waitFor(() => {
