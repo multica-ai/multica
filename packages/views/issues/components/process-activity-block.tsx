@@ -24,6 +24,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { AppLink } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { TimelineHandoff } from "../../workflows/timeline-handoff";
 import {
   activityLabels,
@@ -747,7 +748,7 @@ export function ActivityStreamBlock({
                 >
                   <ChevronRight
                     className={cn(
-                      "h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                      "h-3 w-3 shrink-0 text-faint-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
                       expanded && "rotate-90",
                     )}
                   />
@@ -766,7 +767,7 @@ export function ActivityStreamBlock({
                     {timeSpan}
                   </span>
                 </button>
-                {expanded && (
+                <PanelDisclosure open={expanded}>
                   <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
                     {row.runs.map((run) => (
                       <InlineCommentRun
@@ -777,7 +778,7 @@ export function ActivityStreamBlock({
                       />
                     ))}
                   </div>
-                )}
+                </PanelDisclosure>
               </div>
             );
           })}

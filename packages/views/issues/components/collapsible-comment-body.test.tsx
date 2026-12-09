@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18n";
 import { CollapsibleCommentBody } from "./collapsible-comment-body";
 import { useCommentBodyFoldStore, useCommentComposerStore } from "@multica/core/issues/stores";
@@ -200,5 +200,42 @@ describe("CollapsibleCommentBody", () => {
     expect(container.querySelector("[data-comment-body-collapsed]")).toBeNull();
     expect(clamped?.style.maxHeight).toBe("");
     expect(clamped?.className).not.toContain("overflow-hidden");
+  });
+
+  it("animates maxHeight down from scrollHeight to clampPx when collapsing back", () => {
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    mockScrollHeight(1600);
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    const { container } = renderWithI18n(
+      <CollapsibleCommentBody commentId="c-collapse-anim" content={LONG_CJK_CONTENT}>
+        <div>Long content</div>
+      </CollapsibleCommentBody>,
+    );
+
+    // Expand first and finish transition
+    fireEvent.click(screen.getByRole("button", { name: /Show all/i }));
+    const wrapper = container.querySelector<HTMLElement>(".transition-\\[max-height\\]")!;
+    expect(wrapper.style.maxHeight).toBe("1600px");
+    fireEvent.transitionEnd(wrapper, { propertyName: "max-height" });
+    expect(wrapper.style.maxHeight).toBe("");
+
+    // Trigger collapse: starts at measured scrollHeight with transition disabled
+    act(() => {
+      useCommentBodyFoldStore.getState().collapse("c-collapse-anim");
+    });
+    expect(wrapper.style.maxHeight).toBe("1600px");
+    expect(wrapper.style.transition).toBe("none");
+
+    // Next frame eases down to clampPx (600px)
+    act(() => {
+      rafQueue.splice(0).forEach((cb) => cb(16));
+    });
+    expect(wrapper.style.maxHeight).toBe("600px");
+    expect(wrapper.style.transition).toBe("");
   });
 });
