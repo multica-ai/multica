@@ -655,11 +655,6 @@ type AgentTaskResponse struct {
 	// MUL-3292.
 	AuthToken string `json:"auth_token,omitempty"`
 
-	// DelegatedFailure carries display-safe context about the failed delegated
-	// task that woke this recovery run (MUL-10854). Hydrated on issue task list
-	// surfaces; omitted for non-recovery runs and daemon claims.
-	DelegatedFailure *service.DelegatedFailureContext `json:"delegated_failure,omitempty"`
-
 	// ChatFeishuSource is the Feishu ids of the message this task answers,
 	// from its frozen delivery. Absent for other surfaces.
 	ChatFeishuSource *protocol.FeishuSource `json:"chat_feishu_source,omitempty"`

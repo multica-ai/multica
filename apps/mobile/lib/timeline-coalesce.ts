@@ -20,15 +20,10 @@
  * Returns a new array; the input is not mutated.
  */
 import type { TimelineEntry } from "@multica/core/types";
-import { DELEGATED_FAILURE_RECOVERY_ACTION } from "@multica/core/issues/delegated-failure";
 
 const COALESCE_MS = 2 * 60 * 1000;
 const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed"]);
-const NEVER_COALESCE_ACTIONS = new Set([
-  "squad_leader_evaluated",
-  "squad_handoff",
-  DELEGATED_FAILURE_RECOVERY_ACTION,
-]);
+const NEVER_COALESCE_ACTIONS = new Set(["squad_leader_evaluated", "squad_handoff"]);
 
 export function coalesceTimeline(
   entries: TimelineEntry[],

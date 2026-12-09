@@ -2239,20 +2239,5 @@
     "project_updated": "Projet mis à jour",
     "issue_moved": "Tâche déplacée",
     "issue_updated": "Tâche mise à jour"
-  },
-  "delegated_failure": {
-    "recovered_chip_agent": "Repris après échec de {{name}}",
-    "recovered_chip_issue": "Repris après échec de {{target}}",
-    "recovered_chip_generic": "Repris après échec délégué",
-    "activity_cross_issue": "L’exécution de {{agent}} sur {{issue}} a échoué ; {{coordinator}} a été notifié",
-    "activity_cross_issue_generic_agent": "Une exécution déléguée sur {{issue}} a échoué ; {{coordinator}} a été notifié",
-    "activity_same_issue": "L’exécution de {{agent}} a échoué ; {{coordinator}} a été notifié",
-    "activity_generic": "Une exécution déléguée a échoué ; le coordinateur a été notifié",
-    "legacy_root_fallback": "Une exécution déléguée a échoué ; le coordinateur a été notifié",
-    "legacy_root_toggle": "Afficher ou masquer le message système brut",
-    "exhausted_title": "Reprise automatique arrêtée — action manuelle requise",
-    "exhausted_desc_same_issue": "L’exécution déléguée de {{agent}} a échoué et {{attempts}} tentatives de notification de {{coordinator}} n’ont pas abouti. Une notification d’action requise a été envoyée ; les relances automatiques sont arrêtées.",
-    "exhausted_desc_cross_issue": "L’exécution de {{agent}} sur {{issue}} a échoué et {{attempts}} tentatives de notification de {{coordinator}} n’ont pas abouti. Une notification d’action requise a été envoyée ; les relances automatiques sont arrêtées.",
-    "exhausted_desc_generic": "Une exécution déléguée a échoué et {{attempts}} tentatives de reprise automatique n’ont pas abouti. Une notification d’action requise a été envoyée ; les relances automatiques sont arrêtées."
   }
 }

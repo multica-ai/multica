@@ -81,10 +81,7 @@ import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, Time
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { MAX_PINNED_COMMENTS, selectPinnedComments } from "@multica/core/issues/pinned-comments";
-import {
-  DELEGATED_FAILURE_RECOVERY_ACTION,
-  normalizeDelegatedFailureTimeline,
-} from "@multica/core/issues/delegated-failure";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
@@ -1823,7 +1820,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const NEVER_COALESCE_ACTIONS = new Set([
       "squad_leader_evaluated",
       "squad_handoff",
-      DELEGATED_FAILURE_RECOVERY_ACTION,
       "wakeup_created",
       "wakeup_triggered",
       "wakeup_timed_out",

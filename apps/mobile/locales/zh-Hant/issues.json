@@ -325,11 +325,5 @@
     "open_file": "開啟 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 則新訊息",
-  "delegated_failure": {
-    "activity_cross_issue": "子任務 {{issue}} 中 {{agent}} 執行失敗，已自動喚醒 {{coordinator}}",
-    "activity_cross_issue_generic_agent": "子任務 {{issue}} 執行失敗，已自動喚醒 {{coordinator}}",
-    "activity_same_issue": "{{agent}} 執行失敗，已自動喚醒 {{coordinator}}",
-    "activity_generic": "委派任務執行失敗，已自動喚醒協調者"
-  }
+  "jump_new_other": "{{count}} 則新訊息"
 }

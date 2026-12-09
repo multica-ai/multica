@@ -2144,20 +2144,5 @@
     "project_updated": "프로젝트가 업데이트되었습니다",
     "issue_moved": "이슈가 이동되었습니다",
     "issue_updated": "이슈가 업데이트되었습니다"
-  },
-  "delegated_failure": {
-    "recovered_chip_agent": "{{name}} 실패 인계",
-    "recovered_chip_issue": "{{target}} 실패 인계",
-    "recovered_chip_generic": "위임 실패 인계",
-    "activity_cross_issue": "{{issue}}에서 {{agent}} 실행이 실패하여 {{coordinator}}에게 알렸습니다",
-    "activity_cross_issue_generic_agent": "{{issue}}의 위임 실행이 실패하여 {{coordinator}}에게 알렸습니다",
-    "activity_same_issue": "{{agent}} 실행이 실패하여 {{coordinator}}에게 알렸습니다",
-    "activity_generic": "위임 실행이 실패하여 조정자에게 알렸습니다",
-    "legacy_root_fallback": "위임 실행이 실패하여 조정자에게 알렸습니다",
-    "legacy_root_toggle": "원본 시스템 메시지 토글",
-    "exhausted_title": "자동 복구가 중지되었습니다 — 수동 처리가 필요합니다",
-    "exhausted_desc_same_issue": "{{agent}}의 위임 실행이 실패했고 {{coordinator}}에게 {{attempts}}회 알렸으나 인계되지 않았습니다. 조치 필요 알림을 보냈으며 자동 재시도가 중지되었습니다.",
-    "exhausted_desc_cross_issue": "{{issue}}에서 {{agent}}의 실행이 실패했고 {{coordinator}}에게 {{attempts}}회 알렸으나 인계되지 않았습니다. 조치 필요 알림을 보냈으며 자동 재시도가 중지되었습니다.",
-    "exhausted_desc_generic": "위임 실행이 실패했고 {{attempts}}회의 자동 복구 시도에도 인계되지 않았습니다. 조치 필요 알림을 보냈으며 자동 재시도가 중지되었습니다."
   }
 }

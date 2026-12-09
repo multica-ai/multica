@@ -22,7 +22,6 @@ export function commentToTimelineEntry(c: Comment): TimelineEntry {
     pinned_by_type: c.pinned_by_type ?? null,
     pinned_by_id: c.pinned_by_id ?? null,
     source_task_id: c.source_task_id,
-    delegated_failure: c.delegated_failure,
     supplements: c.supplements,
     supplement_task_id: c.supplement_task_id,
     supplement_status: c.supplement_status,

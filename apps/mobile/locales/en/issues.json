@@ -331,11 +331,5 @@
     "retry_upload": "Retry upload of {{name}}",
     "open_file": "Open {{name}}",
     "remove_file": "Remove {{name}}"
-  },
-  "delegated_failure": {
-    "activity_cross_issue": "{{agent}}’s run on {{issue}} failed; notified {{coordinator}}",
-    "activity_cross_issue_generic_agent": "Delegated run on {{issue}} failed; notified {{coordinator}}",
-    "activity_same_issue": "{{agent}}’s run failed; notified {{coordinator}}",
-    "activity_generic": "Delegated run failed; coordinator notified"
   }
 }

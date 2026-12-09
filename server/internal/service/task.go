@@ -7196,7 +7196,6 @@ func canDispatchDelegatedFailureRecovery(ctx context.Context, q *db.Queries, iss
 func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context, failedID pgtype.UUID) (*delegatedFailureRecoveryTarget, bool, error) {
 	var target *delegatedFailureRecoveryTarget
 	var handoff db.ActivityLog
-	var failureInfo *DelegatedFailureContext
 	created := false
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		failed, err := qtx.GetAgentTaskForDelegatedFailureUpdate(ctx, failedID)
@@ -7219,7 +7218,6 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("find recovery comment: %w", err)
 		}
-		failureInfo = BuildDelegatedFailureContext(ctx, qtx, target.issue, target.failed, &target.agent, nil, true, false)
 		parentID := delegatedFailureRecoveryParentID(ctx, qtx, target)
 		createdComment, err := qtx.CreateComment(ctx, db.CreateCommentParams{
 			ID:           dbid.NewV7(),
@@ -7227,7 +7225,7 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 			WorkspaceID:  target.issue.WorkspaceID,
 			AuthorType:   "system",
 			AuthorID:     pgtype.UUID{Valid: true},
-			Content:      delegatedFailureRecoveryContent(failureInfo),
+			Content:      delegatedFailureRecoveryContent(ctx, qtx, target),
 			Type:         delegatedFailureRecoveryCommentType,
 			ParentID:     parentID,
 			SourceTaskID: failed.ID,
@@ -7254,17 +7252,13 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		s.publishSquadHandoffActivity(handoff)
 	}
 	if created && s.Bus != nil {
-		fields := commentEventFields(target.comment)
-		if failureInfo != nil {
-			fields["delegated_failure"] = failureInfo
-		}
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,
 			WorkspaceID: util.UUIDToString(target.issue.WorkspaceID),
 			ActorType:   "system",
 			ActorID:     "",
 			Payload: map[string]any{
-				"comment":      fields,
+				"comment":      commentEventFields(target.comment),
 				"issue_title":  target.issue.Title,
 				"issue_status": target.issue.Status,
 			},
@@ -7297,7 +7291,6 @@ func delegatedFailureRecoveryAttribution(target *delegatedFailureRecoveryTarget)
 // by the first and does not report another exhaustion.
 func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, target *delegatedFailureRecoveryTarget) (bool, error) {
 	var exhaustedComment db.Comment
-	var failureInfo *DelegatedFailureContext
 	var pendingInbox inbox.Deferred
 	created := false
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
@@ -7331,7 +7324,6 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 			return fmt.Errorf("find delegated failure exhaustion comment: %w", err)
 		}
 
-		failureInfo = BuildDelegatedFailureContext(ctx, qtx, target.issue, target.failed, &target.agent, nil, true, true)
 		parentID := delegatedFailureRecoveryParentID(ctx, qtx, target)
 		createdComment, err := qtx.CreateComment(ctx, db.CreateCommentParams{
 			ID:           dbid.NewV7(),
@@ -7339,7 +7331,7 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 			WorkspaceID:  target.issue.WorkspaceID,
 			AuthorType:   "system",
 			AuthorID:     pgtype.UUID{Valid: true},
-			Content:      delegatedFailureRecoveryExhaustionContent(failureInfo),
+			Content:      delegatedFailureRecoveryExhaustionContent(ctx, qtx, target),
 			Type:         "system",
 			ParentID:     parentID,
 			SourceTaskID: target.failed.ID,
@@ -7406,17 +7398,13 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 	}
 
 	if created && s.Bus != nil {
-		fields := commentEventFields(exhaustedComment)
-		if failureInfo != nil {
-			fields["delegated_failure"] = failureInfo
-		}
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,
 			WorkspaceID: util.UUIDToString(target.issue.WorkspaceID),
 			ActorType:   "system",
 			ActorID:     "",
 			Payload: map[string]any{
-				"comment":      fields,
+				"comment":      commentEventFields(exhaustedComment),
 				"issue_title":  target.issue.Title,
 				"issue_status": target.issue.Status,
 			},

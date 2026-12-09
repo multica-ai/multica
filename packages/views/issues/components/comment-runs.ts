@@ -365,9 +365,7 @@ export function orderThreadWithRuns(
     if (!("task" in item)) return item;
     const reply = publishedReply(item, entryById);
     const anchor = item.anchorCommentId ? entryById.get(item.anchorCommentId) : undefined;
-    const isDelegatedRecovery =
-      Boolean(item.task.delegated_failure) ||
-      item.task.attribution?.evidence?.kind === "delegated_failure";
+    const isDelegatedRecovery = item.task.attribution?.evidence?.kind === "delegated_failure";
     const replyTo = anchor && anchor.id !== reply?.id && !isDeletedComment(anchor)
       && !(isDelegatedRecovery && anchor.id === root.id)
       && anchor.id !== commentAbove(index, item) ? anchor : undefined;

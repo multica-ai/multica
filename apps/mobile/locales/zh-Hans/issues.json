@@ -325,11 +325,5 @@
     "open_file": "打开 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 条新消息",
-  "delegated_failure": {
-    "activity_cross_issue": "子任务 {{issue}} 中 {{agent}} 运行失败，已自动唤醒 {{coordinator}}",
-    "activity_cross_issue_generic_agent": "子任务 {{issue}} 运行失败，已自动唤醒 {{coordinator}}",
-    "activity_same_issue": "{{agent}} 运行失败，已自动唤醒 {{coordinator}}",
-    "activity_generic": "委派任务运行失败，已自动唤醒协调者"
-  }
+  "jump_new_other": "{{count}} 条新消息"
 }

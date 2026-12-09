@@ -1,4 +1,4 @@
-import type { CommentAuthorType, CommentSupplementReceipt, DelegatedFailureContext, Reaction } from "./comment";
+import type { CommentAuthorType, CommentSupplementReceipt, Reaction } from "./comment";
 import type { Attachment } from "./attachment";
 
 export interface TimelineEntry {
@@ -30,8 +30,6 @@ export interface TimelineEntry {
   pinned_by_type?: CommentAuthorType | null;
   pinned_by_id?: string | null;
   source_task_id?: string | null;
-  /** Hydrated on delegated-failure recovery/exhaustion system comments (MUL-10854). */
-  delegated_failure?: DelegatedFailureContext;
   /** Every running turn this comment steered, one receipt per run. */
   supplements?: CommentSupplementReceipt[];
   /** Mirrors the first receipt; servers that predate `supplements` send only these. */

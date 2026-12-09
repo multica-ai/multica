@@ -15,20 +15,6 @@ export interface Reaction {
   comment_revision?: number;
 }
 
-export interface DelegatedFailureContext {
-  failed_task_id: string;
-  failed_agent_id?: string;
-  failed_agent_name?: string;
-  failed_issue_id?: string;
-  failed_issue_identifier?: string;
-  coordinator_agent_id?: string;
-  coordinator_agent_name?: string;
-  failure_reason?: string;
-  error_summary?: string;
-  same_issue: boolean;
-  max_attempts?: number;
-}
-
 export interface Comment {
   id: string;
   issue_id: string;
@@ -53,8 +39,6 @@ export interface Comment {
   pinned_by_type?: CommentAuthorType | null;
   pinned_by_id?: string | null;
   source_task_id?: string | null;
-  /** Hydrated on delegated-failure recovery/exhaustion system comments (MUL-10854). */
-  delegated_failure?: DelegatedFailureContext;
   // The quick action that produced this comment (MUL-5465). A quick action
   // posts an ORDINARY comment and marks it with this id; the collapsed card
   // keys off the id rather than a dedicated `type`, because `type` is

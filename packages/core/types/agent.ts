@@ -480,8 +480,6 @@ export interface AgentTask {
    * user-facing task surfaces; older backends omit it — render conditionally.
    */
   attribution?: TaskAttribution;
-  /** Hydrated for delegated-failure recovery runs (MUL-10854). */
-  delegated_failure?: import("./comment").DelegatedFailureContext;
   /**
    * This run's own token consumption, one entry per (provider, model) it used.
    * Present on issue execution logs and explicit agent-history accounting

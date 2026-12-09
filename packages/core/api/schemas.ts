@@ -1286,20 +1286,6 @@ const CommentSupplementReceiptsSchema = z.array(z.unknown()).optional().catch(un
     return parsed.success ? [parsed.data] : [];
   }));
 
-const DelegatedFailureContextSchema = z.object({
-  failed_task_id: z.string(),
-  failed_agent_id: z.string().optional().catch(undefined),
-  failed_agent_name: z.string().optional().catch(undefined),
-  failed_issue_id: z.string().optional().catch(undefined),
-  failed_issue_identifier: z.string().optional().catch(undefined),
-  coordinator_agent_id: z.string().optional().catch(undefined),
-  coordinator_agent_name: z.string().optional().catch(undefined),
-  failure_reason: z.string().optional().catch(undefined),
-  error_summary: z.string().optional().catch(undefined),
-  same_issue: z.boolean().default(false),
-  max_attempts: z.number().int().positive().optional().catch(undefined),
-}).loose();
-
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1318,7 +1304,6 @@ const TimelineEntrySchema = z.object({
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
-  delegated_failure: DelegatedFailureContextSchema.optional().catch(undefined),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -1541,7 +1526,6 @@ export const CommentSchema = z.object({
   updated_at: z.string(),
   revision: z.number().int().positive().optional(),
   source_task_id: z.string().nullable().optional(),
-  delegated_failure: DelegatedFailureContextSchema.optional().catch(undefined),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -2569,7 +2553,6 @@ export const AgentTaskSchema = z.object({
   relative_durable_work_dir: z.string().optional().catch(undefined),
   branch_name: z.string().optional().catch(undefined),
   attribution: TaskAttributionSchema.optional(),
-  delegated_failure: DelegatedFailureContextSchema.optional().catch(undefined),
   // Per-run token usage. Same independent-degradation rule as the coverage
   // arrays above: usage is additive display metadata, so one malformed entry
   // must cost the row its usage figure, not erase the whole execution log.

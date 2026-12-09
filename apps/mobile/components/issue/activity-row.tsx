@@ -20,10 +20,8 @@
  *      `task_failed` which already bake the count into their phrase.
  */
 import { View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import Svg, { Line, Rect } from "react-native-svg";
 import type { IssuePriority, TimelineEntry } from "@multica/core/types";
-import { DELEGATED_FAILURE_RECOVERY_ACTION } from "@multica/core/issues/delegated-failure";
 import { Text } from "@/components/ui/text";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { PriorityIcon } from "@/components/ui/priority-icon";
@@ -81,16 +79,11 @@ function LeadIcon({
   entry,
   catalog,
   mutedFg,
-  destructiveFg,
 }: {
   entry: TimelineEntry;
   catalog: IssueStatusCatalog;
   mutedFg: string;
-  destructiveFg: string;
 }) {
-  if (entry.action === DELEGATED_FAILURE_RECOVERY_ACTION) {
-    return <Ionicons name="close-circle-outline" size={14} color={destructiveFg} />;
-  }
   const details = (entry.details ?? {}) as Record<string, string>;
   if (entry.action === "status_changed" && details.to) {
     // `details.to` is a status KEY: the glyph comes from its category and the
@@ -129,13 +122,11 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
   const catalog = useIssueStatuses();
   const { colorScheme } = useColorScheme();
   const mutedFg = THEME[colorScheme].mutedForeground;
-  const destructiveFg = THEME[colorScheme].destructive;
   const resolveName = (
     type: string | null | undefined,
     id: string | null | undefined,
   ): string =>
     getName(type as "member" | "agent" | null | undefined, id);
-  const isDelegatedRecovery = entry.action === DELEGATED_FAILURE_RECOVERY_ACTION;
   const actorName =
     entry.actor_name || resolveName(entry.actor_type, entry.actor_id);
   const verb = formatActivity(entry, resolveName, catalog.labelOf);
@@ -147,24 +138,18 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
   return (
     <View className="flex-row items-center px-4 gap-2">
       <View className="w-4 items-center justify-center shrink-0">
-        <LeadIcon entry={entry} catalog={catalog} mutedFg={mutedFg} destructiveFg={destructiveFg} />
+        <LeadIcon entry={entry} catalog={catalog} mutedFg={mutedFg} />
       </View>
       <Text
         className="text-xs text-muted-foreground flex-1"
         numberOfLines={1}
       >
-        {isDelegatedRecovery ? (
-          <Text className="text-xs text-muted-foreground">{verb}</Text>
-        ) : (
-          <>
-            <Text className="text-xs text-muted-foreground font-medium">
-              {actorName}
-            </Text>
-            {verb ? (
-              <Text className="text-xs text-muted-foreground"> {verb}</Text>
-            ) : null}
-          </>
-        )}
+        <Text className="text-xs text-muted-foreground font-medium">
+          {actorName}
+        </Text>
+        {verb ? (
+          <Text className="text-xs text-muted-foreground"> {verb}</Text>
+        ) : null}
       </Text>
       {showCoalesceBadge ? (
         <View className="bg-muted rounded-xs px-1.5 py-0.5 shrink-0">

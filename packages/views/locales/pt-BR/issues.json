@@ -2239,20 +2239,5 @@
     "project_updated": "Projeto atualizado",
     "issue_moved": "Tarefa movida",
     "issue_updated": "Tarefa atualizada"
-  },
-  "delegated_failure": {
-    "recovered_chip_agent": "Recuperou falha de {{name}}",
-    "recovered_chip_issue": "Recuperou falha de {{target}}",
-    "recovered_chip_generic": "Recuperou falha delegada",
-    "activity_cross_issue": "A execução de {{agent}} em {{issue}} falhou; {{coordinator}} foi notificado",
-    "activity_cross_issue_generic_agent": "Uma execução delegada em {{issue}} falhou; {{coordinator}} foi notificado",
-    "activity_same_issue": "A execução de {{agent}} falhou; {{coordinator}} foi notificado",
-    "activity_generic": "Uma execução delegada falhou; o coordenador foi notificado",
-    "legacy_root_fallback": "Uma execução delegada falhou; o coordenador foi notificado",
-    "legacy_root_toggle": "Mostrar ou ocultar aviso bruto do sistema",
-    "exhausted_title": "Recuperação automática interrompida — ação manual necessária",
-    "exhausted_desc_same_issue": "A execução delegada de {{agent}} falhou e {{attempts}} tentativas de notificar {{coordinator}} não assumiram a tarefa. Uma notificação de ação necessária foi enviada; as tentativas automáticas foram interrompidas.",
-    "exhausted_desc_cross_issue": "A execução de {{agent}} em {{issue}} falhou e {{attempts}} tentativas de notificar {{coordinator}} não assumiram a tarefa. Uma notificação de ação necessária foi enviada; as tentativas automáticas foram interrompidas.",
-    "exhausted_desc_generic": "Uma execução delegada falhou e {{attempts}} tentativas de recuperação automática não assumiram a tarefa. Uma notificação de ação necessária foi enviada; as tentativas automáticas foram interrompidas."
   }
 }

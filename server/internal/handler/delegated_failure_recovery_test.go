@@ -188,15 +188,14 @@ func TestDelegatedFailureRecoveryClaimDynamicPromptAndListFiltering(t *testing.T
 		t.Fatalf("create recovery comment: %v", err)
 	}
 
-	var recoveryTaskID string
-	if err := testPool.QueryRow(ctx, `
+	if _, err := testPool.Exec(ctx, `
 		INSERT INTO agent_task_queue (
 			agent_id, runtime_id, issue_id, status, priority, trigger_comment_id,
 			originator_user_id, accountable_user_id, originator_source,
 			delegated_from_task_id, trigger_evidence_kind, trigger_evidence_ref_id
 		)
-		VALUES ($1, $2, $3, 'queued', 0, $4, $5, $5, 'delegation', $6, 'delegated_failure', $6)
-		RETURNING id`, coordinatorID, runtimeID, sourceIssueID, recoveryCommentID, testUserID, failedTaskID).Scan(&recoveryTaskID); err != nil {
+		VALUES ($1, $2, $3, 'queued', 0, $4, $5, $5, 'delegation', $6, 'delegated_failure', $6)`,
+		coordinatorID, runtimeID, sourceIssueID, recoveryCommentID, testUserID, failedTaskID); err != nil {
 		t.Fatalf("create recovery task: %v", err)
 	}
 
@@ -218,59 +217,7 @@ func TestDelegatedFailureRecoveryClaimDynamicPromptAndListFiltering(t *testing.T
 		}
 	}
 
-	// 2. ListTimeline hydrates display-safe delegated_failure metadata.
-	tlW := httptest.NewRecorder()
-	tlReq := newRequest(http.MethodGet, "/api/issues/"+sourceIssueID+"/timeline", nil)
-	tlReq = withURLParam(tlReq, "id", sourceIssueID)
-	testHandler.ListTimeline(tlW, tlReq)
-	if tlW.Code != http.StatusOK {
-		t.Fatalf("ListTimeline: got %d: %s", tlW.Code, tlW.Body.String())
-	}
-	var timeline []TimelineEntry
-	if err := json.Unmarshal(tlW.Body.Bytes(), &timeline); err != nil {
-		t.Fatalf("decode ListTimeline: %v", err)
-	}
-	var foundTimelineEntry *TimelineEntry
-	for i := range timeline {
-		if timeline[i].ID == recoveryCommentID {
-			foundTimelineEntry = &timeline[i]
-			break
-		}
-	}
-	if foundTimelineEntry == nil || foundTimelineEntry.DelegatedFailure == nil {
-		t.Fatalf("ListTimeline did not hydrate delegated_failure on recovery entry")
-	}
-	if !foundTimelineEntry.DelegatedFailure.SameIssue || foundTimelineEntry.DelegatedFailure.FailedAgentName != "Lambda Worker" {
-		t.Fatalf("unexpected timeline delegated_failure: %+v", foundTimelineEntry.DelegatedFailure)
-	}
-	if strings.Contains(foundTimelineEntry.DelegatedFailure.ErrorSummary, secret) || strings.Contains(foundTimelineEntry.DelegatedFailure.ErrorSummary, "agy stderr") {
-		t.Fatalf("timeline error_summary was not sanitized: %q", foundTimelineEntry.DelegatedFailure.ErrorSummary)
-	}
-
-	// 3. ListTasksByIssue hydrates delegated_failure on the coordinator recovery task.
-	tasksW := httptest.NewRecorder()
-	tasksReq := newRequest(http.MethodGet, "/api/issues/"+sourceIssueID+"/tasks", nil)
-	tasksReq = withURLParam(tasksReq, "id", sourceIssueID)
-	testHandler.ListTasksByIssue(tasksW, tasksReq)
-	if tasksW.Code != http.StatusOK {
-		t.Fatalf("ListTasksByIssue: got %d: %s", tasksW.Code, tasksW.Body.String())
-	}
-	var tasksResp []AgentTaskResponse
-	if err := json.Unmarshal(tasksW.Body.Bytes(), &tasksResp); err != nil {
-		t.Fatalf("decode ListTasksByIssue: %v", err)
-	}
-	var foundTask *AgentTaskResponse
-	for i := range tasksResp {
-		if tasksResp[i].ID == recoveryTaskID {
-			foundTask = &tasksResp[i]
-			break
-		}
-	}
-	if foundTask == nil || foundTask.DelegatedFailure == nil || foundTask.DelegatedFailure.FailedAgentName != "Lambda Worker" {
-		t.Fatalf("ListTasksByIssue did not hydrate delegated_failure on recovery task: %+v", foundTask)
-	}
-
-	// 4. ClaimTaskByRuntime builds the full LLM recovery prompt dynamically and
+	// 2. ClaimTaskByRuntime builds the full LLM recovery prompt dynamically and
 	// sets TriggerReplyOverride + TriggerReplyParentID to the original thread.
 	claimW := httptest.NewRecorder()
 	claimReq := newRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/claim", nil)

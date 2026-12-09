@@ -5,7 +5,6 @@ import { Calendar, CalendarClock, ChevronRight } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import type { IssuePriority, IssueStatus, IssueStatusCategory, TimelineEntry } from "@multica/core/types";
-import { DELEGATED_FAILURE_RECOVERY_ACTION } from "@multica/core/issues/delegated-failure";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -28,7 +27,6 @@ import {
 } from "./wakeup-activity";
 import { useWakeupText } from "./wakeup-presentation";
 import { InlineCommentRun } from "./inline-comment-run";
-import { DelegatedFailureActivityRow } from "./delegated-failure-card";
 import {
   resolveProcessGroupDisplay,
   sliceActivityStream,
@@ -136,16 +134,6 @@ function ProcessEventRow({
   }
 
   const { entry } = event;
-  if (entry.action === DELEGATED_FAILURE_RECOVERY_ACTION) {
-    return (
-      <DelegatedFailureActivityRow
-        entry={entry}
-        getActorName={ctx.getActorName}
-        timeAgo={ctx.timeAgo}
-        locale={ctx.locale}
-      />
-    );
-  }
   const details = (entry.details ?? {}) as Record<string, string>;
   const isStatusChange = entry.action === "status_changed";
   const markedDuplicate = entry.action === "duplicate_marked";
