@@ -45,11 +45,11 @@ export function GoogleDrivePublications({ issueId, active, preparing, canRun }: 
   const { publications } = query.data;
   const issueFolder = publications.find((item) => item.issue_folder_id)?.issue_folder_id;
   return (
-    <section aria-label="Google Drive" className="mt-2 space-y-1 border-t border-surface-border px-2 py-2">
+    <section aria-label={t(($) => $.google_drive.title)} className="mt-2 space-y-1 border-t border-surface-border px-2 py-2">
       <div className="flex flex-wrap items-center justify-between gap-1 px-2">
         <h3 className="flex min-h-6 items-center gap-2 text-caption font-medium">
           <FolderOpen aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          Google Drive
+          {t(($) => $.google_drive.title)}
         </h3>
         {issueFolder && (
           <a

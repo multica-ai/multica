@@ -13,6 +13,9 @@ import { Label } from "@multica/ui/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@multica/ui/components/ui/select";
 import { ArrowUpRight, Eye, EyeOff, FolderOpen } from "@multica/ui/icons";
 import { useT } from "../../i18n";
+import { useNavigation } from "../../navigation";
+import { isDesktopShell } from "../../platform/local-directory";
+import { openExternal } from "../../platform/open-external";
 import { HostMark, HostStatus } from "./code-host";
 import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
 
@@ -26,6 +29,10 @@ type SharingReport = {
 export function GoogleDriveTab() {
   const { t } = useT("settings");
   const { t: tCommon } = useT("common");
+  const navigation = useNavigation();
+  const authorizationPath = `${navigation.pathname}?tab=google-drive`;
+  const desktop = isDesktopShell();
+  const driveTitle = t(($) => $.google_drive.title);
   const workspaceId = useWorkspaceId();
   const canManage = canUpdateWorkspaceSettings(useCurrentMember(workspaceId)).allowed;
   const folderInput = useId();
@@ -91,9 +98,9 @@ export function GoogleDriveTab() {
         state,
         workspaceId,
         sharing: connected ? "keep" : sharing,
-        returnTo: window.location.pathname + "?tab=google-drive",
+        returnTo: authorizationPath,
       }));
-      window.location.assign(url.href);
+      openExternal(url.href, { webTarget: "same-tab" });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t(($) => $.google_drive.error));
       setPending(false);
@@ -169,7 +176,7 @@ export function GoogleDriveTab() {
           <span className="flex min-w-0 items-center gap-3">
             <HostMark><FolderOpen className="size-4" /></HostMark>
             <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-              Google Drive
+              {driveTitle}
               {status.data?.available && !needsReconnection && (
                 <HostStatus
                   tone={status.data.connected ? "success" : "muted"}
@@ -199,9 +206,9 @@ export function GoogleDriveTab() {
                   href={`https://drive.google.com/drive/folders/${encodeURIComponent(rootFolderId)}`}
                   target="_blank"
                   rel="noreferrer"
-                  title={status.data.root_folder_name || "Google Drive"}
+                  title={status.data.root_folder_name || driveTitle}
                 >
-                  <span className="truncate">{status.data.root_folder_name || "Google Drive"}</span>
+                  <span className="truncate">{status.data.root_folder_name || driveTitle}</span>
                   <ArrowUpRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
                 </a>
                 {canManage && (
@@ -219,7 +226,11 @@ export function GoogleDriveTab() {
                 {t(($) => $.vcs.connected_as, { login: status.data.account_email })}
               </p>
             )}
-            {canManage && (
+            {canManage && (desktop ? (
+              <Button size="sm" onClick={() => openExternal(navigation.getShareableUrl(authorizationPath))}>
+                {t(($) => $.google_drive.manage_in_browser)}
+              </Button>
+            ) : (
               <form
                 className="space-y-2"
                 onSubmit={(event) => {
@@ -273,7 +284,7 @@ export function GoogleDriveTab() {
                   )}
                 </div>
               </form>
-            )}
+            ))}
             {error && <p role="alert" className="break-words text-caption text-destructive">{error}</p>}
           </div>
         )}
@@ -314,7 +325,7 @@ export function GoogleDriveTab() {
       <SettingsSection title={t(($) => $.channels.permissions_title)}>
         <SettingsCard>
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
-            <span>Google Drive</span>
+            <span>{driveTitle}</span>
             <span className="text-muted-foreground">{t(($) => $.google_drive.connect_roles)}</span>
           </div>
         </SettingsCard>

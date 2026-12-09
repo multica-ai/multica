@@ -254,7 +254,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               adminOnly: true,
             }),
             ...(googleDriveAvailable && !isDesktopShell()
-              ? [entry("google-drive", "Google Drive", FolderOpen, <GoogleDriveTab key={workspace?.id} />, { adminOnly: true })]
+              ? [entry("google-drive", t(($) => $.google_drive.title), FolderOpen, <GoogleDriveTab key={workspace?.id} />, { adminOnly: true })]
               : []),
             entry(
               "channels",

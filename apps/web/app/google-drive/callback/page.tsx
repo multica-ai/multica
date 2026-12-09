@@ -59,7 +59,7 @@ export default function GoogleDriveCallback() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-3 px-6">
-      <h1 className="text-title font-semibold">Google Drive</h1>
+      <h1 className="text-title font-semibold">{t(($) => $.google_drive.title)}</h1>
       {error === null ? (
         <p role="status">{t(($) => $.vcs.connecting)}</p>
       ) : (

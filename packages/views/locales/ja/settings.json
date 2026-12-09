@@ -1,5 +1,7 @@
 {
   "google_drive": {
+    "title": "Google Drive",
+    "manage_in_browser": "ブラウザで接続を管理",
     "connect_roles": "ワークスペースのオーナーと管理者",
     "after_connect_title": "接続後にできること",
     "after_connect_detail": "プロジェクトの「リソース」に Google Drive フォルダを追加すると、入力ファイルを共有し、成功した実行の成果物を保存できます。別のランタイムでも、そのファイルを使って同じタスクを続けられます。",

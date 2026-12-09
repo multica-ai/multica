@@ -1,5 +1,7 @@
 {
   "google_drive": {
+    "title": "Google Drive",
+    "manage_in_browser": "브라우저에서 연결 관리",
     "connect_roles": "워크스페이스 소유자 및 관리자",
     "after_connect_title": "연결 후 사용 방법",
     "after_connect_detail": "프로젝트의 리소스에 Google Drive 폴더를 추가하면 입력 파일을 공유하고 성공한 실행의 결과물을 보관할 수 있습니다. 다른 런타임의 에이전트도 해당 파일로 같은 태스크를 이어갈 수 있습니다.",

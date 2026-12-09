@@ -857,14 +857,16 @@ function GoogleDriveResourceRow({ resource, folderId, readOnly }: {
   readOnly: boolean;
 }) {
   const { t } = useT("projects");
+  const { t: tSettings } = useT("settings");
+  const driveTitle = tSettings(($) => $.google_drive.title);
   const ref = resource.resource_ref;
-  const name = "folder_name" in ref && typeof ref.folder_name === "string" ? ref.folder_name : "Google Drive";
+  const name = "folder_name" in ref && typeof ref.folder_name === "string" ? ref.folder_name : driveTitle;
   const url = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
   return (
     <ResourceRow
       icon={FolderOpen}
       name={<a className="truncate hover:underline" href={url} target="_blank" rel="noreferrer">{name}</a>}
-      aside="Google Drive"
+      aside={driveTitle}
       menu={readOnly ? undefined : (
         <ResourceRowMenu
           resource={resource}

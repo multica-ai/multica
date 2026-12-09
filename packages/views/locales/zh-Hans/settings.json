@@ -1,5 +1,7 @@
 {
   "google_drive": {
+    "title": "Google Drive",
+    "manage_in_browser": "在浏览器中管理连接",
     "connect_roles": "工作区拥有者和管理员",
     "after_connect_title": "连接后可以做什么",
     "after_connect_detail": "在项目的「资源」中添加 Google Drive 文件夹，就能共享项目输入，并自动归档成功运行的产出。智能体换到其他运行时后，可以用这些文件继续同一个任务。",

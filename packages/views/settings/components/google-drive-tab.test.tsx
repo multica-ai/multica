@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { GoogleDriveTab } from "./google-drive-tab";
 
@@ -24,6 +25,16 @@ vi.mock("@multica/core/permissions", async (importOriginal) => ({
   useCurrentMember: () => ({ userId: "teammate", role: fixture.role }),
 }));
 
+const navigation: NavigationAdapter = {
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+  pathname: "/team/settings",
+  searchParams: new URLSearchParams("tab=google-drive"),
+  hash: "",
+  getShareableUrl: (path) => `https://app.example.test${path}`,
+};
+
 function renderDrive(connected = false, hasFolder = true) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   queryClient.setQueryData(["google-drive", "workspace"], {
@@ -33,7 +44,9 @@ function renderDrive(connected = false, hasFolder = true) {
   });
   return renderWithI18n(
     <QueryClientProvider client={queryClient}>
-      <GoogleDriveTab />
+      <NavigationProvider value={navigation}>
+        <GoogleDriveTab />
+      </NavigationProvider>
     </QueryClientProvider>,
   );
 }
@@ -66,6 +79,21 @@ describe("GoogleDriveTab revoked grant", () => {
     expect(screen.getByRole("region", { name: "After connecting" })).toHaveTextContent("Agents on another runtime can continue the same issue");
     expect(screen.queryByRole("button", { name: /Reconnect|Disconnect|Change folder|Show folder/ })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Team access" })).toBeNull();
+  });
+
+  it("starts desktop authorization from the same workspace in the browser", () => {
+    const openExternal = vi.fn();
+    vi.stubGlobal("desktopAPI", { openExternal, pickDirectory: vi.fn() });
+    try {
+      renderDrive();
+
+      fireEvent.click(screen.getByRole("button", { name: "Manage connection in browser" }));
+
+      expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://app.example.test/team/settings?tab=google-drive");
+      expect(fixture.begin).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

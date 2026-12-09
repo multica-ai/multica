@@ -1,5 +1,7 @@
 {
   "google_drive": {
+    "title": "Google Drive",
+    "manage_in_browser": "Gestionar la conexión en el navegador",
     "connect_roles": "Propietarios y administradores del espacio de trabajo",
     "after_connect_title": "Después de conectar",
     "after_connect_detail": "Añade una carpeta de Google Drive a los recursos del proyecto para compartir archivos de entrada y archivar los resultados de las ejecuciones correctas. Los agentes pueden usar esos archivos para continuar la misma tarea en otro runtime.",

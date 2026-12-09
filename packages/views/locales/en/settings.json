@@ -1,5 +1,7 @@
 {
   "google_drive": {
+    "title": "Google Drive",
+    "manage_in_browser": "Manage connection in browser",
     "connect_roles": "Workspace owners and admins",
     "after_connect_title": "After connecting",
     "after_connect_detail": "Add a Google Drive folder under a project’s Resources to share inputs and archive outputs from successful runs. Agents on another runtime can continue the same issue with those files.",

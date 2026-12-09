@@ -827,7 +827,7 @@ export function CreateProjectModal({
                     ) : sourceMode === "drive" ? (
                       <>
                         <FolderOpen className="size-3" />
-                        <span>Google Drive</span>
+                        <span>{tSettings(($) => $.google_drive.title)}</span>
                       </>
                     ) : sourceMode === "local" ? (
                       <>
@@ -858,7 +858,7 @@ export function CreateProjectModal({
                   {([
                     { mode: "repos", label: t(($) => $.create_project.source_tab_repos), visible: true },
                     { mode: "local", label: t(($) => $.create_project.source_tab_local), visible: desktop },
-                    { mode: "drive", label: "Google Drive", visible: driveConnected || sourceMode === "drive" },
+                    { mode: "drive", label: tSettings(($) => $.google_drive.title), visible: driveConnected || sourceMode === "drive" },
                   ] as const).filter(({ visible }) => visible).map(({ mode, label }) => (
                     <button
                       key={mode}
@@ -883,7 +883,7 @@ export function CreateProjectModal({
                   {visibility === "private"
                     ? tSettings(($) => $.google_drive.project_private)
                     : driveConnected
-                      ? tSettings(($) => $.google_drive.project_folder, { name: driveStatus?.root_folder_name || "Google Drive" })
+                      ? tSettings(($) => $.google_drive.project_folder, { name: driveStatus?.root_folder_name || tSettings(($) => $.google_drive.title) })
                       : tSettings(($) => $.google_drive.unavailable)}
                 </p>
               ) : sourceMode === "repos" ? (

@@ -1,5 +1,7 @@
 {
   "google_drive": {
+    "title": "Google Drive",
+    "manage_in_browser": "在瀏覽器中管理連線",
     "connect_roles": "工作區擁有者和管理員",
     "after_connect_title": "連接後可以做什麼",
     "after_connect_detail": "在專案的「資源」中新增 Google Drive 資料夾，即可共用專案輸入，並自動封存成功執行的產出。AI 代理換到其他執行時後，可以用這些檔案接續同一個任務。",
