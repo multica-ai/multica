@@ -3,4 +3,4 @@
 -- normally. Unlike archived_at this never cancels work and never hides the
 -- agent from listings.
 ALTER TABLE agent ADD COLUMN paused_at TIMESTAMPTZ DEFAULT NULL;
-ALTER TABLE agent ADD COLUMN paused_by UUID DEFAULT NULL REFERENCES "user"(id);
+ALTER TABLE agent ADD COLUMN paused_by UUID DEFAULT NULL;
