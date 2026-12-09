@@ -920,7 +920,7 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	var models []Model
 	var metadataIncomplete bool
 	if usesV2 {
-		models, metadataIncomplete = discoverOpenCodeV2Models(metadataCtx, runtimeCmd, parsed)
+		models, metadataIncomplete = discoverOpenCodeV2Models(metadataCtx, runtimeCmd)
 	} else {
 		cmd := runtimeCmd.exec(metadataCtx, "models", "--verbose")
 		hideAgentWindow(cmd)

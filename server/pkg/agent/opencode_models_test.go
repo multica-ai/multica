@@ -18,6 +18,26 @@ import (
 	"time"
 )
 
+// openCodeCatalogServer stands in for the private server discovery starts with
+// `serve --stdio`: every plugin is active, and the catalog read answers with
+// the given status and body. Fake CLIs print its URL from their serve branch.
+func openCodeCatalogServer(t *testing.T, models string, status int) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/plugin":
+			fmt.Fprint(w, `{"data":[{"features":{"server":true},"state":{"status":"active"}}]}`)
+		case "/api/model":
+			w.WriteHeader(status)
+			fmt.Fprint(w, models)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 func TestDiscoverOpenCodeV2Models(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixture")
@@ -28,14 +48,12 @@ func TestDiscoverOpenCodeV2Models(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endpoint := openCodeCatalogServer(t, string(fixture), http.StatusOK)
 	fake := filepath.Join(t.TempDir(), "opencode")
 	writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
 case "$1" in
  --version) echo 'opencode v2.0.32' ;;
- api) cat <<'JSON'
-%s
-JSON
- ;;
+ serve) echo '{"url":"%s"}'; cat >/dev/null ;;
  models)
   if [ "$2" = "--verbose" ]; then
    echo 'Unrecognized flag: --verbose in command opencode models' >&2
@@ -45,7 +63,7 @@ JSON
  ;;
  *) exit 1 ;;
 esac
-`, fixture)))
+`, endpoint)))
 	catalog, err := ListModels(t.Context(), "opencode", Command{Path: fake})
 	if err != nil {
 		t.Fatal(err)
@@ -73,8 +91,10 @@ func TestDiscoverOpenCodeV24WaitsForModelVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	const builtin = `{"id":"provider","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}`
+	failedCustom := `{"data":[` + builtin + `,{"id":"custom","source":{"type":"local","path":"./plugin"},"features":{"server":true},"state":{"status":"failed","error":"boom"}}]}`
 	for _, tc := range []struct {
 		name           string
+		version        string
 		pluginStatus   int
 		plugins        string
 		wantUnverified bool
@@ -88,7 +108,16 @@ func TestDiscoverOpenCodeV24WaitsForModelVariants(t *testing.T) {
 		{
 			name:           "custom model plugin failed",
 			pluginStatus:   http.StatusOK,
-			plugins:        `{"data":[` + builtin + `,{"id":"custom","source":{"type":"local","path":"./plugin"},"features":{"server":true},"state":{"status":"failed","error":"boom"}}]}`,
+			plugins:        failedCustom,
+			wantUnverified: true,
+		},
+		// Before 2.4 /api/model waits for activation but still answers with
+		// the remaining models when a plugin fails.
+		{
+			name:           "2.3 custom model plugin failed",
+			version:        "2.3.2",
+			pluginStatus:   http.StatusOK,
+			plugins:        failedCustom,
 			wantUnverified: true,
 		},
 		{
@@ -129,11 +158,15 @@ func TestDiscoverOpenCodeV24WaitsForModelVariants(t *testing.T) {
 				}
 			}))
 			defer server.Close()
+			version := tc.version
+			if version == "" {
+				version = "2.4.3"
+			}
 			fake := filepath.Join(t.TempDir(), "opencode")
 			writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
 [ "$1" = --standalone ] && [ "$2" = --version ] && shift
 case "$1" in
- --version) echo 'opencode v2.4.3' ;;
+ --version) echo 'opencode v%s' ;;
  api) echo '%s' ;;
  serve)
    [ "$*" = 'serve --stdio --hostname 127.0.0.1 --port 0' ] || exit 1
@@ -142,7 +175,7 @@ case "$1" in
    ;;
  *) exit 1 ;;
 esac
-`, cold, server.URL)))
+`, version, cold, server.URL)))
 			command := Command{Path: fake}
 			if tc.standalone {
 				command.Prefix = []string{"--standalone"}
@@ -252,14 +285,19 @@ func TestDiscoverOpenCodeModelContractsAndFallback(t *testing.T) {
 		{"unknown version keeps v1", "nightly", "", "1", "valid", "--version\nmodels --verbose\n", true},
 		{"version probe fails keeps v1", "", "", "1", "valid", "--version\nmodels --verbose\n", true},
 		{"v1 partial output", "1.18.31", "", "1", "partial", "--version\nmodels --verbose\n", true},
-		{"v2 malformed", "opencode v2.0.32", "{broken", "0", "", "--version\napi\nmodels\n", false},
-		{"v2 empty", "opencode v2.0.32", `{"location":{"directory":"/tmp"},"data":[]}`, "0", "", "--version\napi\nmodels\n", false},
-		{"v2 failure", "opencode v2.0.32", `{"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}`, "1", "", "--version\napi\nmodels\n", false},
+		{"v2 malformed", "opencode v2.0.32", "{broken", "0", "", "--version\nserve\nmodels\n", false},
+		{"v2 empty", "opencode v2.0.32", `{"location":{"directory":"/tmp"},"data":[]}`, "0", "", "--version\nserve\nmodels\n", false},
+		{"v2 failure", "opencode v2.0.32", `{"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}`, "1", "", "--version\nserve\nmodels\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			trace := filepath.Join(dir, "trace")
 			t.Setenv("OPENCODE_TEST_TRACE", trace)
+			status := http.StatusOK
+			if tc.apiExit != "0" {
+				status = http.StatusInternalServerError
+			}
+			endpoint := openCodeCatalogServer(t, tc.api, status)
 			fake := filepath.Join(dir, "opencode")
 			writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
 case "$1" in
@@ -269,10 +307,10 @@ case "$1" in
   [ -n "$version" ] || exit 1
   echo "$version"
   ;;
- api)
-  echo api >> "$OPENCODE_TEST_TRACE"
-  echo '%s'
-  exit %s
+ serve)
+  echo serve >> "$OPENCODE_TEST_TRACE"
+  echo '{"url":"%s"}'
+  cat >/dev/null
   ;;
  models)
   echo "$*" >> "$OPENCODE_TEST_TRACE"
@@ -287,7 +325,7 @@ case "$1" in
   ;;
  *) exit 1 ;;
 esac
-`, tc.version, tc.api, tc.apiExit, tc.verbose, tc.verbose)))
+`, tc.version, endpoint, tc.verbose, tc.verbose)))
 			catalog, err := ListModels(t.Context(), "opencode", Command{Path: fake})
 			models := catalog.Models
 			if err != nil || len(models) != 1 || models[0].ID != "p/m" ||
@@ -325,6 +363,22 @@ func TestDiscoverOpenCodeV2ModelsPreservesProfileAndLocation(t *testing.T) {
 			t.Setenv("OPENCODE_TEST_TRACE", trace)
 			t.Setenv("OPENCODE_TEST_PROFILE", "profile-environment")
 			t.Setenv("OPENCODE_TEST_VERSION", tc.version)
+			cwd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("location[directory]"); got != cwd {
+					t.Errorf("request location = %q, want %q", got, cwd)
+				}
+				if r.URL.Path == "/api/plugin" {
+					fmt.Fprint(w, `{"data":[{"id":"provider"}]}`)
+					return
+				}
+				fmt.Fprint(w, `{"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}`)
+			}))
+			defer server.Close()
+			t.Setenv("OPENCODE_TEST_ENDPOINT", server.URL)
 			fake := filepath.Join(dir, "wrapper")
 			writeTestExecutable(t, fake, []byte(`#!/bin/sh
 [ "$1" = profile ] && [ "$2" = test ] || exit 1
@@ -335,8 +389,13 @@ case "$1" in
 esac
 [ "$OPENCODE_TEST_PROFILE" = profile-environment ] || exit 1
 if [ "$1" = "--version" ]; then echo "opencode v$OPENCODE_TEST_VERSION"; exit 0; fi
-[ "$1" = api ] || exit 1
 printf '%s\n' "$@" >> "$OPENCODE_TEST_TRACE"
+if [ "$1" = serve ]; then
+ echo "{\"url\":\"$OPENCODE_TEST_ENDPOINT\"}"
+ cat >/dev/null
+ exit 0
+fi
+[ "$1" = api ] || exit 1
 if [ "${3%%\?*}" = /api/plugin ]; then
  echo '{"data":[{"id":"provider"}]}'
  exit 0
@@ -355,17 +414,12 @@ echo '{"location":{"directory":"/unused"},"data":[{"providerID":"p","id":"m","va
 				t.Fatal(err)
 			}
 			args := strings.Split(strings.TrimSpace(string(raw)), "\n")
-			cwd, err := os.Getwd()
-			if err != nil {
-				t.Fatal(err)
-			}
 			query := "?" + url.Values{"location[directory]": {cwd}}.Encode()
-			want := []string{"api", "GET", "/api/model" + query}
-			if tc.version == "2.4.3" {
-				want = append([]string{"api", "GET", "/api/plugin" + query}, want...)
-			}
-			if len(tc.connection) == 0 {
-				want = append(want, "--standalone")
+			// A selected server answers both reads; otherwise one private
+			// server does, without the runtime's --standalone flag.
+			want := []string{"api", "GET", "/api/plugin" + query, "api", "GET", "/api/model" + query}
+			if len(tc.connection) == 0 || tc.connection[0] == "--standalone" {
+				want = []string{"serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"}
 			}
 			if !reflect.DeepEqual(args, want) {
 				t.Fatalf("API args = %q, want %q", args, want)

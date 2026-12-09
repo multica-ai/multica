@@ -21,7 +21,12 @@ var openCodeColdCatalogVersion = semver{Major: 2, Minor: 4}
 
 // discoverOpenCodeV2Models returns the catalog and whether its readiness or
 // metadata could not be verified.
-func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command, version semver) ([]Model, bool) {
+//
+// Every 2.x reads the plugin inventory and the catalog from one server. 2.4+
+// needs it to wait for activation, and on all of them a failed model plugin
+// leaves /api/model answering with the remaining models, which only the
+// inventory reveals.
+func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command) ([]Model, bool) {
 	directory := runtimeCmd.probeDir
 	if directory == "" {
 		var err error
@@ -32,20 +37,16 @@ func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command, version s
 	}
 	query := "?" + url.Values{"location[directory]": {directory}}.Encode()
 	server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
+	// An explicitly selected server is shared by every request already.
 	get := func(ctx context.Context, path string) ([]byte, error) {
-		args := []string{"api", "GET", path + query}
-		if server == "" && !standalone {
-			args = append(args, "--standalone")
-		}
-		cmd := runtimeCmd.exec(ctx, args...)
+		cmd := runtimeCmd.exec(ctx, "api", "GET", path+query)
 		hideAgentWindow(cmd)
 		return outputOwned(cmd, runtimeCmd.logger)
 	}
 
-	waitsForPlugins := !version.lessThan(openCodeColdCatalogVersion)
-	if waitsForPlugins && server == "" {
+	if server == "" {
 		// Each `api --standalone` call starts a new server. Keep one private
-		// server alive so the model read sees the plugins the probe waited for.
+		// server alive so the model read sees the plugins the probe checked.
 		if standalone {
 			// `serve` is already private and does not take --standalone.
 			runtimeCmd.Prefix = slices.DeleteFunc(slices.Clone(runtimeCmd.Prefix), func(arg string) bool {
@@ -77,7 +78,7 @@ func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command, version s
 			return io.ReadAll(resp.Body)
 		}
 	}
-	incomplete := waitsForPlugins && !waitForOpenCodeCatalogPlugins(ctx, get)
+	incomplete := !waitForOpenCodeCatalogPlugins(ctx, get)
 	raw, err := get(ctx, "/api/model")
 	if err != nil {
 		return nil, true
