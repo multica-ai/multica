@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -40,10 +44,9 @@ func resolveDefaultClaudeConfigDir() string {
 	return filepath.Join(home, ".claude")
 }
 
-// claudeEncodedRootPrefixes returns strict encoded prefix boundaries
+// claudeEncodedRootPrefixes returns encoded candidate prefixes
 // ("<encoded-root>-") for both the raw and symlink-resolved forms of
-// workspacesRoot so a sibling directory with a shared prefix (e.g.
-// workspacesRoot + "2") can never match.
+// workspacesRoot. Encoding is lossy, so a match does not establish ownership.
 func claudeEncodedRootPrefixes(workspacesRoot string) []string {
 	if workspacesRoot == "" {
 		return nil
@@ -204,9 +207,103 @@ func claudeOrphanCandidates(
 		if latestMtime.After(cutoff) {
 			continue
 		}
+		if !claudeTranscriptDirectoryIsOwnedOrphan(ctx, fullPath, workspacesRoot) {
+			continue
+		}
 		orphans = append(orphans, fullPath)
 	}
 	return orphans
+}
+
+// Shared Claude storage also contains projects whose encoded paths collide with
+// Multica's prefix. Require recorded cwd evidence from every transcript before
+// deleting a whole directory; missing or ambiguous evidence retains it.
+func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspacesRoot string) bool {
+	root, err := util.ResolveSymlinks(workspacesRoot)
+	if err != nil {
+		return false
+	}
+	seenTranscript := false
+	checked := map[string]bool{}
+	// Bound inspection of large histories; exceeding the budget retains them.
+	remaining := int64(64 << 20)
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&linkedDirModes != 0 {
+			return errors.New("linked transcript entry")
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > remaining {
+			return errors.New("transcript inspection limit")
+		}
+		remaining -= info.Size()
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 64<<10), 1<<20)
+		foundCwd := false
+		for scanner.Scan() {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			var record struct {
+				Cwd string `json:"cwd"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+				return err
+			}
+			if record.Cwd == "" {
+				continue
+			}
+			foundCwd = true
+			if checked[record.Cwd] {
+				continue
+			}
+			if !filepath.IsAbs(record.Cwd) || encodeTranscriptCwd(filepath.Clean(record.Cwd)) != filepath.Base(dir) {
+				return errors.New("transcript cwd does not match project directory")
+			}
+			cwd, err := util.ResolveSymlinksBestEffort(record.Cwd)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, cwd)
+			if err != nil || !isPathWithin(root, cwd) {
+				return errors.New("transcript cwd outside workspaces")
+			}
+			parts := strings.Split(rel, string(filepath.Separator))
+			if len(parts) < 2 {
+				return errors.New("transcript cwd outside a task")
+			}
+			taskRoot := filepath.Join(root, parts[0], parts[1])
+			if _, err := os.Stat(taskRoot); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("task still exists or cannot be inspected")
+			}
+			checked[record.Cwd] = true
+		}
+		if err := scanner.Err(); err != nil {
+			return err
+		}
+		if !foundCwd {
+			return errors.New("transcript has no cwd evidence")
+		}
+		seenTranscript = true
+		return nil
+	})
+	return err == nil && seenTranscript
 }
 
 // PruneClaudeOrphanSessions removes bounded orphan Claude project transcript
