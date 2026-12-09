@@ -489,6 +489,25 @@ func IsSupportedType(agentType string) bool {
 	return false
 }
 
+// IsCloudRuntimeFamily reports whether the protocol family is executed only by
+// a server-side bridge and therefore has no locally launched CLI backend.
+//
+// Cloud-only families are valid runtime_profile.protocol_family values (the
+// runtime_profile CHECK constraint lists them; "substrate" added by migration 791)
+// but they have no backend in New(): a daemon must never try to launch them.
+// Their runs are claimed over the daemon HTTP boundary by a bridge that
+// registers itself with runtime_mode "cloud" — the registration seam for
+// profiles lives in internal/handler (upsertRuntimeWithProfile) and the
+// daemon-side skip in internal/daemon (appendProfileRuntimes).
+//
+// The managed qoder-runtime bridge is the closest precedent, but "qoder" is
+// deliberately NOT cloud-only here: the qoder CLI also runs locally
+// (qoderBackend), so a qoder protocol_family profile behaves like any other
+// local-capable profile. Only families with no local CLI belong here.
+func IsCloudRuntimeFamily(family string) bool {
+	return family == "substrate"
+}
+
 // resumeRejectionUndetectable lists the backends that cannot produce
 // Result.ResumeRejected at all. They scrape SessionID out of stream output and
 // have no rejection detection: no phrase match, no structured error code, no
@@ -596,6 +615,12 @@ func New(agentType string, cfg Config) (Backend, error) {
 		return &museappBackend{cfg: cfg}, nil
 	case "zcode":
 		return &zcodeBackend{cfg: cfg}, nil
+	case "substrate":
+		// substrate is a cloud-only family — a server-side bridge
+		// claims its runs over the daemon HTTP boundary. Fail closed here so a
+		// misrouted local launch names the actual cause instead of surfacing the
+		// generic "unknown agent type" error.
+		return nil, fmt.Errorf("agent type %q has no local backend: substrate runs are claimed by a server-side bridge (cloud runtime mode), not launched locally", "substrate")
 	default:
 		return nil, fmt.Errorf("unknown agent type: %q (supported: %s)", agentType, strings.Join(SupportedTypes, ", "))
 	}

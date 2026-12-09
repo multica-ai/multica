@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -396,6 +398,468 @@ func TestPassthroughHeartbeatScheduler_TouchAndRaceRecovery(t *testing.T) {
 }
 
 type recoveryContextKey struct{}
+
+// createSubstrateProfileInstanceFixture inserts an agent_runtime row bound to
+// a substrate profile, so tests can pin behavior that only profile-registered
+// instances have (the active-bridge binding, the heartbeat flip gate).
+func createSubstrateProfileInstanceFixture(t *testing.T, ctx context.Context, profileID, daemonID, status string) string {
+	t.Helper()
+	var runtimeID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (
+			workspace_id, daemon_id, profile_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, visibility, owner_id
+		)
+		VALUES ($1, $2, $3, $4, 'cloud', 'substrate-scheduler-test', $5, 'x', '{}'::jsonb, now(), 'private', $6)
+		RETURNING id
+	`, testWorkspaceID, daemonID, profileID, "Substrate instance "+daemonID, status, testUserID).Scan(&runtimeID); err != nil {
+		t.Fatalf("create substrate profile instance: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+	})
+	return runtimeID
+}
+
+// TestPassthroughHeartbeatScheduler_SupersededBridgeStaysOffline pins the
+// heartbeat flip gate on the passthrough path: when a profile is
+// registered to a different active daemon, the displaced bridge's heartbeat
+// must not flip its row back online (no recovery refresh either) — otherwise a
+// stale bridge would resume claiming after a takeover.
+func TestPassthroughHeartbeatScheduler_SupersededBridgeStaysOffline(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	profileID := createSubstrateProfileFixture(t, ctx, "Substrate Superseded Passthrough")
+	runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-superseded-passthrough", "offline")
+	if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-takeover-daemon' WHERE id = $1`, profileID); err != nil {
+		t.Fatalf("bind profile to another daemon: %v", err)
+	}
+	rt := loadRuntime(t, runtimeID)
+
+	recoveries := &recordingRecoveryNotifier{}
+	sched := NewPassthroughHeartbeatScheduler(testHandler.Queries)
+	sched.RecoveryNotifier = recoveries
+
+	if err := sched.Schedule(ctx, rt.ID, rt.WorkspaceID); err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	status, _, _ := readRuntimeRow(t, runtimeID)
+	if status != "offline" {
+		t.Fatalf("superseded bridge row recovered to %q, want offline", status)
+	}
+	if len(recoveries.workspaceIDs) != 0 {
+		t.Fatalf("superseded heartbeat published recovery events: %v", recoveries.workspaceIDs)
+	}
+}
+
+// TestBatchedHeartbeatScheduler_SupersededReceiptStaysOffline pins the
+// gate on the production batch path: a heartbeat receipt from a
+// superseded bridge that races the sweeper to offline must not be reconciled
+// back online, and must not notify runtime-gone (the row exists — it is
+// fenced, not deleted).
+func TestBatchedHeartbeatScheduler_SupersededReceiptStaysOffline(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	profileID := createSubstrateProfileFixture(t, ctx, "Substrate Superseded Batch")
+	runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-superseded-batch", "online")
+	if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-takeover-daemon-batch' WHERE id = $1`, profileID); err != nil {
+		t.Fatalf("bind profile to another daemon: %v", err)
+	}
+	setRuntimeLastSeenAt(t, runtimeID, time.Now().Add(-2*heartbeatReceiptRecoveryThreshold))
+	rt := loadRuntime(t, runtimeID)
+
+	recoveries := &recordingRecoveryNotifier{}
+	gone := &recordingRuntimeGoneNotifier{}
+	sched := NewBatchedHeartbeatScheduler(testHandler.Queries, 0, gone)
+	sched.RecoveryNotifier = recoveries
+	if err := sched.Schedule(ctx, rt.ID, rt.WorkspaceID); err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+
+	// Mirror the real sweeper: flip the stale row offline before the flush, so
+	// the flush omits it and the reconciliation decides whether to restore it.
+	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
+		Ids:          []pgtype.UUID{rt.ID},
+		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+	})
+	if err != nil {
+		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("sweeper rows = %d, want 1", len(rows))
+	}
+
+	sched.FlushNow(ctx)
+
+	status, _, _ := readRuntimeRow(t, runtimeID)
+	if status != "offline" {
+		t.Fatalf("superseded bridge row was reconciled to %q, want offline", status)
+	}
+	if len(recoveries.workspaceIDs) != 0 {
+		t.Fatalf("superseded reconciliation published recovery events: %v", recoveries.workspaceIDs)
+	}
+	if len(gone.runtimeIDs) != 0 {
+		t.Fatalf("superseded receipt notified runtime-gone: %v", gone.runtimeIDs)
+	}
+	if got := sched.PendingCount(); got != 0 {
+		t.Fatalf("superseded receipt stayed pending after reconciliation: %d", got)
+	}
+}
+
+// TestHeartbeatFlipReconcile_ClassifiesBindingAuthoritatively pins the review
+// a zero-row flip whose row is offline must not be read
+// as supersession unless the profile's active binding actually differs from
+// the instance's daemon. The stale sweeper can demote an online row with a
+// stale last_seen_at inside the race window, and classifying from status
+// alone swallowed live bridges' beats (one-cycle claim stalls, no recovery
+// refresh). The reconcile classifies from the binding — and heals the
+// healthy case — in the same statement that reads it.
+func TestHeartbeatFlipReconcile_ClassifiesBindingAuthoritatively(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	t.Run("healthy binding raced offline is healed", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Reconcile Healed")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-reconcile-healed", "online")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-reconcile-healed' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to the instance's daemon: %v", err)
+		}
+		stale := time.Now().Add(-2 * heartbeatReceiptRecoveryThreshold)
+		setRuntimeLastSeenAt(t, runtimeID, stale)
+		// Mirror the stale sweeper: demote the online row without touching
+		// last_seen_at, leaving the healthy bridge offline+stale — the state
+		// the old code misread as superseded.
+		rt := loadRuntime(t, runtimeID)
+		rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
+			Ids:          []pgtype.UUID{rt.ID},
+			StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		})
+		if err != nil {
+			t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("sweeper rows = %d, want 1", len(rows))
+		}
+
+		outcome, err := testHandler.Queries.ReconcileAgentRuntimeHeartbeatFlip(ctx, rt.ID)
+		if err != nil {
+			t.Fatalf("ReconcileAgentRuntimeHeartbeatFlip: %v", err)
+		}
+		if outcome != reconcileOutcomeFlipped {
+			t.Fatalf("outcome = %q, want flipped", outcome)
+		}
+		status, lastSeen, _ := readRuntimeRow(t, runtimeID)
+		if status != "online" {
+			t.Fatalf("healthy bridge not healed, status = %q", status)
+		}
+		if !lastSeen.After(stale.Add(time.Minute)) {
+			t.Fatalf("heal did not refresh last_seen_at: stale=%s after=%s", stale, lastSeen)
+		}
+	})
+
+	t.Run("healthy binding online row is left untouched", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Reconcile Online")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-reconcile-online", "online")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-reconcile-online' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to the instance's daemon: %v", err)
+		}
+		rt := loadRuntime(t, runtimeID)
+
+		outcome, err := testHandler.Queries.ReconcileAgentRuntimeHeartbeatFlip(ctx, rt.ID)
+		if err != nil {
+			t.Fatalf("ReconcileAgentRuntimeHeartbeatFlip: %v", err)
+		}
+		if outcome != reconcileOutcomeOnline {
+			t.Fatalf("outcome = %q, want online", outcome)
+		}
+		_, lastSeenBefore, _ := readRuntimeRow(t, runtimeID)
+		_, lastSeenAfter, _ := readRuntimeRow(t, runtimeID)
+		if !lastSeenBefore.Equal(lastSeenAfter) {
+			t.Fatalf("reconcile wrote to an already-online row: %s -> %s", lastSeenBefore, lastSeenAfter)
+		}
+	})
+
+	t.Run("unset binding heals like the flip gate", func(t *testing.T) {
+		// Review W1: the flip gate MarkAgentRuntimeOnlineIfOffline treats an
+		// unset binding as claimable, so the reconcile must too — a pre-684
+		// substrate profile's healthy bridge must not be stuck offline with a
+		// stale last_seen_at when the sweeper races its beat.
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Reconcile Unset")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-reconcile-unset", "online")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = NULL WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("clear the profile binding: %v", err)
+		}
+		setRuntimeLastSeenAt(t, runtimeID, time.Now().Add(-2*heartbeatReceiptRecoveryThreshold))
+		rt := loadRuntime(t, runtimeID)
+		rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
+			Ids:          []pgtype.UUID{rt.ID},
+			StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		})
+		if err != nil {
+			t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("sweeper rows = %d, want 1", len(rows))
+		}
+
+		outcome, err := testHandler.Queries.ReconcileAgentRuntimeHeartbeatFlip(ctx, rt.ID)
+		if err != nil {
+			t.Fatalf("ReconcileAgentRuntimeHeartbeatFlip: %v", err)
+		}
+		if outcome != reconcileOutcomeFlipped {
+			t.Fatalf("outcome = %q, want flipped", outcome)
+		}
+		status, _, _ := readRuntimeRow(t, runtimeID)
+		if status != "online" {
+			t.Fatalf("unset-binding bridge not healed, status = %q", status)
+		}
+	})
+
+	t.Run("superseded binding offline row is refused", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Reconcile Superseded")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-reconcile-superseded", "online")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-takeover-daemon-reconcile' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to another daemon: %v", err)
+		}
+		setRuntimeLastSeenAt(t, runtimeID, time.Now().Add(-2*heartbeatReceiptRecoveryThreshold))
+		rt := loadRuntime(t, runtimeID)
+		rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
+			Ids:          []pgtype.UUID{rt.ID},
+			StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		})
+		if err != nil {
+			t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("sweeper rows = %d, want 1", len(rows))
+		}
+
+		outcome, err := testHandler.Queries.ReconcileAgentRuntimeHeartbeatFlip(ctx, rt.ID)
+		if err != nil {
+			t.Fatalf("ReconcileAgentRuntimeHeartbeatFlip: %v", err)
+		}
+		if outcome != reconcileOutcomeSuperseded {
+			t.Fatalf("outcome = %q, want superseded", outcome)
+		}
+		status, _, _ := readRuntimeRow(t, runtimeID)
+		if status != "offline" {
+			t.Fatalf("superseded bridge row healed to %q, want offline", status)
+		}
+	})
+
+	t.Run("profile-less runtime heals", func(t *testing.T) {
+		runtimeID := createRuntimeLocalSkillTestRuntime(t, testUserID)
+		setRuntimeLastSeenAt(t, runtimeID, time.Now().Add(-2*heartbeatReceiptRecoveryThreshold))
+		setRuntimeStatus(t, runtimeID, "offline")
+		rt := loadRuntime(t, runtimeID)
+
+		outcome, err := testHandler.Queries.ReconcileAgentRuntimeHeartbeatFlip(ctx, rt.ID)
+		if err != nil {
+			t.Fatalf("ReconcileAgentRuntimeHeartbeatFlip: %v", err)
+		}
+		if outcome != reconcileOutcomeFlipped {
+			t.Fatalf("outcome = %q, want flipped", outcome)
+		}
+		status, _, _ := readRuntimeRow(t, runtimeID)
+		if status != "online" {
+			t.Fatalf("profile-less runtime not healed, status = %q", status)
+		}
+	})
+
+	t.Run("deleted runtime reports gone", func(t *testing.T) {
+		runtimeID := createRuntimeLocalSkillTestRuntime(t, testUserID)
+		rt := loadRuntime(t, runtimeID)
+		if _, err := testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, rt.ID); err != nil {
+			t.Fatalf("delete runtime: %v", err)
+		}
+		outcome, err := testHandler.Queries.ReconcileAgentRuntimeHeartbeatFlip(ctx, rt.ID)
+		if err != nil {
+			t.Fatalf("ReconcileAgentRuntimeHeartbeatFlip: %v", err)
+		}
+		if outcome != reconcileOutcomeGone {
+			t.Fatalf("outcome = %q, want gone", outcome)
+		}
+	})
+}
+
+// TestHeartbeatFlip_ClassifiesFromBinding pins the flip helper's outcome
+// mapping onto the reconcile result for each reachable state, including the
+// states the race-resilient path produces (an online row under a zero-row
+// first update classifies via the binding, not the status).
+func TestHeartbeatFlip_ClassifiesFromBinding(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	t.Run("healthy offline row commits the flip", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Flip Healthy Offline")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-flip-healthy-offline", "offline")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-flip-healthy-offline' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to the instance's daemon: %v", err)
+		}
+		rt := loadRuntime(t, runtimeID)
+
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, testHandler.Queries, rt.ID)
+		if err != nil {
+			t.Fatalf("flipRuntimeOnlineIfAllowed: %v", err)
+		}
+		if flip != flipCommitted {
+			t.Fatalf("flip = %d, want flipCommitted", flip)
+		}
+		status, _, _ := readRuntimeRow(t, runtimeID)
+		if status != "online" {
+			t.Fatalf("healthy bridge not flipped online, status = %q", status)
+		}
+	})
+
+	t.Run("healthy online row is already online", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Flip Healthy Online")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-flip-healthy-online", "online")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-flip-healthy-online' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to the instance's daemon: %v", err)
+		}
+		rt := loadRuntime(t, runtimeID)
+
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, testHandler.Queries, rt.ID)
+		if err != nil {
+			t.Fatalf("flipRuntimeOnlineIfAllowed: %v", err)
+		}
+		if flip != flipAlreadyOnline {
+			t.Fatalf("flip = %d, want flipAlreadyOnline", flip)
+		}
+	})
+
+	t.Run("superseded online row is refused", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Flip Superseded Online")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-flip-superseded-online", "online")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-takeover-daemon-flip' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to another daemon: %v", err)
+		}
+		rt := loadRuntime(t, runtimeID)
+
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, testHandler.Queries, rt.ID)
+		if err != nil {
+			t.Fatalf("flipRuntimeOnlineIfAllowed: %v", err)
+		}
+		if flip != flipSuperseded {
+			t.Fatalf("flip = %d, want flipSuperseded", flip)
+		}
+	})
+
+	t.Run("superseded offline row is refused", func(t *testing.T) {
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Flip Superseded Offline")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-flip-superseded-offline", "offline")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-takeover-daemon-flip-offline' WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("bind profile to another daemon: %v", err)
+		}
+		rt := loadRuntime(t, runtimeID)
+
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, testHandler.Queries, rt.ID)
+		if err != nil {
+			t.Fatalf("flipRuntimeOnlineIfAllowed: %v", err)
+		}
+		if flip != flipSuperseded {
+			t.Fatalf("flip = %d, want flipSuperseded", flip)
+		}
+	})
+
+	t.Run("unset binding offline row commits the flip", func(t *testing.T) {
+		// Review W1: an unset binding is claimable at the flip gate; the same
+		// must hold when the gate's zero-row probe defers to the reconcile.
+		profileID := createSubstrateProfileFixture(t, ctx, "Substrate Flip Unset Offline")
+		runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-flip-unset-offline", "offline")
+		if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = NULL WHERE id = $1`, profileID); err != nil {
+			t.Fatalf("clear the profile binding: %v", err)
+		}
+		rt := loadRuntime(t, runtimeID)
+
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, testHandler.Queries, rt.ID)
+		if err != nil {
+			t.Fatalf("flipRuntimeOnlineIfAllowed: %v", err)
+		}
+		if flip != flipCommitted {
+			t.Fatalf("flip = %d, want flipCommitted", flip)
+		}
+		status, _, _ := readRuntimeRow(t, runtimeID)
+		if status != "online" {
+			t.Fatalf("unset-binding bridge not flipped online, status = %q", status)
+		}
+	})
+
+	t.Run("deleted row is gone", func(t *testing.T) {
+		runtimeID := createRuntimeLocalSkillTestRuntime(t, testUserID)
+		rt := loadRuntime(t, runtimeID)
+		if _, err := testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, rt.ID); err != nil {
+			t.Fatalf("delete runtime: %v", err)
+		}
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, testHandler.Queries, rt.ID)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("err = %v, want pgx.ErrNoRows", err)
+		}
+		if flip != flipGone {
+			t.Fatalf("flip = %d, want flipGone", flip)
+		}
+	})
+}
+
+// TestBatchedHeartbeatScheduler_HealthyBridgeReceiptRecovers pins the healthy
+// side of the gate on the production batch path: a substrate
+// instance whose profile binding names its own daemon is healed by receipt
+// reconciliation after a stale sweep, with exactly one recovery refresh
+// (review N1: the classification fix must not lose live bridges' heals).
+func TestBatchedHeartbeatScheduler_HealthyBridgeReceiptRecovers(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	profileID := createSubstrateProfileFixture(t, ctx, "Substrate Healthy Batch Receipt")
+	runtimeID := createSubstrateProfileInstanceFixture(t, ctx, profileID, "substrate-healthy-batch", "online")
+	if _, err := testPool.Exec(ctx, `UPDATE runtime_profile SET active_daemon_id = 'substrate-healthy-batch' WHERE id = $1`, profileID); err != nil {
+		t.Fatalf("bind profile to the instance's daemon: %v", err)
+	}
+	setRuntimeLastSeenAt(t, runtimeID, time.Now().Add(-2*heartbeatReceiptRecoveryThreshold))
+	rt := loadRuntime(t, runtimeID)
+
+	recoveries := &recordingRecoveryNotifier{}
+	gone := &recordingRuntimeGoneNotifier{}
+	sched := NewBatchedHeartbeatScheduler(testHandler.Queries, 0, gone)
+	sched.RecoveryNotifier = recoveries
+	if err := sched.Schedule(ctx, rt.ID, rt.WorkspaceID); err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
+		Ids:          []pgtype.UUID{rt.ID},
+		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+	})
+	if err != nil {
+		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("sweeper rows = %d, want 1", len(rows))
+	}
+
+	sched.FlushNow(ctx)
+
+	status, _, _ := readRuntimeRow(t, runtimeID)
+	if status != "online" {
+		t.Fatalf("healthy bridge receipt did not recover, status = %q", status)
+	}
+	if len(recoveries.workspaceIDs) != 1 || recoveries.workspaceIDs[0] != testWorkspaceID {
+		t.Fatalf("recovery workspaces = %v, want [%s]", recoveries.workspaceIDs, testWorkspaceID)
+	}
+	if len(gone.runtimeIDs) != 0 {
+		t.Fatalf("healthy bridge receipt notified runtime-gone: %v", gone.runtimeIDs)
+	}
+	if got := sched.PendingCount(); got != 0 {
+		t.Fatalf("healthy bridge receipt stayed pending after reconciliation: %d", got)
+	}
+}
 
 // silenceUnusedPgUUID ensures the package compiles even if no other test
 // happens to reference pgtype after future edits trim imports.

@@ -181,13 +181,24 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ProtocolFamily = family
-	if req.CommandName == "" {
-		writeError(w, http.StatusBadRequest, "command_name is required")
+	// cloud-only families (substrate) run on a server-side bridge,
+	// not on a local machine. Their profiles are created unscoped
+	// (daemon_id NULL) and command-less; the bridge registers the instance
+	// itself with runtime_mode "cloud" — see upsertRuntimeWithProfile.
+	isCloudFamily := agent.IsCloudRuntimeFamily(req.ProtocolFamily)
+	if isCloudFamily && req.DaemonID != "" {
+		writeError(w, http.StatusBadRequest, "a cloud runtime profile cannot be bound to a local machine; the server-side bridge registers its own instance")
 		return
 	}
-	if err := validateRuntimeProfileCommandName(req.CommandName); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	if !isCloudFamily {
+		if req.CommandName == "" {
+			writeError(w, http.StatusBadRequest, "command_name is required")
+			return
+		}
+		if err := validateRuntimeProfileCommandName(req.CommandName); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	fixedArgs, err := marshalFixedArgs(req.FixedArgs)
 	if err != nil {
@@ -201,33 +212,38 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 
 	// Older clients omit the machine. Prefer the caller's sole local machine;
 	// never guess between multiple machines owned by that caller.
-	req.DaemonID = strings.TrimSpace(req.DaemonID)
-	machineParams := db.ListRuntimeProfileMachinesParams{WorkspaceID: wsUUID}
-	if req.DaemonID != "" {
-		machineParams.DaemonID = strToText(req.DaemonID)
-	} else {
-		machineParams.OwnerID = member.UserID
-	}
-	machines, err := h.Queries.ListRuntimeProfileMachines(r.Context(), machineParams)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to resolve runtime profile machine")
-		return
-	}
-	if req.DaemonID == "" && len(machines) == 0 {
-		machines, err = h.Queries.ListRuntimeProfileMachines(r.Context(), db.ListRuntimeProfileMachinesParams{WorkspaceID: wsUUID})
+	// Cloud profiles skip this entirely: they have no machine.
+	profileDaemonID := pgtype.Text{}
+	if !isCloudFamily {
+		req.DaemonID = strings.TrimSpace(req.DaemonID)
+		machineParams := db.ListRuntimeProfileMachinesParams{WorkspaceID: wsUUID}
+		if req.DaemonID != "" {
+			machineParams.DaemonID = strToText(req.DaemonID)
+		} else {
+			machineParams.OwnerID = member.UserID
+		}
+		machines, err := h.Queries.ListRuntimeProfileMachines(r.Context(), machineParams)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to resolve runtime profile machine")
 			return
 		}
-	}
-	if len(machines) != 1 {
-		writeError(w, http.StatusBadRequest, "daemon_id must select a registered local machine; upgrade your client or pass daemon_id explicitly")
-		return
+		if req.DaemonID == "" && len(machines) == 0 {
+			machines, err = h.Queries.ListRuntimeProfileMachines(r.Context(), db.ListRuntimeProfileMachinesParams{WorkspaceID: wsUUID})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to resolve runtime profile machine")
+				return
+			}
+		}
+		if len(machines) != 1 {
+			writeError(w, http.StatusBadRequest, "daemon_id must select a registered local machine; upgrade your client or pass daemon_id explicitly")
+			return
+		}
+		profileDaemonID = machines[0]
 	}
 
 	profile, err := h.Queries.CreateRuntimeProfile(r.Context(), db.CreateRuntimeProfileParams{
 		WorkspaceID:    wsUUID,
-		DaemonID:       machines[0],
+		DaemonID:       profileDaemonID,
 		DisplayName:    req.DisplayName,
 		ProtocolFamily: req.ProtocolFamily,
 		RuntimeType:    req.RuntimeType,

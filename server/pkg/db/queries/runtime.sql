@@ -245,9 +245,36 @@ RETURNING id;
 -- Used on the offline→online transition (and on first heartbeat after
 -- registration). Writes status, last_seen_at, and updated_at because the
 -- status flip is a real state change and we want updated_at to reflect it.
+--
+-- a profile-registered runtime is
+-- superseded when its profile's active_daemon_id names a different daemon.
+-- A superseded bridge must not be revived by its own heartbeat, so the flip
+-- is gated: the profile row is read under FOR NO KEY UPDATE — the same lock
+-- the registration path holds while it persists the binding — so the read
+-- serializes against a concurrent takeover registration. Either the
+-- registration commits first and this flip is refused, or this flip commits
+-- first and the registration's fence check sees the flipped row online.
+-- Profile-less runtimes (profile_id IS NULL) and profiles whose binding is
+-- unset or matches the instance's daemon are unaffected. Callers that need
+-- to distinguish "already online" from "refused as superseded" re-read the
+-- row (see heartbeat_scheduler.go).
+WITH locked_profile AS (
+    SELECT p.active_daemon_id AS active_daemon_id,
+           (SELECT rt.daemon_id FROM agent_runtime rt WHERE rt.id = $1) AS instance_daemon_id
+    FROM runtime_profile p
+    WHERE p.id = (SELECT ar.profile_id FROM agent_runtime ar WHERE ar.id = $1)
+      AND p.workspace_id = (SELECT ar.workspace_id FROM agent_runtime ar WHERE ar.id = $1)
+    FOR NO KEY UPDATE OF p
+)
 UPDATE agent_runtime
 SET status = 'online', last_seen_at = now(), updated_at = now()
-WHERE id = $1
+WHERE agent_runtime.id = $1
+  AND NOT EXISTS (
+      SELECT 1
+      FROM locked_profile lp
+      WHERE lp.active_daemon_id IS NOT NULL
+        AND lp.active_daemon_id IS DISTINCT FROM lp.instance_daemon_id
+  )
 RETURNING *;
 
 -- name: MarkAgentRuntimeOnlineIfOffline :execrows
@@ -255,9 +282,94 @@ RETURNING *;
 -- The conditional update prevents concurrent stale heartbeat snapshots from
 -- publishing duplicate lifecycle refresh events after another beat already
 -- recovered the runtime.
+--
+-- same gate as
+-- MarkAgentRuntimeOnline — a superseded bridge's heartbeat must not flip its
+-- row online. The profile row is read under FOR NO KEY UPDATE, so the gate
+-- serializes against a concurrent takeover registration: the registration
+-- either commits first (refusal) or commits after seeing this row online
+-- (fence check). The 0-rows outcome is intentionally ambiguous; callers that
+-- care re-classify with ReconcileAgentRuntimeHeartbeatFlip below.
+WITH locked_profile AS (
+    SELECT p.active_daemon_id AS active_daemon_id,
+           (SELECT rt.daemon_id FROM agent_runtime rt WHERE rt.id = $1) AS instance_daemon_id
+    FROM runtime_profile p
+    WHERE p.id = (SELECT ar.profile_id FROM agent_runtime ar WHERE ar.id = $1)
+      AND p.workspace_id = (SELECT ar.workspace_id FROM agent_runtime ar WHERE ar.id = $1)
+    FOR NO KEY UPDATE OF p
+)
 UPDATE agent_runtime
 SET status = 'online', last_seen_at = now(), updated_at = now()
-WHERE id = $1 AND status <> 'online';
+WHERE agent_runtime.id = $1 AND status <> 'online'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM locked_profile lp
+      WHERE lp.active_daemon_id IS NOT NULL
+        AND lp.active_daemon_id IS DISTINCT FROM lp.instance_daemon_id
+  );
+
+-- name: ReconcileAgentRuntimeHeartbeatFlip :one
+-- Authoritative classification + heal for an ambiguous heartbeat flip
+--. A 0-rows outcome from MarkAgentRuntimeOnlineIfOffline
+-- is ambiguous between "already online", "refused as superseded", and
+-- "deleted" — and, since the stale sweeper can demote an online row with a
+-- stale last_seen_at, a fourth case: a HEALTHY bridge whose row raced offline
+-- between the caller's snapshot and the update (or between the update and the
+-- re-read). Classifying from the row status alone would swallow that beat:
+-- the bridge would stay offline for another full cycle with no
+-- heartbeat_recovery refresh, so a healthy row must be healed, not dropped.
+-- This single statement decides and heals atomically: the profile row is
+-- locked under FOR NO KEY UPDATE — the same lock registration holds while it
+-- persists the binding — so the binding it reads is authoritative, and a
+-- concurrent takeover either commits first (superseded) or after this write
+-- (its fence check sees the healed row online). Outcomes:
+--   gone       — the runtime row no longer exists
+--   superseded — the profile is bound to a different daemon; nothing written,
+--                the row stays offline
+--   flipped    — the binding matches or is unset: the row was offline and is
+--                healed online with a fresh last_seen_at (the flip gate
+--                MarkAgentRuntimeOnlineIfOffline treats an unset binding as
+--                claimable, so classification must treat it as claimable too —
+--                review W1: a pre-684 substrate profile's healthy bridge must
+--                not be stuck offline-and-unrefreshed when the sweeper races
+--                its beat)
+--   online     — the binding matches (or is unset) but nothing flipped: the
+--                row was already online, or a concurrent writer won the race
+--                mid-statement
+WITH instance AS (
+    SELECT rt.id AS instance_id, rt.profile_id, rt.workspace_id, rt.daemon_id
+    FROM agent_runtime rt
+    WHERE rt.id = $1
+), locked_profile AS (
+    SELECT p.active_daemon_id, p.id AS locked_profile_id
+    FROM runtime_profile p
+    WHERE p.id = (SELECT i.profile_id FROM instance i)
+      AND p.workspace_id = (SELECT i.workspace_id FROM instance i)
+    FOR NO KEY UPDATE
+), healed AS (
+    UPDATE agent_runtime r
+    SET status = 'online', last_seen_at = now(), updated_at = now()
+    WHERE r.id = $1
+      AND r.status <> 'online'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM locked_profile lp
+          WHERE lp.active_daemon_id IS NOT NULL
+            AND lp.active_daemon_id IS DISTINCT FROM (SELECT i.daemon_id FROM instance i)
+      )
+    RETURNING r.id
+)
+SELECT
+    CASE
+        WHEN NOT EXISTS (SELECT 1 FROM instance) THEN 'gone'
+        WHEN EXISTS (
+            SELECT 1 FROM locked_profile lp
+            WHERE lp.active_daemon_id IS NOT NULL
+              AND lp.active_daemon_id IS DISTINCT FROM (SELECT i.daemon_id FROM instance i)
+        ) THEN 'superseded'
+        WHEN EXISTS (SELECT 1 FROM healed) THEN 'flipped'
+        ELSE 'online'
+    END AS outcome;
 
 -- name: SetAgentRuntimeOffline :exec
 UPDATE agent_runtime

@@ -1939,6 +1939,7 @@ type RuntimeProfile struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	RuntimeType    string             `json:"runtime_type"`
 	DaemonID       pgtype.Text        `json:"daemon_id"`
+	ActiveDaemonID pgtype.Text        `json:"active_daemon_id"`
 }
 
 type RuntimeRateLimit struct {
