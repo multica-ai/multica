@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -30,6 +30,7 @@
 --   781_issue_origin_sharecrm_chat / 782_issue_origin_sharecrm_chat_validate
 --   782_issue_origin_sharecrm_chat / 783_issue_origin_sharecrm_chat_validate
 --   783_issue_origin_sharecrm_chat / 784_issue_origin_sharecrm_chat_validate
+--   786_issue_origin_sharecrm_chat / 787_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -107,25 +108,39 @@
 -- 781_issue_origin_sharecrm_chat /
 -- 782_issue_origin_sharecrm_chat_validate,
 -- 782_issue_origin_sharecrm_chat /
--- 783_issue_origin_sharecrm_chat_validate, or
+-- 783_issue_origin_sharecrm_chat_validate,
 -- 783_issue_origin_sharecrm_chat /
--- 784_issue_origin_sharecrm_chat_validate.
+-- 784_issue_origin_sharecrm_chat_validate, or
+-- 786_issue_origin_sharecrm_chat /
+-- 787_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
 -- this file, and it still runs 732-778 plus 779_comment_pinned_at,
 -- 780_comment_issue_pinned_idx, 781_comment_pinned_at_validate,
 -- 782_doc_position, 783_project_folder_parent,
--- 784_project_folder_parent_name_idx, and
--- 785_project_folder_drop_workspace_name_idx: the ledger key is the whole
+-- 784_project_folder_parent_name_idx,
+-- 785_project_folder_drop_workspace_name_idx, 786_issue_notify_cursor,
+-- 787_issue_notify_cursor_pending_idx,
+-- 788_issue_notify_cursor_workspace_idx,
+-- 789_agent_task_queue_agent_active_index, and
+-- 790_agent_task_queue_status_statistics: the ledger key is the whole
 -- filename, not the numeric prefix. The retired 779/780, 781/782, 782/783,
--- and 783/784 ShareCRM files are not on disk, so they do not run again.
+-- 783/784, and 786/787 ShareCRM files are not on disk, so they do not run
+-- again.
 -- 782_doc_position adds doc.position and doc_folder.position.
 -- 783_project_folder_parent adds project_folder.parent_id.
 -- 784_project_folder_parent_name_idx builds uq_project_folder_parent_name.
 -- 785_project_folder_drop_workspace_name_idx drops
--- uq_project_folder_workspace_name. Those filenames are not this pair.
+-- uq_project_folder_workspace_name. 786_issue_notify_cursor records
+-- per-issue agent turn notification settlement. 787 builds
+-- idx_issue_notify_cursor_pending_since. 788 builds
+-- idx_issue_notify_cursor_workspace_id. 789 builds
+-- idx_agent_task_queue_agent_active. 790 raises the ANALYZE sample on
+-- agent_task_queue. Those filenames are not this pair, and they are not
+-- 786_issue_origin_sharecrm_chat /
+-- 787_issue_origin_sharecrm_chat_validate.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 787 validates.
+-- catalog swap. Migration 792 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the

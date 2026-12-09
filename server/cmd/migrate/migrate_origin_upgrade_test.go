@@ -68,13 +68,16 @@ var historicalShareCRMOriginVersions = []string{
 	"783_issue_origin_sharecrm_chat_validate",
 	"783_issue_origin_sharecrm_chat",
 	"784_issue_origin_sharecrm_chat_validate",
+	"786_issue_origin_sharecrm_chat",
+	"787_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter742 are upstream 743-778, upstream pinned-comment files
 // 779_comment_pinned_at, 780_comment_issue_pinned_idx, and
 // 781_comment_pinned_at_validate, upstream 782_doc_position, upstream
-// 783-785 nested project folders, plus the ShareCRM pair this release ships
-// (786/787). Recorded-key upgrades skip them while
+// 783-785 nested project folders, upstream 786-790 issue notification
+// cursors and the per-agent active task index, plus the ShareCRM pair this
+// release ships (791/792). Recorded-key upgrades skip them while
 // building the previous schema, so the upgrade step is what applies them.
 // A database that already recorded 743_issue_origin_sharecrm_chat still runs
 // 743_issue_blocker, one
@@ -130,15 +133,20 @@ var migrationsAfter742 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter753 are the files after the 754/755 ShareCRM tip: upstream
 // 754-778, including 756_task_transcript_purge and
 // 762_issue_blocker_stage_covers_manual, upstream 779_comment_pinned_at and
 // 780_comment_issue_pinned_idx, plus the ShareCRM pair this release ships
-// (786/787).
+// (791/792).
 var migrationsAfter753 = []string{
 	"754_issue_stage_blockers_skip_top_level",
 	"755_task_usage_hourly_rollup_hour_key",
@@ -172,13 +180,18 @@ var migrationsAfter753 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter755 are the files after the ShareCRM tip recorded as 756/757.
 // Upstream reused 756 for the run-log purge, 757-761 for auth hardening, and
-// 762 for the stage-covered blocker view. 786/787 are the ShareCRM pair this
+// 762 for the stage-covered blocker view. 791/792 are the ShareCRM pair this
 // release ships.
 var migrationsAfter755 = []string{
 	"756_task_transcript_purge",
@@ -211,15 +224,20 @@ var migrationsAfter755 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter756 are the files after the previous ShareCRM tip (upstream
 // through 756, ShareCRM recorded as 757/758). Upstream reused 757-761 for
 // verification lockout, sealed agent secrets, the data-encryption key, and
 // tool-detail visibility, and 762 for the stage-covered blocker view.
-// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 786/787 are the ShareCRM pair this release ships.
+// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 791/792 are the ShareCRM pair this release ships.
 var migrationsAfter756 = []string{
 	"757_verification_code_hash_and_lockout",
 	"758_verification_code_lockout_email_idx",
@@ -250,14 +268,19 @@ var migrationsAfter756 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter761 are the files after the PR #59 ShareCRM tip: upstream
 // through 761, ShareCRM recorded as 762/763. Upstream reused 762 for
 // effective_issue_blocker stage coverage and 763 for workspace_object_purge.
-// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 786/787 are the ShareCRM pair this release ships.
+// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 791/792 are the ShareCRM pair this release ships.
 var migrationsAfter761 = []string{
 	"762_issue_blocker_stage_covers_manual",
 	"763_workspace_object_purge",
@@ -283,13 +306,18 @@ var migrationsAfter761 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter762 are the files after the previous ShareCRM tip (PR #60):
 // upstream through 762, ShareCRM recorded as 763/764. Upstream reused 763 for
-// workspace_object_purge. Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 786/787 are the ShareCRM pair this release ships.
+// workspace_object_purge. Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 791/792 are the ShareCRM pair this release ships.
 var migrationsAfter762 = []string{
 	"763_workspace_object_purge",
 	"764_account_deletion",
@@ -314,15 +342,20 @@ var migrationsAfter762 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter763 are the files after the previous ShareCRM tip: upstream
 // through 763, ShareCRM recorded as 764_issue_origin_sharecrm_chat /
 // 765_issue_origin_sharecrm_chat_validate. Upstream reused 764-778 for
 // account deletion, its lookup indexes, workspace.deletion_pending_at, and
-// agent_task_queue.first_dispatched_at. 786/787 are the ShareCRM pair this
+// agent_task_queue.first_dispatched_at. 791/792 are the ShareCRM pair this
 // release ships.
 var migrationsAfter763 = []string{
 	"764_account_deletion",
@@ -347,8 +380,13 @@ var migrationsAfter763 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 func TestIssueOriginUpgradeLedgerPaths(t *testing.T) {
@@ -547,6 +585,8 @@ func TestEmptyDatabaseUpgradeAllowsChannelOriginsAndIsIdempotent(t *testing.T) {
 	assertLedger(t, ctx, pool, "783_issue_origin_sharecrm_chat_validate", false)
 	assertLedger(t, ctx, pool, "783_issue_origin_sharecrm_chat", false)
 	assertLedger(t, ctx, pool, "784_issue_origin_sharecrm_chat_validate", false)
+	assertLedger(t, ctx, pool, "786_issue_origin_sharecrm_chat", false)
+	assertLedger(t, ctx, pool, "787_issue_origin_sharecrm_chat_validate", false)
 	assertLedger(t, ctx, pool, "735_issue_origin_sharecrm_chat", false)
 	assertLedger(t, ctx, pool, "736_issue_origin_sharecrm_chat_validate", false)
 	assertLedger(t, ctx, pool, "735_task_usage_hourly_squad_col", true)
@@ -633,6 +673,7 @@ func TestEmptyDatabaseUpgradeAllowsChannelOriginsAndIsIdempotent(t *testing.T) {
 	assertPinnedCommentShape(t, ctx, pool)
 	assertDocPositionColumns(t, ctx, pool)
 	assertNestedProjectFolders(t, ctx, pool)
+	assertNotifyCursorAndActiveTaskIndex(t, ctx, pool)
 
 	var before int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&before); err != nil {
@@ -688,8 +729,8 @@ func TestCurrentShareCRMReleaseUpgradesWithoutRebuildingRateLimit(t *testing.T) 
 	before := snapshotOrigins(t, ctx, pool)
 	files := realMigrationFiles(t, []string{
 		"673_runtime_rate_limit",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -727,8 +768,8 @@ func TestCurrentShareCRMReleaseUpgradesWithoutRebuildingRateLimit(t *testing.T) 
 	assertLedger(t, ctx, pool, "704_issue_origin_sharecrm_chat_validate", true)
 	assertLedger(t, ctx, pool, "743_issue_origin_sharecrm_chat", true)
 	assertLedger(t, ctx, pool, "744_issue_origin_sharecrm_chat_validate", true)
-	assertLedger(t, ctx, pool, "786_issue_origin_sharecrm_chat", true)
-	assertLedger(t, ctx, pool, "787_issue_origin_sharecrm_chat_validate", true)
+	assertLedger(t, ctx, pool, "791_issue_origin_sharecrm_chat", true)
+	assertLedger(t, ctx, pool, "792_issue_origin_sharecrm_chat_validate", true)
 }
 
 func TestPreSyncShareCRMSchemaUpgradesThroughProjectFolders(t *testing.T) {
@@ -758,8 +799,8 @@ func TestPreSyncShareCRMSchemaUpgradesThroughProjectFolders(t *testing.T) {
 	files := realMigrationFiles(t, []string{
 		"681_project_folder",
 		"682_project_folder_name_idx",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -808,8 +849,8 @@ func TestPreSyncShareCRMSchemaUpgradesThroughProjectFolders(t *testing.T) {
 		"682_project_folder_name_idx",
 		"683_issue_origin_sharecrm_chat",
 		"684_issue_origin_sharecrm_chat_validate",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -839,8 +880,8 @@ func TestRetiredShareCRMWidenValidatesOnNextMigrate(t *testing.T) {
 	if err := runMigrations(ctx, pool, runOptions{
 		Direction: "up",
 		Files: realMigrationFiles(t, []string{
-			"786_issue_origin_sharecrm_chat",
-			"787_issue_origin_sharecrm_chat_validate",
+			"791_issue_origin_sharecrm_chat",
+			"792_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -853,8 +894,8 @@ func TestRetiredShareCRMWidenValidatesOnNextMigrate(t *testing.T) {
 	assertLedger(t, ctx, pool, "682_issue_origin_sharecrm_chat_validate", false)
 	assertLedger(t, ctx, pool, "683_issue_origin_sharecrm_chat", false)
 	assertLedger(t, ctx, pool, "684_issue_origin_sharecrm_chat_validate", false)
-	assertLedger(t, ctx, pool, "786_issue_origin_sharecrm_chat", true)
-	assertLedger(t, ctx, pool, "787_issue_origin_sharecrm_chat_validate", true)
+	assertLedger(t, ctx, pool, "791_issue_origin_sharecrm_chat", true)
+	assertLedger(t, ctx, pool, "792_issue_origin_sharecrm_chat_validate", true)
 }
 
 func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
@@ -906,8 +947,8 @@ func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
 	files := realMigrationFiles(t, []string{
 		"683_entitlement_feature_attempt",
 		"684_entitlement_feature_attempt_scope_idx",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -946,8 +987,8 @@ func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
 		"684_entitlement_feature_attempt_scope_idx",
 		"685_issue_origin_sharecrm_chat",
 		"686_issue_origin_sharecrm_chat_validate",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -957,7 +998,7 @@ func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
 // fork tip: ShareCRM origin filenames 685/686 are recorded, the origin check
 // is validated, and runtime_rate_limit keeps its OID and row. This merge
 // records upstream docs 685-694 and inbox 695/696 under different filenames
-// and re-applies the ShareCRM widen as 786/787 without swapping the check.
+// and re-applies the ShareCRM widen as 791/792 without swapping the check.
 // Inbox migrations run while sharecrm_chat rows and new writes still succeed.
 func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 	ctx, pool, schema := newOriginSandbox(t)
@@ -1016,8 +1057,8 @@ func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 		"694_doc_version_workspace_idx",
 		"695_inbox_item_returned_at",
 		"696_inbox_item_active_shown_idx",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -1063,8 +1104,8 @@ func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 		"694_doc_version_workspace_idx",
 		"695_inbox_item_returned_at",
 		"696_inbox_item_active_shown_idx",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 		"673_runtime_rate_limit",
 	} {
 		assertLedger(t, ctx, pool, version, true)
@@ -1075,7 +1116,7 @@ func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 // origin filenames 695/696 are already recorded and the origin check is
 // validated. Upstream inbox migrations now use 695/696, so they must run
 // while existing sharecrm_chat rows and new ShareCRM writes still succeed.
-// The renamed tail 786/787 records itself and does not swap that check.
+// The renamed tail 791/792 records itself and does not swap that check.
 func TestShareCRM695696UpgradesThroughInbox(t *testing.T) {
 	ctx, pool, schema := newOriginSandbox(t)
 	prepareShareCRMIssue(t, ctx, pool, true)
@@ -1137,8 +1178,8 @@ func TestShareCRM695696UpgradesThroughInbox(t *testing.T) {
 	tail := runOptions{
 		Direction: "up",
 		Files: realMigrationFiles(t, []string{
-			"786_issue_origin_sharecrm_chat",
-			"787_issue_origin_sharecrm_chat_validate",
+			"791_issue_origin_sharecrm_chat",
+			"792_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1160,8 +1201,8 @@ func TestShareCRM695696UpgradesThroughInbox(t *testing.T) {
 		"696_issue_origin_sharecrm_chat_validate",
 		"695_inbox_item_returned_at",
 		"696_inbox_item_active_shown_idx",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 		"685_docs",
 		"694_doc_version_workspace_idx",
 	} {
@@ -1224,8 +1265,8 @@ func TestPureUpstreamValidatedOriginGainsDocsAndShareCRM(t *testing.T) {
 			"694_doc_version_workspace_idx",
 			"695_inbox_item_returned_at",
 			"696_inbox_item_active_shown_idx",
-			"786_issue_origin_sharecrm_chat",
-			"787_issue_origin_sharecrm_chat_validate",
+			"791_issue_origin_sharecrm_chat",
+			"792_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1252,8 +1293,8 @@ func TestPureUpstreamValidatedOriginGainsDocsAndShareCRM(t *testing.T) {
 	assertLedger(t, ctx, pool, "685_docs", true)
 	assertLedger(t, ctx, pool, "695_inbox_item_returned_at", true)
 	assertLedger(t, ctx, pool, "696_inbox_item_active_shown_idx", true)
-	assertLedger(t, ctx, pool, "786_issue_origin_sharecrm_chat", true)
-	assertLedger(t, ctx, pool, "787_issue_origin_sharecrm_chat_validate", true)
+	assertLedger(t, ctx, pool, "791_issue_origin_sharecrm_chat", true)
+	assertLedger(t, ctx, pool, "792_issue_origin_sharecrm_chat_validate", true)
 	assertIndexValid(t, ctx, pool, "idx_inbox_active_shown")
 	assertLedger(t, ctx, pool, "685_issue_origin_sharecrm_chat", false)
 	assertLedger(t, ctx, pool, "686_issue_origin_sharecrm_chat_validate", false)
@@ -1263,7 +1304,7 @@ func TestPureUpstreamValidatedOriginGainsDocsAndShareCRM(t *testing.T) {
 // ShareCRM origin filenames 697/698 are already recorded and the origin
 // check is validated. Upstream now uses 697/698 for autopilot_run's
 // idempotency key and its unique index, 699-702 for the guest role and
-// member_search_access, and the ShareCRM widen continues as 786/787.
+// member_search_access, and the ShareCRM widen continues as 791/792.
 // The new tail must not swap a check that already allows sharecrm_chat,
 // and the retired ledger keys stay beside the new filenames.
 func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
@@ -1315,8 +1356,8 @@ func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
 			"700_member_search_access",
 			"701_member_search_access_pkey_index",
 			"702_member_search_access_pkey",
-			"786_issue_origin_sharecrm_chat",
-			"787_issue_origin_sharecrm_chat_validate",
+			"791_issue_origin_sharecrm_chat",
+			"792_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1366,8 +1407,8 @@ func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
 		"702_member_search_access_pkey",
 		"703_issue_origin_sharecrm_chat",
 		"704_issue_origin_sharecrm_chat_validate",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -1378,7 +1419,7 @@ func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
 // check is validated. Upstream now uses 703-707 for doc_comment, 708/709
 // for the attachment workspace size index, and 710 for
 // autopilot_quota_period.rejection_notified_limit. The ShareCRM widen
-// continues as 786/787 and must not swap a check that already allows
+// continues as 791/792 and must not swap a check that already allows
 // sharecrm_chat. The retired ledger keys stay beside the new filenames.
 // An existing runtime_rate_limit keeps its OID and row.
 func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
@@ -1443,8 +1484,8 @@ func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
 			"708_attachment_workspace_size_idx",
 			"709_drop_attachment_workspace_index",
 			"710_autopilot_quota_limit_notice",
-			"786_issue_origin_sharecrm_chat",
-			"787_issue_origin_sharecrm_chat_validate",
+			"791_issue_origin_sharecrm_chat",
+			"792_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1500,8 +1541,8 @@ func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
 		"708_attachment_workspace_size_idx",
 		"709_drop_attachment_workspace_index",
 		"710_autopilot_quota_limit_notice",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 		"673_runtime_rate_limit",
 	} {
 		assertLedger(t, ctx, pool, version, true)
@@ -1511,7 +1552,7 @@ func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
 // TestShareCRM711712UpgradesThroughDashboardRange is an older fork tip.
 // ShareCRM origin filenames 711/712 are already recorded and the origin
 // check is validated. Upstream now uses 711/712 for dashboard_range_view and
-// uq_dashboard_range_view_scope. The ShareCRM widen continues as 786/787 and
+// uq_dashboard_range_view_scope. The ShareCRM widen continues as 791/792 and
 // must not swap a check that already allows sharecrm_chat. The retired
 // ledger keys stay beside the new filenames.
 func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
@@ -1536,8 +1577,8 @@ func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
 		Files: realMigrationFiles(t, []string{
 			"711_dashboard_range_view",
 			"712_dashboard_range_view_scope_idx",
-			"786_issue_origin_sharecrm_chat",
-			"787_issue_origin_sharecrm_chat_validate",
+			"791_issue_origin_sharecrm_chat",
+			"792_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1561,8 +1602,8 @@ func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
 		"712_issue_origin_sharecrm_chat_validate",
 		"711_dashboard_range_view",
 		"712_dashboard_range_view_scope_idx",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -1574,7 +1615,7 @@ func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
 // 733_issue_origin_sharecrm_chat_validate. Upstream reused 732-734 for
 // comment idempotency receipts and 735-742 for task_usage_hourly squad
 // attribution. Those files must run, and so must upstream 743-755. The new
-// ShareCRM filenames 786/787 must record themselves without swapping the
+// ShareCRM filenames 791/792 must record themselves without swapping the
 // origin check, and a second upgrade must leave the ledger and the OID
 // alone. The 735/736, 743/744, 754/755, and 756/757 ShareCRM filenames are
 // not on this database.
@@ -1623,6 +1664,8 @@ func TestPreviousShareCRMTipUpgradesThroughCommentIdempotency(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1632,7 +1675,7 @@ func TestPreviousShareCRMTipUpgradesThroughCommentIdempotency(t *testing.T) {
 // origin pair is recorded as 735_issue_origin_sharecrm_chat /
 // 736_issue_origin_sharecrm_chat_validate. Upstream then reused 735-742 for
 // squad usage. Those files must still run, and so must upstream 743-755.
-// 786/787 must be a no-op for an origin check that already allows
+// 791/792 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 735/736 keys stay in the ledger. The
 // 743/744, 754/755, and 756/757 ShareCRM filenames are not on this database.
 func TestRecordedShareCRM735736UpgradesThroughSquadUsage(t *testing.T) {
@@ -1677,6 +1720,8 @@ func TestRecordedShareCRM735736UpgradesThroughSquadUsage(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1685,7 +1730,7 @@ func TestRecordedShareCRM735736UpgradesThroughSquadUsage(t *testing.T) {
 // recorded both retired ShareCRM pairs: 732/733 from the post-#49 tip and
 // 735/736 from the unmerged PR #50 tip, including comment idempotency
 // 732-734. Squad usage 735-742 and upstream 743-755 still apply under their
-// own filenames, and 786/787 does not rebuild the origin check. The 743/744,
+// own filenames, and 791/792 does not rebuild the origin check. The 743/744,
 // 754/755, and 756/757 ShareCRM filenames are not on this database.
 func TestRecordedShareCRM732And735UpgradesThroughSquadUsage(t *testing.T) {
 	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
@@ -1729,6 +1774,8 @@ func TestRecordedShareCRM732And735UpgradesThroughSquadUsage(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1737,7 +1784,7 @@ func TestRecordedShareCRM732And735UpgradesThroughSquadUsage(t *testing.T) {
 // tip: upstream through 742 is applied, and the ShareCRM origin pair is
 // recorded as 743_issue_origin_sharecrm_chat /
 // 744_issue_origin_sharecrm_chat_validate. Upstream then reused 743-755.
-// Those files must still run. 786/787 must be a no-op for an origin check
+// Those files must still run. 791/792 must be a no-op for an origin check
 // that already allows sharecrm_chat, and the retired 743/744 keys stay.
 // The 754/755 and 756/757 ShareCRM filenames are not on this database.
 func TestRecordedShareCRM743744UpgradesThroughBlockers(t *testing.T) {
@@ -1773,6 +1820,8 @@ func TestRecordedShareCRM743744UpgradesThroughBlockers(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1780,7 +1829,7 @@ func TestRecordedShareCRM743744UpgradesThroughBlockers(t *testing.T) {
 // TestRecordedShareCRM732735743UpgradesThroughBlockers is a database that
 // recorded retired ShareCRM pairs 732/733, 735/736, and 743/744. Comment
 // idempotency, squad usage, and upstream 743-755 were not applied under
-// their own filenames. Each of those files still runs, and 786/787 does not
+// their own filenames. Each of those files still runs, and 791/792 does not
 // rebuild the origin check. The 754/755 ShareCRM filenames are not on this
 // database.
 func TestRecordedShareCRM732735743UpgradesThroughBlockers(t *testing.T) {
@@ -1828,6 +1877,8 @@ func TestRecordedShareCRM732735743UpgradesThroughBlockers(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1837,7 +1888,7 @@ func TestRecordedShareCRM732735743UpgradesThroughBlockers(t *testing.T) {
 // origin pair is recorded as 754_issue_origin_sharecrm_chat /
 // 755_issue_origin_sharecrm_chat_validate. Upstream then reused 754/755 for
 // the top-level blocker skip and the hourly usage rollup. Those files must
-// still run, and so does 756_task_transcript_purge. 786/787 must be a no-op
+// still run, and so does 756_task_transcript_purge. 791/792 must be a no-op
 // for an origin check that already allows sharecrm_chat, and the retired
 // 754/755 keys stay. The retired 756/757 ShareCRM filenames are not on this
 // database.
@@ -1874,6 +1925,8 @@ func TestRecordedShareCRM754755UpgradesThroughStageBlockers(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1881,8 +1934,8 @@ func TestRecordedShareCRM754755UpgradesThroughStageBlockers(t *testing.T) {
 // TestRecordedShareCRM732735743754UpgradesThroughStageBlockers is a database
 // that recorded every retired ShareCRM pair from this fork, including
 // 756/757. Comment idempotency, squad usage, upstream 743-756 (including
-// 756_task_transcript_purge), and the new ShareCRM filenames 786/787 still
-// run, and 786/787 does not rebuild the origin check.
+// 756_task_transcript_purge), and the new ShareCRM filenames 791/792 still
+// run, and 791/792 does not rebuild the origin check.
 func TestRecordedShareCRM732735743754UpgradesThroughStageBlockers(t *testing.T) {
 	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
 		database: "origin_prev_732_735_743_754",
@@ -1921,7 +1974,7 @@ func TestRecordedShareCRM732735743754UpgradesThroughStageBlockers(t *testing.T) 
 // origin pair is recorded as 756_issue_origin_sharecrm_chat /
 // 757_issue_origin_sharecrm_chat_validate. Upstream then reused 756 for
 // agent_task_queue transcript purge columns. That file must still run.
-// 786/787 must be a no-op for an origin check that already allows
+// 791/792 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 756/757 keys stay.
 func TestRecordedShareCRM756757UpgradesThroughTranscriptPurge(t *testing.T) {
 	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
@@ -1956,6 +2009,8 @@ func TestRecordedShareCRM756757UpgradesThroughTranscriptPurge(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -1965,7 +2020,7 @@ func TestRecordedShareCRM756757UpgradesThroughTranscriptPurge(t *testing.T) {
 // origin pair is recorded as 757_issue_origin_sharecrm_chat /
 // 758_issue_origin_sharecrm_chat_validate. Upstream then reused 757-761 for
 // verification lockout, sealed agent secrets, the data-encryption key, and
-// tool-detail visibility. Those files must still run. 786/787 must be a
+// tool-detail visibility. Those files must still run. 791/792 must be a
 // no-op for an origin check that already allows sharecrm_chat, and the
 // retired 757/758 keys stay.
 func TestRecordedShareCRM757758UpgradesThroughAuthHardening(t *testing.T) {
@@ -2001,6 +2056,8 @@ func TestRecordedShareCRM757758UpgradesThroughAuthHardening(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2010,7 +2067,7 @@ func TestRecordedShareCRM757758UpgradesThroughAuthHardening(t *testing.T) {
 // recorded as 762_issue_origin_sharecrm_chat /
 // 763_issue_origin_sharecrm_chat_validate. Upstream then reused 762 for the
 // stage-covered manual blocker view and 763 for workspace_object_purge. Those
-// files must still run. 786/787 must be a no-op for an origin check that
+// files must still run. 791/792 must be a no-op for an origin check that
 // already allows sharecrm_chat, and the retired 762/763 keys stay. The
 // PR #60 filenames 763_issue_origin_sharecrm_chat /
 // 764_issue_origin_sharecrm_chat_validate are not on this database.
@@ -2047,6 +2104,8 @@ func TestRecordedShareCRM762763UpgradesThroughStageCoversManual(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2056,7 +2115,7 @@ func TestRecordedShareCRM762763UpgradesThroughStageCoversManual(t *testing.T) {
 // origin pair is recorded as 763_issue_origin_sharecrm_chat /
 // 764_issue_origin_sharecrm_chat_validate. Upstream then reused 763 for
 // workspace_object_purge. That file must still run, and so must upstream
-// 764-778 under their account-deletion filenames. 786/787 must be a no-op
+// 764-778 under their account-deletion filenames. 791/792 must be a no-op
 // for an origin check that already allows sharecrm_chat, and the retired
 // 763/764 keys stay.
 func TestRecordedShareCRM763764UpgradesThroughWorkspaceObjectPurge(t *testing.T) {
@@ -2092,6 +2151,8 @@ func TestRecordedShareCRM763764UpgradesThroughWorkspaceObjectPurge(t *testing.T)
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2101,7 +2162,7 @@ func TestRecordedShareCRM763764UpgradesThroughWorkspaceObjectPurge(t *testing.T)
 // is recorded as 764_issue_origin_sharecrm_chat /
 // 765_issue_origin_sharecrm_chat_validate. Upstream then reused 764-778 for
 // account deletion, its lookup indexes, workspace.deletion_pending_at, and
-// agent_task_queue.first_dispatched_at. Those files must still run. 786/787
+// agent_task_queue.first_dispatched_at. Those files must still run. 791/792
 // must be a no-op for an origin check that already allows sharecrm_chat, and
 // the retired 764/765 keys stay.
 func TestRecordedShareCRM764765UpgradesThroughAccountDeletion(t *testing.T) {
@@ -2137,6 +2198,8 @@ func TestRecordedShareCRM764765UpgradesThroughAccountDeletion(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2145,7 +2208,7 @@ func TestRecordedShareCRM764765UpgradesThroughAccountDeletion(t *testing.T) {
 // upstream through 778, ShareCRM recorded as 779_issue_origin_sharecrm_chat /
 // 780_issue_origin_sharecrm_chat_validate. Upstream reused 779/780 for
 // comment.pinned_at and comment_issue_pinned_idx, and 781 validates
-// comment_pinned_consistency. 786/787 are the ShareCRM pair this release ships.
+// comment_pinned_consistency. 791/792 are the ShareCRM pair this release ships.
 var migrationsAfter778 = []string{
 	"779_comment_pinned_at",
 	"780_comment_issue_pinned_idx",
@@ -2154,8 +2217,13 @@ var migrationsAfter778 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM779780UpgradesThroughPinnedComments is the previous
@@ -2163,7 +2231,7 @@ var migrationsAfter778 = []string{
 // is recorded as 779_issue_origin_sharecrm_chat /
 // 780_issue_origin_sharecrm_chat_validate. Upstream then reused 779 for
 // comment.pinned_at and 780 for comment_issue_pinned_idx. Those files must
-// still run. 786/787 must be a no-op for an origin check that already allows
+// still run. 791/792 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 779/780 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM779780UpgradesThroughPinnedComments(t *testing.T) {
@@ -2199,6 +2267,8 @@ func TestRecordedShareCRM779780UpgradesThroughPinnedComments(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2208,15 +2278,20 @@ func TestRecordedShareCRM779780UpgradesThroughPinnedComments(t *testing.T) {
 // as 781_issue_origin_sharecrm_chat /
 // 782_issue_origin_sharecrm_chat_validate. Upstream then added
 // 781_comment_pinned_at_validate, and upstream 782_doc_position adds doc and
-// folder order. 786/787 are the ShareCRM pair this release ships.
+// folder order. 791/792 are the ShareCRM pair this release ships.
 var migrationsAfter780 = []string{
 	"781_comment_pinned_at_validate",
 	"782_doc_position",
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM781782UpgradesThroughCommentPinValidate is this
@@ -2227,7 +2302,7 @@ var migrationsAfter780 = []string{
 // 781_comment_pinned_at_validate then validates the constraint. A database
 // that already validated it from this morning's single-file 779 still runs
 // that filename; VALIDATE on an already-valid constraint does not rebuild it
-// (TestCommentPinValidateIsNoopWhenAlreadyValid). 786/787 must be a no-op
+// (TestCommentPinValidateIsNoopWhenAlreadyValid). 791/792 must be a no-op
 // for an origin check that already allows sharecrm_chat. The retired
 // ShareCRM files are not on disk, so they are not executed again.
 func TestRecordedShareCRM781782UpgradesThroughCommentPinValidate(t *testing.T) {
@@ -2263,6 +2338,8 @@ func TestRecordedShareCRM781782UpgradesThroughCommentPinValidate(t *testing.T) {
 			"783_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2270,15 +2347,20 @@ func TestRecordedShareCRM781782UpgradesThroughCommentPinValidate(t *testing.T) {
 // migrationsAfter781 are the files after the previous ShareCRM tip: upstream
 // through 781_comment_pinned_at_validate, ShareCRM recorded as
 // 782_issue_origin_sharecrm_chat / 783_issue_origin_sharecrm_chat_validate.
-// Upstream then published 782_doc_position. 786/787 are the ShareCRM pair
+// Upstream then published 782_doc_position. 791/792 are the ShareCRM pair
 // this release ships.
 var migrationsAfter781 = []string{
 	"782_doc_position",
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM782783UpgradesThroughDocPosition is the previous
@@ -2288,7 +2370,7 @@ var migrationsAfter781 = []string{
 // doc and folder position. Upstream then published 783_project_folder_parent,
 // 784_project_folder_parent_name_idx, and
 // 785_project_folder_drop_workspace_name_idx. Those files must still run.
-// 786/787 must be a no-op for an origin check that already allows
+// 791/792 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 782/783 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM782783UpgradesThroughDocPosition(t *testing.T) {
@@ -2324,6 +2406,8 @@ func TestRecordedShareCRM782783UpgradesThroughDocPosition(t *testing.T) {
 			"782_issue_origin_sharecrm_chat_validate",
 			"783_issue_origin_sharecrm_chat",
 			"784_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2333,23 +2417,28 @@ func TestRecordedShareCRM782783UpgradesThroughDocPosition(t *testing.T) {
 // 783_issue_origin_sharecrm_chat /
 // 784_issue_origin_sharecrm_chat_validate. Upstream then published
 // 783_project_folder_parent, 784_project_folder_parent_name_idx, and
-// 785_project_folder_drop_workspace_name_idx. 786/787 are the ShareCRM
+// 785_project_folder_drop_workspace_name_idx. 791/792 are the ShareCRM
 // pair this release ships.
 var migrationsAfter782 = []string{
 	"783_project_folder_parent",
 	"784_project_folder_parent_name_idx",
 	"785_project_folder_drop_workspace_name_idx",
-	"786_issue_origin_sharecrm_chat",
-	"787_issue_origin_sharecrm_chat_validate",
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
-// TestRecordedShareCRM783784UpgradesThroughProjectFolderParent is this
-// morning's merged tip. Upstream through 782 is applied, and the ShareCRM
+// TestRecordedShareCRM783784UpgradesThroughProjectFolderParent is the
+// previous merged tip. Upstream through 782 is applied, and the ShareCRM
 // origin pair is recorded as 783_issue_origin_sharecrm_chat /
 // 784_issue_origin_sharecrm_chat_validate. Upstream then reused 783 for
 // project_folder.parent_id, 784 for uq_project_folder_parent_name, and 785
 // to drop uq_project_folder_workspace_name. Those files must still run.
-// 786/787 must be a no-op for an origin check that already allows
+// 791/792 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 783/784 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM783784UpgradesThroughProjectFolderParent(t *testing.T) {
@@ -2385,6 +2474,75 @@ func TestRecordedShareCRM783784UpgradesThroughProjectFolderParent(t *testing.T) 
 			"782_issue_origin_sharecrm_chat_validate",
 			"782_issue_origin_sharecrm_chat",
 			"783_issue_origin_sharecrm_chat_validate",
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
+		},
+	})
+}
+
+// migrationsAfter785 are the files after the previous ShareCRM tip:
+// upstream through 785_project_folder_drop_workspace_name_idx, ShareCRM
+// recorded as 786_issue_origin_sharecrm_chat /
+// 787_issue_origin_sharecrm_chat_validate. Upstream then published
+// 786_issue_notify_cursor, 787_issue_notify_cursor_pending_idx,
+// 788_issue_notify_cursor_workspace_idx,
+// 789_agent_task_queue_agent_active_index, and
+// 790_agent_task_queue_status_statistics. 791/792 are the ShareCRM pair
+// this release ships.
+var migrationsAfter785 = []string{
+	"786_issue_notify_cursor",
+	"787_issue_notify_cursor_pending_idx",
+	"788_issue_notify_cursor_workspace_idx",
+	"789_agent_task_queue_agent_active_index",
+	"790_agent_task_queue_status_statistics",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
+}
+
+// TestRecordedShareCRM786787UpgradesThroughNotifyCursor is the previous
+// merged tip. Upstream through 785 is applied, and the ShareCRM origin pair
+// is recorded as 786_issue_origin_sharecrm_chat /
+// 787_issue_origin_sharecrm_chat_validate. Upstream then reused 786-788 for
+// issue_notify_cursor and its indexes, and 789/790 for the per-agent active
+// task index and status statistics. Those files must still run. 791/792
+// must be a no-op for an origin check that already allows sharecrm_chat,
+// and the retired 786/787 ShareCRM keys stay. The old files are not on
+// disk, so they are not executed again.
+func TestRecordedShareCRM786787UpgradesThroughNotifyCursor(t *testing.T) {
+	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
+		database: "origin_prev_786",
+		skip:     migrationsAfter785,
+		recorded: []string{
+			"786_issue_origin_sharecrm_chat",
+			"787_issue_origin_sharecrm_chat_validate",
+		},
+		absentAfter: []string{
+			"732_issue_origin_sharecrm_chat",
+			"733_issue_origin_sharecrm_chat_validate",
+			"735_issue_origin_sharecrm_chat",
+			"736_issue_origin_sharecrm_chat_validate",
+			"743_issue_origin_sharecrm_chat",
+			"744_issue_origin_sharecrm_chat_validate",
+			"754_issue_origin_sharecrm_chat",
+			"755_issue_origin_sharecrm_chat_validate",
+			"756_issue_origin_sharecrm_chat",
+			"757_issue_origin_sharecrm_chat_validate",
+			"757_issue_origin_sharecrm_chat",
+			"758_issue_origin_sharecrm_chat_validate",
+			"762_issue_origin_sharecrm_chat",
+			"763_issue_origin_sharecrm_chat_validate",
+			"763_issue_origin_sharecrm_chat",
+			"764_issue_origin_sharecrm_chat_validate",
+			"764_issue_origin_sharecrm_chat",
+			"765_issue_origin_sharecrm_chat_validate",
+			"779_issue_origin_sharecrm_chat",
+			"780_issue_origin_sharecrm_chat_validate",
+			"781_issue_origin_sharecrm_chat",
+			"782_issue_origin_sharecrm_chat_validate",
+			"782_issue_origin_sharecrm_chat",
+			"783_issue_origin_sharecrm_chat_validate",
+			"783_issue_origin_sharecrm_chat",
+			"784_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -2514,6 +2672,7 @@ func upgradeFromRecordedShareCRMKeys(t *testing.T, spec recordedShareCRMUpgrade)
 	assertPinnedCommentShape(t, ctx, pool)
 	assertDocPositionColumns(t, ctx, pool)
 	assertNestedProjectFolders(t, ctx, pool)
+	assertNotifyCursorAndActiveTaskIndex(t, ctx, pool)
 	present := append([]string{}, spec.recorded...)
 	present = append(present,
 		"732_comment_idempotency_receipt",
@@ -2616,8 +2775,8 @@ func runOriginMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	versions := []string{
 		"667_issue_origin_weixin_chat",
 		"668_issue_origin_weixin_chat_validate",
-		"786_issue_origin_sharecrm_chat",
-		"787_issue_origin_sharecrm_chat_validate",
+		"791_issue_origin_sharecrm_chat",
+		"792_issue_origin_sharecrm_chat_validate",
 	}
 	if err := runMigrations(ctx, pool, runOptions{
 		Direction:             "up",
@@ -2772,6 +2931,23 @@ func assertNestedProjectFolders(t *testing.T, ctx context.Context, pool *pgxpool
 	}
 	assertIndexValid(t, ctx, pool, "uq_project_folder_parent_name")
 	assertIndexAbsent(t, ctx, pool, "uq_project_folder_workspace_name")
+}
+
+func assertNotifyCursorAndActiveTaskIndex(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	assertRelation(t, ctx, pool, "issue_notify_cursor")
+	assertIndexValid(t, ctx, pool, "idx_issue_notify_cursor_pending_since")
+	assertIndexValid(t, ctx, pool, "idx_issue_notify_cursor_workspace_id")
+	assertIndexValid(t, ctx, pool, "idx_agent_task_queue_agent_active")
+	var target int
+	if err := pool.QueryRow(ctx, `
+		SELECT a.attstattarget
+		FROM pg_attribute a
+		WHERE a.attrelid = to_regclass('agent_task_queue')
+		  AND a.attname = 'status'
+	`).Scan(&target); err != nil || target != 1000 {
+		t.Fatalf("agent_task_queue.status statistics target = %d, error = %v", target, err)
+	}
 }
 
 func assertDocPositionColumns(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
