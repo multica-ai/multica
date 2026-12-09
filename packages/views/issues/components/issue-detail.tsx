@@ -81,6 +81,7 @@ import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, Time
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { MAX_PINNED_COMMENTS, selectPinnedComments } from "@multica/core/issues/pinned-comments";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
@@ -1744,12 +1745,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (timelineLoading || commentTasksLoading) releaseLandingChrome();
   }, [timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
+  const { entries: normalizedTimeline, anchorRedirects } = useMemo(
+    () => normalizeDelegatedFailureTimeline(timeline),
+    [timeline],
+  );
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
   const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
-    const next = buildCommentRunView(commentTasks ?? [], timeline, previousCommentRuns.current);
+    const next = buildCommentRunView(
+      commentTasks ?? [],
+      normalizedTimeline,
+      previousCommentRuns.current,
+      anchorRedirects,
+    );
     previousCommentRuns.current = next.runs;
     return next;
-  }, [commentTasks, timeline]);
+  }, [commentTasks, normalizedTimeline, anchorRedirects]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -1794,7 +1804,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
-  const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
+  const pinnedComments = useMemo(() => selectPinnedComments(normalizedTimeline), [normalizedTimeline]);
   const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
   const handlePinToggle = guest ? undefined : togglePinComment;
 
@@ -2172,7 +2182,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
-  const newComments = useNewCommentsWhileAway(timeline, {
+  const newComments = useNewCommentsWhileAway(normalizedTimeline, {
     ready: !timelineLoading,
     away: jumpToLatest.away,
     userId: user?.id,
