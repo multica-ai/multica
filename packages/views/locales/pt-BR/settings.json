@@ -373,6 +373,7 @@
       "title": "Reduzir movimento",
       "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
     },
+    "stable_status_colors": "Manter as cores padrão dos status de tarefas ao trocar de tema",
     "high_contrast": {
       "title": "Aumentar contraste",
       "description": "Texto secundário mais escuro e bordas mais marcadas."

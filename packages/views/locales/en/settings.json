@@ -373,6 +373,7 @@
       "title": "Reduce motion",
       "description": "Turn off animations and transitions. When off, your system setting still applies."
     },
+    "stable_status_colors": "Keep default issue status colors across themes",
     "high_contrast": {
       "title": "Increase contrast",
       "description": "Darker secondary text and stronger borders."

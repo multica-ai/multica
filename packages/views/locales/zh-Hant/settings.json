@@ -367,6 +367,7 @@
       "title": "減少動態效果",
       "description": "關閉動畫和轉場。關閉時仍遵循系統設定。"
     },
+    "stable_status_colors": "切換主題時保留預設任務狀態顏色",
     "high_contrast": {
       "title": "提高對比",
       "description": "次要文字更深，邊框更明顯。"

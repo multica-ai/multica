@@ -373,6 +373,7 @@
       "title": "Réduire les animations",
       "description": "Désactive les animations et transitions. Désactivé, le réglage du système s’applique toujours."
     },
+    "stable_status_colors": "Conserver les couleurs par défaut des statuts des tâches lors du changement de thème",
     "high_contrast": {
       "title": "Augmenter le contraste",
       "description": "Texte secondaire plus foncé et bordures plus marquées."
