@@ -152,7 +152,7 @@ func TestNotification_CurrentMembership(t *testing.T) {
 				// Register only notification listeners: source events are delivered
 				// synchronously, with no sleeps or asynchronous observation window.
 				bus := events.New()
-				registerNotificationListeners(bus, db.New(testPool))
+				registerNotificationListeners(bus, testPool)
 				eventCount := 0
 				bus.Subscribe(protocol.EventInboxNew, func(e events.Event) {
 					item := e.Payload.(map[string]any)["item"].(map[string]any)
@@ -194,7 +194,7 @@ func TestNotification_SquadAndMemberMention(t *testing.T) {
 	fx.SquadMember(t, squad, "member", recipient)
 
 	bus := events.New()
-	registerNotificationListeners(bus, db.New(testPool))
+	registerNotificationListeners(bus, testPool)
 	content := "[@Squad](mention://squad/" + squad + ") [@Recipient](mention://member/" + recipient + ")"
 	bus.Publish(events.Event{
 		Type:        protocol.EventCommentCreated,

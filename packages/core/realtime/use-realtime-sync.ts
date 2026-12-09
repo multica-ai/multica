@@ -1272,6 +1272,7 @@ export function useRealtimeSync(
               qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
               if (wsId) {
                 qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+                qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
               }
             });
           }
@@ -1395,7 +1396,12 @@ export function useRealtimeSync(
     // Personal; may belong to a workspace other than the open one.
     const unsubIssueUnreadChanged = ws.on("issue_unread:changed", (p) => {
       const { workspace_id } = p as IssueUnreadChangedPayload;
-      if (workspace_id) void refreshIssueUnread(qc, workspace_id);
+      if (workspace_id) {
+        void refreshIssueUnread(qc, workspace_id);
+        debouncedRefresh(`issue-wakeup-summaries:${workspace_id}`, () => {
+          qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", workspace_id] });
+        });
+      }
     });
 
     const unsubIssueAttachmentsChanged = ws.on("issue_attachments:changed", (p) => {
@@ -1580,8 +1586,16 @@ export function useRealtimeSync(
     });
 
     const unsubActivityCreated = ws.on("activity:created", (p) => {
-      const { issue_id } = p as ActivityCreatedPayload;
+      const { issue_id, entry } = p as ActivityCreatedPayload & { entry?: { action?: string } };
       if (issue_id) invalidateTimeline(issue_id);
+      if (entry?.action?.startsWith("wakeup_")) {
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          debouncedRefresh(`issue-wakeup-summaries:${wsId}`, () => {
+            qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
+          });
+        }
+      }
     });
 
     const unsubReactionAdded = ws.on("reaction:added", (p) => {
