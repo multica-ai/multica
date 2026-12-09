@@ -2239,5 +2239,20 @@
     "project_updated": "Project updated",
     "issue_moved": "Issue moved",
     "issue_updated": "Issue updated"
+  },
+  "delegated_failure": {
+    "recovered_chip_agent": "Recovered {{name}} failure",
+    "recovered_chip_issue": "Recovered {{target}} failure",
+    "recovered_chip_generic": "Recovered delegated failure",
+    "activity_cross_issue": "{{agent}}’s run on {{issue}} failed; notified {{coordinator}}",
+    "activity_cross_issue_generic_agent": "Delegated run on {{issue}} failed; notified {{coordinator}}",
+    "activity_same_issue": "{{agent}}’s run failed; notified {{coordinator}}",
+    "activity_generic": "Delegated run failed; coordinator notified",
+    "legacy_root_fallback": "Delegated run failed; coordinator notified",
+    "legacy_root_toggle": "Toggle raw system notice",
+    "exhausted_title": "Automatic recovery stopped — manual action needed",
+    "exhausted_desc_same_issue": "{{agent}}’s delegated run ended in failure, and {{attempts}} attempts to notify {{coordinator}} did not take over. An action-required notification was sent; automatic retries have stopped.",
+    "exhausted_desc_cross_issue": "{{agent}}’s run on {{issue}} ended in failure, and {{attempts}} attempts to notify {{coordinator}} did not take over. An action-required notification was sent; automatic retries have stopped.",
+    "exhausted_desc_generic": "A delegated run ended in failure, and {{attempts}} automatic recovery attempts did not take over. An action-required notification was sent; automatic retries have stopped."
   }
 }

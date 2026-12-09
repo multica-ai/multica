@@ -590,6 +590,19 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	result.Comments = filterHiddenDelegatedFailureComments(result.Comments, result.RootStats, fetchCommentsArgs{
+		Issue:         issue,
+		Since:         sinceTime,
+		ThreadAnchor:  threadStr,
+		ThreadTail:    threadTail,
+		ThreadTailSet: threadTailSet,
+		RecentN:       recentN,
+		HasCursor:     hasCursor,
+		BeforeAt:      beforeCursor,
+		BeforeID:      beforeUUID,
+		RootsOnly:     rootsOnly,
+	})
+
 	// Apply the resolve-aware fold before anything keys off the comment set
 	// (reaction/attachment grouping, the response array): folding drops comments,
 	// and the dropped ones should not pay a reactions/attachments round-trip or

@@ -2144,5 +2144,20 @@
     "project_updated": "專案已更新",
     "issue_moved": "任務已移動",
     "issue_updated": "任務已更新"
+  },
+  "delegated_failure": {
+    "recovered_chip_agent": "接管 {{name}} 失敗",
+    "recovered_chip_issue": "接管 {{target}} 失敗",
+    "recovered_chip_generic": "接管委派失敗",
+    "activity_cross_issue": "子任務 {{issue}} 中 {{agent}} 執行失敗，已自動喚醒 {{coordinator}}",
+    "activity_cross_issue_generic_agent": "子任務 {{issue}} 執行失敗，已自動喚醒 {{coordinator}}",
+    "activity_same_issue": "{{agent}} 執行失敗，已自動喚醒 {{coordinator}}",
+    "activity_generic": "委派任務執行失敗，已自動喚醒協調者",
+    "legacy_root_fallback": "委派任務執行失敗，已自動喚醒協調者",
+    "legacy_root_toggle": "展開或收合原始系統記錄",
+    "exhausted_title": "自動恢復已停止，需要人工處理",
+    "exhausted_desc_same_issue": "{{agent}} 的委派任務最終失敗，已嘗試喚醒 {{coordinator}} {{attempts}} 次均未能接管。已向負責人發送待處理通知，不再自動重試。",
+    "exhausted_desc_cross_issue": "子任務 {{issue}} 中 {{agent}} 的任務最終失敗，已嘗試喚醒 {{coordinator}} {{attempts}} 次均未能接管。已向負責人發送待處理通知，不再自動重試。",
+    "exhausted_desc_generic": "委派任務最終失敗，已嘗試自動恢復 {{attempts}} 次均未能接管。已向負責人發送待處理通知，不再自動重試。"
   }
 }

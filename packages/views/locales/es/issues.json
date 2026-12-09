@@ -2239,5 +2239,20 @@
     "project_updated": "Proyecto actualizado",
     "issue_moved": "Tarea movida",
     "issue_updated": "Tarea actualizada"
+  },
+  "delegated_failure": {
+    "recovered_chip_agent": "Recuperó fallo de {{name}}",
+    "recovered_chip_issue": "Recuperó fallo de {{target}}",
+    "recovered_chip_generic": "Recuperó fallo delegado",
+    "activity_cross_issue": "Falló la ejecución de {{agent}} en {{issue}}; se notificó a {{coordinator}}",
+    "activity_cross_issue_generic_agent": "Falló una ejecución delegada en {{issue}}; se notificó a {{coordinator}}",
+    "activity_same_issue": "Falló la ejecución de {{agent}}; se notificó a {{coordinator}}",
+    "activity_generic": "Falló una ejecución delegada; se notificó al coordinador",
+    "legacy_root_fallback": "Falló una ejecución delegada; se notificó al coordinador",
+    "legacy_root_toggle": "Mostrar u ocultar aviso del sistema",
+    "exhausted_title": "Recuperación automática detenida — requiere acción manual",
+    "exhausted_desc_same_issue": "La ejecución delegada de {{agent}} falló y {{attempts}} intentos de notificar a {{coordinator}} no lograron retomarla. Se envió una notificación de acción requerida; los reintentos automáticos se detuvieron.",
+    "exhausted_desc_cross_issue": "La ejecución de {{agent}} en {{issue}} falló y {{attempts}} intentos de notificar a {{coordinator}} no lograron retomarla. Se envió una notificación de acción requerida; los reintentos automáticos se detuvieron.",
+    "exhausted_desc_generic": "Una ejecución delegada falló y {{attempts}} intentos de recuperación automática no lograron retomarla. Se envió una notificación de acción requerida; los reintentos automáticos se detuvieron."
   }
 }

@@ -2144,5 +2144,20 @@
     "project_updated": "プロジェクトを更新しました",
     "issue_moved": "イシューを移動しました",
     "issue_updated": "イシューを更新しました"
+  },
+  "delegated_failure": {
+    "recovered_chip_agent": "{{name}} の失敗を引き継ぎ",
+    "recovered_chip_issue": "{{target}} の失敗を引き継ぎ",
+    "recovered_chip_generic": "委譲失敗を引き継ぎ",
+    "activity_cross_issue": "{{issue}} での {{agent}} の実行が失敗し、{{coordinator}} に通知しました",
+    "activity_cross_issue_generic_agent": "{{issue}} での委譲実行が失敗し、{{coordinator}} に通知しました",
+    "activity_same_issue": "{{agent}} の実行が失敗し、{{coordinator}} に通知しました",
+    "activity_generic": "委譲タスクの実行が失敗し、調整役に通知しました",
+    "legacy_root_fallback": "委譲タスクの実行が失敗し、調整役に通知しました",
+    "legacy_root_toggle": "元のシステム記録を表示/非表示",
+    "exhausted_title": "自動復旧を停止しました — 手動対応が必要です",
+    "exhausted_desc_same_issue": "{{agent}} の委譲タスクが失敗し、{{coordinator}} への通知を {{attempts}} 回試みましたが引き継げませんでした。対応依頼の通知を送信し、自動リトライを停止しました。",
+    "exhausted_desc_cross_issue": "{{issue}} での {{agent}} のタスクが失敗し、{{coordinator}} への通知を {{attempts}} 回試みましたが引き継げませんでした。対応依頼の通知を送信し、自動リトライを停止しました。",
+    "exhausted_desc_generic": "委譲タスクが失敗し、自動復旧を {{attempts}} 回試みましたが引き継げませんでした。対応依頼の通知を送信し、自動リトライを停止しました。"
   }
 }

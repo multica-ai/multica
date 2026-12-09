@@ -50,6 +50,10 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import {
+  isDelegatedFailureExhaustionComment,
+  isDelegatedFailureRecoveryComment,
+} from "@multica/core/issues/delegated-failure";
 import { MAX_PINNED_COMMENTS } from "@multica/core/issues/pinned-comments";
 import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 import { useConfigStore } from "@multica/core/config";
@@ -75,6 +79,11 @@ import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
+import { DelegatedFailureSourceChip } from "./delegated-failure-source-chip";
+import {
+  DelegatedFailureExhaustionBanner,
+  DelegatedFailureLegacyRootStrip,
+} from "./delegated-failure-card";
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -1015,6 +1024,18 @@ function CommentRow({
   // not already say. Callers drop this row's chrome too, so the thread shows
   // no empty divider where it was.
   if (isDeletedComment(entry)) return null;
+  if (isDelegatedFailureExhaustionComment(entry)) {
+    return (
+      <DelegatedFailureExhaustionBanner
+        issueId={issueId}
+        entry={entry}
+        canRetry={Boolean(currentUserId)}
+      />
+    );
+  }
+  if (isDelegatedFailureRecoveryComment(entry)) {
+    return <DelegatedFailureLegacyRootStrip entry={entry} />;
+  }
 
   return (
     <div
@@ -1074,7 +1095,10 @@ function CommentRow({
         {runHeader}
 
         {entry.actor_type === "agent" && entry.source_task_id && (
-          <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
+          <>
+            <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
+            <DelegatedFailureSourceChip issueId={issueId} taskId={entry.source_task_id} />
+          </>
         )}
 
         {isResolution && (
@@ -1725,6 +1749,9 @@ function CommentCardImpl({
   const stickyHeader =
     open && !onCollapseResolved && !(replyResolutionId != null && threadExpanded);
 
+  const isExhaustionCard = !deleted && isDelegatedFailureExhaustionComment(entry);
+  const isLegacyRecoveryRoot = !deleted && isDelegatedFailureRecoveryComment(entry);
+
   return (
     // overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
     // scroll container, so the sticky collapse affordances below resolve to the
@@ -1737,6 +1764,7 @@ function CommentCardImpl({
       {...annotation.captureProps}
       className={cn(
         "!py-0 !gap-0 overflow-clip transition-colors duration-700",
+        isExhaustionCard && "border-destructive/30",
         isPendingEntry && "opacity-70",
         isFailedEntry && "ring-1 ring-destructive/40",
       )}
@@ -1754,12 +1782,21 @@ function CommentCardImpl({
           {t(($) => $.comment.resolve.collapse)}
         </button>
       )}
-      {/* root-section — the sticky header's containing block. It wraps ONLY
-            the header + root body, so the header releases the moment you scroll
-            past the body into the replies (which render OUTSIDE this wrapper).
-            That is what keeps exactly one header pinned at a time: without this
-            wrapper the header's containing block is the whole thread and it
-            stays stuck behind every reply. */}
+      {isExhaustionCard ? (
+        <DelegatedFailureExhaustionBanner
+          issueId={issueId}
+          entry={entry}
+          canRetry={Boolean(currentUserId)}
+        />
+      ) : isLegacyRecoveryRoot ? (
+        <DelegatedFailureLegacyRootStrip entry={entry} />
+      ) : (
+        /* root-section — the sticky header's containing block. It wraps ONLY
+           the header + root body, so the header releases the moment you scroll
+           past the body into the replies (which render OUTSIDE this wrapper).
+           That is what keeps exactly one header pinned at a time: without this
+           wrapper the header's containing block is the whole thread and it
+           stays stuck behind every reply. */
         <div
           ref={rootScopeRef}
           data-comment-block
@@ -1822,7 +1859,10 @@ function CommentCardImpl({
                   <SteerBadge issueId={issueId} entry={entry} />
                   {renderRuns(entry.id, "header")}
                   {entry.actor_type === "agent" && entry.source_task_id && (
-                    <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
+                    <>
+                      <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
+                      <DelegatedFailureSourceChip issueId={issueId} taskId={entry.source_task_id} />
+                    </>
                   )}
                 </>
               )}
@@ -2083,6 +2123,7 @@ function CommentCardImpl({
           </div>
         )}
         </div>
+      )}
 
         {/* Replies + reply input — rendered OUTSIDE root-section so the root
             header's sticky containing block ends with the body. Gated on `open`
@@ -2124,7 +2165,9 @@ function CommentCardImpl({
               {/* Replies — chronological; the resolution keeps its place with a badge */}
               {renderRows()}
 
-              {/* Reply input */}
+              {/* Reply input — omitted on standalone exhaustion alerts so the
+                  alert card stays compact and action-focused. */}
+              {!(isExhaustionCard && visibleReplies.length === 0) && (
               <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
                 <ReplyInput
                   handleRef={replyBoxRef}
@@ -2152,6 +2195,7 @@ function CommentCardImpl({
                   onAccepted={expandBody}
                 />
               </div>
+              )}
             </>
           )}
           </>

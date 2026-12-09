@@ -1,5 +1,6 @@
 import type { TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { isDelegatedFailureRecoveryComment } from "@multica/core/issues/delegated-failure";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import {
   commentRunOutput,
@@ -72,7 +73,7 @@ function threadContent(
   const runs = commentRuns.get(root.id) ?? [];
   // A failure notice heading its thread shows as the run's block instead.
   const notice = runs.some((run) => run.hasReply && run.commentId === root.id && isRunFailureNotice(root, run.task));
-  if (!isDeletedComment(root) && !notice) add(root.id, itemId, root.content);
+  if (!isDeletedComment(root) && !notice && !isDelegatedFailureRecoveryComment(root)) add(root.id, itemId, root.content);
   const resolution = deriveThreadResolution(root, replies);
   const foldedTo = resolution.kind === "reply" && !folds.expandedResolved.has(root.id) ? resolution.resolutionId : null;
   for (const row of orderVisibleThreadRows(root, replies, runs, foldedTo)) {

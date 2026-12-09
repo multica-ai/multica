@@ -9,6 +9,7 @@
  * crash).
  */
 import { SQUAD_HANDOFF_ROUND_LIMIT, type IssuePriority, type TimelineEntry } from "@multica/core/types";
+import { DELEGATED_FAILURE_RECOVERY_ACTION } from "@multica/core/issues/delegated-failure";
 import { formatDateOnly } from "@multica/core/issues/date";
 import { i18n } from "@/lib/i18n/singleton";
 import { STATUS_LABEL, isBuiltInIssueStatus } from "@/lib/issue-status";
@@ -181,6 +182,36 @@ export function formatActivity(
             : t("issues:activity.squad_handoff_to", { name });
       const note = squadHandoffNote(details);
       return note ? `${text} · ${note}` : text;
+    }
+    case DELEGATED_FAILURE_RECOVERY_ACTION: {
+      const df = entry.delegated_failure;
+      const failedAgent =
+        df?.failed_agent_name ||
+        (df?.failed_agent_id ? resolveActorName("agent", df.failed_agent_id) : "");
+      const coordinator =
+        df?.coordinator_agent_name ||
+        (df?.coordinator_agent_id ? resolveActorName("agent", df.coordinator_agent_id) : "");
+      const issueIdent = df && !df.same_issue ? df.failed_issue_identifier : undefined;
+      if (issueIdent && failedAgent && coordinator) {
+        return t("issues:delegated_failure.activity_cross_issue", {
+          issue: issueIdent,
+          agent: failedAgent,
+          coordinator,
+        });
+      }
+      if (issueIdent && coordinator) {
+        return t("issues:delegated_failure.activity_cross_issue_generic_agent", {
+          issue: issueIdent,
+          coordinator,
+        });
+      }
+      if (failedAgent && coordinator) {
+        return t("issues:delegated_failure.activity_same_issue", {
+          agent: failedAgent,
+          coordinator,
+        });
+      }
+      return entry.content?.trim() || t("issues:delegated_failure.activity_generic");
     }
     default:
       return entry.action ?? "";

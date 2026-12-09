@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -49,6 +50,8 @@ type TimelineEntry struct {
 	PinnedByType   *string              `json:"pinned_by_type,omitempty"`
 	PinnedByID     *string              `json:"pinned_by_id,omitempty"`
 	SourceTaskID   *string              `json:"source_task_id,omitempty"`
+	// Hydrated only for delegated-failure recovery/exhaustion system comments (MUL-10854).
+	DelegatedFailure *service.DelegatedFailureContext `json:"delegated_failure,omitempty"`
 	// Set only on a tombstone: a comment deleted while it still had replies.
 	DeletedAt *string `json:"deleted_at,omitempty"`
 	// Supplements lists every running turn this comment steered; the single
@@ -249,6 +252,7 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	// the member ids already present in this authorised issue response; lookup
 	// failure is display-only and must not make the timeline unavailable.
 	h.hydrateTimelineMemberActors(ctx, entries)
+	h.hydrateTimelineDelegatedFailures(ctx, issue, hidden, entries)
 	if entries == nil {
 		entries = []TimelineEntry{}
 	}
