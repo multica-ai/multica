@@ -108,6 +108,8 @@ describe("AvatarUploadControl", () => {
     listAgents.mockResolvedValue([
       { name: "Seedling", avatar_url: url },
       { name: "Duplicate", avatar_url: url },
+      { name: "Other workspace", avatar_url: "/uploads/workspaces/other/icon.png" },
+      { name: "Personal", avatar_url: "/uploads/users/person/icon.png" },
       { name: "Flower", avatar_url: "emoji:🌷" },
       { name: "External", avatar_url: "https://example.test/profile.jpg" },
     ]);
@@ -122,7 +124,7 @@ describe("AvatarUploadControl", () => {
     openPicker();
     const choice = await screen.findByRole("button", { name: "Seedling" });
     expect(listAgents).toHaveBeenCalledWith({ workspace_id: "garden", include_archived: true });
-    for (const name of ["Duplicate", "Flower", "External"]) {
+    for (const name of ["Duplicate", "Flower", "External", "Personal", "Other workspace"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     fireEvent.click(choice);

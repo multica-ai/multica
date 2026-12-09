@@ -95,7 +95,7 @@ function WorkspaceAvatarChoices({
   const images = new Map<string, string>();
   for (const agent of agents ?? []) {
     const url = agent.avatar_url;
-    if (url && !images.has(url) && isUploadedAvatar(url)) {
+    if (url && !images.has(url) && isUploadedAvatar(url, workspaceId)) {
       images.set(url, agent.name);
     }
   }
@@ -125,11 +125,12 @@ function WorkspaceAvatarChoices({
 }
 
 // Both public object URLs and the signed avatar route end in the upload key.
-function isUploadedAvatar(url: string): boolean {
+function isUploadedAvatar(url: string, workspaceId: string): boolean {
   if (!url.startsWith("/") && !/^https?:\/\//i.test(url)) return false;
   try {
     const { pathname } = new URL(url, "https://avatar.invalid");
-    return /\/(?:workspaces|users)\/[^/]+\/[^/]+\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(pathname);
+    const match = /\/workspaces\/([^/]+)\/[^/]+\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.exec(pathname);
+    return match?.[1] === workspaceId;
   } catch {
     return false;
   }
