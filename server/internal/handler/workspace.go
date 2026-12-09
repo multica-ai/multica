@@ -1113,7 +1113,8 @@ const workspaceDeleteVerifyPasses = 3
 //
 // Shape, and why:
 //
-//   - One owner key per query. agent_task_queue has no workspace_id and all three
+//   - One owner key per task page or index probe. agent_task_queue has no
+//     workspace_id and all three
 //     ownership paths must stay (nothing enforces that a task's agent, runtime and
 //     issue share a workspace), but combining them in one statement — as the
 //     previous three-way OR, as a UNION of joins, or as `= ANY(array)` over a
@@ -1143,7 +1144,17 @@ func deleteWorkspaceTasks(ctx context.Context, qtx *db.Queries, workspaceID pgty
 			return fmt.Errorf("list workspace %ss: %w", kind.label, err)
 		}
 		for len(owners) > 0 {
-			for _, ownerID := range owners {
+			candidates := owners
+			if kind.label == "issue" {
+				// Workspaces can have many issues with no tasks, especially
+				// after the agent-path bulk purge. Screen those owners in
+				// one bounded database round trip rather than one per issue.
+				candidates, err = qtx.ListIssueOwnersWithTasks(ctx, owners)
+				if err != nil {
+					return fmt.Errorf("list issues with tasks: %w", err)
+				}
+			}
+			for _, ownerID := range candidates {
 				taskFirstPage := func(ctx context.Context, owner pgtype.UUID, limit int32) ([]pgtype.UUID, error) {
 					return kind.taskFirstPage(ctx, qtx, owner, limit)
 				}
