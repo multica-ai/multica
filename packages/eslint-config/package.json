@@ -11,6 +11,7 @@
     "./react": "./react.js",
     "./next": "./next.js",
     "./control-shape": "./control-shape.js",
+    "./raw-checkbox": "./raw-checkbox.js",
     "./full-page-navigation": "./full-page-navigation.js",
     "./reduced-motion": "./reduced-motion.js"
   },

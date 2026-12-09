@@ -10,7 +10,7 @@ Keys below are written for macOS. On Windows and Linux, `⌘` becomes `Ctrl`; th
 
 ## Search
 
-Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the search box offers **New Issue** and the issues you opened recently. Once you type, results are grouped:
+Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the search box offers **New Issue** and the items you opened recently (issues, projects, agents, autopilots, docs, chats, and saved views). Once you type — including short abbreviations such as `chg st` — results are grouped:
 
 | Group | What it finds |
 |---|---|
@@ -24,7 +24,7 @@ Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the se
 | **Cancelled** | Cancelled projects and issues are grouped at the end instead of mixing in with the rest. |
 | **Hand to agent** | Always the last row while you type. It opens **Create with agent** with what you typed, the current project, and the open issue as parent; nothing is created until you confirm there. |
 
-Selecting a result opens it. Hold `⌘` (`Ctrl` on Windows and Linux) while clicking or pressing Enter to open it in a new tab. `Esc` closes the search box.
+Selecting a result opens it. Hold `⌘` (`Ctrl` on Windows and Linux) while clicking or pressing Enter to open it in a new tab. In a submenu, `Esc` clears the filter input first, then returns to the root list, and closes the search box from the root.
 
 ## Keyboard shortcuts
 
@@ -46,7 +46,8 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 | Mark notification unread / read | `U` | `U` | On the Inbox page, toggles unread/read on the open active notification without leaving it. |
 | Next notification | `J` | `J` | On the Inbox page, moves to the next notification in the current tab without archiving. |
 | Previous notification | `K` | `K` | On the Inbox page, moves to the previous notification in the current tab without archiving. |
-| Undo inbox action | `Z` | `Z` | While an archive, snooze or unsubscribe confirmation shows, undoes that action. Without one, puts back the open notification once it is archived, or undoes what **Inbox cleared** names. See [Inbox](/inbox#when-a-notification-leaves-the-inbox). |
+| Undo inbox action | `Z` | `Z` | While an archive, snooze or unsubscribe confirmation shows, undoes that action (`⌘Z` / `Ctrl+Z` also works). Without one, puts back the open notification once it is archived, or undoes what **Inbox cleared** names. See [Inbox](/inbox#when-a-notification-leaves-the-inbox). |
+| Undo last issue change | `⌘Z` or `Z` | `Ctrl+Z` or `Z` | Within 8 seconds, reverts the latest status, assignee, priority, project, drag-and-drop, or batch change on issues from any page, without starting agent runs. Doesn't fire in text fields or dialogs; while an Inbox undo confirmation shows, `Z` undoes that instead. |
 | Send | `⌘↵` | `Ctrl+Enter` | Sends comments and chat messages, and also submits new issues. |
 | Voice input | Unassigned | Unassigned | Desktop only; turn it on first under Settings → Voice input. See [Voice input](/desktop-app#voice-input). |
 | Go back | `⌘[` | `Ctrl+[` | |
@@ -69,7 +70,7 @@ Press `G`, then a second key, within a second and a half:
 
 The **Navigation** group in Settings also has Go to Autopilot, Squads, Usage, Runtimes, Skills, and Settings, with no key by default; bind the ones you use. Go to Inbox opens the Inbox page; the notification list itself is a section of the Work panel, right below Pinned. Go to My Issues opens the My Issues page, which is not the same as the **My work** view in the Work panel.
 
-While `G` waits for its second key, that key belongs to the sequence: `G` then `P` opens Projects instead of setting a priority. Any other key ends the wait and does what it normally does.
+While `G` waits for its second key, a small `G …` indicator appears in the bottom-right corner and the next key belongs to the sequence: `G` then `P` opens Projects instead of setting a priority. Any other key ends the wait and does what it normally does.
 
 ### Act on an issue
 
@@ -85,8 +86,10 @@ These work on the issue in front of you: the open issue page, the issue in a sid
 | Move to project | `⇧P` | `Shift+P` on Windows and Linux. |
 | Run quick action | `Q` | On a single issue, when the workspace has active quick actions. |
 | Reply | `R` | Puts the cursor in the open issue's comment box. |
+| Copy issue link | `⇧L` | `Shift+L` on Windows and Linux. Copies the shareable link on a single issue. |
+| Copy issue ID | `⌘.` | `Ctrl+.` on Windows and Linux. Copies the identifier (e.g. `MUL-123`) on a single issue. |
 
-Guests can only use `R`.
+Guests can use `R`, `⇧L`, and `⌘.`.
 
 ### Move through lists and boards
 
@@ -97,11 +100,29 @@ On an issue list, table, or board, the keys below move a cursor over the issues.
 | Move down / up | `J` / `K`, or `↓` / `↑` | `J` / `K`, or `↓` / `↑` | The first press starts at the top, or at the bottom going up. |
 | Move across board columns | `←` / `→` | `←` / `→` | On a board only. In a board's side preview, `H` / `L` do the same. |
 | Open | `↵` | `Enter` | Opens the issue the way **Opening issues** in Preferences says. |
-| Preview | `Space` | `Space` | Opens or closes the side preview. |
+| Preview | `Space`, or `⇧` + click | `Space`, or `Shift` + click | Opens or closes the side preview. |
 | Select | `X` | `X` | Adds the issue to the selection, or takes it out. |
 | Extend selection | `⇧↓` / `⇧↑` | `Shift+↓` / `Shift+↑` | |
 | Select all | `⌘A` | `Ctrl+A` | Once the cursor is showing or something is selected. |
 | Clear selection | `Esc` | `Esc` | A second `Esc` hides the cursor. |
+
+### Edit blocks
+
+In the rich-text editor (docs, issue descriptions, project descriptions, and comments):
+
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| Move block or list item up / down | `⌥↑` / `⌥↓` | `Alt+↑` / `Alt+↓` |
+
+### Edit a table
+
+In a table you're editing, pointing at a row or putting the cursor in a cell shows a button for that row, left of the table, and one for that column, on its header. Their menus insert and delete rows and columns. The header row can't be deleted, and no row can be inserted above it.
+
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| Focus the row button of the cell with the cursor | `⌥F10` | `Alt+F10` |
+
+From the row button, `Tab` moves to the column button, `↵` opens a button's menu, and `Esc` goes back to the cell. Inside a table `Tab` moves between cells, so to reach the buttons with `Tab` instead, press `Esc` to leave the editor, then `Tab` past the table's toolbar and column resize handles: the buttons are for the cell the cursor was last in. Use that route where the desktop takes `Alt+F10`, as GNOME does. On a Mac keyboard whose top row controls brightness and volume, hold `Fn` or 🌐 with `⌥F10`.
 
 ### Fixed system shortcuts
 
@@ -110,7 +131,11 @@ These can't be changed. Except for `Esc`, they work only in the [desktop app](/d
 | Action | macOS | Windows / Linux |
 |---|---|---|
 | Open Settings | `⌘,` | `Ctrl+,` |
+| New tab | `⌘T` | `Ctrl+T` |
+| Reopen closed tab | `⇧⌘T` | `Ctrl+Shift+T` |
+| New workspace window | `⇧⌘N` | `Ctrl+Shift+N` |
 | Close active tab | `⌘W` | `Ctrl+W` |
+| Close window | `⇧⌘W` | `Ctrl+Shift+W` |
 | Select tab 1–8 | `⌘1`–`⌘8` | `Ctrl+1`–`Ctrl+8` |
 | Select last tab | `⌘9` | `Ctrl+9` |
 | Zoom in / Zoom out / Reset zoom | `⌘+` / `⌘−` / `⌘0` | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
@@ -142,9 +167,9 @@ Shortcuts are saved on the current device only. On another computer, or when you
 
 Recording rejects a few kinds of combinations and says why under the keys:
 
-- A combination already assigned to another action. A single key also clashes with any sequence that starts with it: while Go to Inbox is `G` then `I`, no other action can be `G` on its own.
+- A combination already assigned to another action, or reserved by fixed list and filter keys (`J`, `K`, `X`, `Space`, `/`). A single key also clashes with any sequence that starts with it: while Go to Inbox is `G` then `I`, no other action can be `G` on its own.
 - A sequence on anything but a **Navigation** action, or one whose first key isn't a plain letter, digit, or symbol.
-- Combinations the browser, the desktop window, or the operating system owns, such as `⌘W`, `⌘R`, `⌘Q`, `⌘,`, editing keys like copy and paste, `⌘0`–`⌘9`, and the zoom keys. In a browser, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D`, and `⌘U` are off-limits too; the desktop app allows them. On Windows and Linux, any combination with the Win / Super key is rejected.
+- Combinations the browser, the desktop window, or the operating system owns, such as `⌘T`, `⌘W`, `⌘R`, `⌘Q`, `⌘,`, editing keys like copy and paste, `⌘0`–`⌘9`, and the zoom keys. In a browser, `⌘P`, `⌘L`, `⌘N`, `⌘D`, and `⌘U` are off-limits too; the desktop app allows them. On Windows and Linux, any combination with the Win / Super key is rejected.
 - Actions that also work inside an input, such as Open search, Toggle chat window, and Find in issue, need `⌘`, `Ctrl`, or `Control`, so they never fire while you type. Voice input also accepts `Option` / `Alt` with a non-printing key, such as `Space`, unless the combination is reserved.
 - **Send** can only be `↵` or `⌘↵`.
 
@@ -168,7 +193,7 @@ Personal preferences live under **Settings → Preferences** and apply immediate
 |---|---|---|
 | **Language & region** | Language: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). The page reloads after a change.<br />Time zone: follows the browser by default; used for dates and charts in all your workspaces. The list covers every time zone and is searchable. | Your account, synced to other devices |
 | **Appearance** | Has its own page, **Settings → Appearance**: mode (Light, Dark, or System), theme, fonts, and layout. You can also type "theme" in the search box to switch the mode. See [Themes and appearance](/themes). | This device |
-| **Comments & chat** | **Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline.<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent).<br />**Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the bottom bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**). | This device (Ask Multica agent per workspace) |
+| **Comments & chat** | **Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline.<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent).<br />**Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Auto-fold long comments**: collapses older long comments to keep timelines scannable (off by default; the latest, pinned, and linked comments stay expanded).<br />**Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the bottom bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**). | This device (Ask Multica agent per workspace) |
 | **Opening issues** | Whether clicking a card or row opens the full page or a side preview. Shift+Click opens the other one. | This device |
 | **Inbox** | **Action bar**: shows status, assignee, snooze, and archive under an issue opened in the Inbox (on by default). When off, status and assignee move to the header and Inbox shortcuts keep working. | This device |
 | **Fields shown when creating issues** | Which fields stay on the toolbar for "Create with agent" and "Manual create". Hidden fields remain in the ⋯ menu and reappear while they hold a value. | This device, for the current workspace |

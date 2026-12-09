@@ -15,13 +15,15 @@ An issue is Multica's basic unit for organizing work: a feature, a bug, an inves
 
 | Part | Purpose |
 |---|---|
-| **Title and description** | Goal, background, requirements, and acceptance criteria. |
+| **Title and description** | Goal, background, requirements, and acceptance criteria. A description holds at most 65,536 characters (counted the same way across all languages); attach longer text as a file. |
 | **Status and priority** | Where the work stands and what to handle first. |
 | **Assignee** | A workspace member, an agent, or a squad. |
 | **Dates, labels, and custom properties** | Planning, categorization, and your team's own fields. |
 | **Project and parent-child relationships** | Fits into a larger body of work, or splits into sub-issues. |
 | **Activity and execution log** | Comments, status changes, runs, and results returned by agents. |
 | **Deliverables** | Files uploaded in comments, with re-uploads of the same file kept as versions. |
+
+Issue descriptions use the same block editor as [Workspace docs](/workspace-docs): type `/` to insert headings, lists, callouts, toggles, code blocks (with a searchable language picker), Mermaid diagrams, tables, or files, use block handles on the issue page or `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to reorder blocks, drag image edges to resize and add captions, and type `#` to link another issue. The `/` block menu also works in the manual create dialog.
 
 ![Issue detail: description, discussion, properties on the right, and the execution log](/images/docs/quickstart-run-result.webp)
 
@@ -127,7 +129,7 @@ Archive a property you no longer use: it disappears from pickers and filters, th
 
 An issue is the persistent record of a piece of work; a [run](/tasks) is one concrete run by an agent. One issue can produce several runs over time — a first implementation, follow-up changes, another check. A completed run only means that run ended, and an agent answering a question does not mean the issue's work has been delivered; whether the issue is finished is determined by the issue's status.
 
-Two or more consecutive completed top-level runs that leave no comment (and no `result.comment` output) fold into one line in the issue timeline, along with any agent or system activity between them. Click the folded line to expand the run cards in place, or follow a deep link or the header's run chip to open it automatically. Single quiet runs, failed or cancelled runs, active runs, runs inside comment threads, comments, and member activity stay visible and end the fold.
+Activity entries and completed top-level runs that leave no comment (and no `result.comment` output) share one unified process track in the issue timeline. One or two consecutive process events stay visible directly (with a single quiet run rendered as a compact inline row rather than a full card). Three or more older process events collapse into a single summary line showing participating actors, the highest-signal change, any quiet-run count, and the time span; two or more consecutive quiet-only runs also fold at the end of the timeline, while a trailing activity block shows the 4 most recent events with a toggle to reveal earlier ones. Click a folded line to expand the rows in place, or follow a deep link or the header's run chip to open it automatically. Failed, cancelled, active, output-bearing, and in-thread runs stay visible outside the fold. When an issue has both comments and process activity, use the **All** / **Comments** / **Activity** filter in the Activity header to focus the timeline. In the **Activity** view, process events flatten into a single continuous stream (while still grouping two or more consecutive quiet runs) and show the 20 most recent rows by default with one top toggle for earlier entries.
 
 ## Deliverables
 
@@ -176,6 +178,8 @@ The Views section also offers four built-in views: **All issues**; **My work**, 
 
 Clicking an issue card or row opens the full page by default. Switch to **Side preview** in **Settings → Preferences → Opening issues** and issues open in a panel on the right of the page, with the page header and toolbar still usable. Either way, Shift+Click opens the other one. The setting applies to the current device only.
 
+An issue mention works the same way: Shift+Click it, or hover it and choose **Preview** on its card, on the issue page, in the Inbox and on the **Chat** page. On the Chat page the issue opens beside the conversation, which narrows to make room; drag the divider between them to resize the preview, and `J` / `K` step through the issues the conversation mentions.
+
 While the preview is open, `J` / `K` move to the next or previous issue, `H` / `L` move between adjacent board columns, and `Esc` closes it. **Open full page** takes you to the issue page.
 
 ## Batch edits
@@ -189,6 +193,8 @@ If some issues cannot take a change, the others are still updated. The result na
 - When the selection spans several projects, the status menu offers only statuses every selected issue's workflow allows. An issue that does not support a change keeps its value, and the rest are updated.
 - Batch status changes apply directly. Agent-assigned issues that leave `backlog` start running as usual.
 - Batch-assigning to an agent or squad first asks you to confirm the runs that will start; if every selected issue is in `backlog`, the assignment applies directly.
+
+Reversible single-issue changes (status, assignee, priority, project), drag-and-drop moves on lists and boards, and batch attribute updates show an **Undo** toast for 8 seconds. Outside text fields and dialogs, pressing `⌘Z` (`Ctrl+Z` on Windows and Linux) or `Z` also reverts the latest change without starting agent runs.
 
 ## Relations [#relations]
 

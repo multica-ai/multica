@@ -10,7 +10,7 @@ As teclas abaixo estão escritas para macOS. No Windows e no Linux, `⌘` corres
 
 ## Busca
 
-Pressione `⌘K` ou clique em **Buscar...** na barra lateral. Sem nada digitado, a caixa de busca oferece **Nova tarefa** e as tarefas que você abriu recentemente. Assim que você digita, os resultados aparecem agrupados:
+Pressione `⌘K` ou clique em **Buscar...** na barra lateral. Sem nada digitado, a caixa de busca oferece **Nova tarefa** e os itens abertos recentemente (tarefas, projetos, agentes, automações, documentos, chats e visualizações salvas). Assim que você digita — inclusive abreviações como `alt st` para **Alterar status...** — os resultados aparecem agrupados:
 
 | Grupo | O que encontra |
 |---|---|
@@ -24,7 +24,7 @@ Pressione `⌘K` ou clique em **Buscar...** na barra lateral. Sem nada digitado,
 | **Cancelados** | Projetos e tarefas cancelados são agrupados ao final em vez de se misturarem com o restante. |
 | **Entregar ao agente** | Sempre a última linha enquanto você digita. Abre **Criar com agente** com o que você digitou, o projeto atual e a tarefa aberta como pai; nada é criado até você confirmar lá. |
 
-Selecionar um resultado o abre. Segure `⌘` (`Ctrl` no Windows e Linux) ao clicar ou pressionar Enter para abrir em uma nova aba. `Esc` fecha a caixa de busca.
+Selecionar um resultado o abre. Segure `⌘` (`Ctrl` no Windows e Linux) ao clicar ou pressionar Enter para abrir em uma nova aba. Em um submenu, `Esc` limpa o filtro se houver texto. Com o filtro vazio, `Esc` volta um nível durante a navegação pela busca. Se você estiver no primeiro submenu aberto diretamente por um atalho de tarefa, como `S` para **Alterar status...**, `Esc` com o filtro vazio fecha a busca. Na lista principal, `Esc` também fecha a busca.
 
 ## Atalhos de teclado
 
@@ -46,7 +46,8 @@ Pressione `?` em qualquer lugar fora de um campo de texto para ver todos os atal
 | Marcar notificação como não lida / lida | `U` | `U` | Na página Caixa de entrada, alterna não lida/lida na notificação ativa aberta sem sair dela. |
 | Próxima notificação | `J` | `J` | Na página Caixa de entrada, vai para a próxima notificação na aba atual sem arquivar. |
 | Notificação anterior | `K` | `K` | Na página Caixa de entrada, vai para a notificação anterior na aba atual sem arquivar. |
-| Desfazer ação da caixa de entrada | `Z` | `Z` | Enquanto uma confirmação de arquivar, adiar ou cancelar inscrição está visível, desfaz essa ação. Sem ela, devolve a notificação aberta após arquivada ou desfaz o que **Caixa de entrada limpa** informar. Veja [Caixa de entrada](/inbox#when-a-notification-leaves-the-inbox). |
+| Desfazer ação da caixa de entrada | `Z` | `Z` | Enquanto uma confirmação de arquivar, adiar ou cancelar inscrição está visível, desfaz essa ação (`⌘Z` / `Ctrl+Z` também funciona). Sem ela, devolve a notificação aberta após arquivada ou desfaz o que **Caixa de entrada limpa** informar. Veja [Caixa de entrada](/inbox#when-a-notification-leaves-the-inbox). |
+| Desfazer última alteração da tarefa | `⌘Z` ou `Z` | `Ctrl+Z` ou `Z` | Em qualquer página, reverte em até 8 segundos a alteração mais recente de status, responsável, prioridade, projeto, arrastar e soltar ou edição em lote de tarefas, sem iniciar execuções de agente. Não funciona em campos de texto nem diálogos; enquanto uma confirmação de desfazer da caixa de entrada estiver visível, `Z` desfaz essa ação. |
 | Enviar | `⌘↵` | `Ctrl+Enter` | Envia comentários e mensagens de chat, e também envia novas tarefas. |
 | Entrada por voz | Não atribuído | Não atribuído | Somente Desktop; ative primeiro em Configurações → Entrada por voz. Veja [Entrada por voz](/desktop-app#voice-input). |
 | Voltar | `⌘[` | `Ctrl+[` | |
@@ -69,7 +70,7 @@ Pressione `G` e depois uma segunda tecla em até um segundo e meio:
 
 O grupo **Navegação** em Configurações também possui Ir para Automações, Squads, Análises, Runtimes, Skills e Configurações, sem tecla por padrão; atribua os que você usa. Ir para Caixa de entrada abre a página Caixa de entrada; a própria lista de notificações é uma seção do painel Trabalho, logo abaixo de Fixados. Ir para Minhas tarefas abre a página Minhas tarefas, que não é a mesma coisa que a visualização **Meu trabalho** no painel Trabalho.
 
-Enquanto `G` aguarda a segunda tecla, essa tecla pertence à sequência: `G` seguido de `P` abre Projetos em vez de definir prioridade. Qualquer outra tecla encerra a espera e executa sua função normal.
+Enquanto `G` aguarda a segunda tecla, um indicador discreto `G …` aparece no canto inferior direito e a próxima tecla pertence à sequência: `G` seguido de `P` abre Projetos em vez de definir prioridade. Qualquer outra tecla encerra a espera e executa sua função normal.
 
 ### Agir em uma tarefa
 
@@ -85,8 +86,10 @@ Estes funcionam na tarefa diante de você: a página da tarefa aberta, a tarefa 
 | Mover para projeto | `⇧P` | `Shift+P` no Windows e Linux. |
 | Executar ação rápida | `Q` | Em uma única tarefa, quando o espaço de trabalho tiver ações rápidas ativas. |
 | Responder | `R` | Coloca o cursor na caixa de comentários da tarefa aberta. |
+| Copiar link da tarefa | `⇧L` | `Shift+L` no Windows e Linux. Copia o link compartilhável de uma única tarefa. |
+| Copiar ID da tarefa | `⌘.` | `Ctrl+.` no Windows e Linux. Copia o identificador (ex.: `MUL-123`) de uma única tarefa. |
 
-Convidados só podem usar `R`.
+Convidados só podem usar `R`, `⇧L` e `⌘.`.
 
 ### Navegar por listas e quadros
 
@@ -97,11 +100,29 @@ Em uma lista, tabela ou quadro de tarefas, as teclas abaixo movem um cursor sobr
 | Mover para baixo / cima | `J` / `K`, ou `↓` / `↑` | `J` / `K`, ou `↓` / `↑` | O primeiro toque começa no topo, ou na parte inferior ao subir. |
 | Mover entre colunas do quadro | `←` / `→` | `←` / `→` | Apenas em um quadro. Na prévia lateral de um quadro, `H` / `L` fazem o mesmo. |
 | Abrir | `↵` | `Enter` | Abre a tarefa conforme configurado em **Abertura de tarefas** nas Preferências. |
-| Prévia | `Space` | `Space` | Abre ou fecha a prévia lateral. |
+| Prévia | `Space`, ou `⇧` + clique | `Space`, ou `Shift` + clique | Abre ou fecha a prévia lateral. |
 | Selecionar | `X` | `X` | Adiciona a tarefa à seleção ou a remove. |
 | Estender seleção | `⇧↓` / `⇧↑` | `Shift+↓` / `Shift+↑` | |
 | Selecionar tudo | `⌘A` | `Ctrl+A` | Quando o cursor estiver visível ou algo estiver selecionado. |
 | Limpar seleção | `Esc` | `Esc` | Um segundo `Esc` oculta o cursor. |
+
+### Editar blocos
+
+No editor de texto rico (documentos, descrições de tarefa e de projeto e comentários):
+
+| Ação | macOS | Windows / Linux |
+|---|---|---|
+| Mover bloco ou item de lista para cima / para baixo | `⌥↑` / `⌥↓` | `Alt+↑` / `Alt+↓` |
+
+### Editar uma tabela
+
+Em uma tabela que você está editando, apontar para uma linha ou colocar o cursor em uma célula mostra um botão para essa linha, à esquerda da tabela, e um para essa coluna, no cabeçalho. Os menus deles inserem e excluem linhas e colunas. A linha de cabeçalho não pode ser excluída, e nenhuma linha pode ser inserida acima dela.
+
+| Ação | macOS | Windows / Linux |
+|---|---|---|
+| Focar o botão de linha da célula com o cursor | `⌥F10` | `Alt+F10` |
+
+No botão de linha, `Tab` vai para o botão de coluna, `↵` abre o menu do botão e `Esc` volta para a célula. Dentro da tabela, `Tab` passa de uma célula para outra; para chegar aos botões com `Tab`, pressione `Esc` para sair do editor e depois `Tab` além da barra de ferramentas da tabela e das alças de largura das colunas. Os botões serão os da última célula em que o cursor esteve. Use esse caminho quando o ambiente de trabalho usa `Alt+F10`, como o GNOME. Em um teclado Mac cuja fileira de cima controla brilho e volume, segure `Fn` ou 🌐 com `⌥F10`.
 
 ### Atalhos fixos do sistema
 
@@ -110,7 +131,11 @@ Estes não podem ser alterados. Com exceção de `Esc`, funcionam apenas no [apl
 | Ação | macOS | Windows / Linux |
 |---|---|---|
 | Abrir Configurações | `⌘,` | `Ctrl+,` |
+| Nova aba | `⌘T` | `Ctrl+T` |
+| Reabrir aba fechada | `⇧⌘T` | `Ctrl+Shift+T` |
+| Nova janela do espaço | `⇧⌘N` | `Ctrl+Shift+N` |
 | Fechar aba ativa | `⌘W` | `Ctrl+W` |
+| Fechar janela | `⇧⌘W` | `Ctrl+Shift+W` |
 | Selecionar aba 1–8 | `⌘1`–`⌘8` | `Ctrl+1`–`Ctrl+8` |
 | Selecionar última aba | `⌘9` | `Ctrl+9` |
 | Aumentar zoom / Diminuir zoom / Redefinir zoom | `⌘+` / `⌘−` / `⌘0` | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
@@ -142,9 +167,9 @@ Atalhos são salvos somente no dispositivo atual. Em outro computador, ou ao alt
 
 A gravação rejeita alguns tipos de combinação e explica o motivo abaixo das teclas:
 
-- Uma combinação já atribuída a outra ação. Uma tecla única também conflita com qualquer sequência que comece com ela: enquanto Ir para Caixa de entrada for `G` seguido de `I`, nenhuma outra ação pode ser apenas `G`.
+- Uma combinação já atribuída a outra ação ou reservada pelas teclas fixas de lista e filtro (`J`, `K`, `X`, `Space`, `/`). Uma tecla única também conflita com qualquer sequência que comece com ela: enquanto Ir para Caixa de entrada for `G` seguido de `I`, nenhuma outra ação pode ser apenas `G`.
 - Uma sequência em qualquer ação que não seja de **Navegação**, ou cuja primeira tecla não seja uma letra, dígito ou símbolo simples.
-- Combinações reservadas ao navegador, à janela do desktop ou ao sistema operacional, como `⌘W`, `⌘R`, `⌘Q`, `⌘,`, teclas de edição como copiar e colar, `⌘0`–`⌘9` e as teclas de zoom. No navegador, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D` e `⌘U` também são bloqueadas; o aplicativo desktop as permite. No Windows e no Linux, qualquer combinação com a tecla Win / Super é rejeitada.
+- Combinações reservadas ao navegador, à janela do desktop ou ao sistema operacional, como `⌘T`, `⌘W`, `⌘R`, `⌘Q`, `⌘,`, teclas de edição como copiar e colar, `⌘0`–`⌘9` e as teclas de zoom. No navegador, `⌘P`, `⌘L`, `⌘N`, `⌘D` e `⌘U` também são bloqueadas; o aplicativo desktop as permite. No Windows e no Linux, qualquer combinação com a tecla Win / Super é rejeitada.
 - Ações que também funcionam dentro de um campo de entrada, como Abrir busca, Alternar janela de chat e Localizar na tarefa, exigem `⌘`, `Ctrl` ou `Control` para nunca dispararem enquanto você digita. Entrada por voz também aceita `Option` / `Alt` com uma tecla não imprimível, como `Space`, desde que a combinação não seja reservada.
 - **Enviar** só pode ser `↵` ou `⌘↵`.
 
@@ -168,7 +193,7 @@ Preferências pessoais ficam em **Configurações → Preferências** e entram e
 |---|---|---|
 | **Idioma e região** | Idioma: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). A página recarrega após uma alteração.<br />Fuso horário: acompanha o navegador por padrão; usado para datas e gráficos em todos os seus espaços de trabalho. A lista cobre todos os fusos horários e permite busca. | Sua conta, sincronizado com outros dispositivos |
 | **Aparência** | Tem página própria, **Configurações → Aparência**: modo (Claro, Escuro ou Sistema), tema, fontes e layout. Você também pode digitar "theme" na caixa de busca para trocar o modo. Veja [Temas e aparência](/themes). | Este dispositivo |
-| **Comentários e chat** | **Fixar barra de comentários na parte inferior**: mantém a caixa de comentários visível enquanto você lê uma linha do tempo longa.<br />**Ao responder a um agente em execução**: se uma resposta usa por padrão "Adicionar à execução atual" ou "Iniciar após esta execução". Você ainda pode alterar por mensagem; veja [Direcionar um agente em execução](/mentioning-agents#steer-a-running-agent).<br />**Imagens em comentários**: exibe imagens de comentários como **Miniaturas** ou **Tamanho completo**.<br />**Janela de chat flutuante**: quando desativada, o chat rápido sai da barra de status (e o botão redondo de chat deixa de aparecer em janelas estreitas).<br />**Agente de Perguntar ao Multica**: o agente com o qual um novo chat da barra inferior começa no espaço de trabalho atual (**Último usado** por padrão; requer **Janela de chat flutuante**). | Este dispositivo (Agente de Perguntar ao Multica por espaço de trabalho) |
+| **Comentários e chat** | **Fixar barra de comentários na parte inferior**: mantém a caixa de comentários visível enquanto você lê uma linha do tempo longa.<br />**Ao responder a um agente em execução**: se uma resposta usa por padrão "Adicionar à execução atual" ou "Iniciar após esta execução". Você ainda pode alterar por mensagem; veja [Direcionar um agente em execução](/mentioning-agents#steer-a-running-agent).<br />**Imagens em comentários**: exibe imagens de comentários como **Miniaturas** ou **Tamanho completo**.<br />**Recolher comentários longos automaticamente**: recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer (desativado por padrão; o comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos).<br />**Janela de chat flutuante**: quando desativada, o chat rápido sai da barra de status (e o botão redondo de chat deixa de aparecer em janelas estreitas).<br />**Agente de Perguntar ao Multica**: o agente com o qual um novo chat da barra inferior começa no espaço de trabalho atual (**Último usado** por padrão; requer **Janela de chat flutuante**). | Este dispositivo (Agente de Perguntar ao Multica por espaço de trabalho) |
 | **Abertura de tarefas** | Se clicar em um cartão ou linha abre a página completa ou uma prévia lateral. Shift+Clique abre a outra opção. | Este dispositivo |
 | **Caixa de entrada** | **Barra de ações**: mostra status, responsável, adiar e arquivar abaixo de uma tarefa aberta na caixa de entrada (ativada por padrão). Desativada, status e responsável vão para o cabeçalho e os atalhos continuam funcionando. | Este dispositivo |
 | **Campos exibidos ao criar tarefas** | Quais campos permanecem na barra de ferramentas em "Criar com agente" e "Criação manual". Campos ocultos continuam no menu ⋯ e reaparecem enquanto tiverem um valor. | Este dispositivo, para o espaço de trabalho atual |

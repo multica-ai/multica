@@ -68,6 +68,7 @@ Dans le journal d'exécution, vous pouvez :
 
 - Cliquer sur **Voir la transcription** sur une ligne pour voir les messages de l'agent, les appels d'outils et la sortie d'erreur. Pour une exécution encore en cours, la transcription continue de s'afficher en direct tant que la boîte de dialogue reste ouverte, et un bouton **Plus récents d'abord** inverse l'ordre des événements.
 - Arrêter les exécutions en file d'attente, en démarrage, en attente d'un répertoire local ou au travail.
+- Cliquer sur **Changer d'agent** sur une exécution de tâche en état `queued` (également disponible sur la ligne d'exécution dans le fil de commentaires et dans la pastille en direct de l'en-tête) pour la confier à un autre agent éligible sans l'annuler ni publier une nouvelle `@mention`. Les agents sont classés en **Disponible maintenant**, **Occupé (restera en file)** et **Hors ligne**. Pour une exécution déclenchée par commentaire, le commentaire et l'assigné de la tâche ne changent pas ; pour une exécution issue d'une assignation directe, l'assigné de la tâche est aussi mis à jour. Si l'exécution a déjà démarré, le changement est refusé sans l'interrompre.
 - Relancer une exécution en échec ou annulée.
 
 Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécution, y compris la relance après échec et l'annulation en file ou en cours. Cliquez sur un état pour inspecter ses transitions.

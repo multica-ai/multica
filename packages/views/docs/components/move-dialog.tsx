@@ -16,6 +16,7 @@ import { cn } from "@multica/ui/lib/utils";
 import {
   canMoveFolder,
   docTreeOptions,
+  sortDocNodes,
   useMoveDoc,
   useMoveDocFolder,
 } from "@multica/core/docs";
@@ -40,12 +41,7 @@ function flattenFolders(
   const out: { folder: DocFolder; depth: number }[] = [];
   const seen = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
-    const kids = [...(byParent.get(parent) ?? [])].sort((a, b) =>
-      a.title.localeCompare(b.title, undefined, {
-        sensitivity: "base",
-        numeric: true,
-      }),
-    );
+    const kids = sortDocNodes(byParent.get(parent) ?? [], "manual");
     for (const f of kids) {
       if (seen.has(f.id)) continue;
       seen.add(f.id);
@@ -95,14 +91,19 @@ export function MoveDialog({
   const submit = () => {
     if (!target || selected === undefined || selected === current)
       return close();
+    const moveFailedMessage = t(($) => $.errors.move);
     const onError = (error: unknown) =>
       toast.error(
-        error instanceof Error ? error.message : t(($) => $.errors.move),
+        error instanceof Error && error.message ? error.message : moveFailedMessage,
       );
-    const options = { onError, onSuccess: close };
-    if (target.kind === "doc")
-      moveDoc.mutate({ id: target.id, folderId: selected }, options);
-    else moveFolder.mutate({ id: target.id, parentId: selected }, options);
+    // Moves patch the doc tree optimistically; close at once and keep error
+    // feedback attached to the request promise so it survives dialog unmount.
+    const request =
+      target.kind === "doc"
+        ? moveDoc.mutateAsync({ id: target.id, folderId: selected })
+        : moveFolder.mutateAsync({ id: target.id, parentId: selected });
+    close();
+    void request.catch(onError);
   };
 
   const choice = selected === undefined ? current : selected;

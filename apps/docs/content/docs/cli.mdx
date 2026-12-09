@@ -114,6 +114,8 @@ multica issue assign MUL-123 --to "Backend Agent"
 multica issue comment list MUL-123
 multica issue comment add MUL-123 --content "Check the regression tests first"
 multica issue comment update <comment-id> --expected-revision 2 --content "Check the regression tests and release notes"
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
@@ -143,11 +145,13 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
+Bare `@Name` in comment prose is plain text. The CLI warns on stderr without resolving names, changing the comment or failing the command. To mention an agent, member or squad, use the canonical link with its type and ID, such as `[@Name](mention://agent/<id>)`. Code, links, email addresses and package/path tokens are excluded from this diagnostic.
+
 If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, rerunning the same command is safe: the CLI sends an idempotency key derived from the run, issue, parent, content and attachments, and the server returns the saved comment instead of posting it again. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
 
 If an open issue with the same title (case-insensitive, extra spaces ignored) already exists under the same project and parent, `issue create` refuses and points to that issue. To create another one anyway, add `--allow-duplicate`. To mark an issue as a duplicate of another, run `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
 
-For sequential PR delivery, use `issue create --title "..." --pr-auto-complete off` or `issue update <id> --pr-auto-complete off` to keep that issue's status when PRs merge. Use `--pr-auto-complete on` to restore the workspace rule; this takes effect at the next PR event. `issue pull-requests <id>` shows the issue override, workspace setting, target status, and decision state, even with no linked PRs. Supported servers save the creation override atomically; older servers receive a follow-up PUT. If that fails, the CLI reports the created issue ID and an update command to retry, so do not repeat the create.
+For sequential PR delivery, use `issue create --title "..." --pr-auto-complete off` or `issue update <id> --pr-auto-complete off` to keep that issue's status when PRs merge. Use `--pr-auto-complete on` to restore the workspace rule; this takes effect at the next PR event. `issue pull-requests <id>` shows the issue override, workspace setting, target status, and decision state, even with no linked PRs. When no PR can link to the workspace's issues, it adds an `Auto-link` line with the reason: no [GitHub App](/github-integration) or [self-hosted Git provider](/vcs-integration) is connected, or auto-linking is turned off in workspace settings. Supported servers save the creation override atomically; older servers receive a follow-up PUT. If that fails, the CLI reports the created issue ID and an update command to retry, so do not repeat the create.
 
 ### Batch updates
 
@@ -333,10 +337,10 @@ multica daemon autostart enable
 multica runtime usage <runtime-id> --days 30
 multica runtime update <runtime-id> --target-version <version> --wait
 multica runtime profile create --display-name "Internal Claude wrapper" \
-  --command-name ccms --runtime-type claude
+  --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
-`daemon autostart` registers the current profile to start at login; see [Start at login](/daemon-runtimes#autostart) for platform details. `runtime usage` covers 90 days by default, and `--days` goes up to 365. `runtime update` asks the daemon on that computer to update its CLI to the given version. Unlike clicking **Update** on the **Runtimes** page (which [queues while busy](/daemon-runtimes#updating-cli)), this request is not queued: if the machine is running tasks, the update fails instead of waiting. `--wait` waits for completion and exits non-zero if the update fails or times out, or if the wait itself times out. `runtime profile create` takes the compatible tool through `--runtime-type` (the older `--protocol-family` still works); fixed arguments can currently be set only in the web app. `runtime profile create` binds the profile to this machine by default; use `--daemon-id <id>` to select another registered local machine. Bind an older, unscoped profile with `multica runtime profile update <profile-id> --daemon-id <id>`.
+`daemon autostart` registers the current profile to start at login; see [Start at login](/daemon-runtimes#autostart) for platform details. `runtime usage` covers 90 days by default, and `--days` goes up to 365. `runtime update` asks the daemon on that computer to update its CLI to the given version. Unlike clicking **Update** on the **Runtimes** page (which [queues while busy](/daemon-runtimes#updating-cli)), this request is not queued: if the machine is running tasks, the update fails instead of waiting. `--wait` waits for completion and exits non-zero if the update fails or times out, or if the wait itself times out. `runtime profile create` takes the compatible tool through `--runtime-type` (the older `--protocol-family` still works). `--command-name` is the executable only; set fixed arguments with `--fixed-args`, a JSON array of strings like `--custom-args`. On `update`, each flag changes only its own field: changing `--command-name` keeps the existing fixed arguments, and `--fixed-args '[]'` clears them. `runtime profile create` binds the profile to this machine by default; use `--daemon-id <id>` to select another registered local machine. Bind an older, unscoped profile with `multica runtime profile update <profile-id> --daemon-id <id>`.
 
 Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs.
 
@@ -504,8 +508,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
-| `issue` | `list` | List issues | `--status`, `--priority`, `--assignee`, `--project`, `--blocked` (only issues waiting on unfinished blockers or earlier stages), `--updated-since` / `--updated-until` (paired RFC3339 bounds), `--metadata` (repeatable), `--property` (repeatable, `"Name=Value"` or a comparison such as `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` matches unset), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (JSON only; comma-separated fields to keep), `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `get <id>` | Show a single issue | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
+| `issue` | `list` | List issues | `--status`, `--include-closed` (also list cancelled issues, which are hidden by default), `--priority`, `--assignee`, `--project`, `--blocked` (only issues waiting on unfinished blockers or earlier stages), `--updated-since` / `--updated-until` (paired RFC3339 bounds), `--metadata` (repeatable), `--property` (repeatable, `"Name=Value"` or a comparison such as `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` matches unset), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (JSON only; comma-separated fields to keep), `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
+| | `get <id>` | Show a single issue (includes `pinned_comments`) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
 | | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate` (create even when an open issue with the same title exists) |
 | | `update <id>` | Update issue fields | Same fields as `create`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--no-start`, `--duplicate-of` |
 | | `edit-description <id>` | Replace exact text in an issue's description without rewriting the whole body | `--old` / `--old-file` (required), `--new` / `--new-file` (required), `--replace-all` |
@@ -519,7 +523,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `pull-requests <id>` | List linked PRs | |
 | | `pull-requests link <id> <pr-url>` | Link a synced PR whose title and branch lack the issue key | Also restores a PR removed with `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remove a linked PR and keep it removed | `<pr>` is the PR URL, its number, or its id |
-| | `comment list/add/update/delete/resolve/unresolve` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: at most 3 pinned comments per issue |
 | | `timeline <id>` | List activity records and comments in time order | `--action` (repeatable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Manage subscribers | `--user`, `--user-id` (defaults to the current user) |
@@ -599,7 +603,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` (unbinds bound agents, preserves their data, and cancels their runs) |
-| | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--description`; `update`: `--enabled` |
+| | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--description`, `--fixed-args` (JSON array); `update`: `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
 

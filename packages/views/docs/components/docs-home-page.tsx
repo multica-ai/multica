@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { docTreeOptions } from "@multica/core/docs";
+import { docTreeOptions, sortDocNodes } from "@multica/core/docs";
 import {
   AlertCircle,
   FileQuestion,
@@ -33,9 +33,14 @@ export function DocsHomePage({
   const prefetchDoc = usePrefetchDoc();
   const { newDoc, pending: creatingDoc } = useNewDoc();
   const [form, setForm] = useState<DocNameForm | null>(null);
-  const folders =
-    tree.data?.folders.filter((f) => f.parentId === folderId) ?? [];
-  const docs = tree.data?.docs.filter((d) => d.folderId === folderId) ?? [];
+  const folders = sortDocNodes(
+    tree.data?.folders.filter((f) => f.parentId === folderId) ?? [],
+    "manual",
+  );
+  const docs = sortDocNodes(
+    tree.data?.docs.filter((d) => d.folderId === folderId) ?? [],
+    "manual",
+  );
   useWarmDocPage(docs[0]?.id ?? tree.data?.docs[0]?.id);
   const folder = folderId
     ? tree.data?.folders.find((f) => f.id === folderId)

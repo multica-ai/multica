@@ -43,7 +43,34 @@
     "steer_step": "Mensagem adicionada por {{name}}",
     "steer_step_read": "Lida",
     "show_earlier_one": "Mostrar {{count}} etapa anterior",
-    "show_earlier_other": "Mostrar {{count}} etapas anteriores"
+    "show_earlier_other": "Mostrar {{count}} etapas anteriores",
+    "queued_offline": "Aguardando {{name}} ficar online.",
+    "queued_busy_same_issue": "Aguardando a execução atual de {{name}} nesta tarefa terminar.",
+    "queued_runtime_full": "Aguardando uma vaga no runtime de {{name}}.",
+    "queued_agent_busy": "Aguardando vaga disponível ({{name}} está ocupado em outras tarefas).",
+    "switch_agent": "Trocar agente",
+    "switch_agent_short": "Trocar",
+    "switching_agent": "Trocando...",
+    "switch_search_placeholder": "Buscar agentes...",
+    "switch_group_available": "Disponível agora",
+    "switch_group_busy": "Ocupado (continuará na fila)",
+    "switch_group_offline": "Offline",
+    "switch_meta_available": "Livre",
+    "switch_meta_available_slots": "Livre · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Ocupado {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Runtime lotado",
+    "switch_meta_busy_on_issue": "Rodando aqui",
+    "switch_meta_offline": "Offline",
+    "switch_footer_run_only": "Troca apenas esta execução na fila; comentário e responsável permanecem iguais.",
+    "switch_footer_updates_assignee": "Troca esta execução e atualiza o responsável da tarefa.",
+    "switch_no_other_agents": "Nenhum outro agente disponível.",
+    "switch_success": "Trocado para {{name}}",
+    "switch_coalesced": "Mesclado à execução na fila de {{name}}",
+    "switch_already_started": "{{name}} já começou a executar",
+    "switch_target_pending": "{{name}} já tem uma execução iniciando neste tópico",
+    "switch_forbidden": "Você não tem permissão para executar este agente.",
+    "switch_failed": "Não foi possível trocar o agente.",
+    "reassigned_to_agent": "Trocado para {{name}}"
   },
   "working_filter_error": {
     "title": "Não foi possível carregar as tarefas com agentes trabalhando"
@@ -460,7 +487,11 @@
     "previous": "Tarefa anterior",
     "next": "Próxima tarefa",
     "open_full_page": "Abrir página completa",
-    "close": "Fechar prévia"
+    "close": "Fechar prévia",
+    "open": "Pré-visualizar",
+    "click_key": "Clique",
+    "conversation_scope": "Neste chat",
+    "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
     "metadata_close": "Fechar metadados",
@@ -629,13 +660,21 @@
   },
   "timeline": {
     "loading": "Carregando...",
+    "load_failed": "Não foi possível carregar a atividade.",
     "jump_to_latest": "Ir para o mais recente",
     "new_comments_one": "{{count}} novo comentário",
     "new_comments_other": "{{count}} novos comentários",
     "quiet_runs_one": "executou uma vez sem comentar",
     "quiet_runs_other": "executou {{count}} vezes sem comentar",
     "quiet_runs_mixed_one": "{{count}} execução sem comentários",
-    "quiet_runs_mixed_other": "{{count}} execuções sem comentários"
+    "quiet_runs_mixed_other": "{{count}} execuções sem comentários",
+    "filter_label": "Filtrar linha do tempo",
+    "filter_all": "Tudo",
+    "filter_comments": "Comentários",
+    "filter_activity": "Atividade",
+    "quiet_run_single": "executou sem comentar",
+    "quiet_runs_summary_one": "{{count}} execução silenciosa",
+    "quiet_runs_summary_other": "{{count}} execuções silenciosas"
   },
   "activity": {
     "created": "criou esta tarefa",
@@ -712,7 +751,10 @@
     "task_completed_single": "concluiu uma execução",
     "task_failed_single": "a execução falhou",
     "wakeup_child_done_all_single": "A subtarefa foi concluída",
-    "wakeup_child_done_stage_single": "A subtarefa da etapa {{stage}} foi concluída"
+    "wakeup_child_done_stage_single": "A subtarefa da etapa {{stage}} foi concluída",
+    "summary_status_to": "Status: {{status}}",
+    "summary_handed_off": "Passado para {{name}}",
+    "summary_assigned_to": "Atribuído a {{name}}"
   },
   "comment": {
     "add_reaction": "Adicionar reação",
@@ -796,8 +838,19 @@
       "resolve_failed": "Falha ao resolver a thread",
       "unresolve_failed": "Falha ao reabrir a thread"
     },
+    "pin": {
+      "pin_action": "Fixar no topo",
+      "unpin_action": "Desafixar",
+      "limit_action": "Limite de comentários fixados atingido ({{max}})",
+      "pinned_marker": "Fixado",
+      "pinned_by": "Fixado por {{name}}",
+      "list_label": "Comentários fixados",
+      "limit_reached": "Uma tarefa pode ter no máximo {{max}} comentários fixados. Desafixe um comentário antes de fixar outro.",
+      "pin_failed": "Falha ao fixar o comentário",
+      "unpin_failed": "Falha ao desafixar o comentário"
+    },
     "recipient_steer": "Adicionar à execução atual",
-    "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original. Somente texto.",
+    "recipient_steer_desc": "{{name}} lê após a etapa atual e continua trabalhando na tarefa original.",
     "recipient_after_run": "Iniciar após esta execução",
     "recipient_after_run_desc": "Não interrompe a execução atual; é tratada em uma nova execução depois.",
     "recipient_restart": "Parar e recomeçar",
@@ -809,14 +862,33 @@
     "recipient_state_queued": "Na fila",
     "recipient_count_one": "{{count}} agente receberá isso",
     "recipient_count_other": "{{count}} agentes receberão isso",
-    "steer_attachment_notice": "Somente texto pode ser adicionado a uma execução ativa; mensagens com arquivos são tratadas depois que ela terminar.",
     "restart_send": "Parar e enviar",
     "restart_failed": "Não foi possível parar a execução atual. Sua mensagem não foi enviada.",
     "reply_action": "Responder",
     "actions_label": "Ações do comentário",
     "create_issue_from_selection": "Criar subtarefa a partir da seleção",
     "guest_placeholder": "Responder... você pode mencionar membros com @",
-    "guest_hint": "Convidados não podem mencionar agentes com @ nem atribuir tarefas a eles"
+    "guest_hint": "Convidados não podem mencionar agentes com @ nem atribuir tarefas a eles",
+    "fold": {
+      "show_all": "Mostrar tudo",
+      "collapse_body": "Recolher",
+      "collapse_short": "Recolher",
+      "approx_chars": "~{{value}} caracteres",
+      "approx_words": "~{{value}} palavras"
+    },
+    "reader": {
+      "open_button": "Modo leitura",
+      "open_action": "Abrir no modo leitura",
+      "dialog_label": "Comentário de {{name}} — Modo leitura",
+      "reading_minutes": "~{{minutes}} min de leitura",
+      "go_to_reply": "Responder",
+      "find_action": "Buscar no comentário",
+      "locate_action": "Ir para o comentário",
+      "close_action": "Fechar"
+    },
+    "sending": "Enviando...",
+    "retry_send": "Tentar novamente",
+    "discard_failed": "Descartar"
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",
@@ -2157,5 +2229,15 @@
     "marker_notify": "{{name}} é notificado assim que terminarem.",
     "marker_unavailable": "{{name}} não pode executar agora, então nada inicia quando terminarem.",
     "marker_unassigned": "Sem responsável, então nada inicia quando terminarem."
+  },
+  "undo": {
+    "action": "Desfazer",
+    "failed": "Não foi possível desfazer a alteração",
+    "status_updated": "Status atualizado",
+    "assignee_updated": "Responsável atualizado",
+    "priority_updated": "Prioridade atualizada",
+    "project_updated": "Projeto atualizado",
+    "issue_moved": "Tarefa movida",
+    "issue_updated": "Tarefa atualizada"
   }
 }

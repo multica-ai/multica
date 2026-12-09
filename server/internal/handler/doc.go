@@ -12,17 +12,19 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
-	docTitleMaxLen    = 300
-	docMessageMaxLen  = 500
-	docContentMaxSize = 2 << 20
-	docBodyMaxBytes   = 6 << 20
-	docVersionsMax    = 500
+	docTitleMaxLen   = 300
+	docMessageMaxLen = 500
+	// docBodyMaxBytes still fits a doc saved before fieldlimit.DocContentMaxChars
+	// (up to 2 MB then), so it can be cut down.
+	docBodyMaxBytes = 6 << 20
+	docVersionsMax  = 500
 )
 
 var (
@@ -30,18 +32,19 @@ var (
 )
 
 type DocSummaryResponse struct {
-	ID            string  `json:"id"`
-	WorkspaceID   string  `json:"workspace_id"`
-	FolderID      *string `json:"folder_id"`
-	Title         string  `json:"title"`
-	Revision      int64   `json:"revision"`
-	VersionCount  int32   `json:"version_count"`
-	CreatedByType string  `json:"created_by_type"`
-	CreatedByID   string  `json:"created_by_id"`
-	UpdatedByType string  `json:"updated_by_type"`
-	UpdatedByID   string  `json:"updated_by_id"`
-	CreatedAt     string  `json:"created_at"`
-	UpdatedAt     string  `json:"updated_at"`
+	ID            string   `json:"id"`
+	WorkspaceID   string   `json:"workspace_id"`
+	FolderID      *string  `json:"folder_id"`
+	Title         string   `json:"title"`
+	Position      *float64 `json:"position"`
+	Revision      int64    `json:"revision"`
+	VersionCount  int32    `json:"version_count"`
+	CreatedByType string   `json:"created_by_type"`
+	CreatedByID   string   `json:"created_by_id"`
+	UpdatedByType string   `json:"updated_by_type"`
+	UpdatedByID   string   `json:"updated_by_id"`
+	CreatedAt     string   `json:"created_at"`
+	UpdatedAt     string   `json:"updated_at"`
 }
 
 type DocResponse struct {
@@ -50,14 +53,15 @@ type DocResponse struct {
 }
 
 type DocFolderResponse struct {
-	ID            string  `json:"id"`
-	WorkspaceID   string  `json:"workspace_id"`
-	ParentID      *string `json:"parent_id"`
-	Title         string  `json:"title"`
-	CreatedByType string  `json:"created_by_type"`
-	CreatedByID   string  `json:"created_by_id"`
-	CreatedAt     string  `json:"created_at"`
-	UpdatedAt     string  `json:"updated_at"`
+	ID            string   `json:"id"`
+	WorkspaceID   string   `json:"workspace_id"`
+	ParentID      *string  `json:"parent_id"`
+	Title         string   `json:"title"`
+	Position      *float64 `json:"position"`
+	CreatedByType string   `json:"created_by_type"`
+	CreatedByID   string   `json:"created_by_id"`
+	CreatedAt     string   `json:"created_at"`
+	UpdatedAt     string   `json:"updated_at"`
 }
 
 type DocVersionResponse struct {
@@ -84,12 +88,21 @@ type DocVersionResponse struct {
 	Content      *string          `json:"content,omitempty"`
 }
 
+func float8ToPtr(v pgtype.Float8) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	f := v.Float64
+	return &f
+}
+
 func docToSummary(d db.Doc) DocSummaryResponse {
 	return DocSummaryResponse{
 		ID:            uuidToString(d.ID),
 		WorkspaceID:   uuidToString(d.WorkspaceID),
 		FolderID:      uuidToPtr(d.FolderID),
 		Title:         d.Title,
+		Position:      float8ToPtr(d.Position),
 		Revision:      d.Revision,
 		VersionCount:  d.VersionCount,
 		CreatedByType: d.CreatedByType,
@@ -107,6 +120,7 @@ func docListRowToSummary(d db.ListDocsRow) DocSummaryResponse {
 		WorkspaceID:   uuidToString(d.WorkspaceID),
 		FolderID:      uuidToPtr(d.FolderID),
 		Title:         d.Title,
+		Position:      float8ToPtr(d.Position),
 		Revision:      d.Revision,
 		VersionCount:  d.VersionCount,
 		CreatedByType: d.CreatedByType,
@@ -124,6 +138,7 @@ func docFolderToResponse(f db.DocFolder) DocFolderResponse {
 		WorkspaceID:   uuidToString(f.WorkspaceID),
 		ParentID:      uuidToPtr(f.ParentID),
 		Title:         f.Title,
+		Position:      float8ToPtr(f.Position),
 		CreatedByType: f.CreatedByType,
 		CreatedByID:   uuidToString(f.CreatedByID),
 		CreatedAt:     timestampToString(f.CreatedAt),
@@ -203,11 +218,9 @@ func validateDocTitle(w http.ResponseWriter, title string) bool {
 	return true
 }
 
+// validateDocContent checks the encoding only. The length limit
+// (fieldlimit.CheckDocContent) depends on the stored content.
 func validateDocContent(w http.ResponseWriter, content string) bool {
-	if len(content) > docContentMaxSize {
-		writeError(w, http.StatusRequestEntityTooLarge, "content must be at most 2 MB")
-		return false
-	}
 	if !utf8.ValidString(content) {
 		writeError(w, http.StatusBadRequest, "content must be valid UTF-8")
 		return false
@@ -312,8 +325,9 @@ func (h *Handler) GetDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agents and the CLI read what people have typed so far. Editors in the
-	// app already see it live, and refetch on every save.
-	if h.Collab != nil {
+	// app already see it live, and refetch on every save. A doc over the
+	// limit is never open for live editing.
+	if h.Collab != nil && !fieldlimit.DocContentOverLimit(doc.Content) {
 		actorType, _ := h.resolveActor(r, userID, workspaceID)
 		if actorType == "agent" || r.URL.Query().Get("flush") == "true" {
 			h.flushDocCollab(r.Context(), doc.ID)
@@ -348,6 +362,9 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 	req.Content = sanitizeNullBytes(req.Content)
 	req.Message = sanitizeNullBytes(req.Message)
 	if !validateDocTitle(w, req.Title) || !validateDocContent(w, req.Content) || !validateDocMessage(w, req.Message) {
+		return
+	}
+	if writeIfFieldTooLong(w, fieldlimit.CheckDocContent(req.Content, "")) {
 		return
 	}
 
@@ -522,6 +539,9 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		if req.Content != nil {
 			content = *req.Content
 		}
+	}
+	if writeIfFieldTooLong(w, fieldlimit.CheckDocContent(content, doc.Content)) {
+		return
 	}
 	if req.Action == "edit" && title == doc.Title && content == doc.Content {
 		writeJSON(w, http.StatusOK, DocResponse{DocSummaryResponse: docToSummary(doc), Content: doc.Content})
@@ -979,5 +999,148 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	h.publish(protocol.EventDocFolderDeleted, workspaceID, actorType, actorID, map[string]any{"folder_id": uuidToString(folderUUID)})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+const maxDocReorderBatch = 2000
+
+type ReorderDocTreeRequest struct {
+	Kind       string   `json:"kind"`
+	ParentID   *string  `json:"parent_id"`
+	OrderedIDs []string `json:"ordered_ids"`
+}
+
+// ReorderDocTree atomically updates the manual order (and optionally parent
+// folder) of sibling folders or docs within one workspace.
+func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
+	userID, wsUUID, workspaceID, ok := h.docWorkspace(w, r)
+	if !ok {
+		return
+	}
+	var req ReorderDocTreeRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Kind != "folder" && req.Kind != "doc" {
+		writeError(w, http.StatusBadRequest, "kind must be folder or doc")
+		return
+	}
+	if len(req.OrderedIDs) == 0 || len(req.OrderedIDs) > maxDocReorderBatch {
+		writeError(w, http.StatusBadRequest, "ordered_ids must contain between 1 and 2000 ids")
+		return
+	}
+	ids := make([]pgtype.UUID, len(req.OrderedIDs))
+	seen := make(map[pgtype.UUID]struct{}, len(req.OrderedIDs))
+	for i, raw := range req.OrderedIDs {
+		id, ok := parseUUIDOrBadRequest(w, raw, "ordered_ids")
+		if !ok {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			writeError(w, http.StatusBadRequest, "ordered_ids must not contain duplicates")
+			return
+		}
+		seen[id] = struct{}{}
+		ids[i] = id
+	}
+
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reorder docs")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	if err := qtx.LockDocTree(ctx, wsUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reorder docs")
+		return
+	}
+	parentUUID, ok := requireDocFolder(ctx, w, qtx, wsUUID, req.ParentID, "parent_id")
+	if !ok {
+		return
+	}
+
+	offset := float64(len(ids)) + 1
+	if req.Kind == "folder" {
+		folders, err := qtx.ListDocFolders(ctx, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder folders")
+			return
+		}
+		existing := make(map[pgtype.UUID]db.DocFolder, len(folders))
+		for _, f := range folders {
+			existing[f.ID] = f
+		}
+		for _, id := range ids {
+			f, exists := existing[id]
+			if !exists {
+				writeError(w, http.StatusNotFound, "folder not found")
+				return
+			}
+			if f.ParentID != parentUUID && docFolderCreatesCycle(folders, id, parentUUID) {
+				writeErrorCode(w, http.StatusBadRequest, "folder_cycle", "a folder cannot be moved into itself or one of its subfolders")
+				return
+			}
+		}
+		if err := qtx.BumpUnlistedDocFolderPositions(ctx, db.BumpUnlistedDocFolderPositionsParams{
+			PosOffset:   offset,
+			WorkspaceID: wsUUID,
+			ParentID:    parentUUID,
+			Ids:         ids,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder folders")
+			return
+		}
+		updated, err := qtx.ReorderDocFolders(ctx, db.ReorderDocFoldersParams{
+			ParentID:    parentUUID,
+			WorkspaceID: wsUUID,
+			Ids:         ids,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder folders")
+			return
+		}
+		if updated != int64(len(ids)) {
+			writeError(w, http.StatusNotFound, "folder not found")
+			return
+		}
+	} else {
+		if err := qtx.BumpUnlistedDocPositions(ctx, db.BumpUnlistedDocPositionsParams{
+			PosOffset:   offset,
+			WorkspaceID: wsUUID,
+			FolderID:    parentUUID,
+			Ids:         ids,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder docs")
+			return
+		}
+		updated, err := qtx.ReorderDocs(ctx, db.ReorderDocsParams{
+			FolderID:    parentUUID,
+			WorkspaceID: wsUUID,
+			Ids:         ids,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder docs")
+			return
+		}
+		if updated != int64(len(ids)) {
+			writeError(w, http.StatusNotFound, "doc not found")
+			return
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reorder docs")
+		return
+	}
+	// Existing and new clients both invalidate the doc tree query on doc_folder:updated.
+	h.publish(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, map[string]any{
+		"kind":      req.Kind,
+		"parent_id": req.ParentID,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }

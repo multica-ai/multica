@@ -43,7 +43,34 @@
     "steer_step": "Message added by {{name}}",
     "steer_step_read": "Read",
     "show_earlier_one": "Show {{count}} earlier step",
-    "show_earlier_other": "Show {{count}} earlier steps"
+    "show_earlier_other": "Show {{count}} earlier steps",
+    "queued_offline": "Waiting for {{name}} to come online.",
+    "queued_busy_same_issue": "Waiting for {{name}}'s current run on this issue to finish.",
+    "queued_runtime_full": "Waiting for a free slot on {{name}}'s runtime.",
+    "queued_agent_busy": "Waiting for a free slot ({{name}} is busy on other tasks).",
+    "switch_agent": "Switch agent",
+    "switch_agent_short": "Switch",
+    "switching_agent": "Switching...",
+    "switch_search_placeholder": "Search agents...",
+    "switch_group_available": "Available now",
+    "switch_group_busy": "Busy (will still queue)",
+    "switch_group_offline": "Offline",
+    "switch_meta_available": "Idle",
+    "switch_meta_available_slots": "Idle · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Busy {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Runtime full",
+    "switch_meta_busy_on_issue": "Running here",
+    "switch_meta_offline": "Offline",
+    "switch_footer_run_only": "Switches only this queued run; comment and assignee stay unchanged.",
+    "switch_footer_updates_assignee": "Switches this run and updates the issue assignee.",
+    "switch_no_other_agents": "No other agents available.",
+    "switch_success": "Switched to {{name}}",
+    "switch_coalesced": "Merged into {{name}}'s queued run",
+    "switch_already_started": "{{name}} already started running",
+    "switch_target_pending": "{{name}} already has a run starting on this thread",
+    "switch_forbidden": "You don't have permission to run this agent.",
+    "switch_failed": "Could not switch agent.",
+    "reassigned_to_agent": "Switched to {{name}}"
   },
   "working_filter_error": {
     "title": "Couldn't load issues with working agents"
@@ -465,7 +492,11 @@
     "previous": "Previous issue",
     "next": "Next issue",
     "open_full_page": "Open full page",
-    "close": "Close preview"
+    "close": "Close preview",
+    "open": "Preview",
+    "click_key": "Click",
+    "conversation_scope": "In this chat",
+    "resize": "Resize preview"
   },
   "detail": {
     "metadata_close": "Close metadata",
@@ -634,13 +665,21 @@
   },
   "timeline": {
     "loading": "Loading...",
+    "load_failed": "Could not load activity.",
     "jump_to_latest": "Jump to latest",
     "new_comments_one": "{{count}} new comment",
     "new_comments_other": "{{count}} new comments",
     "quiet_runs_one": "ran once without commenting",
     "quiet_runs_other": "ran {{count}} times without commenting",
     "quiet_runs_mixed_one": "{{count}} run without comments",
-    "quiet_runs_mixed_other": "{{count}} runs without comments"
+    "quiet_runs_mixed_other": "{{count}} runs without comments",
+    "filter_label": "Filter timeline",
+    "filter_all": "All",
+    "filter_comments": "Comments",
+    "filter_activity": "Activity",
+    "quiet_run_single": "ran without commenting",
+    "quiet_runs_summary_one": "{{count}} quiet run",
+    "quiet_runs_summary_other": "{{count}} quiet runs"
   },
   "activity": {
     "created": "created this issue",
@@ -717,7 +756,10 @@
     "task_completed_single": "completed a run",
     "task_failed_single": "run failed",
     "wakeup_child_done_all_single": "The sub-issue finished",
-    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished"
+    "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished",
+    "summary_status_to": "Status: {{status}}",
+    "summary_handed_off": "Handed off to {{name}}",
+    "summary_assigned_to": "Assigned to {{name}}"
   },
   "comment": {
     "add_reaction": "Add reaction",
@@ -801,8 +843,19 @@
       "resolve_failed": "Failed to resolve thread",
       "unresolve_failed": "Failed to unresolve thread"
     },
+    "pin": {
+      "pin_action": "Pin to top",
+      "unpin_action": "Unpin",
+      "limit_action": "Pin limit reached ({{max}})",
+      "pinned_marker": "Pinned",
+      "pinned_by": "Pinned by {{name}}",
+      "list_label": "Pinned comments",
+      "limit_reached": "An issue can have at most {{max}} pinned comments. Unpin one first.",
+      "pin_failed": "Failed to pin comment",
+      "unpin_failed": "Failed to unpin comment"
+    },
     "recipient_steer": "Add to current run",
-    "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task. Text only.",
+    "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task.",
     "recipient_after_run": "Start after this run",
     "recipient_after_run_desc": "Doesn't interrupt the current run; it's handled in a new run afterwards.",
     "recipient_restart": "Stop and start over",
@@ -814,14 +867,33 @@
     "recipient_state_queued": "Queued",
     "recipient_count_one": "{{count}} agent will receive this",
     "recipient_count_other": "{{count}} agents will receive this",
-    "steer_attachment_notice": "Only text can be added to an active run; messages with files are handled after it finishes.",
     "restart_send": "Stop and send",
     "restart_failed": "Couldn't stop the current run. Your message wasn't sent.",
     "reply_action": "Reply",
     "actions_label": "Comment actions",
     "create_issue_from_selection": "Create sub-issue from selection",
     "guest_placeholder": "Reply... you can @ members",
-    "guest_hint": "Guests cannot @ agents or assign issues to them"
+    "guest_hint": "Guests cannot @ agents or assign issues to them",
+    "fold": {
+      "show_all": "Show all",
+      "collapse_body": "Collapse",
+      "collapse_short": "Collapse",
+      "approx_chars": "~{{value}} chars",
+      "approx_words": "~{{value}} words"
+    },
+    "reader": {
+      "open_button": "Reading mode",
+      "open_action": "Open in reading mode",
+      "dialog_label": "{{name}}’s comment — Reading mode",
+      "reading_minutes": "~{{minutes}} min read",
+      "go_to_reply": "Reply",
+      "find_action": "Find in comment",
+      "locate_action": "Jump to comment",
+      "close_action": "Close"
+    },
+    "sending": "Sending...",
+    "retry_send": "Retry",
+    "discard_failed": "Discard"
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",
@@ -2162,5 +2234,15 @@
     "marker_notify": "{{name}} is notified once these end.",
     "marker_unavailable": "{{name}} can't run right now, so nothing starts when these end.",
     "marker_unassigned": "No assignee, so nothing starts when these end."
+  },
+  "undo": {
+    "action": "Undo",
+    "failed": "Failed to undo change",
+    "status_updated": "Status updated",
+    "assignee_updated": "Assignee updated",
+    "priority_updated": "Priority updated",
+    "project_updated": "Project updated",
+    "issue_moved": "Issue moved",
+    "issue_updated": "Issue updated"
   }
 }

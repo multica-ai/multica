@@ -50,7 +50,7 @@ function AttachmentCardChrome({
       onMouseDown={(e) => e.stopPropagation()}
     >
       {uploading ? (
-        <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
+        <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
       ) : (
         <FileText className="size-4 shrink-0 text-muted-foreground" />
       )}
@@ -97,7 +97,7 @@ function AttachmentCardChrome({
               }}
             >
               {downloading ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
               ) : (
                 <Download className="size-3.5" />
               )}
@@ -245,7 +245,7 @@ export function AttachmentFileCard({
       )}
       <span className="pointer-events-none flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
         {uploading ? (
-          <Loader2 className="size-5 animate-spin" />
+          <Loader2 className="size-5 animate-spin motion-reduce:animate-none" />
         ) : (
           <Icon className="size-5" />
         )}
@@ -281,7 +281,7 @@ export function AttachmentFileCard({
                   onClick={handleDownload}
                 >
                   {downloading ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
                   ) : (
                     <Download className="size-4" />
                   )}

@@ -506,7 +506,7 @@ type ChatSessionUpdatedPayload struct {
 	// Status is set only by the archive/unarchive path ("active"/"archived");
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket

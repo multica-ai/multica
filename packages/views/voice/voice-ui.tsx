@@ -157,7 +157,7 @@ function RecDot({ className }: { className?: string }) {
   return (
     <span
       aria-hidden
-      className={cn("size-2 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse", className)}
+      className={cn("size-2 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse motion-reduce:animate-none", className)}
     />
   );
 }
@@ -323,7 +323,7 @@ export function VoiceHud({ voice }: { voice: ComposerVoice }) {
                     transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
                   }
             }
-            className="flex h-10 items-center overflow-hidden whitespace-nowrap rounded-full bg-multica-ink pl-3.5 pr-4 text-multica-paper shadow-[var(--floating-shadow)]"
+            className="flex h-10 items-center overflow-hidden whitespace-nowrap rounded-full bg-multica-ink pl-3.5 pr-4 text-multica-paper shadow-floating"
           >
             <motion.div
               key={isRecording ? "recording" : phase ?? "idle"}

@@ -215,6 +215,8 @@ type remoteState struct {
 	Client   string `json:"c"`
 	Verifier string `json:"v"`
 	ReturnTo string `json:"r,omitempty"`
+	// Desktop is true when the connect flow started from the Desktop app.
+	Desktop bool `json:"d,omitempty"`
 	// Workspace is the workspace the account belongs to.
 	Workspace string `json:"w,omitempty"`
 	Exp       int64  `json:"e"`
@@ -228,13 +230,14 @@ type RemoteConnectResult struct {
 	Actor     pgtype.UUID
 	Workspace pgtype.UUID
 	ReturnTo  string
+	Desktop   bool
 }
 
 // BeginRemoteConnect returns the authorization URL that connects an account
 // for a remote app in workspaceID. owner is the workspace for a team account
 // and the actor for a personal one; the caller has already checked the actor
 // may do this.
-func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, workspaceID, owner, actor pgtype.UUID, returnTo string) (string, error) {
+func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, workspaceID, owner, actor pgtype.UUID, returnTo string, desktop bool) (string, error) {
 	app, ok := s.RemoteApp(slug)
 	if !ok {
 		return "", composiointeg.ErrToolkitNotSupported
@@ -255,7 +258,7 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	}
 	state, err := s.sealState(remoteState{
 		App: app.Slug, Scope: scope, Owner: util.UUIDToString(owner), Actor: util.UUIDToString(actor),
-		Client: util.UUIDToString(client.ID), Verifier: verifier, ReturnTo: returnTo,
+		Client: util.UUIDToString(client.ID), Verifier: verifier, ReturnTo: returnTo, Desktop: desktop,
 		Workspace: util.UUIDToString(workspaceID), Exp: s.now().Add(remoteStateTTL).Unix(),
 	})
 	if err != nil {
@@ -294,7 +297,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 			return RemoteConnectResult{}, ErrRemoteState
 		}
 	}
-	result := RemoteConnectResult{Slug: app.Slug, Scope: st.Scope, Owner: owner, Actor: actor, Workspace: workspace, ReturnTo: st.ReturnTo}
+	result := RemoteConnectResult{Slug: app.Slug, Scope: st.Scope, Owner: owner, Actor: actor, Workspace: workspace, ReturnTo: st.ReturnTo, Desktop: st.Desktop}
 	if oauthError != "" || code == "" {
 		return result, fmt.Errorf("connectedapps: authorization not granted")
 	}

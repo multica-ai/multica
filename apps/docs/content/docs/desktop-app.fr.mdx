@@ -50,7 +50,7 @@ Desktop enregistre les onglets par espace de travail. Par exemple, si vous ouvre
 
 <DesktopTabsDemo />
 
-Une même ressource ne s'ouvre qu'une seule fois dans l'espace de travail courant. Les onglets peuvent être réordonnés, épinglés et fermés, et chacun conserve son propre historique de navigation avant/arrière et sa position de défilement. Les onglets épinglés se placent à gauche et n'ont pas de bouton de fermeture ; désépinglez un onglet pour le fermer. Ouvrir une autre page depuis un onglet épinglé crée un nouvel onglet, et l'onglet épinglé reste sur sa page. Cliquer sur un lien de l'application pour ce déploiement, ou le coller, l'ouvre directement dans un onglet au lieu de basculer vers le navigateur.
+Une même ressource ne s'ouvre qu'une seule fois dans l'espace de travail courant. Les onglets peuvent être réordonnés, épinglés et fermés, et chacun conserve son propre historique de navigation avant/arrière et sa position de défilement. Les onglets épinglés se placent à gauche et n'ont pas de bouton de fermeture ; désépinglez un onglet pour le fermer. Ouvrir une autre page depuis un onglet épinglé crée un nouvel onglet, et l'onglet épinglé reste sur sa page. Cliquer sur un lien de l'application pour ce déploiement, ou le coller, l'ouvre directement dans un onglet au lieu de basculer vers le navigateur. Utilisez `⌘T` (`Ctrl+T`) pour ouvrir un nouvel onglet, `⇧⌘T` (`Ctrl+Shift+T`) pour rouvrir le dernier onglet fermé dans l'espace de travail courant et `⇧⌘N` (`Ctrl+Shift+N`) pour ouvrir une nouvelle fenêtre d'espace ; le menu natif de l'application donne aussi accès à ces actions, à la navigation, aux paramètres, aux mises à jour et au moniteur du daemon local.
 
 Quand vous passez d’une disposition à l’autre dans un onglet (Tableau, Liste, Grille, Couloirs ou Gantt), chacune conserve sa position de défilement. Dans le tableau, vous retrouvez aussi la même colonne à l’écran et la même position dans chaque colonne.
 
@@ -87,6 +87,8 @@ Après la connexion, Desktop crée un profil CLI dédié au service Multica cour
 Il ne lit ni n'écrase jamais le profil par défaut que vous utilisez dans le terminal. Si vous démarrez aussi manuellement un autre daemon, Multica les affiche comme des runtimes distincts.
 
 Vous pouvez consulter l'état et les journaux du runtime dans les paramètres de Desktop. Si un outil n'est pas détecté, vérifiez d'abord qu'il fonctionne dans un terminal ordinaire et qu'il est connecté, puis redémarrez le daemon de Desktop.
+
+Desktop affiche également une icône de daemon local dans la barre de menus macOS (avec le nombre d'exécutions locales en cours à côté) ainsi que dans la zone de notification de Windows et Linux. Son menu permet de consulter et d'ouvrir directement les exécutions locales actives, d'ouvrir le **Moniteur Daemon local**, de démarrer, redémarrer ou arrêter le daemon local (sauf lorsqu'il est géré en externe, par exemple sous WSL2), d'ouvrir une nouvelle fenêtre d'espace, de rechercher ou d'installer les mises à jour et de quitter l'application. Sous Windows et Linux, un clic sur l'icône ramène Multica au premier plan et un clic droit ouvre le menu.
 
 ## Mettre à jour Desktop
 

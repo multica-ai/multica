@@ -12,13 +12,19 @@ Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos 
 
 ## Publicar comentários e respostas
 
-Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON.
+Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON. Comentários e respostas enviados aparecem imediatamente enquanto são enviados; se o envio falhar, o item permanece no lugar com as ações **Tentar novamente**, **Editar** e **Descartar** para você não perder o texto.
 
 Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
 
 Responder a um comentário inicia um tópico. As respostas podem ser aninhadas ainda mais, mas todas permanecem sob o mesmo tópico principal.
 
 Quando uma tarefa tem dois ou mais tópicos, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta. Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos.
+
+## Ler comentários longos
+
+Na Web e no Desktop, comentários longos oferecem o **Modo leitura** (no cabeçalho do comentário ou no menu **Ações do comentário**) para ler relatórios e textos extensos em uma janela focada. Comentários com três ou mais títulos exibem um sumário navegável; você também pode buscar dentro do comentário (`⌘F`), copiar o Markdown, voltar à posição dele na linha do tempo e adicionar ou enviar anotações em linha sem sair do Modo leitura.
+
+Para manter linhas do tempo longas fáceis de percorrer, ative **Recolher comentários longos automaticamente** em **Configurações → Preferências → Comentários e chat** (desativado por padrão). Quando ativado, comentários longos mais antigos são recolhidos com os controles **Mostrar tudo** e **Modo leitura**, enquanto o comentário mais recente, os fixados, o comentário acessado por link e comentários recém-publicados, em edição ou com rascunhos de anotação permanecem expandidos. A busca com `⌘F` expande automaticamente um comentário recolhido quando uma correspondência aparece abaixo da dobra.
 
 ## Anotar comentários e descrições
 
@@ -64,15 +70,29 @@ Anotar no Chat, inserir anotações no celular e sincronizar rascunhos entre dis
 </Accordion>
 </Accordions>
 
-## Resolver uma discussão
+<span id="resolver-uma-discussão" className="block scroll-m-28" aria-hidden="true" />
 
-Quando uma pergunta já tiver resposta, marque o tópico inteiro como resolvido ou defina uma resposta específica como resolução. Ambas as opções ficam no menu **Ações do comentário** no canto superior direito do comentário: o menu do primeiro comentário oferece **Resolver tópico**, e o de uma resposta oferece **Resolver tópico com este comentário**.
+## Resolver uma thread [#resolve-a-discussion]
+
+Quando uma pergunta já tiver resposta, marque a thread inteira como resolvida ou defina uma resposta específica como resolução. Abra **Ações do comentário** no canto superior direito. No primeiro comentário, escolha **Resolver thread**. Em uma resposta, escolha **Resolver thread com comentário**.
 
 <ResolveThreadDemo />
 
-Um tópico resolvido é recolhido em uma única linha, e clicar nele mostra tudo novamente. Quando uma resposta é marcada como resolução, o primeiro comentário e essa resposta ficam visíveis, enquanto as respostas intermediárias são recolhidas. Um tópico mantém apenas uma resolução por vez; definir outra substitui a anterior.
+Uma thread resolvida é recolhida em uma única linha. Clique nela para expandir o histórico. Quando uma resposta é marcada como resolução, o primeiro comentário e essa resposta ficam visíveis, enquanto as respostas intermediárias são recolhidas. Cada thread tem uma resolução por vez. Ao definir outra, você substitui a anterior.
 
-Responder em uma discussão resolvida a reabre automaticamente.
+Responder em uma thread resolvida a reabre automaticamente.
+
+## Fixar comentários
+
+Fixe até 3 comentários por tarefa — comentários principais ou respostas — para manter conclusões importantes, decisões ou links fáceis de encontrar na Web e no Desktop.
+
+Abra o menu **Ações do comentário** (**⋯**) ou clique com o botão direito no comentário e escolha **Fixar no topo** (ou **Desafixar** para remover). Quando 3 comentários já estiverem fixados, a opção fica desabilitada como **Limite de comentários fixados atingido (3)** até que um seja desafixado.
+
+Os comentários fixados aparecem em uma lista compacta logo abaixo do cabeçalho Atividade, na ordem das threads. Clicar em uma linha leva até aquele comentário e o destaca, expandindo automaticamente threads resolvidas recolhidas ou respostas ocultas. Cada comentário fixado também exibe o marcador **Fixado** ao lado do horário, com uma dica indicando quem o fixou.
+
+Fixar ou desafixar não cria atividade na linha do tempo, não envia notificação na caixa de entrada e não aciona despertares. Editar um comentário mantém a fixação; excluí-lo a remove. Convidados podem ver os comentários fixados nas tarefas a que têm acesso, mas não podem fixar nem desafixar.
+
+Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment unpin <comment-id>`. `multica issue get` também retorna `pinned_comments` para que os agentes leiam primeiro as conclusões fixadas.
 
 ## Criar uma subtarefa a partir de um comentário
 
@@ -103,7 +123,7 @@ Digite `@` e escolha um destino na lista:
 | **Projeto** | Insere um link para um projeto — sem notificação e sem acionar agentes. |
 | **@all** | Notifica todos os membros do espaço de trabalho; a menção em si não inicia nenhum agente. O comentário de um agente executor continua retornando ao líder do squad atribuído, ou ao líder do squad convidado no tópico de delegação, a menos que um agente ou squad seja explicitamente mencionado. |
 
-Digitar `@nome` em texto simples não cria uma menção; selecione o item na lista de sugestões do editor. Digitar uma chave de tarefa válida a converte automaticamente em um link para a tarefa.
+Digitar `@nome` em texto simples não cria uma menção; selecione o item na lista de sugestões do editor. Você também pode digitar `#` para buscar e vincular uma tarefa rapidamente, e digitar uma chave de tarefa válida a converte automaticamente em um link para a tarefa.
 
 <Callout type="info">
 @-mencionar um agente em um comentário não altera o responsável nem o status da tarefa. Para ver a pré-visualização de gatilhos, o roteamento automático de respostas simples e como comentários consecutivos são combinados, consulte [@-mencionar agentes em comentários](/mentioning-agents).

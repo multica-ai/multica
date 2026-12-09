@@ -138,6 +138,8 @@ Do not use production database admin passwords or other high-value long-lived cr
 
 Critical runtime variables such as `PATH`, `HOME`, and `MULTICA_*` cannot be overridden here.
 
+To change several agents at once, such as rotating an API key they share, select them in the agent list and choose **Environment variables**. You can set or remove the same variables on all of them; variables you don't list stay as they are. Before you apply, a preview shows for each agent which variables will be added, overwritten, or removed, and which agents will be skipped because you can't edit them. Values are never displayed, and each agent's change is audited like a single edit. Runs already in progress keep the old values.
+
 ## Custom arguments and MCP
 
 Custom arguments are passed to the AI coding tool as an array, item by item, without shell expansion. Whether an argument is valid is up to the tool; model configuration that already has a dedicated field doesn't need to be repeated here.

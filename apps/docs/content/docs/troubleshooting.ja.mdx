@@ -111,6 +111,15 @@ multica --debug login
 これで成功する場合は、CLI とデーモンを実行するユーザーに対して `GODEBUG=tlsmlkem=0` を恒久的に設定し（Windows では `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` を実行して新しいターミナルを開く）、デーモンまたはデスクトップアプリを再起動してください。`MULTICA_HTTP_TIMEOUT` を大きくしても効果はありません。ハンドシェイクはこの設定の対象外です。根本的な解決はネットワーク側で行います。分割された TLS ハンドシェイクを破棄する機器やソフトウェアを更新または再設定してください。
 
 </Accordion>
+<Accordion title={<>CLI が <code>x509: certificate signed by unknown authority</code> で失敗する</>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+エージェントが実行するものを含め、`multica` コマンドが `tls: failed to verify certificate: x509: certificate signed by unknown authority` で失敗し、同じコンピューターの curl、git、ブラウザは問題なく接続できます。コンピューターと Multica API の間にあるプロキシ（社内プロキシや、一部の AI コーディングツールが自身のコマンドの前に置くローカルプロキシなど）が独自の認証局（CA）で HTTPS 通信を再署名しており、Multica CLI がその CA を信頼していない状態です。
+
+Windows と macOS では、CLI とデーモンは `SSL_CERT_FILE` が指す CA ファイルも信頼するため、プロキシの CA をそこに公開するツール（Antigravity CLI など）は追加設定なしで動作します。それ以外の場合は、CLI とデーモンを実行するユーザーに対して `MULTICA_CA_BUNDLE` に CA の PEM ファイルのパスを恒久的に設定し（Windows では `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` を実行して新しいターミナルを開く）、デーモンまたはデスクトップアプリを再起動してください。
+
+このファイルはシステムの証明書ストアに加えて信頼され、証明書の検証は有効なままです。デーモンは `MULTICA_CA_BUNDLE` を実行に引き継ぐため、エージェントが呼び出す CLI も同じ CA を信頼します。ファイルが存在しない、または PEM 証明書を含まない場合、CLI は警告を表示してシステムの証明書ストアだけを使います。
+
+</Accordion>
 </Accordions>
 
 ## 実行と AI コーディングツール

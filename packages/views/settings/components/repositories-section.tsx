@@ -480,7 +480,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                     disabled={connectingGitHub || !githubConnectConfigured}
                     onClick={() => void connectGitHub()}
                   >
-                    {connectingGitHub ? <LoaderCircle className="animate-spin" /> : <GitHubMark className="size-4" />}
+                    {connectingGitHub ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <GitHubMark className="size-4" />}
                     {githubInstallations.length > 0
                       ? t(($) => $.github.add_account)
                       : t(($) => $.repositories.connect_github)}
@@ -733,7 +733,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
           <div className="min-h-0 flex-1 overflow-y-auto border-y">
             {githubRepositoriesQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 px-6 py-12 text-body text-muted-foreground">
-                <LoaderCircle className="size-4 animate-spin" />
+                <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.repositories.github_loading)}
               </div>
             ) : githubRepositoriesQuery.isError ? (

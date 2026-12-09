@@ -82,6 +82,7 @@ vi.mock("@multica/core/types", () => ({}));
 // Import after mocks
 // ---------------------------------------------------------------------------
 
+import { configStore } from "@multica/core/config";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -119,6 +120,7 @@ describe("LoginPage", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
   });
 
   // -------------------------------------------------------------------------
@@ -159,6 +161,29 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue/i }),
     ).toBeInTheDocument();
   });
+
+  it("links the Terms of Service and Privacy Policy on the hosted service", () => {
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "cloud" });
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+    expect(screen.getByText(/by continuing, you agree to the/i)).toBeInTheDocument();
+    const terms = screen.getByRole("link", { name: "Terms of Service" });
+    expect(terms).toHaveAttribute("href", "https://multica.ai/terms");
+    expect(terms).toHaveAttribute("target", "_blank");
+    const privacy = screen.getByRole("link", { name: "Privacy Policy" });
+    expect(privacy).toHaveAttribute("href", "https://multica.ai/privacy");
+    expect(privacy).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["self_host", "unknown"] as const)(
+    "shows no Terms consent when the server is %s",
+    (daemonSetupTarget) => {
+      configStore.getState().setDaemonConfig({ daemonSetupTarget });
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      expect(screen.queryByText(/by continuing, you agree to the/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Terms of Service" })).not.toBeInTheDocument();
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Email validation

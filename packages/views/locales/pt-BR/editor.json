@@ -44,7 +44,12 @@
     "image_copied": "Imagem copiada",
     "copy_image_failed": "Não foi possível copiar a imagem",
     "canvas_label": "Tela de imagem. Arraste para mover, role para dar zoom, clique duas vezes para alternar o tamanho real.",
-    "unavailable": "Esta imagem não está mais disponível e foi ignorada."
+    "unavailable": "Esta imagem não está mais disponível e foi ignorada.",
+    "resize_left": "Redimensionar imagem pela borda esquerda",
+    "resize_right": "Redimensionar imagem pela borda direita",
+    "caption_placeholder": "Adicionar legenda...",
+    "caption_label": "Legenda da imagem",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Ampliar",
@@ -133,7 +138,12 @@
     "html_preview": "Visualização HTML",
     "close_preview": "Fechar",
     "copy_code": "Copiar código",
-    "fullscreen": "Tela cheia"
+    "fullscreen": "Tela cheia",
+    "plain_text": "Texto simples",
+    "select_language": "Selecionar linguagem",
+    "search_language": "Buscar linguagem...",
+    "no_matching_language": "Nenhuma linguagem encontrada",
+    "live_preview": "Pré-visualizar"
   },
   "dynamic_block": {
     "preview": "Visualizar",
@@ -186,6 +196,14 @@
     "copy_markdown": "Copiar como Markdown",
     "copy_csv": "Copiar como CSV",
     "copied": "Copiado",
+    "row_actions": "Ações da linha",
+    "insert_row_above": "Inserir linha acima",
+    "insert_row_below": "Inserir linha abaixo",
+    "delete_row": "Excluir linha",
+    "column_actions": "Ações da coluna",
+    "insert_column_left": "Inserir coluna à esquerda",
+    "insert_column_right": "Inserir coluna à direita",
+    "delete_column": "Excluir coluna",
     "resize_column": "Redimensionar coluna {{name}}",
     "expanded_title": "Tabela",
     "filter_placeholder": "Filtrar linhas",
@@ -253,7 +271,9 @@
       "table": "Tabela",
       "divider": "Divisor",
       "image": "Imagem",
-      "file": "Arquivo"
+      "file": "Arquivo",
+      "callout": "Destaque",
+      "toggle": "Bloco recolhível"
     }
   },
   "block_handle": {
@@ -266,5 +286,19 @@
   "plain_text": {
     "notice": "Longo demais para formatar; exibido como texto simples.",
     "download": "Baixar como .txt"
+  },
+  "callout": {
+    "change_tone": "Alterar estilo do destaque",
+    "tones": {
+      "note": "Nota",
+      "important": "Importante",
+      "tip": "Dica",
+      "warning": "Atenção",
+      "caution": "Cuidado"
+    }
+  },
+  "toggle": {
+    "expand": "Expandir bloco",
+    "collapse": "Recolher bloco"
   }
 }

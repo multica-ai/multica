@@ -204,7 +204,7 @@ export function ModelDropdown({
           <div className="max-h-72 overflow-y-auto p-1">
             {modelsQuery.isLoading && (
               <div className="flex items-center gap-2 px-3 py-6 text-body text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.pickers.model_discovering)}
               </div>
             )}

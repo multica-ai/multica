@@ -220,4 +220,31 @@ describe("useInPageFind with virtual content", () => {
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
     expect(reveal).toHaveBeenCalledTimes(1);
   });
+
+  it("calls onRevealCollapsed when the active match lands inside a collapsed comment body", async () => {
+    const container = document.createElement("div");
+    const folded = document.createElement("div");
+    folded.setAttribute("data-comment-body-collapsed", "comment-long-1");
+    folded.innerHTML = "<p>Hidden snooze detail below fold</p>";
+    container.appendChild(folded);
+    document.body.appendChild(container);
+
+    const onRevealCollapsed = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useInPageFind({ container, contentKey: 1, onRevealCollapsed }),
+    );
+
+    act(() => {
+      result.current.openFind();
+      result.current.setQuery("snooze");
+    });
+    for (let i = 0; i < 3; i++) {
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    }
+
+    expect(result.current.matchCount).toBe(1);
+    expect(onRevealCollapsed).toHaveBeenCalledWith("comment-long-1");
+    unmount();
+    container.remove();
+  });
 });

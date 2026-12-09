@@ -15,13 +15,15 @@ Une tâche est l'unité de base de Multica pour organiser le travail : une fonct
 
 | Élément | Rôle |
 |---|---|
-| **Titre et description** | Objectif, contexte, exigences et critères d'acceptation. |
+| **Titre et description** | Objectif, contexte, exigences et critères d'acceptation. Une description contient au plus 65 536 caractères (comptés de la même façon quelle que soit la langue) ; joignez un texte plus long sous forme de fichier. |
 | **Statut et priorité** | Où en est le travail et ce qu'il faut traiter en premier. |
 | **Assigné à** | Un membre de l'espace de travail, un agent ou un squad. |
 | **Dates, étiquettes et propriétés personnalisées** | Planification, catégorisation et champs propres à votre équipe. |
 | **Projet et relations parent-enfant** | S'inscrit dans un ensemble de travail plus large, ou se découpe en sous-tâches. |
 | **Activité et journal d'exécution** | Commentaires, changements de statut, exécutions et résultats renvoyés par les agents. |
 | **Livrables** | Fichiers envoyés dans les commentaires ; un même fichier renvoyé devient une nouvelle version. |
+
+La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création manuelle.
 
 ![Détail d'une tâche : description, discussion, propriétés à droite et journal d'exécution](/images/docs/quickstart-run-result.webp)
 
@@ -127,7 +129,7 @@ Archivez une propriété qui ne sert plus : elle disparaît des sélecteurs et d
 
 Une tâche est l'enregistrement durable d'un travail ; une [exécution](/tasks) est une intervention concrète d'un agent. Une même tâche peut produire plusieurs exécutions au fil du temps — une première implémentation, des modifications de suivi, une nouvelle vérification. Une exécution terminée signifie seulement que cette exécution a pris fin, et un agent qui a répondu à une question n'a pas pour autant livré le travail de la tâche ; c'est le statut de la tâche qui détermine si elle est terminée.
 
-Au moins deux exécutions consécutives de niveau supérieur terminées sans commentaire (ni sortie `result.comment`) se replient sur une seule ligne dans la chronologie de la tâche, avec l'activité d'agent ou système intermédiaire. Cliquez sur la ligne repliée pour déplier les cartes d'exécution sur place ; un lien direct ou la puce d'exécution de l'en-tête ouvrant une exécution repliée la déplie aussi automatiquement. Une exécution silencieuse isolée, les exécutions échouées, annulées ou actives, les exécutions dans un fil de commentaires, les commentaires et les actions des membres restent visibles et mettent fin au repli.
+Les entrées d'activité et les exécutions de niveau supérieur terminées sans commentaire (ni sortie `result.comment`) partagent une piste de processus unifiée dans la chronologie de la tâche. Un ou deux événements consécutifs restent visibles directement (une exécution silencieuse isolée s'affiche sur une ligne compacte plutôt que dans une grande carte). À partir de trois événements plus anciens, le bloc se replie en une ligne de résumé indiquant les participants, le changement le plus significatif, le nombre d'exécutions silencieuses et l'intervalle de temps ; deux exécutions silencieuses consécutives ou plus se replient également en fin de chronologie, tandis qu'un bloc d'activité final affiche les 4 événements les plus récents avec un bouton pour révéler les précédents. Cliquez sur une ligne repliée pour la déplier sur place ; un lien direct ou la puce d'exécution de l'en-tête l'ouvre aussi automatiquement. Les exécutions échouées, annulées, actives, contenant une sortie ou situées dans un fil de commentaires restent visibles hors du repli. Lorsqu'une tâche contient à la fois des commentaires et de l'activité, le filtre **Tout** / **Commentaires** / **Activité** de l'en-tête permet de cibler la vue. Dans la vue **Activité**, les événements s'aplatissent en un flux continu unique (tout en regroupant deux exécutions silencieuses consécutives ou plus) et affichent par défaut les 20 lignes les plus récentes avec un seul bouton en haut pour révéler les précédentes.
 
 ## Livrables
 
@@ -174,6 +176,8 @@ La section Vues propose aussi quatre vues intégrées : **Toutes les tâches** ;
 
 Un clic sur une carte ou une ligne ouvre par défaut la page complète. Choisissez **L'aperçu latéral** dans **Paramètres → Préférences → Ouverture des tâches** et les tâches s'ouvrent dans un panneau à droite de la page, l'en-tête et la barre d'outils restant utilisables. Dans les deux cas, Maj+clic ouvre l'autre mode. Ce réglage ne vaut que pour l'appareil utilisé.
 
+Une mention de tâche fonctionne de la même façon : faites Maj+clic dessus, ou survolez-la et choisissez **Aperçu** sur sa carte, sur la page d'une tâche, dans la boîte de réception et sur la page **Discussion**. Sur la page Discussion, la tâche s'ouvre à côté de la conversation, qui se resserre pour lui faire de la place ; faites glisser le séparateur pour redimensionner l'aperçu, et `J` / `K` parcourent les tâches mentionnées dans la conversation.
+
 Quand l'aperçu est ouvert, `J` / `K` passent à la tâche suivante ou précédente, `H` / `L` passent d'une colonne à l'autre dans un tableau, et `Esc` le ferme. **Ouvrir la page complète** mène à la page de la tâche.
 
 ## Modifications groupées
@@ -187,6 +191,8 @@ Si certaines tâches refusent une modification, les autres sont quand même mise
 - Si la sélection couvre plusieurs projets, le menu des statuts ne propose que ceux que tous les workflows concernés autorisent. Une tâche qui n'accepte pas la modification garde sa valeur, les autres sont mises à jour.
 - Un changement de statut groupé s'applique directement. Les tâches assignées à un agent qui quittent `backlog` démarrent normalement une exécution.
 - Une assignation groupée à un agent ou à un squad demande d'abord de confirmer les exécutions qui vont démarrer ; si toutes les tâches sélectionnées sont en `backlog`, elle s'applique directement.
+
+Les modifications réversibles sur une tâche (statut, responsable, priorité, projet), les déplacements par glisser-déposer dans les listes et tableaux ainsi que les modifications groupées d'attributs affichent une notification **Annuler** pendant 8 secondes. Hors champ de saisie et fenêtre, appuyer sur `⌘Z` (`Ctrl+Z` sous Windows et Linux) ou `Z` annule aussi le dernier changement sans lancer d'agent.
 
 ## Relations [#relations]
 

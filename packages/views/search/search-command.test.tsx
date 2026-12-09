@@ -6,6 +6,8 @@ import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from 
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import {
   useCommandBarContextStore,
+  useCommandFrecencyStore,
+  useRecentVisitsStore,
   useSearchStore,
   type CommandBarContext,
 } from "@multica/core/command-bar";
@@ -14,11 +16,13 @@ import { inboxUnreadSummaryOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { docTreeOptions } from "@multica/core/docs";
+import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
+import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import {
@@ -56,6 +60,7 @@ const {
   mockCommentExpandAll,
   mockResolvedCollapseAll,
   mockResolvedExpandAll,
+  mockPrefetchQuery,
 } = vi.hoisted(() => {
   const apiFns = new Map<string, ReturnType<typeof vi.fn>>();
   const toast = Object.assign(vi.fn(), {
@@ -93,6 +98,7 @@ const {
     mockCommentExpandAll: vi.fn(),
     mockResolvedCollapseAll: vi.fn(),
     mockResolvedExpandAll: vi.fn(),
+    mockPrefetchQuery: vi.fn(() => Promise.resolve()),
   };
 });
 
@@ -118,6 +124,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   const client = {
     ensureQueryData: fetchLike,
     fetchQuery: fetchLike,
+    prefetchQuery: mockPrefetchQuery,
     getQueryData: (key: readonly unknown[]) => queryData.get(JSON.stringify(key)),
     getQueriesData: () => [],
     setQueryData: vi.fn(),
@@ -404,6 +411,7 @@ describe("SearchCommand", () => {
     mockCommentExpandAll.mockReset();
     mockResolvedCollapseAll.mockReset();
     mockResolvedExpandAll.mockReset();
+    mockPrefetchQuery.mockReset().mockResolvedValue(undefined);
 
     seed(memberListOptions("ws-test"), [makeMember(ME, "Me Myself", "me@example.com")]);
     seed(agentListOptions("ws-test"), []);
@@ -411,6 +419,8 @@ describe("SearchCommand", () => {
 
     act(() => {
       for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);
+      useCommandFrecencyStore.getState().clear();
+      useRecentVisitsStore.setState({ byWorkspace: {} });
       useSearchStore.setState({ open: true });
     });
 
@@ -1846,6 +1856,273 @@ describe("SearchCommand", () => {
       await landIssues();
 
       expect(selectedValue()).toBe("doc:doc-oncall");
+    });
+  });
+
+  describe("fuzzy matching, frecency, layered Esc, focus restore, expanded Recent, prefetch & copy shortcuts", () => {
+    it("matches fuzzy abbreviations ('chg st', 'criss') and highlights matched characters", async () => {
+      const user = userEvent.setup();
+      registerContext({
+        kind: "issue",
+        issue: makeIssue({ id: "issue-1", identifier: "MUL-42", title: "Login loop" }),
+      });
+      renderSearch();
+      await user.type(input(), "chg st");
+
+      const statusItem = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(
+          '[cmdk-item=""][data-value="command:context-issue:issue-status"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      const marks = Array.from(statusItem.querySelectorAll("mark")).map((m) => m.textContent);
+      expect(marks).toEqual(["Ch", "g", "st"]);
+
+      await user.clear(input());
+      await user.type(input(), "criss");
+      await waitFor(() => expect(renderedValues()).toContain("command:new-issue"));
+    });
+
+    it("promotes frequently used commands via frecency within the same match tier", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "new");
+      await rowText("New project");
+      const before = renderedValues().filter((v) => v.startsWith("command:"));
+      expect(before.indexOf("command:new-issue")).toBeLessThan(before.indexOf("command:new-project"));
+
+      // Use New project twice, then reopen and search "new" again.
+      act(() => {
+        useCommandFrecencyStore.getState().recordUse("new-project");
+        useCommandFrecencyStore.getState().recordUse("new-project");
+      });
+      const after = renderedValues().filter((v) => v.startsWith("command:"));
+      expect(after.indexOf("command:new-project")).toBeLessThan(after.indexOf("command:new-issue"));
+    });
+
+    it("steps back layer by layer on Escape in a subpage: clear filter -> root -> close", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+
+      const filterInput = screen.getByPlaceholderText("Filter...") as HTMLInputElement;
+      await user.type(filterInput, "da");
+      expect(filterInput.value).toBe("da");
+
+      // 1st Escape clears the subpage filter without leaving the subpage.
+      await user.keyboard("{Escape}");
+      expect(filterInput.value).toBe("");
+      expect(screen.getByRole("navigation", { name: "Current menu" })).toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // 2nd Escape returns to the root list.
+      await user.keyboard("{Escape}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Current menu" })).not.toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // 3rd Escape closes the palette.
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+    });
+
+    it("closes directly on Escape when a sub-picker was launched by an issue shortcut, while still clearing filter first and preserving Backspace to root", async () => {
+      const user = userEvent.setup();
+      registerContext({
+        kind: "issue",
+        issue: makeIssue({ id: "issue-esc", identifier: "MUL-77", title: "Shortcut triage" }),
+      });
+      act(() => useSearchStore.setState({ open: false }));
+      renderSearch();
+
+      // Direct shortcut launch ('s' -> Change status) closes on first Escape when filter is empty.
+      await user.keyboard("s");
+      expect(await screen.findByPlaceholderText("Filter...")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+
+      // With filter text typed, 1st Escape clears filter and 2nd Escape closes directly (does not fall back to root).
+      await user.keyboard("s");
+      const filterInput = (await screen.findByPlaceholderText("Filter...")) as HTMLInputElement;
+      await user.type(filterInput, "prog");
+      expect(filterInput.value).toBe("prog");
+
+      await user.keyboard("{Escape}");
+      expect(filterInput.value).toBe("");
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+
+      // Pressing Backspace on empty filter still steps back to root; subsequent subpage drill-down pops back to root on Escape.
+      await user.keyboard("s");
+      await screen.findByPlaceholderText("Filter...");
+      await user.keyboard("{Backspace}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+      await screen.findByPlaceholderText("Filter...");
+      await user.keyboard("{Escape}");
+      expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
+      expect(useSearchStore.getState().open).toBe(true);
+    });
+
+    it("restores focus to the previously focused trigger when dismissed without navigation", async () => {
+      act(() => useSearchStore.setState({ open: false }));
+      const user = userEvent.setup();
+      render(
+        <I18nWrapper>
+          <button type="button" onClick={() => useSearchStore.getState().setOpen(true)}>
+            Trigger palette
+          </button>
+          <SearchCommand />
+        </I18nWrapper>,
+      );
+
+      const trigger = screen.getByRole("button", { name: "Trigger palette" });
+      trigger.focus();
+      await user.click(trigger);
+      await waitFor(() => expect(screen.getByPlaceholderText(PLACEHOLDER)).toBeInTheDocument());
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(useSearchStore.getState().open).toBe(false));
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
+
+    it("includes recent docs, active chats, and saved views in the empty state", () => {
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [{ id: "doc-1", title: "Architecture RFC", folderId: null }],
+      });
+      seed(chatSessionsOptions("ws-test"), [
+        { id: "chat-1", workspace_id: "ws-test", title: "Release triage", status: "active" },
+        { id: "chat-archived", workspace_id: "ws-test", title: "Old chat", status: "archived" },
+      ]);
+      seed(issueViewEverywhereOptions("ws-test"), [
+        {
+          id: "view-1",
+          workspace_id: "ws-test",
+          owner_id: ME,
+          name: "Urgent bugs",
+          scope_type: "workspace",
+          scope_id: null,
+          visibility: "private",
+          query: {},
+          display: {},
+        },
+      ]);
+      act(() => {
+        const { recordVisit } = useRecentVisitsStore.getState();
+        recordVisit("ws-test", { type: "doc", id: "doc-1" });
+        recordVisit("ws-test", { type: "chat", id: "chat-1" });
+        recordVisit("ws-test", { type: "chat", id: "chat-archived" });
+        recordVisit("ws-test", { type: "view", id: "view-1" });
+      });
+
+      renderSearch();
+      expect(screen.getByText("Architecture RFC")).toBeInTheDocument();
+      expect(screen.getByText("Release triage")).toBeInTheDocument();
+      expect(screen.getByText("Urgent bugs")).toBeInTheDocument();
+      expect(screen.queryByText("Old chat")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("Urgent bugs"));
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/issues?view=view-1");
+      expect(useActiveIssueViewStore.getState().active).toEqual({ "ws-test:workspace": "view-1" });
+    });
+
+    it("debounces prefetch for the highlighted doc and issue rows in ⌘K", async () => {
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          { id: "doc-a", title: "Runbook alpha", folderId: null },
+          { id: "doc-b", title: "Runbook beta", folderId: null },
+        ],
+      });
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "runbook");
+      await waitFor(() => expect(selectedValue()).toBe("doc:doc-a"));
+
+      // Wait past the 80ms debounce for doc-a to prefetch.
+      await waitFor(() =>
+        expect(mockPrefetchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({ queryKey: docDetailOptions("ws-test", "doc-a").queryKey }),
+        ),
+      );
+    });
+
+    it("copies issue link on ⇧L and issue ID on ⌘./Ctrl+., including for guests", async () => {
+      seed(memberListOptions("ws-test"), [{ ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" }]);
+      const issue = makeIssue({ id: "issue-9", identifier: "MUL-99", title: "Copyable" });
+      registerContext({ kind: "issue", issue });
+      act(() => useSearchStore.setState({ open: false }));
+      const writeSpy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+      renderSearch();
+
+      try {
+        const linkEvent = new KeyboardEvent("keydown", {
+          key: "L",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(linkEvent));
+        expect(linkEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("https://app.multica//ws-test/issues/MUL-99"));
+
+        configureShortcutPlatform("macos");
+        const macIdEvent = new KeyboardEvent("keydown", {
+          key: ".",
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(macIdEvent));
+        expect(macIdEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
+        expect(mockToast.success).toHaveBeenCalledWith("Copied MUL-99");
+
+        writeSpy.mockClear();
+        configureShortcutPlatform("linux");
+        const linuxIdEvent = new KeyboardEvent("keydown", {
+          key: ".",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void document.body.dispatchEvent(linuxIdEvent));
+        expect(linuxIdEvent.defaultPrevented).toBe(true);
+        await waitFor(() => expect(writeSpy).toHaveBeenCalledWith("MUL-99"));
+      } finally {
+        configureShortcutPlatform(null);
+        writeSpy.mockRestore();
+      }
+    });
+
+    it("uses design-system surface, radius, and row-selection tokens", () => {
+      renderSearch();
+      const dialog = document.querySelector("[data-slot='dialog-content']");
+      const dialogClasses = (dialog?.getAttribute("class") ?? "").split(/\s+/);
+      expect(dialogClasses).toContain("rounded-dialog");
+      expect(dialogClasses).toContain("bg-surface-raised");
+      expect(dialogClasses).not.toContain("rounded-xl!");
+
+      const palette = document.querySelector("[data-mc='command-palette']");
+      const paletteClasses = (palette?.getAttribute("class") ?? "").split(/\s+/);
+      expect(paletteClasses).toContain("rounded-dialog");
+      expect(paletteClasses).toContain("bg-transparent");
+      expect(paletteClasses).not.toContain("bg-popover");
+      expect(paletteClasses).not.toContain("bg-surface-raised");
+
+      const firstItem = document.querySelector("[data-mc='palette-item']");
+      const itemClasses = (firstItem?.getAttribute("class") ?? "").split(/\s+/);
+      expect(itemClasses).toContain("rounded-menu-item");
+      expect(itemClasses).toContain("data-selected:bg-menu-item-hover");
+      expect(itemClasses).toContain("data-selected:[&_svg_.icon-body]:fill-current");
+      expect(itemClasses).not.toContain("rounded-md");
+      expect(itemClasses).not.toContain("data-selected:bg-accent");
     });
   });
 });

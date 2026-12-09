@@ -464,7 +464,7 @@ function CreateSubIssueButton({
         }
       >
         {pending ? (
-          <Loader2 className="size-3.5 animate-spin" />
+          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
         ) : (
           <FilePlus className="size-3.5" />
         )}
@@ -626,7 +626,7 @@ function EditorBubbleMenu({
       data-state={visible ? "open" : "closed"}
       style={{
         position: "fixed",
-        zIndex: 50,
+        zIndex: "var(--z-popover)",
         width: "max-content",
         visibility: visible ? "visible" : "hidden",
       }}
@@ -636,7 +636,7 @@ function EditorBubbleMenu({
         key={mode}
         className={
           modeChanged && !reduceMotion
-            ? "animate-in fade-in duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:animate-none"
+            ? "animate-in fade-in duration-[120ms] ease-ui-out motion-reduce:animate-none"
             : undefined
         }
       >
