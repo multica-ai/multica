@@ -156,6 +156,9 @@ function OverviewBody({
   const { t } = useT("issues");
   const files = useMemo(() => displayDeliverableFiles(groupedFiles), [groupedFiles]);
   const [filter, setFilter] = useState<Filter>("all");
+  const [listView, setListView] = useState(false);
+  const [oldestFirst, setOldestFirst] = useState(false);
+  const locale = useLocale();
   const count = files.length;
 
   const categoryByKey = useMemo(
@@ -191,6 +194,11 @@ function OverviewBody({
     for (const group of list) group.files.reverse();
     return list;
   }, [files, filter, categoryByKey, commentById]);
+
+  const listFiles = useMemo(() => {
+    const filtered = files.filter((file) => filter === "all" || categoryByKey.get(file.key) === filter);
+    return oldestFirst ? filtered.reverse() : filtered;
+  }, [files, filter, categoryByKey, oldestFirst]);
 
   const totalBytes = files.reduce((sum, f) => sum + Math.max(0, f.latest.size_bytes), 0);
 
@@ -244,6 +252,14 @@ function OverviewBody({
           <SegmentedToggle value={filter} options={filterOptions} onChange={setFilter} />
         </div>
         <div className="flex items-center justify-self-end" style={NO_DRAG}>
+          <button
+            type="button"
+            aria-pressed={listView}
+            onClick={() => setListView((value) => !value)}
+            className="rounded-md px-2 py-1 text-body hover:bg-secondary"
+          >
+            {t(($) => $.view.list)}
+          </button>
           <TooltipHint label={t(($) => $.deliverables.overview_close)} side="bottom">
             <button
               type="button"
@@ -262,6 +278,32 @@ function OverviewBody({
           <p className="pt-24 text-center text-body text-muted-foreground">
             {t(($) => $.deliverables.overview_empty)}
           </p>
+        ) : listView ? (
+          <div>
+            <button
+              type="button"
+              className="mb-2 block ms-auto rounded-md px-2 py-1 text-caption hover:bg-secondary"
+              onClick={() => setOldestFirst((value) => !value)}
+            >
+              {oldestFirst ? t(($) => $.display.oldest_first) : t(($) => $.display.newest_first)}
+            </button>
+            <ul>
+              {listFiles.map((file) => (
+                <li key={file.key} className="border-b border-border">
+                  <button
+                    type="button"
+                    className="flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-start hover:bg-secondary"
+                    onClick={() => onOpenFile(file)}
+                  >
+                    <span className="min-w-0 flex-1 break-all text-body">{file.latest.filename}</span>
+                    <time className="shrink-0 text-caption tabular-nums" dateTime={file.latest.created_at}>
+                      {new Date(file.latest.created_at).toLocaleString(locale)}
+                    </time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : (
           <div className="space-y-10">
             {groups.map((group) => (
