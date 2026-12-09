@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Depois que o GitHub é conectado, o Multica vincula pull requests automaticamente com base nos identificadores das tarefas. Os detalhes da tarefa mostram o estado do PR, o tamanho das alterações, os resultados de CI e conflitos de merge no próprio lugar.
 
-A integração com o GitHub apenas lê os repositórios autorizados no momento da instalação; ela nunca faz push de commits, comentários ou verificações de status.
+No modo **Identidade Git da máquina local** (compatibilidade), a integração com o GitHub apenas lê os repositórios autorizados na instalação. Quando **Identidade Bot gerenciada** está ativada, o GitHub App também emite tokens de curta duração por repositório para fazer push de branches e abrir pull requests como o bot Multica.
 
 O Multica auto-hospedado também pode conectar instâncias auto-hospedadas do Forgejo, Gitea ou GitLab em paralelo, com o mesmo vínculo automático de PRs, mudanças de status acionadas por merge e exibição de CI. O ponto de entrada é **Configurações → Código**; consulte [Provedores Git auto-hospedados](/vcs-integration). O Multica Cloud não oferece esse ponto de entrada.
 

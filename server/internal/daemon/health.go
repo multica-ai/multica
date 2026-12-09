@@ -329,6 +329,7 @@ type activeRepoCheckoutTask struct {
 	AgentName            string
 	WorkDir              string
 	RuntimeOwnerID       string
+	AccountableUserID    string
 	InitiatorID          string
 	InitiatorName        string
 	InitiatorGitHubLogin string
@@ -899,17 +900,19 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 					CommitterName:       botLogin,
 					CommitterEmail:      botEmail,
 					DisableSigning:      true,
+					SourceRepoURL:       req.URL,
 					RemoteHTTPSURL:      remoteHTTPS,
 					GitHubOwner:         tokenResp.Owner,
 					GitHubRepo:          tokenResp.Repo,
 					CredentialHelperURL: credHelperURL,
 					CoAuthorTrailer:     trailer,
 				}
-			} else if activeTask.InitiatorID != "" && activeTask.RuntimeOwnerID != "" && activeTask.InitiatorID != activeTask.RuntimeOwnerID {
+			} else if isCrossUserUnconnectedTrigger(activeTask) {
 				// Hard security guard (MUL-10855): in Managed Bot mode, never
 				// silently borrow the local runtime owner's personal SSH/Git
-				// credentials for a repository triggered by another user.
-				reason := "git checkout blocked: repository is not connected to the workspace GitHub App, and this task was triggered by a different user than the local runtime owner. Connect the repository in Workspace Settings -> Code to avoid borrowing host personal Git credentials."
+				// credentials for an unconnected repository triggered by
+				// another user or an unattended autopilot owned by someone else.
+				reason := "git checkout blocked: repository is not connected to the workspace GitHub App, and this task was not triggered by the local runtime owner. Connect the repository in Workspace Settings -> Code to avoid borrowing host personal Git credentials."
 				if tokenResp != nil && tokenResp.PermissionsMissing {
 					reason = "git checkout blocked: the workspace GitHub App installation is missing required write permissions (Contents / Pull requests) for this repository. Update the GitHub App permissions in Workspace Settings -> Code."
 				}
@@ -917,6 +920,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 					"workspace_id", req.WorkspaceID,
 					"task_id", activeTask.TaskID,
 					"initiator_id", activeTask.InitiatorID,
+					"accountable_user_id", activeTask.AccountableUserID,
 					"runtime_owner_id", activeTask.RuntimeOwnerID,
 				)
 				http.Error(w, reason, http.StatusForbidden)
@@ -1040,4 +1044,20 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(w, "username=x-access-token\npassword=%s\n", tokenResp.Token)
 	}
+}
+
+func isCrossUserTask(initiatorID, accountableUserID, runtimeOwnerID string) bool {
+	if runtimeOwnerID == "" {
+		return false
+	}
+	if initiatorID != "" {
+		return initiatorID != runtimeOwnerID
+	}
+	// Unattended tasks (e.g. autopilot) have no direct human originator; allow
+	// local-owner fallback only when the accountable owner matches the runtime owner.
+	return accountableUserID != runtimeOwnerID
+}
+
+func isCrossUserUnconnectedTrigger(task activeRepoCheckoutTask) bool {
+	return isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID)
 }

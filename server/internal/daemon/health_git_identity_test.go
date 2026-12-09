@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -202,5 +205,115 @@ func newTestDaemonForHealth(t *testing.T, serverURL string) *Daemon {
 		logger:     discardLogger(),
 		workspaces: make(map[string]*workspaceState),
 		repoCache:  &recordingRepoCache{lookupPath: t.TempDir()},
+	}
+}
+
+func TestConfigureCodexTaskShellEnvironment_AllowsDaemonManagedGHToken(t *testing.T) {
+	codexHome := t.TempDir()
+	inherited := []string{"PATH=/usr/bin", "GH_TOKEN=ghp_host_secret"}
+	agentEnv := map[string]string{
+		"MULTICA_TOKEN": "mat_task",
+		"GH_TOKEN":      "ghs_managed_bot",
+	}
+	if err := configureCodexTaskShellEnvironment("codex", codexHome, inherited, agentEnv, nil, discardLogger(), "GH_TOKEN"); err != nil {
+		t.Fatalf("configureCodexTaskShellEnvironment: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `'GH_TOKEN'`) && !strings.Contains(string(raw), `"GH_TOKEN"`) {
+		t.Fatalf("expected daemon-managed GH_TOKEN in Codex include_only, got:\n%s", string(raw))
+	}
+
+	// Without daemonManagedEnvKeys, inherited host GH_TOKEN must still be dropped.
+	codexHomeHost := t.TempDir()
+	if err := configureCodexTaskShellEnvironment("codex", codexHomeHost, inherited, map[string]string{"MULTICA_TOKEN": "mat_task"}, nil, discardLogger()); err != nil {
+		t.Fatalf("configureCodexTaskShellEnvironment host: %v", err)
+	}
+	rawHost, err := os.ReadFile(filepath.Join(codexHomeHost, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawHost), `GH_TOKEN`) {
+		t.Fatalf("expected inherited host GH_TOKEN to be excluded from Codex include_only, got:\n%s", string(rawHost))
+	}
+}
+
+func TestResolveTaskManagedGitHubToken_MultiRepoWorkspace(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RepoURLs []string `json:"repo_urls"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.RepoURLs) != 2 {
+			t.Fatalf("expected 2 repo_urls, got %v", req.RepoURLs)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+			Managed: true,
+			Token:   "ghs_multi_repo_bot",
+		})
+	}))
+	defer server.Close()
+
+	d := newTestDaemonForHealth(t, server.URL)
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{
+		{URL: "https://github.com/multica-ai/multica"},
+		{URL: "https://github.com/multica-ai/multica-cloud"},
+	}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+
+	tok, botMode := d.resolveTaskManagedGitHubToken(context.Background(), Task{
+		WorkspaceID:          "ws-1",
+		AgentGitIdentityMode: "bot",
+	})
+	if !botMode || tok != "ghs_multi_repo_bot" {
+		t.Fatalf("resolveTaskManagedGitHubToken = (%q, %v), want (ghs_multi_repo_bot, true)", tok, botMode)
+	}
+}
+
+func TestRepoCheckoutHandler_BlocksUnattendedAutopilotOwnedByOtherUser(t *testing.T) {
+	const repoURL = "https://github.com/acme/private-repo"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/daemon/workspaces/ws-1/repos" {
+			_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{
+				WorkspaceID:  "ws-1",
+				Repos:        []RepoData{{URL: repoURL}},
+				ReposVersion: "v1",
+				Settings:     json.RawMessage(`{"agent_git_identity_mode":"bot"}`),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
+	}))
+	defer server.Close()
+
+	workDir := t.TempDir()
+	d := newTestDaemonForHealth(t, server.URL)
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{{URL: repoURL}}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+	d.registerActiveRepoCheckoutTask("mat_autopilot", activeRepoCheckoutTask{
+		WorkspaceID:          "ws-1",
+		TaskID:               "task-auto",
+		AgentName:            "QA-Bot",
+		WorkDir:              workDir,
+		RuntimeOwnerID:       "owner-1",
+		AccountableUserID:    "other-owner-2",
+		InitiatorID:          "", // unattended autopilot
+		AgentGitIdentityMode: "bot",
+	})
+
+	payload, _ := json.Marshal(repoCheckoutRequest{
+		URL:         repoURL,
+		WorkspaceID: "ws-1",
+		TaskID:      "task-auto",
+		WorkDir:     workDir,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/repo/checkout", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer mat_autopilot")
+	rec := httptest.NewRecorder()
+	d.repoCheckoutHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 Forbidden; body = %s", rec.Code, rec.Body.String())
 	}
 }

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/mail"
@@ -16,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,6 +40,11 @@ const (
 
 	agentGitIdentityModeKey = "agent_git_identity_mode"
 	maxGitIdentityFieldLen  = 255
+)
+
+var (
+	githubBotUserIDCacheMu sync.RWMutex
+	githubBotUserIDCache   = make(map[string]int64)
 )
 
 // workspaceAgentGitIdentityMode extracts the workspace's agent Git identity mode.
@@ -71,21 +79,73 @@ func validateAgentGitIdentityModeSetting(incoming map[string]any) error {
 }
 
 // githubBotIdentity returns the display login and noreply email for the
-// configured Multica GitHub App bot.
-func githubBotIdentity() (botLogin, botEmail string) {
+// configured Multica GitHub App bot. GitHub requires the bot account's numeric
+// GitHub User ID (not the GitHub App ID) in `<user_id>+<slug>[bot]@users.noreply.github.com`.
+// Resolution order:
+//  1. Explicit GITHUB_APP_BOT_USER_ID env override
+//  2. Cached lookup via GET /users/{slug}[bot]
+//  3. Safe fallback "github@multica.ai"
+func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
 	slug := strings.TrimSpace(os.Getenv("GITHUB_APP_SLUG"))
 	if slug == "" {
-		slug = "multica"
+		return "multica[bot]", "github@multica.ai"
 	}
 	botLogin = slug + "[bot]"
-	appID := strings.TrimSpace(os.Getenv("GITHUB_APP_ID"))
-	if appID != "" {
-		if _, err := strconv.ParseInt(appID, 10, 64); err == nil {
-			botEmail = fmt.Sprintf("%s+%s@users.noreply.github.com", appID, botLogin)
-			return botLogin, botEmail
+	if rawID := strings.TrimSpace(os.Getenv("GITHUB_APP_BOT_USER_ID")); rawID != "" {
+		if id, err := strconv.ParseInt(rawID, 10, 64); err == nil && id > 0 {
+			return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", id, botLogin)
 		}
 	}
+	if userID := resolveGitHubBotUserID(ctx, botLogin); userID > 0 {
+		return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", userID, botLogin)
+	}
 	return botLogin, "github@multica.ai"
+}
+
+func resolveGitHubBotUserID(ctx context.Context, botLogin string) int64 {
+	base := strings.TrimRight(githubAPIBase, "/")
+	cacheKey := base + "|" + strings.ToLower(botLogin)
+
+	githubBotUserIDCacheMu.RLock()
+	cached, ok := githubBotUserIDCache[cacheKey]
+	githubBotUserIDCacheMu.RUnlock()
+	if ok {
+		return cached
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	endpoint := base + "/users/" + url.PathEscape(botLogin)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "multica")
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		slog.DebugContext(ctx, "github bot user id lookup failed", "bot_login", botLogin, "error", err)
+		return 0
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		return 0
+	}
+	var payload struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil || payload.ID <= 0 {
+		return 0
+	}
+
+	githubBotUserIDCacheMu.Lock()
+	githubBotUserIDCache[cacheKey] = payload.ID
+	githubBotUserIDCacheMu.Unlock()
+	return payload.ID
 }
 
 func githubNoreplyEmail(userID pgtype.Int8, login pgtype.Text) *string {
@@ -268,23 +328,36 @@ func (h *Handler) DisconnectMyGitHub(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.userToResponse(updated))
 }
 
+func writeDesktopGitHubUserIdentityPage(w http.ResponseWriter, status int, title, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><title>%s</title><body><h1>%s</h1><p>%s</p></body></html>`, title, title, message)
+}
+
 // handleGitHubUserIdentityCallback completes personal GitHub identity linking
 // when /api/github/setup receives a signed "user:..." state. The temporary
 // user OAuth token is only used to read GET /user and is revoked immediately.
-func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *http.Request, frontend, userID, code string) {
+func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *http.Request, frontend, userID, code string, desktop bool) {
 	targetURL := profileGitIdentitySettingsURL(frontend)
+	fail := func(errorCode string) {
+		if desktop {
+			writeDesktopGitHubUserIdentityPage(w, http.StatusBadRequest, "GitHub link failed", "Could not link your GitHub account. Return to Multica and try again. You can close this tab.")
+			return
+		}
+		http.Redirect(w, r, targetURL+"&github_error="+url.QueryEscape(errorCode), http.StatusFound)
+	}
 	if strings.TrimSpace(code) == "" {
-		http.Redirect(w, r, targetURL+"&github_error=missing_authorization", http.StatusFound)
+		fail("missing_authorization")
 		return
 	}
 	uUUID, err := parseStrictUUID(userID)
 	if err != nil {
-		http.Redirect(w, r, targetURL+"&github_error=invalid_state", http.StatusFound)
+		fail("invalid_state")
 		return
 	}
 	clientID, clientSecret := githubAppClientID(), githubAppClientSecret()
 	if clientID == "" || clientSecret == "" {
-		http.Redirect(w, r, targetURL+"&github_error=verification_failed", http.StatusFound)
+		fail("verification_failed")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -293,7 +366,7 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 	userToken, err := exchangeGitHubUserCode(ctx, client, clientID, clientSecret, code)
 	if err != nil {
 		slog.WarnContext(r.Context(), "github user identity: code exchange failed", "error", err)
-		http.Redirect(w, r, targetURL+"&github_error=verification_failed", http.StatusFound)
+		fail("verification_failed")
 		return
 	}
 	defer revokeGitHubUserToken(client, clientID, clientSecret, userToken)
@@ -304,7 +377,7 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 	}
 	if err := getGitHubOwnershipJSON(ctx, client, userToken, strings.TrimRight(githubAPIBase, "/")+"/user", &ghUser); err != nil || ghUser.ID <= 0 || strings.TrimSpace(ghUser.Login) == "" {
 		slog.WarnContext(r.Context(), "github user identity: fetch /user failed", "error", err)
-		http.Redirect(w, r, targetURL+"&github_error=verification_failed", http.StatusFound)
+		fail("verification_failed")
 		return
 	}
 	if _, err := h.Queries.UpdateUserGitHubIdentity(r.Context(), db.UpdateUserGitHubIdentityParams{
@@ -313,14 +386,19 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 		GithubLogin:  pgtype.Text{String: strings.TrimSpace(ghUser.Login), Valid: true},
 	}); err != nil {
 		slog.WarnContext(r.Context(), "github user identity: persist failed", "user_id", userID, "error", err)
-		http.Redirect(w, r, targetURL+"&github_error=persist_failed", http.StatusFound)
+		fail("persist_failed")
+		return
+	}
+	if desktop {
+		writeDesktopGitHubUserIdentityPage(w, http.StatusOK, "GitHub linked", "Return to Multica to see your updated Git identity. You can close this tab.")
 		return
 	}
 	http.Redirect(w, r, targetURL+"&github_linked=1", http.StatusFound)
 }
 
 type daemonGitHubRepoTokenRequest struct {
-	RepoURL string `json:"repo_url"`
+	RepoURL  string   `json:"repo_url,omitempty"`
+	RepoURLs []string `json:"repo_urls,omitempty"`
 }
 
 type daemonGitHubRepoTokenResponse struct {
@@ -364,8 +442,122 @@ func parseGitHubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 	return strings.ToLower(segments[0]), strings.ToLower(segments[1]), true
 }
 
+// createRepositoriesInstallationToken mints a 1-hour installation token scoped
+// strictly to the requested list of repositories under a single installation.
+// Any response containing repositories outside the requested set is refused.
+func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string) (string, error) {
+	if len(repos) == 1 {
+		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0])
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
+	body, err := json.Marshal(map[string]any{
+		"repositories": repos,
+		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+	})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	setGitHubAPIHeaders(req, appJWT)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		slog.WarnContext(ctx, "github: create multi-repo installation token request failed", "error", err)
+		return "", errors.New("cannot reach GitHub to create a repository installation token")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		raw, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
+		if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 408 && res.StatusCode != 429 {
+			var refusal struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(raw, &refusal) == nil && strings.Contains(strings.ToLower(refusal.Message), "permissions requested are not granted") {
+				return "", errGitHubAppPermissionsNotGranted
+			}
+			return "", errGitHubRepositoryNotCovered
+		}
+		return "", fmt.Errorf("create multi-repo installation token: github status %d", res.StatusCode)
+	}
+	var payload struct {
+		Token        string `json:"token"`
+		Repositories []struct {
+			Name  string `json:"name"`
+			Owner struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		} `json:"repositories"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, githubAPIResponseLimit)).Decode(&payload); err != nil {
+		return "", fmt.Errorf("decode repository installation token: %w", err)
+	}
+	if payload.Token == "" {
+		return "", errors.New("github returned an empty repository installation token")
+	}
+	allowed := make(map[string]struct{}, len(repos))
+	for _, r := range repos {
+		allowed[strings.ToLower(r)] = struct{}{}
+	}
+	if len(payload.Repositories) == 0 || len(payload.Repositories) > len(allowed) {
+		return "", fmt.Errorf("repository installation token scope mismatch for owner %s", owner)
+	}
+	for _, granted := range payload.Repositories {
+		if !strings.EqualFold(granted.Owner.Login, owner) {
+			return "", fmt.Errorf("repository installation token owner mismatch for %s", owner)
+		}
+		if _, ok := allowed[strings.ToLower(granted.Name)]; !ok {
+			return "", fmt.Errorf("repository installation token included unrequested repo %s/%s", granted.Owner.Login, granted.Name)
+		}
+	}
+	return payload.Token, nil
+}
+
+func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string) (string, error) {
+	if len(repos) == 1 {
+		token, _, err := h.issueQoderRepositoryToken(ctx, workspaceID, owner, repos[0])
+		return token, err
+	}
+	ws, err := parseStrictUUID(workspaceID)
+	if err != nil {
+		return "", qoderruntime.ErrGitHubAppNotCovered
+	}
+	appJWT, err := signGitHubAppJWT(time.Now())
+	if err != nil {
+		return "", fmt.Errorf("sign GitHub App JWT: %w", err)
+	}
+	if appJWT == "" {
+		return "", qoderruntime.ErrGitHubAppNotCovered
+	}
+	installations, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, ws)
+	if err != nil {
+		return "", fmt.Errorf("list workspace GitHub installations: %w", err)
+	}
+	for _, installation := range installations {
+		if !strings.EqualFold(installation.AccountLogin, owner) {
+			continue
+		}
+		token, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos)
+		if err == nil {
+			return token, nil
+		}
+		if errors.Is(err, errGitHubRepositoryNotCovered) {
+			continue
+		}
+		if errors.Is(err, errGitHubAppPermissionsNotGranted) {
+			return "", qoderruntime.ErrGitHubAppPermissions
+		}
+		return "", err
+	}
+	return "", qoderruntime.ErrGitHubAppNotCovered
+}
+
 // IssueDaemonGitHubRepoToken (POST /api/daemon/workspaces/{workspaceId}/github/repo-token)
-// mints a short-lived single-repository GitHub App installation token for a
+// mints a short-lived GitHub App installation token scoped to one repository
+// (or multiple repositories sharing the same GitHub App installation) for a
 // daemon executing a task in a workspace with Managed Bot Git identity enabled.
 func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Request) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "workspaceId"))
@@ -390,12 +582,47 @@ func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
 		return
 	}
-	owner, repo, ok := parseGitHubOwnerRepo(req.RepoURL)
-	if !ok {
+
+	rawURLs := req.RepoURLs
+	if len(rawURLs) == 0 && strings.TrimSpace(req.RepoURL) != "" {
+		rawURLs = []string{req.RepoURL}
+	}
+	if len(rawURLs) == 0 {
 		writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
 		return
 	}
-	token, _, err := h.issueQoderRepositoryToken(r.Context(), workspaceID, owner, repo)
+
+	var commonOwner string
+	seenRepos := make(map[string]struct{}, len(rawURLs))
+	var repos []string
+	for _, raw := range rawURLs {
+		owner, repo, ok := parseGitHubOwnerRepo(raw)
+		if !ok {
+			if len(rawURLs) == 1 {
+				writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
+				return
+			}
+			continue
+		}
+		if commonOwner == "" {
+			commonOwner = owner
+		} else if commonOwner != owner {
+			// A single GitHub App installation token cannot span multiple owners.
+			writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
+			return
+		}
+		if _, dup := seenRepos[repo]; dup {
+			continue
+		}
+		seenRepos[repo] = struct{}{}
+		repos = append(repos, repo)
+	}
+	if commonOwner == "" || len(repos) == 0 {
+		writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
+		return
+	}
+
+	token, err := h.issueWorkspaceRepositoriesToken(r.Context(), workspaceID, commonOwner, repos)
 	if err != nil {
 		if errors.Is(err, qoderruntime.ErrGitHubAppNotCovered) {
 			writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false})
@@ -405,17 +632,20 @@ func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Requ
 			writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: false, PermissionsMissing: true})
 			return
 		}
-		slog.WarnContext(r.Context(), "daemon github repo token failed", "workspace_id", workspaceID, "owner", owner, "repo", repo, "error", err)
+		slog.WarnContext(r.Context(), "daemon github repo token failed", "workspace_id", workspaceID, "owner", commonOwner, "repos", repos, "error", err)
 		writeError(w, http.StatusBadGateway, "failed to mint GitHub repository token")
 		return
 	}
-	botLogin, botEmail := githubBotIdentity()
-	writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{
+	botLogin, botEmail := githubBotIdentity(r.Context())
+	resp := daemonGitHubRepoTokenResponse{
 		Managed:  true,
 		Token:    token,
 		BotLogin: botLogin,
 		BotEmail: botEmail,
-		Owner:    owner,
-		Repo:     repo,
-	})
+		Owner:    commonOwner,
+	}
+	if len(repos) == 1 {
+		resp.Repo = repos[0]
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

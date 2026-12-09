@@ -663,6 +663,7 @@ type AgentTaskResponse struct {
 	// Agent Git identity fields (MUL-10855). Omitted on legacy payloads and safe
 	// for older daemons to ignore.
 	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
+	AccountableUserID    string `json:"accountable_user_id,omitempty"`
 	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
 	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
 	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`

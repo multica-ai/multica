@@ -395,12 +395,16 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	// New workspaces default to Managed Bot Git identity; existing workspaces
 	// without this key retain host compatibility mode until opted in (MUL-10855).
-	if updatedWS, uerr := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
+	updatedWS, err := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
 		ID:       ws.ID,
 		Settings: []byte(`{"agent_git_identity_mode":"bot"}`),
-	}); uerr == nil {
-		ws = updatedWS
+	})
+	if err != nil {
+		slog.Warn("initialize workspace default settings failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create workspace")
+		return
 	}
+	ws = updatedWS
 
 	_, err = qtx.CreateMember(r.Context(), db.CreateMemberParams{
 		WorkspaceID: ws.ID,

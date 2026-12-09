@@ -46,8 +46,10 @@ vi.mock("@multica/core/api", () => ({
     getMe: mockGetMe,
   },
 }));
+const isDesktopRef = vi.hoisted(() => ({ current: false }));
+
 vi.mock("../../platform", () => ({
-  isDesktopShell: () => false,
+  isDesktopShell: () => isDesktopRef.current,
   openExternal: mockOpenExternal,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -67,6 +69,7 @@ function Wrapper({ children }: { children: ReactNode }) {
 describe("GitIdentitySection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    isDesktopRef.current = false;
     userRef.current = {
       id: "user-1",
       name: "Alice",
@@ -160,5 +163,34 @@ describe("GitIdentitySection", () => {
     expect(
       screen.getByText("Co-authored-by: Alice Smith <alice@git.internal>"),
     ).toBeInTheDocument();
+  });
+
+  it("refreshes /api/me on window focus after starting Desktop GitHub connect", async () => {
+    const user = userEvent.setup();
+    isDesktopRef.current = true;
+    mockGetMyGitHubConnectURL.mockResolvedValueOnce({
+      configured: true,
+      url: "https://github.com/login/oauth/authorize?client_id=abc&state=user:user-1.desktop-1",
+    });
+    mockGetMe.mockResolvedValueOnce({
+      ...userRef.current,
+      github_login: "alice-desktop",
+      github_noreply_email: "99+alice-desktop@users.noreply.github.com",
+    });
+
+    render(<GitIdentitySection />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: /Connect GitHub/i }));
+    await waitFor(() => {
+      expect(mockGetMyGitHubConnectURL).toHaveBeenCalledWith({ desktop: true });
+    });
+
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => {
+      expect(mockGetMe).toHaveBeenCalled();
+      expect(mockSetUser).toHaveBeenCalledWith(
+        expect.objectContaining({ github_login: "alice-desktop" }),
+      );
+    });
   });
 });

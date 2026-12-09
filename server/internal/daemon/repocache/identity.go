@@ -31,6 +31,7 @@ type GitIdentityConfig struct {
 	CommitterName       string
 	CommitterEmail      string
 	DisableSigning      bool
+	SourceRepoURL       string
 	RemoteHTTPSURL      string
 	GitHubOwner         string
 	GitHubRepo          string
@@ -48,11 +49,17 @@ func isolateWorktreeIdentityContext(ctx context.Context, barePath, checkoutPath 
 	linked := isGitWorktree(checkoutPath)
 	if !linked && gitID == nil {
 		// Isolated clones in host mode already have private config and do not
-		// copy the cache's identity. Clear any stale trailer file from an
-		// earlier managed-bot run and preserve repository identity.
+		// copy the cache's identity. Clean up any Managed Bot artifacts left by
+		// an earlier run (e.g. when a workspace switches back to host mode) so
+		// commits and git push return cleanly to host behavior.
 		if gitDir, err := resolveAbsoluteGitDirContext(ctx, checkoutPath); err == nil && gitDir != "" {
 			_ = os.Remove(filepath.Join(gitDir, commitTrailerFileName))
 			_ = os.Remove(filepath.Join(gitDir, credentialHelperFileName))
+			_ = os.Remove(filepath.Join(gitDir, "multica-identity.config"))
+			_ = editGitConfigFile(filepath.Join(gitDir, "config"), func(contents []byte, _ string) ([]byte, error) {
+				s := strings.ReplaceAll(string(contents), identityConfigInclude, "")
+				return []byte(s), nil
+			})
 		}
 		return nil
 	}
@@ -167,23 +174,48 @@ func writeManagedGitIdentityConfig(b *strings.Builder, gitDir string, gitID *Git
 		b.WriteString("[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n")
 	}
 	if gitID.RemoteHTTPSURL != "" {
+		// Keep remote.origin.url untouched so isolated-checkout identity checks
+		// (which compare raw remote.origin.url against the bare cache) keep
+		// matching; use pushurl + url.<https>.insteadOf so fetch and push both
+		// route over HTTPS (including mixed-case or ssh:// SSH remotes).
 		fmt.Fprintf(b, "[remote \"origin\"]\n\tpushurl = %s\n", quoteGitConfig(gitID.RemoteHTTPSURL))
+		seen := make(map[string]struct{})
+		var insteadOfs []string
+		addInsteadOf := func(raw string) {
+			u := strings.TrimSpace(raw)
+			if u == "" || u == gitID.RemoteHTTPSURL || strings.HasPrefix(strings.ToLower(u), "https://") {
+				return
+			}
+			if _, ok := seen[u]; ok {
+				return
+			}
+			seen[u] = struct{}{}
+			insteadOfs = append(insteadOfs, u)
+		}
+		addInsteadOf(gitID.SourceRepoURL)
 		if gitID.GitHubOwner != "" && gitID.GitHubRepo != "" {
-			fmt.Fprintf(b, "[url %s]\n\tinsteadOf = %s\n\tinsteadOf = %s\n",
-				quoteGitConfig(gitID.RemoteHTTPSURL),
-				quoteGitConfig(fmt.Sprintf("git@github.com:%s/%s.git", gitID.GitHubOwner, gitID.GitHubRepo)),
-				quoteGitConfig(fmt.Sprintf("git@github.com:%s/%s", gitID.GitHubOwner, gitID.GitHubRepo)),
-			)
+			addInsteadOf(fmt.Sprintf("git@github.com:%s/%s.git", gitID.GitHubOwner, gitID.GitHubRepo))
+			addInsteadOf(fmt.Sprintf("git@github.com:%s/%s", gitID.GitHubOwner, gitID.GitHubRepo))
+			addInsteadOf(fmt.Sprintf("ssh://git@github.com/%s/%s.git", gitID.GitHubOwner, gitID.GitHubRepo))
+			addInsteadOf(fmt.Sprintf("ssh://git@github.com/%s/%s", gitID.GitHubOwner, gitID.GitHubRepo))
+		}
+		if len(insteadOfs) > 0 {
+			fmt.Fprintf(b, "[url %s]\n", quoteGitConfig(gitID.RemoteHTTPSURL))
+			for _, u := range insteadOfs {
+				fmt.Fprintf(b, "\tinsteadOf = %s\n", quoteGitConfig(u))
+			}
 		}
 	}
 	if gitID.CredentialHelperURL != "" {
 		helperPath := filepath.ToSlash(filepath.Join(gitDir, credentialHelperFileName))
 		// Empty helper resets inherited global/system credential helpers so the
 		// host machine's keychain or gh helper is never consulted for this repo.
+		// Using a shell-quoted "!" command keeps helper paths containing spaces
+		// intact when Git passes the operation ("get") to sh -c.
 		b.WriteString("[credential \"https://github.com\"]\n")
 		b.WriteString("\tuseHttpPath = true\n")
 		b.WriteString("\thelper = \n")
-		fmt.Fprintf(b, "\thelper = %s\n", quoteGitConfig(helperPath))
+		fmt.Fprintf(b, "\thelper = %s\n", quoteGitConfig("!"+shellSingleQuoted(helperPath)))
 	}
 }
 

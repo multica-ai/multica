@@ -45,6 +45,7 @@ export function GitIdentitySection() {
   );
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [awaitingDesktopSync, setAwaitingDesktopSync] = useState(false);
   const handledCallbackRef = useRef(false);
 
   useEffect(() => {
@@ -89,6 +90,35 @@ export function GitIdentitySection() {
     }
   }, [setUser, t]);
 
+  // On Desktop, OAuth completes in the external browser and returns a static
+  // confirmation page rather than redirecting the app window. Refresh /api/me
+  // when the user returns to Multica so the linked handle appears immediately.
+  useEffect(() => {
+    if (!awaitingDesktopSync || typeof window === "undefined") return;
+    let active = true;
+    const refresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      api
+        .getMe()
+        .then((fresh) => {
+          if (!active) return;
+          setUser(fresh);
+          if (fresh.github_login) {
+            setAwaitingDesktopSync(false);
+            toast.success(t(($) => $.account.git_identity.toast_connected));
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [awaitingDesktopSync, setUser, t]);
+
   const draft = useMemo(
     () => ({ gitName, gitEmail }),
     [gitName, gitEmail],
@@ -131,6 +161,9 @@ export function GitIdentitySection() {
       if (!response.configured || !response.url) {
         toast.error(t(($) => $.account.git_identity.toast_not_configured));
         return;
+      }
+      if (isDesktopShell()) {
+        setAwaitingDesktopSync(true);
       }
       openExternal(response.url, { webTarget: "same-tab" });
     } catch (error) {

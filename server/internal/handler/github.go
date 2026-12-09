@@ -499,8 +499,8 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
 		return
 	}
-	if userID, _, _, ok := verifyGitHubUserIdentityState(state); ok {
-		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"))
+	if userID, _, desktop, ok := verifyGitHubUserIdentityState(state); ok {
+		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
 		return
 	}
 	workspaceID, connectionID, ok := verifyGitHubState(state)

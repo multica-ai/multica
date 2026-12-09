@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 連線 GitHub 後，Multica 根據任務編號自動關聯 pull request。任務詳情中可直接檢視 PR 狀態、改動規模、CI 結果和合並衝突。
 
-GitHub 整合只讀取安裝時授權的倉庫，不會提交程式碼、評論或 status check。
+在**沿用執行節點本機身分**（相容）模式下，GitHub 整合僅讀取安裝時授權的倉庫；啟用**託管 Bot 身分**後，GitHub App 還會簽發單倉短效憑證，用於以 Multica Bot 身分推送分支與建立 pull request。
 
 自部署的 Multica 還可以並行連線自託管的 Forgejo、Gitea 或 GitLab 例項，獲得同樣的 PR 自動關聯、合併後改狀態和 CI 展示，入口在 **設定 → 程式碼**，詳見[自託管 Git 程式碼託管](/vcs-integration)。Multica Cloud 不提供該入口。
 

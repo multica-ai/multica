@@ -3653,13 +3653,10 @@ func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
 }
 
 // resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
-// process when the workspace uses Managed Bot Git identity and the task targets
-// a single GitHub repository. Multi-repo tasks skip GH_TOKEN so a single-repo
-// installation token cannot break gh commands against a sibling repository.
-func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) string {
-	if d.client == nil {
-		return ""
-	}
+// process when the workspace uses Managed Bot Git identity. Supports both
+// single-repository tasks and multi-repository workspaces sharing one GitHub
+// App installation. Returns (token, botMode).
+func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
 	mode := d.workspaceAgentGitIdentityMode(task.WorkspaceID)
 	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
 		d.mu.Lock()
@@ -3671,10 +3668,13 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) s
 		}
 	}
 	if mode != "bot" {
-		return ""
+		return "", false
+	}
+	if d.client == nil {
+		return "", true
 	}
 	seen := make(map[string]struct{})
-	var candidateURL string
+	var candidates []string
 	collect := func(urls []string) {
 		for _, raw := range urls {
 			u := strings.TrimSpace(raw)
@@ -3685,8 +3685,11 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) s
 			if !strings.Contains(lower, "github.com") {
 				continue
 			}
+			if _, ok := seen[lower]; ok {
+				continue
+			}
 			seen[lower] = struct{}{}
-			candidateURL = u
+			candidates = append(candidates, u)
 		}
 	}
 	var taskURLs []string
@@ -3694,7 +3697,7 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) s
 		taskURLs = append(taskURLs, r.URL)
 	}
 	collect(taskURLs)
-	if len(seen) == 0 {
+	if len(candidates) == 0 {
 		d.mu.Lock()
 		if ws := d.workspaces[task.WorkspaceID]; ws != nil {
 			var wsURLs []string
@@ -3705,16 +3708,16 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) s
 		}
 		d.mu.Unlock()
 	}
-	if len(seen) != 1 || candidateURL == "" {
-		return ""
+	if len(candidates) == 0 {
+		return "", true
 	}
 	tokCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	resp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, candidateURL)
+	resp, err := d.client.IssueGitHubReposToken(tokCtx, task.WorkspaceID, candidates)
 	if err != nil || resp == nil || !resp.Managed {
-		return ""
+		return "", true
 	}
-	return resp.Token
+	return resp.Token, true
 }
 
 // registerTaskRepos merges task-scoped repos (e.g. project github_repo
@@ -9704,8 +9707,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.AutopilotID != "" {
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
-	if ghToken := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
+	var daemonManagedEnvKeys []string
+	if ghToken, botMode := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
 		agentEnv["GH_TOKEN"] = ghToken
+		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
+	} else if botMode && isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID) {
+		// Prevent gh CLI from silently borrowing the runtime owner's host
+		// ~/.config/gh credentials when Managed Bot mode could not mint a token
+		// for a cross-user or unattended task.
+		emptyGHConfig := filepath.Join(taskTempDir, "gh-config")
+		if mkErr := os.MkdirAll(emptyGHConfig, 0o700); mkErr == nil {
+			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
+		}
 	}
 	// Quick-create marker — when set, the multica CLI's `issue create`
 	// command stamps the new issue with origin_type=quick_create +
@@ -9812,7 +9825,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		codexShellEnv[agent.TaskEnvFileEnv] = "1"
 	}
-	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger); err != nil {
+	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
 		return TaskResult{}, err
 	}
 	// The overlay is authoritative once built, so nothing on the command line
@@ -10053,6 +10066,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AgentName:            task.Agent.Name,
 		WorkDir:              env.WorkDir,
 		RuntimeOwnerID:       task.RuntimeOwnerID,
+		AccountableUserID:    task.AccountableUserID,
 		InitiatorID:          task.InitiatorID,
 		InitiatorName:        task.InitiatorName,
 		InitiatorGitHubLogin: task.InitiatorGitHubLogin,
@@ -12321,14 +12335,14 @@ func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, w
 // credentials.
 // Failure is fatal: launching with an unowned or malformed policy could either
 // drop the task-scoped token again or expose inherited daemon credentials.
-func configureCodexTaskShellEnvironment(provider, codexHome string, inherited []string, agentEnv, agentCustomEnv map[string]string, logger *slog.Logger) error {
+func configureCodexTaskShellEnvironment(provider, codexHome string, inherited []string, agentEnv, agentCustomEnv map[string]string, logger *slog.Logger, extraAuthorizedExplicit ...string) error {
 	if provider != "codex" {
 		return nil
 	}
 	if strings.TrimSpace(codexHome) == "" {
 		return errors.New("configure Codex shell environment: task CODEX_HOME is missing")
 	}
-	authorizedExplicit := codexShellAuthorizedCustomEnvNames(agentCustomEnv)
+	authorizedExplicit := append(codexShellAuthorizedCustomEnvNames(agentCustomEnv), extraAuthorizedExplicit...)
 	includeOnly := execenv.CodexShellEnvAllowlist(inherited, agentEnv, authorizedExplicit)
 	configPath := filepath.Join(codexHome, "config.toml")
 	if err := execenv.EnsureCodexShellEnvPolicyConfig(configPath, includeOnly, logger); err != nil {

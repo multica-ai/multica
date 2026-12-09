@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -462,5 +465,116 @@ func TestCheckoutManagedBotIdentityAndPerWorktreeTrailer(t *testing.T) {
 	msgIso := commitAndAssertManaged(wtIso.Path, "Lambda (Multica)", "multica[bot]", "12345+multica[bot]@users.noreply.github.com")
 	if !strings.Contains(msgIso, "Co-authored-by: Carol <carol@example.com>") {
 		t.Fatalf("isolated commit missing triggerer co-author:\n%s", msgIso)
+	}
+}
+
+func TestCheckoutIsolatedManagedBotRollbackToHost(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	gitIdentityCommand(t, "config", "--global", "user.name", "Host Owner")
+	gitIdentityCommand(t, "config", "--global", "user.email", "host@example.com")
+
+	workDir := t.TempDir()
+	// First run in Managed Bot mode on an isolated checkout.
+	isoBot, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             workDir,
+		AgentName:           "Emacs",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: true,
+		IsolatedGitMetadata: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:          "Emacs (Multica)",
+			AuthorEmail:         "49699333+multica[bot]@users.noreply.github.com",
+			CommitterName:       "multica[bot]",
+			CommitterEmail:      "49699333+multica[bot]@users.noreply.github.com",
+			DisableSigning:      true,
+			RemoteHTTPSURL:      "https://github.com/acme/demo.git",
+			CredentialHelperURL: "http://127.0.0.1:19514/repo/git-credential",
+			CoAuthorTrailer:     "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree bot: %v", err)
+	}
+	gitIdentityCommand(t, "-C", isoBot.Path, "commit", "--allow-empty", "-m", "bot commit")
+
+	// Workspace switches back to host compatibility mode and reuses the checkout.
+	isoHost, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             workDir,
+		AgentName:           "Emacs",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: true,
+		IsolatedGitMetadata: true,
+		GitIdentity:         nil,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree host rollback: %v", err)
+	}
+	gitDir := gitIdentityCommand(t, "-C", isoHost.Path, "rev-parse", "--absolute-git-dir")
+	for _, artifact := range []string{"multica-identity.config", commitTrailerFileName, credentialHelperFileName} {
+		if _, statErr := os.Stat(filepath.Join(gitDir, artifact)); !os.IsNotExist(statErr) {
+			t.Fatalf("expected %s to be removed on host rollback, got err=%v", artifact, statErr)
+		}
+	}
+	assertCommitIdentity(t, isoHost.Path, "Host Owner", "host@example.com")
+	msgHost := gitIdentityCommand(t, "-C", isoHost.Path, "log", "-1", "--format=%B")
+	if !strings.Contains(msgHost, "Co-authored-by: multica-agent <github@multica.ai>") {
+		t.Fatalf("expected legacy agent trailer after host rollback, got:\n%s", msgHost)
+	}
+}
+
+func TestCheckoutManagedBotCredentialHelperPathWithSpaces(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	credSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mat_space_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("username=x-access-token\npassword=ghs_space_ok\n"))
+	}))
+	defer credSrv.Close()
+
+	spacedWorkDir := filepath.Join(t.TempDir(), "Jane Doe Workspace")
+	if err := os.MkdirAll(spacedWorkDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             spacedWorkDir,
+		AgentName:           "Emacs",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: true,
+		IsolatedGitMetadata: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:          "Emacs (Multica)",
+			AuthorEmail:         "49699333+multica[bot]@users.noreply.github.com",
+			CommitterName:       "multica[bot]",
+			CommitterEmail:      "49699333+multica[bot]@users.noreply.github.com",
+			DisableSigning:      true,
+			RemoteHTTPSURL:      "https://github.com/acme/demo.git",
+			CredentialHelperURL: credSrv.URL,
+			CoAuthorTrailer:     CoAuthorTrailerNone,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree with spaces: %v", err)
+	}
+
+	cmd := exec.Command("git", "-C", wt.Path, "credential", "fill")
+	cmd.Env = append(os.Environ(), "MULTICA_TOKEN=mat_space_test", "GIT_TERMINAL_PROMPT=0")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\npath=acme/demo.git\n\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git credential fill failed in spaced path: %v\noutput: %s", err, string(out))
+	}
+	if !strings.Contains(string(out), "password=ghs_space_ok") {
+		t.Fatalf("expected bot token from credential helper, got:\n%s", string(out))
 	}
 }

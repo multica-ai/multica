@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
-	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -149,17 +151,81 @@ func TestParseGitHubOwnerRepo(t *testing.T) {
 	}
 }
 
-func TestGitHubBotIdentity(t *testing.T) {
+func TestGitHubBotIdentity_UsesBotUserIDNotAppID(t *testing.T) {
+	// 1. Live lookup resolves real bot user ID (49699333), ignoring GITHUB_APP_ID (29110).
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path != "/users/multica-app[bot]" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 49699333, "login": "multica-app[bot]"})
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
 	t.Setenv("GITHUB_APP_SLUG", "multica-app")
-	t.Setenv("GITHUB_APP_ID", "98765")
-	login, email := githubBotIdentity()
-	if login != "multica-app[bot]" || email != "98765+multica-app[bot]@users.noreply.github.com" {
-		t.Fatalf("githubBotIdentity() = (%q, %q)", login, email)
+	t.Setenv("GITHUB_APP_ID", "29110")
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "")
+
+	login, email := githubBotIdentity(context.Background())
+	if login != "multica-app[bot]" || email != "49699333+multica-app[bot]@users.noreply.github.com" {
+		t.Fatalf("githubBotIdentity() = (%q, %q), want bot user id 49699333", login, email)
 	}
-	t.Setenv("GITHUB_APP_SLUG", "")
-	t.Setenv("GITHUB_APP_ID", "")
-	login, email = githubBotIdentity()
-	if login != "multica[bot]" || !strings.Contains(email, "@") {
-		t.Fatalf("default githubBotIdentity() = (%q, %q)", login, email)
+	// Second call hits in-process cache.
+	_, _ = githubBotIdentity(context.Background())
+	if hits != 1 {
+		t.Fatalf("expected cached bot user id lookup (1 hit), got %d", hits)
+	}
+
+	// 2. Explicit GITHUB_APP_BOT_USER_ID override takes precedence.
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "77777")
+	login, email = githubBotIdentity(context.Background())
+	if login != "multica-app[bot]" || email != "77777+multica-app[bot]@users.noreply.github.com" {
+		t.Fatalf("env override githubBotIdentity() = (%q, %q)", login, email)
+	}
+
+	// 3. Unresolved bot user falls back to github@multica.ai (never GITHUB_APP_ID).
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "")
+	t.Setenv("GITHUB_APP_SLUG", "unknown-bot")
+	login, email = githubBotIdentity(context.Background())
+	if login != "unknown-bot[bot]" || email != "github@multica.ai" {
+		t.Fatalf("fallback githubBotIdentity() = (%q, %q)", login, email)
+	}
+}
+
+func TestCreateRepositoriesInstallationToken_MultiRepo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Repositories []string `json:"repositories"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.Repositories) != 2 {
+			t.Fatalf("expected 2 repos, got %v", req.Repositories)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": "ghs_multi_repo_token",
+			"repositories": []map[string]any{
+				{"name": "multica", "owner": map[string]any{"login": "multica-ai"}},
+				{"name": "multica-cloud", "owner": map[string]any{"login": "multica-ai"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"})
+	if err != nil || tok != "ghs_multi_repo_token" {
+		t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
 	}
 }
