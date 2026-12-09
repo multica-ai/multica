@@ -2106,13 +2106,15 @@ describe("SearchCommand", () => {
       const dialog = document.querySelector("[data-slot='dialog-content']");
       const dialogClasses = (dialog?.getAttribute("class") ?? "").split(/\s+/);
       expect(dialogClasses).toContain("rounded-dialog");
+      expect(dialogClasses).toContain("bg-surface-raised");
       expect(dialogClasses).not.toContain("rounded-xl!");
 
       const palette = document.querySelector("[data-mc='command-palette']");
       const paletteClasses = (palette?.getAttribute("class") ?? "").split(/\s+/);
       expect(paletteClasses).toContain("rounded-dialog");
-      expect(paletteClasses).toContain("bg-surface-raised");
+      expect(paletteClasses).toContain("bg-transparent");
       expect(paletteClasses).not.toContain("bg-popover");
+      expect(paletteClasses).not.toContain("bg-surface-raised");
 
       const firstItem = document.querySelector("[data-mc='palette-item']");
       const itemClasses = (firstItem?.getAttribute("class") ?? "").split(/\s+/);

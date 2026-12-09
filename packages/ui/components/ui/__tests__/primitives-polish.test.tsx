@@ -170,6 +170,7 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     const command = slotClasses("command");
     expect(command).toContain("rounded-dialog");
     expect(command).toContain("bg-surface-raised");
+    expect(command).toContain("in-data-[slot=dialog-content]:bg-transparent");
     expect(command).toContain("in-data-[slot=popover-content]:rounded-[inherit]");
     expect(command).not.toContain("p-1");
     expect(command).not.toContain("rounded-xl!");
