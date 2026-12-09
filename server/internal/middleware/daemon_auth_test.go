@@ -63,7 +63,7 @@ func TestDaemonAuth_PATCacheHit(t *testing.T) {
 
 	const rawToken = "mul_daemon_pat_cache_hit_test"
 	hash := auth.HashToken(rawToken)
-	cache.Set(context.Background(), hash, "cached-user-id", auth.AuthCacheTTL)
+	cache.Set(context.Background(), hash, auth.PATAuth{UserID: "cached-user-id"}, auth.AuthCacheTTL)
 
 	var gotUserID, gotPath string
 	mw := DaemonAuth(nil, cache, nil)
@@ -156,7 +156,7 @@ func TestDaemonAuth_StripsClientSuppliedUserID(t *testing.T) {
 	}, auth.AuthCacheTTL)
 	const rawPAT = "mul_user_header_strip_test"
 	patCache := auth.NewPATCache(rdb)
-	patCache.Set(context.Background(), auth.HashToken(rawPAT), "44444444-4444-4444-4444-444444444444", auth.AuthCacheTTL)
+	patCache.Set(context.Background(), auth.HashToken(rawPAT), auth.PATAuth{UserID: "44444444-4444-4444-4444-444444444444"}, auth.AuthCacheTTL)
 
 	var gotUserID string
 	mw := DaemonAuth(nil, patCache, cache)
