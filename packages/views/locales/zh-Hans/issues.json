@@ -499,6 +499,7 @@
     "resize": "调整预览宽度"
   },
   "detail": {
+    "trigger_comment_unavailable": "触发此次执行的评论已不可用。",
     "metadata_close": "关闭元数据",
     "metadata_copy": "复制元数据",
     "metadata_view": "查看元数据",

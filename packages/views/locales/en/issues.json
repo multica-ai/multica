@@ -507,6 +507,7 @@
     "resize": "Resize preview"
   },
   "detail": {
+    "trigger_comment_unavailable": "The comment that triggered this run is no longer available.",
     "metadata_close": "Close metadata",
     "metadata_copy": "Copy metadata",
     "metadata_view": "View metadata",

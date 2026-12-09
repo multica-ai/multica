@@ -507,6 +507,7 @@
     "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
+    "trigger_comment_unavailable": "O comentário que iniciou esta execução não está mais disponível.",
     "metadata_close": "Fechar metadados",
     "metadata_copy": "Copiar metadados",
     "metadata_view": "Ver metadados",

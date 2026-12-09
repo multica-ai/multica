@@ -6,8 +6,8 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { getTestResources } from "../../test/i18n";
 import type { TimelineEntry } from "@multica/core/types";
 
-const { listTimeline } = vi.hoisted(() => ({ listTimeline: vi.fn() }));
-vi.mock("@multica/core/api", () => ({ api: { listTimeline } }));
+const { listTimeline, listComments } = vi.hoisted(() => ({ listTimeline: vi.fn(), listComments: vi.fn() }));
+vi.mock("@multica/core/api", async (original) => ({ ...await original<object>(), api: { listTimeline, listComments } }));
 vi.mock("@multica/core/realtime", () => ({
   useWSEvent: () => {},
   useWSReconnect: () => {},
@@ -24,6 +24,7 @@ vi.mock("@multica/core/issues/mutations", () => {
   };
 });
 
+import { ApiError } from "@multica/core/api";
 import { useIssueTimeline } from "./use-issue-timeline";
 
 const client = new QueryClient({
@@ -74,4 +75,23 @@ it("keeps previously loaded history visible when a refresh fails", async () => {
   await waitFor(() => expect(result.current.error).toBe(failure));
   expect(result.current.loading).toBe(false);
   expect(result.current.timeline).toEqual([saved]);
+});
+
+it("loads the historical thread for a trigger outside the timeline", async () => {
+  listTimeline.mockResolvedValue([]);
+  listComments.mockResolvedValue([{ id: "older", author_type: "member", author_id: "alice",
+    content: "Please review", created_at: "2026-11-26T12:00:00Z" }]);
+  const { result } = renderHook(() => useIssueTimeline("issue-1", undefined, undefined, "older"), { wrapper: Wrapper });
+  await waitFor(() => expect(result.current.timeline.map((entry) => entry.id)).toEqual(["older"]));
+  expect(listComments).toHaveBeenCalledWith("issue-1", { thread: "older" });
+  expect(result.current.triggerNotFound).toBe(false);
+});
+
+it.each([404, 500])("distinguishes a missing trigger from a thread request failure (%i)", async (status) => {
+  listTimeline.mockResolvedValue([]);
+  listComments.mockRejectedValue(new ApiError("Request failed", status, ""));
+  const { result } = renderHook(() => useIssueTimeline("issue-1", undefined, undefined, "older"), { wrapper: Wrapper });
+  await waitFor(() => expect(listComments).toHaveBeenCalled());
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.triggerNotFound).toBe(status === 404);
 });

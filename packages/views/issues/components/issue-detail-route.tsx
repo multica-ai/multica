@@ -68,10 +68,11 @@ export function parseAppRequestHighlightHash(hash: string): string | undefined {
   return match?.[1];
 }
 
-function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: string } {
+function useHighlightHash(): { hash: string; commentId?: string; triggerCommentId?: string; appRequestId?: string } {
   const { hash } = useNavigation();
 
-  return { hash, commentId: parseCommentHighlightHash(hash), appRequestId: parseAppRequestHighlightHash(hash) };
+  const triggerCommentId = /^#trigger-comment-([A-Za-z0-9_-]+)$/.exec(hash)?.[1];
+  return { hash, triggerCommentId, commentId: parseCommentHighlightHash(hash), appRequestId: parseAppRequestHighlightHash(hash) };
 }
 
 /**
@@ -137,6 +138,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
         skipInitialRefetch={hasLoaded}
         onDelete={onDelete}
         highlightCommentId={landsHere ? highlight.commentId : undefined}
+        triggerCommentId={landsHere ? highlight.triggerCommentId : undefined}
         highlightAppRequestId={landsHere ? highlight.appRequestId : undefined}
         openDeliverable={deliverable}
         onDeliverableLinkDone={deliverable ? onDeliverableLinkDone : undefined}

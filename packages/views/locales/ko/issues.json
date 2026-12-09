@@ -499,6 +499,7 @@
     "resize": "미리보기 너비 조절"
   },
   "detail": {
+    "trigger_comment_unavailable": "이 실행을 시작한 댓글을 더 이상 볼 수 없습니다.",
     "metadata_close": "메타데이터 닫기",
     "metadata_copy": "메타데이터 복사",
     "metadata_view": "메타데이터 확대 보기",

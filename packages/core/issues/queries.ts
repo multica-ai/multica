@@ -706,7 +706,7 @@ export function issueCommentThreadOptions(issueId: string, commentId: string) {
     queryFn: async () => {
       const comments = await api.listComments(issueId, { thread: commentId });
       if (!comments.some((comment) => comment.id === commentId)) {
-        throw new Error("Comment not found in thread");
+        throw new ApiError("Comment not found in thread", 404, "Not Found");
       }
       return comments;
     },
