@@ -387,7 +387,11 @@ func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
 			continue
 		}
 		seen[url] = struct{}{}
-		normalized = append(normalized, RepoData{URL: url, Description: repo.Description})
+		normalized = append(normalized, RepoData{
+			URL:         url,
+			Description: repo.Description,
+			SparsePaths: repo.SparsePaths,
+		})
 	}
 	return normalized
 }

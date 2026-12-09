@@ -313,6 +313,12 @@ type repoCheckoutRequest struct {
 	// --fresh`). Without it an existing checkout that holds work is kept; older
 	// daemons ignore the field and always start over.
 	Fresh bool `json:"fresh,omitempty"`
+	// SparsePaths optionally overrides repository/project sparse-checkout
+	// defaults for this checkout (`multica repo checkout --sparse-paths`).
+	SparsePaths []string `json:"sparse_paths,omitempty"`
+	// NoSparse explicitly requests a full checkout, bypassing any project or
+	// workspace default sparse paths (`multica repo checkout --no-sparse`).
+	NoSparse bool `json:"no_sparse,omitempty"`
 }
 
 type activeRepoCheckoutTask struct {
@@ -730,6 +736,15 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			http.Error(w, "invalid checkout_mode", http.StatusBadRequest)
 			return
 		}
+		if req.NoSparse && len(req.SparsePaths) > 0 {
+			http.Error(w, "no_sparse cannot be combined with sparse_paths", http.StatusBadRequest)
+			return
+		}
+		reqSparsePaths, sparseErr := repocache.NormalizeSparsePaths(req.SparsePaths)
+		if sparseErr != nil {
+			http.Error(w, sparseErr.Error(), http.StatusBadRequest)
+			return
+		}
 		if req.WorkspaceID != activeTask.WorkspaceID || req.TaskID != activeTask.TaskID {
 			http.Error(w, "repo checkout task context does not match the active task", http.StatusForbidden)
 			return
@@ -791,6 +806,17 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			checkoutRef = d.taskRepoDefaultRef(req.WorkspaceID, req.TaskID, req.URL)
 		}
 
+		// Resolution precedence:
+		// --no-sparse > CLI --sparse-paths > project github_repo.sparse_paths > workspace repo sparse_paths > full checkout.
+		var sparsePaths []string
+		if !req.NoSparse {
+			if len(reqSparsePaths) > 0 {
+				sparsePaths = reqSparsePaths
+			} else {
+				sparsePaths = d.taskRepoDefaultSparsePaths(req.WorkspaceID, req.TaskID, req.URL)
+			}
+		}
+
 		params := repocache.WorktreeParams{
 			WorkspaceID:         req.WorkspaceID,
 			RepoURL:             req.URL,
@@ -802,6 +828,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			IsolatedGitMetadata: req.CheckoutMode == repoCheckoutModeIsolated,
 			Fresh:               req.Fresh,
 			WorkspacesRoot:      d.cfg.WorkspacesRoot,
+			SparsePaths:         sparsePaths,
 		}
 		if req.RetryBusy {
 			params.LockWaitTimeout = repoCheckoutLockWaitTimeout
@@ -828,6 +855,10 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			if errors.Is(err, repocache.ErrCheckoutPathTaken) {
 				d.logger.Warn("repo checkout rejected", "reason", "path_taken", "url", req.URL, "error", err)
 				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			if errors.Is(err, repocache.ErrInvalidSparsePath) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
 			d.logger.Error("repo checkout failed", "url", req.URL, "error", err)

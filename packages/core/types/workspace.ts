@@ -7,6 +7,7 @@ export type MemberRole = "owner" | "admin" | "member" | "guest";
 export interface WorkspaceRepo {
   url: string;
   description?: string;
+  sparse_paths?: string[];
 }
 
 export interface Workspace {

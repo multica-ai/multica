@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -450,8 +451,9 @@ type UpdateWorkspaceRequest struct {
 }
 
 type workspaceRepoRef struct {
-	URL         string `json:"url"`
-	Description string `json:"description,omitempty"`
+	URL         string   `json:"url"`
+	Description string   `json:"description,omitempty"`
+	SparsePaths []string `json:"sparse_paths,omitempty"`
 }
 
 func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
@@ -476,6 +478,11 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 		if !isValidGitRepoURL(repo.URL) {
 			return nil, fmt.Errorf("repos[%d]: url must be a valid http(s) or ssh git URL", i)
 		}
+		sparsePaths, err := util.NormalizeSparsePaths(repo.SparsePaths)
+		if err != nil {
+			return nil, fmt.Errorf("repos[%d]: %w", i, err)
+		}
+		repo.SparsePaths = sparsePaths
 		if _, ok := seen[repo.URL]; ok {
 			continue
 		}
