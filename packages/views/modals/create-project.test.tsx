@@ -260,9 +260,9 @@ describe("CreateProjectModal", () => {
     const user = userEvent.setup();
     try {
       renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
-      expect(screen.getByRole("button", { name: "Project files", exact: true })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Project files" })).toBeInTheDocument();
       await user.type(screen.getByPlaceholderText(/project title/i), "Technical SEO");
-      await user.click(screen.getByRole("button", { name: "Google Drive", exact: true }));
+      await user.click(screen.getByRole("button", { name: "Google Drive" }));
       expect(screen.getByText(/Team files/)).toBeInTheDocument();
       const submit = screen.getByRole("button", { name: /^create project$/i });
       await user.click(submit);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { configStore } from "@multica/core/config";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
@@ -55,7 +55,9 @@ it("distinguishes runs with the same ID prefix and opens, continues, or retries 
     .toBe("https://drive.google.com/open?id=report-v1");
   expect(screen.getByText("Publication failed")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toBe("Preparing Google Drive inputs…");
-  fireEvent.click(screen.getAllByRole("button", { name: "Continue from this run" })[1]);
+  const readerPublication = screen.getByRole("link", { name: "Run - 2" }).closest("li");
+  if (!readerPublication) throw new Error("Missing reader publication row");
+  fireEvent.click(within(readerPublication).getByRole("button", { name: "Continue from this run" }));
   await waitFor(() => expect(driveApi.rerunIssue).toHaveBeenCalledExactlyOnceWith("seo-issue", readerRun));
   fireEvent.click(screen.getByRole("button", { name: "Retry publication" }));
   await waitFor(() => expect(driveApi.retryGoogleDrivePublication).toHaveBeenCalledExactlyOnceWith("seo-issue", "failed-run"));

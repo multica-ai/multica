@@ -110,17 +110,17 @@ it.each(["owner", "admin"])("requires an explicit folder edit for the workspace 
   expect(input).toHaveAttribute("type", "password");
   expect(input).not.toHaveAttribute("readonly");
   expect(input).toHaveValue("");
-  expect(screen.getByRole("button", { name: "Connect Google Drive", exact: true })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeDisabled();
   expect(screen.getByRole("combobox", { name: "Team access" })).toBeDisabled();
   await user.type(input, "discarded");
-  await user.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(input).toHaveAttribute("readonly");
   expect(input).not.toHaveValue("team");
   expect(fixture.begin).not.toHaveBeenCalled();
 
   await user.click(screen.getByRole("button", { name: "Change folder" }));
   await user.type(input, " replacement ");
-  await user.click(screen.getByRole("button", { name: "Connect Google Drive", exact: true }));
+  await user.click(screen.getByRole("button", { name: "Connect Google Drive" }));
   expect(fixture.begin).toHaveBeenCalledExactlyOnceWith("workspace", "replacement");
   expect(await screen.findByRole("alert")).toHaveTextContent("The authorization service is unavailable");
 });
