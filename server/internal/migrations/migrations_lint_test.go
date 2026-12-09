@@ -102,7 +102,7 @@ func splitMigrationFilename(name string) (stem, direction string, ok bool) {
 var (
 	sqlBlockCommentRe   = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	sqlLineCommentRe    = regexp.MustCompile(`--[^\n]*`)
-	foreignKeyOrCascRe  = regexp.MustCompile(`(?i)\b(?:FOREIGN\s+KEY|REFERENCES\s+[a-zA-Z_][a-zA-Z0-9_."]*\s*\(|ON\s+(?:DELETE|UPDATE)\s+CASCADE)\b`)
+	foreignKeyOrCascRe  = regexp.MustCompile(`(?i)\b(?:FOREIGN\s+KEY\b|REFERENCES\s+(?:"?[a-zA-Z_][a-zA-Z0-9_$]*"?(?:\."?[a-zA-Z_][a-zA-Z0-9_$]*"?)?)|ON\s+(?:DELETE|UPDATE)\s+CASCADE\b)`)
 	createIndexRe       = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?INDEX\b(\s+CONCURRENTLY\b)?`)
 	concurrentIndexOpRe = regexp.MustCompile(`(?i)\b(?:CREATE\s+(?:UNIQUE\s+)?|DROP\s+)INDEX\s+CONCURRENTLY\b`)
 )
@@ -274,6 +274,11 @@ func TestMigrationSQLLintHelpers(t *testing.T) {
 		bad := []string{
 			"ALTER TABLE foo ADD CONSTRAINT fk FOREIGN KEY (bar_id) REFERENCES bar(id);",
 			"CREATE TABLE foo (id UUID PRIMARY KEY, ws_id UUID REFERENCES workspace(id));",
+			"CREATE TABLE foo (id UUID PRIMARY KEY, ws_id UUID REFERENCES workspace ( id ));",
+			`CREATE TABLE foo (id UUID PRIMARY KEY, ws_id UUID REFERENCES workspace("id"));`,
+			"CREATE TABLE foo (id UUID PRIMARY KEY, ws_id UUID REFERENCES workspace);",
+			`CREATE TABLE foo (id UUID PRIMARY KEY, ws_id UUID REFERENCES "workspace"(id));`,
+			`CREATE TABLE foo (id UUID PRIMARY KEY, ws_id UUID REFERENCES public."workspace"(id));`,
 			"ALTER TABLE foo ADD COLUMN bar_id UUID ON DELETE CASCADE;",
 			"ALTER TABLE foo ADD COLUMN bar_id UUID ON UPDATE CASCADE;",
 		}

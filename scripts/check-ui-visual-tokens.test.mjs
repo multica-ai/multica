@@ -15,7 +15,7 @@ test("rejects raw Tailwind palette colors, raw shadows, var shadows, cubic-bezie
   assert.deepEqual(
     findings(`
       const el = (
-        <div className="bg-amber-500/10 dark:text-emerald-400 border-rose-600 shadow-md hover:shadow-lg shadow-[var(--menu-shadow)] ease-[cubic-bezier(0.23,1,0.32,1)] z-[100] text-xs md:text-sm" />
+        <div className="bg-amber-500/10 dark:text-emerald-400 border-rose-600 shadow-md hover:shadow-lg shadow-[var(--menu-shadow)] ease-[cubic-bezier(0.23,1,0.32,1)] z-[100] text-xs md:text-sm text-sm/relaxed text-xs/[1.4]" />
       );
     `),
     [
@@ -29,6 +29,8 @@ test("rejects raw Tailwind palette colors, raw shadows, var shadows, cubic-bezie
       "arbitrary-z:z-[100]",
       "raw-text-size:text-xs",
       "raw-text-size:md:text-sm",
+      "raw-text-size:text-sm/relaxed",
+      "raw-text-size:text-xs/[1.4]",
     ],
   );
 });

@@ -64,7 +64,7 @@ const arbitraryZRe = /^z-\[[^\]]+\]$/;
 // UI size ramp (`text-xs`, `text-sm`, `text-lg`, `text-xl`, `text-3xl`).
 // `text-base` (16px mobile input zoom floor), `text-2xl` (emoji containers), and
 // `text-4xl+` (editorial hero display headlines) are intentionally left outside.
-const rawTextSizeRe = /^text-(?:xs|sm|lg|xl|3xl)(?:\/\d+)?$/;
+const rawTextSizeRe = /^text-(?:xs|sm|lg|xl|3xl)(?:\/[^\s]+)?$/;
 
 function utilityName(token) {
   const withoutVariant = token.slice(token.lastIndexOf(":") + 1);

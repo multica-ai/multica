@@ -47,6 +47,11 @@ test("packages/views rejects next/* and react-router-dom in source and tests, pl
     );
   }
   assert.equal(
+    await ruleCount(eslint, `import { vi } from "vitest";\nvi.mock("next/navigation", () => ({}));\n`, "dev-toolbar/probe.test.tsx", "no-restricted-syntax"),
+    1,
+    "dev-toolbar test still rejects router mocks",
+  );
+  assert.equal(
     await ruleCount(eslint, `import { vi } from "vitest";\nvi.mock("@multica/core/api", () => ({}));\n`, "issues/probe.test.tsx", "no-restricted-syntax"),
     0,
   );

@@ -94,6 +94,7 @@ export default [
     // people building Multica, so its copy is not translated. Features declare
     // their toolbar actions in a `dev-actions.ts` beside their own code.
     files: ["dev-toolbar/**/*.{ts,tsx}", "**/dev-actions.ts"],
+    ignores: ["**/*.test.{ts,tsx}", "test/**"],
     rules: {
       "i18next/no-literal-string": "off",
       "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX, NO_FULL_PAGE_NAVIGATION, NO_SYSTEM_ONLY_REDUCED_MOTION],
