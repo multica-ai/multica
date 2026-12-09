@@ -523,7 +523,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 				}
 			}
 		} else {
-			if rmErr := os.RemoveAll(absCheckout); rmErr != nil {
+			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: quota remove checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue
 			}
