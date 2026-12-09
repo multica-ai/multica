@@ -963,39 +963,6 @@ func (q *Queries) ListPluginInvocations(ctx context.Context, arg ListPluginInvoc
 	return items, nil
 }
 
-const listPluginPackageFilePaths = `-- name: ListPluginPackageFilePaths :many
-SELECT path, size_bytes, sha256 FROM plugin_package_file
-WHERE version_id = $1
-ORDER BY path ASC
-`
-
-type ListPluginPackageFilePathsRow struct {
-	Path      string `json:"path"`
-	SizeBytes int64  `json:"size_bytes"`
-	Sha256    string `json:"sha256"`
-}
-
-// Paths and sizes only: the publisher's file list never needs the bytes.
-func (q *Queries) ListPluginPackageFilePaths(ctx context.Context, versionID pgtype.UUID) ([]ListPluginPackageFilePathsRow, error) {
-	rows, err := q.db.Query(ctx, listPluginPackageFilePaths, versionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListPluginPackageFilePathsRow{}
-	for rows.Next() {
-		var i ListPluginPackageFilePathsRow
-		if err := rows.Scan(&i.Path, &i.SizeBytes, &i.Sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPluginPackageVersions = `-- name: ListPluginPackageVersions :many
 SELECT id, package_id, workspace_id, version, manifest, digest, size_bytes, published_by, created_at FROM plugin_package_version
 WHERE package_id = $1
@@ -1055,42 +1022,6 @@ func (q *Queries) ListPluginSecretKeys(ctx context.Context, installationID pgtyp
 	for rows.Next() {
 		var i ListPluginSecretKeysRow
 		if err := rows.Scan(&i.Key, &i.UpdatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPluginSkills = `-- name: ListPluginSkills :many
-SELECT id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision FROM skill WHERE plugin_installation_id = $1 ORDER BY name ASC
-`
-
-func (q *Queries) ListPluginSkills(ctx context.Context, pluginInstallationID pgtype.UUID) ([]Skill, error) {
-	rows, err := q.db.Query(ctx, listPluginSkills, pluginInstallationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Skill{}
-	for rows.Next() {
-		var i Skill
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.Description,
-			&i.Content,
-			&i.Config,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.PluginInstallationID,
-			&i.Revision,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

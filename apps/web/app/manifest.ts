@@ -18,7 +18,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Multica",
     short_name: "Multica",
     description:
-      "Assign tasks to coding agents, track progress, and keep your team's work in one place.",
+      "The team workspace for coding agents — assign tasks, run recurring checks, and review every result together.",
     start_url: PWA_START_URL,
     scope: "/",
     display: "standalone",

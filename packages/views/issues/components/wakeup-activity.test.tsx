@@ -74,6 +74,15 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_checkin", { wakeup: reply, note: "进度 72%" }, { actor_type: "agent", actor_id: "g", coalesced_count: 3 }))).toBe(
       "静默检查 3 次 · 最近一次：进度 72%",
     );
+    expect(read(entry("wakeup_disabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "停用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "启用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_deleted", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "删除了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
   });
 
   it("does not repeat \"wake\" when a time rule is added", () => {

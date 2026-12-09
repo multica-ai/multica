@@ -396,6 +396,71 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 		}
 	})
 
+	t.Run("tls handshake timeout names the GODEBUG check", func(t *testing.T) {
+		t.Parallel()
+		// A network that drops Go's large post-quantum ClientHello lets the
+		// TCP connection open, so this is neither "refused" nor an i/o
+		// timeout; the shared CLI hint is what tells the user what to try.
+		logPath := writeLog(t, "daemon.log", "18:40:46.588 INF starting daemon component=daemon\n")
+		errLogPath := writeLog(t, "daemon.err.log", `Error: list workspaces: Get "https://api.multica.ai/api/daemon/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if !strings.Contains(msg, cli.TLSHandshakeTimeoutMessage()) || !strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want the TLS handshake timeout hint", msg)
+		}
+		if !strings.Contains(msg, logPath) {
+			t.Fatalf("error = %q, want pointer to the log file", msg)
+		}
+		if strings.Contains(msg, "net/http") {
+			t.Fatalf("error = %q, want no raw log lines for a classified failure", msg)
+		}
+	})
+
+	// The opening token renewal only logs its failure at debug level and
+	// startup carries on. The child then prints its final error as-is
+	// (main writes cli.FormatError output, no "Error: " prefix) to the crash
+	// sink. The TLS hint must follow that exit cause, not the earlier
+	// debug line.
+	const renewalTLSTimeout = `18:40:46.588 DBG token renewal failed; will retry on next cycle component=daemon error="Post \"https://api.multica.ai/api/tokens/current/renew\": net/http: TLS handshake timeout"
+`
+
+	t.Run("renewal tls timeout then workspace query 503 keeps the 503", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", `list workspaces: GET /api/daemon/workspaces returned 503: {"error":"service unavailable"}
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want no TLS hint when the exit cause is not a TLS handshake timeout", msg)
+		}
+		if !strings.Contains(msg, "returned 503") {
+			t.Fatalf("error = %q, want the real exit cause kept", msg)
+		}
+	})
+
+	t.Run("renewal and workspace query both hit tls timeout", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", `list workspaces: Get "https://api.multica.ai/api/daemon/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		if msg := err.Error(); !strings.Contains(msg, cli.TLSHandshakeTimeoutMessage()) {
+			t.Fatalf("error = %q, want the TLS handshake timeout hint", msg)
+		}
+	})
+
+	t.Run("debug-only tls timeout with no crash output is not the exit cause", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", "")
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		if msg := err.Error(); strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want no TLS hint from a debug-level renewal failure", msg)
+		}
+	})
+
 	t.Run("unrecognized failure keeps filtered excerpt plus crash output", func(t *testing.T) {
 		t.Parallel()
 		logPath := writeLog(t, "daemon.log", `18:00:00.001 DBG some debug detail component=daemon
@@ -1052,5 +1117,57 @@ func TestPrintDaemonStatusShowsSkippedAgents(t *testing.T) {
 		"pi: version below minimum\nWorkspaces:"
 	if !strings.Contains(got, want) {
 		t.Fatalf("daemon status output = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestPrintDaemonStatusRendersLargePIDPlainly(t *testing.T) {
+	t.Parallel()
+
+	// A pid arrives from the health response as a float64. Above 999999,
+	// fmt's %v switches to exponent notation, so a long-running daemon used
+	// to print "pid 1.531839e+06" — unreadable, and unsearchable in ps.
+	// 1531839 is a real pid from a daemon that had been up for 31 hours.
+	health := map[string]any{
+		"status": "running",
+		"pid":    float64(1531839),
+		"uptime": "31h0m0s",
+	}
+
+	var out bytes.Buffer
+	printDaemonStatusReport(&out, "Daemon", health)
+
+	got := out.String()
+	if !strings.Contains(got, "running (pid 1531839, uptime 31h0m0s)") {
+		t.Fatalf("daemon status output = %q, want the pid printed as decimal digits", got)
+	}
+	if strings.Contains(got, "e+06") {
+		t.Fatalf("daemon status output = %q, must not use exponent notation for the pid", got)
+	}
+}
+
+func TestFormatHealthPID(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   any
+		want string
+	}{
+		{"float64 below exponent threshold", float64(4242), "4242"},
+		{"float64 at exponent threshold", float64(1000000), "1000000"},
+		{"float64 well above threshold", float64(1531839), "1531839"},
+		{"float32", float32(4242), "4242"},
+		{"int", 4242, "4242"},
+		{"int64", int64(4242), "4242"},
+		{"string passthrough", "4242", "4242"},
+		{"missing pid", nil, "?"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := formatHealthPID(tc.in); got != tc.want {
+				t.Fatalf("formatHealthPID(%#v) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }

@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { api } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
-import { issueKeys } from "@multica/core/issues/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
-import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import type { AgentTask } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { renderWithI18n } from "../../test/i18n";
 import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
+import type { CommentRun } from "./comment-runs";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -42,11 +42,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline") {
+function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", steers?: CommentRun["steers"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
-      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} />
+      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply, steers }} presentation={presentation} />
     </QueryClientProvider>
   </TooltipProvider>;
   const rendered = renderWithI18n(view(initialTask));
@@ -82,11 +82,9 @@ describe("InlineCommentRun", () => {
       { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "exec_command", output: "ok", created_at: "2026-09-07T00:00:06Z" },
       { task_id: id, issue_id: "issue", seq: 3, type: "text", content: "Only touching web now.", created_at: "2026-09-07T00:00:20Z" },
     ]);
-    const { client } = setup(task());
-    client.setQueryData<TimelineEntry[]>(issueKeys.timeline("issue"), [{
-      id: "steer", type: "comment", actor_type: "member", actor_id: "user",
-      content: "Leave desktop alone.", created_at: "2026-09-07T00:00:08Z",
-      supplements: [{ task_id: id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:00:10Z" }],
+    setup(task(), false, "inline", [{
+      id: "steer", actorType: "member", actorId: "user",
+      content: "Leave desktop alone.", deliveredAt: "2026-09-07T00:00:10Z",
     }]);
     await screen.findByText("Only touching web now.");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
@@ -124,6 +122,22 @@ describe("InlineCommentRun", () => {
     await waitFor(() => expect(preview).toHaveTextContent("Checking the PR changes."));
     fireEvent.click(preview.closest("summary")!, { detail: 0 });
     expect(await screen.findByTestId("step-body")).toHaveTextContent("Checking the PR changes. Reviewing migration safety.");
+  });
+
+  it("says a tool call's details are hidden instead of opening empty bodies", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "Bash", details_hidden: true },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "Bash", output: "", details_hidden: true },
+    ]);
+    setup(task());
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    const hidden = await screen.findByText("Hidden");
+    const summary = hidden.closest("summary")!;
+    expect(summary).toHaveTextContent("Bash");
+    fireEvent.click(summary, { detail: 0 });
+    expect(await screen.findByText("Tool input and output are hidden")).toBeInTheDocument();
+    expect(screen.getByText("Only this agent's owner and workspace admins can see them.")).toBeInTheDocument();
+    expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
   });
 
   it("shows the first file in a collapsed Grok read_file group and retains its step count", async () => {
@@ -313,8 +327,9 @@ describe("InlineCommentRun", () => {
     expect(progress).not.toHaveClass("shimmer-text");
     expect(progress.closest("[data-run-summary]")).toHaveClass("h-[1lh]", "overflow-hidden");
     expect(document.querySelector("[data-run-loading-indicator]")).toHaveClass(
-      "motion-safe:animate-spin",
-      "motion-safe:[animation-duration:900ms]",
+      "animate-spin",
+      "[animation-duration:900ms]",
+      "motion-reduce:animate-none",
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /View activity/ });
@@ -509,8 +524,21 @@ describe("InlineCommentRun", () => {
         if (!clipped(el)) return style;
         return { overflowX: "hidden", overflowY: "hidden" } as CSSStyleDeclaration;
       });
+      // An observer reports an element's size once after layout, as browsers do.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe(target: Element) {
+            queueMicrotask(() => this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver));
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
     });
     afterEach(() => {
+      vi.unstubAllGlobals();
       vi.mocked(window.getComputedStyle).mockRestore();
       for (const [key, descriptor] of Object.entries(descriptors)) {
         if (descriptor) Object.defineProperty(Element.prototype, key, descriptor);
@@ -531,7 +559,7 @@ describe("InlineCommentRun", () => {
 
       rerender({ ...current, status: "completed", completed_at: "2026-09-07T00:01:23Z" }, true);
       await screen.findByText("Completed");
-      expect(status()).toHaveAttribute("tabindex", "0");
+      await waitFor(() => expect(status()).toHaveAttribute("tabindex", "0"));
 
       (document.activeElement as HTMLElement).blur();
       await user.tab();

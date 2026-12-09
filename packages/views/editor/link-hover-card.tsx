@@ -237,7 +237,7 @@ function LinkHoverCard({
                   position: "fixed",
                   top: pos.top,
                   left: pos.left,
-                  zIndex: 50,
+                  zIndex: "var(--z-popover)",
                   visibility: positioned ? "visible" : "hidden",
                 }}
                 onMouseEnter={onCardEnter}

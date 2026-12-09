@@ -1,17 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NodeViewWrapper, NodeViewContent } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeSelection } from "@tiptap/pm/state";
+import { Check, ChevronDown, Search } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@multica/ui/components/ui/popover";
 import { copyText } from "@multica/ui/lib/clipboard";
+import { cn } from "@multica/ui/lib/utils";
 import { useDebouncedValue } from "../../common/use-debounced-value";
 import { useT } from "../../i18n";
 import type { DynamicBlockEditing, DynamicBlockView } from "../dynamic-block";
 import { HtmlBlockPreview } from "../html-block-preview";
 import { MermaidBlock } from "../mermaid-block";
+import { codeLowlight } from "../syntax-highlight";
 import { parseFenceTitle, withFenceTitle } from "../utils/fence-title";
 import { OPEN_BLOCK_SOURCE_META, isDynamicBlockLanguage } from "./code-block";
 
@@ -23,6 +31,74 @@ import { OPEN_BLOCK_SOURCE_META, isDynamicBlockLanguage } from "./code-block";
 // The HTML preview takes the same debounce: every new document reloads its
 // iframe.
 const PREVIEW_DEBOUNCE_MS = 200;
+
+interface LanguageOption {
+  id: string;
+  label: string;
+  aliases?: readonly string[];
+  badge?: "preview";
+}
+
+const POPULAR_LANGUAGES: readonly LanguageOption[] = [
+  { id: "plaintext", label: "Plain text", aliases: ["text", "txt", "none"] },
+  { id: "typescript", label: "TypeScript", aliases: ["ts", "tsx"] },
+  { id: "javascript", label: "JavaScript", aliases: ["js", "jsx"] },
+  { id: "python", label: "Python", aliases: ["py"] },
+  { id: "go", label: "Go", aliases: ["golang"] },
+  { id: "rust", label: "Rust", aliases: ["rs"] },
+  { id: "sql", label: "SQL" },
+  { id: "bash", label: "Bash", aliases: ["sh", "shell", "zsh"] },
+  { id: "json", label: "JSON" },
+  { id: "yaml", label: "YAML", aliases: ["yml"] },
+  { id: "css", label: "CSS", aliases: ["scss"] },
+  { id: "markdown", label: "Markdown", aliases: ["md"] },
+  { id: "diff", label: "Diff", aliases: ["patch"] },
+  { id: "java", label: "Java" },
+  { id: "c", label: "C" },
+  { id: "cpp", label: "C++", aliases: ["c++"] },
+  { id: "xml", label: "XML / HTML", aliases: ["svg"] },
+  { id: "mermaid", label: "Mermaid", badge: "preview" },
+  { id: "html", label: "HTML", badge: "preview" },
+];
+
+const POPULAR_BY_ID = new Map(POPULAR_LANGUAGES.map((opt) => [opt.id, opt]));
+
+const ALIAS_TO_CANONICAL: Record<string, string> = {
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  py: "python",
+  golang: "go",
+  rs: "rust",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  yml: "yaml",
+  md: "markdown",
+  txt: "plaintext",
+  text: "plaintext",
+};
+
+function buildLanguageList(): LanguageOption[] {
+  const registered = codeLowlight.listLanguages();
+  const extras: LanguageOption[] = [];
+  for (const lang of registered) {
+    if (POPULAR_BY_ID.has(lang)) continue;
+    extras.push({ id: lang, label: lang });
+  }
+  extras.sort((a, b) => a.label.localeCompare(b.label));
+  return [...POPULAR_LANGUAGES, ...extras];
+}
+
+const ALL_LANGUAGES = buildLanguageList();
+
+function displayLanguageName(language: string): string {
+  const normalized = language.trim().toLowerCase();
+  if (!normalized || normalized === "plaintext") return "";
+  const canonical = ALIAS_TO_CANONICAL[normalized] ?? normalized;
+  return POPULAR_BY_ID.get(canonical)?.label ?? normalized;
+}
 
 function CodeBlockView(props: NodeViewProps) {
   return isDynamicBlockLanguage(props.node.attrs.language) ? (
@@ -119,10 +195,49 @@ function DynamicCodeBlockView({ node, editor, getPos, selected, updateAttributes
   );
 }
 
-function PlainCodeBlockView({ node }: NodeViewProps) {
+function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
   const { t } = useT("editor");
   const [copied, setCopied] = useState(false);
-  const language = node.attrs.language || "";
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const rawLanguage = (node.attrs.language as string | null) || "";
+  const normalizedCurrent = ALIAS_TO_CANONICAL[rawLanguage.trim().toLowerCase()] ?? (rawLanguage.trim().toLowerCase() || "plaintext");
+  const displayLabel = displayLanguageName(rawLanguage) || t(($) => $.code_block.plain_text);
+
+  const filteredLanguages = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return ALL_LANGUAGES;
+    return ALL_LANGUAGES.filter(
+      (opt) =>
+        opt.id.toLowerCase().includes(q) ||
+        opt.label.toLowerCase().includes(q) ||
+        opt.aliases?.some((a) => a.toLowerCase().includes(q)),
+    );
+  }, [search]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [search, pickerOpen]);
+
+  useEffect(() => {
+    if (pickerOpen) {
+      // Focus the search input on open without fighting ProseMirror's selection.
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [pickerOpen]);
+
+  useEffect(() => {
+    itemRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
+  const selectLanguage = (langId: string) => {
+    updateAttributes({ language: langId === "plaintext" ? null : langId });
+    setPickerOpen(false);
+  };
 
   const handleCopy = async () => {
     const text = node.textContent;
@@ -137,12 +252,125 @@ function PlainCodeBlockView({ node }: NodeViewProps) {
     <NodeViewWrapper className="code-block-wrapper group/code relative my-3">
       <div
         contentEditable={false}
-        className="code-block-header absolute top-0 right-0 z-10 flex items-center gap-1.5 px-2 py-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-within:opacity-100"
+        className={cn(
+          "code-block-header absolute top-0 right-0 z-10 flex items-center gap-1 px-2 py-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-within:opacity-100",
+          pickerOpen && "opacity-100",
+        )}
       >
-        {language && (
-          <span className="text-caption text-muted-foreground select-none">
-            {language}
-          </span>
+        {editor.isEditable ? (
+          <Popover
+            open={pickerOpen}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setSearch("");
+              setPickerOpen(nextOpen);
+            }}
+          >
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={t(($) => $.code_block.select_language)}
+                  className="inline-flex h-6 items-center gap-1 rounded-xs px-1.5 text-caption text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
+                  onMouseDown={(event) => event.preventDefault()}
+                />
+              }
+            >
+              <span>{displayLabel}</span>
+              <ChevronDown className="size-3 shrink-0 opacity-70" />
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={4}
+              className="w-52 p-1"
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              <div className="mb-1 flex items-center gap-1.5 border-b border-border px-2 py-1">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    event.stopPropagation();
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setActiveIndex((i) =>
+                        filteredLanguages.length > 0 ? (i + 1) % filteredLanguages.length : 0,
+                      );
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setActiveIndex((i) =>
+                        filteredLanguages.length > 0
+                          ? (i + filteredLanguages.length - 1) % filteredLanguages.length
+                          : 0,
+                      );
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      const chosen = filteredLanguages[activeIndex];
+                      if (chosen) selectLanguage(chosen.id);
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      setPickerOpen(false);
+                    }
+                  }}
+                  placeholder={t(($) => $.code_block.search_language)}
+                  aria-label={t(($) => $.code_block.search_language)}
+                  className="w-full bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground"
+                />
+              </div>
+              <div
+                role="listbox"
+                aria-label={t(($) => $.code_block.select_language)}
+                className="max-h-56 overflow-y-auto"
+              >
+                {filteredLanguages.length === 0 ? (
+                  <div className="px-2 py-3 text-center text-caption text-muted-foreground">
+                    {t(($) => $.code_block.no_matching_language)}
+                  </div>
+                ) : (
+                  filteredLanguages.map((opt, index) => {
+                    const selected = opt.id === normalizedCurrent;
+                    const highlighted = index === activeIndex;
+                    return (
+                      <button
+                        key={opt.id}
+                        ref={(el) => {
+                          itemRefs.current[index] = el;
+                        }}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1 text-left text-caption text-foreground transition-colors",
+                          highlighted ? "bg-accent" : "hover:bg-accent/50",
+                        )}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => selectLanguage(opt.id)}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {opt.badge === "preview" && (
+                            <span className="text-micro text-muted-foreground">
+                              {t(($) => $.code_block.live_preview)}
+                            </span>
+                          )}
+                          {selected && <Check className="size-3.5 text-brand" />}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        ) : (
+          rawLanguage && (
+            <span className="text-caption text-muted-foreground select-none">
+              {rawLanguage}
+            </span>
+          )
         )}
         <TooltipHint label={t(($) => $.code_block.copy_code)}>
           <button

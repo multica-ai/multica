@@ -17,9 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
+	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
@@ -180,8 +182,9 @@ type Cache struct {
 	// hold its lock — git's own lockfiles (packed-refs.lock, config.lock,
 	// worktree admin dirs) don't tolerate parallel mutations on the same
 	// repo. Separate repos are independent and run concurrently.
-	repoLocks sync.Map // barePath -> *repoLock
-	caMu      sync.Mutex
+	repoLocks    sync.Map // barePath -> *repoLock
+	caMu         sync.Mutex
+	partialClone atomic.Bool
 }
 
 // ErrRepoBusy means a foreground checkout could not acquire its repository
@@ -317,6 +320,18 @@ func New(root string, logger *slog.Logger) *Cache {
 	return &Cache{root: root, logger: logger, renameCache: os.Rename}
 }
 
+// SetPartialClone configures whether newly cloned bare caches attempt
+// `--filter=blob:none` partial clones (with automatic fallback to a full clone
+// when the remote does not support object filtering).
+func (c *Cache) SetPartialClone(enabled bool) {
+	c.partialClone.Store(enabled)
+}
+
+// PartialCloneEnabled reports whether new bare clones request `--filter=blob:none`.
+func (c *Cache) PartialCloneEnabled() bool {
+	return c.partialClone.Load()
+}
+
 // lockForRepo returns the mutex dedicated to the given bare repo path. See
 // the Cache.repoLocks field comment for semantics.
 func (c *Cache) lockForRepo(barePath string) *repoLock {
@@ -432,8 +447,8 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 			}
 		} else {
 			// Not cached — bare clone.
-			c.logger.Info("repo cache: cloning", "url", repo.URL, "path", barePath)
-			if err := gitCloneBareContext(ctx, repo.URL, barePath); err != nil {
+			c.logger.Info("repo cache: cloning", "url", repo.URL, "path", barePath, "partial_clone", c.partialClone.Load())
+			if err := gitCloneBareWithOptionsContext(ctx, repo.URL, barePath, c.partialClone.Load(), c.logger); err != nil {
 				c.logger.Error("repo cache: clone failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
 					firstErr = err
@@ -716,12 +731,49 @@ func isBareRepo(path string) bool {
 const modernFetchRefspec = "+refs/heads/*:refs/remotes/origin/*"
 
 func gitCloneBareContext(ctx context.Context, url, dest string) error {
+	return gitCloneBareWithOptionsContext(ctx, url, dest, false, nil)
+}
+
+func gitCloneBareWithOptionsContext(ctx context.Context, url, dest string, partialClone bool, logger *slog.Logger) error {
+	if partialClone {
+		args := append(caCloneArgs(), "clone", "--bare", "--filter="+partialCloneFilter, url, dest)
+		out, err := runGitCombinedOutputContext(ctx, args...)
+		if err != nil {
+			os.RemoveAll(dest)
+			if ctx.Err() == nil && isPartialCloneUnsupportedOutput(string(out)) {
+				if logger != nil {
+					logger.Info("repo cache: remote rejected partial clone, falling back to full bare clone", "url", url)
+				}
+				return gitCloneBareFullContext(ctx, url, dest)
+			}
+			return fmt.Errorf("git clone --bare --filter=%s: %s: %w", partialCloneFilter, strings.TrimSpace(string(out)), err)
+		}
+		// Some servers ignore --filter without failing the clone while Git
+		// still records promisor config in the destination repo. Clear those
+		// keys when Git reports the filter was ignored so isPartialClone stays
+		// accurate and later operations do not treat a full clone as partial.
+		if isPartialCloneIgnoredOutput(string(out)) {
+			if logger != nil {
+				logger.Info("repo cache: remote ignored partial clone filter, continuing with full bare clone", "url", url)
+			}
+			_ = clearPromisorConfigContext(ctx, dest)
+		}
+		return finishBareCloneContext(ctx, dest)
+	}
+	return gitCloneBareFullContext(ctx, url, dest)
+}
+
+func gitCloneBareFullContext(ctx context.Context, url, dest string) error {
 	args := append(caCloneArgs(), "clone", "--bare", url, dest)
 	if out, err := runGitCombinedOutputContext(ctx, args...); err != nil {
 		// Clean up partial clone.
 		os.RemoveAll(dest)
 		return fmt.Errorf("git clone --bare: %s: %w", strings.TrimSpace(string(out)), err)
 	}
+	return finishBareCloneContext(ctx, dest)
+}
+
+func finishBareCloneContext(ctx context.Context, dest string) error {
 	// Record the CA bundle before the refspec migration below fetches again.
 	if err := configureRepoCABundleContext(ctx, dest); err != nil {
 		os.RemoveAll(dest)
@@ -734,6 +786,30 @@ func gitCloneBareContext(ctx context.Context, url, dest string) error {
 	if err := ensureRemoteTrackingLayoutContext(ctx, dest); err != nil {
 		os.RemoveAll(dest)
 		return fmt.Errorf("configure fetch refspec: %w", err)
+	}
+	return nil
+}
+
+func isPartialCloneUnsupportedOutput(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "filter") &&
+		(strings.Contains(lower, "not supported") ||
+			strings.Contains(lower, "unsupported") ||
+			strings.Contains(lower, "not recognized") ||
+			strings.Contains(lower, "allowfilter") ||
+			strings.Contains(lower, "invalid filter") ||
+			strings.Contains(lower, "does not support"))
+}
+
+func isPartialCloneIgnoredOutput(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "filtering not recognized by server") ||
+		strings.Contains(lower, "--filter is ignored")
+}
+
+func clearPromisorConfigContext(ctx context.Context, repoPath string) error {
+	for _, key := range []string{"remote.origin.promisor", "remote.origin.partialclonefilter"} {
+		_ = runGitContext(ctx, "-C", repoPath, "config", "--unset-all", key)
 	}
 	return nil
 }
@@ -768,14 +844,14 @@ func gitFetchContext(ctx context.Context, barePath string) error {
 	return nil
 }
 
-// runGitFetch is the raw `git fetch origin` wrapper. Callers should go through
-// gitFetch, which migrates legacy caches first.
+// runGitFetch is the raw `git fetch --prune origin` wrapper. Callers should go
+// through gitFetch, which migrates legacy caches first.
 func runGitFetch(barePath string) error {
 	return runGitFetchContext(context.Background(), barePath)
 }
 
 func runGitFetchContext(ctx context.Context, barePath string) error {
-	if out, err := runGitCombinedOutputContext(ctx, "-C", barePath, "fetch", "origin"); err != nil {
+	if out, err := runGitCombinedOutputContext(ctx, "-C", barePath, "fetch", "--prune", "origin"); err != nil {
 		return fmt.Errorf("git fetch: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
@@ -871,6 +947,10 @@ type WorktreeParams struct {
 	// unpushed commits. Without it, an existing checkout that holds work or is
 	// already on this task's branch is kept as it is.
 	Fresh bool
+	// WorkspacesRoot is the daemon's workspaces root directory, used to locate
+	// lockfile-matched sibling worktree donors for copy-on-write dependency
+	// materialization on newly created checkouts.
+	WorkspacesRoot string
 }
 
 // WorktreeResult describes a successfully created worktree.
@@ -1055,6 +1135,10 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 			return nil, context.Cause(ctx)
 		}
 
+		if result.Kept == "" {
+			c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath)
+		}
+
 		result.FetchError = fetchErr
 		c.logCheckoutReady("repo checkout: isolated checkout ready", params.RepoURL, baseRef, result)
 		return result, nil
@@ -1115,6 +1199,8 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		return nil, context.Cause(ctx)
 	}
 
+	c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath)
+
 	c.logger.Info("repo checkout: worktree created",
 		"url", params.RepoURL,
 		"path", worktreePath,
@@ -1127,6 +1213,56 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		BranchName: actualBranch,
 		FetchError: fetchErr,
 	}, nil
+}
+
+// materializeWorktreeDeps populates configured gitignored dependencies/caches
+// (`.multica/worktree.toml` or `.worktreeinclude`) into a freshly created
+// worktree. CoW paths are cloned from a lockfile-matched sibling worktree of
+// the same repository in WorkspacesRoot; explicit shared paths link to the
+// daemon-managed `<barePath>.shared` directory when present.
+func (c *Cache) materializeWorktreeDeps(ctx context.Context, params WorktreeParams, barePath, dirName, worktreePath string) {
+	cfg, err := worktreemat.LoadConfig(worktreePath)
+	if err != nil || cfg.IsEmpty() {
+		return
+	}
+
+	var cowSource string
+	if params.WorkspacesRoot != "" && len(cfg.Cow) > 0 {
+		cowSource = worktreemat.FindSiblingDonor(params.WorkspacesRoot, params.WorkspaceID, dirName, worktreePath, cfg.Cow)
+	}
+
+	var sharedSource string
+	if len(cfg.Shared) > 0 {
+		candidate := barePath + ".shared"
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			sharedSource = candidate
+		}
+	}
+
+	if cowSource == "" && sharedSource == "" {
+		return
+	}
+
+	res, matErr := worktreemat.Materialize(ctx, worktreemat.MaterializeOptions{
+		WorktreeDir:     worktreePath,
+		CowSourceDir:    cowSource,
+		SharedSourceDir: sharedSource,
+		Logger:          c.logger,
+	})
+	if matErr != nil {
+		return
+	}
+	if len(res.Cloned) > 0 || len(res.Copied) > 0 || len(res.Linked) > 0 || len(res.BudgetExceeded) > 0 {
+		c.logger.Info("repo checkout: materialized worktree paths",
+			"url", params.RepoURL,
+			"path", worktreePath,
+			"donor", cowSource,
+			"cloned", len(res.Cloned),
+			"copied", len(res.Copied),
+			"linked", len(res.Linked),
+			"budget_exceeded", len(res.BudgetExceeded),
+		)
+	}
 }
 
 // logCheckoutReady logs how CreateWorktree left an existing or isolated

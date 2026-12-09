@@ -9,6 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
@@ -23,7 +24,10 @@ import {
   seedIssueSurfaceViewState,
 } from "@multica/core/issues/stores/surface-view-store";
 import { useActiveIssueView } from "@multica/core/issue-views/use-active-view";
-import { filteredBuiltinBaseline } from "@multica/core/issue-views/builtin-issue-views";
+import {
+  filteredBuiltinBaseline,
+  isFilteredBuiltinViewKey,
+} from "@multica/core/issue-views/builtin-issue-views";
 import {
   issueViewDefinitionFromState,
   issueViewSeedDefinition,
@@ -51,6 +55,7 @@ import { useWarmRoute } from "../../navigation";
 import { IssueContextMenuProvider } from "../actions";
 import { IssueSurfaceActionsProvider } from "./actions-context";
 import { IssuePeekHost } from "../components/issue-peek";
+import { IssueCursorProvider } from "./issue-cursor";
 import { IssueSurfaceSelectionProvider } from "./selection-context";
 import { ColumnStatusesProvider } from "./column-statuses-context";
 import type { IssueCreateDefaults, IssueSurfaceProps } from "./types";
@@ -116,6 +121,12 @@ export function IssueSurface({
           ? { scope_type: "project", scope_id: scope.projectId }
           : null;
   const { activeView } = useActiveIssueView(wsId, viewScope);
+  const savedViewId =
+    activeView && !isFilteredBuiltinViewKey(activeView.id) ? activeView.id : null;
+  useEffect(() => {
+    if (!wsId || !savedViewId) return;
+    useRecentVisitsStore.getState().recordVisit(wsId, { type: "view", id: savedViewId });
+  }, [wsId, savedViewId]);
 
   // An open saved view swaps the surface onto its own view-preference key:
   // display/extra-filter adjustments persist per user per view, and the
@@ -318,6 +329,7 @@ function IssueSurfaceContent({
       <IssueContextMenuProvider>
       <IssueSurfaceSelectionProvider selection={controller.selection}>
       <ColumnStatusesProvider statuses={controller.columnStatuses}>
+        <div className="relative flex min-h-0 flex-1 flex-col">
         {renderHeader?.(renderContext)}
         {/* Every view opens the side peek on Shift+Click. The host wraps the
             loading and empty states too, so a view switch that briefly shows
@@ -378,6 +390,11 @@ function IssueSurfaceContent({
             />
           )
         ) : (
+          <IssueCursorProvider
+            issues={controller.viewMode === "table" ? tableLoadedIssues : issues}
+            selectable={shouldShowBatchToolbar && controller.viewMode !== "board"}
+            enabled={controller.viewMode === "list" || controller.viewMode === "table" || controller.viewMode === "board"}
+          >
           <div className={cn("flex flex-col flex-1 min-h-0", contentClassName)}>
             {controller.viewMode === "board" && (
               <BoardView
@@ -434,6 +451,7 @@ function IssueSurfaceContent({
               />
             )}
           </div>
+          </IssueCursorProvider>
         )}
         </IssuePeekHost>
         {shouldShowBatchToolbar && (
@@ -443,6 +461,7 @@ function IssueSurfaceContent({
             }
           />
         )}
+        </div>
       </ColumnStatusesProvider>
       </IssueSurfaceSelectionProvider>
       </IssueContextMenuProvider>
@@ -496,25 +515,17 @@ function FilteredEmptyState() {
   const { t } = useT("issues");
   const clearFilters = useViewStore((s) => s.clearFilters);
   const resetFiltersTo = useViewStore((s) => s.resetFiltersTo);
-  const setDateFilter = useViewStore((s) => s.setDateFilter);
   // Inside a saved view "clear" returns to the view's own conditions — the
   // baseline is not clearable from here (only the edit dialog changes it).
   const baseline = useViewBaseline();
-  const handleClear = baseline
-    ? () => {
-        resetFiltersTo(baseline.raw);
-        setDateFilter(null);
-      }
-    : clearFilters;
+  const handleClear = baseline ? () => resetFiltersTo(baseline.raw) : clearFilters;
   const baselineQuery = useMemo(
     () => (baseline ? issueViewSeedDefinition({ query: { ...baseline.raw }, display: {} }).query : null),
     [baseline],
   );
   // Only the view's own conditions are on, so there is nothing to clear.
   const atBaseline = useViewStore(
-    // Date intervals are user filters, but intentionally live outside the
-    // saved-view definition and its baseline snapshot.
-    (s) => !s.dateFilter && !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
+    (s) => !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
   );
 
   return (
@@ -547,7 +558,7 @@ function FilteredEmptyState() {
 function IssueSurfaceSkeleton({ mode }: { mode: string }) {
   if (mode === "list") {
     return (
-      <div className="flex-1 min-h-0 overflow-hidden p-2 pt-0">
+      <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden p-2 pt-0">
         <div className="space-y-1">
           {[4, 3].map((rows, g) => (
             <div key={g}>
@@ -571,8 +582,80 @@ function IssueSurfaceSkeleton({ mode }: { mode: string }) {
     );
   }
 
+  if (mode === "gantt") {
+    return (
+      <div data-slot="issue-surface-skeleton" data-mode="gantt" className="flex flex-1 min-h-0 overflow-hidden">
+        <div className="flex w-64 shrink-0 flex-col border-r">
+          <div className="flex h-10 items-center border-b px-3">
+            <Skeleton className="h-3.5 w-24" />
+          </div>
+          <div className="space-y-1 p-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 px-2">
+                <Skeleton className="size-3.5 shrink-0 rounded-full" />
+                <Skeleton className="h-3.5 w-36" />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
+          <div className="flex h-10 items-center gap-8 border-b px-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-3 w-12 shrink-0" />
+            ))}
+          </div>
+          <div className="space-y-1 p-2">
+            {[
+              { offset: "ml-[6%]", width: "w-36" },
+              { offset: "ml-[18%]", width: "w-48" },
+              { offset: "ml-[12%]", width: "w-28" },
+              { offset: "ml-[30%]", width: "w-44" },
+              { offset: "ml-[22%]", width: "w-32" },
+              { offset: "ml-[40%]", width: "w-40" },
+            ].map((bar, i) => (
+              <div key={i} className="flex h-[var(--issue-row-height)] items-center px-2">
+                <Skeleton className={`h-5 rounded-md ${bar.offset} ${bar.width}`} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === "swimlane") {
+    return (
+      <div data-slot="issue-surface-skeleton" data-mode="swimlane" className="flex-1 min-h-0 space-y-3 overflow-hidden p-2">
+        {[3, 2].map((cols, lane) => (
+          <div key={lane} className="rounded-xl border border-surface-border/60 bg-muted/20 p-2">
+            <div className="mb-2 flex h-8 items-center gap-2 px-1.5">
+              <Skeleton className="size-5 rounded-full" />
+              <Skeleton className="h-3.5 w-28" />
+            </div>
+            <div className="flex gap-3 overflow-hidden">
+              {Array.from({ length: cols }).map((_, c) => (
+                <div
+                  key={c}
+                  style={{ width: BOARD_COL_WIDTH }}
+                  className="shrink-0 rounded-lg border-[0.5px] border-surface-border bg-surface px-2.5 py-3"
+                >
+                  <div className="flex h-4 items-center">
+                    <Skeleton className="h-3 w-14" />
+                  </div>
+                  <div className="mt-1 flex h-5 items-center">
+                    <Skeleton className="h-3.5 w-4/5" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-1 min-h-0 gap-4 overflow-hidden p-2">
+    <div data-slot="issue-surface-skeleton" data-mode="board" className="flex flex-1 min-h-0 gap-4 overflow-hidden p-2">
       {[3, 2, 2, 1, 1].map((cards, c) => (
         <div
           key={c}

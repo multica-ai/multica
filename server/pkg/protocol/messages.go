@@ -233,8 +233,13 @@ type TaskProgressPayload struct {
 
 // TaskUsageUpdatedPayload invalidates cached usage after a successful report.
 // It carries no usage values; clients refetch through their authorized APIs.
+// The run's scope, like every other task event's, lets a client refresh only
+// the issue, chat or doc the run belongs to.
 type TaskUsageUpdatedPayload struct {
-	TaskID string `json:"task_id"`
+	TaskID        string `json:"task_id"`
+	IssueID       string `json:"issue_id,omitempty"`
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
 }
 
 // TaskFailRequest reports the terminal failure of a daemon task.
@@ -297,6 +302,26 @@ type TaskMessagePayload struct {
 	// present as unknown rather than as complete.
 	OutputTruncated *bool  `json:"output_truncated,omitempty"`
 	CreatedAt       string `json:"created_at,omitempty"`
+	// DetailsHidden reports that the agent restricts its tool inputs and
+	// outputs and this reader is not allowed them: Input, Output and Content
+	// were removed from this tool_use/tool_result, not empty to begin with.
+	DetailsHidden bool `json:"details_hidden,omitempty"`
+}
+
+// WithoutToolDetails returns the message as a reader outside an agent's tool
+// details audience gets it. A tool call keeps its name, identity and timing;
+// its input, output and any text it carried are dropped. Prose, reasoning and
+// errors are not tool details and pass through unchanged.
+func (p TaskMessagePayload) WithoutToolDetails() TaskMessagePayload {
+	if p.Type != "tool_use" && p.Type != "tool_result" {
+		return p
+	}
+	p.Input = nil
+	p.Output = ""
+	p.Content = ""
+	p.OutputTruncated = nil
+	p.DetailsHidden = true
+	return p
 }
 
 // DaemonRegisterPayload is sent from daemon to server on connection.
@@ -486,7 +511,7 @@ type ChatSessionUpdatedPayload struct {
 	// Status is set only by the archive/unarchive path ("active"/"archived");
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket

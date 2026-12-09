@@ -60,7 +60,8 @@ func TestPriceForModelAliasAnthropicCurrentGeneration(t *testing.T) {
 
 func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// OpenAI's standard short-context rates: cache read = 0.1x input (90%
-	// cached-input discount; 0.05x on GPT-6.1), cache write = 1.25x input.
+	// cached-input discount; 0.05x on GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1
+	// Terra), cache write = 1.25x input.
 	cases := []struct {
 		model string
 		want  ModelPrice
@@ -76,6 +77,14 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 		{
 			model: "gpt-6.1-sol",
 			want:  ModelPrice{Provider: "openai", Model: "gpt-6.1-sol", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			model: "gpt-6.2-sol",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-sol", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			model: "oai/gpt-6.2-sol",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-sol", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
 		},
 		{
 			model: "openai:gpt-6.1-sol[1m]",
@@ -138,6 +147,8 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// sides surface these as unmapped instead of silently pricing them.
 	for _, model := range []string{
 		"gpt-6-astra-pro",
+		"gpt-6.2-sol-pro",
+		"gpt-6-2-sol",
 		"gpt-6.1-sol-pro",
 		"gpt-6-1-sol",
 		"gpt-6.1-terra-pro",
@@ -243,6 +254,20 @@ func TestPriceForModelAliasGrok(t *testing.T) {
 	}
 }
 
+func TestPriceForModelAliasMinimaxM4(t *testing.T) {
+	want := ModelPrice{Provider: "minimax", Model: "m4", InputPerM: 0.80, CacheReadPerM: 0.05, CacheWritePerM: 0.80, OutputPerM: 3.10}
+	for _, model := range []string{"MiniMax-M4", "minimax/MiniMax-M4[1m]"} {
+		if got, ok := PriceForModelAlias(model); !ok || got != want {
+			t.Errorf("PriceForModelAlias(%q) = %+v, %t; want %+v", model, got, ok, want)
+		}
+	}
+	for _, model := range []string{"MiniMax-M4-Preview", "MiniMax-M40"} {
+		if _, ok := PriceForModelAlias(model); ok {
+			t.Errorf("unexpected price for %q", model)
+		}
+	}
+}
+
 // TestPriceForModelAliasMinimaxM3 pins the standard-tier fallback estimate.
 // Aggregate usage cannot identify per-request long-context tiers. Cache writes
 // mirror input for newly cached tokens; existing M2.7 rates remain unchanged.
@@ -283,6 +308,29 @@ func TestPriceForModelAliasMinimaxM3(t *testing.T) {
 	for _, model := range []string{"minimax-m3.5", "minimax-m3-highspeed", "some-vendor/minimax-m3-preview"} {
 		if got, ok := PriceForModelAlias(model); ok {
 			t.Fatalf("PriceForModelAlias(%q) unexpectedly resolved to %+v; want unmapped", model, got)
+		}
+	}
+}
+
+// TestPriceForModelAliasMinimaxM31Flash pins the official flat list rate and
+// keeps the new id from sharing the MiniMax-M3 row.
+func TestPriceForModelAliasMinimaxM31Flash(t *testing.T) {
+	want := ModelPrice{Provider: "minimax", Model: "m3.1-flash", InputPerM: 0.15, CacheReadPerM: 0.015, CacheWritePerM: 0.15, OutputPerM: 0.60}
+	cases := []struct {
+		model string
+		want  ModelPrice
+	}{
+		{model: "minimax-m3.1-flash", want: want},
+		{model: "codebuddy/minimax-m3.1-flash", want: want},
+		{model: "MiniMax-M3.1-Flash", want: want},
+	}
+	for _, tc := range cases {
+		got, ok := PriceForModelAlias(tc.model)
+		if !ok {
+			t.Fatalf("PriceForModelAlias(%q) did not resolve", tc.model)
+		}
+		if got != tc.want {
+			t.Fatalf("PriceForModelAlias(%q) = %+v, want %+v", tc.model, got, tc.want)
 		}
 	}
 }

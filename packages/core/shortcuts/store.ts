@@ -4,14 +4,17 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultStorage } from "../platform/storage";
 import {
+  FIXED_CONFLICT_SHORTCUTS,
   SHORTCUT_ACTIONS,
   SHORTCUT_ACTION_BY_ID,
   isShortcutAllowedForAction,
   parseLegacyShortcut,
   shortcutChordEquals,
+  shortcutFirstStep,
   shortcutMatchesEvent,
   type ShortcutActionId,
   type ShortcutChord,
+  type ShortcutConflictId,
 } from "./definitions";
 
 export type ShortcutOverrides = Partial<Record<ShortcutActionId, ShortcutChord | null>>;
@@ -24,7 +27,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function sanitizeShortcutChord(value: unknown): ShortcutChord | null | undefined {
+function sanitizeShortcutChord(value: unknown, depth = 0): ShortcutChord | null | undefined {
   if (value === null) return null;
   if (!isRecord(value) || typeof value.key !== "string" || value.key.length === 0) {
     return undefined;
@@ -41,7 +44,7 @@ function sanitizeShortcutChord(value: unknown): ShortcutChord | null | undefined
   ) {
     return undefined;
   }
-  return {
+  const chord: ShortcutChord = {
     key: value.key,
     modifiers: {
       primary,
@@ -51,6 +54,13 @@ function sanitizeShortcutChord(value: unknown): ShortcutChord | null | undefined
       shift,
     },
   };
+  // A sequence has two steps, never more.
+  if (value.then !== undefined) {
+    const then = depth === 0 ? sanitizeShortcutChord(value.then, 1) : undefined;
+    if (!then) return undefined;
+    chord.then = then;
+  }
+  return chord;
 }
 
 /** Drop unknown actions and malformed chords instead of letting storage crash matching/UI. */
@@ -170,20 +180,35 @@ export function getShortcut(actionId: ShortcutActionId): ShortcutChord | null {
 /**
  * Pass the recorded `event` so bindings stored in an older form that the same
  * keypress would also trigger (an Option chord saved as "©") count as taken.
+ * A key that starts another action's sequence is taken too, and so is a
+ * sequence whose first key is another action's: either would never fire.
  */
 export function findShortcutConflict(
   actionId: ShortcutActionId,
   shortcut: ShortcutChord,
   event?: KeyboardEvent,
-): ShortcutActionId | null {
+): ShortcutConflictId | null {
   for (const action of SHORTCUT_ACTIONS) {
     if (action.id === actionId) continue;
     const existing = getShortcut(action.id);
+    if (!existing) continue;
     if (
       shortcutChordEquals(existing, shortcut) ||
-      (event !== undefined && shortcutMatchesEvent(existing, event))
+      (event !== undefined && !shortcut.then && shortcutMatchesEvent(existing, event)) ||
+      (!!existing.then !== !!shortcut.then &&
+        shortcutChordEquals(shortcutFirstStep(existing), shortcutFirstStep(shortcut)))
     ) {
       return action.id;
+    }
+  }
+  for (const fixed of FIXED_CONFLICT_SHORTCUTS) {
+    if (fixed.exemptActions?.includes(actionId)) continue;
+    if (
+      shortcutChordEquals(fixed.shortcut, shortcut) ||
+      (event !== undefined && !shortcut.then && shortcutMatchesEvent(fixed.shortcut, event)) ||
+      (!!shortcut.then && shortcutChordEquals(fixed.shortcut, shortcutFirstStep(shortcut)))
+    ) {
+      return fixed.id;
     }
   }
   return null;

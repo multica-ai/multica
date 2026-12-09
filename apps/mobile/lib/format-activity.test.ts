@@ -64,4 +64,27 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
       formatActivity(entry("duplicate_added", { duplicate_identifier: "MUL-2" }), noActor),
     ).toBe("把 MUL-2 标记为这个任务的重复");
   });
+
+  it("formats human property, relation, and run intervention activities", async () => {
+    await i18n.changeLanguage("en");
+    const actor = (_t: string | null | undefined, id: string | null | undefined) =>
+      id === "a1" ? "Lambda" : id === "a2" ? "Emacs" : "";
+
+    expect(formatActivity(entry("project_changed", { to_id: "p1", to_name: "Core" }), actor))
+      .toBe("moved to project Core");
+    expect(formatActivity(entry("label_added", { label_name: "daemon" }), actor))
+      .toBe("added label daemon");
+    expect(formatActivity(entry("blocker_added", { blocker_identifier: "MUL-9" }), actor))
+      .toBe("added blocker MUL-9");
+    expect(formatActivity(entry("pr_linked", { pr_number: "42" }), actor))
+      .toBe("linked PR #42");
+    expect(formatActivity(entry("task_cancelled", { agent_id: "a1" }), actor))
+      .toBe("stopped Lambda\u2019s run");
+    expect(formatActivity(entry("task_reassigned", { from_agent_id: "a1", to_agent_id: "a2" }), actor))
+      .toBe("switched queued run from Lambda to Emacs");
+
+    await i18n.changeLanguage("zh-Hans");
+    expect(formatActivity(entry("task_cancelled", { agent_id: "a1" }), actor))
+      .toBe("停止了 Lambda 的运行");
+  });
 });

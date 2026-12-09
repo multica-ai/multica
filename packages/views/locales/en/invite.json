@@ -31,7 +31,8 @@
   "errors": {
     "accept_failed": "Failed to accept invitation",
     "decline_failed": "Failed to decline invitation",
-    "member_limit_reached": "{{workspace}} is full. Ask the person who invited you; you can join once the workspace upgrades."
+    "member_limit_reached": "{{workspace}} is full. Ask the person who invited you; you can join once the workspace upgrades.",
+    "guest_limit_reached": "{{workspace}} has reached its guest limit. Ask an admin to add seats."
   },
   "join": {
     "no_code": "No invite code found. Please use a valid share link.",
@@ -55,6 +56,7 @@
     "seats_unavailable": "Member capacity could not be verified. Please try again.",
     "full_title": "{{workspace}} is full",
     "full_description": "Contact the person who invited you. This link works again once the workspace upgrades.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "guest_limit_reached": "This workspace has reached its guest limit. Ask an admin to add seats."
   }
 }

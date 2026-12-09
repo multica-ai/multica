@@ -36,7 +36,6 @@
     "placeholder_named": "Message {{name}}...",
     "placeholder_default": "Start a message...",
     "send_tooltip": "Send",
-    "queue_send_tooltip": "Queue message",
     "stop_tooltip": "Stop",
     "send_failed_toast": "Failed to send message",
     "send_blocked_toast": "Message not sent — you no longer have permission to use this agent",
@@ -87,6 +86,7 @@
       "environment_prepare_failed": "The machine running the agent couldn't set this run up, so it never started. The error below says what failed there — often disk space, a permission, a folder still in use, or a local config that couldn't be read. It isn't the agent or the model provider.",
       "local_directory_missing": "The local folder linked to this project no longer exists on the machine running the agent, so the run never started. Restore the folder, then try again. To use a different folder, open the project in the desktop app on that machine, remove the old folder from Resources, and add the new one with Add → Local folder... — a browser can't choose folders.",
       "provider_network": "The connection to the model provider dropped before the reply finished. Check your network and try again.",
+      "provider_content_filter": "The model provider's content filter blocked this run. The same request would likely be blocked again, so rephrase it or review the provider's content filter settings.",
       "provider_auth_or_access": "The provider rejected this agent's credentials or access. Check the API key or account — it may have expired or no longer have access.",
       "provider_quota_limit": "The agent's model account has run out of credit. Top it up or switch accounts, then retry.",
       "provider_capacity_or_rate_limit": "The model provider is busy or rate-limiting this account. Please try again in a moment.",
@@ -108,7 +108,9 @@
     "quick_actions_heading": "Follow-up questions",
     "quick_actions_aria": "Suggested follow-ups",
     "quick_actions_regenerate": "Regenerate suggestions",
-    "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again."
+    "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again.",
+    "quick_actions_edit": "Edit",
+    "quick_actions_send": "Send"
   },
   "session_history": {
     "untitled": "Untitled",
@@ -129,16 +131,12 @@
     },
     "stop_dialog": {
       "title": "Stop this run?",
-      "description_with_title": "This will cancel the current agent run in \"{{title}}\". Partial output will stay in the chat.",
-      "description_default": "This will cancel the current agent run. Partial output will stay in the chat.",
       "cancel": "Keep running",
       "confirm": "Stop run",
       "confirming": "Stopping..."
     },
     "delete_dialog": {
       "title": "Delete chat",
-      "description_with_title": "\"{{title}}\" and its messages will be permanently removed. This action cannot be undone.",
-      "description_default": "This chat session and its messages will be permanently deleted. This can't be undone.",
       "cancel": "Cancel",
       "confirm": "Delete",
       "confirming": "Deleting..."
@@ -167,13 +165,7 @@
   },
   "empty_state": {
     "first_time_title": "Chat with your agents",
-    "first_time_intro": "✨ They know your workspace —",
-    "first_time_pillars": "issues, projects, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Ask for a summary, plan your day, or hand off a quick task.",
-    "returning_title_named": "Hi, I'm {{name}}",
-    "returning_title_default": "Welcome to Multica",
-    "returning_subtitle": "Try asking",
     "chat_with_named": "Chat with {{name}}"
   },
   "conversation_starters": {
@@ -253,7 +245,6 @@
     "you_prefix": "You: ",
     "no_messages": "No messages yet",
     "no_response_preview": "No text reply",
-    "quick_agents": "Frequent agents",
     "add": "Add",
     "waiting": "Waiting for reply",
     "pin": "Pin",

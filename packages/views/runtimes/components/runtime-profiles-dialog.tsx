@@ -292,7 +292,7 @@ function CatalogList({
       </div>
       {loading ? (
         <div className="flex h-40 items-center justify-center">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none text-muted-foreground" />
         </div>
       ) : (
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -1101,7 +1101,7 @@ function ProfileDetailsForm({
           </Button>
           <Button type="submit" size="sm" form={formId} disabled={submitting}>
             {submitting && (
-              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             )}
             {mode === "create"
               ? submitting

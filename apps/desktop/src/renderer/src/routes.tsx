@@ -34,8 +34,9 @@ import { InboxPage } from "@multica/views/inbox";
 import { ChatPage } from "@multica/views/chat";
 import { SettingsPage } from "@multica/views/settings";
 import { useT } from "@multica/views/i18n";
-import { Download, Server } from "@multica/ui/icons";
+import { Download, HardDrive, Server } from "@multica/ui/icons";
 import { DaemonSettingsTab } from "./components/daemon-settings-tab";
+import { StorageSettingsTab } from "./components/storage-settings-tab";
 import { UpdatesSettingsTab } from "./components/updates-settings-tab";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
@@ -60,6 +61,12 @@ function DesktopSettingsRoute() {
           label: t(($) => $.desktop.daemon.title),
           icon: Server,
           content: <DaemonSettingsTab />,
+        },
+        {
+          value: "storage",
+          label: t(($) => $.desktop.storage.title),
+          icon: HardDrive,
+          content: <StorageSettingsTab />,
         },
         {
           value: "updates",

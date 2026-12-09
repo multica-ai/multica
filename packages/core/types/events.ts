@@ -386,6 +386,12 @@ export interface TaskMessagePayload {
    */
   output_truncated?: boolean;
   created_at?: string;
+  /**
+   * The agent restricts its tool inputs and outputs and this reader is not
+   * allowed them: `input`, `output` and `content` were removed from this
+   * tool_use/tool_result by the server, not empty to begin with.
+   */
+  details_hidden?: boolean;
 }
 
 export interface TaskQueuedPayload {
@@ -425,6 +431,9 @@ export interface TaskRunningPayload {
 
 export interface TaskUsageUpdatedPayload {
   task_id: string;
+  issue_id?: string;
+  chat_session_id?: string;
+  doc_id?: string;
 }
 
 // task:waiting_local_directory fires when the daemon dequeues a task but

@@ -127,6 +127,26 @@ const copy = {
       issue: "La commande /issue crée une tâche suivie depuis le chat et lance l'agent lié.",
     },
   },
+  "pt-BR": {
+    kicker: "PONTE DE CANAIS",
+    title: "Como as mensagens fluem entre seu app de chat e o Multica",
+    tabs: { mention: "@menção → Resposta rápida", issue: "/issue → Tarefa acompanhada" } as Record<Command, string>,
+    channelZone: "SLACK / LARK / TELEGRAM / WECOM / DISCORD",
+    multicaZone: "ESPAÇO MULTICA",
+    msgMention: "@Engineer Resuma falhas CI",
+    msgIssue: "/issue Corrigir teste Safari",
+    bridgeTitle: "Bot conectado",
+    bridgeSub: "Roteia @menções e comandos",
+    chatResultTitle: "Execução no Chat",
+    chatResultSub: "Responde na mesma thread",
+    issueResultTitle: "Tarefa ENG-48 criada",
+    issueResultSub: "Atribuída · inicia na hora",
+    replyLoop: "Resposta / link da tarefa enviado ao canal",
+    captions: {
+      mention: "Em um chat em grupo, apenas mensagens que @mencionam o Bot conectado iniciam uma execução. A resposta é enviada de volta na mesma thread.",
+      issue: "Comece uma mensagem com `/issue` para criar uma tarefa acompanhada no Multica direto do chat (primeira linha = título, restante = descrição) e iniciar o agente.",
+    },
+  },
 };
 
 export function ChannelChatDemo() {
