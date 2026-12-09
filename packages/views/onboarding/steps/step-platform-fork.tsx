@@ -319,7 +319,7 @@ function CliInstallDialog({
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pt-2">
           {cliInstructions}
 
-          <AnimatedHeight contentClassName="flex flex-col gap-4">
+          <AnimatedHeight className="shrink-0" contentClassName="flex flex-col gap-4">
             {hasRuntimes ? (
               <>
                 <div className="flex items-center gap-2 pt-1 text-body">

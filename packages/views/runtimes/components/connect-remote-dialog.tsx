@@ -152,10 +152,10 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="flex max-h-[85dvh] flex-col gap-0 p-0 sm:max-w-lg">
+      <DialogContent className="flex max-h-[85%] flex-col gap-0 p-0 sm:max-w-lg">
         <AnimatedHeight
           className="min-h-0"
-          contentClassName="flex max-h-[85dvh] flex-col"
+          contentClassName="flex max-h-[calc(85dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col"
         >
           <AnimatePresence mode="wait" initial={false}>
             <ConnectStepPane key={step} shouldReduceMotion={shouldReduceMotion}>
