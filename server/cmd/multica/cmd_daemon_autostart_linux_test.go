@@ -36,12 +36,7 @@ func writeCgroupFixture(t *testing.T, content string) {
 	t.Cleanup(func() { procSelfCgroupPath = orig })
 }
 
-// TestSystemdOwnUnitDetection pins the matcher behind BOTH systemd decisions:
-// the `daemon start` refresh gate and the binary-update handoff. systemd
-// embeds the unit name in the cgroup path of a user service, so a daemon
-// started by our own unit matches, while one started by the user's own
-// differently-named unit does not — that is what keeps the spawn handoff and
-// the no-refresh rule pointed at foreign supervisors only.
+// The cgroup ownership check distinguishes generated and custom service files.
 func TestSystemdOwnUnitDetection(t *testing.T) {
 	ownCgroup := "0::/user.slice/user-1000.slice/user@1000.service/app.slice/multica-daemon.service-2841.service\n"
 	ownProfileCgroup := "0::/user.slice/user-1000.slice/user@1000.service/app.slice/multica-daemon-staging.service-12.service\n"
@@ -86,10 +81,9 @@ func TestSystemdOwnUnitDetection(t *testing.T) {
 	})
 }
 
-// TestSystemdSupervisorGates pins the two env-gated decisions: outside
-// systemd (no INVOCATION_ID) both the refresh and the spawn handoff behave
-// as they always have; under systemd only our own unit keeps them.
+// Without an identified custom main process, only the generated unit handles handoff.
 func TestSystemdSupervisorGates(t *testing.T) {
+	t.Setenv("SYSTEMD_EXEC_PID", "")
 	own := "0::/app.slice/multica-daemon.service-1.service\n"
 	foreign := "0::/app.slice/user-service.service-1.service\n"
 
@@ -98,8 +92,8 @@ func TestSystemdSupervisorGates(t *testing.T) {
 		if !platformAutostartRefreshAllowed("") {
 			t.Error("platformAutostartRefreshAllowed = false outside systemd")
 		}
-		if platformDaemonUnderOwnSystemdUnit("") {
-			t.Error("platformDaemonUnderOwnSystemdUnit = true outside systemd")
+		if platformDaemonUsesSystemdHandoff("") {
+			t.Error("platformDaemonUsesSystemdHandoff = true outside systemd")
 		}
 	})
 
@@ -109,8 +103,8 @@ func TestSystemdSupervisorGates(t *testing.T) {
 		if !platformAutostartRefreshAllowed("") {
 			t.Error("platformAutostartRefreshAllowed = false under our own unit")
 		}
-		if !platformDaemonUnderOwnSystemdUnit("") {
-			t.Error("platformDaemonUnderOwnSystemdUnit = false under our own unit")
+		if !platformDaemonUsesSystemdHandoff("") {
+			t.Error("platformDaemonUsesSystemdHandoff = false under our own unit")
 		}
 	})
 
@@ -120,8 +114,8 @@ func TestSystemdSupervisorGates(t *testing.T) {
 		if platformAutostartRefreshAllowed("") {
 			t.Error("platformAutostartRefreshAllowed = true under a foreign unit")
 		}
-		if platformDaemonUnderOwnSystemdUnit("") {
-			t.Error("platformDaemonUnderOwnSystemdUnit = true under a foreign unit")
+		if platformDaemonUsesSystemdHandoff("") {
+			t.Error("platformDaemonUsesSystemdHandoff = true under a foreign unit")
 		}
 	})
 }
@@ -388,7 +382,7 @@ func TestDisableKeepsRunningServiceRecoverable(t *testing.T) {
 	// systemd restarts it — and the next daemon start must not re-enable.
 	t.Setenv("INVOCATION_ID", "fixture")
 	writeCgroupFixture(t, "0::/app.slice/multica-daemon.service-1.service\n")
-	if !platformDaemonUnderOwnSystemdUnit("") {
+	if !platformDaemonUsesSystemdHandoff("") {
 		t.Fatal("handoff detection lost its own unit after disable — the daemon would fall back to spawn+exit 0")
 	}
 	t.Setenv("MULTICA_LAUNCHED_BY", "")
@@ -403,5 +397,24 @@ func TestDisableKeepsRunningServiceRecoverable(t *testing.T) {
 	// A second disable is a no-op, not a second "disabled".
 	if _, changed, err := platformRemoveAutostart(""); err != nil || changed {
 		t.Fatalf("second disable: changed=%v err=%v, want false/nil", changed, err)
+	}
+}
+
+func TestCustomUnitRestartsDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		properties string
+		want       bool
+	}{
+		{"MainPID=123\nRestart=always", true},
+		{"MainPID=123\nRestart=on-failure", true},
+		{"MainPID=123\nRestart=no", false},
+		{"MainPID=124\nRestart=always", false},
+		{"MainPID=123\nRestart=always\nRestartPreventExitStatus=1 42", false},
+		{"MainPID=123\nRestart=on-failure\nSuccessExitStatus=42", false},
+		{"MainPID=123\nRestart=always\nSuccessExitStatus=42", true},
+	} {
+		if got := customUnitRestartsDaemon(tc.properties, 123); got != tc.want {
+			t.Errorf("customUnitRestartsDaemon(%q) = %t, want %t", tc.properties, got, tc.want)
+		}
 	}
 }
