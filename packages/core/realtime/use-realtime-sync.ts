@@ -15,7 +15,7 @@ import {
   runWithSyncCauses,
   type SyncCauses,
 } from "../api/realtime-observer";
-import type { WSMessage } from "../types/events";
+import type { ProjectResourceCreatedPayload, WSMessage } from "../types/events";
 import type { StoreApi, UseBoundStore } from "zustand";
 import type { AuthState } from "../auth/store";
 import { createLogger } from "../logger";
@@ -27,6 +27,7 @@ import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
 import { refreshSubscribedIssues, subscribedIssueKeys } from "../issues/subscribed";
 import { projectKeys } from "../projects/queries";
+import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys } from "../runtimes/queries";
@@ -1311,6 +1312,14 @@ export function useRealtimeSync(
     // Filtering by actor_id would block other tabs of the same user.
     // Instead, both mutations and WS handlers use dedup checks to be idempotent.
 
+    const unsubProjectResourceCreated = ws.on("project_resource:created", (payload) => {
+      const wsId = getCurrentWsId();
+      const projectId = (payload as ProjectResourceCreatedPayload | null)?.project_id;
+      if (wsId && projectId) {
+        markForCoalescedRefresh(qc, wsId, [{ queryKey: projectResourceKeys.list(wsId, projectId) }]);
+      }
+    });
+
     const unsubGitHubInstallationCreated = ws.on("github_installation:created", (payload) => {
       useGitHubConnectionStore.getState().complete(payload);
     });
@@ -2193,6 +2202,7 @@ export function useRealtimeSync(
       releaseSyncTarget();
       unsubAny();
       unsubChatWakeupChanged();
+      unsubProjectResourceCreated();
       unsubGitHubInstallationCreated();
       unsubIssueUpdated();
       unsubIssueCreated();
