@@ -14,8 +14,10 @@
   margin: 0.5rem 0;
 }
 
-/* Editor-only overrides: center the figure inside the NodeView and cap
- * width so an oversize paste doesn't blow out the editor column. */
+/* Editor-only overrides: center the figure inside the NodeView and fit
+ * body images in a 640×400 box, so a portrait screenshot doesn't run the
+ * length of the page. Sized figures are capped by width, because capping
+ * the height of an `aspect-ratio` image would stretch it. */
 .rich-text-editor .image-node {
   display: block !important;
   text-align: center;
@@ -23,6 +25,20 @@
 
 .rich-text-editor .image-figure {
   max-width: min(100%, 640px);
+}
+
+/* A user-resized figure keeps its chosen width (rule below). */
+.rich-text-editor .image-figure[data-sized]:not([data-display-sized]) {
+  max-width: min(100%, 640px, 400px * var(--image-aspect));
+}
+
+/* :where() keeps this below the comment thumbnail and composer caps. */
+.rich-text-editor
+  .image-figure:where(:not([data-sized], [data-pending], [data-display-sized], .image-standalone))
+  .image-content {
+  width: auto;
+  max-width: 100%;
+  max-height: 400px;
 }
 
 .rich-text-editor .image-figure[data-display-sized] {

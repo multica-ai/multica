@@ -64,10 +64,10 @@ Enquanto o destinatário está em execução, um rótulo abaixo da caixa de come
 
 Após o envio, o comentário mostra "Aguardando … ler", que muda para "Lido por …" assim que o agente faz a leitura. A lista de etapas no registro de execução também marca a etapa em que a mensagem foi lida. Se a entrega falhar, você pode tentar novamente ou enviá-la como uma nova execução.
 
-- Apenas texto sem links de skills pode entrar em uma execução em andamento. Mensagens com anexos ou links de skills são tratadas após o término da execução.
+- Mensagens sem links de skills podem entrar em uma execução em andamento, anexos incluídos. Mensagens com links de skills são tratadas após o término da execução.
 - O direcionamento depende de suporte da ferramenta de código com IA do agente. Sem esse suporte, a opção **Adicionar à execução atual** não é oferecida.
 - Defina o padrão em **Configurações → Preferências**, em **Ao responder a um agente em execução**. Você ainda pode alterar a opção em qualquer mensagem antes de enviar.
-- No Chat, enviar uma mensagem de texto sem links de skills durante uma resposta com suporte direciona essa resposta sem interrompê-la. Mensagens com anexos ou links de skills, mensagens enviadas antes de a resposta começar e mensagens enviadas a runtimes sem suporte a direcionamento entram na fila automaticamente; consulte [Chat](/chat#send-messages-while-a-reply-is-in-progress).
+- No Chat, enviar uma mensagem sem links de skills (anexos incluídos) durante uma resposta com suporte direciona essa resposta sem interrompê-la. Mensagens com links de skills, mensagens enviadas antes de a resposta começar e mensagens enviadas a runtimes sem suporte a direcionamento entram na fila automaticamente; consulte [Chat](/chat#send-messages-while-a-reply-is-in-progress).
 
 ## Mesclagem de comentários consecutivos
 

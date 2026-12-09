@@ -16,8 +16,9 @@ import {
 // attribute values and plain TS literals are allowed through — the two doors
 // `eslint-i18n-guard.mjs` pins shut.
 
-// Package boundary (AGENTS.md): views consumes stores but never defines them.
-// Tests may build throwaway stores as fixtures.
+// Package boundary: views consumes stores but never defines them, and stays
+// router-agnostic across both source and tests (use NavigationAdapter,
+// useNavigation(), and <AppLink>).
 const STORE_FACTORY_MESSAGE =
   "packages/views must not define stores. Define the store in packages/core and import it here.";
 const STORE_FACTORY_IMPORTS = ["zustand", "zustand/vanilla"].map((name) => ({
@@ -25,6 +26,19 @@ const STORE_FACTORY_IMPORTS = ["zustand", "zustand/vanilla"].map((name) => ({
   importNames: ["create", "createStore"],
   message: STORE_FACTORY_MESSAGE,
 }));
+const ROUTER_IMPORT_PATTERNS = [
+  {
+    regex: "^(next|react-router-dom)(/.*)?$",
+    message:
+      "packages/views is shared by web and desktop: do not import next/* or react-router-dom. Use NavigationAdapter, useNavigation(), and <AppLink>.",
+  },
+];
+const NO_ROUTER_MOCK = {
+  selector:
+    "CallExpression[callee.object.name='vi'][callee.property.name='mock'] > Literal[value=/^(next(\\/.*)?|react-router-dom)$/]",
+  message:
+    "Views tests must not mock next/* or react-router-dom. Provide a NavigationAdapter test wrapper instead.",
+};
 
 export default [
   ...reactConfig,
@@ -57,9 +71,22 @@ export default [
         "error",
         {
           paths: [...STORE_FACTORY_IMPORTS, REDUCED_MOTION_IMPORT],
-          patterns: ICON_LIBRARY_IMPORT_PATTERNS,
+          patterns: [...ICON_LIBRARY_IMPORT_PATTERNS, ...ROUTER_IMPORT_PATTERNS],
         },
       ],
+    },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}", "test/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [REDUCED_MOTION_IMPORT],
+          patterns: [...ICON_LIBRARY_IMPORT_PATTERNS, ...ROUTER_IMPORT_PATTERNS],
+        },
+      ],
+      "no-restricted-syntax": ["error", NO_ROUTER_MOCK],
     },
   },
   {
@@ -67,6 +94,7 @@ export default [
     // people building Multica, so its copy is not translated. Features declare
     // their toolbar actions in a `dev-actions.ts` beside their own code.
     files: ["dev-toolbar/**/*.{ts,tsx}", "**/dev-actions.ts"],
+    ignores: ["**/*.test.{ts,tsx}", "test/**"],
     rules: {
       "i18next/no-literal-string": "off",
       "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX, NO_FULL_PAGE_NAVIGATION, NO_SYSTEM_ONLY_REDUCED_MOTION],

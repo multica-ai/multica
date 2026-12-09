@@ -85,12 +85,10 @@ function renderThread(
     resolvable = true,
     canCreateSubIssue = true,
     onPinToggle,
-    pinLimitReached,
   }: {
     resolvable?: boolean;
     canCreateSubIssue?: boolean;
     onPinToggle?: (commentId: string, pinned: boolean) => void;
-    pinLimitReached?: boolean;
   } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -109,7 +107,6 @@ function renderThread(
         onCreateSubIssue={canCreateSubIssue ? vi.fn() : undefined}
         onResolveToggle={resolvable ? vi.fn() : undefined}
         onPinToggle={onPinToggle}
-        pinLimitReached={pinLimitReached}
       />
     </QueryClientProvider>,
   );
@@ -319,26 +316,15 @@ describe("CommentCard — pinning", () => {
     expect(onPinToggle).toHaveBeenCalledWith("reply", true);
   });
 
-  it("marks a pinned comment and offers Unpin, even at the limit", async () => {
+  it("marks a pinned comment and offers Unpin", async () => {
     const onPinToggle = vi.fn();
     const pinned = { ...comment("root", null), pinned_at: "2026-09-11T08:00:00Z", pinned_by_type: "member" as const, pinned_by_id: "user-1" };
-    renderThread(pinned, [], { onPinToggle, pinLimitReached: true });
+    renderThread(pinned, [], { onPinToggle });
 
     expect(screen.getByText("Pinned")).toBeTruthy();
     await openMenuLayout(0);
     fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
     expect(onPinToggle).toHaveBeenCalledWith("root", false);
-  });
-
-  it("disables pinning another comment once the issue is at the limit", async () => {
-    const onPinToggle = vi.fn();
-    renderThread(comment("root", null), [], { onPinToggle, pinLimitReached: true });
-
-    await openMenuLayout(0);
-    const item = screen.getByRole("menuitem", { name: "Pin limit reached (3)" });
-    expect(item.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(item);
-    expect(onPinToggle).not.toHaveBeenCalled();
   });
 
   it("offers no pinning without a handler (guests)", async () => {

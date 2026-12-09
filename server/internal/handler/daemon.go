@@ -3709,6 +3709,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				// must never acknowledge a body that was not embedded.
 				resp.TriggerCommentContent = comment.Content
 				resp.TriggerThreadID = comment.ThreadID
+				resp.TriggerReplyOverride = comment.ReplyParentOverride
+				resp.TriggerReplyParentID = comment.ReplyParentID
 				resp.TriggerAuthorType = comment.AuthorType
 				resp.TriggerAuthorName = comment.AuthorName
 				continue
@@ -3743,6 +3745,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				if comment.ParentID.Valid {
 					if root, err := h.Queries.GetCommentThreadRootID(r.Context(), comment.ID); err == nil {
 						resp.TriggerThreadID = uuidToString(root)
+					}
+				}
+				if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(r.Context(), comment); ok {
+					resp.TriggerCommentContent = promptContent
+					resp.TriggerReplyOverride = replyOverride
+					resp.TriggerReplyParentID = replyParentID
+					if replyOverride && replyParentID == "" {
+						resp.TriggerThreadID = ""
 					}
 				}
 				resp.TriggerAuthorType = comment.AuthorType
@@ -5720,6 +5730,14 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 			}
 			data.ThreadID = uuidToString(root)
 		}
+		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
+			data.Content = promptContent
+			data.ReplyParentOverride = replyOverride
+			data.ReplyParentID = replyParentID
+			if replyOverride && replyParentID == "" {
+				data.ThreadID = ""
+			}
+		}
 		if comment.AuthorID.Valid {
 			switch comment.AuthorType {
 			case "agent":
@@ -5749,6 +5767,30 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
+// recovery prompt and reply routing target for a delegated-failure outbox row
+// at claim time (MUL-10854), keeping internal UUIDs, control directives, and
+// raw stderr out of comment.content while keeping legacy daemons compatible.
+func (h *Handler) resolveDelegatedFailureClaimComment(ctx context.Context, comment db.Comment) (promptContent string, replyOverride bool, replyParentID string, ok bool) {
+	if !service.IsDelegatedFailureRecoveryComment(comment) {
+		return "", false, "", false
+	}
+	replyOverride = true
+	replyParentID = uuidToString(comment.ParentID)
+	promptContent = comment.Content
+	failed, err := h.Queries.GetAgentTask(ctx, comment.SourceTaskID)
+	if err == nil {
+		var source db.AgentTaskQueue
+		if failed.DelegatedFromTaskID.Valid {
+			if src, srcErr := h.Queries.GetAgentTask(ctx, failed.DelegatedFromTaskID); srcErr == nil {
+				source = src
+			}
+		}
+		promptContent = service.DelegatedFailureRecoveryPromptContent(failed, source)
+	}
+	return promptContent, replyOverride, replyParentID, true
 }
 
 func commentDataIDs(comments []CoalescedCommentData) []pgtype.UUID {
@@ -6022,11 +6064,17 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
-			Type:        protocol.EventTaskUsage,
-			WorkspaceID: workspaceID,
-			ActorType:   "system",
-			TaskID:      uuidToString(task.ID),
-			Payload:     protocol.TaskUsageUpdatedPayload{TaskID: uuidToString(task.ID)},
+			Type:          protocol.EventTaskUsage,
+			WorkspaceID:   workspaceID,
+			ActorType:     "system",
+			TaskID:        uuidToString(task.ID),
+			ChatSessionID: uuidToString(task.ChatSessionID),
+			Payload: protocol.TaskUsageUpdatedPayload{
+				TaskID:        uuidToString(task.ID),
+				IssueID:       uuidToString(task.IssueID),
+				ChatSessionID: uuidToString(task.ChatSessionID),
+				DocID:         uuidToString(task.DocID),
+			},
 		})
 	}
 
@@ -6337,11 +6385,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,

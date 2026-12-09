@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // searchIndexWorkspace creates an isolated workspace so manifest and snapshot
@@ -398,4 +400,144 @@ func TestSearchIndexBootstrapReadsShedLoadWhenSaturated(t *testing.T) {
 	}
 	testutil.Call(t, testHandler.GetSearchIndexSnapshot,
 		searchIndexRequest(http.MethodGet, "/api/search-index/snapshot", wsID, nil)).Want(http.StatusServiceUnavailable)
+}
+
+// withSearchIndexChangesPageBytes shrinks the catch-up page budget so a test
+// can cross it with small fixtures.
+func withSearchIndexChangesPageBytes(t *testing.T, budget int64) {
+	t.Helper()
+	previous := searchIndexChangesPageBytes
+	searchIndexChangesPageBytes = budget
+	t.Cleanup(func() { searchIndexChangesPageBytes = previous })
+}
+
+// A run of large comments used to land in one catch-up page however large
+// they were; pages are now cut by the text they carry, and every comment still
+// arrives exactly once.
+func TestSearchIndexChangesBoundPagesByBytes(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIZ")
+	issue := dbfx.Issue(t, "Long thread", testutil.Cols{"workspace_id": wsID})
+	cursor := searchIndexManifest(t, wsID).Cursor
+	// Each comment estimates at ~9.8 KiB, so two fit in 20 KiB and a third does not.
+	withSearchIndexChangesPageBytes(t, 20<<10)
+	body := strings.Repeat("x", 8<<10)
+	var want []string
+	for i := 0; i < 5; i++ {
+		want = append(want, dbfx.Comment(t, issue, fmt.Sprintf("%d %s", i, body), testutil.Cols{"workspace_id": wsID}))
+	}
+
+	seen := map[string]int{}
+	for pages := 0; ; pages++ {
+		if pages > 6 {
+			t.Fatal("catch-up did not terminate")
+		}
+		resp := searchIndexChanges(t, wsID, cursor, 500)
+		if len(resp.Comments) > 2 {
+			t.Fatalf("page %d carries %d comments, want at most 2 within the byte budget", pages, len(resp.Comments))
+		}
+		for _, c := range resp.Comments {
+			seen[c.ID]++
+		}
+		cursor = resp.Cursor
+		if !resp.HasMore {
+			break
+		}
+	}
+	for _, id := range want {
+		if seen[id] != 1 {
+			t.Fatalf("comment %s delivered %d times, want once (seen=%v)", id, seen[id], seen)
+		}
+	}
+}
+
+// An entity larger than the whole budget is served on a page of its own, so
+// the cursor still advances past it, and only while an oversized slot is free.
+func TestSearchIndexChangesServeOversizedEntityAlone(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIO")
+	issue := dbfx.Issue(t, "Huge comment", testutil.Cols{"workspace_id": wsID})
+	cursor := searchIndexManifest(t, wsID).Cursor
+	withSearchIndexChangesPageBytes(t, 4<<10)
+	huge := dbfx.Comment(t, issue, strings.Repeat("y", 16<<10), testutil.Cols{"workspace_id": wsID})
+	small := dbfx.Comment(t, issue, "small", testutil.Cols{"workspace_id": wsID})
+
+	held := 0
+	for ; held < cap(searchIndexOversizedSlots); held++ {
+		searchIndexOversizedSlots <- struct{}{}
+	}
+	releaseHeld := func() {
+		for ; held > 0; held-- {
+			<-searchIndexOversizedSlots
+		}
+	}
+	t.Cleanup(releaseHeld)
+	busy := testutil.Call(t, testHandler.ListSearchIndexChanges,
+		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
+		Want(http.StatusServiceUnavailable)
+	if busy.Header().Get("Retry-After") == "" {
+		t.Fatal("a shed catch-up must tell the client when to retry")
+	}
+	releaseHeld()
+
+	first := searchIndexChanges(t, wsID, cursor, 500)
+	assertIDs(t, "first page", commentIDs(first.Comments), []string{huge})
+	if !first.HasMore {
+		t.Fatal("first page dropped the rest of the catch-up")
+	}
+	second := searchIndexChanges(t, wsID, first.Cursor, 500)
+	assertIDs(t, "second page", commentIDs(second.Comments), []string{small})
+	if second.HasMore {
+		t.Fatal("catch-up should be complete after the second page")
+	}
+	if len(searchIndexOversizedSlots) != 0 {
+		t.Fatalf("oversized slots still held after the request: %d", len(searchIndexOversizedSlots))
+	}
+}
+
+func TestSearchIndexChangesShedLoadWhenSaturated(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIQ")
+	cursor := searchIndexManifest(t, wsID).Cursor
+	for i := 0; i < cap(searchIndexChangesSlots); i++ {
+		searchIndexChangesSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for i := 0; i < cap(searchIndexChangesSlots); i++ {
+			<-searchIndexChangesSlots
+		}
+	})
+	resp := testutil.Call(t, testHandler.ListSearchIndexChanges,
+		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
+		Want(http.StatusServiceUnavailable)
+	if resp.Header().Get("Retry-After") == "" {
+		t.Fatal("a shed catch-up must tell the client when to retry")
+	}
+}
+
+func TestFitSearchIndexChangesPage(t *testing.T) {
+	row := func(bytes int64) db.ListSearchIndexChangesRow {
+		return db.ListSearchIndexChangesRow{StoredBytes: bytes}
+	}
+	size := func(bytes int64) int64 { return bytes + bytes/10 + searchIndexEntityOverhead }
+
+	kept, total, cut := fitSearchIndexChangesPage([]db.ListSearchIndexChangesRow{row(1000), row(1000), row(1000)}, 2*size(1000))
+	if len(kept) != 2 || total != 2*size(1000) || !cut {
+		t.Fatalf("got %d kept, %d bytes, cut=%v; want the two that fit", len(kept), total, cut)
+	}
+	// The first entity is always kept, so a catch-up advances past it.
+	kept, total, cut = fitSearchIndexChangesPage([]db.ListSearchIndexChangesRow{row(1 << 20), row(10)}, 4<<10)
+	if len(kept) != 1 || total != size(1<<20) || !cut {
+		t.Fatalf("got %d kept, %d bytes, cut=%v; want the oversized entity alone", len(kept), total, cut)
+	}
+	kept, _, cut = fitSearchIndexChangesPage([]db.ListSearchIndexChangesRow{row(10), row(0)}, 4<<10)
+	if len(kept) != 2 || cut {
+		t.Fatalf("got %d kept, cut=%v; want everything", len(kept), cut)
+	}
 }

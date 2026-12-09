@@ -9,13 +9,12 @@ import { useTraceIssueLabels } from "../../common/task-transcript/use-trace-issu
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useTaskMessages } from "@multica/core/chat/queries";
 import { useCancelIssueRun, useRetryIssueRun } from "@multica/core/issues/mutations";
-import { issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueTasksOptions } from "@multica/core/issues/queries";
 import { agentTaskSnapshotOptions, deriveAgentPresenceDetail } from "@multica/core/agents";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
 import { dispatchReasonCode } from "@multica/core/api";
-import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import type { AgentTask } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
@@ -39,7 +38,7 @@ import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
-import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun } from "./comment-runs";
+import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun, type DeliveredSteer } from "./comment-runs";
 
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
 
@@ -138,7 +137,7 @@ function RunStopControl({ task }: { task: AgentTask }) {
   </>;
 }
 
-export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: {
+interface InlineCommentRunProps {
   run: CommentRun;
   className?: string;
   viewState?: InlineCommentRunState;
@@ -150,7 +149,66 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   replacesFailureNotice?: boolean;
   /** Highlight flash when a deep link lands on this quiet run row. */
   highlighted?: boolean;
+}
+
+export function InlineCommentRun(props: InlineCommentRunProps) {
+  if (props.presentation === "header" && showCommentRunInHeader(props.run)) {
+    return <HeaderCommentRun run={props.run} viewState={props.viewState} />;
+  }
+  return <InlineCommentRunBody {...props} />;
+}
+
+/**
+ * A replied run's log button in the comment header. The transcript, its
+ * queries and the step builders mount only once the reader opens the log.
+ */
+function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: InlineCommentRunState }) {
+  const { task } = run;
+  const { t } = useT("issues");
+  const [localFullLogOpen, setLocalFullLogOpen] = useState(false);
+  const [localLogFromKeyboard, setLocalLogFromKeyboard] = useState(false);
+  const fullLogOpen = viewState ? viewState.fullLogOpen : localFullLogOpen;
+  const setFullLogOpen = viewState ? viewState.setFullLogOpen : setLocalFullLogOpen;
+  const logFromKeyboard = viewState ? viewState.logFromKeyboard : localLogFromKeyboard;
+  const openFullLog = viewState
+    ? viewState.openFullLog
+    : (event: React.MouseEvent<HTMLElement>) => {
+        setLocalLogFromKeyboard(event.detail === 0);
+        setLocalFullLogOpen(true);
+      };
+  return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
+    <Tooltip>
+      <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
+        className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
+        aria-label={t(($) => $.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
+        onClick={openFullLog}>
+        <ScrollText aria-hidden className="size-3.5" />
+      </Button>} />
+      <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
+    </Tooltip>
+    {fullLogOpen && <HeaderTranscriptDialog task={task} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
+  </span>;
+}
+
+function HeaderTranscriptDialog({ task, logFromKeyboard, onOpenChange }: {
+  task: AgentTask;
+  logFromKeyboard: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useT("issues");
+  const { getActorName } = useActorName();
+  const active = isActiveCommentRun(task);
+  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, true);
+  const items = useMemo(() => buildTimeline(data ?? []), [data]);
+  return <AgentTranscriptDialog open onOpenChange={onOpenChange}
+    task={task} items={items} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
+    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
+      : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
+        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
+      </div> : undefined} />;
+}
+
+function InlineCommentRunBody({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: InlineCommentRunProps) {
   const { task, hasReply } = run;
   const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
@@ -188,11 +246,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const steps = useMemo(() => buildSteps(items), [items]);
   const rows = useMemo(() => groupSteps(steps), [steps]);
   // Messages that steered this turn, placed in its step list where it read them.
-  const { data: steers = NO_STEERS } = useQuery({
-    ...issueTimelineOptions(task.issue_id),
-    enabled: false,
-    select: (entries: TimelineEntry[]) => deliveredSteers(entries, task.id),
-  });
+  const steers = run.steers ?? NO_STEERS;
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -240,12 +294,6 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
-  if (presentation === "header" && showCommentRunInHeader(run)) {
-    return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
-      {fullLogButton}
-      {transcript}
-    </span>;
-  }
   const expandedSteps = expanded && (
     <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
@@ -435,27 +483,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
   }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t]);
 }
 
-interface DeliveredSteer {
-  id: string;
-  actorType: string;
-  actorId: string;
-  content: string;
-  deliveredAt: string;
-}
-
-const NO_STEERS: DeliveredSteer[] = [];
-
-function deliveredSteers(entries: TimelineEntry[], taskId: string): DeliveredSteer[] {
-  const out: DeliveredSteer[] = [];
-  for (const entry of entries) {
-    if (entry.type !== "comment") continue;
-    const receipt = commentSupplementReceipts(entry)
-      .find((r) => r.task_id === taskId && r.status === "delivered" && r.delivered_at);
-    if (!receipt) continue;
-    out.push({ id: entry.id, actorType: entry.actor_type, actorId: entry.actor_id, content: entry.content ?? "", deliveredAt: receipt.delivered_at! });
-  }
-  return out.length ? out : NO_STEERS;
-}
+const NO_STEERS: readonly DeliveredSteer[] = [];
 
 function rowStartedAt(row: TraceRow): number {
   const at = isGroupRow(row) ? row.steps[0]?.startedAt : row.startedAt;
@@ -465,7 +493,7 @@ function rowStartedAt(row: TraceRow): number {
 // A steer sits right before the first step that started after the turn read
 // it. With earlier steps folded away, a steer read before the first visible
 // step folds away with them.
-function interleaveSteers(rows: TraceRow[], steers: DeliveredSteer[], hasEarlier: boolean): ({ row: TraceRow } | { steer: DeliveredSteer })[] {
+function interleaveSteers(rows: TraceRow[], steers: readonly DeliveredSteer[], hasEarlier: boolean): ({ row: TraceRow } | { steer: DeliveredSteer })[] {
   if (steers.length === 0) return rows.map((row) => ({ row }));
   const pending = [...steers].sort((a, b) => Date.parse(a.deliveredAt) - Date.parse(b.deliveredAt));
   const firstVisible = rows.length ? rowStartedAt(rows[0]!) : Number.NaN;

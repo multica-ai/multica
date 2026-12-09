@@ -463,6 +463,7 @@ export function ChatWindow() {
         agentAccessRevoked={c.isAgentAccessRevoked}
         agentRuntimeRequired={!c.isAgentRuntimeBound}
         agentName={activeAgent?.name}
+        slashSkills={c.slashSkills}
         projects={c.projects}
         projectId={c.activeProjectId}
         onProjectChange={c.handleProjectChange}

@@ -212,28 +212,6 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 	return count, err
 }
 
-const countOtherPinnedCommentsForIssue = `-- name: CountOtherPinnedCommentsForIssue :one
-SELECT count(*)::int FROM comment
-WHERE issue_id = $1 AND workspace_id = $2
-  AND id <> $3
-  AND pinned_at IS NOT NULL AND deleted_at IS NULL
-`
-
-type CountOtherPinnedCommentsForIssueParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
-}
-
-// Pins on the issue besides @comment_id, so re-pinning a pinned comment is
-// never refused by the limit.
-func (q *Queries) CountOtherPinnedCommentsForIssue(ctx context.Context, arg CountOtherPinnedCommentsForIssueParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countOtherPinnedCommentsForIssue, arg.IssueID, arg.WorkspaceID, arg.CommentID)
-	var column_1 int32
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const createComment = `-- name: CreateComment :one
 WITH touched_issue AS (
     UPDATE issue SET
@@ -2357,8 +2335,7 @@ type PinCommentParams struct {
 	ID           pgtype.UUID `json:"id"`
 }
 
-// Idempotent: re-pinning keeps the original pinned_at + pinner. The handler
-// holds the issue lock and checks the per-issue limit in the same transaction.
+// Idempotent: re-pinning keeps the original pinned_at + pinner.
 func (q *Queries) PinComment(ctx context.Context, arg PinCommentParams) (Comment, error) {
 	row := q.db.QueryRow(ctx, pinComment, arg.PinnedByType, arg.PinnedByID, arg.ID)
 	var i Comment

@@ -55,7 +55,7 @@ function hasOwn(obj: object, key: string): boolean {
  * Snapshot the previous values of reversible fields before a single-issue
  * mutation or drag-and-drop move runs.
  *
- * Undo boundary (per AGENTS.md State Rules):
+ * Undo boundary:
  * - Included: status, assignee, priority, project, and board/list move
  *   (status/assignee/project/parent/position).
  * - Excluded: create/delete flows, text edits (title/description), blockers,

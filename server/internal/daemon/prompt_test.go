@@ -1510,6 +1510,76 @@ func TestBuildCommentPromptLabelsDelegatedFailureSignalAsPlatform(t *testing.T) 
 	}
 }
 
+func TestBuildCommentPromptTriggerReplyOverrideRoutesToOriginalThread(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-1",
+		TriggerThreadID:       "original-root-1",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "original-delegation-1",
+		TriggerCommentContent: "Delegated task failed; resume coordination.",
+		TriggerAuthorType:     "system",
+	}
+	out := BuildPrompt(task, "codex")
+	if !strings.Contains(out, "--parent original-delegation-1") {
+		t.Fatalf("expected --parent to target original delegation comment:\n%s", out)
+	}
+	if strings.Contains(out, "--parent recovery-signal-1") {
+		t.Fatalf("must not nest replies under hidden recovery signal:\n%s", out)
+	}
+	if !strings.Contains(out, "--thread original-root-1") {
+		t.Fatalf("expected thread hint to point at original root:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptTriggerReplyOverrideTopLevelOmitsParent(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-top",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "",
+		TriggerCommentContent: "Delegated task on child issue failed; resume coordination.",
+		TriggerAuthorType:     "system",
+	}
+	out := BuildPrompt(task, "codex")
+	if strings.Contains(out, "--parent recovery-signal-top") {
+		t.Fatalf("top-level recovery must not pass hidden signal as --parent:\n%s", out)
+	}
+	if strings.Contains(out, "--thread recovery-signal-top") {
+		t.Fatalf("top-level recovery must not tell agent to expand hidden signal as a thread:\n%s", out)
+	}
+	if !strings.Contains(out, "multica issue comment add issue-recovery-1 --content-file ./reply.md --output table") {
+		t.Fatalf("expected top-level comment add command without --parent:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptCoalescedHumanWithTopLevelRecoveryRepliesToHumanThread(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-top",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "",
+		TriggerCommentContent: "Delegated task failed; resume coordination.",
+		TriggerAuthorType:     "system",
+		CoalescedComments: []CoalescedCommentData{
+			{
+				ID:         "human-comment-1",
+				ThreadID:   "human-root-1",
+				AuthorType: "member",
+				AuthorName: "Jiayuan",
+				Content:    "Please also update docs",
+			},
+		},
+	}
+	out := BuildPrompt(task, "codex")
+	if !strings.Contains(out, "--parent human-comment-1") {
+		t.Fatalf("expected reply to stay in coalesced human comment thread:\n%s", out)
+	}
+	if strings.Contains(out, "--parent recovery-signal-top") {
+		t.Fatalf("must not pass hidden signal as --parent:\n%s", out)
+	}
+}
+
 // TestBuildCommentPromptCoalescedIDsOnlyFallback pins the old-server fallback:
 // when only coalesced ids are shipped (no embedded detail), the prompt must
 // still NOT assume a shared thread, and must reach the ids through a BOUNDED
