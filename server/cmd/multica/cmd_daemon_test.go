@@ -396,6 +396,71 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 		}
 	})
 
+	t.Run("tls handshake timeout names the GODEBUG check", func(t *testing.T) {
+		t.Parallel()
+		// A network that drops Go's large post-quantum ClientHello lets the
+		// TCP connection open, so this is neither "refused" nor an i/o
+		// timeout; the shared CLI hint is what tells the user what to try.
+		logPath := writeLog(t, "daemon.log", "18:40:46.588 INF starting daemon component=daemon\n")
+		errLogPath := writeLog(t, "daemon.err.log", `Error: list workspaces: Get "https://api.multica.ai/api/daemon/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if !strings.Contains(msg, cli.TLSHandshakeTimeoutMessage()) || !strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want the TLS handshake timeout hint", msg)
+		}
+		if !strings.Contains(msg, logPath) {
+			t.Fatalf("error = %q, want pointer to the log file", msg)
+		}
+		if strings.Contains(msg, "net/http") {
+			t.Fatalf("error = %q, want no raw log lines for a classified failure", msg)
+		}
+	})
+
+	// The opening token renewal only logs its failure at debug level and
+	// startup carries on. The child then prints its final error as-is
+	// (main writes cli.FormatError output, no "Error: " prefix) to the crash
+	// sink. The TLS hint must follow that exit cause, not the earlier
+	// debug line.
+	const renewalTLSTimeout = `18:40:46.588 DBG token renewal failed; will retry on next cycle component=daemon error="Post \"https://api.multica.ai/api/tokens/current/renew\": net/http: TLS handshake timeout"
+`
+
+	t.Run("renewal tls timeout then workspace query 503 keeps the 503", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", `list workspaces: GET /api/daemon/workspaces returned 503: {"error":"service unavailable"}
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want no TLS hint when the exit cause is not a TLS handshake timeout", msg)
+		}
+		if !strings.Contains(msg, "returned 503") {
+			t.Fatalf("error = %q, want the real exit cause kept", msg)
+		}
+	})
+
+	t.Run("renewal and workspace query both hit tls timeout", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", `list workspaces: Get "https://api.multica.ai/api/daemon/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		if msg := err.Error(); !strings.Contains(msg, cli.TLSHandshakeTimeoutMessage()) {
+			t.Fatalf("error = %q, want the TLS handshake timeout hint", msg)
+		}
+	})
+
+	t.Run("debug-only tls timeout with no crash output is not the exit cause", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", "")
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		if msg := err.Error(); strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want no TLS hint from a debug-level renewal failure", msg)
+		}
+	})
+
 	t.Run("unrecognized failure keeps filtered excerpt plus crash output", func(t *testing.T) {
 		t.Parallel()
 		logPath := writeLog(t, "daemon.log", `18:00:00.001 DBG some debug detail component=daemon
