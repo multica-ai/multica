@@ -2236,6 +2236,10 @@ type User struct {
 	StarPromptLastShownAt pgtype.Timestamptz `json:"star_prompt_last_shown_at"`
 	StarPromptStarredAt   pgtype.Timestamptz `json:"star_prompt_starred_at"`
 	DeletedAt             pgtype.Timestamptz `json:"deleted_at"`
+	GithubUserID          pgtype.Int8        `json:"github_user_id"`
+	GithubLogin           pgtype.Text        `json:"github_login"`
+	GitName               pgtype.Text        `json:"git_name"`
+	GitEmail              pgtype.Text        `json:"git_email"`
 }
 
 type UserComposioConnection struct {

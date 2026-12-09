@@ -1,11 +1,16 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "../utils/status-label";
-import { useMemo, type ReactNode } from "react";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { useMemo, type ReactNode, type Ref } from "react";
+import {
+  UI_EASE_IN,
+  UI_EASE_OUT,
+  UI_MOTION_DURATION,
+  UI_SPRING_SNAPPY,
+} from "@multica/ui/lib/motion";
 import {
   Bot,
   CalendarClock,
@@ -696,10 +701,12 @@ export function useFilterChips(
 }
 
 export function ChipSpan({
+  ref,
   chip,
   className,
   compact = false,
 }: {
+  ref?: Ref<HTMLSpanElement>;
   chip: FilterChip;
   className?: string;
   /** Icon and value only, for narrow columns; the field name moves to the
@@ -707,16 +714,36 @@ export function ChipSpan({
   compact?: boolean;
 }) {
   const { t } = useT("issues");
+  const reduceMotion = useReducedMotion();
+  const isPresent = useIsPresent();
   const removeLabel = t(($) => $.filters.chip_remove, { name: chip.label });
   const operator = chip.negated ? t(($) => $.filters.operator_is_not) : t(($) => $.filters.operator_is);
   return (
-    // Keyed per dimension: the chip animates in once when its dimension
-    // first gains a value; value changes inside it re-render without
-    // re-animating. No exit animation — unmount presence isn't worth the
-    // machinery for a 150ms nicety.
-    <span
+    // Keyed per dimension: the chip springs in once when its dimension first
+    // gains a value; value changes inside it re-render in place without
+    // re-entering, and removing a chip pops it out while siblings glide smoothly.
+    <motion.span
+      ref={ref}
+      layout={reduceMotion ? false : "position"}
+      inert={!isPresent || undefined}
+      initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={
+        reduceMotion
+          ? { opacity: 0, transition: { duration: 0 } }
+          : {
+              opacity: 0,
+              scale: 0.92,
+              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }
+      }
+      transition={reduceMotion ? { duration: 0 } : UI_SPRING_SNAPPY}
       title={compact ? `${chip.label} ${operator} ${chip.value}` : undefined}
-      className={cn("flex h-6 max-w-72 shrink-0 items-center gap-1.5 rounded-md bg-background pl-2 pr-1 text-caption shadow-surface animate-in fade-in-0 zoom-in-95 duration-150", compact && "min-w-0 max-w-full shrink", className)}
+      className={cn(
+        "flex h-6 max-w-72 shrink-0 items-center gap-1.5 rounded-md bg-background pl-2 pr-1 text-caption shadow-surface",
+        compact && "min-w-0 max-w-full shrink",
+        className,
+      )}
     >
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
         {chip.icon}
@@ -737,7 +764,7 @@ export function ChipSpan({
           <X className="size-3" />
         </button>
       </TooltipHint>
-    </span>
+    </motion.span>
   );
 }
 
@@ -794,10 +821,12 @@ export function FilterChipsBar({
           }
           className="mx-4 shrink-0"
         >
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
-            {chips.map((chip) => (
-              <ChipSpan key={chip.key} chip={chip} />
-            ))}
+          <div className="relative flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
+            <AnimatePresence initial={false} mode="popLayout">
+              {chips.map((chip) => (
+                <ChipSpan key={chip.key} chip={chip} />
+              ))}
+            </AnimatePresence>
             <span className="ml-auto flex items-center gap-1.5">
               <Button
                 variant="ghost"

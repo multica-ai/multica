@@ -1284,6 +1284,45 @@ func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*Wo
 	return &resp, nil
 }
 
+// GitHubRepoTokenResponse mirrors POST /api/daemon/workspaces/{workspaceId}/github/repo-token.
+type GitHubRepoTokenResponse struct {
+	Managed            bool   `json:"managed"`
+	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
+	Token              string `json:"token,omitempty"`
+	BotLogin           string `json:"bot_login,omitempty"`
+	BotEmail           string `json:"bot_email,omitempty"`
+	Owner              string `json:"owner,omitempty"`
+	Repo               string `json:"repo,omitempty"`
+}
+
+// IssueGitHubRepoToken requests a short-lived single-repository GitHub App
+// installation token for Managed Bot Git identity. Older servers that predate
+// the endpoint return 404/405, which degrades cleanly to Managed=false.
+func (c *Client) IssueGitHubRepoToken(ctx context.Context, workspaceID, repoURL string) (*GitHubRepoTokenResponse, error) {
+	return c.IssueGitHubReposToken(ctx, workspaceID, []string{repoURL})
+}
+
+// IssueGitHubReposToken requests a short-lived GitHub App installation token
+// scoped to one or more repositories sharing the same workspace installation.
+func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, repoURLs []string) (*GitHubRepoTokenResponse, error) {
+	var resp GitHubRepoTokenResponse
+	body := map[string]any{}
+	if len(repoURLs) == 1 {
+		body["repo_url"] = repoURLs[0]
+	} else {
+		body["repo_urls"] = repoURLs
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", workspaceID), body, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return &GitHubRepoTokenResponse{Managed: false}, nil
+		}
+		return nil, err
+	}
+	return &resp, nil
+}
+
 // RuntimeProfile mirrors the server's workspace custom runtime profile
 // (MUL-3284). runtime_type selects the compatibility target, while
 // protocol_family identifies its execution backend. command_name is the executable

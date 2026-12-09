@@ -3337,6 +3337,10 @@ export const UserSchema = z.object({
   language: z.string().nullable().default(null),
   profile_description: z.string().default(""),
   timezone: z.string().nullable().default(null),
+  github_login: z.string().nullable().optional().catch(undefined),
+  github_noreply_email: z.string().nullable().optional().catch(undefined),
+  git_name: z.string().nullable().optional().catch(undefined),
+  git_email: z.string().nullable().optional().catch(undefined),
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),

@@ -54,6 +54,7 @@ interface ProvisionedConnection {
   id: string;
   token: string;
   access: McpAccess;
+  workspaceId: string | null;
 }
 
 export function buildMCPEndpointURL(workspaceSlug?: string | null): string {
@@ -200,9 +201,12 @@ export function MulticaMcpTab() {
     label: t(($) => $.multica_mcp.access[value]),
   }));
 
+  const currentWorkspaceId = workspace?.id ?? null;
   const currentProvisioned = provisioned[client];
   const hasMatchingProvisioned =
-    currentProvisioned !== undefined && currentProvisioned.access === access;
+    currentProvisioned !== undefined &&
+    currentProvisioned.access === access &&
+    currentProvisioned.workspaceId === currentWorkspaceId;
 
   const handleConnect = async () => {
     if (connecting || client === "cli") return;
@@ -229,7 +233,12 @@ export function MulticaMcpTab() {
       };
       setProvisioned((prev) => ({
         ...prev,
-        [client]: { id: result.id, token: result.token, access },
+        [client]: {
+          id: result.id,
+          token: result.token,
+          access,
+          workspaceId: currentWorkspaceId,
+        },
       }));
       setConnections((prev) => [
         createdRecord,
@@ -453,7 +462,7 @@ export function MulticaMcpTab() {
                   ($) => $.multica_mcp.access[accessOf(item.scopes)],
                 );
                 const workspaceLabel = item.workspace_id
-                  ? workspaceNameById.get(item.workspace_id)
+                  ? (workspaceNameById.get(item.workspace_id) ?? item.workspace_name)
                   : t(($) => $.multica_mcp.all_workspaces);
                 const lastUsedLabel = item.last_used_at
                   ? t(($) => $.multica_mcp.last_used_with_date, {

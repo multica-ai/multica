@@ -655,6 +655,10 @@ export interface UpdateMeRequest {
   profile_description?: string;
   /** IANA tz to pin; "" clears back to browser-tz; undefined leaves untouched. */
   timezone?: string;
+  /** Optional Git co-author display name; "" clears to null; undefined leaves untouched. */
+  git_name?: string;
+  /** Optional Git co-author email; "" clears to null; undefined leaves untouched. */
+  git_email?: string;
 }
 
 export interface CreateMemberRequest {

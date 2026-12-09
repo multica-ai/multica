@@ -30,8 +30,10 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
 import { formatStripeMinorAmount } from "./billing-format";
+import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
 import { yearlyPriceMonthlyEquivalent } from "./billing-state";
 
 const PAID_PLANS = ["pro", "business"] as const;
@@ -154,6 +156,7 @@ export function BillingPlanCards({
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
     const price = prices?.[plan][interval] ?? null;
     if (!price || price.intervalCount !== 1) return null;
+    const pricePlaceholder = flowToken("price");
     if (price.interval === "year") {
       const monthly = yearlyPriceMonthlyEquivalent(price);
       if (monthly !== null) {
@@ -163,9 +166,13 @@ export function BillingPlanCards({
           locale,
         );
         if (formatted !== null) {
-          return t(($) => $.workspace.upgrade.unit_price_year_monthly, {
-            price: formatted,
-          });
+          return {
+            amount: monthly,
+            currency: price.currency,
+            template: t(($) => $.workspace.upgrade.unit_price_year_monthly, {
+              price: pricePlaceholder,
+            }),
+          };
         }
       }
       const formatted = formatStripeMinorAmount(
@@ -175,7 +182,13 @@ export function BillingPlanCards({
       );
       return formatted === null
         ? null
-        : t(($) => $.workspace.upgrade.unit_price_year, { price: formatted });
+        : {
+            amount: price.unitAmount,
+            currency: price.currency,
+            template: t(($) => $.workspace.upgrade.unit_price_year, {
+              price: pricePlaceholder,
+            }),
+          };
     }
     const formatted = formatStripeMinorAmount(
       price.unitAmount,
@@ -184,7 +197,13 @@ export function BillingPlanCards({
     );
     return formatted === null
       ? null
-      : t(($) => $.workspace.upgrade.unit_price_month, { price: formatted });
+      : {
+          amount: price.unitAmount,
+          currency: price.currency,
+          template: t(($) => $.workspace.upgrade.unit_price_month, {
+            price: pricePlaceholder,
+          }),
+        };
   };
 
   const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
@@ -249,20 +268,37 @@ export function BillingPlanCards({
                   />
                 ) : unitPrice ? (
                   <p className="text-body font-semibold tabular-nums">
-                    {unitPrice}
+                    <LocalizedFlowText
+                      text={unitPrice.template}
+                      slots={{
+                        price: (
+                          <StripeAmountFlow
+                            amount={unitPrice.amount}
+                            currency={unitPrice.currency}
+                            locale={locale}
+                          />
+                        ),
+                      }}
+                    />
                   </p>
                 ) : null}
-                {mode === "checkout" &&
-                interval === "year" &&
-                unitPrice &&
-                launchDiscountNote ? (
-                  <p
-                    className="text-label text-brand"
-                    data-slot="launch-discount"
-                  >
-                    {launchDiscountNote}
-                  </p>
-                ) : null}
+                <PanelDisclosure
+                  open={Boolean(
+                    mode === "checkout" &&
+                      interval === "year" &&
+                      unitPrice &&
+                      launchDiscountNote,
+                  )}
+                >
+                  {launchDiscountNote ? (
+                    <p
+                      className="text-label text-brand"
+                      data-slot="launch-discount"
+                    >
+                      {launchDiscountNote}
+                    </p>
+                  ) : null}
+                </PanelDisclosure>
               </div>
               <ul className="flex-1 space-y-2">
                 {planFeatures[plan].map((feature) => (

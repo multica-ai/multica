@@ -659,6 +659,17 @@ type AgentTaskResponse struct {
 	// ChatFeishuSource is the Feishu ids of the message this task answers,
 	// from its frozen delivery. Absent for other surfaces.
 	ChatFeishuSource *protocol.FeishuSource `json:"chat_feishu_source,omitempty"`
+
+	// Agent Git identity fields (MUL-10855). Omitted on legacy payloads and safe
+	// for older daemons to ignore.
+	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
+	AccountableUserID    string `json:"accountable_user_id,omitempty"`
+	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
+	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
+	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`
+	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
+	GitHubBotName        string `json:"github_bot_name,omitempty"`
+	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance
@@ -689,10 +700,13 @@ type TaskAttribution struct {
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
 // table. Name/Email/AvatarURL are empty until hydrated.
 type AttributionUser struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Email     string `json:"email,omitempty"`
-	AvatarURL string `json:"avatar_url,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	GitHubLogin string `json:"github_login,omitempty"`
+	GitName     string `json:"git_name,omitempty"`
+	GitEmail    string `json:"git_email,omitempty"`
 }
 
 // TaskEvidence is the kind-tagged handle to a run's direct cause (a comment,
@@ -774,6 +788,10 @@ func (h *Handler) hydrateTaskAttributions(ctx context.Context, attrs []*TaskAttr
 			if u.AvatarUrl.Valid {
 				ref.AvatarURL = h.resolveAvatarURL(u.AvatarUrl.String)
 			}
+			if u.GithubLogin.Valid {
+				ref.GitHubLogin = strings.TrimSpace(u.GithubLogin.String)
+			}
+			ref.GitName, ref.GitEmail = effectiveUserGitIdentity(u.Name, u.GithubUserID, u.GithubLogin, u.GitName, u.GitEmail)
 		}
 	}
 	for _, a := range attrs {

@@ -46,6 +46,7 @@ import {
 } from "react";
 import { autoUpdate, computePosition, flip, hide, offset, shift } from "@floating-ui/dom";
 import { toast } from "sonner";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { api } from "@multica/core/api";
@@ -908,6 +909,17 @@ function ImageAttachmentView({
             onError?.();
           }}
         />
+        {uploading && (
+          <>
+            <span className="image-upload-pill" aria-live="polite">
+              <Spinner className="size-3 text-muted-foreground" />
+              <span>{t(($) => $.upload.in_progress)}</span>
+            </span>
+            <span className="upload-progress-bar" aria-hidden="true">
+              <span className="upload-progress-bar-fill" />
+            </span>
+          </>
+        )}
         {canResize && (
           <>
             <span

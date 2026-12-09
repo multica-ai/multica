@@ -1708,6 +1708,23 @@ export class ApiClient {
     });
   }
 
+  async getMyGitHubConnectURL(options?: { desktop?: boolean }): Promise<GitHubConnectResponse> {
+    const query = options?.desktop ? "?desktop=1" : "";
+    const raw = await this.fetch<unknown>(`/api/me/github/connect${query}`);
+    return parseWithFallback(raw, GitHubConnectResponseSchema, { configured: false }, {
+      endpoint: "GET /api/me/github/connect",
+    });
+  }
+
+  async disconnectMyGitHub(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/github", {
+      method: "DELETE",
+    });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "DELETE /api/me/github",
+    });
+  }
+
   // Issues
   async listIssues(params?: ListIssuesParams): Promise<ListIssuesResponse> {
     const search = new URLSearchParams();

@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Une fois GitHub connecté, Multica associe automatiquement les pull requests à partir des identifiants de tâche. Le détail de la tâche affiche directement l'état de la PR, l'ampleur des modifications, les résultats de la CI et les conflits de fusion.
 
-L'intégration GitHub se contente de lire les dépôts autorisés lors de l'installation ; elle ne pousse jamais de commits, de commentaires ni de status checks.
+En mode **Identité Git de la machine hôte** (compatibilité), l'intégration GitHub se limite à la lecture des dépôts autorisés lors de l'installation. Lorsque **Identité Bot gérée** est activée, la GitHub App émet également des jetons éphémères par dépôt pour pousser des branches et ouvrir des pull requests en tant que bot Multica.
 
 Multica auto-hébergé peut aussi connecter en parallèle des instances Forgejo, Gitea ou GitLab auto-hébergées, avec la même association automatique des PR, le même changement de statut à la fusion et le même affichage de la CI. Le point d'entrée est **Paramètres → Code** ; voir [Fournisseurs Git auto-hébergés](/vcs-integration). Multica Cloud ne propose pas ce point d'entrée.
 
@@ -51,7 +51,8 @@ La section **Pull requests et tâches** de **Paramètres → Code** comporte ces
 | Réglage | Effet |
 |---|---|
 | Barre latérale des pull requests | Affiche les pull requests associées dans le détail de la tâche. |
-| Mention Co-authored-by | Ajoute `Co-authored-by: multica-agent <github@multica.ai>` aux commits créés par les agents. |
+| Identité Git des agents | Choisissez **Identité Bot gérée (`multica[bot]`)** (par défaut pour les nouveaux espaces : push et PR via la GitHub App en local et dans le cloud, l'agent comme auteur principal et le déclencheur en `Co-authored-by`) ou **Identité Git de la machine hôte** (mode compatibilité pour les espaces existants). |
+| Mention Co-authored-by | En mode Bot géré, ajoute l'identité Git configurée par le déclencheur dans **Paramètres → Profil** (omis si non lié ou autonome). En mode compatibilité, ajoute `Co-authored-by: multica-agent <github@multica.ai>`. |
 | Lier automatiquement tâches et PR | Associe une PR à la tâche dont l'identifiant figure dans son nom de branche ou son titre, ou suit un mot-clé de clôture dans sa description. |
 | Après la fusion des PR, passer la tâche à | Ce que fait la fusion de toutes les PR liées à une tâche : la passer à un statut (`Done` par défaut) ou ne rien changer. Voir [Quand des PR fusionnées changent le statut d'une tâche](#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé). |
 | Carte de PR → CI et possibilité de fusion | Pour chaque PR associée, Multica récupère un instantané via l'API GitHub en tant qu'App et affiche son statut CI et sa possibilité de fusion sur la carte. Voir [Voir les PR d'une tâche](#voir-les-pr-dune-tâche). |
