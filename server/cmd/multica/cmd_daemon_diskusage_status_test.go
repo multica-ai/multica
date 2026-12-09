@@ -726,11 +726,16 @@ func TestAllProfilesRetainsLegacyParentWithConfiguredChild(t *testing.T) {
 
 func TestAllProfilesKeepsConfiguredNameForSharedNamespaceRoot(t *testing.T) {
 	pinHumanCLIContext(t)
-	home := mkProfiles(t, "team/dev")
+	// "team-other" sorts between the inferred "team" namespace and "team/dev"
+	// ('-' < '/'), so it catches a configured name that takes over the
+	// namespace's earlier slot instead of keeping name order.
+	home := mkProfiles(t, "team/dev", "team-other")
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 	shared := filepath.Join(home, "multica_workspaces_team")
-	if err := os.MkdirAll(shared, 0o700); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{shared, filepath.Join(home, "multica_workspaces_team-other")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{WorkspacesRoot: shared}, "team/dev"); err != nil {
 		t.Fatal(err)
@@ -753,7 +758,7 @@ func TestAllProfilesKeepsConfiguredNameForSharedNamespaceRoot(t *testing.T) {
 	for _, root := range report.Roots {
 		names = append(names, root.Profile)
 	}
-	if got := strings.Join(names, ","); got != ",team/dev" {
-		t.Fatalf("configured empty root lost its name: %q", got)
+	if got := strings.Join(names, ","); got != ",team-other,team/dev" {
+		t.Fatalf("want default first, then profiles by name with the shared root under its configured name; got %q", got)
 	}
 }

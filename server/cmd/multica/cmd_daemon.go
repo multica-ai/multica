@@ -2298,8 +2298,11 @@ func appendDiskUsageRoot(roots []daemon.DiskUsageRoot, candidate daemon.DiskUsag
 	for i := range roots {
 		if samePath(roots[i].Root, candidate.Root) {
 			// Prefer a real profile over an inferred namespace sharing its root.
+			// Candidates arrive sorted by name, so move the profile to the end
+			// rather than into the namespace's earlier slot to keep name order.
 			if roots[i].OmitIfEmpty && !candidate.OmitIfEmpty {
-				roots[i] = candidate
+				copy(roots[i:], roots[i+1:])
+				roots[len(roots)-1] = candidate
 			}
 			return roots
 		}
