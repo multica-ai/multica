@@ -36,7 +36,9 @@
       "add_seats": "Ajouter des sièges",
       "cancel": "Annuler",
       "continue_to_stripe": "Continuer vers Stripe",
-      "check_status": "Vérifier l'état"
+      "check_status": "Vérifier l'état",
+      "billing_and_invoices": "Facturation et factures",
+      "compare_plans": "Comparer les forfaits"
     },
     "errors": {
       "action_title": "Échec de l'action de facturation",
@@ -94,7 +96,11 @@
       "plan_change_confirming": "Passage à {{plan}} en cours. En attente de la confirmation de Stripe ; les sièges et le forfait ne peuvent pas être modifiés d'ici là.",
       "plan_change_unresolved": "Le passage à {{plan}} n'a pas pu être confirmé. Contactez l'assistance pour le régler ; les sièges et le forfait ne peuvent pas être modifiés d'ici là.",
       "plan_change_state_confirming": "Confirmation en cours",
-      "plan_change_state_unresolved": "Assistance requise"
+      "plan_change_state_unresolved": "Assistance requise",
+      "title_with_seats": "Abonnement et sièges",
+      "renews_on": "Renouvellement le {{date}}",
+      "ends_on": "Fin le {{date}}",
+      "dashboard_history_meta": "Historique d'analyses : {{days}} jours"
     },
     "upgrade": {
       "title": "Mettre à niveau",
@@ -129,7 +135,7 @@
     "management": {
       "title": "Gestion de l'abonnement",
       "description": "Moyens de paiement, factures et résiliation.",
-      "portal": "Portail de facturation Stripe",
+      "portal": "Facturation et factures",
       "portal_unavailable": "Aucun portail de facturation Stripe n'est disponible pour cet espace de travail."
     },
     "limits": {
@@ -165,7 +171,10 @@
       "addon_buy": "Acheter · {{price}} / {{runs}} exécutions",
       "addon_buy_fallback": "Acheter des exécutions",
       "dashboard_history": "Historique des statistiques",
-      "dashboard_history_days": "{{days}} derniers jours"
+      "dashboard_history_days": "{{days}} derniers jours",
+      "app_calls_by_member_toggle": "Par membre ({{count}})",
+      "app_calls_total": "{{total}} au total",
+      "addon_buy_compact": "Acheter · {{price}}"
     },
     "seats": {
       "title": "Sièges",
@@ -192,7 +201,11 @@
       "members_over_capacity_description": "Cet espace de travail compte {{actual}} membres mais seulement {{purchased}} sièges achetés. Ajoutez suffisamment de sièges ou retirez des membres avant d'envoyer de nouvelles invitations.",
       "occupancy_over_capacity_description": "Cet espace de travail occupe {{occupied}} des {{purchased}} sièges achetés ({{members}} membres et {{reserved}} invitations en attente). Ajoutez des sièges, retirez un membre ou révoquez une invitation en attente avant d'inviter quelqu'un d'autre.",
       "updated": "Achat de sièges soumis",
-      "available_help": "Calcul des sièges disponibles"
+      "available_help": "Calcul des sièges disponibles",
+      "agents_free": "Les agents n'occupent aucun siège.",
+      "occupied_summary": "{{occupied}} / {{purchased}} utilisés",
+      "pending_short": "{{count}} en attente",
+      "available_short": "{{count}} disponibles"
     },
     "seat_purchase": {
       "title": "Ajouter des sièges",
@@ -267,6 +280,12 @@
       "role_member": "membre",
       "send": "Envoyer l'invitation",
       "discard": "Abandonner"
+    },
+    "compare": {
+      "title": "Comparer les forfaits",
+      "description": "Les agents et environnements d'exécution sont illimités sur tous les forfaits et n'occupent aucun siège.",
+      "current_badge": "Forfait actuel",
+      "active_plan": "Forfait actuel"
     }
   },
   "return_page": {
@@ -366,7 +385,8 @@
       "guests": {
         "name": "Invités",
         "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Pro ou Business."
-      }
+      },
+      "toggle": "Que se passe-t-il après l'essai ?"
     }
   },
   "launch": {
