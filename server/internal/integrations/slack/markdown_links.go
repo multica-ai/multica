@@ -1,12 +1,166 @@
 package slack
 
 import (
+	"bytes"
+	"sort"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	gmtext "github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
-// normalizeSlackMarkdownLinks wraps bare http/https URLs outside code and
-// existing link constructs in CommonMark angle-bracket autolinks (<url>).
+const (
+	// Priorities sit between goldmark's RawHTML (400) and Emphasis/Strikethrough
+	// (500) so raw HTML tags and CommonMark autolinks are parsed first, while
+	// Slack entities and bare URLs containing '_', '*', or '~' are consumed
+	// before emphasis or strikethrough can split them.
+	slackEntityParserPriority = 410
+	bareURLParserPriority     = 450
+)
+
+var (
+	kindSlackEntity = ast.NewNodeKind("SlackEntity")
+	kindBareURL     = ast.NewNodeKind("SlackBareURL")
+
+	slackMarkdownLinkParser = newSlackMarkdownLinkParser()
+)
+
+func newSlackMarkdownLinkParser() parser.Parser {
+	inlines := append(
+		parser.DefaultInlineParsers(),
+		util.Prioritized(&slackEntityParser{}, slackEntityParserPriority),
+		util.Prioritized(&bareURLParser{}, bareURLParserPriority),
+	)
+	p := parser.NewParser(
+		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
+		parser.WithInlineParsers(inlines...),
+		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+	)
+	md := goldmark.New(
+		goldmark.WithParser(p),
+		goldmark.WithExtensions(extension.Table, extension.Strikethrough),
+	)
+	return md.Parser()
+}
+
+type slackEntityNode struct {
+	ast.BaseInline
+}
+
+func (*slackEntityNode) Kind() ast.NodeKind { return kindSlackEntity }
+func (n *slackEntityNode) Dump(source []byte, level int) {
+	ast.DumpHelper(n, source, level, nil, nil)
+}
+
+type bareURLNode struct {
+	ast.BaseInline
+	Segment gmtext.Segment
+}
+
+func (*bareURLNode) Kind() ast.NodeKind { return kindBareURL }
+func (n *bareURLNode) Dump(source []byte, level int) {
+	ast.DumpHelper(n, source, level, nil, nil)
+}
+
+// slackEntityParser consumes Slack mrkdwn angle-bracket entities such as
+// <@U123>, <#C123>, <!subteam^S123>, and <https://example.com|label> so inner
+// URLs or formatting characters are never rewritten as bare prose URLs.
+type slackEntityParser struct{}
+
+func (*slackEntityParser) Trigger() []byte {
+	return []byte{'<'}
+}
+
+func (*slackEntityParser) Parse(_ ast.Node, block gmtext.Reader, _ parser.Context) ast.Node {
+	line, _ := block.PeekLine()
+	if len(line) < 3 || line[0] != '<' {
+		return nil
+	}
+	rest := line[1:]
+	hasProtectedPrefix := rest[0] == '@' || rest[0] == '#' || rest[0] == '!' ||
+		bytes.HasPrefix(rest, []byte("https://")) ||
+		bytes.HasPrefix(rest, []byte("http://")) ||
+		bytes.HasPrefix(rest, []byte("mailto:")) ||
+		bytes.HasPrefix(rest, []byte("tel:"))
+	if !hasProtectedPrefix {
+		return nil
+	}
+	for i := 1; i < len(line); i++ {
+		switch line[i] {
+		case '>':
+			if i == 1 {
+				return nil
+			}
+			block.Advance(i + 1)
+			return &slackEntityNode{}
+		case '\n', '\r', '<':
+			return nil
+		}
+	}
+	return nil
+}
+
+// bareURLParser matches bare http:// and https:// URLs in prose by triggering
+// on ':' (which goldmark dispatches even immediately after CJK characters or
+// full-width punctuation) and validating the preceding scheme in the contiguous
+// trailing *ast.Text node.
+type bareURLParser struct{}
+
+func (*bareURLParser) Trigger() []byte {
+	return []byte{':'}
+}
+
+func (*bareURLParser) Parse(parent ast.Node, block gmtext.Reader, _ parser.Context) ast.Node {
+	line, seg := block.PeekLine()
+	if !bytes.HasPrefix(line, []byte("://")) {
+		return nil
+	}
+	lastText, ok := parent.LastChild().(*ast.Text)
+	if !ok || lastText.SoftLineBreak() || lastText.HardLineBreak() || lastText.Segment.Stop != seg.Start {
+		return nil
+	}
+	source := block.Source()
+	prevBytes := lastText.Segment.Value(source)
+	var schemeNameLen int
+	switch {
+	case bytes.HasSuffix(prevBytes, []byte("https")):
+		schemeNameLen = len("https")
+	case bytes.HasSuffix(prevBytes, []byte("http")):
+		schemeNameLen = len("http")
+	default:
+		return nil
+	}
+
+	urlStart := seg.Start - schemeNameLen
+	if !isBareURLPrefixAllowed(source, urlStart) {
+		return nil
+	}
+
+	afterScheme := seg.Start + len("://")
+	urlEnd, ok := scanBareURL(source, urlStart, afterScheme, seg.Stop)
+	if !ok {
+		return nil
+	}
+
+	if lastText.Segment.Start == urlStart {
+		parent.RemoveChild(parent, lastText)
+	} else {
+		lastText.Segment = lastText.Segment.WithStop(urlStart)
+	}
+	block.Advance(urlEnd - seg.Start)
+
+	node := &bareURLNode{Segment: gmtext.NewSegment(urlStart, urlEnd)}
+	node.SetPos(urlStart)
+	return node
+}
+
+// normalizeSlackMarkdownLinks wraps bare http/https URLs outside code, raw
+// HTML, Slack entities, and existing link constructs in CommonMark
+// angle-bracket autolinks (<url>).
 //
 // Slack's Block Kit markdown parser fails to recognize bare URLs that touch
 // adjacent CJK characters or full-width punctuation (for example "：https://...")
@@ -14,388 +168,125 @@ import (
 // autolink syntax for markdown blocks while also matching formatMrkdwn's
 // reSlackEntity rule so the plain-text notification fallback preserves them as
 // clickable Slack mrkdwn links without escaping angle brackets.
-func normalizeSlackMarkdownLinks(text string) string {
-	if text == "" || (!strings.Contains(text, "http://") && !strings.Contains(text, "https://")) {
-		return text
+func normalizeSlackMarkdownLinks(input string) string {
+	if input == "" || (!strings.Contains(input, "http://") && !strings.Contains(input, "https://")) {
+		return input
 	}
+
+	source := []byte(input)
+	doc := slackMarkdownLinkParser.Parse(gmtext.NewReader(source))
+
+	var spans []gmtext.Segment
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := node.(type) {
+		case *ast.Link, *ast.Image, *ast.AutoLink, *ast.CodeSpan,
+			*ast.CodeBlock, *ast.FencedCodeBlock, *ast.RawHTML, *ast.HTMLBlock,
+			*slackEntityNode:
+			return ast.WalkSkipChildren, nil
+		case *bareURLNode:
+			spans = append(spans, n.Segment)
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if len(spans) == 0 {
+		return input
+	}
+
+	sort.Slice(spans, func(i, j int) bool { return spans[i].Start < spans[j].Start })
 
 	var out strings.Builder
-	var prose strings.Builder
-	out.Grow(len(text) + 16)
-
-	var fenceChar byte
-	var fenceLen int
-
-	flushProse := func() {
-		if prose.Len() == 0 {
-			return
-		}
-		out.WriteString(normalizeMarkdownProseLinks(prose.String()))
-		prose.Reset()
-	}
-
-	offset := 0
-	for offset < len(text) {
-		nlIdx := strings.IndexByte(text[offset:], '\n')
-		var lineWithNL, lineBody string
-		if nlIdx >= 0 {
-			lineEnd := offset + nlIdx + 1
-			lineWithNL = text[offset:lineEnd]
-			lineBody = strings.TrimSuffix(text[offset:offset+nlIdx], "\r")
-			offset = lineEnd
-		} else {
-			lineWithNL = text[offset:]
-			lineBody = strings.TrimSuffix(lineWithNL, "\r")
-			offset = len(text)
-		}
-
-		if fenceLen > 0 {
-			out.WriteString(lineWithNL)
-			if isClosingFence(lineBody, fenceChar, fenceLen) {
-				fenceChar = 0
-				fenceLen = 0
-			}
+	out.Grow(len(input) + len(spans)*2)
+	last := 0
+	for _, span := range spans {
+		if span.Start < last || span.Start >= span.Stop || span.Stop > len(input) {
 			continue
 		}
-
-		if ch, n, ok := parseOpeningFence(lineBody); ok {
-			flushProse()
-			out.WriteString(lineWithNL)
-			fenceChar = ch
-			fenceLen = n
-			continue
-		}
-
-		prose.WriteString(lineWithNL)
+		out.WriteString(input[last:span.Start])
+		out.WriteByte('<')
+		out.WriteString(input[span.Start:span.Stop])
+		out.WriteByte('>')
+		last = span.Stop
 	}
-
-	flushProse()
+	if last == 0 {
+		return input
+	}
+	out.WriteString(input[last:])
 	return out.String()
 }
 
-func normalizeMarkdownProseLinks(s string) string {
-	if !strings.Contains(s, "http://") && !strings.Contains(s, "https://") {
-		return s
-	}
-
-	var out strings.Builder
-	out.Grow(len(s) + 16)
-
-	i := 0
-	for i < len(s) {
-		switch s[i] {
-		case '\\':
-			if i+1 < len(s) && isASCIIPunct(s[i+1]) {
-				out.WriteString(s[i : i+2])
-				i += 2
-				continue
-			}
-		case '`':
-			tickLen, end, ok := scanInlineCodeSpan(s, i)
-			if ok {
-				out.WriteString(s[i:end])
-				i = end
-			} else {
-				out.WriteString(s[i : i+tickLen])
-				i += tickLen
-			}
-			continue
-		case '<':
-			if end, ok := scanProtectedAngleBracket(s, i); ok {
-				out.WriteString(s[i:end])
-				i = end
-				continue
-			}
-		case '!', '[':
-			if end, ok := scanMarkdownLinkOrImage(s, i); ok {
-				out.WriteString(s[i:end])
-				i = end
-				continue
-			}
-		case 'h':
-			if (strings.HasPrefix(s[i:], "https://") || strings.HasPrefix(s[i:], "http://")) && isBareURLPrefixAllowed(s, i) {
-				if end, ok := scanBareURL(s, i); ok {
-					out.WriteByte('<')
-					out.WriteString(s[i:end])
-					out.WriteByte('>')
-					i = end
-					continue
-				}
-			}
-		}
-
-		_, size := utf8.DecodeRuneInString(s[i:])
-		if size <= 0 {
-			size = 1
-		}
-		out.WriteString(s[i : i+size])
-		i += size
-	}
-
-	return out.String()
-}
-
-func scanInlineCodeSpan(s string, start int) (tickLen int, end int, ok bool) {
-	for start+tickLen < len(s) && s[start+tickLen] == '`' {
-		tickLen++
-	}
-	j := start + tickLen
-	for j < len(s) {
-		if s[j] == '\n' {
-			if isBlankLineAfterNewline(s, j) {
-				return tickLen, 0, false
-			}
-			j++
-			continue
-		}
-		if s[j] == '`' {
-			n := 0
-			for j+n < len(s) && s[j+n] == '`' {
-				n++
-			}
-			if n == tickLen {
-				return tickLen, j + n, true
-			}
-			j += n
-			continue
-		}
-		j++
-	}
-	return tickLen, 0, false
-}
-
-func scanProtectedAngleBracket(s string, start int) (end int, ok bool) {
-	if start+1 >= len(s) || s[start] != '<' {
-		return 0, false
-	}
-	rest := s[start+1:]
-	hasProtectedPrefix := rest[0] == '@' || rest[0] == '#' || rest[0] == '!' ||
-		strings.HasPrefix(rest, "https://") ||
-		strings.HasPrefix(rest, "http://") ||
-		strings.HasPrefix(rest, "mailto:") ||
-		strings.HasPrefix(rest, "tel:")
-	if !hasProtectedPrefix {
-		return 0, false
-	}
-	for j := start + 1; j < len(s); j++ {
-		switch s[j] {
-		case '>':
-			if j == start+1 {
-				return 0, false
-			}
-			return j + 1, true
-		case '\n', '\r', '<':
-			return 0, false
-		}
-	}
-	return 0, false
-}
-
-func scanMarkdownLinkOrImage(s string, start int) (end int, ok bool) {
-	pos := start
-	if s[pos] == '!' {
-		pos++
-	}
-	if pos >= len(s) || s[pos] != '[' {
-		return 0, false
-	}
-
-	closeBracket := -1
-	bracketDepth := 1
-	for j := pos + 1; j < len(s); {
-		if s[j] == '\n' && isBlankLineAfterNewline(s, j) {
-			return 0, false
-		}
-		if s[j] == '\\' && j+1 < len(s) && isASCIIPunct(s[j+1]) {
-			j += 2
-			continue
-		}
-		if s[j] == '`' {
-			tickLen, codeEnd, codeOK := scanInlineCodeSpan(s, j)
-			if codeOK {
-				j = codeEnd
-			} else {
-				j += tickLen
-			}
-			continue
-		}
-		if s[j] == '[' {
-			bracketDepth++
-			j++
-			continue
-		}
-		if s[j] == ']' {
-			bracketDepth--
-			if bracketDepth == 0 {
-				closeBracket = j
-				break
-			}
-			j++
-			continue
-		}
-		j++
-	}
-	if closeBracket < 0 || closeBracket+1 >= len(s) || s[closeBracket+1] != '(' {
-		return 0, false
-	}
-
-	k, ok := skipInlineWhitespace(s, closeBracket+2)
-	if !ok || k >= len(s) {
-		return 0, false
-	}
-	if s[k] == ')' {
-		return k + 1, true
-	}
-
-	if s[k] == '<' {
-		k++
-		for k < len(s) {
-			if s[k] == '\n' || s[k] == '\r' || s[k] == '<' {
-				return 0, false
-			}
-			if s[k] == '\\' && k+1 < len(s) && isASCIIPunct(s[k+1]) {
-				k += 2
-				continue
-			}
-			if s[k] == '>' {
-				k++
-				break
-			}
-			k++
-		}
-		if k > len(s) || s[k-1] != '>' {
-			return 0, false
-		}
-	} else {
-		parenDepth := 0
-		for k < len(s) {
-			b := s[k]
-			if b == '\\' && k+1 < len(s) && isASCIIPunct(s[k+1]) {
-				k += 2
-				continue
-			}
-			if b == '(' {
-				parenDepth++
-				k++
-				continue
-			}
-			if b == ')' {
-				if parenDepth == 0 {
-					return k + 1, true
-				}
-				parenDepth--
-				k++
-				continue
-			}
-			if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
-				break
-			}
-			if b < 0x20 || b == 0x7F {
-				return 0, false
-			}
-			k++
-		}
-	}
-
-	k, ok = skipInlineWhitespace(s, k)
-	if !ok || k >= len(s) {
-		return 0, false
-	}
-	if s[k] == ')' {
-		return k + 1, true
-	}
-
-	// Optional link title enclosed in "...", '...', or (...).
-	var closeTitle byte
-	switch s[k] {
-	case '"':
-		closeTitle = '"'
-	case '\'':
-		closeTitle = '\''
-	case '(':
-		closeTitle = ')'
-	default:
-		return 0, false
-	}
-	k++
-	for k < len(s) {
-		if s[k] == '\n' && isBlankLineAfterNewline(s, k) {
-			return 0, false
-		}
-		if s[k] == '\\' && k+1 < len(s) && isASCIIPunct(s[k+1]) {
-			k += 2
-			continue
-		}
-		if s[k] == closeTitle {
-			k++
-			break
-		}
-		k++
-	}
-	if k > len(s) || s[k-1] != closeTitle {
-		return 0, false
-	}
-
-	k, ok = skipInlineWhitespace(s, k)
-	if !ok || k >= len(s) || s[k] != ')' {
-		return 0, false
-	}
-	return k + 1, true
-}
-
-func skipInlineWhitespace(s string, idx int) (int, bool) {
-	seenNewline := false
-	for idx < len(s) {
-		switch s[idx] {
-		case ' ', '\t', '\r':
-			idx++
-		case '\n':
-			if seenNewline {
-				return 0, false
-			}
-			seenNewline = true
-			idx++
-		default:
-			return idx, true
-		}
-	}
-	return idx, true
-}
-
-func isBlankLineAfterNewline(s string, nlIdx int) bool {
-	j := nlIdx + 1
-	for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r') {
-		j++
-	}
-	return j < len(s) && s[j] == '\n'
-}
-
-func isBareURLPrefixAllowed(s string, start int) bool {
+func isBareURLPrefixAllowed(source []byte, start int) bool {
 	if start == 0 {
 		return true
 	}
-	prev := s[start-1]
+	// An odd run of immediately preceding backslashes would turn "<url>" into
+	// an escaped "\<" in Markdown, breaking the autolink.
+	backslashes := 0
+	for j := start - 1; j >= 0 && source[j] == '\\'; j-- {
+		backslashes++
+	}
+	if backslashes%2 == 1 {
+		return false
+	}
+	prev := source[start-1]
 	if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') {
 		return false
 	}
-	return prev != '_' && prev != '+'
+	return prev != '_' && prev != '+' && prev != '<'
 }
 
-func scanBareURL(s string, start int) (int, bool) {
-	schemeLen := len("http://")
-	if strings.HasPrefix(s[start:], "https://") {
-		schemeLen = len("https://")
-	}
-
-	j := start + schemeLen
-	for j < len(s) && isBareURLScanByte(s[j]) {
+func scanBareURL(source []byte, start, afterScheme, limit int) (int, bool) {
+	j := afterScheme
+	parenDepth, squareDepth, braceDepth := 0, 0, 0
+	authorityChecked := false
+	for j < limit {
+		b := source[j]
+		if !isBareURLScanByte(b) {
+			break
+		}
+		if !authorityChecked && (b == '/' || b == '?' || b == '#') {
+			// Validate the authority before scanning the rest of the line so
+			// repeated invalid-authority inputs like "https:///https:///..."
+			// fail at the first delimiter instead of rescanning in O(n^2).
+			if !hasValidURLAuthority(source[afterScheme:j]) {
+				return 0, false
+			}
+			authorityChecked = true
+		}
+		switch b {
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth == 0 {
+				goto done
+			}
+			parenDepth--
+		case '[':
+			squareDepth++
+		case ']':
+			if squareDepth == 0 {
+				goto done
+			}
+			squareDepth--
+		case '{':
+			braceDepth++
+		case '}':
+			if braceDepth == 0 {
+				goto done
+			}
+			braceDepth--
+		}
 		j++
 	}
-	end := trimTrailingBareURLPunct(s, start, j)
-	if end <= start+schemeLen {
+done:
+	end := trimTrailingBareURLPunct(source, start, j)
+	if end <= afterScheme {
 		return 0, false
 	}
-	if !hasValidURLAuthority(s[start+schemeLen : end]) {
+	if !hasValidURLAuthority(source[afterScheme:end]) {
 		return 0, false
 	}
 	return end, true
@@ -413,46 +304,34 @@ func isBareURLScanByte(b byte) bool {
 	}
 }
 
-func trimTrailingBareURLPunct(s string, start, end int) int {
+func trimTrailingBareURLPunct(source []byte, start, end int) int {
 	for end > start {
-		last := s[end-1]
+		last := source[end-1]
 		switch last {
 		case '?', '!', '.', ',', ':', '*', '_', '~', '\'', '"':
 			end--
 			continue
 		case ';':
-			if endsWithHTMLEntity(s[start:end]) {
+			if endsWithHTMLEntity(source[start:end]) {
 				return end
 			}
 			end--
 			continue
-		case ')':
-			if countByte(s[start:end], ')') > countByte(s[start:end], '(') {
-				end--
-				continue
-			}
-		case ']':
-			if countByte(s[start:end], ']') > countByte(s[start:end], '[') {
-				end--
-				continue
-			}
-		case '}':
-			if countByte(s[start:end], '}') > countByte(s[start:end], '{') {
-				end--
-				continue
-			}
 		}
 		break
 	}
 	return end
 }
 
-func endsWithHTMLEntity(u string) bool {
-	amp := strings.LastIndexByte(u, '&')
+func endsWithHTMLEntity(u []byte) bool {
+	amp := bytes.LastIndexByte(u, '&')
 	if amp < 0 || len(u)-amp < 3 {
 		return false
 	}
 	body := u[amp+1 : len(u)-1]
+	if len(body) == 1 && body[0] == '#' {
+		return false
+	}
 	for i := 0; i < len(body); i++ {
 		c := body[i]
 		isValid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (i == 0 && c == '#')
@@ -463,52 +342,34 @@ func endsWithHTMLEntity(u string) bool {
 	return true
 }
 
-func countByte(s string, target byte) int {
-	n := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == target {
-			n++
-		}
-	}
-	return n
-}
-
-func hasValidURLAuthority(afterScheme string) bool {
+func hasValidURLAuthority(afterScheme []byte) bool {
 	authority := afterScheme
-	if cut := strings.IndexAny(authority, "/?#"); cut >= 0 {
+	if cut := bytes.IndexAny(authority, "/?#"); cut >= 0 {
 		authority = authority[:cut]
 	}
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+	if at := bytes.LastIndexByte(authority, '@'); at >= 0 {
 		authority = authority[at+1:]
 	}
-	if authority == "" {
+	if len(authority) == 0 {
 		return false
 	}
 	host := authority
-	if strings.HasPrefix(host, "[") {
-		if closeBracket := strings.IndexByte(host, ']'); closeBracket > 1 {
+	if host[0] == '[' {
+		if closeBracket := bytes.IndexByte(host, ']'); closeBracket > 1 {
 			host = host[1:closeBracket]
 		} else {
 			return false
 		}
-	} else if colon := strings.IndexByte(host, ':'); colon >= 0 {
+	} else if colon := bytes.IndexByte(host, ':'); colon >= 0 {
 		host = host[:colon]
 	}
-	if host == "" {
+	if len(host) == 0 {
 		return false
 	}
-	for i := 0; i < len(host); i++ {
-		c := host[i]
+	for _, c := range host {
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
 			return true
 		}
 	}
 	return false
-}
-
-func isASCIIPunct(b byte) bool {
-	return (b >= '!' && b <= '/') ||
-		(b >= ':' && b <= '@') ||
-		(b >= '[' && b <= '`') ||
-		(b >= '{' && b <= '~')
 }
