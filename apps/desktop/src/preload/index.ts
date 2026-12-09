@@ -47,6 +47,9 @@ import {
 import type {
   DaemonStatus,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResult,
+  StorageFetchResult,
 } from "../shared/daemon-types";
 import {
   VOICE_HISTORY_AUDIO_CHANNEL,
@@ -101,7 +104,17 @@ import {
 } from "../shared/app-menu";
 import {
   TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  TRAY_CANCEL_TASK_CHANNEL,
+  TRAY_CANCEL_TASK_RESULT_CHANNEL,
+  TRAY_POPOVER_ACTION_CHANNEL,
+  TRAY_POPOVER_GET_STATE_CHANNEL,
+  TRAY_POPOVER_HIDE_CHANNEL,
+  TRAY_POPOVER_RESIZE_CHANNEL,
+  TRAY_POPOVER_STATE_CHANNEL,
   type TrayActiveTaskSummary,
+  type TrayCancelTaskPayload,
+  type TrayPopoverAction,
+  type TrayPopoverState,
 } from "../shared/daemon-tray";
 import {
   WINDOW_FULLSCREEN_CHANGED_CHANNEL,
@@ -505,6 +518,25 @@ const desktopAPI = {
   reportTrayActiveTasks: (tasks: TrayActiveTaskSummary[]) => {
     ipcRenderer.send(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, tasks);
   },
+  /** Listen for task stop requests triggered from the tray popover. */
+  onTrayCancelTask: (callback: (payload: TrayCancelTaskPayload) => void) =>
+    subscribeToMainRendererChannel(TRAY_CANCEL_TASK_CHANNEL, (raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const obj = raw as Record<string, unknown>;
+      if (typeof obj.requestId !== "string" || !obj.requestId.trim()) return;
+      if (typeof obj.taskId !== "string" || !obj.taskId.trim()) return;
+      callback({
+        requestId: obj.requestId.trim(),
+        taskId: obj.taskId.trim(),
+        ...(typeof obj.workspaceSlug === "string" && obj.workspaceSlug.trim()
+          ? { workspaceSlug: obj.workspaceSlug.trim() }
+          : {}),
+      });
+    }),
+  /** Report completion status for a tray-initiated task cancellation. */
+  reportTrayCancelTaskResult: (requestId: string, ok: boolean) => {
+    ipcRenderer.send(TRAY_CANCEL_TASK_RESULT_CHANNEL, { requestId, ok });
+  },
   /** Whether View → Show Dev Toolbar is checked. Always false unless the
    *  dev build was started with VITE_DEV_TOOLBAR. */
   getDevToolbarVisible: (): boolean => {
@@ -585,6 +617,12 @@ const daemonAPI = {
   },
   openLogFile: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:open-log-file"),
+  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }): Promise<StorageFetchResult> =>
+    ipcRenderer.invoke("daemon:get-storage", opts),
+  cleanStorage: (req: StorageCleanRequest): Promise<StorageCleanResult> =>
+    ipcRenderer.invoke("daemon:clean-storage", req),
+  revealStoragePath: (targetPath: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("daemon:reveal-storage-path", targetPath),
 };
 
 const updaterAPI = {
@@ -622,11 +660,31 @@ const updaterAPI = {
     ipcRenderer.invoke("updater:check"),
 };
 
+const trayPopoverAPI = {
+  getState: (): Promise<TrayPopoverState> =>
+    ipcRenderer.invoke(TRAY_POPOVER_GET_STATE_CHANNEL),
+  onStateChange: (callback: (state: TrayPopoverState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: TrayPopoverState) =>
+      callback(state);
+    ipcRenderer.on(TRAY_POPOVER_STATE_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(TRAY_POPOVER_STATE_CHANNEL, handler);
+  },
+  dispatch: (action: TrayPopoverAction): Promise<boolean | void> =>
+    ipcRenderer.invoke(TRAY_POPOVER_ACTION_CHANNEL, action),
+  resize: (height: number): void => {
+    ipcRenderer.send(TRAY_POPOVER_RESIZE_CHANNEL, height);
+  },
+  hide: (): void => {
+    ipcRenderer.send(TRAY_POPOVER_HIDE_CHANNEL);
+  },
+};
+
 if (process.contextIsolated) {
   contextBridge.exposeInMainWorld("electron", electronAPI);
   contextBridge.exposeInMainWorld("desktopAPI", desktopAPI);
   contextBridge.exposeInMainWorld("daemonAPI", daemonAPI);
   contextBridge.exposeInMainWorld("updater", updaterAPI);
+  contextBridge.exposeInMainWorld("trayPopoverAPI", trayPopoverAPI);
 } else {
   // @ts-expect-error - fallback for non-isolated context
   window.electron = electronAPI;
@@ -636,4 +694,6 @@ if (process.contextIsolated) {
   window.daemonAPI = daemonAPI;
   // @ts-expect-error - fallback for non-isolated context
   window.updater = updaterAPI;
+  // @ts-expect-error - fallback for non-isolated context
+  window.trayPopoverAPI = trayPopoverAPI;
 }

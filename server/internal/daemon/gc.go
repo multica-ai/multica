@@ -77,6 +77,7 @@ type gcStats struct {
 	artifactDirs             int // task dirs that had at least one artifact reclaimed
 	artifactRemoved          int // count of removed artifact subdirs
 	storesReclaimed          int // per-conversation Codex session stores reclaimed past their TTL
+	claudeSessionsReclaimed  int // orphan Claude project transcript dirs reclaimed past their TTL
 	// hermesMemoryStoresReclaimed is counted separately from storesReclaimed:
 	// the two stores hold different things on different TTLs, so folding them
 	// into one number would make either figure unreadable for an operator.
@@ -185,6 +186,25 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 			stats.bytesReclaimed += storeBytes
 		}
 
+		// Reclaim orphan Claude project transcript directories whose Multica
+		// task working directory under WorkspacesRoot has already been removed.
+		if claudeDir := resolveDefaultClaudeConfigDir(); claudeDir != "" && d.cfg.GCClaudeSessionTTL > 0 {
+			if claudeRemoved, claudeBytes := PruneClaudeOrphanSessions(
+				ctx,
+				claudeDir,
+				d.cfg.WorkspacesRoot,
+				d.activeEnvRootsSnapshot(),
+				d.cfg.GCClaudeSessionTTL,
+				DefaultGCClaudeSessionGrace,
+				time.Now(),
+				claudeOrphanSweepMaxPerCycle,
+				d.logger,
+			); claudeRemoved > 0 {
+				stats.claudeSessionsReclaimed += claudeRemoved
+				stats.bytesReclaimed += claudeBytes
+			}
+		}
+
 		// Reclaim per-task temp dirs whose owning execution is gone. These are the
 		// agent process's TMPDIR and live under the system temp base, not under
 		// WorkspacesRoot, so the task walk above has never seen them and the only
@@ -200,7 +220,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 			}
 		}
 
-		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 {
+		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 {
 			d.logger.Info("gc: cycle complete",
 				"cleaned", stats.cleaned,
 				"orphaned", stats.orphaned,
@@ -211,6 +231,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 				"artifact_dirs", stats.artifactDirs,
 				"artifact_removed", stats.artifactRemoved,
 				"codex_session_stores_reclaimed", stats.storesReclaimed,
+				"claude_orphan_sessions_reclaimed", stats.claudeSessionsReclaimed,
 				"hermes_memory_stores_reclaimed", stats.hermesMemoryStoresReclaimed,
 				"hermes_session_stores_reclaimed", stats.hermesSessionStoresReclaimed,
 				"repo_caches_reclaimed", stats.repoCachesReclaimed,
@@ -1346,7 +1367,7 @@ func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
 	if err := execenv.RemoveCursorMcpAuthLink(taskDir, d.cfg.Profile); err != nil {
 		d.logger.Warn("gc: remove cursor mcp auth link failed", "dir", taskDir, "error", err)
 	}
-	if err := os.RemoveAll(taskDir); err != nil {
+	if err := d.removeDirAsyncOrSync(taskDir); err != nil {
 		d.logger.Warn("gc: remove task dir failed", "dir", taskDir, "error", err)
 		return 0, false
 	}
@@ -1354,6 +1375,17 @@ func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
 		d.logger.Warn("gc: remove stable task root record failed", "dir", taskDir, "error", err)
 	}
 	return bytes, true
+}
+
+// removeDirAsyncOrSync stages targetPath into `<WorkspacesRoot>/.gc-trash/`
+// via atomic same-volume rename when trashManager is initialized, falling back
+// to link-safe synchronous removal otherwise.
+func (d *Daemon) removeDirAsyncOrSync(targetPath string) error {
+	if d != nil && d.trash != nil {
+		_, err := d.trash.Enqueue(targetPath)
+		return err
+	}
+	return removeTreeLinkSafe(targetPath)
 }
 
 // linkedDirModes are the mode bits that mark a directory entry as a link to
@@ -1576,7 +1608,7 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			return context.Cause(ctx)
 		}
 		if !dryRun {
-			if rmErr := os.RemoveAll(path); rmErr != nil {
+			if rmErr := d.removeDirAsyncOrSync(path); rmErr != nil {
 				d.logger.Warn("gc: artifact remove failed", "path", path, "error", rmErr)
 				complete = false
 				return filepath.SkipDir

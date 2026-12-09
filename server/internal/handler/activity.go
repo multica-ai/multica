@@ -3,13 +3,20 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueproperty"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // TimelineEntry represents a single entry in the issue timeline, which can be
@@ -442,4 +449,137 @@ func (h *Handler) GetAssigneeFrequency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, []AssigneeFrequencyEntry{})
+}
+
+// recordIssueActivity writes one activity_log row for an issue and broadcasts
+// activity:created on the event bus. Errors are logged and ignored so auxiliary
+// audit writes never fail the already-committed user mutation.
+func (h *Handler) recordIssueActivity(ctx context.Context, workspaceID, issueID pgtype.UUID, actorType, actorID, action string, details any) {
+	raw := []byte("{}")
+	if details != nil {
+		if encoded, err := json.Marshal(details); err == nil {
+			raw = encoded
+		}
+	}
+	var actorUUID pgtype.UUID
+	if actorID != "" {
+		if parsed, err := util.ParseUUID(actorID); err == nil {
+			actorUUID = parsed
+		}
+	}
+	activity, err := h.Queries.CreateActivity(ctx, db.CreateActivityParams{
+		ID:          dbid.NewV7(),
+		WorkspaceID: workspaceID,
+		IssueID:     issueID,
+		ActorType:   strToText(actorType),
+		ActorID:     actorUUID,
+		Action:      action,
+		Details:     raw,
+	})
+	if err != nil {
+		slog.Warn("record issue activity failed",
+			"issue_id", uuidToString(issueID), "action", action, "error", err)
+		return
+	}
+	h.publish(protocol.EventActivityCreated, uuidToString(workspaceID), actorType, actorID, map[string]any{
+		"issue_id": uuidToString(issueID),
+		"entry": map[string]any{
+			"type":       "activity",
+			"id":         uuidToString(activity.ID),
+			"actor_type": actorType,
+			"actor_id":   actorID,
+			"action":     activity.Action,
+			"details":    json.RawMessage(raw),
+			"created_at": timestampToString(activity.CreatedAt),
+		},
+	})
+}
+
+const maxPropertyActivityValueRunes = 120
+
+func truncateActivityRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:max]) + "…"
+}
+
+// propertyActivityDetails formats a custom property mutation into a compact
+// activity_log details object (never persisting raw 16KB blobs).
+func propertyActivityDetails(def db.IssueProperty, op string, rawValue []byte) map[string]any {
+	details := map[string]any{
+		"property_id":   uuidToString(def.ID),
+		"property_name": def.Name,
+		"property_type": def.Type,
+		"op":            op,
+	}
+	if op != "set" || len(rawValue) == 0 {
+		return details
+	}
+	switch def.Type {
+	case "text", "url", "date":
+		var s string
+		if json.Unmarshal(rawValue, &s) == nil {
+			details["value"] = truncateActivityRunes(s, maxPropertyActivityValueRunes)
+		}
+	case "multi_text", "multi_url":
+		var items []string
+		if json.Unmarshal(rawValue, &items) == nil {
+			details["value"] = truncateActivityRunes(strings.Join(items, ", "), maxPropertyActivityValueRunes)
+		}
+	case "number":
+		var n float64
+		if json.Unmarshal(rawValue, &n) == nil {
+			details["value"] = strconv.FormatFloat(n, 'f', -1, 64)
+		}
+	case "checkbox":
+		var b bool
+		if json.Unmarshal(rawValue, &b) == nil {
+			if b {
+				details["value"] = "true"
+			} else {
+				details["value"] = "false"
+			}
+		}
+	case "select":
+		var optID string
+		if json.Unmarshal(rawValue, &optID) == nil {
+			name := optID
+			for _, opt := range parsePropertyConfig(def.Config).Options {
+				if opt.ID == optID {
+					name = opt.Name
+					break
+				}
+			}
+			details["value"] = truncateActivityRunes(name, maxPropertyActivityValueRunes)
+		}
+	case "multi_select":
+		var optIDs []string
+		if json.Unmarshal(rawValue, &optIDs) == nil {
+			namesByID := make(map[string]string)
+			for _, opt := range parsePropertyConfig(def.Config).Options {
+				namesByID[opt.ID] = opt.Name
+			}
+			names := make([]string, 0, len(optIDs))
+			for _, id := range optIDs {
+				if name, ok := namesByID[id]; ok {
+					names = append(names, name)
+				} else {
+					names = append(names, id)
+				}
+			}
+			details["value"] = truncateActivityRunes(strings.Join(names, ", "), maxPropertyActivityValueRunes)
+		}
+	case "actor", "multi_actor":
+		if refs, err := issueproperty.ActorRefsInValue(def.Type, rawValue); err == nil && len(refs) > 0 {
+			encoded := make([]map[string]string, 0, len(refs))
+			for _, ref := range refs {
+				encoded = append(encoded, map[string]string{"type": ref.Kind, "id": ref.ID})
+			}
+			details["actor_refs"] = encoded
+		}
+	}
+	return details
 }

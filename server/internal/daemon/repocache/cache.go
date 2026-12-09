@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
+	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
@@ -946,6 +947,10 @@ type WorktreeParams struct {
 	// unpushed commits. Without it, an existing checkout that holds work or is
 	// already on this task's branch is kept as it is.
 	Fresh bool
+	// WorkspacesRoot is the daemon's workspaces root directory, used to locate
+	// lockfile-matched sibling worktree donors for copy-on-write dependency
+	// materialization on newly created checkouts.
+	WorkspacesRoot string
 }
 
 // WorktreeResult describes a successfully created worktree.
@@ -1130,6 +1135,10 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 			return nil, context.Cause(ctx)
 		}
 
+		if result.Kept == "" {
+			c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath)
+		}
+
 		result.FetchError = fetchErr
 		c.logCheckoutReady("repo checkout: isolated checkout ready", params.RepoURL, baseRef, result)
 		return result, nil
@@ -1190,6 +1199,8 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		return nil, context.Cause(ctx)
 	}
 
+	c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath)
+
 	c.logger.Info("repo checkout: worktree created",
 		"url", params.RepoURL,
 		"path", worktreePath,
@@ -1202,6 +1213,56 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		BranchName: actualBranch,
 		FetchError: fetchErr,
 	}, nil
+}
+
+// materializeWorktreeDeps populates configured gitignored dependencies/caches
+// (`.multica/worktree.toml` or `.worktreeinclude`) into a freshly created
+// worktree. CoW paths are cloned from a lockfile-matched sibling worktree of
+// the same repository in WorkspacesRoot; explicit shared paths link to the
+// daemon-managed `<barePath>.shared` directory when present.
+func (c *Cache) materializeWorktreeDeps(ctx context.Context, params WorktreeParams, barePath, dirName, worktreePath string) {
+	cfg, err := worktreemat.LoadConfig(worktreePath)
+	if err != nil || cfg.IsEmpty() {
+		return
+	}
+
+	var cowSource string
+	if params.WorkspacesRoot != "" && len(cfg.Cow) > 0 {
+		cowSource = worktreemat.FindSiblingDonor(params.WorkspacesRoot, params.WorkspaceID, dirName, worktreePath, cfg.Cow)
+	}
+
+	var sharedSource string
+	if len(cfg.Shared) > 0 {
+		candidate := barePath + ".shared"
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			sharedSource = candidate
+		}
+	}
+
+	if cowSource == "" && sharedSource == "" {
+		return
+	}
+
+	res, matErr := worktreemat.Materialize(ctx, worktreemat.MaterializeOptions{
+		WorktreeDir:     worktreePath,
+		CowSourceDir:    cowSource,
+		SharedSourceDir: sharedSource,
+		Logger:          c.logger,
+	})
+	if matErr != nil {
+		return
+	}
+	if len(res.Cloned) > 0 || len(res.Copied) > 0 || len(res.Linked) > 0 || len(res.BudgetExceeded) > 0 {
+		c.logger.Info("repo checkout: materialized worktree paths",
+			"url", params.RepoURL,
+			"path", worktreePath,
+			"donor", cowSource,
+			"cloned", len(res.Cloned),
+			"copied", len(res.Copied),
+			"linked", len(res.Linked),
+			"budget_exceeded", len(res.BudgetExceeded),
+		)
+	}
 }
 
 // logCheckoutReady logs how CreateWorktree left an existing or isolated

@@ -696,6 +696,7 @@ export async function prefetchIssuePage(
     qc.prefetchQuery(issueTimelineOptions(issueId)),
     runs && qc.prefetchQuery(issueTasksOptions(issueId)),
     qc.prefetchQuery(childIssuesOptions(wsId, issueId)),
+    qc.prefetchQuery(issueAttachmentsOptions(issueId)),
   ]);
 }
 
