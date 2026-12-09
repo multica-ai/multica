@@ -9,7 +9,7 @@ import {
 import { IssueFlowCard } from "../../workflows/issue-flow-card";
 import { IssueAppRequests } from "../../common/app-requests";
 import { useStatusLabel } from "../utils/status-label";
-import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
+import { activityLabels, latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
@@ -1856,11 +1856,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
     const COALESCE_MS = 2 * 60 * 1000;
     const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed", "wakeup_checkin"]);
-    // Duplicate marks name a different issue on every row.
+    // Actions that name a distinct target or audit trail item must not overwrite each other.
     const NEVER_COALESCE_ACTIONS = new Set([
       "squad_leader_evaluated",
       "squad_handoff",
       "wakeup_created",
+      "wakeup_enabled",
+      "wakeup_disabled",
+      "wakeup_deleted",
       "wakeup_triggered",
       "wakeup_timed_out",
       "wakeup_paused",
@@ -1868,6 +1871,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       "duplicate_unmarked",
       "duplicate_added",
       "duplicate_removed",
+      "project_changed",
+      "parent_changed",
+      "stage_changed",
+      "blocker_added",
+      "blocker_removed",
+      "pr_linked",
+      "pr_unlinked",
+      "property_changed",
+      "task_cancelled",
+      "task_rerun",
+      "task_reassigned",
     ]);
     // Unanchored runs keep their enqueue-time slot while working, then use
     // the published reply's time or the run's end time.
@@ -1890,6 +1904,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
             Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
         ) {
+          if (entry.action === "label_added" || entry.action === "label_removed") {
+            const merged = [...activityLabels(prev)];
+            for (const item of activityLabels(entry)) {
+              const dup = merged.some((m) => (item.id && m.id ? m.id === item.id : m.name === item.name));
+              if (!dup) merged.push(item);
+            }
+            coalesced[coalesced.length - 1] = {
+              ...entry,
+              details: { ...(entry.details ?? {}), labels: merged },
+              coalesced_count: merged.length,
+            };
+            continue;
+          }
           coalesced[coalesced.length - 1] = { ...entry, coalesced_count: (prev.coalesced_count ?? 1) + 1 };
           continue;
         }
