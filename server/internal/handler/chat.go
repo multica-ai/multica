@@ -2083,6 +2083,13 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if cancelled.Task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), wsUUID, cancelled.Task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(cancelled.Task.ID),
+			"agent_id": uuidToString(cancelled.Task.AgentID),
+		})
+	}
+
 	resp := CancelTaskByUserResponse{
 		AgentTaskResponse: taskToResponse(cancelled.Task, workspaceID),
 	}
