@@ -400,6 +400,18 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
   );
 }
 
+it("hands the caller's skills to the `/` picker", () => {
+  const skills = [{ id: "s1", name: "review-patch", description: "" }];
+  renderInput({ slashSkills: skills });
+  expect(editorProps.last?.enableSlashCommands).toBe(true);
+  expect(editorProps.last?.slashSkills).toBe(skills);
+});
+
+it("has no `/` picker when the caller passes no skills (Agent Builder)", () => {
+  renderInput({ draftKeyOverride: "agent-builder:builder-session" });
+  expect(editorProps.last?.enableSlashCommands).toBe(false);
+});
+
 describe("ChatInput annotations", () => {
   const key = "chat:session-1" as const;
   const annotation = {
