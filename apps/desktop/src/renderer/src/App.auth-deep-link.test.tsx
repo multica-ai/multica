@@ -105,7 +105,7 @@ vi.mock("@multica/ui/components/common/multica-icon", () => ({
 }));
 vi.mock("@multica/ui/components/ui/sonner", () => ({ Toaster: () => null }));
 vi.mock("sonner", () => ({ toast: { error: state.toastError } }));
-vi.mock("@multica/views/locales", () => ({ RESOURCES: { en: { auth: enAuth } } }));
+vi.mock("./platform/locale-resources", () => ({ useLocaleResources: () => ({ en: { auth: enAuth } }) }));
 
 vi.mock("./pages/login", () => ({
   DesktopLoginPage: () => <div data-testid="login-page" />,

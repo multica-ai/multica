@@ -35,7 +35,7 @@ import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
 import { captureEvent } from "@multica/core/analytics";
 import { AppearanceSync } from "@multica/views/common/appearance-sync";
 import { MotionProvider } from "@multica/views/common/motion-provider";
-import { RESOURCES } from "@multica/views/locales";
+import { useLocaleResources } from "./platform/locale-resources";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
 import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
@@ -577,10 +577,7 @@ export default function App() {
     [systemLocale],
   );
   const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
-  const resources = useMemo(
-    () => ({ [locale]: RESOURCES[locale] }),
-    [locale],
-  );
+  const resources = useLocaleResources(locale);
 
   // Keep <html lang> in sync with the resolved locale (index.html hardcodes
   // "en"). Drives the lang-scoped Japanese CJK font override and a11y.
@@ -610,6 +607,8 @@ export default function App() {
     });
   }, [localeAdapter, locale]);
 
+  if (runtimeConfigResult.ok && !resources) return null;
+
   return (
     <MotionProvider>
       <ThemeProvider>
@@ -627,7 +626,7 @@ export default function App() {
             }
             identity={identity}
             locale={locale}
-            resources={resources}
+            resources={resources!}
             localeAdapter={localeAdapter}
           >
             <DesktopAuthSessionBridge />
