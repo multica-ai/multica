@@ -3,7 +3,7 @@ import { ICON_LIBRARY_IMPORT_PATTERNS } from "@multica/eslint-config/base";
 import { NO_FULL_PAGE_NAVIGATION } from "@multica/eslint-config/full-page-navigation";
 import noApiInZustandStore from "@multica/eslint-config/no-api-in-zustand-store";
 
-// Package boundary (AGENTS.md): core is headless and runs unchanged in web,
+// Package boundary: core is headless and runs unchanged in web,
 // desktop and SSR. No UI libraries, no react-dom, no next/*, no Web Storage
 // globals and no process.env outside tests — tests may stub env and storage.
 
