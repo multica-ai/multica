@@ -17,6 +17,7 @@ import {
   useShortcut,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
+import { UI_SPRING_PANEL } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 
 export const rightSidebarPanelMotionProps = {
@@ -26,13 +27,6 @@ export const rightSidebarPanelMotionProps = {
 
 const RIGHT_SIDEBAR_PANEL_TRANSITION_MS = 220;
 const RIGHT_SIDEBAR_PANEL_SETTLE_MS = RIGHT_SIDEBAR_PANEL_TRANSITION_MS + 80;
-
-const rightSidebarTransition = {
-  type: "spring",
-  stiffness: 420,
-  damping: 38,
-  mass: 0.8,
-} as const;
 
 export function getAnimatedRightSidebarInitialOpen(
   defaultOpen: boolean,
@@ -137,6 +131,7 @@ export function AnimatedRightSidebar({
   return (
     <motion.div
       animate={{ opacity: open ? 1 : 0, x: open ? 0 : 12 }}
+      inert={!open}
       // `relative` makes this scroller the containing block of absolutely
       // positioned descendants (`sr-only` labels in the execution log, etc.).
       // Without it they resolve against an ancestor outside the scroller:
@@ -149,7 +144,7 @@ export function AnimatedRightSidebar({
         className,
       )}
       initial={false}
-      transition={motionEnabled && !reduceMotion ? rightSidebarTransition : { duration: 0 }}
+      transition={motionEnabled && !reduceMotion ? UI_SPRING_PANEL : { duration: 0 }}
     >
       <div className={contentClassName}>{children}</div>
     </motion.div>

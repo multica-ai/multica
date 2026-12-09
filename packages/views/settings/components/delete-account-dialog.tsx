@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
@@ -32,6 +32,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui/input-otp";
 import { Label } from "@multica/ui/components/ui/label";
 import { AlertTriangle, Loader2 } from "@multica/ui/icons";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useLogout } from "../../auth";
@@ -404,17 +405,6 @@ function StepBody({
   children: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
-  const innerRef = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number | "auto">("auto");
-  const [resizing, setResizing] = useState(false);
-
-  useLayoutEffect(() => {
-    const inner = innerRef.current;
-    if (!inner) return;
-    const observer = new ResizeObserver(() => setHeight(inner.offsetHeight));
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, [reduceMotion]);
 
   useLayoutEffect(() => {
     if (reduceMotion) onShown(step);
@@ -422,23 +412,13 @@ function StepBody({
 
   if (reduceMotion) return <div data-delete-account-body>{children}</div>;
   return (
-    <motion.div
-      data-delete-account-body
-      initial={false}
-      animate={{ height }}
-      transition={{ duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
-      onAnimationStart={() => setResizing(true)}
-      onAnimationComplete={() => setResizing(false)}
-      className={cn(resizing && "overflow-hidden")}
-    >
-      <div ref={innerRef}>
-        <AnimatePresence mode="wait" initial={false}>
-          <StepPane key={step} step={step} onShown={onShown}>
-            {children}
-          </StepPane>
-        </AnimatePresence>
-      </div>
-    </motion.div>
+    <AnimatedHeight data-delete-account-body>
+      <AnimatePresence mode="wait" initial={false}>
+        <StepPane key={step} step={step} onShown={onShown}>
+          {children}
+        </StepPane>
+      </AnimatePresence>
+    </AnimatedHeight>
   );
 }
 
