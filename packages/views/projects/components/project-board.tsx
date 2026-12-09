@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -33,6 +33,10 @@ import { ProjectLeadPicker } from "./project-lead-picker";
 import { ProjectRowActions } from "./project-row-actions";
 import { ProjectDate, projectDueState } from "./project-date";
 import { getProjectProgress } from "./project-issue-metrics";
+import {
+  createIssueDropAnimation,
+  ISSUE_DRAG_OVERLAY_CLASS,
+} from "../../issues/components/drag-drop-animation";
 
 const COLUMN_WIDTH = 280;
 const CARD_WIDTH = COLUMN_WIDTH - 16 - 8;
@@ -78,16 +82,25 @@ export function ProjectBoard({
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
   );
   const [active, setActive] = useState<Project | null>(null);
+  const skipDropAnimationRef = useRef(false);
+  const dropAnimation = useMemo(
+    () => createIssueDropAnimation(skipDropAnimationRef),
+    [],
+  );
   const restoreScrollRef = useRestoredScrollRef("project-board");
 
   const handleDragStart = (event: DragStartEvent) => {
+    skipDropAnimationRef.current = false;
     setActive((event.active.data.current as DragData | undefined)?.project ?? null);
   };
   const handleDragEnd = (event: DragEndEvent) => {
     setActive(null);
     const data = event.active.data.current as DragData | undefined;
     const target = event.over?.id;
-    if (!data || typeof target !== "string" || target === data.columnKey) return;
+    if (!data || typeof target !== "string" || target === data.columnKey) {
+      skipDropAnimationRef.current = true;
+      return;
+    }
     onMove(data.project, target);
   };
 
@@ -97,7 +110,10 @@ export function ProjectBoard({
       collisionDetection={collisionDetection}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
-      onDragCancel={() => setActive(null)}
+      onDragCancel={() => {
+        skipDropAnimationRef.current = true;
+        setActive(null);
+      }}
     >
       <div
         ref={restoreScrollRef}
@@ -120,12 +136,9 @@ export function ProjectBoard({
           </ProjectBoardColumnView>
         ))}
       </div>
-      <DragOverlay dropAnimation={null}>
+      <DragOverlay dropAnimation={dropAnimation}>
         {active ? (
-          <div
-            style={{ width: CARD_WIDTH }}
-            className="rotate-1 cursor-grabbing opacity-90 shadow-floating shadow-black/10"
-          >
+          <div style={{ width: CARD_WIDTH }} className={ISSUE_DRAG_OVERLAY_CLASS}>
             <ProjectBoardCardContent project={active} onUpdate={() => {}} />
           </div>
         ) : null}

@@ -62,6 +62,7 @@ import { StatusHeading } from "./status-heading";
 import { InfiniteScrollSentinel } from "./infinite-scroll-sentinel";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { AppLink } from "../../navigation";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { VirtuosoSeed } from "../../common/virtuoso-seed";
@@ -1733,7 +1734,10 @@ function DraggableSwimLane({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:bg-accent/70"
         >
           <ChevronRight
-            className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${isCollapsed ? "" : "rotate-90"}`}
+            className={cn(
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
+              !isCollapsed && "rotate-90",
+            )}
           />
           {lane.parentIssue && (
             <StatusIcon
@@ -1780,7 +1784,7 @@ function DraggableSwimLane({
         )}
       </div>
       {/* Cells row — each cell mirrors a BoardColumn body */}
-      {!isCollapsed && (
+      <PanelDisclosure open={!isCollapsed}>
         <div style={gridStyle}>
           {sortedStatuses.map((status) => {
             const cId = cellId(lane.key, status);
@@ -1808,7 +1812,7 @@ function DraggableSwimLane({
             );
           })}
         </div>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }

@@ -121,6 +121,10 @@ import {
 } from "../../layout/panel-nav";
 import { TREE_ROW_BUTTON_CLASS } from "../../layout/panels/sidebar-tree";
 import { useDragClickGuard } from "../../layout/use-drag-click-guard";
+import {
+  createIssueDropAnimation,
+  ISSUE_DRAG_OVERLAY_CLASS,
+} from "../../issues/components/drag-drop-animation";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import {
@@ -181,7 +185,7 @@ const FOLDER_LOCATED_CLASS =
   "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
 
 const DRAG_OVERLAY_CLASS =
-  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground shadow-menu ring-1 ring-surface-border";
+  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
 
 const DOC_SORTS: {
   value: DocTreeSort;
@@ -784,10 +788,17 @@ export function DocTree() {
     [folders, expandedSet],
   );
 
+  const skipDropAnimationRef = useRef(false);
+  const dropAnimation = useMemo(
+    () => createIssueDropAnimation(skipDropAnimationRef),
+    [],
+  );
+
   const onDragStart = useCallback(
     (event: DragStartEvent) => {
       const item = (event.active.data.current as { item?: Item } | undefined)?.item ?? null;
       if (!item) return;
+      skipDropAnimationRef.current = false;
       armClickGuard();
       const startEvent = event.activatorEvent;
       if (startEvent && "clientY" in startEvent && typeof startEvent.clientY === "number") {
@@ -813,6 +824,7 @@ export function DocTree() {
   );
 
   const onDragCancel = useCallback(() => {
+    skipDropAnimationRef.current = true;
     releaseClickGuard();
     clearSpringExpand();
     dragStartPointerYRef.current = null;
@@ -829,7 +841,10 @@ export function DocTree() {
       dragStartPointerYRef.current = null;
       setDragged(null);
       setDropIntent(null);
-      if (!activeItem || !intent) return;
+      if (!activeItem || !intent) {
+        skipDropAnimationRef.current = true;
+        return;
+      }
 
       const onError = (error: unknown) => {
         toast.error(error instanceof Error ? error.message : t(($) => $.errors.move));
@@ -840,6 +855,7 @@ export function DocTree() {
 
       if (intent.kind === "into") {
         if (sourceVis !== targetVis) {
+          skipDropAnimationRef.current = true;
           if (targetVis === "private" && !canReclaim(activeItem.item)) {
             toast.error(t(($) => $.errors.move));
             return;
@@ -877,7 +893,10 @@ export function DocTree() {
         targetId: intent.targetId,
         placement: intent.kind,
       });
-      if (!orderedIds) return;
+      if (!orderedIds) {
+        skipDropAnimationRef.current = true;
+        return;
+      }
       if (targetParentId) setFolderExpanded(targetParentId, true);
       if (sort !== "manual") setSort("manual");
       reorderTree
@@ -1402,9 +1421,9 @@ export function DocTree() {
               </PanelSection>
             </>
           )}
-          <DragOverlay dropAnimation={null}>
+          <DragOverlay dropAnimation={dropAnimation}>
             {dragged && (
-              <div className={DRAG_OVERLAY_CLASS}>
+              <div className={cn(DRAG_OVERLAY_CLASS, ISSUE_DRAG_OVERLAY_CLASS)}>
                 {dragged.kind === "folder" ? (
                   <Folder className="size-4 shrink-0 text-muted-foreground" />
                 ) : (
