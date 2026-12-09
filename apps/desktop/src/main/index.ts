@@ -109,6 +109,10 @@ import {
   parseAuthSessionUserId,
 } from "../shared/auth-session";
 import {
+  APP_CONNECT_CALLBACK_CHANNEL,
+  parseAppConnectDeepLink,
+} from "../shared/app-connect-deep-link";
+import {
   MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
   MainRendererMessageQueue,
   NEW_WINDOW_SHORTCUT_CHANNEL,
@@ -200,6 +204,7 @@ function freezeBreadcrumbPath(): string {
 
 const mainWindows = new MainWindowRegistry<BrowserWindow>();
 const issueWindows = new Set<BrowserWindow>();
+const issueWindowPaths = new WeakMap<BrowserWindow, string>();
 const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
   (window) => {
     issueWindows.delete(window);
@@ -417,6 +422,30 @@ function handleDeepLink(url: string): void {
     if (parsed.hostname === "invite") {
       const id = parsed.pathname.replace(/^\//, "");
       if (id) dispatchToMainRenderer("invite:open", decodeURIComponent(id));
+      return;
+    }
+
+    // multica://apps/callback?app_connected=<slug>&return_to=<path>
+    if (parsed.hostname === "apps" && parsed.pathname === "/callback") {
+      const callback = parseAppConnectDeepLink(url);
+      if (!callback) return;
+      const returnPath = callback.returnTo?.split("?")[0] ?? null;
+      if (returnPath) {
+        for (const issueWindow of issueWindows) {
+          if (
+            !issueWindow.isDestroyed() &&
+            issueWindowPaths.get(issueWindow) === returnPath
+          ) {
+            focusWindow(issueWindow);
+            issueWindow.webContents.send(APP_CONNECT_CALLBACK_CHANNEL, callback);
+            return;
+          }
+        }
+      }
+      const target = callback.workspaceSlug
+        ? mainWindows.findByWorkspace(callback.workspaceSlug)
+        : null;
+      dispatchToMainRenderer(APP_CONNECT_CALLBACK_CHANNEL, callback, target);
       return;
     }
 
@@ -751,6 +780,7 @@ function createIssueWindow(context: IssueWindowContext): void {
   });
 
   issueWindows.add(window);
+  issueWindowPaths.set(window, context.path);
   authSessionCoordinator.registerIssueWindow(window);
   window.on("closed", () => {
     issueWindows.delete(window);
