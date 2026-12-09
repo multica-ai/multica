@@ -55,7 +55,7 @@ it("introduces Docs on an empty workspace and creates the first doc", async () =
 
   fireEvent.click(screen.getByRole("button", { name: "New doc" }));
   await waitFor(() => expect(push).toHaveBeenCalledWith("/docs/first"));
-  expect(apiMock.createDoc).toHaveBeenCalledWith(expect.objectContaining({ title: "", folderId: null }));
+  expect(apiMock.createDoc).toHaveBeenCalledWith(expect.objectContaining({ title: "", folderId: null }), { workspaceId: "ws" });
 });
 
 it("lists the top level once anything exists", () => {
@@ -86,7 +86,7 @@ it("offers to fill an empty folder instead of saying there are no docs", async (
 
   fireEvent.click(screen.getByRole("button", { name: "New doc" }));
   await waitFor(() => expect(push).toHaveBeenCalledWith("/docs/new"));
-  expect(apiMock.createDoc).toHaveBeenCalledWith(expect.objectContaining({ folderId: "specs" }));
+  expect(apiMock.createDoc).toHaveBeenCalledWith(expect.objectContaining({ folderId: "specs" }), { workspaceId: "ws" });
 });
 
 it("says a folder link is gone and leads back to Docs", () => {

@@ -28,7 +28,7 @@ function useDocTreeCache() {
 export function useCreateDoc() {
   const { qc, wsId, update } = useDocTreeCache();
   return useMutation({
-    mutationFn: (data: CreateDocRequest) => api.createDoc(data),
+    mutationFn: (data: CreateDocRequest) => api.createDoc(data, { workspaceId: wsId }),
     onSuccess: (doc) => {
       qc.invalidateQueries({ queryKey: docKeys.all(wsId) });
       qc.setQueryData(docKeys.detail(wsId, doc.id), doc);

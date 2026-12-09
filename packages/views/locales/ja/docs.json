@@ -5,7 +5,10 @@
   "actions": {
     "new": "新規",
     "new_doc": "新規ドキュメント",
+    "import_markdown": "Markdown をインポート…",
     "new_folder": "新規フォルダ",
+    "export_markdown": "Markdown をエクスポート",
+    "export_folder": "フォルダーを ZIP でエクスポート",
     "rename": "名前を変更",
     "move": "移動...",
     "delete": "削除",
@@ -16,6 +19,9 @@
     "open_folder": "フォルダーを開く"
   },
   "errors": {
+    "archive_size": "フォルダーが大きすぎます。サブフォルダーごとにエクスポートしてください。",
+    "export": "エクスポートできませんでした。対象を開き直して再試行してください。",
+    "markdown_file": "UTF-8 の Markdown ファイル（.md または .markdown）を選択してください。",
     "move": "項目を移動できませんでした",
     "delete": "項目を削除できませんでした",
     "save": "変更を保存できませんでした"

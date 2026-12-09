@@ -5,7 +5,10 @@
   "actions": {
     "new": "Nuevo",
     "new_doc": "Nuevo documento",
+    "import_markdown": "Importar Markdown…",
     "new_folder": "Nueva carpeta",
+    "export_markdown": "Exportar Markdown",
+    "export_folder": "Exportar carpeta como ZIP",
     "rename": "Renombrar",
     "move": "Mover a...",
     "delete": "Eliminar",
@@ -16,6 +19,9 @@
     "open_folder": "Abrir carpeta"
   },
   "errors": {
+    "archive_size": "Esta carpeta es demasiado grande. Exporta las subcarpetas por separado.",
+    "export": "No se pudo exportar el elemento. Vuelve a abrirlo e inténtalo de nuevo.",
+    "markdown_file": "Selecciona un archivo Markdown en UTF-8 (.md o .markdown).",
     "move": "No se pudo mover el elemento",
     "delete": "No se pudo eliminar el elemento",
     "save": "No se pudieron guardar los cambios"
