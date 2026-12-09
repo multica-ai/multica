@@ -31,6 +31,7 @@ type LocalFontsStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
 interface LocalFontsState {
   status: LocalFontsStatus;
   families: string[];
+  allFamilies: string[];
   load: () => Promise<void>;
 }
 
@@ -71,6 +72,7 @@ function makeHanProbe(): ((family: string) => boolean) | null {
 export const useLocalCjkFonts = create<LocalFontsState>()((set, get) => ({
   status: queryLocalFonts() ? "idle" : "unavailable",
   families: [],
+  allFamilies: [],
   load: async () => {
     const { status } = get();
     if (status === "loading" || status === "ready") return;
@@ -83,11 +85,10 @@ export const useLocalCjkFonts = create<LocalFontsState>()((set, get) => ({
     try {
       const fonts = await query();
       const probe = makeHanProbe();
-      const families = [...new Set(fonts.map((font) => font.family))]
+      const allFamilies = [...new Set(fonts.map((font) => font.family))]
         .filter((family) => isLocalFont(`local:${family}`))
-        .filter((family) => (probe ? probe(family) : true))
         .sort((a, b) => a.localeCompare(b));
-      set({ status: "ready", families });
+      set({ status: "ready", allFamilies, families: probe ? allFamilies.filter(probe) : allFamilies });
     } catch {
       set({ status: "error" });
     }
