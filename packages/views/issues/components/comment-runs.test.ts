@@ -343,6 +343,39 @@ describe("groupCommentRuns", () => {
   });
 });
 
+describe("run steers", () => {
+  const root = comment("root");
+  const run = task("run", { trigger_comment_id: root.id, delivered_comment_ids: [root.id] });
+  const steer = (id: string, overrides: Partial<TimelineEntry> = {}) => comment(id, {
+    parent_id: root.id,
+    content: `steer ${id}`,
+    supplements: [{ task_id: run.id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }],
+    ...overrides,
+  });
+
+  it("collects only delivered messages for each run, in timeline order", () => {
+    const first = steer("first");
+    const pending = steer("pending", { supplements: [{ task_id: run.id, agent_id: "agent", status: "pending" }] });
+    const other = steer("other", { supplements: [{ task_id: "other-run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }] });
+    const second = steer("second", { actor_type: "agent", actor_id: "lead" });
+    const [placed] = groupCommentRuns([run], [root, first, pending, other, second]).get(root.id)!;
+    expect(placed!.steers).toEqual([
+      { id: "first", actorType: "member", actorId: "user", content: "steer first", deliveredAt: "2026-09-07T00:01:00Z" },
+      { id: "second", actorType: "agent", actorId: "lead", content: "steer second", deliveredAt: "2026-09-07T00:01:00Z" },
+    ]);
+  });
+
+  it("keeps a thread's runs when its steers are unchanged and replaces them when one is edited", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const unrelated = comment("unrelated", { created_at: "2026-09-07T00:05:00Z" });
+    expect(groupCommentRuns([run], [root, first, unrelated], previous).get(root.id)).toBe(previous.get(root.id));
+    const edited = groupCommentRuns([run], [root, { ...first, content: "edited" }], previous).get(root.id);
+    expect(edited).not.toBe(previous.get(root.id));
+    expect(edited?.[0]?.steers?.[0]?.content).toBe("edited");
+  });
+});
+
 describe("commentRunOutput", () => {
   it("only exposes the completed daemon deliverable and tolerates response drift", () => {
     expect(commentRunOutput(task("r", { status: "completed", result: { comment: "Done" } }))).toBe("Done");
