@@ -6,6 +6,7 @@
     "incomplete": "接続設定が不完全です。管理者にサーバーの公開 URL の設定を依頼してください。"
   },
   "avatar_upload": {
+    "workspace_images": "ワークスペースのアバター",
     "change": "アバターを変更",
     "remove": "削除",
     "select_image": "画像ファイルを選択してください。",

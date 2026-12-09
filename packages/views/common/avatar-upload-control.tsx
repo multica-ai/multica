@@ -2,6 +2,8 @@
 
 import { Suspense, lazy, useRef, useState } from "react";
 import { Bot, Camera, ImagePlus, Loader2, Type, Users, X } from "@multica/ui/icons";
+import { useQuery } from "@tanstack/react-query";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useFileUpload } from "@multica/core/hooks/use-file-upload";
@@ -44,6 +46,8 @@ interface AvatarUploadControlProps {
   name?: string;
   /** Pixel width and height of the avatar. Defaults to 64. */
   size?: number;
+  /** Offer images used by agents visible in this workspace. */
+  agentWorkspaceId?: string;
   disabled?: boolean;
   /**
    * Fires with the uploaded file URL after a successful crop + upload. The
@@ -75,6 +79,60 @@ interface AvatarUploadControlProps {
   onClear?: () => void;
   className?: string;
   ariaLabel?: string;
+}
+
+function WorkspaceAvatarChoices({
+  workspaceId,
+  value,
+  onSelect,
+}: {
+  workspaceId: string;
+  value: string | null;
+  onSelect: (url: string) => void;
+}) {
+  const { t } = useT("common");
+  const { data: agents } = useQuery(agentListOptions(workspaceId));
+  const images = new Map<string, string>();
+  for (const agent of agents ?? []) {
+    const url = agent.avatar_url;
+    if (url && !images.has(url) && isUploadedAvatar(url)) {
+      images.set(url, agent.name);
+    }
+  }
+  if (!images.size) return null;
+
+  const label = t(($) => $.avatar_upload.workspace_images);
+  return (
+    <div role="group" aria-label={label} className="border-t p-1">
+      <p className="px-1.5 py-1 text-caption font-medium text-muted-foreground">{label}</p>
+      <div className="grid max-h-32 grid-cols-8 gap-0.5 overflow-y-auto">
+        {Array.from(images, ([url, name]) => (
+          <button
+            key={url}
+            type="button"
+            aria-label={name}
+            title={name}
+            aria-pressed={value === url}
+            onClick={() => onSelect(url)}
+            className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <img src={resolvePublicFileUrl(url) ?? undefined} alt="" loading="lazy" className="size-6 rounded-avatar object-cover" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Both public object URLs and the signed avatar route end in the upload key.
+function isUploadedAvatar(url: string): boolean {
+  if (!url.startsWith("/") && !/^https?:\/\//i.test(url)) return false;
+  try {
+    const { pathname } = new URL(url, "https://avatar.invalid");
+    return /\/(?:workspaces|users)\/[^/]+\/[^/]+\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(pathname);
+  } catch {
+    return false;
+  }
 }
 
 function initialsOf(name: string): string {
@@ -148,6 +206,7 @@ export function AvatarUploadControl({
   variant,
   name = "",
   size = 64,
+  agentWorkspaceId,
   disabled = false,
   onUploaded,
   onEmojiSelected,
@@ -175,7 +234,7 @@ export function AvatarUploadControl({
   const hasAvatar = !!emoji || hasImage;
   const emojiEnabled = !!onEmojiSelected;
   // Any alternative to an image turns the click into a menu.
-  const menuEnabled = emojiEnabled || textIconEnabled;
+  const menuEnabled = emojiEnabled || textIconEnabled || !!agentWorkspaceId;
 
   const openFileDialog = () => fileInputRef.current?.click();
 
@@ -246,18 +305,19 @@ export function AvatarUploadControl({
   // so the change is already visible.
   const changeLabel = ariaLabel ?? t(($) => $.avatar_upload.change);
 
-  const handleEmojiSelected = async (picked: string) => {
+  const saveChoice = async (save: () => void | Promise<unknown>) => {
     closePicker();
     setPreviewError(false);
     setBusy(true);
     try {
-      await persistedByCaller(() =>
-        onEmojiSelected?.(formatAvatarEmoji(picked)),
-      );
+      await persistedByCaller(save);
     } finally {
       setBusy(false);
     }
   };
+
+  const handleEmojiSelected = (picked: string) =>
+    saveChoice(() => onEmojiSelected?.(formatAvatarEmoji(picked)));
 
   const avatarButton = (
     <button
@@ -366,6 +426,13 @@ export function AvatarUploadControl({
                   )}
                 </div>
 
+                {pickerOpen && agentWorkspaceId && (
+                  <WorkspaceAvatarChoices
+                    workspaceId={agentWorkspaceId}
+                    value={value}
+                    onSelect={(url) => saveChoice(() => onUploaded(url))}
+                  />
+                )}
                 {emojiEnabled && (
                   <>
                     <Separator />

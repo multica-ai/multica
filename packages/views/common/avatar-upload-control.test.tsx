@@ -2,8 +2,10 @@
 
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithI18n } from "../test/i18n";
 
+const listAgents = vi.hoisted(() => vi.fn());
 const uploadMock = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -14,7 +16,7 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@multica/core/api", () => ({
-  api: { getBaseUrl: () => "https://api.test" },
+  api: { listAgents, getBaseUrl: () => "https://api.test" },
 }));
 
 vi.mock("@multica/core/hooks/use-file-upload", () => ({
@@ -101,6 +103,38 @@ function uploadImage(container: HTMLElement) {
 }
 
 describe("AvatarUploadControl", () => {
+  it("reuses a visible workspace image once and leaves a failed save retryable", async () => {
+    const url = "/api/avatars/test/workspaces/garden/seedling.png";
+    listAgents.mockResolvedValue([
+      { name: "Seedling", avatar_url: url },
+      { name: "Duplicate", avatar_url: url },
+      { name: "Flower", avatar_url: "emoji:🌷" },
+      { name: "External", avatar_url: "https://example.test/profile.jpg" },
+    ]);
+    const save = vi.fn().mockRejectedValueOnce(new Error("save failed")).mockResolvedValue(undefined);
+    const client = new QueryClient();
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AvatarUploadControl variant="agent" value={null} agentWorkspaceId="garden" onUploaded={save} />
+      </QueryClientProvider>,
+    );
+    expect(listAgents).not.toHaveBeenCalled();
+    openPicker();
+    const choice = await screen.findByRole("button", { name: "Seedling" });
+    expect(listAgents).toHaveBeenCalledWith({ workspace_id: "garden", include_archived: true });
+    for (const name of ["Duplicate", "Flower", "External"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    fireEvent.click(choice);
+    await waitFor(() => expect(save).toHaveBeenCalledWith(url));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change avatar" }).hasAttribute("disabled")).toBe(false));
+    openPicker();
+    fireEvent.click(await screen.findByRole("button", { name: "Seedling" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(uploadMock).not.toHaveBeenCalled();
+    client.clear();
+  });
+
   // Without an emoji handler the control keeps its original single-purpose
   // shape: one click, one file dialog, no menu in between.
   it("goes straight to the file dialog when emoji is not offered", () => {
