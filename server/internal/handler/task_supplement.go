@@ -735,7 +735,27 @@ func (h *Handler) publishCommentSupplementUpdate(ctx context.Context, workspaceI
 	if err != nil {
 		return
 	}
-	resp := commentToResponse(comment, nil, nil)
+	// Clients replace their cached comment with this payload, so it carries the
+	// comment's reactions and attachments, not just the receipts.
+	var reactions []ReactionResponse
+	if rows, err := h.Queries.ListReactionsByCommentIDs(ctx, []pgtype.UUID{commentID}); err == nil {
+		for _, rx := range rows {
+			reactions = append(reactions, reactionToResponse(rx))
+		}
+	} else {
+		slog.Warn("load reactions for comment supplement update failed", "error", err, "comment_id", uuidToString(commentID))
+	}
+	var attachments []AttachmentResponse
+	if rows, err := h.Queries.ListAttachmentsByCommentIDs(ctx, db.ListAttachmentsByCommentIDsParams{
+		Column1: []pgtype.UUID{commentID}, WorkspaceID: workspaceID,
+	}); err == nil {
+		for _, a := range rows {
+			attachments = append(attachments, h.attachmentToResponse(a, attachmentURLModeSigned))
+		}
+	} else {
+		slog.Warn("load attachments for comment supplement update failed", "error", err, "comment_id", uuidToString(commentID))
+	}
+	resp := commentToResponse(comment, reactions, attachments)
 	applyCommentSupplements(&resp, h.listCommentSupplements(ctx, workspaceID, []pgtype.UUID{commentID})[uuidToString(commentID)])
 	h.publish(protocol.EventCommentUpdated, uuidToString(workspaceID), "system", "", map[string]any{"comment": resp})
 }

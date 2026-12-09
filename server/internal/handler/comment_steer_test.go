@@ -446,4 +446,22 @@ func TestCreateCommentSteersWithAttachments(t *testing.T) {
 	if !strings.Contains(claimed.Content, "![](/api/attachments/"+unreferenced+"/download)") {
 		t.Fatalf("unreferenced attachment gained no inline reference: %q", claimed.Content)
 	}
+
+	// The receipt update re-broadcasts the whole comment; clients replace their
+	// cached copy with it, so it must keep the comment's attachments.
+	rec := newCommentEventRecorder()
+	testutil.Call(t, rec.h.AckTaskSupplement, withURLParams(
+		newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}),
+		"taskId", f.taskID, "commentId", created.ID)).Want(http.StatusOK)
+	if len(rec.events) != 1 || rec.events[0].Type != protocol.EventCommentUpdated {
+		t.Fatalf("ack events = %+v, want one comment:updated", rec.events)
+	}
+	broadcast := rec.events[0].Payload.(map[string]any)["comment"].(CommentResponse)
+	got := map[string]bool{}
+	for _, a := range broadcast.Attachments {
+		got[a.ID] = true
+	}
+	if len(broadcast.Attachments) != 2 || !got[referenced] || !got[unreferenced] {
+		t.Fatalf("comment:updated attachments = %+v, want the posted pair", broadcast.Attachments)
+	}
 }
