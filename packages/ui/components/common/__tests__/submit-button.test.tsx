@@ -96,4 +96,38 @@ describe("ReactionBar", () => {
       expect(screen.getAllByRole("button")).toHaveLength(1);
     });
   });
+
+  it("anchors popLayout exits inside a relative container and marks exiting pills inert", async () => {
+    const reactions = [
+      { id: "r1", actor_type: "member", actor_id: "u1", emoji: "👍" },
+      { id: "r2", actor_type: "member", actor_id: "u1", emoji: "🔥" },
+    ];
+    const { container, rerender } = render(
+      <ReducedMotionProvider value={false}>
+        <ReactionBar
+          reactions={reactions}
+          currentUserId="u1"
+          onToggle={vi.fn()}
+          getActorName={() => "Alice"}
+          showPicker={false}
+        />
+      </ReducedMotionProvider>,
+    );
+    expect(container.firstElementChild?.className).toContain("relative");
+    const thumbsWrapper = screen.getByRole("button", { name: /👍/ }).parentElement;
+    expect(thumbsWrapper).not.toHaveAttribute("inert");
+
+    rerender(
+      <ReducedMotionProvider value={false}>
+        <ReactionBar
+          reactions={[reactions[1]!]}
+          currentUserId="u1"
+          onToggle={vi.fn()}
+          getActorName={() => "Alice"}
+          showPicker={false}
+        />
+      </ReducedMotionProvider>,
+    );
+    expect(thumbsWrapper).toHaveAttribute("inert");
+  });
 });

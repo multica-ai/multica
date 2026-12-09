@@ -147,15 +147,19 @@ export function ErrorsTab({
         <KpiCard
           label={t(($) => $.errors.kpi_rate_label, { days })}
           value={
-            totals.total > 0 ? (
-              <NumberFlow
-                value={(totals.failed / totals.total) * 100}
-                locales={locales}
-                suffix="%"
-                format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
-                aria-label={formatRate(totals.failed, totals.total)}
-              />
-            ) : (
+            totals.total > 0 ? (() => {
+              const pct = (totals.failed / totals.total) * 100;
+              const digits = pct > 0 && pct < 10 ? 1 : 0;
+              return (
+                <NumberFlow
+                  value={pct}
+                  locales={locales}
+                  suffix="%"
+                  format={{ minimumFractionDigits: digits, maximumFractionDigits: digits }}
+                  aria-label={formatRate(totals.failed, totals.total)}
+                />
+              );
+            })() : (
               formatRate(totals.failed, totals.total)
             )
           }

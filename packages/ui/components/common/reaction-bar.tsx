@@ -1,5 +1,6 @@
 "use client";
 
+import type { Ref } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -45,11 +46,13 @@ function groupReactions(reactions: ReactionItem[], currentUserId?: string): Grou
 }
 
 function ReactionPill({
+  ref,
   group,
   onToggle,
   getActorName,
   reduceMotion,
 }: {
+  ref?: Ref<HTMLSpanElement>;
   group: GroupedReaction;
   onToggle: (emoji: string) => void;
   getActorName: (type: string, id: string) => string;
@@ -58,6 +61,7 @@ function ReactionPill({
   const isPresent = useIsPresent();
   return (
     <motion.span
+      ref={ref}
       layout={reduceMotion ? false : "position"}
       inert={!isPresent}
       initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
@@ -127,7 +131,7 @@ function ReactionBar({
   if (!showPicker && grouped.length === 0) return null;
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+    <div className={cn("relative flex flex-wrap items-center gap-1.5", className)}>
       <AnimatePresence initial={false} mode="popLayout">
         {grouped.map((g) => (
           <ReactionPill

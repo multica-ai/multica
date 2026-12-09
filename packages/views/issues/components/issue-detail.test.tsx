@@ -4434,10 +4434,10 @@ describe("IssueDetail (shared)", () => {
       );
 
       fireEvent.click(await screen.findByRole("checkbox", { name: "Select TES-11" }));
-      expect(await screen.findByText("1 selected")).toBeInTheDocument();
+      expect(await screen.findByRole("toolbar", { name: "1 selected" })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("checkbox", { name: "Select all sub-issues" }));
-      expect(await screen.findByText("2 selected")).toBeInTheDocument();
+      expect(await screen.findByRole("toolbar", { name: "2 selected" })).toBeInTheDocument();
       expect(screen.getByRole("checkbox", { name: "Select TES-12" })).toBeChecked();
     });
 

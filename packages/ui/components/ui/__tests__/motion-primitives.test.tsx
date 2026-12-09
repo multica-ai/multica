@@ -64,10 +64,11 @@ describe("P0 motion & tactile UI primitives", () => {
 
     const swThumb = slotClasses("switch-thumb");
     expect(swThumb).toContain("transition-[translate,scale,background-color]");
+    expect(swThumb).toContain("group-data-disabled/switch:scale-100");
     expect(swThumb).toContain("motion-reduce:transition-none");
 
     const checkbox = slotClasses("checkbox");
-    expect(checkbox).toContain("active:scale-90");
+    expect(checkbox).toContain("active:not-data-disabled:scale-90");
     expect(checkbox).toContain("motion-reduce:transition-none");
 
     const btn = buttonVariants().split(/\s+/);

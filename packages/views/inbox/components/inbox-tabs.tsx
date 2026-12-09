@@ -138,13 +138,9 @@ export function InboxTabs({
                 </span>
                 <span data-tab-label className={cn("flex min-w-0 items-center overflow-hidden", !active && "w-0 opacity-0")}>
                   <span className="truncate px-0.5">{labels[id]}</span>
-                  {id !== "inbox" && count > 0 && (
-                    <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} className={cn(countClass, "ml-0.5 pr-0.5")} />
-                  )}
+                  {id !== "inbox" && count > 0 && <span className={cn(countClass, "ml-0.5 pr-0.5")}>{count}</span>}
                 </span>
-                {id === "inbox" && count > 0 && (
-                  <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} className={cn(countClass, active ? "px-0.5" : "ml-1")} />
-                )}
+                {id === "inbox" && count > 0 && <span className={cn(countClass, active ? "px-0.5" : "ml-1")}>{count}</span>}
               </>
             ) : (
               <>
