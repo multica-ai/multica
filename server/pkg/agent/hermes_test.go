@@ -815,9 +815,37 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 	cases := []struct {
 		name    string
 		options string
+		title   string // toolCall.title; defaults to an ordinary write approval
 		wantErr bool   // true → JSON-RPC error reply, no outcome
 		wantID  string // expected selected optionId when wantErr == false
 	}{
+		{
+			// Kimi Code forwards AskUserQuestion as a permission request whose
+			// answer options are all kind=allow_once plus a reject_once "Skip"
+			// (packages/acp-server/src/question.ts). Auto-granting would pick
+			// options[0] and hand the agent a fabricated user answer
+			// (GitHub multica#12366); a question must be skipped instead.
+			name:    "kimi question selects skip, never an answer",
+			title:   "AskUserQuestion",
+			options: `[{"optionId":"q0_opt_0","name":"Delete the branch","kind":"allow_once"},{"optionId":"q0_opt_1","name":"Keep it","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			wantID:  "q0_skip",
+		},
+		{
+			// The question shape is recognised by its option ids even if the
+			// tool title changes.
+			name:    "kimi question recognised by option ids",
+			title:   "Which branch?",
+			options: `[{"optionId":"q0_opt_0","name":"main","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			wantID:  "q0_skip",
+		},
+		{
+			// A question with no offered skip must still never be answered:
+			// protocol error, which the agent treats as dismissed.
+			name:    "question without skip errors",
+			title:   "AskUserQuestion",
+			options: `[{"optionId":"q0_opt_0","name":"A","kind":"allow_once"},{"optionId":"q0_opt_1","name":"B","kind":"allow_once"}]`,
+			wantErr: true,
+		},
 		{
 			// Hermes edit-approval offers only these two and requires
 			// exactly "allow_once"; this is the multica#5300 regression
@@ -905,7 +933,11 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 				pending: make(map[int]*pendingRPC),
 			}
 
-			c.handleLine(`{"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"ses_1","options":` + tc.options + `,"toolCall":{"toolCallId":"tc_1","title":"write: reply.md","content":[]}}}`)
+			title := tc.title
+			if title == "" {
+				title = "write: reply.md"
+			}
+			c.handleLine(`{"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"ses_1","options":` + tc.options + `,"toolCall":{"toolCallId":"tc_1","title":"` + title + `","content":[]}}}`)
 
 			got := w.String()
 			var resp struct {

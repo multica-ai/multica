@@ -1655,14 +1655,33 @@ var acpSessionScopedOptionIDs = []string{"allow_session", "approve_for_session"}
 //  3. an offered single-use reject_once — deny just this action rather than
 //     reply "cancelled", which other ACP backends read as cancelling the
 //     whole prompt turn.
+//
+// A request that is really a user question (see isACPQuestionPermission)
+// skips steps 1–2: its allow_once options are answers, not grants, so
+// "approving" one would fabricate the user's choice (GitHub multica#12366).
 func selectACPPermissionOption(params json.RawMessage) (optionID string, grant bool, ok bool) {
 	var p struct {
-		Options []acpPermissionOption `json:"options"`
+		Options  []acpPermissionOption `json:"options"`
+		ToolCall struct {
+			Title string `json:"title"`
+		} `json:"toolCall"`
 	}
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return "", false, false
 		}
+	}
+
+	// 0. A user question: nobody is attached to answer it, so never pick an
+	//    answer. Skip it via the offered reject_once, else return a protocol
+	//    error (the agent reads both as "dismissed without answering").
+	if isACPQuestionPermission(p.ToolCall.Title, p.Options) {
+		for _, opt := range p.Options {
+			if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindRejectOnce) {
+				return opt.OptionID, false, true
+			}
+		}
+		return "", false, false
 	}
 
 	// 1. A known session-scoped grant id, if actually offered with a grant kind.
@@ -1690,6 +1709,32 @@ func selectACPPermissionOption(params json.RawMessage) (optionID string, grant b
 	// 4. Nothing safely selectable (empty, malformed, permanent-only, or
 	//    reject_always-only). Signal the caller to return a protocol error.
 	return "", false, false
+}
+
+// acpQuestionOptionIDPattern matches the option ids Kimi Code gives the
+// answers and the skip of a question it forwards over
+// session/request_permission ("q0_opt_1", "q0_skip"; see kimi-code
+// packages/acp-server/src/question.ts).
+var acpQuestionOptionIDPattern = regexp.MustCompile(`^q\d+_(opt_\d+|skip)$`)
+
+// isACPQuestionPermission reports whether a session/request_permission is an
+// AskUserQuestion-style question rather than a tool approval. ACP has no
+// dedicated question method, so agents without elicitation support reuse the
+// permission request and mark every answer kind=allow_once. Recognised by the
+// tool title or by Kimi Code's option-id shape.
+func isACPQuestionPermission(title string, options []acpPermissionOption) bool {
+	if strings.EqualFold(strings.TrimSpace(title), "AskUserQuestion") {
+		return true
+	}
+	if len(options) == 0 {
+		return false
+	}
+	for _, opt := range options {
+		if !acpQuestionOptionIDPattern.MatchString(opt.OptionID) {
+			return false
+		}
+	}
+	return true
 }
 
 // isACPGrantKind reports whether an ACP PermissionOptionKind grants the
