@@ -55,7 +55,7 @@ Research / RES-12 / Run - 2 / reports / findings.csv
 
 ## 在自托管实例中启用 [#self-hosted-setup]
 
-1. 在 Google Cloud 项目中启用 Google Drive API，创建类型为 **Web 应用** 的 OAuth 客户端，注册与 Web 应用完全一致的回调地址，例如 `https://app.example.com/google-drive/callback`。
+1. 在 Google Cloud 项目中启用 Google Drive API，创建类型为 **Web 应用** 的 OAuth 客户端，注册与 Web 应用完全一致的回调地址，例如 `https://app.example.com/oauth/drive`。
 2. 在 **Google Auth Platform → Branding** 配置授权页面。应用名称和支持邮箱来自 OAuth 客户端所属的 Google Cloud 项目。集成请求受限权限 `https://www.googleapis.com/auth/drive`，配置访问前可查看 [Google Drive 权限说明](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。
 3. 在后端设置四个 [Google Drive 环境变量](/environment-variables#google-drive)。使用 Docker Compose 时，将变量写入部署环境，再执行 `docker compose -f docker-compose.selfhost.yml up -d backend`。保留加密密钥，后端需要它读取已保存的授权。
 4. 在工作区设置中连接文件夹。

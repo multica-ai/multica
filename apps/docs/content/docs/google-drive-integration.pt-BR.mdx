@@ -52,7 +52,7 @@ Se o Google Drive não conseguir abrir a pasta com acesso de gravação, confira
 
 ## Ativar em uma instalação própria [#self-hosted-setup]
 
-1. Ative a API do Google Drive no projeto do Google Cloud. Crie um cliente OAuth do tipo **Aplicativo da Web** e registre a URL de callback exata, como `https://app.example.com/google-drive/callback`.
+1. Ative a API do Google Drive no projeto do Google Cloud. Crie um cliente OAuth do tipo **Aplicativo da Web** e registre a URL de callback exata, como `https://app.example.com/oauth/drive`.
 2. Configure a tela de consentimento em **Google Auth Platform → Branding**. O nome do aplicativo e o e-mail de suporte vêm do projeto ao qual o cliente OAuth pertence. A integração solicita o escopo restrito `https://www.googleapis.com/auth/drive`. Consulte os [escopos da API do Google Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
 3. Defina as quatro [variáveis de ambiente do Google Drive](/environment-variables#google-drive) no backend. Em uma implantação com Docker Compose, execute `docker compose -f docker-compose.selfhost.yml up -d backend`. Mantenha a chave de criptografia para que o backend consiga ler as autorizações salvas.
 4. Conecte a pasta nas configurações do espaço de trabalho.

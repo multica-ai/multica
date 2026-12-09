@@ -52,7 +52,7 @@ Research / RES-12 / Run - 2 / reports / findings.csv
 
 ## 자체 호스팅 배포에서 활성화 [#self-hosted-setup]
 
-1. Google Cloud 프로젝트에서 Google Drive API를 활성화합니다. **웹 애플리케이션** 유형의 OAuth 클라이언트를 만들고 `https://app.example.com/google-drive/callback`과 같이 정확한 콜백 URL을 등록합니다.
+1. Google Cloud 프로젝트에서 Google Drive API를 활성화합니다. **웹 애플리케이션** 유형의 OAuth 클라이언트를 만들고 `https://app.example.com/oauth/drive`과 같이 정확한 콜백 URL을 등록합니다.
 2. **Google Auth Platform → Branding**에서 동의 화면을 구성합니다. 앱 이름과 지원 이메일은 OAuth 클라이언트를 소유한 프로젝트의 설정을 사용합니다. 연동에는 제한 범위 `https://www.googleapis.com/auth/drive`가 필요합니다. [Google Drive OAuth 범위 안내](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)를 확인하세요.
 3. 백엔드에 네 가지 [Google Drive 환경 변수](/environment-variables#google-drive)를 설정합니다. Docker Compose를 사용한다면 `docker compose -f docker-compose.selfhost.yml up -d backend`를 실행합니다. 저장된 승인을 읽으려면 암호화 키를 보관해야 합니다.
 4. 워크스페이스 설정에서 폴더를 연결합니다.

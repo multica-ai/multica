@@ -71,7 +71,7 @@ Changes take effect after restarting the backend / compose stack. The web UI rea
 
 Each deployment supplies a Google OAuth client for the Drive integration. The Google Cloud project that owns this client controls the app name and support email shown on Google's consent screen. Configure those fields under **Google Auth Platform → Branding** in the owning project. A Multica-operated deployment can use a Multica-owned project, and a self-hosted deployment can use a project owned by its operator. [Google OAuth branding setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid#configure_your_oauth_consent_screen)
 
-1. Enable the Google Drive API and create an OAuth client of type **Web application** in that project. Register the exact public web origin followed by `/google-drive/callback` as an authorized redirect URI, such as `https://app.example.com/google-drive/callback`.
+1. Enable the Google Drive API and create an OAuth client of type **Web application** in that project. Register the exact public web origin followed by `/oauth/drive` as an authorized redirect URI, such as `https://app.example.com/oauth/drive`.
 2. Set these values in the deployment's server environment. For Docker Compose, use the host's `.env` or secret store.
 
    | Variable | Value |

@@ -55,7 +55,7 @@ If Google Drive cannot open the folder with write access, check the folder URL o
 
 ## Enable on a self-hosted deployment [#self-hosted-setup]
 
-1. Enable the Google Drive API in your Google Cloud project. Create an OAuth client of type **Web application** and register your web app’s exact callback URL, such as `https://app.example.com/google-drive/callback`.
+1. Enable the Google Drive API in your Google Cloud project. Create an OAuth client of type **Web application** and register your web app’s exact callback URL, such as `https://app.example.com/oauth/drive`.
 2. Configure the consent screen in **Google Auth Platform → Branding**. The owning Google Cloud project supplies the app name and support email. The integration requests the restricted `https://www.googleapis.com/auth/drive` scope. Review [Google’s Drive scope guidance](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) when configuring access.
 3. Set the four [Google Drive environment variables](/environment-variables#google-drive) on the backend. For Docker Compose, save them in the deployment’s environment and run `docker compose -f docker-compose.selfhost.yml up -d backend`. Keep the encryption key persistent so the backend can read saved authorizations.
 4. Open the workspace settings and connect a folder.

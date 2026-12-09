@@ -52,7 +52,7 @@ Research / RES-12 / Run - 2 / reports / findings.csv
 
 ## セルフホスト環境で有効にする [#self-hosted-setup]
 
-1. Google Cloud プロジェクトで Google Drive API を有効にします。**ウェブ アプリケーション** の OAuth クライアントを作成し、`https://app.example.com/google-drive/callback` のように正確なコールバック URL を登録します。
+1. Google Cloud プロジェクトで Google Drive API を有効にします。**ウェブ アプリケーション** の OAuth クライアントを作成し、`https://app.example.com/oauth/drive` のように正確なコールバック URL を登録します。
 2. **Google Auth Platform → Branding** で同意画面を設定します。アプリ名とサポートメールアドレスは OAuth クライアントを所有するプロジェクトの設定が使われます。連携では制限付きスコープ `https://www.googleapis.com/auth/drive` が必要です。[Google Drive のスコープ](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)を参照してください。
 3. バックエンドに 4 つの [Google Drive 環境変数](/environment-variables#google-drive)を設定します。Docker Compose では `docker compose -f docker-compose.selfhost.yml up -d backend` を実行します。保存済みの認証情報を読み込むため、暗号化キーを保持します。
 4. ワークスペース設定でフォルダを接続します。

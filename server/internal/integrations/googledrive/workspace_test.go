@@ -85,7 +85,7 @@ func TestGoogleDriveWorkspaceAuthorization(t *testing.T) {
 			})
 		},
 	}
-	service, err := NewWorkspaceService(store, box, "app", "secret", "https://multica.test/google-drive/callback", nil)
+	service, err := NewWorkspaceService(store, box, "app", "secret", "https://multica.test/oauth/drive", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

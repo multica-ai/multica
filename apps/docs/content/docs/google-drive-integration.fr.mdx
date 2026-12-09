@@ -52,7 +52,7 @@ Si le dossier ne s’ouvre pas en écriture, vérifiez son URL ou son identifian
 
 ## Activer sur une instance auto-hébergée [#self-hosted-setup]
 
-1. Activez l’API Google Drive. Créez un client OAuth de type **Application Web** et enregistrez l’URL de rappel exacte, par exemple `https://app.example.com/google-drive/callback`.
+1. Activez l’API Google Drive. Créez un client OAuth de type **Application Web** et enregistrez l’URL de rappel exacte, par exemple `https://app.example.com/oauth/drive`.
 2. Dans **Google Auth Platform → Branding**, configurez l’écran d’autorisation. Le projet Google Cloud du client OAuth définit le nom de l’application et l’adresse d’assistance. L’intégration demande l’autorisation restreinte `https://www.googleapis.com/auth/drive`. Consultez les [autorisations de l’API Google Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
 3. Définissez les quatre [variables d’environnement Google Drive](/environment-variables#google-drive) sur le serveur. Avec Docker Compose, relancez le service avec `docker compose -f docker-compose.selfhost.yml up -d backend`. Conservez la clé de chiffrement pour relire les autorisations enregistrées.
 4. Connectez le dossier depuis les paramètres de l’espace de travail.

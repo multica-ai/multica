@@ -56,7 +56,7 @@ func TestGoogleDriveSquadHandoffBetweenWorkdirs(t *testing.T) {
 	}
 	objects := map[string]drivefake.Object{"team": drivefake.Folder("team", "Shared SEO", "")}
 	google := &http.Client{Transport: drivefake.Transport(objects)}
-	drive, err := googledrive.NewWorkspaceService(pool, box, "local-app", "local-secret", "http://localhost/google-drive/callback", google)
+	drive, err := googledrive.NewWorkspaceService(pool, box, "local-app", "local-secret", "http://localhost/oauth/drive", google)
 	if err != nil {
 		t.Fatal(err)
 	}
