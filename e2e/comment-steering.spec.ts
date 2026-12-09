@@ -105,7 +105,7 @@ for (const provider of ["codex", "pi"]) {
 // steer matrix is covered by the @multica/views component tests and the Go
 // handler tests (receipt, metadata, reference injection). This spec is the
 // end-to-end contract proof against a real server.
-test("a comment with an attachment steers the running turn", async (_, testInfo) => {
+test("a comment with an attachment steers the running turn", async () => {
   test.setTimeout(120_000);
   const api = await createTestApi();
   const db = new pg.Client(process.env.DATABASE_URL);
