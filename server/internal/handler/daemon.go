@@ -2690,6 +2690,7 @@ func (h *Handler) finalizeClaimDelivery(
 			// can never leak stale user context to the daemon.
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
+			response.RuntimeOwnerID = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -2716,6 +2717,9 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
+		}
+		if response != nil {
+			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
@@ -4543,6 +4547,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if ws.Context.Valid {
 			resp.WorkspaceContext = ws.Context.String
 		}
+		resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
+		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
+			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
@@ -4664,12 +4672,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// installed daemons as well as current ones. Direct trigger authors remain
 	// available separately through trigger_author_*.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	if resp.Attribution != nil && resp.Attribution.Initiator != nil {
+		resp.AccountableUserID = resp.Attribution.Initiator.ID
+	}
 	if resp.Attribution != nil && resp.Attribution.Originator != nil {
 		originator := resp.Attribution.Originator
 		resp.InitiatorType = "member"
 		resp.InitiatorID = originator.ID
 		resp.InitiatorName = originator.Name
 		resp.InitiatorEmail = originator.Email
+		resp.InitiatorGitHubLogin = originator.GitHubLogin
+		resp.InitiatorGitName = originator.GitName
+		resp.InitiatorGitEmail = originator.GitEmail
 	}
 
 	return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, nil

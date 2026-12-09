@@ -147,6 +147,36 @@ func BuildOnBehalfOfBlock(name, email string) string {
 	return b.String()
 }
 
+// BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
+// so commits and PRs follow the workspace's chosen identity model without
+// polluting the cached runtime brief prefix (MUL-10855).
+func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
+	if mode != "bot" {
+		return ""
+	}
+	safeAgent := sanitizeNameForBriefMarkdown(agentName)
+	if safeAgent == "" {
+		safeAgent = "Multica Agent"
+	}
+	var b strings.Builder
+	b.WriteString("## Managed Git Identity\n\n")
+	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically — do not override `user.name` or `user.email`.\n", safeAgent)
+	var parts []string
+	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
+	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: @%s", strings.TrimPrefix(login, "@")))
+	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
+	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
+	}
+	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
+		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
+	}
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	return b.String()
+}
+
 // writeWorkspaceContext emits the workspace-level system prompt configured
 // by the workspace owner. Trailing whitespace is stripped.
 func writeWorkspaceContext(b *strings.Builder, ctx TaskContextForEnv) {

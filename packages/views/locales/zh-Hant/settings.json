@@ -986,6 +986,38 @@
         "submit": "永久刪除帳號",
         "deleting": "正在刪除..."
       }
+    },
+    "git_identity": {
+      "section_title": "Git 身分",
+      "section_description": "當智能體代你提交程式碼和建立 PR 時，用於將你標註為協作者並關聯 GitHub 帳號。",
+      "github_label": "GitHub",
+      "status_connected": "已關聯",
+      "status_not_connected": "未關聯",
+      "github_connect_hint": "關聯後自動同步使用者名稱與隱私信箱（noreply），PR 溯源可直達你的帳號並計入貢獻。",
+      "github_connect": "關聯 GitHub",
+      "github_connecting": "正在開啟...",
+      "github_sync": "同步",
+      "github_disconnect": "中斷",
+      "github_disconnecting": "中斷中...",
+      "co_author_label": "提交協作者署名",
+      "customize": "自訂",
+      "done_customizing": "完成",
+      "manual_label": "手動設定提交署名",
+      "manual_hint": "使用 GitLab、自建 Git 或暫不授權 GitHub 時，可手動填寫提交名稱與信箱。",
+      "manual_action": "填寫",
+      "git_name_label": "Git 提交名稱",
+      "git_name_hint": "寫入 Co-authored-by 的顯示名稱。",
+      "git_name_placeholder": "你的姓名",
+      "git_email_label": "Git 提交信箱",
+      "git_email_hint": "請填寫你在程式碼託管平台綁定的信箱（不會自動沿用 Multica 登入信箱）。",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "最終署名預覽",
+      "toast_connected": "已關聯 GitHub 身分",
+      "toast_disconnected": "已中斷 GitHub 身分",
+      "toast_connect_failed": "關聯 GitHub 身分失敗",
+      "toast_disconnect_failed": "中斷 GitHub 身分失敗",
+      "toast_not_configured": "目前部署未設定 GitHub 整合",
+      "toast_save_failed": "儲存 Git 身分失敗"
     }
   },
   "notifications": {
@@ -1237,7 +1269,8 @@
       "bad_workspace": "找不到此次連線的工作區。請開啟目標工作區，從設定 → 程式碼重試。",
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
       "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
-    }
+    },
+    "feature_co_author_bot_description": "託管 Bot 模式下智能體擔任 commit 主作者，自動附加觸發者的 Co-authored-by 署名（未綁定身分或無人值守任務時省略）。"
   },
   "vcs": {
     "section_title": "自託管 Git",
@@ -1843,7 +1876,22 @@
   "code": {
     "hosting_title": "程式碼託管",
     "pr_linking_title": "PR 與任務聯動",
-    "github_actions": "GitHub 操作"
+    "github_actions": "GitHub 操作",
+    "agent_git_identity": {
+      "section_title": "智能體 Git 身分",
+      "section_description": "控制智能體推送程式碼與建立 PR 時使用的身分。既有工作區升級後預設保留相容模式，可隨時一鍵切換。",
+      "bot_label": "託管 Bot 身分（multica[bot]）",
+      "bot_badge": "推薦",
+      "bot_description": "已連接 GitHub App 的儲存庫在本機與雲端統一由 multica[bot] 推送與建立 PR；Commit 由智能體擔任主作者，觸發者寫入 Co-authored-by。",
+      "host_label": "沿用執行節點本機身分",
+      "host_badge": "相容模式",
+      "host_description": "維持既有行為，使用執行任務的本機 Git 設定與憑證。適合尚未調整儲存庫 CLA 或審查規則的團隊平滑過渡。",
+      "upgrade_title": "可升級至託管 Bot 身分",
+      "upgrade_description": "在本機與雲端統一由 multica[bot] 執行推送與 PR，避免共享節點跨人觸發時署名與憑證錯位，隨時可切回。",
+      "upgrade_action": "一鍵切換",
+      "toast_updated": "已更新智能體 Git 身分模式",
+      "toast_failed": "更新智能體 Git 身分模式失敗"
+    }
   },
   "channels": {
     "breadcrumb": "路徑",
