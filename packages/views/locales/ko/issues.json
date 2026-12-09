@@ -781,7 +781,11 @@
     "wakeup_disabled": "깨우기 규칙을 비활성화했습니다: {{condition}} · {{agent}} 깨우기",
     "wakeup_disabled_scheduled": "{{agent}}의 깨우기 규칙을 비활성화했습니다: {{condition}}",
     "wakeup_deleted": "깨우기 규칙을 삭제했습니다: {{condition}} · {{agent}} 깨우기",
-    "wakeup_deleted_scheduled": "{{agent}}의 깨우기 규칙을 삭제했습니다: {{condition}}"
+    "wakeup_deleted_scheduled": "{{agent}}의 깨우기 규칙을 삭제했습니다: {{condition}}",
+    "commented": "댓글을 남겼습니다",
+    "commented_preview": "댓글을 남겼습니다: {{preview}}",
+    "replied": "답글을 남겼습니다",
+    "replied_preview": "답글을 남겼습니다: {{preview}}"
   },
   "comment": {
     "add_reaction": "반응 추가",

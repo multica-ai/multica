@@ -803,7 +803,11 @@
     "wakeup_disabled": "disabled wakeup: {{condition}} · wake {{agent}}",
     "wakeup_disabled_scheduled": "disabled wakeup for {{agent}}: {{condition}}",
     "wakeup_deleted": "deleted wakeup: {{condition}} · wake {{agent}}",
-    "wakeup_deleted_scheduled": "deleted wakeup for {{agent}}: {{condition}}"
+    "wakeup_deleted_scheduled": "deleted wakeup for {{agent}}: {{condition}}",
+    "commented": "commented",
+    "commented_preview": "commented: {{preview}}",
+    "replied": "replied",
+    "replied_preview": "replied: {{preview}}"
   },
   "comment": {
     "add_reaction": "Add reaction",

@@ -781,7 +781,11 @@
     "wakeup_disabled": "停用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
     "wakeup_disabled_scheduled": "為 {{agent}} 停用了喚醒規則：{{condition}}",
     "wakeup_deleted": "刪除了喚醒規則：{{condition}} · 喚醒 {{agent}}",
-    "wakeup_deleted_scheduled": "為 {{agent}} 刪除了喚醒規則：{{condition}}"
+    "wakeup_deleted_scheduled": "為 {{agent}} 刪除了喚醒規則：{{condition}}",
+    "commented": "發表了評論",
+    "commented_preview": "評論了：{{preview}}",
+    "replied": "回覆了評論",
+    "replied_preview": "回覆了：{{preview}}"
   },
   "comment": {
     "add_reaction": "新增表情回應",

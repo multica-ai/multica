@@ -846,7 +846,11 @@
     "wakeup_disabled": "отключил пробуждение: {{condition}} · разбудить {{agent}}",
     "wakeup_disabled_scheduled": "отключил пробуждение для {{agent}}: {{condition}}",
     "wakeup_deleted": "удалил пробуждение: {{condition}} · разбудить {{agent}}",
-    "wakeup_deleted_scheduled": "удалил пробуждение для {{agent}}: {{condition}}"
+    "wakeup_deleted_scheduled": "удалил пробуждение для {{agent}}: {{condition}}",
+    "commented": "оставил комментарий",
+    "commented_preview": "оставил комментарий: {{preview}}",
+    "replied": "ответил",
+    "replied_preview": "ответил: {{preview}}"
   },
   "comment": {
     "add_reaction": "Добавить реакцию",

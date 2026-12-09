@@ -803,7 +803,11 @@
     "wakeup_disabled": "desativou o despertar: {{condition}} · acordar {{agent}}",
     "wakeup_disabled_scheduled": "desativou o despertar para {{agent}}: {{condition}}",
     "wakeup_deleted": "excluiu o despertar: {{condition}} · acordar {{agent}}",
-    "wakeup_deleted_scheduled": "excluiu o despertar para {{agent}}: {{condition}}"
+    "wakeup_deleted_scheduled": "excluiu o despertar para {{agent}}: {{condition}}",
+    "commented": "comentou",
+    "commented_preview": "comentou: {{preview}}",
+    "replied": "respondeu",
+    "replied_preview": "respondeu: {{preview}}"
   },
   "comment": {
     "add_reaction": "Adicionar reação",

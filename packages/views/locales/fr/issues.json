@@ -803,7 +803,11 @@
     "wakeup_disabled": "a désactivé le réveil : {{condition}} · réveiller {{agent}}",
     "wakeup_disabled_scheduled": "a désactivé le réveil pour {{agent}} : {{condition}}",
     "wakeup_deleted": "a supprimé le réveil : {{condition}} · réveiller {{agent}}",
-    "wakeup_deleted_scheduled": "a supprimé le réveil pour {{agent}} : {{condition}}"
+    "wakeup_deleted_scheduled": "a supprimé le réveil pour {{agent}} : {{condition}}",
+    "commented": "a commenté",
+    "commented_preview": "a commenté : {{preview}}",
+    "replied": "a répondu",
+    "replied_preview": "a répondu : {{preview}}"
   },
   "comment": {
     "add_reaction": "Ajouter une réaction",

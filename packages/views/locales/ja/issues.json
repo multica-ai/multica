@@ -781,7 +781,11 @@
     "wakeup_disabled": "ウェイクアップを無効化しました：{{condition}} · {{agent}} を起動",
     "wakeup_disabled_scheduled": "{{agent}} のウェイクアップを無効化しました：{{condition}}",
     "wakeup_deleted": "ウェイクアップを削除しました：{{condition}} · {{agent}} を起動",
-    "wakeup_deleted_scheduled": "{{agent}} のウェイクアップを削除しました：{{condition}}"
+    "wakeup_deleted_scheduled": "{{agent}} のウェイクアップを削除しました：{{condition}}",
+    "commented": "コメントしました",
+    "commented_preview": "コメントしました：{{preview}}",
+    "replied": "返信しました",
+    "replied_preview": "返信しました：{{preview}}"
   },
   "comment": {
     "add_reaction": "リアクションを追加",

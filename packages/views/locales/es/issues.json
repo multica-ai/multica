@@ -782,7 +782,11 @@
     "wakeup_disabled": "desactivó la regla de activación: {{condition}} · activar a {{agent}}",
     "wakeup_disabled_scheduled": "desactivó la regla para {{agent}}: {{condition}}",
     "wakeup_deleted": "eliminó la regla de activación: {{condition}} · activar a {{agent}}",
-    "wakeup_deleted_scheduled": "eliminó la regla para {{agent}}: {{condition}}"
+    "wakeup_deleted_scheduled": "eliminó la regla para {{agent}}: {{condition}}",
+    "commented": "comentó",
+    "commented_preview": "comentó: {{preview}}",
+    "replied": "respondió",
+    "replied_preview": "respondió: {{preview}}"
   },
   "comment": {
     "add_reaction": "Añadir reacción",

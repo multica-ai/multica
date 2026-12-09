@@ -10,6 +10,7 @@ import {
   Folder,
   GitBranch,
   GitPullRequest,
+  MessageSquare,
   RotateCcw,
   SlidersHorizontal,
   Square,
@@ -42,6 +43,7 @@ import {
 } from "./wakeup-activity";
 import { useWakeupText } from "./wakeup-presentation";
 import { InlineCommentRun } from "./inline-comment-run";
+import { commentPreview } from "./thread-minimap";
 import {
   resolveProcessGroupDisplay,
   sliceActivityStream,
@@ -589,13 +591,66 @@ export interface ActivityStreamBlockProps extends ProcessRowRenderContext {
   onShowOlder: () => void;
   expandedQuietStretches: ReadonlySet<string>;
   onToggleQuietStretch: (id: string, currentlyExpanded: boolean) => void;
+  onJumpToComment?: (commentId: string) => void;
+}
+
+function commentActivityExcerpt(entry: TimelineEntry): string {
+  const { title, body } = commentPreview(entry.content ?? "");
+  const combined = [title, body].filter(Boolean).join(" ").trim();
+  if (combined) return combined;
+  return entry.attachments?.[0]?.filename ?? "";
+}
+
+function CommentActivityRow({
+  entry,
+  ctx,
+  onJumpToComment,
+}: {
+  entry: TimelineEntry;
+  ctx: ProcessRowRenderContext;
+  onJumpToComment?: (commentId: string) => void;
+}) {
+  const actorName = entry.actor_name || ctx.getActorName(entry.actor_type, entry.actor_id);
+  const preview = commentActivityExcerpt(entry);
+  const isReply = Boolean(entry.parent_id);
+  const summaryText = preview
+    ? isReply
+      ? ctx.t(($) => $.activity.replied_preview, { preview })
+      : ctx.t(($) => $.activity.commented_preview, { preview })
+    : isReply
+      ? ctx.t(($) => $.activity.replied)
+      : ctx.t(($) => $.activity.commented);
+
+  return (
+    <button
+      type="button"
+      data-activity-comment-id={entry.id}
+      onClick={() => onJumpToComment?.(entry.id)}
+      className="group relative -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center rounded-md px-2 py-0.5 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <div className="relative z-10 mr-2 flex h-4 w-4 shrink-0 items-center justify-center rounded-xs bg-background transition-colors group-hover:bg-surface-hover">
+        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="shrink-0 font-medium text-foreground">{actorName}</span>
+        <span className="min-w-0 truncate">{summaryText}</span>
+        <span
+          className="ml-auto shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+          title={new Date(entry.created_at).toLocaleString(ctx.locale)}
+        >
+          {ctx.timeAgo(entry.created_at)}
+        </span>
+      </div>
+    </button>
+  );
 }
 
 /**
  * Flattened continuous process timeline for the Activity-only filter
- * (MUL-10723): removes comment-driven secondary folds, keeps 2+ consecutive
- * quiet-only runs aggregated, and caps initial display to the 20 most recent
- * rows with a single top "Show N more" control.
+ * (MUL-10723): removes comment-driven secondary folds, projects comments and
+ * replies as compact clickable timeline rows, keeps 2+ consecutive quiet-only
+ * runs aggregated, and caps initial display to the 20 most recent rows with a
+ * single top "Show N more" control.
  */
 export function ActivityStreamBlock({
   rows,
@@ -603,6 +658,7 @@ export function ActivityStreamBlock({
   onShowOlder,
   expandedQuietStretches,
   onToggleQuietStretch,
+  onJumpToComment,
   highlightedId,
   getActorName,
   resolveStatusLabel,
@@ -658,6 +714,16 @@ export function ActivityStreamBlock({
                   event={row.event}
                   wakeupText={wakeupText}
                   ctx={rowCtx}
+                />
+              );
+            }
+            if (row.kind === "comment") {
+              return (
+                <CommentActivityRow
+                  key={row.id}
+                  entry={row.entry}
+                  ctx={rowCtx}
+                  onJumpToComment={onJumpToComment}
                 />
               );
             }

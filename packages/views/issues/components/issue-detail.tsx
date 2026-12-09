@@ -1945,6 +1945,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => flattenGroups(timelineView.groups, expandedResolved),
     [timelineView.groups, expandedResolved],
   );
+  const activityCommentEntries = useMemo(
+    () =>
+      displayTimeline.filter(
+        (entry) => entry.type === "comment" && !isDeletedComment(entry) && entry.comment_type !== "system",
+      ),
+    [displayTimeline],
+  );
   const { discussionCount, processEventCount } = useMemo(() => {
     let discussion = 0;
     let processEvents = 0;
@@ -1962,8 +1969,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     for (const item of allItems) {
       if (item.kind === "activity-group") events.push(...item.events);
     }
-    return buildActivityOnlyStream(events);
-  }, [allItems]);
+    return buildActivityOnlyStream(events, activityCommentEntries);
+  }, [allItems, activityCommentEntries]);
+  const activityTabCount = processEventCount + activityCommentEntries.length;
   const items = useMemo<TimelineItem[]>(() => {
     if (effectiveTimelineFilter === "all") return allItems;
     if (effectiveTimelineFilter === "comments") {
@@ -3869,6 +3877,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onShowOlder={() => setShowOlderActivityStream(true)}
           expandedQuietStretches={expandedActivityIds}
           onToggleQuietStretch={toggleActivityBlock}
+          onJumpToComment={jumpToPinnedComment}
           highlightedId={highlightedId}
           getActorName={getActorName}
           resolveStatusLabel={resolveStatusLabel}
@@ -4591,7 +4600,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       [
                         { value: "all" as const, label: t(($) => $.timeline.filter_all), count: null },
                         { value: "comments" as const, label: t(($) => $.timeline.filter_comments), count: discussionCount },
-                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: processEventCount },
+                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: activityTabCount },
                       ] as const
                     ).map((tab) => {
                       const active = effectiveTimelineFilter === tab.value;
