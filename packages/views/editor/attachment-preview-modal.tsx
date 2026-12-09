@@ -1778,7 +1778,7 @@ function PreviewContent({
             <DocumentSheet width="prose" onBackdropClick={onBackdropClick}>
               <ReadonlyContent
                 content={text}
-                className="px-10 py-8"
+                className="px-4 py-6 sm:px-10 sm:py-8"
                 attachments={source.kind === "full" ? [source.attachment] : []}
               />
             </DocumentSheet>
@@ -1888,11 +1888,11 @@ function DocumentSheet({
   children: ReactNode;
 }) {
   return (
-    <div className="h-full overflow-y-auto" onClick={onBackdropClick}>
+    <div className="h-full overflow-y-auto bg-background" onClick={onBackdropClick}>
       <div
         className={cn(
           "mx-auto min-h-full w-full rounded-t-lg bg-background text-foreground",
-          width === "prose" ? "max-w-3xl" : "max-w-5xl",
+          width === "prose" ? "max-w-[max(48rem,80%)]" : "max-w-full",
         )}
       >
         {children}
