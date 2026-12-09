@@ -4,18 +4,41 @@ import "context"
 
 type credentialContextKey struct{}
 
-// withPersonalAccessToken marks a request authenticated by a mul_ personal
-// access token. It is a context value rather than X-Actor-Source on purpose:
-// handlers treat any non-empty X-Actor-Source as a machine credential (see
-// requireInboxOwnerAccess), and a PAT must keep behaving like its human
-// everywhere except where a handler opts in to telling them apart.
-func withPersonalAccessToken(ctx context.Context) context.Context {
-	return context.WithValue(ctx, credentialContextKey{}, true)
+// PATAuth records the verified authorization attributes of a mul_ personal
+// access token authenticated on the current request.
+type PATAuth struct {
+	UserID      string
+	TokenPrefix string
+	Scopes      []string
+	WorkspaceID string
+}
+
+// WithPersonalAccessToken marks a request authenticated by a mul_ personal
+// access token and carries its scope and optional workspace binding.
+// It is stored in context rather than X-Actor-Source on regular REST routes
+// because handlers treat any non-empty X-Actor-Source as a machine credential
+// (see requireInboxOwnerAccess); the public MCP gateway additionally stamps
+// X-Actor-Source: mcp so external MCP traffic is always treated as a machine
+// credential.
+func WithPersonalAccessToken(ctx context.Context, pat PATAuth) context.Context {
+	return context.WithValue(ctx, credentialContextKey{}, pat)
+}
+
+func withPersonalAccessToken(ctx context.Context, pat PATAuth) context.Context {
+	return WithPersonalAccessToken(ctx, pat)
+}
+
+// PersonalAccessTokenFromContext returns the verified PAT metadata when the
+// request was authenticated with a mul_ personal access token.
+func PersonalAccessTokenFromContext(ctx context.Context) (PATAuth, bool) {
+	v, ok := ctx.Value(credentialContextKey{}).(PATAuth)
+	return v, ok
 }
 
 // IsPersonalAccessToken reports whether Auth authenticated this request with a
-// mul_ personal access token. Only Auth sets it, so clients cannot forge it.
+// mul_ personal access token. Only Auth / MCPAuth sets it, so clients cannot
+// forge it.
 func IsPersonalAccessToken(ctx context.Context) bool {
-	v, _ := ctx.Value(credentialContextKey{}).(bool)
-	return v
+	_, ok := ctx.Value(credentialContextKey{}).(PATAuth)
+	return ok
 }
