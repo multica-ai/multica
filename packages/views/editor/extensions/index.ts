@@ -73,6 +73,14 @@ import { FileCardExtension } from "./file-card";
 import { ImageView } from "./image-view";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { HighlightExtension } from "./highlight";
+import { CalloutExtension } from "./callout";
+import {
+  ToggleContentExtension,
+  ToggleExtension,
+  ToggleSummaryExtension,
+} from "./toggle";
+import { MoveBlockExtension } from "./move-block";
+import { createIssueHashMentionExtension } from "./issue-mention-suggestion";
 import { codeLowlight } from "../syntax-highlight";
 
 const LinkExtension = Link.extend({ inclusive: false }).configure({
@@ -85,7 +93,14 @@ const LinkExtension = Link.extend({ inclusive: false }).configure({
 
 export const ImageExtension = ImageSchema.extend({
   addNodeView() {
-    return ReactNodeViewRenderer(ImageView);
+    return ReactNodeViewRenderer(ImageView, {
+      // Keep native input events (paste, copy, cut, drop, text selection)
+      // inside the inline caption field so ProseMirror / markdownPaste never
+      // intercepts a paste and replaces the selected image node.
+      stopEvent: ({ event }) =>
+        event.target instanceof Element &&
+        event.target.closest(".image-caption-wrap, input, textarea") !== null,
+    });
   },
 });
 
@@ -224,6 +239,11 @@ export function createEditorExtensions(
     BlockMathExtension,
     InlineMathExtension,
     HighlightExtension,
+    CalloutExtension,
+    ToggleExtension,
+    ToggleSummaryExtension,
+    ToggleContentExtension,
+    MoveBlockExtension,
     Markdown.configure({ ...MARKDOWN_OPTIONS, marked: createMarkedInstance() }),
     // Make Cmd+C / Cmd+X / drag write Markdown source to clipboard text/plain
     // so users can copy rich content out as the original Markdown.
@@ -240,6 +260,11 @@ export function createEditorExtensions(
           ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests, hideSquads: options.mentionHideSquads }) }
           : {}),
     }),
+    // `#` Issue quick mention — uses the same trigger-arming & local index
+    // pipeline as `@`, while yielding cleanly to `# ` / `##` Markdown headings.
+    ...(!options.disableMentions && options.queryClient
+      ? [createIssueHashMentionExtension(options.queryClient)]
+      : []),
     // Linear-style bare identifier → issue mention. Attached only when a
     // resolver is provided AND mention creation is enabled (an editor that
     // suppresses new mentions should not synthesise them from identifiers).

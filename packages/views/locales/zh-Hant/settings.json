@@ -496,6 +496,14 @@
         "label": "回覆",
         "description": "聚焦目前任務的留言框。"
       },
+      "copyIssueLink": {
+        "label": "複製任務連結",
+        "description": "複製目前任務的可分享連結。"
+      },
+      "copyIssueId": {
+        "label": "複製任務編號",
+        "description": "複製目前任務編號（例如 MUL-123）。"
+      },
       "showShortcuts": {
         "label": "顯示快捷鍵",
         "description": "開啟快捷鍵列表，目前頁面相關的排在前面。"
@@ -602,6 +610,13 @@
         "list_clear": "取消選取",
         "editor_leave": "離開輸入框"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "列表下移",
+      "listMoveUp": "列表上移",
+      "listSelect": "列表選取",
+      "listPeek": "列表預覽",
+      "collectionSearch": "篩選列表"
     }
   },
   "chat": {

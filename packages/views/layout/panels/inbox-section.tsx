@@ -14,6 +14,7 @@ import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { buttonVariants } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@multica/ui/components/ui/hover-card";
 import {
   DropdownMenu,
@@ -464,7 +465,7 @@ export function InboxSection({
         </div>
       }
     >
-      <InboxTabBody tab={tab} loading={tabLoading}>
+      <InboxTabBody tab={tab} loading={tabLoading} compact={compact}>
         <InboxContextMenuProvider view={contextView} actions={contextMenuActions}>
         {tab === "snoozed" ? (
           <SnoozedSectionList
@@ -587,7 +588,17 @@ export function InboxSection({
  * while the next tab loads the list keeps the height it had, then eases to
  * the new one, so the sections below it do not jump.
  */
-function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: boolean; children: ReactNode }) {
+function InboxTabBody({
+  tab,
+  loading,
+  compact,
+  children,
+}: {
+  tab: InboxTab;
+  loading: boolean;
+  compact: boolean;
+  children: ReactNode;
+}) {
   const reduceMotion = useReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   // The height the list keeps from the switch until the next tab's rows are in.
@@ -605,8 +616,37 @@ function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: bool
     setHeld(ref.current.offsetHeight);
   }, [tab, reduceMotion]);
 
-  if (reduceMotion) return <>{children}</>;
+  const coldSkeleton = (
+    <div data-slot="inbox-section-skeleton" className={compact ? "space-y-px" : "space-y-0.5"}>
+      {[0, 1, 2].map((i) =>
+        compact ? (
+          <div key={i} className="flex h-8 items-center gap-2 px-2">
+            <Skeleton className="size-4 shrink-0 rounded-full" />
+            <Skeleton className="h-3.5 flex-1" />
+            <Skeleton className="h-3 w-8 shrink-0" />
+          </div>
+        ) : (
+          <div key={i} className="flex h-[50px] items-center gap-2.5 px-2">
+            <Skeleton className="size-6 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-3.5 w-4/5" />
+              <Skeleton className="h-3 w-3/5" />
+            </div>
+          </div>
+        ),
+      )}
+    </div>
+  );
+
+  if (reduceMotion) return <>{loading ? coldSkeleton : children}</>;
   const holding = held !== null && (shown !== tab || loading);
+  if (loading && held === null) {
+    return (
+      <div ref={ref} data-inbox-body>
+        {coldSkeleton}
+      </div>
+    );
+  }
   return (
     <motion.div
       ref={ref}
@@ -1154,7 +1194,7 @@ const InboxRow = memo(function InboxRow({
           align="start"
           sideOffset={12}
           alignOffset={-8}
-          className={cn("w-72 p-3", cardDismissed && "data-closed:animation-duration-0")}
+          className={cn("w-72 p-3", cardDismissed && "data-ending-style:duration-0 data-closed:duration-0")}
         >
           <InboxRowCard
             item={item}

@@ -885,7 +885,10 @@
       "find_action": "Rechercher dans le commentaire",
       "locate_action": "Aller au commentaire",
       "close_action": "Fermer"
-    }
+    },
+    "sending": "Envoi...",
+    "retry_send": "Réessayer",
+    "discard_failed": "Supprimer"
   },
   "reply": {
     "recipients_changed": "La cible de la réponse a changé. Vérifiez les destinataires avant de réessayer.",
@@ -2226,5 +2229,15 @@
     "marker_notify": "{{name}} sera notifié une fois celles-ci terminées.",
     "marker_unavailable": "{{name}} ne peut pas s'exécuter pour l'instant : rien ne démarrera une fois celles-ci terminées.",
     "marker_unassigned": "Aucun responsable : rien ne démarrera une fois celles-ci terminées."
+  },
+  "undo": {
+    "action": "Annuler",
+    "failed": "Impossible d'annuler la modification",
+    "status_updated": "Statut mis à jour",
+    "assignee_updated": "Responsable mis à jour",
+    "priority_updated": "Priorité mise à jour",
+    "project_updated": "Projet mis à jour",
+    "issue_moved": "Tâche déplacée",
+    "issue_updated": "Tâche mise à jour"
   }
 }

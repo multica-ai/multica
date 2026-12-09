@@ -857,7 +857,10 @@
       "find_action": "正文内查找",
       "locate_action": "定位到评论",
       "close_action": "关闭"
-    }
+    },
+    "sending": "发送中...",
+    "retry_send": "重试",
+    "discard_failed": "放弃"
   },
   "reply": {
     "recipients_changed": "回复目标已变更。重新发送前请先确认接收方。",
@@ -2131,5 +2134,15 @@
     "marker_notify": "阻塞结束后通知 {{name}}。",
     "marker_unavailable": "{{name}} 当前无法运行，阻塞结束后不会自动开始。",
     "marker_unassigned": "未指派负责人，阻塞结束后不会自动开始。"
+  },
+  "undo": {
+    "action": "撤销",
+    "failed": "撤销失败",
+    "status_updated": "状态已更新",
+    "assignee_updated": "负责人已更新",
+    "priority_updated": "优先级已更新",
+    "project_updated": "项目已更新",
+    "issue_moved": "任务已移动",
+    "issue_updated": "任务已更新"
   }
 }

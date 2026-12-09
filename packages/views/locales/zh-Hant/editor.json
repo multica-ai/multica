@@ -44,7 +44,12 @@
     "image_copied": "已複製圖片",
     "copy_image_failed": "無法複製圖片",
     "canvas_label": "圖片畫布,拖動可平移,滾動可縮放,雙擊可切換實際大小。",
-    "unavailable": "這張圖片已失效並已略過。"
+    "unavailable": "這張圖片已失效並已略過。",
+    "resize_left": "拖曳左側邊緣調整圖片寬度",
+    "resize_right": "拖曳右側邊緣調整圖片寬度",
+    "caption_placeholder": "新增圖片說明...",
+    "caption_label": "圖片說明",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "放大",
@@ -129,7 +134,12 @@
     "html_preview": "HTML 預覽",
     "close_preview": "關閉",
     "copy_code": "複製程式碼",
-    "fullscreen": "放大"
+    "fullscreen": "放大",
+    "plain_text": "純文字",
+    "select_language": "選擇語言",
+    "search_language": "搜尋語言...",
+    "no_matching_language": "無符合語言",
+    "live_preview": "預覽"
   },
   "dynamic_block": {
     "preview": "預覽",
@@ -257,7 +267,9 @@
       "table": "表格",
       "divider": "分隔線",
       "image": "圖片",
-      "file": "檔案"
+      "file": "檔案",
+      "callout": "提示區塊",
+      "toggle": "摺疊區塊"
     }
   },
   "block_handle": {
@@ -270,5 +282,19 @@
   "plain_text": {
     "notice": "內容過長，以純文字顯示。",
     "download": "下載為 .txt"
+  },
+  "callout": {
+    "change_tone": "切換提示區塊樣式",
+    "tones": {
+      "note": "說明",
+      "important": "重要",
+      "tip": "提示",
+      "warning": "注意",
+      "caution": "警告"
+    }
+  },
+  "toggle": {
+    "expand": "展開摺疊區塊",
+    "collapse": "收合摺疊區塊"
   }
 }

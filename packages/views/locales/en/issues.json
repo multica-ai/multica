@@ -885,7 +885,10 @@
       "find_action": "Find in comment",
       "locate_action": "Jump to comment",
       "close_action": "Close"
-    }
+    },
+    "sending": "Sending...",
+    "retry_send": "Retry",
+    "discard_failed": "Discard"
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",
@@ -2226,5 +2229,15 @@
     "marker_notify": "{{name}} is notified once these end.",
     "marker_unavailable": "{{name}} can't run right now, so nothing starts when these end.",
     "marker_unassigned": "No assignee, so nothing starts when these end."
+  },
+  "undo": {
+    "action": "Undo",
+    "failed": "Failed to undo change",
+    "status_updated": "Status updated",
+    "assignee_updated": "Assignee updated",
+    "priority_updated": "Priority updated",
+    "project_updated": "Project updated",
+    "issue_moved": "Issue moved",
+    "issue_updated": "Issue updated"
   }
 }
