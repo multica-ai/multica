@@ -81,9 +81,10 @@ function useNativeNavigationGestures() {
 // its width.
 function MainTopBar({ railMounted }: { railMounted: boolean }) {
   const { isCompact } = useSidebar();
+  const windows = isWindowsToolbar();
   // Windows parks the whole toolbar over the rail, so the tabs start where
   // Forward ends whether or not the rail is there.
-  const toolbarClearance = isWindowsToolbar()
+  const toolbarClearance = windows
     ? WINDOWS_TOOLBAR_CLEARANCE - RAIL_WIDTH
     : railMounted && !isCompact
       ? WINDOW_TOOLBAR_CLEARANCE - RAIL_WIDTH
@@ -97,8 +98,9 @@ function MainTopBar({ railMounted }: { railMounted: boolean }) {
       style={{
         paddingLeft: toolbarClearance,
         // Windows draws its caption buttons over the client area at the end of
-        // the row; the inset is 0 everywhere the overlay is not in use.
-        paddingRight: "var(--win-caption-inset, 0px)",
+        // the row. Off Windows the variable is unset, so the declaration would
+        // resolve to zero and replace the row's own trailing padding.
+        ...(windows ? { paddingRight: "var(--win-caption-inset, 0px)" } : {}),
       }}
     >
       <div

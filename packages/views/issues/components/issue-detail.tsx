@@ -1445,12 +1445,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const paths = useWorkspacePaths();
   const openModal = useModalStore((state) => state.open);
 
-  // Only the Desktop issue window mounts this provider, and there the page
-  // header doubles as the window's title bar: Windows draws its caption
-  // buttons over the window's top-right corner, so the header has to be a row
-  // of its own above the panels rather than one of them. Every other host
-  // leaves the header inside the content column.
-  const headerIsTitleBar = !!useWindowTitleBar();
+  // Only the Desktop issue window mounts this provider. There the page header
+  // doubles as the window's title bar, but only Windows draws its caption
+  // buttons over the client area at the window's top-right corner, where the
+  // sidebar panel would otherwise start: the header has to be a row of its own
+  // above the panels rather than one of them. macOS parks its traffic lights
+  // at the top-left, so its sidebar never sits under native controls and the
+  // header stays inside the content column.
+  const windowTitleBar = useWindowTitleBar();
+  const headerIsTitleBar = windowTitleBar?.captionOverlay === true;
 
   // Issue navigation — read from TQ list cache
   const wsId = useWorkspaceId();
@@ -4001,7 +4004,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           )}
         </AnimatePresence>
-        {!headerIsTitleBar && headerRow}
+        {/* The header normally lives here, inside the content column. The
+            Windows issue window lifts it above the panel group instead, so it
+            must not render twice. That lift only runs on the desktop branch:
+            the peek and mobile branches return before it, so there the header
+            still belongs in this column even under a Windows title bar. */}
+        {(!headerIsTitleBar || isPeek || isMobile) && headerRow}
 
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —
             macOS with a mouse or "always show", Windows, Linux — the global

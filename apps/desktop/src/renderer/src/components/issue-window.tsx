@@ -98,12 +98,15 @@ function IssueWindowRoute() {
 
 // macOS parks the traffic lights at the start of the header, so the page
 // header insets past them. Windows draws its caption buttons at the far end
-// of the row instead, so nothing needs the leading space. Read per render
-// rather than once at module load, so the inset follows the platform signal.
+// of the row instead, so nothing needs the leading space — and because they
+// sit over the window's top-right corner, the page has to keep that corner
+// free of the sidebar panel. Read per render rather than once at module load,
+// so the inset follows the platform signal.
 function issueWindowTitleBar() {
   const windows = isWindowsToolbar();
   return {
     leadingInset: windows ? 0 : TRAFFIC_LIGHT_CLEARANCE,
+    captionOverlay: windows,
   };
 }
 

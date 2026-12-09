@@ -10,9 +10,17 @@ import { createContext, useContext, type CSSProperties, type ReactNode } from "r
  * `leadingInset` is the room the native window controls take at the start of
  * the row. Anything that floats over the top of the page instead of starting
  * it (the side peek) resets this to `null`, so its own header stays a header.
+ *
+ * `captionOverlay` says whether the platform draws its window controls over
+ * the client area at the row's END — Windows' min/max/close, which land in the
+ * window's top-right corner. macOS parks its traffic lights at the start
+ * instead, so it is `false` there and nothing on the right needs to move out
+ * of the way. Required, so a new window type states which case it is at
+ * compile time instead of inheriting a default.
  */
 export interface WindowTitleBar {
   leadingInset: number;
+  captionOverlay: boolean;
 }
 
 const WindowTitleBarContext = createContext<WindowTitleBar | null>(null);
@@ -57,9 +65,14 @@ export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
     // row's own gutter; an inline padding would otherwise replace it, so a
     // zero inset would strip the page's left padding entirely.
     ...(titleBar.leadingInset > 0 ? { paddingLeft: titleBar.leadingInset } : {}),
-    // Windows draws its caption buttons over the client area at the end of the
-    // row; the inset is 0 everywhere the overlay is not in use.
-    paddingRight:
-      "calc(var(--win-caption-inset, 0px) + var(--win-caption-gap, 0px))",
+    // Same on the other side: only Windows draws caption buttons over the
+    // client area at the row's end. Anywhere else the variables are unset,
+    // and an inline padding of zero would replace the gutter's 16px.
+    ...(titleBar.captionOverlay
+      ? {
+          paddingRight:
+            "calc(var(--win-caption-inset, 0px) + var(--win-caption-gap, 0px))",
+        }
+      : {}),
   } as CSSProperties;
 }

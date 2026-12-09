@@ -71,12 +71,13 @@ vi.mock("@multica/views/platform", () => ({
     value,
     children,
   }: {
-    value: { leadingInset: number } | null;
+    value: { leadingInset: number; captionOverlay: boolean } | null;
     children: React.ReactNode;
   }) => (
     <div
       data-testid="title-bar-scope"
       data-leading-inset={value?.leadingInset ?? ""}
+      data-caption-overlay={value ? String(value.captionOverlay) : ""}
     >
       {children}
     </div>
@@ -171,6 +172,9 @@ describe("IssueWindow", () => {
     expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
     expect(screen.queryByTestId("drag-strip")).toBeNull();
     expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "88");
+    // macOS keeps its traffic lights at the start, so nothing overlays the
+    // window's top-right corner and the page needs no hoisted header.
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-caption-overlay", "false");
   });
 
   it("keeps the drag strip for states that have no page header", async () => {
@@ -182,7 +186,8 @@ describe("IssueWindow", () => {
   });
 
   // Windows draws its caption buttons at the far end of the header, so the
-  // page header has no traffic lights to inset past.
+  // page header has no traffic lights to inset past — and the window's
+  // top-right corner is under native controls, so the page must clear it.
   it("gives the Windows page header no leading inset", async () => {
     stubOs("windows");
     state.ready = true;
@@ -192,5 +197,6 @@ describe("IssueWindow", () => {
 
     expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
     expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "0");
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-caption-overlay", "true");
   });
 });

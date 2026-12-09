@@ -735,7 +735,7 @@ const mockTimeline: TimelineEntry[] = [
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
-import { WindowTitleBarProvider } from "../../platform/window-title-bar";
+import { WindowTitleBarProvider, type WindowTitleBar } from "../../platform/window-title-bar";
 import { READING_COLUMN } from "../../layout/reading-column";
 import {
   IssueSurfaceSelectionProvider,
@@ -4959,12 +4959,15 @@ describe("IssueDetail (shared)", () => {
 // corner, so the header has to be a row of its own above the panels rather
 // than one of them.
 describe("IssueDetail under a window title bar", () => {
-  function renderInTitleBar() {
+  const WINDOWS_TITLE_BAR = { leadingInset: 0, captionOverlay: true };
+  const MACOS_TITLE_BAR = { leadingInset: 88, captionOverlay: false };
+
+  function renderInTitleBar(value: WindowTitleBar = WINDOWS_TITLE_BAR) {
     const queryClient = createTestQueryClient();
     return render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={queryClient}>
-          <WindowTitleBarProvider value={{ leadingInset: 0 }}>
+          <WindowTitleBarProvider value={value}>
             <IssueDetail issueId="issue-1" />
           </WindowTitleBarProvider>
         </QueryClientProvider>
@@ -5013,6 +5016,40 @@ describe("IssueDetail under a window title bar", () => {
     expect(container.querySelector("header")?.style.paddingRight).toContain(
       "--win-caption-inset",
     );
+  });
+
+  // macOS parks its controls at the window's top-left and draws nothing over
+  // the top-right corner, so the sidebar never sits under native controls and
+  // the header belongs in the content column.
+  it("keeps the header inside the content panel where nothing overlays the corner", async () => {
+    const { container } = renderInTitleBar(MACOS_TITLE_BAR);
+
+    await screen.findByRole("button", { name: enCommon.more_actions });
+    const header = container.querySelector("[data-mc='page-header']");
+    const group = container.querySelector("[data-slot='resizable-panel-group']");
+    const sidebarPanel = container.querySelector(
+      "[data-right-sidebar-panel]",
+    ) as HTMLElement;
+
+    expect(group!.contains(header!)).toBe(true);
+    expect(group!.contains(sidebarPanel)).toBe(true);
+    expect(sidebarPanel.contains(header!)).toBe(false);
+  });
+
+  // The desktop issue window can be dragged below `useIsMobile`'s 768px
+  // breakpoint, and that branch returns before the hoisted one runs. The header
+  // still has to render there, or the window loses its breadcrumb and its only
+  // drag region.
+  it("still renders the header in the mobile shape under a Windows title bar", async () => {
+    mockViewport.isMobile = true;
+    try {
+      const { container } = renderInTitleBar(WINDOWS_TITLE_BAR);
+
+      await screen.findByRole("button", { name: enCommon.more_actions });
+      expect(container.querySelector("[data-mc='page-header']")).not.toBeNull();
+    } finally {
+      mockViewport.isMobile = false;
+    }
   });
 
   it("leaves a page with no window title bar alone", async () => {

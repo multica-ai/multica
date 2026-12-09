@@ -119,7 +119,7 @@ describe("PageHeader base chrome", () => {
   // carve its controls out of the drag region.
   it("becomes the window's title bar under a WindowTitleBarProvider", () => {
     const header = renderHeader(
-      <WindowTitleBarProvider value={{ leadingInset: 88 }}>
+      <WindowTitleBarProvider value={{ leadingInset: 88, captionOverlay: false }}>
         <PageHeader>
           <h1>MUL-1</h1>
         </PageHeader>
@@ -148,7 +148,7 @@ describe("PageHeader base chrome", () => {
   // an inline padding of zero.
   it("keeps the page gutter when there are no controls at the row's start", () => {
     const header = renderHeader(
-      <WindowTitleBarProvider value={{ leadingInset: 0 }}>
+      <WindowTitleBarProvider value={{ leadingInset: 0, captionOverlay: true }}>
         <PageHeader>
           <h1>MUL-1</h1>
         </PageHeader>
@@ -161,7 +161,7 @@ describe("PageHeader base chrome", () => {
 
   it("keeps clear of the caption buttons Windows draws over the row", () => {
     const header = renderHeader(
-      <WindowTitleBarProvider value={{ leadingInset: 0 }}>
+      <WindowTitleBarProvider value={{ leadingInset: 0, captionOverlay: true }}>
         <PageHeader>
           <h1>MUL-1</h1>
         </PageHeader>
@@ -169,6 +169,22 @@ describe("PageHeader base chrome", () => {
     );
 
     expect(header.style.paddingRight).toContain("--win-caption-inset");
+  });
+
+  // macOS parks its controls at the row's start and draws nothing over its
+  // end, so the row must keep the gutter's right padding. An inline padding
+  // whose variables are unset resolves to zero and would replace it.
+  it("keeps the page gutter at the row's end where nothing overlays it", () => {
+    const header = renderHeader(
+      <WindowTitleBarProvider value={{ leadingInset: 88, captionOverlay: false }}>
+        <PageHeader>
+          <h1>MUL-1</h1>
+        </PageHeader>
+      </WindowTitleBarProvider>,
+    );
+
+    expect(header.style.paddingRight).toBe("");
+    expect(header).toHaveClass(PAGE_GUTTER);
   });
 
   // Outside a `SidebarProvider` there is no nav to reopen at all.
