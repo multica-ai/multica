@@ -716,7 +716,7 @@ export function ChipSpan({
     // machinery for a 150ms nicety.
     <span
       title={compact ? `${chip.label} ${operator} ${chip.value}` : undefined}
-      className={cn("flex h-6 max-w-72 shrink-0 items-center gap-1.5 rounded-md bg-background pl-2 pr-1 text-caption shadow-xs animate-in fade-in-0 zoom-in-95 duration-150", compact && "min-w-0 max-w-full shrink", className)}
+      className={cn("flex h-6 max-w-72 shrink-0 items-center gap-1.5 rounded-md bg-background pl-2 pr-1 text-caption shadow-surface animate-in fade-in-0 zoom-in-95 duration-150", compact && "min-w-0 max-w-full shrink", className)}
     >
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
         {chip.icon}

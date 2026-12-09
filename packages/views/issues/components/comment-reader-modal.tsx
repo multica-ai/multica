@@ -312,7 +312,7 @@ export function CommentReaderModal({
             aria-modal="true"
             aria-label={t(($) => $.comment.reader.dialog_label, { name: actorName })}
             data-comment-reader-modal={activeEntry.id}
-            className="flex h-full max-h-[880px] w-full max-w-[1220px] flex-col overflow-hidden rounded-2xl border border-surface-border bg-page-canvas text-foreground shadow-[var(--floating-shadow)] outline-none max-md:h-full max-md:max-h-none max-md:max-w-none max-md:rounded-none max-md:border-0"
+            className="flex h-full max-h-[880px] w-full max-w-[1220px] flex-col overflow-hidden rounded-2xl border border-surface-border bg-page-canvas text-foreground shadow-floating outline-none max-md:h-full max-md:max-h-none max-md:max-w-none max-md:rounded-none max-md:border-0"
             initial={reduceMotion ? false : { opacity: 0, scale: 0.97 }}
             animate={{
               opacity: 1,

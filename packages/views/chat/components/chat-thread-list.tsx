@@ -360,7 +360,7 @@ export function ChatThreadList({
       );
     } else if (isRunning) {
       previewNode = (
-        <span className="flex min-w-0 items-center gap-1.5 text-emerald-500">
+        <span className="flex min-w-0 items-center gap-1.5 text-success">
           <Spinner aria-hidden className="size-3" />
           <span className="truncate">{t(($) => $.list.typing)}</span>
         </span>

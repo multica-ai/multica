@@ -50,7 +50,7 @@ export function CollectionBatchBar({
           <motion.div
             role="toolbar"
             aria-label={t(($) => $.collection.selected, { count })}
-            className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border bg-background px-2 py-1.5 shadow-lg [scrollbar-width:none]"
+            className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border bg-background px-2 py-1.5 shadow-floating [scrollbar-width:none]"
             initial={{ opacity: 0, transform: offset }}
             animate={{
               opacity: 1,

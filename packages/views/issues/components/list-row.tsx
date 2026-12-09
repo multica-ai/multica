@@ -233,7 +233,7 @@ function ListRowContent({
         {...containerProps}
         // `isolate` scopes the row's internal z-10 controls (layered above the
         // stretched AppLink) so they never escape over the sticky group header.
-        className={`group/row relative isolate flex h-[var(--issue-row-height)] items-center gap-2 px-[var(--issue-row-padding-x,1rem)] text-body transition-[background-color,color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${
+        className={`group/row relative isolate flex h-[var(--issue-row-height)] items-center gap-2 px-[var(--issue-row-padding-x,1rem)] text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none ${
           selected
             ? "bg-issue-row-selected hover:not-data-[popup-open]:bg-issue-row-selected data-[popup-open]:bg-issue-row-selected"
             : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"

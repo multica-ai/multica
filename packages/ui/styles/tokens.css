@@ -66,6 +66,14 @@
     --radius-2xl: calc(var(--radius) * 2);
     --radius-3xl: calc(var(--radius) * 2.5);
     --radius-4xl: calc(var(--radius) * 3);
+    /* Elevation shadows mapped from the light/dark surface variables. */
+    --shadow-surface: var(--surface-shadow);
+    --shadow-menu: var(--menu-shadow);
+    --shadow-floating: var(--floating-shadow);
+    --shadow-tooltip: var(--tooltip-shadow);
+    /* Shared UI motion curves (motion.md: UI_EASE_OUT / UI_EASE_IN). */
+    --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-ui-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -146,6 +154,14 @@
        the curve starts soft instead of jumping. */
     --nav-panel-duration: 220ms;
     --nav-panel-easing: ease;
+    /* Layering scale (z-index) — keeps floating overlays, sticky chrome,
+       and popovers on a predictable ladder instead of ad-hoc z-[100] or
+       scattered inline zIndex values. */
+    --z-sticky: 10;
+    --z-chrome: 20;
+    --z-overlay: 40;
+    --z-popover: 50;
+    --z-devtools: 100;
 
     color-scheme: light;
     /* Button geometry. Text and icon-only buttons share the height ladder.

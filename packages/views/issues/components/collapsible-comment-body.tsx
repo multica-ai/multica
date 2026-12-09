@@ -207,7 +207,7 @@ export function CollapsibleCommentBody({
       <div
         data-comment-body-collapsed={collapsed ? commentId : undefined}
         className={cn(
-          "relative transition-[max-height] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+          "relative transition-[max-height] duration-200 ease-ui-out motion-reduce:transition-none",
           (collapsed || expandMotion.animating) && "overflow-hidden",
         )}
         style={expandMotion.style}
@@ -228,7 +228,7 @@ export function CollapsibleCommentBody({
             />
             <div
               data-find-ignore
-              className="absolute bottom-2 left-1/2 z-[2] inline-flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center overflow-hidden rounded-lg border border-surface-border bg-surface shadow-[var(--surface-shadow)]"
+              className="absolute bottom-2 left-1/2 z-2 inline-flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center overflow-hidden rounded-lg border border-surface-border bg-surface shadow-surface"
             >
               <button
                 type="button"

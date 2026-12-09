@@ -254,7 +254,7 @@ function ScopeButton({
             disabled={disabled}
             className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xs px-2 py-1 text-caption font-medium transition-colors ${
               active
-                ? "bg-background text-foreground shadow-sm"
+                ? "bg-background text-foreground shadow-surface"
                 : "text-muted-foreground hover:text-foreground"
             } disabled:cursor-not-allowed disabled:opacity-60`}
           >

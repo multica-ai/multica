@@ -168,14 +168,14 @@ function SteerReceipt({ issueId, entry, receipt }: {
           onClick={() => retry.mutate({ taskId: receipt.task_id, commentId: entry.id }, {
             onError: () => toast.error(t(($) => $.inline_run.supplement_retry_failed)),
           })}>
-          {retry.isPending ? <Loader2 className="size-3 motion-safe:animate-spin" /> : <RotateCcw className="size-3" />}
+          {retry.isPending ? <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" /> : <RotateCcw className="size-3" />}
           {t(($) => $.inline_run.supplement_retry)}
         </Button>
       )}
       {!resent && (
         <Button type="button" size="xs" variant="outline" className="text-foreground" disabled={resending || resend.isPending}
           onClick={() => void resendToAgent()}>
-          {resending || resend.isPending ? <Loader2 className="size-3 motion-safe:animate-spin" /> : <CornerDownRight className="size-3" />}
+          {resending || resend.isPending ? <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" /> : <CornerDownRight className="size-3" />}
           {t(($) => $.inline_run.steer_resend)}
         </Button>
       )}

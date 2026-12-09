@@ -19,7 +19,7 @@ function Spinner({ icon: Icon = Loader2Icon, strokeWidth, className, ...props }:
       role="status"
       aria-label="Loading"
       data-slot="spinner"
-      className={cn("inline-flex size-4 shrink-0 animate-spin", className)}
+      className={cn("inline-flex size-4 shrink-0 animate-spin motion-reduce:animate-none", className)}
       {...props}
     >
       <Icon className="size-full" strokeWidth={strokeWidth} aria-hidden />

@@ -281,7 +281,7 @@ export function GlobalShortcuts() {
   }, []);
 
   const hudClassName =
-    "pointer-events-none fixed right-4 bottom-11 z-50 inline-flex select-none items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1.5 text-caption text-muted-foreground shadow-[var(--menu-shadow)] ring-1 ring-floating-border";
+    "pointer-events-none fixed right-4 bottom-11 z-50 inline-flex select-none items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1.5 text-caption text-muted-foreground shadow-menu ring-1 ring-floating-border";
 
   if (reduceMotion) {
     return pendingFirst ? (

@@ -182,7 +182,7 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     const hoverCard = slotClasses("hover-card-content");
     expect(hoverCard).toContain("rounded-popover");
     expect(hoverCard).toContain("bg-surface-raised");
-    expect(hoverCard).toContain("shadow-[var(--menu-shadow)]");
+    expect(hoverCard).toContain("shadow-menu");
     expect(hoverCard).toContain("ring-floating-border");
     expect(hoverCard).not.toContain("shadow-md");
     expect(hoverCard).not.toContain("bg-popover");

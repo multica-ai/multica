@@ -353,7 +353,7 @@ function ThreadCard({
       }}
       className={cn(
         "group/thread rounded-lg border bg-card px-3 py-2.5 outline-none transition-[border-color,box-shadow] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none",
-        active ? "border-input shadow-[var(--menu-shadow)]" : "cursor-pointer hover:border-input",
+        active ? "border-input shadow-menu" : "cursor-pointer hover:border-input",
       )}
     >
       <Quote text={thread.root.anchorQuote} missing={missing} painted={!resolved || active}>
@@ -477,7 +477,7 @@ export function DocCommentsPanel({
       </div>
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
         {draft && tab === "open" && (
-          <div className="rounded-lg border border-input bg-card px-3 py-2.5 shadow-[var(--menu-shadow)]">
+          <div className="rounded-lg border border-input bg-card px-3 py-2.5 shadow-menu">
             <Quote text={draft.quote} />
             <Composer
               autoFocus

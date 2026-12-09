@@ -368,7 +368,7 @@ function SortableRailItem({ id, children }: { id: RailSpaceId; children: React.R
       ref={setNodeRef}
       data-rail-item={id}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("relative rounded-xl", isDragging && "z-10 bg-app-shell shadow-[var(--menu-shadow)]")}
+      className={cn("relative rounded-xl", isDragging && "z-10 bg-app-shell shadow-menu")}
       {...listeners}
     >
       {children}

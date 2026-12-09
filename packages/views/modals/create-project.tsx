@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { CalendarClock, CalendarDays, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
+import { CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
  * GitHub mark — lucide-react v1 dropped brand icons, so we inline the
@@ -840,7 +840,7 @@ export function CreateProjectModal({
                     className={cn(
                       "rounded-xs px-2 py-1 text-caption transition-colors",
                       sourceMode === "repos"
-                        ? "bg-background shadow-sm font-medium"
+                        ? "bg-background shadow-surface font-medium"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -852,7 +852,7 @@ export function CreateProjectModal({
                     className={cn(
                       "rounded-xs px-2 py-1 text-caption transition-colors",
                       sourceMode === "local"
-                        ? "bg-background shadow-sm font-medium"
+                        ? "bg-background shadow-surface font-medium"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -897,12 +897,17 @@ export function CreateProjectModal({
                                 checked && "bg-accent",
                               )}
                             >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                readOnly
-                                className="size-3.5"
-                              />
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "flex size-3.5 shrink-0 items-center justify-center rounded-xs border transition-colors",
+                                  checked
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-input dark:bg-input/30",
+                                )}
+                              >
+                                {checked && <Check className="size-3" />}
+                              </span>
                               <GithubIcon className="size-3.5" />
                               <RepoUrlText url={repo.url} description={repo.description} />
                             </button>
@@ -1033,7 +1038,7 @@ export function CreateProjectModal({
                       })}
                     </p>
                   ) : (
-                    <p className="text-micro text-amber-600 dark:text-amber-400">
+                    <p className="text-micro text-warning">
                       {t(($) => $.create_project.local_daemon_offline)}
                     </p>
                   )}
