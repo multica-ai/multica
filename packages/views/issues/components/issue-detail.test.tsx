@@ -5167,6 +5167,47 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
   });
 
+  it("renders more than 3 pinned comments and keeps Pin to top enabled on unpinned comments", async () => {
+    const pinnedEntries: TimelineEntry[] = [1, 2, 3, 4].map((n) => ({
+      type: "comment",
+      id: `c-pinned-${n}`,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: `Pinned decision ${n}`,
+      parent_id: null,
+      pinned_at: `2026-01-18T0${n}:00:00Z`,
+      pinned_by_type: "member",
+      pinned_by_id: "user-1",
+      created_at: `2026-01-17T0${n}:00:00Z`,
+      updated_at: `2026-01-17T0${n}:00:00Z`,
+      comment_type: "comment",
+    }));
+    const unpinnedEntry: TimelineEntry = {
+      type: "comment",
+      id: "c-unpinned-5",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Fifth comment ready to pin",
+      parent_id: null,
+      created_at: "2026-01-17T05:00:00Z",
+      updated_at: "2026-01-17T05:00:00Z",
+      comment_type: "comment",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([...pinnedEntries, unpinnedEntry]);
+
+    renderIssueDetail();
+    const pinnedRegion = await screen.findByRole("region", { name: "Pinned comments" });
+    expect(within(pinnedRegion).getAllByRole("button")).toHaveLength(4);
+    for (let n = 1; n <= 4; n++) {
+      expect(within(pinnedRegion).getByRole("button", { name: new RegExp(`Pinned decision ${n}`) })).toBeInTheDocument();
+    }
+
+    const actionButtons = screen.getAllByRole("button", { name: "Comment actions" });
+    fireEvent.click(actionButtons[actionButtons.length - 1]!);
+    const pinItem = await screen.findByRole("menuitem", { name: "Pin to top" });
+    expect(pinItem).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   it("switches out of Activity filter and scrolls when jumping to an active run from the header chip", async () => {
     const activeTask: AgentTask = {
       id: "task-active-1", agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",

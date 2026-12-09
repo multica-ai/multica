@@ -864,7 +864,7 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # issue, parent, content, steer flags, and attachments.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
-# Pin or unpin a comment (at most 3 per issue; returned as pinned_comments by issue get)
+# Pin or unpin a comment (returned as pinned_comments by issue get)
 multica issue comment pin <comment-id>
 multica issue comment unpin <comment-id>
 
