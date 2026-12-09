@@ -156,19 +156,12 @@ export function AutopilotDescriptionBlock({
     [description, locale],
   );
 
+  const metaChipText = approxAmount !== null
+    ? t(($) => $.autopilot_origin.approx_length, { amount: approxAmount })
+    : null;
   const hasWebhookPayload =
     Boolean(description?.trim()) &&
     (origin.trigger_source === "webhook" || Boolean(origin.webhook_event));
-
-  const metaChipParts = [
-    approxAmount !== null
-      ? t(($) => $.autopilot_origin.approx_length, { amount: approxAmount })
-      : null,
-    hasWebhookPayload
-      ? t(($) => $.autopilot_origin.includes_webhook_payload)
-      : null,
-  ].filter((part): part is string => part !== null);
-  const metaChipText = metaChipParts.join(" · ");
 
   const originSummary = useMemo(() => {
     if (!origin.autopilot_title) {
@@ -201,7 +194,7 @@ export function AutopilotDescriptionBlock({
       data-slot="autopilot-description-block"
       data-open={expanded ? "true" : "false"}
       className={cn(
-        "mt-3.5 rounded-lg border transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none",
+        "@container mt-3.5 rounded-lg border transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none",
         expanded
           ? "border-border bg-card shadow-xs"
           : "border-border/70 bg-muted/30",
@@ -224,7 +217,7 @@ export function AutopilotDescriptionBlock({
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Zap className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
             {originSummary}
             {sourceLabel && (
               <>
@@ -237,19 +230,24 @@ export function AutopilotDescriptionBlock({
             {formattedTime && (
               <>
                 <span
-                  className="hidden shrink-0 text-muted-foreground/50 sm:inline"
+                  className="hidden shrink-0 text-muted-foreground/50 @[440px]:inline"
                   aria-hidden
                 >
                   ·
                 </span>
-                <span className="hidden shrink-0 tabular-nums text-muted-foreground sm:inline">
+                <span className="hidden shrink-0 tabular-nums text-muted-foreground @[440px]:inline">
                   {formattedTime}
                 </span>
               </>
             )}
             {metaChipText && (
-              <span className="hidden shrink-0 items-center rounded bg-muted/80 px-1.5 py-0.5 text-micro tabular-nums text-muted-foreground md:inline-flex">
-                {metaChipText}
+              <span className="hidden shrink-0 items-center gap-1 rounded bg-muted/80 px-1.5 py-0.5 text-micro tabular-nums text-muted-foreground @[580px]:inline-flex">
+                <span>{metaChipText}</span>
+                {hasWebhookPayload && (
+                  <span className="hidden @[740px]:inline">
+                    · {t(($) => $.autopilot_origin.includes_webhook_payload)}
+                  </span>
+                )}
               </span>
             )}
           </span>

@@ -38,10 +38,10 @@ function renderBlock(
   };
   const onExpandedChange = rest.onExpandedChange ?? vi.fn();
 
-  const resources =
-    locale === "zh-Hans"
-      ? { "zh-Hans": { issues: zhHansIssues } }
-      : { en: { issues: enIssues } };
+  const resources = {
+    en: { issues: enIssues },
+    "zh-Hans": { issues: zhHansIssues },
+  };
 
   const view = render(
     <I18nProvider locale={locale} resources={resources}>
