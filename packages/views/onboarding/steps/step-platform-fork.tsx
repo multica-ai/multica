@@ -158,7 +158,7 @@ export function StepPlatformFork({
           disabled={skipping}
           onClick={handleSkip}
         >
-          {skipping && <Loader2 className="h-4 w-4 animate-spin" />}
+          {skipping && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
           {t(($) => $.step_runtime.skip)}
         </Button>
       </StepFooter>
@@ -360,7 +360,7 @@ function CliInstallDialog({
               {t(($) => $.common.cancel)}
             </Button>
             <Button disabled={!canConnect || connecting} onClick={onConnect}>
-              {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {connecting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
               {t(($) => $.step_runtime.continue)}
               <ArrowRight className="h-4 w-4" />
             </Button>
@@ -445,7 +445,7 @@ function CliWaitingStatus({ dialogOpen }: { dialogOpen: boolean }) {
             this is the visual confirmation that "we're listening". */}
         <span
           aria-hidden
-          className="inline-block size-2 shrink-0 rounded-full bg-success animate-pulse"
+          className="inline-block size-2 shrink-0 rounded-full bg-success animate-pulse motion-reduce:animate-none"
         />
         <span className="font-medium text-foreground">
           {t(($) => $.step_platform.live_listening)}

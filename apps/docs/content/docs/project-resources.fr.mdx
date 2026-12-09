@@ -107,7 +107,7 @@ Un simple répertoire non git ne peut utiliser que ce mode : le mode worktree es
 </Tab>
 <Tab value="worktree (Parallèle)" id="worktree">
 
-Chaque exécution obtient son propre [worktree git](https://git-scm.com/docs/git-worktree) de votre dépôt, créé dans le répertoire de travail propre au runtime. Les exécutions sur un même répertoire ont lieu simultanément, aucune n'attend, et aucune n'écrit dans votre copie de travail.
+Chaque exécution obtient son propre [worktree git](https://git-scm.com/docs/git-worktree) de votre dépôt, créé dans le répertoire de travail propre au runtime. Les exécutions en mode worktree tournent en parallèle et n'écrivent jamais dans votre copie de travail. Si une exécution `in_place` utilise actuellement le même répertoire, la prise d'instantané attend en `waiting_local_directory`, libère son slot d'exécution du daemon pendant l'attente, puis reprend dès que le répertoire et la capacité d'exécution sont disponibles.
 
 Le répertoire doit être un dépôt git contenant au moins un commit ; sinon, les exécutions échouent avec une erreur explicite au lieu de revenir silencieusement à une exécution en série.
 

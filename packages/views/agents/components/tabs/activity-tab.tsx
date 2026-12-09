@@ -21,6 +21,7 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { Agent, AgentTask } from "@multica/core/types";
 import {
@@ -31,7 +32,7 @@ import {
 } from "@multica/core/agents";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths, issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { AppLink } from "../../../navigation";
 import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
@@ -502,6 +503,7 @@ type TimeAgoFn = (dateStr: string) => string;
 function useTaskRowModel(task: AgentTask) {
   const { t } = useT("agents");
   const cfg = taskStatusConfig[task.status] ?? taskStatusConfig.queued!;
+  const paths = useWorkspacePaths();
   const hasIssue = task.issue_id !== "";
   const wsId = useWorkspaceId();
   const { data: issue } = useQuery({
@@ -559,11 +561,15 @@ function useTaskRowModel(task: AgentTask) {
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
   const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
+  const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
+  // A wakeup run carries the thread its reply belongs in as
+  // `trigger_comment_id`; that comment did not start the run, so open the issue.
+  const triggerCommentId = task.wakeup_id ? undefined : task.trigger_comment_id;
   return {
     cfg,
     hasIssue,
     issue,
-    issueRef: issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }),
+    issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
     sourceLabel,
@@ -599,13 +605,12 @@ function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
   );
 }
 
-function OpenIssueIconLink({ issueRef }: { issueRef: IssueRouteRef }) {
+function OpenIssueIconLink({ href }: { href: string }) {
   const { t } = useT("agents");
-  const paths = useWorkspacePaths();
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<AppLink href={paths.issueDetail(issueRef)} />}
+        render={<AppLink href={href} />}
         aria-label={t(($) => $.tab_body.activity.open_issue_aria)}
         className={`flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground ${TOUCH_ACTION_CLASS}`}
       >
@@ -633,9 +638,8 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const paths = useWorkspacePaths();
   const [cancelling, setCancelling] = useState(false);
-  const { cfg, hasIssue, issue, issueRef, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
   const isRunning = task.status === "running";
@@ -669,14 +673,15 @@ function LiveTaskRow({
           isRunning ? "bg-brand/10" : "bg-muted",
         )}
       >
-        <Icon
-          className={cn(
-            "size-4",
-            cfg.color,
-            isRunning && "animate-spin motion-reduce:animate-none",
-          )}
-          aria-hidden="true"
-        />
+        {isRunning ? (
+          <Spinner
+            icon={Icon}
+            aria-hidden="true"
+            className={cn("size-4 motion-reduce:animate-none", cfg.color)}
+          />
+        ) : (
+          <Icon className={cn("size-4", cfg.color)} aria-hidden="true" />
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
@@ -729,7 +734,7 @@ function LiveTaskRow({
         <Button
           variant="outline"
           size="sm"
-          render={<AppLink href={paths.issueDetail(issueRef)} />}
+          render={<AppLink href={issueHref} />}
           nativeButton={false}
         >
           {t(($) => $.sections.open)}
@@ -751,7 +756,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const { cfg, hasIssue, issue, issueRef, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
 
@@ -803,7 +808,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
         )}
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
-        {hasIssue && <OpenIssueIconLink issueRef={issueRef} />}
+        {hasIssue && <OpenIssueIconLink href={issueHref} />}
         <TranscriptButton
           task={task}
           agentName={agentName}

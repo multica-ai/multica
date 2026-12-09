@@ -310,7 +310,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
           CHAT_COLUMN,
           "flex min-w-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-caption ring-1",
           urgent
-            ? "bg-amber-50 text-amber-900 ring-amber-200/60 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-900/40"
+            ? "bg-warning/10 text-foreground ring-warning/30"
             : "bg-surface text-muted-foreground ring-surface-border",
         )}
       >

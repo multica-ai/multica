@@ -50,7 +50,7 @@ export function AgentCreateShell({
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
       // Fit the whole page so the workspace cannot cover its close/step header.
       style={fitVisualViewport && isMobile && keyboard ? {
-        position: "fixed", left: 0, right: 0, zIndex: 20,
+        position: "fixed", left: 0, right: 0, zIndex: "var(--z-chrome)",
         bottom: keyboard.occludedBottom, height: keyboard.viewportHeight,
       } : undefined}
     >

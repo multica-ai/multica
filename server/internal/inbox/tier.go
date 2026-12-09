@@ -66,6 +66,7 @@ func SubscriptionDelivery(reason string, prefs map[string]string, isSomeoneElses
 // has no single owner, so a squad's issue is nobody's own.
 type IssueOwner struct {
 	assigned bool
+	isSquad  bool
 	ownerID  string
 }
 
@@ -74,6 +75,11 @@ type IssueOwner struct {
 // the closest thing it has to an owner, and nothing about it is routine yet.
 func (o IssueOwner) IsSomeoneElses(userID string) bool {
 	return o.assigned && o.ownerID != userID
+}
+
+// IsSquad reports whether the issue is assigned to a squad.
+func (o IssueOwner) IsSquad() bool {
+	return o.assigned && o.isSquad
 }
 
 // LoadIssueOwner resolves the owner of issue, reading the assigned agent when
@@ -95,6 +101,8 @@ func LoadIssueOwner(ctx context.Context, queries *db.Queries, issue db.Issue) (I
 			owner = util.UUIDToString(agent.OwnerID)
 		}
 		return IssueOwner{assigned: true, ownerID: owner}, nil
+	case "squad":
+		return IssueOwner{assigned: true, isSquad: true}, nil
 	default:
 		return IssueOwner{assigned: true}, nil
 	}

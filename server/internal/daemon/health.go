@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -87,6 +89,196 @@ type HealthResponse struct {
 	// older consumers see no change. Diagnostic only: nothing keys off it.
 	ReloadPendingReason string            `json:"reload_pending_reason,omitempty"`
 	Workspaces          []healthWorkspace `json:"workspaces"`
+	// ActiveTasks lists sanitized metadata for in-flight tasks owned by this
+	// daemon so the Desktop menu bar can display live task details across all
+	// workspaces even when no Desktop window is open. Contains no prompts,
+	// secrets, or local filesystem paths.
+	ActiveTasks []HealthTaskSummary `json:"active_tasks,omitempty"`
+	// RecentTasks holds a bounded ring (newest first, up to maxRecentHealthTasks)
+	// of recently finished tasks owned by this daemon process.
+	RecentTasks []HealthTaskSummary `json:"recent_tasks,omitempty"`
+}
+
+// HealthTaskSummary is the sanitized per-task metadata surfaced on local /health.
+type HealthTaskSummary struct {
+	TaskID          string `json:"task_id"`
+	AgentName       string `json:"agent_name"`
+	Provider        string `json:"provider,omitempty"`
+	Kind            string `json:"kind"`
+	Title           string `json:"title"`
+	IssueID         string `json:"issue_id,omitempty"`
+	IssueIdentifier string `json:"issue_identifier,omitempty"`
+	ChatSessionID   string `json:"chat_session_id,omitempty"`
+	DocID           string `json:"doc_id,omitempty"`
+	AutopilotID     string `json:"autopilot_id,omitempty"`
+	WorkspaceSlug   string `json:"workspace_slug,omitempty"`
+	Phase           string `json:"phase"`
+	StartedAt       string `json:"started_at"`
+	CompletedAt     string `json:"completed_at,omitempty"`
+	DurationMs      int64  `json:"duration_ms,omitempty"`
+}
+
+const (
+	maxRecentHealthTasks      = 5
+	maxHealthTaskTitleRunes   = 120
+	healthTaskPhaseRunning    = "running"
+	healthTaskPhaseWaitingDir = "waiting_local_directory"
+)
+
+func clampHealthTaskTitle(raw string) string {
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	runes := []rune(collapsed)
+	if len(runes) <= maxHealthTaskTitleRunes {
+		return collapsed
+	}
+	return string(runes[:maxHealthTaskTitleRunes-1]) + "…"
+}
+
+func buildHealthTaskSummary(task Task, provider string, startedAt time.Time) HealthTaskSummary {
+	agentName := "Agent"
+	if task.Agent != nil && strings.TrimSpace(task.Agent.Name) != "" {
+		agentName = strings.TrimSpace(task.Agent.Name)
+	}
+
+	kind := "agent"
+	title := ""
+	switch {
+	case task.IssueID != "":
+		kind = "issue"
+		title = clampHealthTaskTitle(task.ThreadName)
+		if title == "" {
+			title = strings.TrimSpace(task.IssueIdentifier)
+		}
+	case task.ChatSessionID != "":
+		kind = "chat"
+		// Use the session's semantic title only; never leak raw untitled
+		// message body text on localhost /health.
+		if strings.TrimSpace(task.ThreadName) != "" && task.ThreadName != task.ChatMessage {
+			title = clampHealthTaskTitle(task.ThreadName)
+		}
+	case task.DocID != "":
+		kind = "doc"
+		if strings.TrimSpace(task.DocTitle) != "" {
+			title = clampHealthTaskTitle(task.DocTitle)
+		} else {
+			title = clampHealthTaskTitle(task.ThreadName)
+		}
+	case task.AutopilotRunID != "" || task.AutopilotID != "":
+		kind = "autopilot"
+		if strings.TrimSpace(task.AutopilotTitle) != "" {
+			title = clampHealthTaskTitle(task.AutopilotTitle)
+		} else {
+			title = clampHealthTaskTitle(task.ThreadName)
+		}
+	case task.QuickCreatePrompt != "":
+		kind = "quick_create"
+		// Keep quick-create prompts off /health; clients render a localized label.
+		title = ""
+	default:
+		title = clampHealthTaskTitle(task.ThreadName)
+	}
+
+	return HealthTaskSummary{
+		TaskID:          task.ID,
+		AgentName:       agentName,
+		Provider:        strings.TrimSpace(provider),
+		Kind:            kind,
+		Title:           title,
+		IssueID:         task.IssueID,
+		IssueIdentifier: strings.TrimSpace(task.IssueIdentifier),
+		ChatSessionID:   task.ChatSessionID,
+		DocID:           task.DocID,
+		AutopilotID:     task.AutopilotID,
+		WorkspaceSlug:   strings.TrimSpace(task.WorkspaceSlug),
+		Phase:           healthTaskPhaseRunning,
+		StartedAt:       startedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func (d *Daemon) beginActiveTaskSummary(task Task, provider string) {
+	if task.ID == "" {
+		return
+	}
+	summary := buildHealthTaskSummary(task, provider, time.Now())
+	d.taskSummariesMu.Lock()
+	if d.activeTaskSummaries == nil {
+		d.activeTaskSummaries = make(map[string]HealthTaskSummary)
+	}
+	d.activeTaskSummaries[task.ID] = summary
+	d.taskSummariesMu.Unlock()
+}
+
+func (d *Daemon) setActiveTaskPhase(taskID, phase string) {
+	if taskID == "" || phase == "" {
+		return
+	}
+	d.taskSummariesMu.Lock()
+	if cur, ok := d.activeTaskSummaries[taskID]; ok {
+		cur.Phase = phase
+		d.activeTaskSummaries[taskID] = cur
+	}
+	d.taskSummariesMu.Unlock()
+}
+
+// finishActiveTaskSummary removes taskID from activeTaskSummaries and, when
+// terminalPhase is non-empty ("completed" | "failed" | "cancelled"), prepends
+// it to recentTaskSummaries (capped at maxRecentHealthTasks).
+func (d *Daemon) finishActiveTaskSummary(taskID, terminalPhase string) {
+	if taskID == "" {
+		return
+	}
+	now := time.Now().UTC()
+	d.taskSummariesMu.Lock()
+	cur, ok := d.activeTaskSummaries[taskID]
+	delete(d.activeTaskSummaries, taskID)
+	if ok && terminalPhase != "" {
+		cur.Phase = terminalPhase
+		cur.CompletedAt = now.Format(time.RFC3339)
+		if started, err := time.Parse(time.RFC3339, cur.StartedAt); err == nil {
+			if dur := now.Sub(started).Milliseconds(); dur >= 0 {
+				cur.DurationMs = dur
+			}
+		}
+		// Deduplicate by TaskID and keep newest first, bounded.
+		next := make([]HealthTaskSummary, 0, maxRecentHealthTasks)
+		next = append(next, cur)
+		for _, prev := range d.recentTaskSummaries {
+			if prev.TaskID == cur.TaskID {
+				continue
+			}
+			if len(next) >= maxRecentHealthTasks {
+				break
+			}
+			next = append(next, prev)
+		}
+		d.recentTaskSummaries = next
+	}
+	d.taskSummariesMu.Unlock()
+}
+
+func (d *Daemon) snapshotTaskSummaries() (active []HealthTaskSummary, recent []HealthTaskSummary) {
+	d.taskSummariesMu.RLock()
+	if len(d.activeTaskSummaries) > 0 {
+		active = make([]HealthTaskSummary, 0, len(d.activeTaskSummaries))
+		for _, item := range d.activeTaskSummaries {
+			active = append(active, item)
+		}
+	}
+	if len(d.recentTaskSummaries) > 0 {
+		recent = make([]HealthTaskSummary, len(d.recentTaskSummaries))
+		copy(recent, d.recentTaskSummaries)
+	}
+	d.taskSummariesMu.RUnlock()
+
+	if len(active) > 1 {
+		sort.Slice(active, func(i, j int) bool {
+			if active[i].StartedAt != active[j].StartedAt {
+				return active[i].StartedAt < active[j].StartedAt
+			}
+			return active[i].TaskID < active[j].TaskID
+		})
+	}
+	return active, recent
 }
 
 type healthWorkspace struct {
@@ -382,6 +574,8 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			status = "running"
 		}
 
+		activeSummaries, recentSummaries := d.snapshotTaskSummaries()
+
 		resp := HealthResponse{
 			Status:                status,
 			PID:                   os.Getpid(),
@@ -402,6 +596,8 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 
 			ReloadPendingReason: d.reloadPending(),
 			Workspaces:          wsList,
+			ActiveTasks:         activeSummaries,
+			RecentTasks:         recentSummaries,
 		}
 		if reporter, ok := d.repoCache.(interface{ Activity() repocache.Activity }); ok {
 			activity := reporter.Activity()
@@ -444,12 +640,41 @@ func (d *Daemon) shutdownHandler() http.HandlerFunc {
 	}
 }
 
+// gcHandler runs an on-demand GC cycle (or dry-run preview) inside the live
+// daemon process so active tasks, running local environments, and repo locks
+// are respected atomically. Bound to 127.0.0.1 only.
+func (d *Daemon) gcHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var opts ManualGCOptions
+		if r.Body != nil {
+			dec := json.NewDecoder(r.Body)
+			if err := dec.Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		if opts.HasMaxBytes && opts.MaxBytes < 0 {
+			http.Error(w, "max_bytes must be >= 0", http.StatusBadRequest)
+			return
+		}
+		report := d.RunManualGC(r.Context(), opts)
+		report.ViaDaemon = true
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(report)
+	}
+}
+
 // serveHealth runs the health HTTP server on the given listener.
 // Blocks until ctx is cancelled.
 func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
 	mux.HandleFunc("/shutdown", d.shutdownHandler())
+	mux.HandleFunc("/gc", d.gcHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())

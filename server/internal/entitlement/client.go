@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 )
 
 const (
@@ -37,25 +39,28 @@ var (
 // Config has no environment-loading side effects. A zero Config is disabled;
 // setting BaseURL connects the client to the internal Cloud policy endpoint.
 type Config struct {
-	BaseURL    string
-	HTTPClient *http.Client
-	Observer   Observer
-	Logger     *slog.Logger
+	BaseURL string
+	// ServiceToken authenticates every policy request to Cloud.
+	ServiceToken string
+	HTTPClient   *http.Client
+	Observer     Observer
+	Logger       *slog.Logger
 }
 
 // Client implements Provider with a bounded workspace cache and one in-flight
 // refresh per workspace. It has no goroutines or background lifecycle.
 type Client struct {
-	enabled    bool
-	baseURL    *url.URL
-	timeout    time.Duration
-	staleGrace time.Duration
-	httpClient *http.Client
-	observer   Observer
-	logger     *slog.Logger
-	now        func() time.Time
-	cache      *policyCache
-	refreshes  singleflight.Group
+	enabled      bool
+	baseURL      *url.URL
+	serviceToken string
+	timeout      time.Duration
+	staleGrace   time.Duration
+	httpClient   *http.Client
+	observer     Observer
+	logger       *slog.Logger
+	now          func() time.Time
+	cache        *policyCache
+	refreshes    singleflight.Group
 }
 
 var (
@@ -89,15 +94,16 @@ func New(cfg Config) (*Client, error) {
 	}
 
 	return &Client{
-		enabled:    true,
-		baseURL:    baseURL,
-		timeout:    defaultRequestTimeout,
-		staleGrace: defaultStaleGrace,
-		httpClient: httpClient,
-		observer:   cfg.Observer,
-		logger:     logger,
-		now:        time.Now,
-		cache:      newPolicyCache(defaultMaxEntries),
+		enabled:      true,
+		baseURL:      baseURL,
+		serviceToken: strings.TrimSpace(cfg.ServiceToken),
+		timeout:      defaultRequestTimeout,
+		staleGrace:   defaultStaleGrace,
+		httpClient:   httpClient,
+		observer:     cfg.Observer,
+		logger:       logger,
+		now:          time.Now,
+		cache:        newPolicyCache(defaultMaxEntries),
 	}, nil
 }
 
@@ -269,8 +275,15 @@ func (c *Client) refreshShared(
 		if err != nil {
 			c.cache.markFailure(workspaceID, c.now().Add(defaultFailureRetry))
 			c.recordRefresh(refreshOutcome(err), time.Since(started))
-			c.logger.DebugContext(refreshCtx, "entitlement policy refresh failed",
-				"workspace_id", workspaceID.String(), "outcome", refreshOutcome(err))
+			outcome := refreshOutcome(err)
+			level := slog.LevelDebug
+			if outcome == "unauthorized" {
+				// Cloud rejected this server's service token: every workspace's
+				// policy fails the same way until the configuration is fixed.
+				level = slog.LevelWarn
+			}
+			c.logger.Log(refreshCtx, level, "entitlement policy refresh failed",
+				"workspace_id", workspaceID.String(), "outcome", outcome)
 			return nil, err
 		}
 		receivedAt := c.now()
@@ -378,6 +391,7 @@ func (c *Client) fetch(ctx context.Context, workspaceID uuid.UUID) (fetchedPolic
 		return fetchedPolicy{}, &fetchError{outcome: "request"}
 	}
 	req.Header.Set("Accept", "application/json")
+	cloudclient.SetServiceAuth(req.Header, c.serviceToken)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

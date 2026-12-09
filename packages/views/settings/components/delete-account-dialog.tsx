@@ -315,7 +315,7 @@ function DeleteAccountFlow({
                   disabled={!emailMatches || sendCode.isPending || cooldown > 0 || deleting}
                   aria-busy={sendCode.isPending || undefined}
                 >
-                  {sendCode.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                  {sendCode.isPending ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
                   {cooldown > 0
                     ? t(($) => $.account.delete.dialog.resend_in, { seconds: cooldown })
                     : codeSent
@@ -376,7 +376,7 @@ function DeleteAccountFlow({
               disabled={!canSubmit}
               aria-busy={deleting || undefined}
             >
-              {deleting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+              {deleting ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
               {deleting
                 ? t(($) => $.account.delete.dialog.deleting)
                 : t(($) => $.account.delete.dialog.submit)}
@@ -492,7 +492,7 @@ function ReviewBody({
   if (isPending) {
     return (
       <p className="flex items-center gap-2 text-body text-muted-foreground" role="status">
-        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
         {t(($) => $.account.delete.dialog.loading)}
       </p>
     );

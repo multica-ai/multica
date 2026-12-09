@@ -3709,6 +3709,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				// must never acknowledge a body that was not embedded.
 				resp.TriggerCommentContent = comment.Content
 				resp.TriggerThreadID = comment.ThreadID
+				resp.TriggerReplyOverride = comment.ReplyParentOverride
+				resp.TriggerReplyParentID = comment.ReplyParentID
 				resp.TriggerAuthorType = comment.AuthorType
 				resp.TriggerAuthorName = comment.AuthorName
 				continue
@@ -3743,6 +3745,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				if comment.ParentID.Valid {
 					if root, err := h.Queries.GetCommentThreadRootID(r.Context(), comment.ID); err == nil {
 						resp.TriggerThreadID = uuidToString(root)
+					}
+				}
+				if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(r.Context(), comment); ok {
+					resp.TriggerCommentContent = promptContent
+					resp.TriggerReplyOverride = replyOverride
+					resp.TriggerReplyParentID = replyParentID
+					if replyOverride && replyParentID == "" {
+						resp.TriggerThreadID = ""
 					}
 				}
 				resp.TriggerAuthorType = comment.AuthorType
@@ -5580,14 +5590,22 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		// conversation. Replay explicit mentions, or a worker reply that the
 		// creation path already accepted and recorded in this run's input plan.
 		// Recomputed routing still checks current permissions and the self guard.
+		accepted := slices.Contains(plannedCommentIDs, c.ID) || unreadSteers[uuidToString(c.ID)]
 		if actorType != "member" {
-			triggers = keepReplayableAgentTriggers(triggers, slices.Contains(plannedCommentIDs, c.ID) || unreadSteers[uuidToString(c.ID)])
+			triggers = keepReplayableAgentTriggers(triggers, accepted)
 		}
 		scoped := make([]commentAgentTrigger, 0, 1)
 		for _, trigger := range triggers {
 			if uuidToString(trigger.Agent.ID) == agentID {
 				scoped = append(scoped, trigger)
 			}
+		}
+		if len(scoped) == 0 && accepted {
+			scoped = h.replayAcceptedAgentFallback(ctx, issue, c.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+				ExcludeTriggerCommentID: c.ID,
+				AuthoringTaskID:         c.SourceTaskID,
+				OriginatorUserID:        originatorUserID,
+			}, agentID)
 		}
 		if len(scoped) == 0 {
 			continue
@@ -5712,6 +5730,14 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 			}
 			data.ThreadID = uuidToString(root)
 		}
+		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
+			data.Content = promptContent
+			data.ReplyParentOverride = replyOverride
+			data.ReplyParentID = replyParentID
+			if replyOverride && replyParentID == "" {
+				data.ThreadID = ""
+			}
+		}
 		if comment.AuthorID.Valid {
 			switch comment.AuthorType {
 			case "agent":
@@ -5741,6 +5767,30 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
+// recovery prompt and reply routing target for a delegated-failure outbox row
+// at claim time (MUL-10854), keeping internal UUIDs, control directives, and
+// raw stderr out of comment.content while keeping legacy daemons compatible.
+func (h *Handler) resolveDelegatedFailureClaimComment(ctx context.Context, comment db.Comment) (promptContent string, replyOverride bool, replyParentID string, ok bool) {
+	if !service.IsDelegatedFailureRecoveryComment(comment) {
+		return "", false, "", false
+	}
+	replyOverride = true
+	replyParentID = uuidToString(comment.ParentID)
+	promptContent = comment.Content
+	failed, err := h.Queries.GetAgentTask(ctx, comment.SourceTaskID)
+	if err == nil {
+		var source db.AgentTaskQueue
+		if failed.DelegatedFromTaskID.Valid {
+			if src, srcErr := h.Queries.GetAgentTask(ctx, failed.DelegatedFromTaskID); srcErr == nil {
+				source = src
+			}
+		}
+		promptContent = service.DelegatedFailureRecoveryPromptContent(failed, source)
+	}
+	return promptContent, replyOverride, replyParentID, true
 }
 
 func commentDataIDs(comments []CoalescedCommentData) []pgtype.UUID {
@@ -6014,11 +6064,17 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
-			Type:        protocol.EventTaskUsage,
-			WorkspaceID: workspaceID,
-			ActorType:   "system",
-			TaskID:      uuidToString(task.ID),
-			Payload:     protocol.TaskUsageUpdatedPayload{TaskID: uuidToString(task.ID)},
+			Type:          protocol.EventTaskUsage,
+			WorkspaceID:   workspaceID,
+			ActorType:     "system",
+			TaskID:        uuidToString(task.ID),
+			ChatSessionID: uuidToString(task.ChatSessionID),
+			Payload: protocol.TaskUsageUpdatedPayload{
+				TaskID:        uuidToString(task.ID),
+				IssueID:       uuidToString(task.IssueID),
+				ChatSessionID: uuidToString(task.ChatSessionID),
+				DocID:         uuidToString(task.DocID),
+			},
 		})
 	}
 
@@ -6329,11 +6385,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
@@ -6669,6 +6725,12 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
+	if task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(task.ID),
+			"agent_id": uuidToString(task.AgentID),
+		})
+	}
 	resp := taskToResponse(*task, workspaceID)
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.

@@ -1,0 +1,413 @@
+"use client";
+
+import {
+  ArrowDown,
+  ArrowUpCircle,
+  Check,
+  CreditCard,
+  Loader2,
+  RefreshCw,
+} from "@multica/ui/icons";
+import type {
+  WorkspaceLaunchDiscount,
+  WorkspaceSubscriptionInterval,
+  WorkspaceSubscriptionPaidPlan,
+  WorkspaceSubscriptionPrices,
+} from "@multica/core/types";
+import { Badge } from "@multica/ui/components/ui/badge";
+import { Button } from "@multica/ui/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@multica/ui/components/ui/dialog";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { cn } from "@multica/ui/lib/utils";
+import { useLocale, useT } from "../../i18n";
+import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
+import { formatStripeMinorAmount } from "./billing-format";
+import { yearlyPriceMonthlyEquivalent } from "./billing-state";
+
+const PAID_PLANS = ["pro", "business"] as const;
+
+export function BillingIntervalToggle({
+  interval,
+  onChange,
+  launchDiscount,
+}: {
+  interval: WorkspaceSubscriptionInterval;
+  onChange: (value: WorkspaceSubscriptionInterval) => void;
+  launchDiscount: WorkspaceLaunchDiscount | null;
+}) {
+  const { t } = useT("billing");
+  return (
+    <div
+      className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
+      role="group"
+      aria-label={t(($) => $.workspace.upgrade.interval_label)}
+    >
+      {(["month", "year"] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={interval === value}
+          className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-surface dark:aria-pressed:bg-input/60 sm:flex-none"
+          onClick={() => onChange(value)}
+        >
+          {value === "month" ? (
+            t(($) => $.workspace.upgrade.monthly)
+          ) : (
+            <span className="inline-flex items-center justify-center gap-1.5">
+              {t(($) => $.workspace.upgrade.yearly)}
+              {launchDiscount ? (
+                <Badge
+                  variant="secondary"
+                  className="bg-brand/10 text-brand tabular-nums"
+                >
+                  {t(($) => $.workspace.upgrade.launch_discount_badge, {
+                    percent: launchDiscount.percentOff,
+                  })}
+                </Badge>
+              ) : null}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function BillingPlanCards({
+  mode,
+  currentPlan,
+  availablePlanChange,
+  interval,
+  prices,
+  pricesLoading,
+  pricesFetching,
+  launchDiscount,
+  isMutating,
+  onSelectCheckout,
+  onSelectPlanChange,
+  onRetryPrices,
+  showCheckoutFootnote = true,
+}: {
+  mode: "checkout" | "compare";
+  currentPlan: string;
+  availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
+  interval: WorkspaceSubscriptionInterval;
+  prices: WorkspaceSubscriptionPrices | null | undefined;
+  pricesLoading: boolean;
+  pricesFetching: boolean;
+  launchDiscount: WorkspaceLaunchDiscount | null;
+  isMutating: boolean;
+  onSelectCheckout?: (plan: WorkspaceSubscriptionPaidPlan) => void;
+  onSelectPlanChange?: (plan: WorkspaceSubscriptionPaidPlan) => void;
+  onRetryPrices: () => void;
+  showCheckoutFootnote?: boolean;
+}) {
+  const { t } = useT("billing");
+  const locale = useLocale();
+
+  const planLabel = (plan: WorkspaceSubscriptionPaidPlan) =>
+    plan === "pro"
+      ? t(($) => $.workspace.plan.pro)
+      : t(($) => $.workspace.plan.business);
+
+  const launchDiscountNote = launchDiscount
+    ? isFirstYearDiscount(launchDiscount)
+      ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+      : t(($) => $.workspace.upgrade.launch_discount_yearly, {
+          percent: launchDiscount.percentOff,
+          date: formatDiscountEnd(launchDiscount, locale),
+        })
+    : null;
+
+  const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
+    const price = prices?.[plan][interval] ?? null;
+    if (!price || price.intervalCount !== 1) return null;
+    if (price.interval === "year") {
+      const monthly = yearlyPriceMonthlyEquivalent(price);
+      if (monthly !== null) {
+        const formatted = formatStripeMinorAmount(
+          monthly,
+          price.currency,
+          locale,
+        );
+        if (formatted !== null) {
+          return t(($) => $.workspace.upgrade.unit_price_year_monthly, {
+            price: formatted,
+          });
+        }
+      }
+      const formatted = formatStripeMinorAmount(
+        price.unitAmount,
+        price.currency,
+        locale,
+      );
+      return formatted === null
+        ? null
+        : t(($) => $.workspace.upgrade.unit_price_year, { price: formatted });
+    }
+    const formatted = formatStripeMinorAmount(
+      price.unitAmount,
+      price.currency,
+      locale,
+    );
+    return formatted === null
+      ? null
+      : t(($) => $.workspace.upgrade.unit_price_month, { price: formatted });
+  };
+
+  const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
+    pro: [
+      t(($) => $.workspace.upgrade.features.pro_members),
+      t(($) => $.workspace.upgrade.features.pro_guests),
+      t(($) => $.workspace.upgrade.features.pro_autopilots),
+      t(($) => $.workspace.upgrade.features.pro_app_calls),
+      t(($) => $.workspace.upgrade.features.pro_storage),
+      t(($) => $.workspace.upgrade.features.pro_dashboard),
+    ],
+    business: [
+      t(($) => $.workspace.upgrade.features.business_everything),
+      t(($) => $.workspace.upgrade.features.business_access),
+      t(($) => $.workspace.upgrade.features.business_apps),
+      t(($) => $.workspace.upgrade.features.business_autopilots),
+      t(($) => $.workspace.upgrade.features.business_app_calls),
+      t(($) => $.workspace.upgrade.features.business_storage),
+      t(($) => $.workspace.upgrade.features.business_dashboard),
+    ],
+  };
+
+  const canRetryPrice = !pricesLoading && (prices ?? null) === null;
+
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 md:grid-cols-2">
+        {PAID_PLANS.map((plan) => {
+          const isCurrent = mode === "compare" && currentPlan === plan;
+          const recommended = plan === "business" && !isCurrent;
+          const unitPrice = planUnitPrice(plan);
+          const canSwitchTo =
+            mode === "compare" && availablePlanChange === plan && onSelectPlanChange;
+          return (
+            <div
+              key={plan}
+              className={cn(
+                "flex flex-col gap-4 rounded-card border bg-surface p-4 sm:p-5",
+                recommended ? "border-foreground" : "border-surface-border",
+                isCurrent && "bg-muted/35",
+              )}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-title-sm font-semibold">
+                    {planLabel(plan)}
+                  </h3>
+                  {isCurrent ? (
+                    <Badge variant="secondary">
+                      {t(($) => $.workspace.compare.current_badge)}
+                    </Badge>
+                  ) : recommended ? (
+                    <Badge>
+                      {t(($) => $.workspace.upgrade.recommended)}
+                    </Badge>
+                  ) : null}
+                </div>
+                {pricesLoading ? (
+                  <Skeleton
+                    aria-hidden="true"
+                    className="h-5 w-48 max-w-full motion-reduce:animate-none"
+                  />
+                ) : unitPrice ? (
+                  <p className="text-body font-semibold tabular-nums">
+                    {unitPrice}
+                  </p>
+                ) : null}
+                {mode === "checkout" &&
+                interval === "year" &&
+                unitPrice &&
+                launchDiscountNote ? (
+                  <p
+                    className="text-label text-brand"
+                    data-slot="launch-discount"
+                  >
+                    {launchDiscountNote}
+                  </p>
+                ) : null}
+              </div>
+              <ul className="flex-1 space-y-2">
+                {planFeatures[plan].map((feature) => (
+                  <li
+                    key={feature}
+                    className="flex items-start gap-2 text-body"
+                  >
+                    <Check
+                      aria-hidden="true"
+                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span>{feature}</span>
+                  </li>
+                ))}
+              </ul>
+              {mode === "checkout" && onSelectCheckout ? (
+                <Button
+                  className="w-full"
+                  variant={recommended ? "default" : "outline"}
+                  disabled={isMutating}
+                  onClick={() => onSelectCheckout(plan)}
+                >
+                  <CreditCard />
+                  {t(($) => $.workspace.actions.upgrade_to, {
+                    plan: planLabel(plan),
+                  })}
+                </Button>
+              ) : isCurrent ? (
+                <Button className="w-full" variant="outline" disabled>
+                  {t(($) => $.workspace.compare.active_plan)}
+                </Button>
+              ) : canSwitchTo ? (
+                <Button
+                  className="w-full"
+                  variant={plan === "business" ? "default" : "outline"}
+                  disabled={isMutating}
+                  onClick={() => onSelectPlanChange(plan)}
+                >
+                  {plan === "business" ? <ArrowUpCircle /> : <ArrowDown />}
+                  {plan === "business"
+                    ? t(($) => $.workspace.actions.upgrade_to, {
+                        plan: planLabel(plan),
+                      })
+                    : t(($) => $.workspace.actions.switch_to, {
+                        plan: planLabel(plan),
+                      })}
+                </Button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {pricesLoading ? (
+        <span
+          className="sr-only"
+          role="status"
+          aria-label={t(($) => $.workspace.upgrade.price_loading)}
+        >
+          {t(($) => $.workspace.upgrade.price_loading)}
+        </span>
+      ) : null}
+
+      {showCheckoutFootnote || canRetryPrice ? (
+        <div className="space-y-2 px-0.5">
+          {showCheckoutFootnote ? (
+            <p className="max-w-[65ch] text-caption leading-5 text-muted-foreground">
+              {t(($) => $.workspace.upgrade.price_at_checkout)}
+            </p>
+          ) : null}
+          {canRetryPrice ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-busy={pricesFetching}
+                disabled={pricesFetching}
+                onClick={onRetryPrices}
+              >
+                {pricesFetching ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <RefreshCw />
+                )}
+                {t(($) => $.workspace.actions.retry)}
+              </Button>
+              {pricesFetching ? (
+                <span
+                  className="sr-only"
+                  role="status"
+                  aria-label={t(($) => $.workspace.upgrade.price_loading)}
+                >
+                  {t(($) => $.workspace.upgrade.price_loading)}
+                </span>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function BillingComparePlansDialog({
+  open,
+  onOpenChange,
+  currentPlan,
+  availablePlanChange,
+  interval,
+  onIntervalChange,
+  prices,
+  pricesLoading,
+  pricesFetching,
+  isMutating,
+  onSelectPlanChange,
+  onRetryPrices,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  currentPlan: string;
+  availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
+  interval: WorkspaceSubscriptionInterval;
+  onIntervalChange: (value: WorkspaceSubscriptionInterval) => void;
+  prices: WorkspaceSubscriptionPrices | null | undefined;
+  pricesLoading: boolean;
+  pricesFetching: boolean;
+  isMutating: boolean;
+  onSelectPlanChange: (plan: WorkspaceSubscriptionPaidPlan) => void;
+  onRetryPrices: () => void;
+}) {
+  const { t } = useT("billing");
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3 pr-9">
+            <div className="space-y-1">
+              <DialogTitle>{t(($) => $.workspace.compare.title)}</DialogTitle>
+              <DialogDescription>
+                {t(($) => $.workspace.compare.description)}
+              </DialogDescription>
+            </div>
+            <BillingIntervalToggle
+              interval={interval}
+              onChange={onIntervalChange}
+              launchDiscount={null}
+            />
+          </div>
+        </DialogHeader>
+        <BillingPlanCards
+          mode="compare"
+          currentPlan={currentPlan}
+          availablePlanChange={availablePlanChange}
+          interval={interval}
+          prices={prices}
+          pricesLoading={pricesLoading}
+          pricesFetching={pricesFetching}
+          launchDiscount={null}
+          isMutating={isMutating}
+          onSelectPlanChange={(plan) => {
+            onOpenChange(false);
+            onSelectPlanChange(plan);
+          }}
+          onRetryPrices={onRetryPrices}
+          showCheckoutFootnote={false}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}

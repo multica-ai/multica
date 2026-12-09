@@ -136,6 +136,49 @@ func TestConditionalBatchCombinedMutationAdvancesRevisionOnce(t *testing.T) {
 	}
 }
 
+func TestConditionalBatchPreservesMutationActivity(t *testing.T) {
+	property := createTestProperty(t, map[string]any{"name": "conditional audit property", "type": "text"})
+	label := dbfx.Insert(t, "issue_label", testutil.Cols{"workspace_id": testWorkspaceID, "name": "conditional audit label", "color": "#aabbcc", "resource_type": "issue"})
+	id := dbfx.Issue(t, "conditional audit", testutil.Cols{"revision": 7})
+	dbfx.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", id)
+	dbfx.Cleanup(t, "DELETE FROM issue_to_label WHERE issue_id=$1", id)
+	write := func(expected int64, remove bool, value string, status int) {
+		t.Helper()
+		body := map[string]any{"issue_ids": []string{id}}
+		if remove {
+			body["labels"] = map[string]any{"remove": []string{label}}
+			body["properties"] = map[string]any{"unset": []string{property.ID}}
+		} else {
+			body["labels"] = map[string]any{"add": []string{label}}
+			body["properties"] = map[string]any{"set": map[string]string{property.ID: value}}
+		}
+		req := newRequest(http.MethodPost, "/api/issues/conditional-batch-update", body)
+		req.URL.RawQuery = fmt.Sprintf("expected_revision=%d", expected)
+		testutil.Call(t, testHandler.BatchUpdateIssues, req).Want(status)
+	}
+	check := func(revision int64, propertyEvents, added, removed int) {
+		t.Helper()
+		var got int64
+		dbfx.QueryRow(t, "SELECT revision FROM issue WHERE id=$1", id).Scan(&got)
+		if got != revision {
+			t.Errorf("revision=%d, want %d", got, revision)
+		}
+		for action, want := range map[string]int{"property_changed": propertyEvents, "label_added": added, "label_removed": removed} {
+			if got := dbfx.Count(t, "SELECT count(*) FROM activity_log WHERE issue_id=$1 AND action=$2 AND actor_type='member' AND actor_id=$3", id, action, testUserID); got != want {
+				t.Errorf("%s activities=%d, want %d", action, got, want)
+			}
+		}
+	}
+	write(7, false, "first", http.StatusOK)
+	check(8, 1, 1, 0)
+	write(8, false, "first", http.StatusOK)
+	check(8, 1, 1, 0)
+	write(7, true, "", http.StatusConflict)
+	check(8, 1, 1, 0)
+	write(8, true, "", http.StatusOK)
+	check(9, 2, 1, 1)
+}
+
 func TestConditionalBatchReportsRevisionAndRunOutcome(t *testing.T) {
 	agentID := seededReadyAgentID(t)
 	issue := createIssueForTest(t, map[string]any{"title": "conditional assignment", "status": "todo"})

@@ -2115,29 +2115,6 @@ func (q *Queries) SetAppActionRequestOutcome(ctx context.Context, arg SetAppActi
 	return i, err
 }
 
-const setComposioConnectionStatusByAccount = `-- name: SetComposioConnectionStatusByAccount :exec
-WITH personal AS (
-    UPDATE user_composio_connection
-    SET status = $1::text, updated_at = now()
-    WHERE connected_account_id = $2::text AND status <> 'revoked'
-)
-UPDATE workspace_composio_connection
-SET status = $1::text, updated_at = now()
-WHERE connected_account_id = $2::text AND status <> 'revoked'
-`
-
-type SetComposioConnectionStatusByAccountParams struct {
-	Status             string `json:"status"`
-	ConnectedAccountID string `json:"connected_account_id"`
-}
-
-// Webhook path: Composio names only the connected account. Applies to either
-// kind of row; revoked rows stay revoked.
-func (q *Queries) SetComposioConnectionStatusByAccount(ctx context.Context, arg SetComposioConnectionStatusByAccountParams) error {
-	_, err := q.db.Exec(ctx, setComposioConnectionStatusByAccount, arg.Status, arg.ConnectedAccountID)
-	return err
-}
-
 const setWorkspaceComposioConnectionStatus = `-- name: SetWorkspaceComposioConnectionStatus :exec
 UPDATE workspace_composio_connection
 SET status = $3, updated_at = now()

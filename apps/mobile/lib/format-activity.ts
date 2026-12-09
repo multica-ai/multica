@@ -4,8 +4,7 @@
  * Copy is localized through the shared mobile i18n instance.
  *
  * Unknown actions fall through to the raw string in `entry.action`. NEVER
- * throw and NEVER drop the row — that's the API Response Compatibility rule
- * from repo-root CLAUDE.md (server may add new action enum values; older
+ * throw and NEVER drop the row (server may add new action enum values; older
  * mobile clients in the wild must render them as a generic fallback, not
  * crash).
  */
@@ -109,6 +108,77 @@ export function formatActivity(
       });
     case "description_updated":
       return t("issues:activity.description_updated");
+    case "project_changed": {
+      if (details.to_name) return t("issues:activity.project_moved", { name: details.to_name });
+      if (details.from_name && !details.to_id) return t("issues:activity.project_removed_from", { name: details.from_name });
+      if (!details.to_id && !details.to_name && !details.from_id && !details.from_name) {
+        return t("issues:activity.project_changed");
+      }
+      if (!details.to_id) return t("issues:activity.project_removed");
+      return t("issues:activity.project_changed");
+    }
+    case "label_added":
+      return details.label_name
+        ? t("issues:activity.label_added", { name: details.label_name })
+        : t("issues:activity.label_added_generic");
+    case "label_removed":
+      return details.label_name
+        ? t("issues:activity.label_removed", { name: details.label_name })
+        : t("issues:activity.label_removed_generic");
+    case "parent_changed":
+      if (details.to_identifier) return t("issues:activity.parent_set", { identifier: details.to_identifier });
+      if (details.from_identifier && !details.to_id) {
+        return t("issues:activity.parent_removed_from", { identifier: details.from_identifier });
+      }
+      if (!details.to_id && !details.from_id) return t("issues:activity.parent_changed");
+      if (!details.to_id) return t("issues:activity.parent_removed");
+      return t("issues:activity.parent_changed");
+    case "stage_changed":
+      return details.to
+        ? t("issues:activity.stage_set", { stage: details.to })
+        : t("issues:activity.stage_removed");
+    case "blocker_added":
+      return details.blocker_identifier
+        ? t("issues:activity.blocker_added", { identifier: details.blocker_identifier })
+        : t("issues:activity.blocker_added_hidden");
+    case "blocker_removed":
+      return details.blocker_identifier
+        ? t("issues:activity.blocker_removed", { identifier: details.blocker_identifier })
+        : t("issues:activity.blocker_removed_hidden");
+    case "pr_linked":
+      return t("issues:activity.pr_linked", { pr: details.pr_number ? `#${details.pr_number}` : "?" });
+    case "pr_unlinked":
+      return t("issues:activity.pr_unlinked", { pr: details.pr_number ? `#${details.pr_number}` : "?" });
+    case "property_changed": {
+      const name = details.property_name || "?";
+      if (details.op === "cleared") return t("issues:activity.property_cleared", { name });
+      let val = details.value ?? "";
+      if (details.property_type === "checkbox") {
+        val = val === "true"
+          ? t("issues:activity.property_value_checked")
+          : t("issues:activity.property_value_unchecked");
+      }
+      return val
+        ? t("issues:activity.property_set", { name, value: val })
+        : t("issues:activity.property_updated", { name });
+    }
+    case "task_cancelled": {
+      const agentName = details.agent_id ? resolveActorName("agent", details.agent_id) : null;
+      return agentName
+        ? t("issues:activity.task_cancelled_agent", { name: agentName })
+        : t("issues:activity.task_cancelled");
+    }
+    case "task_rerun": {
+      const agentName = details.agent_id ? resolveActorName("agent", details.agent_id) : null;
+      return agentName
+        ? t("issues:activity.task_rerun_agent", { name: agentName })
+        : t("issues:activity.task_rerun");
+    }
+    case "task_reassigned":
+      return t("issues:activity.task_reassigned", {
+        from: details.from_agent_id ? resolveActorName("agent", details.from_agent_id) : "?",
+        to: details.to_agent_id ? resolveActorName("agent", details.to_agent_id) : "?",
+      });
     // Duplicate marks (MUL-7349); copy mirrors packages/views/locales/en.
     case "duplicate_marked":
       return t("issues:activity.duplicate_marked", {

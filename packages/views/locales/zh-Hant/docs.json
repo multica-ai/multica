@@ -12,7 +12,8 @@
     "cancel": "取消",
     "history": "歷史",
     "more": "更多",
-    "copy_link": "複製連結"
+    "copy_link": "複製連結",
+    "open_folder": "開啟資料夾頁"
   },
   "errors": {
     "move": "無法移動項目",
@@ -37,7 +38,17 @@
     "more": "{{title}} 的更多操作",
     "empty": "還沒有文件",
     "new_doc_in": "在「{{title}}」中新增文件",
-    "empty_folder": "空資料夾"
+    "empty_folder": "空資料夾",
+    "settings": "顯示與排序設定",
+    "sort_label": "排序方式",
+    "sort_manual": "團隊順序（手動）",
+    "sort_name": "依名稱 (A–Z)",
+    "sort_updated": "最近更新",
+    "sort_created": "建立時間",
+    "show_count": "顯示文件數量",
+    "collapse_all": "全部摺疊",
+    "expand_all": "全部展開",
+    "folder_name_placeholder": "資料夾名稱..."
   },
   "editor": {
     "placeholder": "開始寫，或輸入 / 叫出命令...",
@@ -47,6 +58,8 @@
     "save_failed": "儲存失敗 · 重試",
     "retry": "重試",
     "conflict": "{{name}} 已更新文件。草稿已保留，重新載入後繼續編輯。",
+    "too_long": "文件最多 {{max}} 個字元，目前 {{actual}} 個。縮短之前，修改不會儲存。",
+    "too_long_uncounted": "文件最多 {{max}} 個字元。縮短之前，修改不會儲存。",
     "reload": "載入最新版本",
     "draft": "保留的草稿",
     "unsaved_changes": "未儲存的修改",

@@ -820,11 +820,30 @@ export function patchIssueReactions(
   onIssueAuxiliaryRevision(qc, wsId, issueId, revision, "reactions");
 }
 
-export function addReactionToList(reaction: IssueReaction) {
-  return (reactions: IssueReaction[]) =>
-    reactions.some((r) => r.id === reaction.id)
-      ? reactions
-      : [...reactions, reaction];
+export function addReactionToList(
+  reaction: IssueReaction,
+  replaceId?: string | null,
+) {
+  return (reactions: IssueReaction[]) => {
+    if (reactions.some((r) => r.id === reaction.id)) {
+      return replaceId && reactions.some((r) => r.id === replaceId)
+        ? reactions.filter((r) => r.id !== replaceId)
+        : reactions;
+    }
+    const replaceIdx = reactions.findIndex(
+      (r) =>
+        (replaceId != null && r.id === replaceId) ||
+        (r.emoji === reaction.emoji &&
+          r.actor_type === reaction.actor_type &&
+          r.actor_id === reaction.actor_id),
+    );
+    if (replaceIdx !== -1) {
+      const next = [...reactions];
+      next[replaceIdx] = reaction;
+      return next;
+    }
+    return [...reactions, reaction];
+  };
 }
 
 export function removeReactionFromList(

@@ -34,7 +34,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 1 回の実行専用の `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -98,7 +98,10 @@ Amp ではデーモンまたはエージェントの環境に `AMP_API_KEY` も�
 | Grok | 1.0.14 |
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity と Cursor Agent の割り込みは、Multica が実行の作業ディレクトリに置くフックファイル（`.agents/hooks.json` または `.cursor/hooks.json`）を使い、実行の終了時に削除されます。さらに、Windows 以外のランタイムと、デーモンが管理する作業ディレクトリ、または `worktree` モードのローカルディレクトリが必要です（フックファイルは実行が納品するブランチに含まれません）。`in_place` モードのローカルディレクトリ、リポジトリのサブディレクトリを指すローカルディレクトリ、独自のフックファイルがすでにある作業ディレクトリでは、割り込みは利用できません。
 
 それ以外のツールや古いバージョンでは「現在の実行に追加」は表示されません。返信は現在の実行の後に新しい実行で扱われるか、現在の実行を止めてやり直すことになります。
 
@@ -114,7 +117,7 @@ Devin は `WINDSURF_API_KEY` があれば使用し、なければ `devin auth lo
 
 モデルを選択しない場合、Multica はそのツールのデフォルト設定を使用します。一覧が空の場合は、ランタイムがオンラインでツールにログイン済みであることを確認してから、モデル一覧を更新してください。
 
-QwenPaw、MiniMax Code、ZeroClaw は例外です。Multica 側で選んだモデルを受け付けないため、選択欄は操作できず「ランタイムで管理」と表示されます。モデルは各ツール側の設定で選んでください。これらのツールでモデル一覧が空なのは正常で、ランタイムがオフラインという意味ではありません。
+QwenPaw と ZeroClaw は例外です。Multica 側で選んだモデルを受け付けないため、選択欄は操作できず「ランタイムで管理」と表示されます。モデルは各ツール側の設定で選んでください。これらのツールでモデル一覧が空なのは正常で、ランタイムがオフラインという意味ではありません。
 
 Antigravity の推論バリアントが `agy models` にある場合、それぞれが別のモデルとして表示されます。モデル選択欄で、接尾辞を含む正確なバリアントを選んでください。Multica には Antigravity 専用の 推論設定はありません。カスタム引数で `--effort` を渡す場合、選択したモデルと併用できるかどうかは Antigravity が判定します。
 

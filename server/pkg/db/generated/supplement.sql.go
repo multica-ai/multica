@@ -108,7 +108,7 @@ WITH locked_task AS MATERIALIZED (
           OR (t.is_leader_task AND t.squad_id = $5::uuid)
       )
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND ($6::text <> 'agent' OR (
           (SELECT count(*) FROM task_supplement s
            JOIN comment c ON c.id = s.comment_id
@@ -299,7 +299,7 @@ WITH locked_task AS MATERIALIZED (
       AND r.workspace_id = $3
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
     FOR UPDATE OF t
 ), touched_issue AS (
     UPDATE issue i SET
@@ -462,9 +462,13 @@ func (q *Queries) DeleteUndeliveredTaskSupplementForRun(ctx context.Context, arg
 }
 
 const getRunningTaskForAgentOnIssue = `-- name: GetRunningTaskForAgentOnIssue :one
-SELECT id FROM agent_task_queue
-WHERE issue_id = $1 AND agent_id = $2 AND status = 'running'
-ORDER BY started_at DESC NULLS LAST, id DESC
+SELECT t.id FROM agent_task_queue t
+WHERE t.issue_id = $1 AND t.agent_id = $2 AND t.status = 'running'
+  AND EXISTS (
+      SELECT 1 FROM task_supplement_capability cap
+      WHERE cap.task_id = t.id AND cap.capability = 'task-supplement-v1'
+  )
+ORDER BY t.started_at DESC NULLS LAST, t.id DESC
 LIMIT 1
 `
 
@@ -473,8 +477,11 @@ type GetRunningTaskForAgentOnIssueParams struct {
 	AgentID pgtype.UUID `json:"agent_id"`
 }
 
-// The turn a comment sent with steer=true is added to for one recipient. The
-// bind re-checks that it is still running and can take additional input.
+// The turn a comment sent with steer=true is added to for one recipient. It
+// must still be running AND have negotiated the supplement capability: a turn
+// that cannot take additional input (capabilities: [] at start) is not a steer
+// target. Filtering here — not only in the bind statement — keeps turn
+// discovery consistent with what the bind would decide.
 func (q *Queries) GetRunningTaskForAgentOnIssue(ctx context.Context, arg GetRunningTaskForAgentOnIssueParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, getRunningTaskForAgentOnIssue, arg.IssueID, arg.AgentID)
 	var id pgtype.UUID
@@ -866,7 +873,7 @@ WITH candidate AS MATERIALIZED (
     SELECT id, workspace_id, issue_id, 'task-supplement-v1'
     FROM candidate
     WHERE $3::boolean
-      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND (issue_id IS NOT NULL OR chat_session_id IS NOT NULL)
     ON CONFLICT DO NOTHING
     RETURNING task_id

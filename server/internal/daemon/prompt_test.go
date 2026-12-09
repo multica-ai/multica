@@ -1044,7 +1044,7 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 		},
 		"wakeup": {
 			task: Task{IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
-			want: "Read the issue (`multica issue get issue-1 --output json`) and current run/comment state together in one turn.",
+			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
 		},
 	}
 	for name, tc := range cases {
@@ -1056,6 +1056,27 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 			for _, stale := range []string{"Start by running `multica issue get", "then complete it", "then decide how to proceed"} {
 				if strings.Contains(out, stale) {
 					t.Errorf("prompt still orders the issue read before the comment reads (%q)\n--- output ---\n%s", stale, out)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildPromptWakeupLeavesExpansionToWorkflow pins MUL-10759: like the
+// assignment path, the wakeup opening read hands over only the two commands
+// that carry this issue's id. Workflow step 2 owns the thread expansion, and a
+// wakeup has no real thread id to put in a `--thread` placeholder.
+func TestBuildPromptWakeupLeavesExpansionToWorkflow(t *testing.T) {
+	cases := map[string]Task{
+		"wakeup":         {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"wakeup comment": {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", TriggerCommentID: "c1"},
+	}
+	for name, task := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := BuildPrompt(task, "claude")
+			for _, stale := range []string{"--thread", "current run/comment state"} {
+				if strings.Contains(out, stale) {
+					t.Errorf("wakeup prompt still carries %q, which workflow step 2 already owns\n--- output ---\n%s", stale, out)
 				}
 			}
 		})
@@ -1486,6 +1507,76 @@ func TestBuildCommentPromptLabelsDelegatedFailureSignalAsPlatform(t *testing.T) 
 	}
 	if strings.Contains(out, "[NEW COMMENT] A user just left a new comment") {
 		t.Fatalf("system recovery comment must not be labeled as a user:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptTriggerReplyOverrideRoutesToOriginalThread(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-1",
+		TriggerThreadID:       "original-root-1",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "original-delegation-1",
+		TriggerCommentContent: "Delegated task failed; resume coordination.",
+		TriggerAuthorType:     "system",
+	}
+	out := BuildPrompt(task, "codex")
+	if !strings.Contains(out, "--parent original-delegation-1") {
+		t.Fatalf("expected --parent to target original delegation comment:\n%s", out)
+	}
+	if strings.Contains(out, "--parent recovery-signal-1") {
+		t.Fatalf("must not nest replies under hidden recovery signal:\n%s", out)
+	}
+	if !strings.Contains(out, "--thread original-root-1") {
+		t.Fatalf("expected thread hint to point at original root:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptTriggerReplyOverrideTopLevelOmitsParent(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-top",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "",
+		TriggerCommentContent: "Delegated task on child issue failed; resume coordination.",
+		TriggerAuthorType:     "system",
+	}
+	out := BuildPrompt(task, "codex")
+	if strings.Contains(out, "--parent recovery-signal-top") {
+		t.Fatalf("top-level recovery must not pass hidden signal as --parent:\n%s", out)
+	}
+	if strings.Contains(out, "--thread recovery-signal-top") {
+		t.Fatalf("top-level recovery must not tell agent to expand hidden signal as a thread:\n%s", out)
+	}
+	if !strings.Contains(out, "multica issue comment add issue-recovery-1 --content-file ./reply.md --output table") {
+		t.Fatalf("expected top-level comment add command without --parent:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptCoalescedHumanWithTopLevelRecoveryRepliesToHumanThread(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-top",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "",
+		TriggerCommentContent: "Delegated task failed; resume coordination.",
+		TriggerAuthorType:     "system",
+		CoalescedComments: []CoalescedCommentData{
+			{
+				ID:         "human-comment-1",
+				ThreadID:   "human-root-1",
+				AuthorType: "member",
+				AuthorName: "Jiayuan",
+				Content:    "Please also update docs",
+			},
+		},
+	}
+	out := BuildPrompt(task, "codex")
+	if !strings.Contains(out, "--parent human-comment-1") {
+		t.Fatalf("expected reply to stay in coalesced human comment thread:\n%s", out)
+	}
+	if strings.Contains(out, "--parent recovery-signal-top") {
+		t.Fatalf("must not pass hidden signal as --parent:\n%s", out)
 	}
 }
 

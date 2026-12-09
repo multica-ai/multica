@@ -1,25 +1,122 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { inboxKeys, mapArchivedInboxCache, patchArchivedInboxCaches, type ArchivedInboxCache } from "./queries";
+import {
+  deduplicateInboxItems,
+  inboxKeys,
+  mapArchivedInboxCache,
+  patchArchivedInboxCaches,
+  type ArchivedInboxCache,
+} from "./queries";
+import { isInboxItemSnoozed } from "./snooze";
 import { onInboxInvalidate, onInboxSummaryInvalidate } from "./ws-updaters";
 import { useWorkspaceId } from "../hooks";
+import { buildIssueStatusCatalog, issueStatusKeys } from "../issue-statuses/queries";
 import { issueKeys } from "../issues/queries";
 import { refreshSubscribedIssues } from "../issues/subscribed";
-import type { InboxItem, SnoozedInboxIssue } from "../types";
+import type {
+  InboxItem,
+  InboxWorkspaceUnread,
+  IssueStatusEntry,
+  SnoozedInboxIssue,
+} from "../types";
 
 /**
  * Refresh workspace inbox lists and the account-level unread summary after a
  * confirmed write. Use realtime's refresh helpers so in-flight reads are cancelled
  * before refetching; a workspace query prefix does not reach the summary.
  *
- * Rows may patch optimistically, but the unread badge follows server confirmation.
- * A partial or independently fetched list cannot produce a reliable global total.
+ * Mutations may optimistically patch both inbox rows and the unread badge delta
+ * from cached active groups, rolling back on error, while `onSettled` always
+ * reconciles with authoritative server state.
  * Do not hold the completed mutation open while the refresh runs.
  */
 function refreshInboxAfterWrite(qc: QueryClient, wsId: string) {
   void onInboxInvalidate(qc, wsId);
   void onInboxSummaryInvalidate(qc);
+}
+
+function countActiveUnreadGroups(items: InboxItem[] | undefined): number {
+  if (!items || items.length === 0) return 0;
+  return deduplicateInboxItems(items).filter((item) => item.read !== true).length;
+}
+
+function computeUnreadDelta(
+  prevList: InboxItem[] | undefined,
+  nextList: InboxItem[] | undefined,
+): number {
+  if (!prevList || !nextList) return 0;
+  return countActiveUnreadGroups(nextList) - countActiveUnreadGroups(prevList);
+}
+
+function applyUnreadSummaryCount(
+  summary: InboxWorkspaceUnread[],
+  wsId: string,
+  nextCount: number,
+): InboxWorkspaceUnread[] {
+  const clamped = Math.max(0, nextCount);
+  const existing = summary.find((entry) => entry.workspace_id === wsId);
+  if (clamped === 0) {
+    return existing ? summary.filter((entry) => entry.workspace_id !== wsId) : summary;
+  }
+  if (existing) {
+    if (existing.count === clamped) return summary;
+    return summary.map((entry) =>
+      entry.workspace_id === wsId ? { ...entry, count: clamped } : entry,
+    );
+  }
+  return [...summary, { workspace_id: wsId, count: clamped }];
+}
+
+function patchUnreadSummaryByDelta(
+  qc: QueryClient,
+  wsId: string,
+  delta: number,
+): InboxWorkspaceUnread[] | undefined {
+  if (delta === 0) return undefined;
+  void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
+  const prevSummary = qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary());
+  if (!prevSummary) return undefined;
+  const current = prevSummary.find((entry) => entry.workspace_id === wsId)?.count ?? 0;
+  qc.setQueryData<InboxWorkspaceUnread[]>(
+    inboxKeys.unreadSummary(),
+    applyUnreadSummaryCount(prevSummary, wsId, current + delta),
+  );
+  return prevSummary;
+}
+
+function patchUnreadSummaryZero(
+  qc: QueryClient,
+  wsId: string,
+): InboxWorkspaceUnread[] | undefined {
+  void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
+  const prevSummary = qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary());
+  if (!prevSummary) return undefined;
+  qc.setQueryData<InboxWorkspaceUnread[]>(
+    inboxKeys.unreadSummary(),
+    applyUnreadSummaryCount(prevSummary, wsId, 0),
+  );
+  return prevSummary;
+}
+
+function restoreUnreadSummary(
+  qc: QueryClient,
+  prevSummary: InboxWorkspaceUnread[] | undefined,
+) {
+  if (prevSummary !== undefined) {
+    qc.setQueryData(inboxKeys.unreadSummary(), prevSummary);
+  }
+}
+
+function isTerminalIssueStatus(qc: QueryClient, wsId: string, status: string | null | undefined): boolean {
+  if (!status) return false;
+  const raw = qc.getQueryData<{ statuses: IssueStatusEntry[] } | IssueStatusEntry[]>(
+    issueStatusKeys.list(wsId),
+  );
+  const entries = Array.isArray(raw) ? raw : raw?.statuses;
+  const catalog = buildIssueStatusCatalog(entries);
+  const category = catalog.categoryOf(status);
+  return category === "done" || category === "closed";
 }
 
 /** The issue an inbox item belongs to, looked up in the active and archived caches. */
@@ -56,16 +153,23 @@ export function useMarkInboxRead() {
             ? { ...item, read: true }
             : item,
         );
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), markRead);
+      const nextList = markRead(prev);
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
       // Opening a notification from the archived sub-view marks it read too —
       // patch that cache as well, or its unread dot would sit there until the
       // next refetch.
       const prevArchived = patchArchivedInboxCaches(qc, wsId, (items) => markRead(items) ?? items);
-      return { prev, prevArchived };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevArchived, prevSummary };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       for (const [key, data] of ctx?.prevArchived ?? []) qc.setQueryData(key, data);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
@@ -126,13 +230,20 @@ export function useMarkInboxUnread() {
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       const markUnread = (old: InboxItem[] | undefined) =>
         old?.map((item) => (item.id === id ? { ...item, read: false } : item));
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), markUnread);
+      const nextList = markUnread(prev);
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
       const prevArchived = patchArchivedInboxCaches(qc, wsId, (items) => markUnread(items) ?? items);
-      return { prev, prevArchived };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevArchived, prevSummary };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       for (const [key, data] of ctx?.prevArchived ?? []) qc.setQueryData(key, data);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       // The switcher dot must light again when the workspace goes back to
@@ -153,17 +264,22 @@ export function useArchiveInbox() {
       // Archive all items for the same issue (same behavior as store)
       const target = prev?.find((i) => i.id === id);
       const issueId = target?.issue_id;
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) =>
-          item.id === id || (issueId && item.issue_id === issueId)
-            ? { ...item, archived: true }
-            : item,
-        ),
+      const nextList = prev?.map((item) =>
+        item.id === id || (issueId && item.issue_id === issueId)
+          ? { ...item, archived: true }
+          : item,
       );
-      return { prev };
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSummary };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       // Both lists: the item just moved from the main inbox into the archive.
@@ -268,14 +384,21 @@ export function useUnsubscribeArchiveInbox(callbacks: UnsubscribeArchiveCallback
     onMutate: async ({ issueId }) => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) => (item.issue_id === issueId ? { ...item, archived: true } : item)),
+      const nextList = prev?.map((item) =>
+        item.issue_id === issueId ? { ...item, archived: true } : item,
       );
-      return { prev };
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSummary };
     },
     onSuccess: (_data, vars) => callbacks.onSuccess?.(vars),
     onError: (err, vars, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
       callbacks.onError?.(err, vars);
     },
     onSettled: () => refreshAfterSubscriptionWrite(qc, wsId),
@@ -312,15 +435,20 @@ export function useMarkAllInboxRead() {
     onMutate: async () => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const now = Date.now();
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
         old?.map((item) =>
-          !item.archived ? { ...item, read: true } : item,
+          !item.archived && !isInboxItemSnoozed(item, now)
+            ? { ...item, read: true }
+            : item,
         ),
       );
-      return { prev };
+      const prevSummary = patchUnreadSummaryZero(qc, wsId);
+      return { prev, prevSummary };
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
@@ -328,14 +456,35 @@ export function useMarkAllInboxRead() {
   });
 }
 
-// The three batch-archive mutations below all move items into the archive, so
-// each invalidates BOTH lists on settle — plus the unread summary, since an
-// archived unread group leaves the badge.
+// The three batch-archive mutations below optimistically archive matching rows
+// and update the workspace unread badge delta from cached active groups,
+// rolling back snapshots on error and refreshing both lists + summary on settle.
 export function useArchiveAllInbox() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: () => api.archiveAllInbox(),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const now = Date.now();
+      if (prev !== undefined) {
+        qc.setQueryData<InboxItem[]>(
+          inboxKeys.list(wsId),
+          prev.map((item) =>
+            !item.archived && !isInboxItemSnoozed(item, now)
+              ? { ...item, archived: true }
+              : item,
+          ),
+        );
+      }
+      const prevSummary = patchUnreadSummaryZero(qc, wsId);
+      return { prev, prevSummary };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
+    },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
     },
@@ -347,6 +496,34 @@ export function useArchiveAllReadInbox() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: () => api.archiveAllReadInbox(),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      if (prev !== undefined) {
+        // Mirror SQL ArchiveAllReadInbox: archive every active row in groups
+        // whose newest active non-snoozed notification is read; leave unread
+        // and snoozed groups untouched.
+        const readGroupKeys = new Set(
+          deduplicateInboxItems(prev)
+            .filter((row) => row.read === true)
+            .map((row) => row.issue_id ?? row.id),
+        );
+        if (readGroupKeys.size > 0) {
+          qc.setQueryData<InboxItem[]>(
+            inboxKeys.list(wsId),
+            prev.map((item) =>
+              !item.archived && readGroupKeys.has(item.issue_id ?? item.id)
+                ? { ...item, archived: true }
+                : item,
+            ),
+          );
+        }
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+    },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
     },
@@ -358,6 +535,41 @@ export function useArchiveCompletedInbox() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: () => api.archiveCompletedInbox(),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const prevSnoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
+      const archivedIssueIds = new Set<string>();
+      const nextList = prev?.map((item) => {
+        if (!item.archived && isTerminalIssueStatus(qc, wsId, item.issue_status)) {
+          if (item.issue_id) archivedIssueIds.add(item.issue_id);
+          return { ...item, archived: true, snoozed_until: null };
+        }
+        return item;
+      });
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      if (prevSnoozed !== undefined) {
+        const nextSnoozed = prevSnoozed.filter(
+          (entry) =>
+            !archivedIssueIds.has(entry.issue_id) &&
+            !isTerminalIssueStatus(qc, wsId, entry.issue_status),
+        );
+        if (nextSnoozed.length !== prevSnoozed.length) {
+          qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), nextSnoozed);
+        }
+      }
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      if (ctx?.prevSnoozed !== undefined) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
+    },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
     },
@@ -423,10 +635,14 @@ export function useSnoozeInbox() {
       const snoozedUntil = until.toISOString();
       const issueId =
         cachedInboxIssueId(qc, wsId, id) ?? prevSnoozed?.find((entry) => entry.item_id === id)?.issue_id ?? null;
+      let nextList: InboxItem[] | undefined;
       if (issueId) {
-        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-          old?.map((item) => (item.issue_id === issueId && !item.archived ? { ...item, snoozed_until: snoozedUntil } : item)),
+        nextList = prev?.map((item) =>
+          item.issue_id === issueId && !item.archived
+            ? { ...item, snoozed_until: snoozedUntil }
+            : item,
         );
+        if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
         qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) => {
           if (!old) return old;
           const existing = old.find((entry) => entry.issue_id === issueId);
@@ -438,11 +654,17 @@ export function useSnoozeInbox() {
           );
         });
       }
-      return { prev, prevSnoozed };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary };
     },
     onError: (_err, _input, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
@@ -472,23 +694,29 @@ export function useUnsnoozeInbox() {
       const prevSnoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
       const issueId =
         prevSnoozed?.find((entry) => entry.item_id === id)?.issue_id ?? cachedInboxIssueId(qc, wsId, id);
+      let nextList: InboxItem[] | undefined;
       if (issueId) {
         qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) =>
           old?.filter((entry) => entry.issue_id !== issueId),
         );
-        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-          old?.map((item) =>
-            item.issue_id === issueId && !item.archived
-              ? { ...item, snoozed_until: null, ...(read !== undefined ? { read } : {}) }
-              : item,
-          ),
+        nextList = prev?.map((item) =>
+          item.issue_id === issueId && !item.archived
+            ? { ...item, snoozed_until: null, ...(read !== undefined ? { read } : {}) }
+            : item,
         );
+        if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
       }
-      return { prev, prevSnoozed };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary };
     },
     onError: (_err, _input, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
