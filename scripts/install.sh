@@ -23,6 +23,7 @@ BREW_PACKAGE="multica-ai/tap/multica"
 # the summary so the health check and the printed URLs cannot diverge.
 SELFHOST_BACKEND_PORT=""
 SELFHOST_FRONTEND_PORT=""
+SELFHOST_BACKEND_READY=false
 
 # Colors (disabled when not a terminal)
 if [ -t 1 ] || [ -t 2 ]; then
@@ -527,19 +528,16 @@ setup_server() {
 
   # Wait for health check
   info "Waiting for backend to be ready..."
-  local ready=false
   for i in $(seq 1 45); do
     if curl -sf "http://localhost:${SELFHOST_BACKEND_PORT}/health" >/dev/null 2>&1; then
-      ready=true
+      SELFHOST_BACKEND_READY=true
       break
     fi
     sleep 2
   done
 
-  if [ "$ready" = true ]; then
-    ok "Multica server is running"
-  else
-    warn "Server is still starting. You can check logs with:"
+  if [ "$SELFHOST_BACKEND_READY" != true ]; then
+    warn "Backend readiness was not confirmed. Check logs with:"
     echo "  cd $INSTALL_DIR && docker compose -f docker-compose.selfhost.yml logs"
     echo ""
   fi
@@ -588,9 +586,11 @@ run_with_server() {
   install_cli
 
   printf "\n"
-  printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
-  printf "${BOLD}${GREEN}  ✓ Multica server is running and CLI is ready!${RESET}\n"
-  printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
+  if [ "$SELFHOST_BACKEND_READY" = true ]; then
+    ok "Multica server is running and CLI is ready!"
+  else
+    ok "Multica CLI is ready. Check backend readiness before connecting."
+  fi
   printf "\n"
   printf "  ${BOLD}Frontend:${RESET}  http://localhost:%s\n" "$SELFHOST_FRONTEND_PORT"
   printf "  ${BOLD}Backend:${RESET}   http://localhost:%s\n" "$SELFHOST_BACKEND_PORT"
