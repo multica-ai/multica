@@ -942,6 +942,8 @@ type Doc struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	Position      pgtype.Float8      `json:"position"`
+	Visibility    string             `json:"visibility"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
 }
 
 type DocCollabState struct {
@@ -981,6 +983,8 @@ type DocFolder struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	Position      pgtype.Float8      `json:"position"`
+	Visibility    string             `json:"visibility"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
 }
 
 type DocRevision struct {

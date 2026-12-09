@@ -16,6 +16,10 @@ interface DocSidebarState {
   sort: DocTreeSort;
   /** Whether folders display their recursive doc count at rest. */
   showCount: boolean;
+  /** Whether the workspace docs section is collapsed. */
+  workspaceCollapsed: boolean;
+  /** Whether the private docs section is collapsed. */
+  privateCollapsed: boolean;
   /** Last navigated doc/folder key whose ancestors were auto-revealed. */
   lastRevealedKey: string | null;
   setFolderExpanded: (folderId: string, expanded: boolean) => void;
@@ -25,17 +29,26 @@ interface DocSidebarState {
   expandAllFolders: (folderIds: readonly string[]) => void;
   setSort: (sort: DocTreeSort) => void;
   setShowCount: (showCount: boolean) => void;
+  setWorkspaceCollapsed: (collapsed: boolean) => void;
+  setPrivateCollapsed: (collapsed: boolean) => void;
 }
 
 type PersistedDocSidebar = Pick<
   DocSidebarState,
-  "expandedFolderIds" | "sort" | "showCount" | "lastRevealedKey"
+  | "expandedFolderIds"
+  | "sort"
+  | "showCount"
+  | "workspaceCollapsed"
+  | "privateCollapsed"
+  | "lastRevealedKey"
 >;
 
 const INITIAL: PersistedDocSidebar = {
   expandedFolderIds: [],
   sort: "manual",
   showCount: false,
+  workspaceCollapsed: false,
+  privateCollapsed: false,
   lastRevealedKey: null,
 };
 
@@ -84,6 +97,8 @@ export const useDocSidebarStore = create<DocSidebarState>()(
         set({ expandedFolderIds: Array.from(new Set(folderIds)) }),
       setSort: (sort) => set({ sort }),
       setShowCount: (showCount) => set({ showCount }),
+      setWorkspaceCollapsed: (workspaceCollapsed) => set({ workspaceCollapsed }),
+      setPrivateCollapsed: (privateCollapsed) => set({ privateCollapsed }),
     }),
     {
       name: "multica_doc_sidebar",
@@ -93,6 +108,8 @@ export const useDocSidebarStore = create<DocSidebarState>()(
         expandedFolderIds: state.expandedFolderIds,
         sort: state.sort,
         showCount: state.showCount,
+        workspaceCollapsed: state.workspaceCollapsed,
+        privateCollapsed: state.privateCollapsed,
         lastRevealedKey: state.lastRevealedKey,
       }),
       // Workspace switches rehydrate into the previous workspace's in-memory state:
@@ -108,6 +125,14 @@ export const useDocSidebarStore = create<DocSidebarState>()(
           expandedFolderIds,
           sort: normalizeSort(p.sort),
           showCount: typeof p.showCount === "boolean" ? p.showCount : INITIAL.showCount,
+          workspaceCollapsed:
+            typeof p.workspaceCollapsed === "boolean"
+              ? p.workspaceCollapsed
+              : INITIAL.workspaceCollapsed,
+          privateCollapsed:
+            typeof p.privateCollapsed === "boolean"
+              ? p.privateCollapsed
+              : INITIAL.privateCollapsed,
           lastRevealedKey: typeof p.lastRevealedKey === "string" ? p.lastRevealedKey : null,
         };
       },

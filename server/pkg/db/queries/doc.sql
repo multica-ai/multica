@@ -5,6 +5,15 @@
 -- move it guards see the same tree.
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('workspace_id')::uuid::text || ':doc_tree', 0));
 
+-- name: ListVisibleDocFolders :many
+SELECT * FROM doc_folder
+WHERE workspace_id = @workspace_id
+  AND (
+    (@scope::text IN ('all', 'workspace') AND visibility = 'workspace')
+    OR (@scope::text IN ('all', 'private') AND visibility = 'private' AND owner_id = sqlc.narg('owner_id')::uuid)
+  )
+ORDER BY position ASC NULLS LAST, lower(title), created_at;
+
 -- name: ListDocFolders :many
 SELECT * FROM doc_folder
 WHERE workspace_id = $1
@@ -15,8 +24,8 @@ SELECT * FROM doc_folder
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: CreateDocFolder :one
-INSERT INTO doc_folder (workspace_id, parent_id, title, created_by_type, created_by_id)
-VALUES (@workspace_id, sqlc.narg('parent_id'), @title, @created_by_type, @created_by_id)
+INSERT INTO doc_folder (workspace_id, parent_id, title, visibility, owner_id, created_by_type, created_by_id)
+VALUES (@workspace_id, sqlc.narg('parent_id'), @title, @visibility, sqlc.narg('owner_id'), @created_by_type, @created_by_id)
 RETURNING *;
 
 -- name: RenameDocFolder :one
@@ -25,15 +34,66 @@ WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
 
 -- name: MoveDocFolder :one
-UPDATE doc_folder SET parent_id = sqlc.narg('parent_id'), position = NULL, updated_at = now()
+UPDATE doc_folder
+SET parent_id = sqlc.narg('parent_id'),
+    visibility = @visibility,
+    owner_id = sqlc.narg('owner_id'),
+    position = NULL,
+    updated_at = now()
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
+
+-- name: ListDocFolderSubtreeFolders :many
+WITH RECURSIVE subtree AS (
+    SELECT f0.id, f0.created_by_type, f0.created_by_id
+    FROM doc_folder f0
+    WHERE f0.id = @folder_id AND f0.workspace_id = @workspace_id
+    UNION ALL
+    SELECT f.id, f.created_by_type, f.created_by_id
+    FROM doc_folder f
+    JOIN subtree s ON f.parent_id = s.id
+    WHERE f.workspace_id = @workspace_id
+)
+SELECT s.id, s.created_by_type, s.created_by_id FROM subtree s;
+
+-- name: ListDocFolderSubtreeDocs :many
+WITH RECURSIVE subtree AS (
+    SELECT f0.id FROM doc_folder f0 WHERE f0.id = @folder_id AND f0.workspace_id = @workspace_id
+    UNION ALL
+    SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = @workspace_id
+)
+SELECT d.id, d.created_by_type, d.created_by_id
+FROM doc d
+WHERE d.workspace_id = @workspace_id AND d.folder_id IN (SELECT s.id FROM subtree s);
+
+-- name: UpdateDocFolderSubtreeVisibility :exec
+WITH RECURSIVE subtree AS (
+    SELECT f0.id FROM doc_folder f0 WHERE f0.id = @folder_id AND f0.workspace_id = @workspace_id
+    UNION ALL
+    SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = @workspace_id
+)
+UPDATE doc_folder df
+SET visibility = @visibility, owner_id = sqlc.narg('owner_id'), updated_at = now()
+WHERE df.workspace_id = @workspace_id AND df.id IN (SELECT s.id FROM subtree s);
+
+-- name: UpdateDocFolderSubtreeDocsVisibility :many
+WITH RECURSIVE subtree AS (
+    SELECT f0.id FROM doc_folder f0 WHERE f0.id = @folder_id AND f0.workspace_id = @workspace_id
+    UNION ALL
+    SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = @workspace_id
+)
+UPDATE doc d
+SET visibility = @visibility, owner_id = sqlc.narg('owner_id')
+WHERE d.workspace_id = @workspace_id AND d.folder_id IN (SELECT s.id FROM subtree s)
+RETURNING d.id;
 
 -- name: BumpUnlistedDocFolderPositions :exec
 UPDATE doc_folder
 SET position = GREATEST(position, 0) + @pos_offset::double precision
 WHERE workspace_id = @workspace_id
   AND parent_id IS NOT DISTINCT FROM sqlc.narg('parent_id')
+  AND visibility = @visibility
+  AND owner_id IS NOT DISTINCT FROM sqlc.narg('owner_id')
   AND position IS NOT NULL
   AND NOT (id = ANY(@ids::uuid[]));
 
@@ -57,14 +117,32 @@ SELECT (
 -- name: DeleteDocFolder :exec
 DELETE FROM doc_folder WHERE id = $1 AND workspace_id = $2;
 
--- name: ListDocs :many
+-- name: ListVisibleDocs :many
 SELECT id, workspace_id, folder_id, title, position, revision, version_count,
+visibility, owner_id,
 created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
-FROM doc WHERE workspace_id = $1 ORDER BY position ASC NULLS LAST, lower(title), created_at;
+FROM doc
+WHERE workspace_id = @workspace_id
+  AND (
+    (@scope::text IN ('all', 'workspace') AND visibility = 'workspace')
+    OR (@scope::text IN ('all', 'private') AND visibility = 'private' AND owner_id = sqlc.narg('owner_id')::uuid)
+  )
+ORDER BY position ASC NULLS LAST, lower(title), created_at;
+
+-- name: ListDocsByIDs :many
+SELECT id, folder_id, visibility, owner_id
+FROM doc
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
 -- name: GetDoc :one
 SELECT * FROM doc
 WHERE id = $1 AND workspace_id = $2;
+
+-- name: ListDocVisibilityByIDs :many
+SELECT id, visibility, owner_id
+FROM doc
+WHERE workspace_id = @workspace_id
+  AND id = ANY(@ids::uuid[]);
 
 -- name: GetDocForUpdate :one
 SELECT * FROM doc
@@ -73,10 +151,10 @@ FOR UPDATE;
 
 -- name: CreateDoc :one
 INSERT INTO doc (
-    workspace_id, folder_id, title, content,
+    workspace_id, folder_id, title, content, visibility, owner_id,
     created_by_type, created_by_id, updated_by_type, updated_by_id
 ) VALUES (
-    @workspace_id, sqlc.narg('folder_id'), @title, @content,
+    @workspace_id, sqlc.narg('folder_id'), @title, @content, @visibility, sqlc.narg('owner_id'),
     @author_type, @author_id, @author_type, @author_id
 )
 RETURNING *;
@@ -96,7 +174,11 @@ RETURNING *;
 -- name: MoveDoc :one
 -- A move is not an edit: revision and updated_at stay put so an open editor
 -- does not see a conflict and the doc does not jump in "recently edited".
-UPDATE doc SET folder_id = sqlc.narg('folder_id'), position = NULL
+UPDATE doc
+SET folder_id = sqlc.narg('folder_id'),
+    visibility = @visibility,
+    owner_id = sqlc.narg('owner_id'),
+    position = NULL
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
 
@@ -105,6 +187,8 @@ UPDATE doc
 SET position = GREATEST(position, 0) + @pos_offset::double precision
 WHERE workspace_id = @workspace_id
   AND folder_id IS NOT DISTINCT FROM sqlc.narg('folder_id')
+  AND visibility = @visibility
+  AND owner_id IS NOT DISTINCT FROM sqlc.narg('owner_id')
   AND position IS NOT NULL
   AND NOT (id = ANY(@ids::uuid[]));
 
@@ -179,6 +263,22 @@ r AS (DELETE FROM doc_revision WHERE doc_revision.doc_id IN (SELECT id FROM doc 
 c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = @workspace_id),
 f AS (DELETE FROM doc_folder WHERE doc_folder.workspace_id = @workspace_id)
 DELETE FROM doc WHERE doc.workspace_id = @workspace_id;
+
+-- name: DeletePrivateDocsByOwner :many
+-- Member removal cleanup: drops the member's private docs and folders in this
+-- workspace while leaving workspace-visible docs untouched.
+WITH target_docs AS (
+    SELECT id FROM doc
+    WHERE doc.workspace_id = @workspace_id AND doc.visibility = 'private' AND doc.owner_id = @owner_id
+),
+v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = @workspace_id AND doc_version.doc_id IN (SELECT id FROM target_docs)),
+c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = @workspace_id AND doc_comment.doc_id IN (SELECT id FROM target_docs)),
+s AS (DELETE FROM doc_collab_state WHERE doc_collab_state.workspace_id = @workspace_id AND doc_collab_state.doc_id IN (SELECT id FROM target_docs)),
+r AS (DELETE FROM doc_revision WHERE doc_revision.doc_id IN (SELECT id FROM target_docs)),
+f AS (DELETE FROM doc_folder WHERE doc_folder.workspace_id = @workspace_id AND doc_folder.visibility = 'private' AND doc_folder.owner_id = @owner_id)
+DELETE FROM doc
+WHERE doc.workspace_id = @workspace_id AND doc.id IN (SELECT id FROM target_docs)
+RETURNING doc.id;
 
 -- name: ListDocComments :many
 SELECT * FROM doc_comment

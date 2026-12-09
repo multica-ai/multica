@@ -221,3 +221,31 @@ func TestRestrictedAgentsProseTakesTheOrdinaryRoute(t *testing.T) {
 		t.Errorf("reasoning was changed: %+v", msg.Payload)
 	}
 }
+
+func TestRestrictedToolCallOnMemberPrivateEventGoesOnlyToOwner(t *testing.T) {
+	for _, tc := range []struct {
+		owner string
+		full  bool
+	}{{"member", false}, {"admin", true}} {
+		t.Run(tc.owner, func(t *testing.T) {
+			bus := events.New()
+			fb := &fakeBroadcaster{}
+			registerListeners(bus, fb, stubAudience{})
+
+			e := restrictedToolEvent("")
+			e.MemberPrivateUserID = tc.owner
+			bus.Publish(e)
+
+			if len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 1 {
+				t.Fatalf("member-private tool frame went to workspace=%d members=%d, want only owner",
+					len(fb.workspaceCalls), len(fb.scopeCalls))
+			}
+			frame := memberFrames(fb)[realtime.WorkspaceMemberScopeID(toolDetailsWS, tc.owner)]
+			if tc.full {
+				wantFull(t, "the private doc owner", frame)
+			} else {
+				wantStripped(t, "the private doc owner", frame)
+			}
+		})
+	}
+}
