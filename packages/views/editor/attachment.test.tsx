@@ -67,6 +67,7 @@ vi.mock("../i18n", () => ({
           close: "Close",
         },
         file_card: { uploading: "Uploading {{filename}}" },
+        upload: { in_progress: "Uploading..." },
       }),
   }),
 }));
