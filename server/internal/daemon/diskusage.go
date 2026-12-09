@@ -117,7 +117,18 @@ func ScanDiskUsageRoots(roots []DiskUsageRoot, artifactPatterns []string) (Aggre
 	agg.ManagedArtifactSubpaths = matcher.managedSubpaths()
 
 	for _, r := range roots {
-		report, err := ScanDiskUsage(r.Root, artifactPatterns)
+		// A nested profile can have its workspace root inside another
+		// profile's root. Count that subtree only in its own report.
+		var excluded []string
+		for _, candidate := range roots {
+			if candidate.Root == r.Root {
+				continue
+			}
+			if rel, err := filepath.Rel(r.Root, candidate.Root); err == nil && rel != "." && filepath.IsLocal(rel) {
+				excluded = append(excluded, candidate.Root)
+			}
+		}
+		report, err := scanDiskUsage(r.Root, artifactPatterns, excluded)
 		if err != nil {
 			return agg, err
 		}
@@ -150,6 +161,10 @@ const DiskUsageKindUnknown = "unknown"
 // The scan is purely local. ParentStatus is left empty; callers that want the
 // STATUS column populated run ResolveParentStatuses afterwards.
 func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageReport, error) {
+	return scanDiskUsage(workspacesRoot, artifactPatterns, nil)
+}
+
+func scanDiskUsage(workspacesRoot string, artifactPatterns, excludedRoots []string) (DiskUsageReport, error) {
 	report := DiskUsageReport{
 		WorkspacesRoot:   workspacesRoot,
 		GeneratedAt:      time.Now().UTC(),
@@ -177,12 +192,16 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 		if !wsEntry.IsDir() {
 			continue
 		}
+		wsDir := filepath.Join(workspacesRoot, wsEntry.Name())
+		if isExcludedDiskUsageRoot(wsDir, excludedRoots) {
+			continue
+		}
 		// The bare-repo cache is not a workspace. Measure it separately rather
 		// than skipping it outright: it is reclaimed on its own schedule
 		// (GCRepoTTL) and used to be invisible here, which made the reported
 		// total disagree with the user's file manager for no stated reason.
 		if wsEntry.Name() == reposDirName {
-			report.RepoCacheSizeBytes, report.RepoCacheCount = repoCacheSize(filepath.Join(workspacesRoot, wsEntry.Name()))
+			report.RepoCacheSizeBytes, report.RepoCacheCount = repoCacheSize(wsDir, excludedRoots)
 			continue
 		}
 		// Other dot-directories are daemon-internal caches (skill bundles and
@@ -192,7 +211,6 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 			continue
 		}
 		physicalWorkspace := wsEntry.Name()
-		wsDir := filepath.Join(workspacesRoot, physicalWorkspace)
 		taskEntries, err := os.ReadDir(wsDir)
 		if err != nil {
 			continue
@@ -202,7 +220,15 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 				continue
 			}
 			taskDir := filepath.Join(wsDir, t.Name())
-			usage := buildTaskUsage(taskDir, physicalWorkspace, t.Name(), matcher)
+			if isExcludedDiskUsageRoot(taskDir, excludedRoots) {
+				continue
+			}
+			usage := buildTaskUsage(taskDir, physicalWorkspace, t.Name(), matcher, excludedRoots)
+			if usage.Kind == DiskUsageKindUnknown && usage.SizeBytes == 0 && containsNestedDiskUsageRoot(taskDir, excludedRoots) {
+				// This directory only leads to a separately scanned profile;
+				// it is not a run in the parent profile.
+				continue
+			}
 
 			report.Tasks = append(report.Tasks, usage)
 			report.TotalSizeBytes += usage.SizeBytes
@@ -249,7 +275,7 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 // repoCacheSize measures the bare-repo cache and counts the repos in it.
 // Layout is .repos/<workspace-id>/<repo-dir>, so the count is the number of
 // second-level directories — the unit the GC evicts.
-func repoCacheSize(reposRoot string) (sizeBytes int64, repoCount int) {
+func repoCacheSize(reposRoot string, excludedRoots []string) (sizeBytes int64, repoCount int) {
 	wsEntries, err := os.ReadDir(reposRoot)
 	if err != nil {
 		return 0, 0
@@ -259,6 +285,9 @@ func repoCacheSize(reposRoot string) (sizeBytes int64, repoCount int) {
 			continue
 		}
 		wsDir := filepath.Join(reposRoot, wsEntry.Name())
+		if isExcludedDiskUsageRoot(wsDir, excludedRoots) {
+			continue
+		}
 		repoEntries, err := os.ReadDir(wsDir)
 		if err != nil {
 			continue
@@ -267,8 +296,12 @@ func repoCacheSize(reposRoot string) (sizeBytes int64, repoCount int) {
 			if !repoEntry.IsDir() {
 				continue
 			}
+			repoDir := filepath.Join(wsDir, repoEntry.Name())
+			if isExcludedDiskUsageRoot(repoDir, excludedRoots) {
+				continue
+			}
 			repoCount++
-			sizeBytes += dirSize(filepath.Join(wsDir, repoEntry.Name()))
+			sizeBytes += diskUsageDirSize(repoDir, excludedRoots)
 		}
 	}
 	return sizeBytes, repoCount
@@ -305,7 +338,7 @@ func sortedKeys(set map[string]struct{}) []string {
 	return out
 }
 
-func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher) TaskDiskUsage {
+func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher, excludedRoots []string) TaskDiskUsage {
 	usage := TaskDiskUsage{
 		WorkspaceID:    wsID,
 		WorkspaceShort: ShortID(wsID),
@@ -351,7 +384,7 @@ func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher) Ta
 		}
 	}
 
-	usage.SizeBytes, usage.ArtifactSizeBytes = taskSize(taskDir, matcher)
+	usage.SizeBytes, usage.ArtifactSizeBytes = taskSize(taskDir, matcher, excludedRoots)
 	return usage
 }
 
@@ -467,7 +500,33 @@ func ResolveParentStatuses(ctx context.Context, report *DiskUsageReport, fetch P
 // disagree with what the GC would actually free. The walk still refuses to
 // descend into it, which keeps the artifact accounting aligned with
 // cleanTaskArtifacts' refusal to reclaim anything inside .git.
-func taskSize(taskDir string, matcher artifactMatcher) (totalBytes int64, artifactBytes int64) {
+func containsNestedDiskUsageRoot(path string, roots []string) bool {
+	for _, root := range roots {
+		if rel, err := filepath.Rel(path, root); err == nil && rel != "." && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// isExcludedDiskUsageRoot compares lexical paths without following symlinks.
+func isExcludedDiskUsageRoot(path string, excludedRoots []string) bool {
+	for _, root := range excludedRoots {
+		if rel, err := filepath.Rel(root, path); err == nil && rel == "." {
+			return true
+		}
+	}
+	return false
+}
+
+func diskUsageDirSize(path string, excludedRoots []string) int64 {
+	total, _ := dirSizeContextSkipping(context.Background(), path, func(path string) bool {
+		return isExcludedDiskUsageRoot(path, excludedRoots)
+	})
+	return total
+}
+
+func taskSize(taskDir string, matcher artifactMatcher, excludedRoots []string) (totalBytes int64, artifactBytes int64) {
 	if taskDir == "" {
 		return
 	}
@@ -499,12 +558,15 @@ func taskSize(taskDir string, matcher artifactMatcher) (totalBytes int64, artifa
 			return nil
 		}
 		if entry.IsDir() {
+			if isExcludedDiskUsageRoot(path, excludedRoots) {
+				return filepath.SkipDir
+			}
 			if entry.Name() == ".git" {
-				totalBytes += dirSize(path)
+				totalBytes += diskUsageDirSize(path, excludedRoots)
 				return filepath.SkipDir
 			}
 			if _, ok := matcher.matchDirectory(absRoot, path, entry); ok {
-				size := dirSize(path)
+				size := diskUsageDirSize(path, excludedRoots)
 				totalBytes += size
 				artifactBytes += size
 				return filepath.SkipDir

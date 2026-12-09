@@ -1302,8 +1302,12 @@ func dirSize(root string) int64 {
 }
 
 func dirSizeContext(ctx context.Context, root string) (int64, error) {
+	return dirSizeContextSkipping(ctx, root, nil)
+}
+
+func dirSizeContextSkipping(ctx context.Context, root string, skipDir func(string) bool) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(root, func(_ string, entry os.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
@@ -1317,6 +1321,9 @@ func dirSizeContext(ctx context.Context, root string) (int64, error) {
 			return nil
 		}
 		if entry.IsDir() {
+			if skipDir != nil && skipDir(path) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		info, infoErr := entry.Info()

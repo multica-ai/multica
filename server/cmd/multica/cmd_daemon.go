@@ -2237,7 +2237,7 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 
 // enumerateDiskUsageRoots returns the ordered, de-duplicated set of workspace
 // roots to scan in --all-profiles mode: the default root first (always, for
-// orientation even when empty), then each ~/.multica/profiles/* root that
+// orientation even when empty), then each configured profile root that
 // exists on disk, sorted by profile name. Roots that resolve to the same path
 // (e.g. when MULTICA_WORKSPACES_ROOT pins every profile to one directory) are
 // collapsed to a single entry.
@@ -2248,21 +2248,13 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		out = append(out, daemon.DiskUsageRoot{Profile: "", Root: root})
 	}
 
-	profilesRoot, err := profilesRootDir()
+	// Use the same configured profile names as daemon status. A directory
+	// like "team" may just contain profiles such as "team/dev", not be a
+	// profile itself.
+	names, err := knownProfiles()
 	if err != nil {
 		return out, nil
 	}
-	entries, err := os.ReadDir(profilesRoot)
-	if err != nil {
-		return out, nil
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
 	for _, name := range names {
 		root, err := resolveWorkspacesRootForProfile(name, "")
 		if err != nil || containsDiskUsageRoot(out, root) {

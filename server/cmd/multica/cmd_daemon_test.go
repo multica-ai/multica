@@ -857,8 +857,11 @@ func TestEnumerateDiskUsageRoots(t *testing.T) {
 
 	// Two profiles configured under ~/.multica/profiles, but only one has its
 	// workspaces root created on disk; the other (never-run) profile is skipped.
-	mkdirProfile(t, home, "desktop-host")
-	mkdirProfile(t, home, "never-ran")
+	for _, profile := range []string{"desktop-host", "never-ran"} {
+		if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{}, profile); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writeDiskUsageTaskFile(t, home, "desktop-host", "ws1", "task1", "workdir/main.go")
 	writeDefaultDiskUsageTaskFile(t, home, "ws0", "task0", "workdir/main.go")
 
