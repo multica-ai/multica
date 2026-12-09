@@ -1573,6 +1573,8 @@
       "auto_start_description": "Démarre automatiquement le daemon local au lancement de Multica Desktop",
       "auto_stop_title": "Arrêt automatique à la fermeture",
       "auto_stop_description": "Arrêter le daemon à la fermeture de Desktop.",
+      "show_tray_task_count_title": "Afficher le nombre de tâches actives dans la barre des menus",
+      "show_tray_task_count_description": "Affiche le nombre de tâches locales en cours à côté de l’icône de la barre des menus.",
       "cli_status": "État du CLI",
       "cli_checking": "Vérification…",
       "cli_installed": "Le CLI multica est installé et disponible dans PATH.",

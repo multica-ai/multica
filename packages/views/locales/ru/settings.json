@@ -1597,6 +1597,8 @@
       "auto_start_description": "Автоматически запускать локальный демон при открытии Multica Desktop",
       "auto_stop_title": "Автоостановка при выходе",
       "auto_stop_description": "Останавливать демон при закрытии Desktop.",
+      "show_tray_task_count_title": "Показывать число активных задач в строке меню",
+      "show_tray_task_count_description": "Отображать текущее число локальных задач рядом со значком в строке меню.",
       "cli_status": "Статус CLI",
       "cli_checking": "Проверка…",
       "cli_installed": "CLI multica установлен и доступен в PATH.",

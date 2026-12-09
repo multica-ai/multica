@@ -1561,6 +1561,8 @@
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
       "auto_stop_description": "デスクトップ版を閉じるとデーモンを停止します。",
+      "show_tray_task_count_title": "メニューバーに実行中タスク数を表示",
+      "show_tray_task_count_description": "有効にすると、ローカルタスクの実行中にメニューバーアイコンの横に件数を表示します。",
       "cli_status": "CLI の状態",
       "cli_checking": "確認中…",
       "cli_installed": "multica CLI はインストール済みで PATH から利用できます。",

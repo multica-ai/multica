@@ -13,6 +13,39 @@ export type DaemonState =
   // this, an auth failure silently sticks at "starting" forever — see #3512.
   | "auth_expired";
 
+export type DaemonTaskKind =
+  | "issue"
+  | "chat"
+  | "doc"
+  | "autopilot"
+  | "quick_create"
+  | "agent";
+
+export type DaemonTaskPhase =
+  | "running"
+  | "waiting_local_directory"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface DaemonTaskSummary {
+  taskId: string;
+  agentName: string;
+  provider?: string;
+  kind: DaemonTaskKind;
+  title: string;
+  issueId?: string;
+  issueIdentifier?: string;
+  chatSessionId?: string;
+  docId?: string;
+  autopilotId?: string;
+  workspaceSlug?: string;
+  phase: DaemonTaskPhase;
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+}
+
 export interface DaemonStatus {
   state: DaemonState;
   pid?: number;
@@ -25,6 +58,10 @@ export interface DaemonStatus {
   activeTaskCount?: number;
   /** Number of live provider execution sessions currently running. */
   runningTaskCount?: number;
+  /** Sanitized metadata for active tasks currently owned by the local daemon. */
+  activeTasks?: DaemonTaskSummary[];
+  /** Bounded ring of recently finished tasks owned by this daemon process. */
+  recentTasks?: DaemonTaskSummary[];
   /** CLI profile this daemon belongs to. Empty string means the default profile. */
   profile?: string;
   /** Backend URL the daemon connects to. */
@@ -44,6 +81,8 @@ export interface DaemonStatus {
 export interface DaemonPrefs {
   autoStart: boolean;
   autoStop: boolean;
+  /** macOS menu bar: show active task count beside the icon. Defaults to false. */
+  showTrayTaskCount?: boolean;
 }
 
 export type LocalRuntimeProbe =
