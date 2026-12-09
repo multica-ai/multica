@@ -854,8 +854,6 @@ func runDocCommentList(cmd *cobra.Command, args []string) error {
 			if strVal(c, "resolved_at") != "" {
 				status = "resolved"
 			}
-		} else if source := strVal(c, "quote_source_id"); source != "" {
-			replyTo = source
 		}
 		rows = append(rows, []string{
 			strVal(c, "id"), replyTo, docActor(c, "author_type", "author_id"),

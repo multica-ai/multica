@@ -296,6 +296,7 @@ function ThreadCard({
   const [selection, setSelection] = useState<ReturnType<typeof captureCommentSelection>>(null);
   const [draftQuote, setDraftQuote] = useState<(DocAnchor & { sourceId: string }) | null>(null);
   const [focusKey, setFocusKey] = useState(0);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const [missingQuotes, setMissingQuotes] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -310,14 +311,14 @@ function ThreadCard({
   }, [active, resolved]);
 
   useEffect(() => {
-    if (!active || !ref.current) return;
-    const card = ref.current;
+    const messages = messagesRef.current;
+    if (!active || !messages) return;
     const quotes = thread.replies.filter((reply) => reply.quoteSourceId);
     if (!quotes.length) return;
     const check = () => {
       const missing = new Set<string>();
       for (const reply of quotes) {
-        const source = card.querySelector<HTMLElement>(`[data-comment-content="${CSS.escape(reply.quoteSourceId!)}"]`);
+        const source = messages.querySelector<HTMLElement>(`[data-comment-content="${CSS.escape(reply.quoteSourceId!)}"]`);
         if (!source || !docAnchorRange(source, {
           quote: reply.anchorQuote, prefix: reply.anchorPrefix, suffix: reply.anchorSuffix,
         })) missing.add(reply.id);
@@ -327,7 +328,7 @@ function ThreadCard({
     };
     check();
     const observer = new MutationObserver(check);
-    observer.observe(card, { childList: true, characterData: true, subtree: true });
+    observer.observe(messages, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
   }, [active, thread.replies]);
 
@@ -336,7 +337,7 @@ function ThreadCard({
       content, parentId: draftQuote.sourceId, anchorQuote: draftQuote.quote,
       anchorPrefix: draftQuote.prefix, anchorSuffix: draftQuote.suffix,
     } : { content, parentId: thread.root.id });
-    setDraftQuote(null);
+    setDraftQuote((current) => current === draftQuote ? null : current);
   };
   const scrollIntoView = () => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   useEffect(() => {
@@ -428,19 +429,21 @@ function ThreadCard({
       <Quote text={thread.root.anchorQuote} missing={missing} painted={!resolved || active}>
         {action}
       </Quote>
-      <Message
-        comment={thread.root}
-        clamp={!active}
-        onDelete={own(thread.root) ? () => void del(thread.root) : undefined}
-      />
-      <Reveal show={active} onShown={scrollIntoView}>
-        {thread.replies.map((c) => (
-          <div key={c.id} className="mt-3">
-            {c.quoteSourceId && <Quote text={c.anchorQuote} missing={missingQuotes.has(c.id)} />}
-            <Message comment={c} onDelete={own(c) ? () => void del(c) : undefined} />
-          </div>
-        ))}
-      </Reveal>
+      <div ref={messagesRef}>
+        <Message
+          comment={thread.root}
+          clamp={!active}
+          onDelete={own(thread.root) ? () => void del(thread.root) : undefined}
+        />
+        <Reveal show={active} onShown={scrollIntoView}>
+          {thread.replies.map((c) => (
+            <div key={c.id} className="mt-3">
+              {c.quoteSourceId && <Quote text={c.anchorQuote} missing={missingQuotes.has(c.id)} />}
+              <Message comment={c} onDelete={own(c) ? () => void del(c) : undefined} />
+            </div>
+          ))}
+        </Reveal>
+      </div>
       {runs.map((run) => (
         <DocThreadRun key={run.id} docId={docId} run={run} />
       ))}
