@@ -179,7 +179,7 @@ function DeliveryRow({
           className={cn(
             "h-4 w-4 shrink-0",
             visual.color,
-            visual.spin && "animate-spin",
+            visual.spin && "animate-spin motion-reduce:animate-none",
           )}
         />
         <span className={cn("w-24 shrink-0 text-caption font-medium", visual.color)}>
@@ -269,7 +269,7 @@ function DeliveryDetailDialog({
                 className={cn(
                   "h-4 w-4 shrink-0",
                   visual.color,
-                  visual.spin && "animate-spin",
+                  visual.spin && "animate-spin motion-reduce:animate-none",
                 )}
               />
               <span className={cn("text-body font-medium", visual.color)}>
@@ -623,7 +623,7 @@ function ReplayButton({
       <RotateCw
         className={cn(
           "h-3.5 w-3.5 mr-1",
-          replay.isPending && "animate-spin",
+          replay.isPending && "animate-spin motion-reduce:animate-none",
         )}
       />
       {replay.isPending

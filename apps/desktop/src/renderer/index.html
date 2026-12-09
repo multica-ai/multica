@@ -4,6 +4,45 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Multica</title>
+    <style>
+      html {
+        background-color: var(--app-shell, #f3f3f4);
+        color-scheme: light;
+      }
+      html[data-window-kind="issue"] {
+        background-color: var(--page-canvas, #fbfbfb);
+      }
+      html.dark {
+        background-color: var(--app-shell, #0c0c0e);
+        color-scheme: dark;
+      }
+      html.dark[data-window-kind="issue"] {
+        background-color: var(--page-canvas, #111114);
+      }
+    </style>
+    <script>
+      (function () {
+        var root = document.documentElement;
+        if (
+          window.desktopAPI &&
+          window.desktopAPI.windowContext &&
+          window.desktopAPI.windowContext.kind === "issue"
+        ) {
+          root.dataset.windowKind = "issue";
+        }
+        var theme = null;
+        try {
+          theme = localStorage.getItem("theme");
+        } catch (e) {}
+        var isDark =
+          theme === "dark" ||
+          ((!theme || theme === "system") &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        root.classList.toggle("dark", isDark);
+        root.style.colorScheme = isDark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body class="h-full overflow-hidden antialiased font-sans">
     <div id="root" class="h-full"></div>

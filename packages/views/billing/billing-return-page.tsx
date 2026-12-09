@@ -143,7 +143,6 @@ export function BillingReturnPage() {
         description={t(($) => $.return_page.load_failed_description)}
         action={
           <Button
-            className="h-11"
             variant="outline"
             onClick={() => void refetchWorkspaces()}
           >
@@ -163,7 +162,7 @@ export function BillingReturnPage() {
         title={t(($) => $.return_page.workspace_missing_title)}
         description={t(($) => $.return_page.workspace_missing_description)}
         action={
-          <Button className="h-11" onClick={() => navigation.replace(paths.root())}>
+          <Button onClick={() => navigation.replace(paths.root())}>
             {t(($) => $.return_page.go_to_app)}
           </Button>
         }

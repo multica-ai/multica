@@ -235,7 +235,7 @@ export function McpTab() {
         <SettingsCard>
           {serversQuery.isLoading ? (
             <div className="flex items-center justify-center py-8 text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
             </div>
           ) : servers.length === 0 ? (
             <div className="px-4 py-8 text-center">
@@ -343,7 +343,7 @@ export function McpTab() {
               disabled={deleteServer.isPending}
             >
               {deleteServer.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
               ) : null}
               {t(($) => $.mcp.delete_confirm)}
             </AlertDialogAction>

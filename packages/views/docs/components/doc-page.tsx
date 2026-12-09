@@ -40,6 +40,7 @@ import {
   isDocNotFound,
 } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWS } from "@multica/core/realtime";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -120,6 +121,11 @@ export function DocPage({
   const { t } = useT("docs");
   const query = useQuery(docDetailOptions(wsId, docId));
   const liveSettled = useLiveInfoSettled(docId);
+  const loadedDocId = query.data?.id ?? null;
+  useEffect(() => {
+    if (!wsId || !loadedDocId) return;
+    useRecentVisitsStore.getState().recordVisit(wsId, { type: "doc", id: loadedDocId });
+  }, [wsId, loadedDocId]);
   // Also when it was open: a refetch answered 404 once someone deleted it.
   if (isDocNotFound(query.error)) return <DocNotFound docId={docId} />;
   if (!query.data || !liveSettled)
@@ -282,7 +288,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
-  const { draft, status, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
+  const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
   // The live editor appears once its Tiptap instance exists; until then the
   // static copy stands in, so the body never goes blank.
@@ -445,7 +451,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 </Button>
               ) : status === "saving" || (dirty && status === "saved") ? (
                 t(($) => $.editor.saving)
-              ) : status !== "conflict" ? (
+              ) : status === "saved" ? (
                 t(($) => $.editor.saved)
               ) : null}
             </span>
@@ -526,6 +532,16 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           >
             {t(($) => $.editor.reload)}
           </Button>
+        </div>
+      )}
+      {solo && status === "too_long" && tooLong && (
+        <div role="alert" className="border-b bg-warning/10 px-6 py-2 text-body">
+          {tooLong.actual === undefined
+            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString() })
+            : t(($) => $.editor.too_long, {
+                max: tooLong.max.toLocaleString(),
+                actual: tooLong.actual.toLocaleString(),
+              })}
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -733,14 +749,14 @@ function LiveStatus({
   return (
     <span role="status" className="flex items-center gap-2 px-1 text-caption text-muted-foreground">
       {collaborators.length > 0 && (
-        <span className="flex -space-x-1" aria-label={t(($) => $.editor.editing_now)}>
+        <span className="flex shrink-0 items-center -space-x-1" aria-label={t(($) => $.editor.editing_now)}>
           {collaborators.slice(0, 5).map((c) => (
             <Tooltip key={c.key}>
               <TooltipTrigger
                 render={
                   <span
                     data-collaborator={c.name}
-                    className="rounded-full ring-2"
+                    className="inline-flex rounded-full ring-2"
                     style={{ ["--tw-ring-color" as string]: c.color }}
                   />
                 }
@@ -756,7 +772,7 @@ function LiveStatus({
                 render={
                   <span
                     data-collaborators-more
-                    className="flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1 text-caption ring-2 ring-background"
+                    className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-0.5 text-micro font-medium tabular-nums ring-2 ring-background"
                   />
                 }
               >

@@ -2,9 +2,11 @@
  * @vitest-environment jsdom
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCommandBarContextStore } from "@multica/core/command-bar";
+import { prefetchIssuePage } from "@multica/core/issues/queries";
 import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { useModalStore } from "@multica/core/modals";
 import type { Issue } from "@multica/core/types";
@@ -26,8 +28,13 @@ import {
 const LIST: IssuePeekColumns = [["i-1", "i-2", "i-3"]];
 const BOARD: IssuePeekColumns = [["i-1", "i-2", "i-3"], ["i-4", "i-5"]];
 
-const issueOf = (id: string) => ({ id, identifier: id.toUpperCase() }) as Issue;
+const issueOf = (id: string) => ({ id, identifier: id.toUpperCase(), workspace_id: "ws-1" }) as Issue;
 const ISSUES = ["i-1", "i-2", "i-3", "i-4", "i-5"].map(issueOf);
+
+vi.mock("@multica/core/issues/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/issues/queries")>()),
+  prefetchIssuePage: vi.fn(() => Promise.resolve()),
+}));
 
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
@@ -348,5 +355,27 @@ describe("IssueCursorProvider", () => {
     press(" ");
     expect(onSpace).not.toHaveBeenCalled();
     document.removeEventListener("keydown", onSpace);
+  });
+
+  it("debounces issue prefetch when J/K cursor settles on a row", () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <Harness columns={LIST} />
+      </QueryClientProvider>,
+    );
+
+    // Rapid J presses cancel intermediate timers so only the settled row prefetches.
+    press("j");
+    vi.advanceTimersByTime(30);
+    press("j");
+    vi.advanceTimersByTime(30);
+    expect(prefetchIssuePage).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(60);
+    expect(prefetchIssuePage).toHaveBeenCalledTimes(1);
+    expect(prefetchIssuePage).toHaveBeenCalledWith(qc, "ws-1", "i-2", "I-2", { runs: true });
+    vi.useRealTimers();
   });
 });

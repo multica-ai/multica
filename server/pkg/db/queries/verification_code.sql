@@ -1,17 +1,23 @@
+-- Every code carries a purpose ('login' or 'account_deletion'). Each query
+-- below is scoped to one purpose, so a code is only ever redeemed, invalidated
+-- or rate-limited within the flow it was sent for.
+
 -- name: CreateVerificationCode :one
-INSERT INTO verification_code (email, code, code_hash, expires_at)
-VALUES ($1, '', $2, $3)
+INSERT INTO verification_code (email, code, code_hash, expires_at, purpose)
+VALUES (@email, '', @code_hash, @expires_at, @purpose)
 RETURNING *;
 
 -- name: InvalidateActiveVerificationCodes :exec
 UPDATE verification_code
 SET used = TRUE
-WHERE email = $1
+WHERE email = @email
+  AND purpose = @purpose
   AND used = FALSE;
 
 -- name: GetLatestVerificationCode :one
 SELECT * FROM verification_code
-WHERE email = $1
+WHERE email = @email
+  AND purpose = @purpose
   AND used = FALSE
   AND expires_at > now()
   AND attempts < 5
@@ -23,7 +29,8 @@ UPDATE verification_code
 SET attempts = attempts + 1
 WHERE id = (
     SELECT vc.id FROM verification_code AS vc
-    WHERE vc.email = $1
+    WHERE vc.email = @email
+      AND vc.purpose = @purpose
       AND vc.used = FALSE
       AND vc.expires_at > now()
     ORDER BY vc.created_at DESC
@@ -42,9 +49,15 @@ WHERE id = $1
 
 -- name: GetLatestCodeByEmail :one
 SELECT * FROM verification_code
-WHERE email = $1
+WHERE email = @email
+  AND purpose = @purpose
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: DeleteVerificationCodesByEmail :exec
+-- Every purpose: used when the account behind the email is deleted.
+DELETE FROM verification_code
+WHERE email = $1;
 
 -- name: DeleteExpiredVerificationCodes :exec
 DELETE FROM verification_code

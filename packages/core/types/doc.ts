@@ -4,6 +4,7 @@ export interface DocSummary {
   workspaceId: string;
   folderId: string | null;
   title: string;
+  position?: number | null;
   revision: number;
   versionCount: number;
   createdByType: DocAuthorType;
@@ -57,6 +58,7 @@ export interface DocFolder {
   workspaceId: string;
   parentId: string | null;
   title: string;
+  position?: number | null;
   createdByType: DocAuthorType;
   createdById: string;
   createdAt: string;
@@ -134,4 +136,9 @@ export interface UpdateDocRequest {
 export interface CreateDocFolderRequest {
   title: string;
   parentId?: string | null;
+}
+export interface ReorderDocTreeRequest {
+  kind: "folder" | "doc";
+  parentId: string | null;
+  orderedIds: string[];
 }

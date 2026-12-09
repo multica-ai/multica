@@ -36,7 +36,7 @@ import {
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
 import { issueKeys } from "@multica/core/issues/queries";
-import { api } from "@multica/core/api";
+import { api, errorCode, WORKSPACE_SUBSCRIPTION_ACTIVE_CODE } from "@multica/core/api";
 import {
   resolvePostAuthDestination,
   useCurrentWorkspace,
@@ -290,7 +290,13 @@ export function WorkspaceTab() {
       setDeleteDialogOpen(false);
       navigateAwayFromCurrentWorkspace();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t(($) => $.workspace.toast_delete_failed));
+      toast.error(
+        errorCode(e) === WORKSPACE_SUBSCRIPTION_ACTIVE_CODE
+          ? t(($) => $.workspace.toast_delete_subscription_active)
+          : e instanceof Error
+            ? e.message
+            : t(($) => $.workspace.toast_delete_failed),
+      );
     } finally {
       setActionId(null);
     }

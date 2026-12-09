@@ -408,7 +408,7 @@ function LiveListening() {
       aria-live="polite"
     >
       <span className="relative inline-flex shrink-0" aria-hidden>
-        <span className="absolute inline-flex h-2 w-2 animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
+        <span className="absolute inline-flex h-2 w-2 animate-ping motion-reduce:animate-none rounded-full bg-success opacity-60 motion-reduce:hidden" />
         <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
       </span>
       <span className="font-medium text-foreground">

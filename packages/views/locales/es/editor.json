@@ -44,7 +44,12 @@
     "image_copied": "Imagen copiada",
     "copy_image_failed": "No se ha podido copiar la imagen",
     "canvas_label": "Lienzo de imagen. Arrastra para desplazar, rueda para hacer zoom, doble clic para alternar el tamaño real.",
-    "unavailable": "Esta imagen ya no está disponible y se ha omitido."
+    "unavailable": "Esta imagen ya no está disponible y se ha omitido.",
+    "resize_left": "Redimensionar imagen desde el borde izquierdo",
+    "resize_right": "Redimensionar imagen desde el borde derecho",
+    "caption_placeholder": "Añadir pie de foto...",
+    "caption_label": "Pie de foto",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Acercar",
@@ -133,7 +138,12 @@
     "html_preview": "Vista previa HTML",
     "copy_code": "Copiar código",
     "fullscreen": "Pantalla completa",
-    "close_preview": "Cerrar"
+    "close_preview": "Cerrar",
+    "plain_text": "Texto plano",
+    "select_language": "Seleccionar lenguaje",
+    "search_language": "Buscar lenguaje...",
+    "no_matching_language": "Ningún lenguaje coincide",
+    "live_preview": "Vista previa"
   },
   "file_card": {
     "uploading": "Subiendo {{filename}}"
@@ -186,6 +196,14 @@
     "copy_markdown": "Copiar como Markdown",
     "copy_csv": "Copiar como CSV",
     "copied": "Copiado",
+    "row_actions": "Acciones de fila",
+    "insert_row_above": "Insertar fila arriba",
+    "insert_row_below": "Insertar fila abajo",
+    "delete_row": "Eliminar fila",
+    "column_actions": "Acciones de columna",
+    "insert_column_left": "Insertar columna a la izquierda",
+    "insert_column_right": "Insertar columna a la derecha",
+    "delete_column": "Eliminar columna",
     "resize_column": "Cambiar el ancho de la columna {{name}}",
     "expanded_title": "Tabla",
     "filter_placeholder": "Filtrar filas",
@@ -253,7 +271,9 @@
       "table": "Tabla",
       "divider": "Separador",
       "image": "Imagen",
-      "file": "Archivo"
+      "file": "Archivo",
+      "callout": "Aviso",
+      "toggle": "Desplegable"
     }
   },
   "block_handle": {
@@ -266,5 +286,19 @@
   "plain_text": {
     "notice": "Demasiado largo para darle formato; se muestra como texto sin formato.",
     "download": "Descargar como .txt"
+  },
+  "callout": {
+    "change_tone": "Cambiar estilo del aviso",
+    "tones": {
+      "note": "Nota",
+      "important": "Importante",
+      "tip": "Consejo",
+      "warning": "Atención",
+      "caution": "Precaución"
+    }
+  },
+  "toggle": {
+    "expand": "Expandir desplegable",
+    "collapse": "Contraer desplegable"
   }
 }

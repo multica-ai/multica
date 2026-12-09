@@ -372,7 +372,7 @@ function ScheduledRow({
           href={p.issueDetail(issueRouteRef(issue))}
           newTabTitle={issue.identifier}
           className={cn(
-            "sticky left-0 z-[1] flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0",
+            "sticky left-0 z-1 flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0",
             peeked &&
               "bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] shadow-[inset_2px_0_0_var(--brand)]",
           )}

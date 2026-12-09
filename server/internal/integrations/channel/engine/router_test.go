@@ -2460,3 +2460,44 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 		t.Fatal("resolver did not run")
 	}
 }
+
+func TestRouter_MediaBindPersistBodyOnlyWhenResolverChangedText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		resolve func(context.Context, channel.InboundMessage) channel.InboundMessage
+		body    string
+		want    bool
+	}{
+		{
+			name: "changed text without refs",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				msg.Text += " (not attached)"
+				return msg
+			},
+			body: "hello (not attached)",
+			want: true,
+		},
+		{
+			name: "unchanged text",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				return msg
+			},
+			body: "hello",
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.resolve = tc.resolve
+			if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.binder.boundMedia().Body == tc.body }) {
+				t.Fatalf("bound body = %q, want %q", h.binder.boundMedia().Body, tc.body)
+			}
+			if got := h.binder.boundMedia().PersistBody; got != tc.want {
+				t.Fatalf("PersistBody = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

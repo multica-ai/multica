@@ -281,6 +281,25 @@ describe("MembersTab", () => {
     );
   });
 
+  it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {
+    configStore
+      .getState()
+      .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    data.summary = {
+      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      seatCapacity: { used: 3, reserved: 1, purchased: 5 },
+    };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Alan Turing" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
+    );
+  });
+
   describe("member limit", () => {
     const LIMIT_KEY = ["workspaces", "ws-1", "members", "limit"];
     const enableBilling = () =>

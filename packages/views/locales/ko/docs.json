@@ -12,7 +12,8 @@
     "cancel": "취소",
     "history": "기록",
     "more": "더 보기",
-    "copy_link": "링크 복사"
+    "copy_link": "링크 복사",
+    "open_folder": "폴더 열기"
   },
   "errors": {
     "move": "항목을 이동할 수 없습니다",
@@ -37,7 +38,17 @@
     "more": "{{title}} 더 보기",
     "empty": "아직 문서가 없습니다",
     "new_doc_in": "'{{title}}'에 새 문서",
-    "empty_folder": "빈 폴더"
+    "empty_folder": "빈 폴더",
+    "settings": "표시 및 정렬 설정",
+    "sort_label": "정렬",
+    "sort_manual": "팀 순서(수동)",
+    "sort_name": "이름순 (A–Z)",
+    "sort_updated": "최근 업데이트",
+    "sort_created": "생성일",
+    "show_count": "문서 수 표시",
+    "collapse_all": "모두 접기",
+    "expand_all": "모두 펼치기",
+    "folder_name_placeholder": "폴더 이름..."
   },
   "editor": {
     "placeholder": "입력하거나 /로 명령어...",
@@ -47,6 +58,8 @@
     "save_failed": "저장 안 됨 · 다시 시도",
     "retry": "다시 시도",
     "conflict": "{{name}}님이 수정했습니다. 초안이 보존됩니다. 다시 불러와 계속하세요.",
+    "too_long": "문서는 최대 {{max}}자까지 쓸 수 있습니다(현재 {{actual}}자). 줄이기 전까지 변경 사항이 저장되지 않습니다.",
+    "too_long_uncounted": "문서는 최대 {{max}}자까지 쓸 수 있습니다. 줄이기 전까지 변경 사항이 저장되지 않습니다.",
     "reload": "최신 버전 불러오기",
     "draft": "보존된 초안",
     "unsaved_changes": "저장하지 않은 변경사항",

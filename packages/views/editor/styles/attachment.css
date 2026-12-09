@@ -54,6 +54,102 @@
   width: min(var(--image-width), 100%);
 }
 
+/* Explicit user-chosen width from edge drag-resize overrides intrinsic width
+   and allows expanding up to 100% of the reading column. */
+.image-figure[data-display-sized] {
+  width: min(var(--image-display-width), 100%);
+  max-width: 100%;
+}
+
+.image-figure[data-display-sized] .image-content {
+  width: 100%;
+  height: auto;
+}
+
+.image-resize-handle {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0.375rem;
+  height: 2.5rem;
+  max-height: 55%;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 1.5px solid var(--brand);
+  box-shadow: var(--surface-shadow);
+  cursor: ew-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+  z-index: 20;
+}
+
+.image-resize-handle-left {
+  left: 0.375rem;
+}
+
+.image-resize-handle-right {
+  right: 0.375rem;
+}
+
+.image-figure:hover .image-resize-handle,
+.image-figure.image-selected .image-resize-handle,
+.image-figure.image-resizing .image-resize-handle {
+  opacity: 1;
+}
+
+.image-resize-handle:hover,
+.image-figure.image-resizing .image-resize-handle {
+  background: var(--brand);
+}
+
+.image-width-badge {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  padding: 0.125rem 0.4375rem;
+  border-radius: var(--radius-sm);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.image-caption-wrap,
+.image-caption-text {
+  display: block;
+  margin-top: -0.25rem;
+  margin-bottom: 0.625rem;
+  text-align: center;
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.image-caption-input {
+  width: min(100%, 36rem);
+  background: transparent;
+  border: none;
+  outline: none;
+  text-align: center;
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.image-caption-input::placeholder {
+  color: var(--faint-foreground);
+}
+
+.image-caption-input:focus {
+  color: var(--foreground);
+}
+
 .image-figure.image-standalone[data-sized] {
   width: min(var(--image-width), 100%, 36rem * var(--image-aspect));
 }
