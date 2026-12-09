@@ -9,6 +9,8 @@ import { CollectionPageState } from "../../layout/collection-page";
 import { IssueSurface } from "../surface/issue-surface";
 import { IssueViewHeader } from "../../issue-views/view-header";
 
+import { TableIssueSearch } from "./table-view";
+
 const WORKSPACE_BASE = { kind: "workspace" } as const;
 
 export function IssuesPage() {
@@ -21,10 +23,27 @@ export function IssuesPage() {
       <IssueSurface
         scope={{ type: "workspace", actorKind: scope }}
         modes={["board", "list", "table", "swimlane"]}
+        searchAllModes
         batchToolbar="list"
-        renderHeader={({ controller }) => <IssueViewHeader controller={controller} base={WORKSPACE_BASE} />}
+        renderHeader={({ controller }) => (
+          <>
+            <IssueViewHeader controller={controller} base={WORKSPACE_BASE} />
+            {controller.viewMode !== "table" && (
+              <div className="flex shrink-0 border-b px-3 py-1.5">
+                <TableIssueSearch
+                  value={controller.tableSearch}
+                  onChange={controller.setTableSearch}
+                  placeholder={t(($) => $.table.search_placeholder)}
+                  clearLabel={t(($) => $.table.search_clear)}
+                />
+              </div>
+            )}
+          </>
+        )}
         renderEmpty={({ controller, canCreate }) => (
-          <CollectionPageState
+          controller.tableSearch.trim() ? (
+            <CollectionPageState icon={ListTodo} title={t(($) => $.actor_issues.search_empty)} />
+          ) : <CollectionPageState
             icon={ListTodo}
             title={t(($) => $.page.empty_title)}
             description={t(($) => $.page.empty_description)}

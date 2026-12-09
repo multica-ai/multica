@@ -100,6 +100,7 @@ interface UseIssueSurfaceControllerInput {
   modes: IssueSurfaceMode[];
   createDefaults?: IssueCreateDefaults;
   search?: string;
+  searchAllModes?: boolean;
 }
 
 export interface IssueSurfaceController {
@@ -231,6 +232,7 @@ export function useIssueSurfaceController({
   modes,
   createDefaults,
   search = "",
+  searchAllModes = false,
 }: UseIssueSurfaceControllerInput): IssueSurfaceController {
   const wsId = useWorkspaceId();
   const queryPlan = useMemo<IssueSurfaceQueryPlan>(
@@ -444,7 +446,7 @@ export function useIssueSurfaceController({
       : grouping;
   const usesGantt = effectiveViewMode === "gantt" && !!projectId;
   const usesTable = effectiveViewMode === "table";
-  const activeSearch = usesTable ? tableSearch : search;
+  const activeSearch = usesTable || searchAllModes ? tableSearch : search;
   const debouncedActiveSearch = useDebouncedTableSearch(activeSearch);
   const usesServerStatusSurface =
     effectiveViewMode === "list" ||
