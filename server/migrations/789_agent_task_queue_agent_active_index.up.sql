@@ -13,9 +13,17 @@
 -- This index has the same tiny footprint as 606 and seeks straight to one
 -- agent's in-flight rows.
 --
+-- status is an INCLUDE column, not a key column. The index condition stays a
+-- single agent_id = $1 seek even when a caller filters on a subset of the
+-- active statuses (RefreshAgentStatusFromTasks uses ('dispatched',
+-- 'running')), where a status key column would add a status = ANY(...) array
+-- condition to the index search. Carrying status in the leaf tuples still
+-- lets CountRunningTasks and RefreshAgentStatusFromTasks run as index-only
+-- scans, with the status subset checked as a filter on the agent's few rows.
+--
 -- The planner can only use a partial index when the query's status filter
 -- provably implies this predicate: keep callers on literal subsets of these
 -- three statuses. A parameterized form such as status = ANY($2) cannot use it.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_task_queue_agent_active
-    ON agent_task_queue (agent_id, status)
+    ON agent_task_queue (agent_id) INCLUDE (status)
     WHERE status IN ('dispatched', 'running', 'waiting_local_directory');

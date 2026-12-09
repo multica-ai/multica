@@ -6,8 +6,8 @@ Migration 789 builds `idx_agent_task_queue_agent_active`, a partial index on
 the in-flight task statuses. The index itself is small, but a concurrent build
 still scans the whole `agent_task_queue` heap twice and waits for every
 transaction that started before it. Migration 790 then raises the `status`
-column's statistics target and runs `ANALYZE agent_task_queue`, which reads a
-sample of up to 1.5M rows.
+column's statistics target to 1000 and runs `ANALYZE agent_task_queue`, which
+reads a sample of up to 300k rows.
 
 Both run during backend startup, whose Helm startup probe allows ten minutes.
 On a large production table, check for long-running transactions and run the
@@ -16,12 +16,12 @@ and outside a transaction:
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agent_task_queue_agent_active
-    ON agent_task_queue (agent_id, status)
+    ON agent_task_queue (agent_id) INCLUDE (status)
     WHERE status IN ('dispatched', 'running', 'waiting_local_directory');
 ```
 
 ```sql
-ALTER TABLE agent_task_queue ALTER COLUMN status SET STATISTICS 5000;
+ALTER TABLE agent_task_queue ALTER COLUMN status SET STATISTICS 1000;
 ```
 
 ```sql
