@@ -840,11 +840,11 @@
     "pin": {
       "pin_action": "Fixar no topo",
       "unpin_action": "Desafixar",
-      "limit_action": "Limite de fixados atingido ({{max}})",
+      "limit_action": "Limite de comentários fixados atingido ({{max}})",
       "pinned_marker": "Fixado",
       "pinned_by": "Fixado por {{name}}",
       "list_label": "Comentários fixados",
-      "limit_reached": "Uma issue pode ter no máximo {{max}} comentários fixados. Desafixe um primeiro.",
+      "limit_reached": "Uma tarefa pode ter no máximo {{max}} comentários fixados. Desafixe um comentário antes de fixar outro.",
       "pin_failed": "Falha ao fixar o comentário",
       "unpin_failed": "Falha ao desafixar o comentário"
     },
@@ -885,7 +885,10 @@
       "find_action": "Buscar no comentário",
       "locate_action": "Ir para o comentário",
       "close_action": "Fechar"
-    }
+    },
+    "sending": "Enviando...",
+    "retry_send": "Tentar novamente",
+    "discard_failed": "Descartar"
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",
@@ -2226,5 +2229,15 @@
     "marker_notify": "{{name}} é notificado assim que terminarem.",
     "marker_unavailable": "{{name}} não pode executar agora, então nada inicia quando terminarem.",
     "marker_unassigned": "Sem responsável, então nada inicia quando terminarem."
+  },
+  "undo": {
+    "action": "Desfazer",
+    "failed": "Não foi possível desfazer a alteração",
+    "status_updated": "Status atualizado",
+    "assignee_updated": "Responsável atualizado",
+    "priority_updated": "Prioridade atualizada",
+    "project_updated": "Projeto atualizado",
+    "issue_moved": "Tarefa movida",
+    "issue_updated": "Tarefa atualizada"
   }
 }

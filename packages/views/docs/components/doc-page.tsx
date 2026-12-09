@@ -40,6 +40,7 @@ import {
   isDocNotFound,
 } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWS } from "@multica/core/realtime";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -120,6 +121,11 @@ export function DocPage({
   const { t } = useT("docs");
   const query = useQuery(docDetailOptions(wsId, docId));
   const liveSettled = useLiveInfoSettled(docId);
+  const loadedDocId = query.data?.id ?? null;
+  useEffect(() => {
+    if (!wsId || !loadedDocId) return;
+    useRecentVisitsStore.getState().recordVisit(wsId, { type: "doc", id: loadedDocId });
+  }, [wsId, loadedDocId]);
   // Also when it was open: a refetch answered 404 once someone deleted it.
   if (isDocNotFound(query.error)) return <DocNotFound docId={docId} />;
   if (!query.data || !liveSettled)

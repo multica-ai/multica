@@ -14,11 +14,13 @@ import {
 import type { SuggestionOptions } from "@tiptap/suggestion";
 import { PluginKey } from "@tiptap/pm/state";
 import {
+  ChevronRight,
   Code,
   Heading1,
   Heading2,
   Heading3,
   Image,
+  Info,
   List,
   ListOrdered,
   ListTodo,
@@ -61,6 +63,8 @@ export const BLOCK_MENU_ITEMS: readonly BlockMenuItem[] = [
   { kind: "orderedList", icon: ListOrdered, shortcut: "1.", keywords: ["numbered", "ordered", "list", "ol", "列表"] },
   { kind: "taskList", icon: ListTodo, shortcut: "[ ]", keywords: ["todo", "task", "checkbox", "checklist", "待办"] },
   { kind: "blockquote", icon: Quote, shortcut: ">", keywords: ["quote", "blockquote", "引用"] },
+  { kind: "callout", icon: Info, shortcut: "[!NOTE]", keywords: ["callout", "alert", "note", "tip", "warning", "提示", "高亮块"] },
+  { kind: "toggle", icon: ChevronRight, keywords: ["toggle", "details", "collapse", "collapsible", "fold", "折叠", "展开"] },
   { kind: "codeBlock", icon: Code, shortcut: "```", keywords: ["code", "代码"] },
   { kind: "mermaid", icon: Workflow, keywords: ["mermaid", "diagram", "flowchart", "chart", "图表", "流程图"] },
   { kind: "table", icon: Table2, keywords: ["table", "grid", "表格"] },

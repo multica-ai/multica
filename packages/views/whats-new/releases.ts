@@ -230,7 +230,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           },
           "pt-BR": {
             title: "Escreva documentos com sua equipe e seus agentes",
-            body: "Clique em Documentos na barra lateral do app para guardar notas, decisões e procedimentos. Selecione um texto e escolha Comentar para discuti-lo, e mencione um agente com @ para pedir a edição.",
+            body: "Clique em Documentos na barra lateral do app para registrar anotações, decisões e procedimentos. Selecione um trecho e escolha Comentar para iniciar uma discussão. No comentário, mencione um agente com @ para pedir que ele faça a edição.",
           },
         },
       },
