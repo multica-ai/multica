@@ -17,13 +17,15 @@
  * codepath only runs for pre-v3 desktop builds and never overlaps with
  * the v3 frontend population, so the two title-spaces drifting is fine.
  */
-export const INSTALL_RUNTIME_ISSUE_TITLE = {
+export type InstallRuntimeIssueLang = "en" | "zh" | "ko" | "ja" | "ru";
+
+export const INSTALL_RUNTIME_ISSUE_TITLE: Record<InstallRuntimeIssueLang, string> = {
   en: "Connect a runtime to start with Mika",
   zh: "连接运行时，和 Mika 开始",
   ko: "runtime을 연결하고 Mika와 시작하기",
   ja: "runtime を接続して Mika と始める",
   ru: "Подключите среду выполнения, чтобы начать работу с Mika",
-} as const;
+};
 
 const en = `Welcome to Multica.
 
@@ -234,4 +236,10 @@ const ru = `Добро пожаловать в Multica.
 
 Mika поможет превратить вашу цель в задачу, запустить её с подходящим агентом и предложит добавить специализированных агентов, когда они понадобятся.`;
 
-export const INSTALL_RUNTIME_ISSUE_BODY = { en, zh, ko, ja, ru } as const;
+export const INSTALL_RUNTIME_ISSUE_BODY: Record<InstallRuntimeIssueLang, string> = {
+  en,
+  zh,
+  ko,
+  ja,
+  ru,
+};
