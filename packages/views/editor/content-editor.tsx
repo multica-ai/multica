@@ -72,6 +72,7 @@ import { resolveClickIntent, useAppOrigin, useOptionalNavigation } from "../navi
 import { openLink, isMentionHref } from "./utils/link-handler";
 import { EditorBubbleMenu } from "./bubble-menu";
 import { BlockHandle } from "./block-handle";
+import { DocInlineIssueCreate, type DocIssueCreateConfig } from "./doc-inline-issue-create";
 import { posFromAnchor, type TextAnchor } from "./text-anchor";
 import { insertDictation } from "./utils/insert-dictation";
 import { useLinkHover, LinkHoverCard } from "./link-hover-card";
@@ -209,6 +210,12 @@ interface ContentEditorBaseProps {
    * under this ID and replaces the selection with a mention link.
    */
   currentIssueId?: string;
+  /**
+   * Docs surface: enables both the task-list row "+ Create issue" overlay and
+   * the BubbleMenu "Create issue" action backed by the shared
+   * InlineCreateIssuePopover. Descriptions link back to this doc.
+   */
+  docIssueCreate?: DocIssueCreateConfig;
   /**
    * When true, the `@` suggestion picker is disabled but the mention node
    * type remains in the schema, so existing mentions pasted in from other
@@ -434,6 +441,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       showBubbleMenu = true,
       selectionAction,
       currentIssueId,
+      docIssueCreate,
       disableMentions = false,
       mentionMode = "default",
       mentionContextItems,
@@ -1131,6 +1139,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
 
     // Link hover card — disabled when BubbleMenu is active (has selection)
     const wrapperRef = useRef<HTMLDivElement>(null);
+    const selectionCreateIssueRef = useRef<(() => void) | null>(null);
+    const handleCreateIssueFromSelection = useCallback(() => {
+      selectionCreateIssueRef.current?.();
+    }, []);
     const hoverDisabled = !editor?.state.selection.empty;
     const hover = useLinkHover(wrapperRef, hoverDisabled);
 
@@ -1161,8 +1173,21 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           {showBlockHandles && editor && (
             <BlockHandle editor={editor} containerRef={wrapperRef} />
           )}
+          {docIssueCreate && editor && (
+            <DocInlineIssueCreate
+              editor={editor}
+              containerRef={wrapperRef}
+              sourceDoc={docIssueCreate}
+              selectionTriggerRef={selectionCreateIssueRef}
+            />
+          )}
           {showBubbleMenu && (
-            <EditorBubbleMenu editor={editor} currentIssueId={currentIssueId} selectionAction={selectionAction} />
+            <EditorBubbleMenu
+              editor={editor}
+              currentIssueId={currentIssueId}
+              selectionAction={selectionAction}
+              onCreateIssueFromSelection={docIssueCreate ? handleCreateIssueFromSelection : undefined}
+            />
           )}
           <LinkHoverCard {...hover} />
           {attachmentLink.modal}

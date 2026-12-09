@@ -121,14 +121,16 @@ import { CopyParentFields } from "./copy-parent-fields";
 // property toolbar without reflowing anything: collapsed it is 0px (the flex-1
 // editor absorbs the delta), and it expands only once the predicate resolves,
 // animating straight to the correct copy.
-function CreateRunHint({
+export function CreateRunHint({
   assigneeType,
   assigneeId,
   status,
+  className,
 }: {
   assigneeType?: IssueAssigneeType;
   assigneeId?: string;
   status: IssueStatus;
+  className?: string;
 }) {
   const { t } = useT("modals");
   const { getActorName } = useActorName();
@@ -184,7 +186,10 @@ function CreateRunHint({
       <div className="overflow-hidden">
         <div
           aria-live="polite"
-          className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground"
+          className={cn(
+            "flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground",
+            className,
+          )}
         >
           {avatarId && (
             <ActorAvatar
@@ -712,6 +717,14 @@ export function ManualCreatePanel({
         if (labelsFailed > 0) {
           toast.error(t(($) => $.create_issue.toast_link_labels_failed));
         }
+      }
+
+      // Notify callers that opened the dialog from an inline surface (e.g. a
+      // Doc task item or text selection) so they can write the new issue chip
+      // back to the source location.
+      const onCreated = data?.on_created;
+      if (typeof onCreated === "function") {
+        (onCreated as (created: Issue) => void)(issue);
       }
 
       // The old post-create "agent paused in Backlog" blocking panel is gone —

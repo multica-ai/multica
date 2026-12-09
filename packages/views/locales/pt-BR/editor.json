@@ -300,5 +300,20 @@
   "toggle": {
     "expand": "Expandir bloco",
     "collapse": "Recolher bloco"
+  },
+  "inline_create_issue": {
+    "trigger": "Criar tarefa",
+    "dialog_label": "Criar tarefa",
+    "title_label": "Título da tarefa",
+    "title_placeholder": "Título da tarefa...",
+    "full_form": "Formulário completo",
+    "cancel": "Cancelar",
+    "submit": "Criar tarefa",
+    "submitting": "Criando...",
+    "retry": "Tentar novamente",
+    "long_selection_hint": "Uma seleção longa será substituída por um chip. Use Formulário completo para manter o texto na descrição.",
+    "created_from_doc": "Criada a partir do documento {{doc}}.",
+    "create_failed": "Não foi possível criar a tarefa. Tente novamente.",
+    "create_failed_with_reason": "Não foi possível criar a tarefa: {{reason}}"
   }
 }
