@@ -5,8 +5,7 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUpCircle,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   ExternalLink,
   Eye,
   Info,
@@ -25,7 +24,13 @@ import type {
 } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@multica/ui/components/ui/collapsible";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import {
   Popover,
   PopoverContent,
@@ -35,6 +40,7 @@ import {
 import { Progress } from "@multica/ui/components/ui/progress";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { flowToken, LocalizedFlowText } from "./billing-number-flow";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 
 type TrialFeature = Extract<PaidFeature, "private_projects" | "guests">;
@@ -399,10 +405,28 @@ export function BillingPlanCard({
                   {t(($) => $.workspace.seats.title)}
                 </span>
                 <span className="text-body font-semibold tabular-nums">
-                  {t(($) => $.workspace.seats.occupied_summary, {
-                    occupied: numberFormatter.format(occupiedSeats),
-                    purchased: numberFormatter.format(billedSeats),
-                  })}
+                  <LocalizedFlowText
+                    text={t(($) => $.workspace.seats.occupied_summary, {
+                      occupied: flowToken("occupied"),
+                      purchased: flowToken("purchased"),
+                    })}
+                    slots={{
+                      occupied: (
+                        <NumberFlow
+                          value={occupiedSeats}
+                          locales={locale}
+                          format={{ maximumFractionDigits: 0 }}
+                        />
+                      ),
+                      purchased: (
+                        <NumberFlow
+                          value={billedSeats}
+                          locales={locale}
+                          format={{ maximumFractionDigits: 0 }}
+                        />
+                      ),
+                    }}
+                  />
                 </span>
                 <Popover>
                   <PopoverTrigger
@@ -442,21 +466,19 @@ export function BillingPlanCard({
               aria-hidden="true"
             >
               {membersExceedPurchasedSeats ? (
-                <div className="h-full w-full bg-destructive" />
+                <div className="h-full w-full bg-destructive transition-[width] duration-200 ease-ui-out motion-reduce:transition-none" />
               ) : (
                 <>
-                  {usedPct > 0 ? (
-                    <div
-                      className="h-full bg-primary"
-                      style={{ width: `${usedPct}%` }}
-                    />
-                  ) : null}
-                  {reservedPct > 0 ? (
-                    <div
-                      className="h-full bg-muted-foreground/45"
-                      style={{ width: `${reservedPct}%` }}
-                    />
-                  ) : null}
+                  <div
+                    data-slot="billing-seats-used-bar"
+                    className="h-full bg-primary transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
+                    style={{ width: `${usedPct}%` }}
+                  />
+                  <div
+                    data-slot="billing-seats-reserved-bar"
+                    className="h-full bg-muted-foreground/45 transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
+                    style={{ width: `${reservedPct}%` }}
+                  />
                 </>
               )}
             </div>
@@ -518,7 +540,7 @@ export function BillingPlanCard({
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-surface-border">
+          <Collapsible open={trialFeaturesOpen} onOpenChange={setTrialFeaturesOpen}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-muted-foreground tabular-nums">
                 {memberLimit ? (
@@ -527,10 +549,28 @@ export function BillingPlanCard({
                       {t(($) => $.workspace.limits.members)}
                     </span>
                     <span className="font-medium text-foreground">
-                      {t(($) => $.workspace.limits.usage_total, {
-                        total: numberFormatter.format(memberLimit.used),
-                        limit: numberFormatter.format(memberLimit.limit),
-                      })}
+                      <LocalizedFlowText
+                        text={t(($) => $.workspace.limits.usage_total, {
+                          total: flowToken("total"),
+                          limit: flowToken("limit"),
+                        })}
+                        slots={{
+                          total: (
+                            <NumberFlow
+                              value={memberLimit.used}
+                              locales={locale}
+                              format={{ maximumFractionDigits: 0 }}
+                            />
+                          ),
+                          limit: (
+                            <NumberFlow
+                              value={memberLimit.limit}
+                              locales={locale}
+                              format={{ maximumFractionDigits: 0 }}
+                            />
+                          ),
+                        }}
+                      />
                     </span>
                     {memberLimit.pending > 0 ? (
                       <>
@@ -559,54 +599,53 @@ export function BillingPlanCard({
               </div>
 
               {isActiveTrial ? (
-                <button
-                  type="button"
-                  aria-expanded={trialFeaturesOpen}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-caption font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  onClick={() => setTrialFeaturesOpen((open) => !open)}
-                >
+                <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-caption font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out motion-reduce:transition-none",
+                      trialFeaturesOpen && "rotate-90",
+                    )}
+                  />
                   <span>{t(($) => $.trial.features.toggle)}</span>
-                  {trialFeaturesOpen ? (
-                    <ChevronUp aria-hidden="true" className="size-3.5" />
-                  ) : (
-                    <ChevronDown aria-hidden="true" className="size-3.5" />
-                  )}
-                </button>
+                </CollapsibleTrigger>
               ) : null}
             </div>
 
-            {isActiveTrial && trialFeaturesOpen ? (
-              <div
-                className="space-y-3 bg-muted/35 px-4 py-3.5 sm:px-5"
-                data-slot="billing-trial-features"
-              >
-                <p className="text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.trial.features.description)}
-                </p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {TRIAL_FEATURES.map((feature) => {
-                    const Icon = TRIAL_FEATURE_ICONS[feature];
-                    return (
-                      <div key={feature} className="flex items-start gap-2.5">
-                        <Icon
-                          aria-hidden="true"
-                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-label font-medium">
-                            {t(($) => $.trial.features[feature].name)}
-                          </p>
-                          <p className="mt-0.5 text-caption leading-5 text-muted-foreground">
-                            {t(($) => $.trial.features[feature].after)}
-                          </p>
+            {isActiveTrial ? (
+              <CollapsibleContent>
+                <div
+                  className="space-y-3 border-t border-surface-border bg-muted/35 px-4 py-3.5 sm:px-5"
+                  data-slot="billing-trial-features"
+                >
+                  <p className="text-caption leading-5 text-muted-foreground">
+                    {t(($) => $.trial.features.description)}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {TRIAL_FEATURES.map((feature) => {
+                      const Icon = TRIAL_FEATURE_ICONS[feature];
+                      return (
+                        <div key={feature} className="flex items-start gap-2.5">
+                          <Icon
+                            aria-hidden="true"
+                            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-label font-medium">
+                              {t(($) => $.trial.features[feature].name)}
+                            </p>
+                            <p className="mt-0.5 text-caption leading-5 text-muted-foreground">
+                              {t(($) => $.trial.features[feature].after)}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              </CollapsibleContent>
             ) : null}
-          </div>
+          </Collapsible>
         )}
       </SettingsCard>
     </SettingsSection>
