@@ -1553,7 +1553,7 @@ func (c *hermesClient) handleAgentRequest(raw map[string]json.RawMessage) {
 			if grant {
 				c.cfg.Logger.Debug("auto-approved agent permission request", "method", method, "optionId", optionID)
 			} else {
-				c.cfg.Logger.Warn("no safe grant offered; selecting offered reject option", "method", method, "optionId", optionID)
+				c.cfg.Logger.Warn("not auto-granting (no safe grant, or a choice only a user can make); selecting offered reject option", "method", method, "optionId", optionID)
 			}
 		} else {
 			// The request offered nothing we can safely select: no safe grant
@@ -1651,14 +1651,21 @@ var acpSessionScopedOptionIDs = []string{"allow_session", "approve_for_session"}
 // opaque optionId, so unknown kinds fail closed. Order of preference:
 //
 //  1. a known session-scoped grant id;
-//  2. any single-use (kind=allow_once) grant;
+//  2. the single-use (kind=allow_once) grant, only when exactly one is
+//     offered;
 //  3. an offered single-use reject_once — deny just this action rather than
 //     reply "cancelled", which other ACP backends read as cancelling the
 //     whole prompt turn.
 //
-// A request that is really a user question (see isACPQuestionPermission)
-// skips steps 1–2: its allow_once options are answers, not grants, so
-// "approving" one would fabricate the user's choice (GitHub multica#12366).
+// ACP has no dedicated question method, so agents reuse request_permission
+// for choices nobody is attached to make: Kimi Code's AskUserQuestion
+// (q0_opt_N answers + a q0_skip) and multi-option plan_review (plan_opt_N),
+// ZeroClaw's choice-N. Every answer is kind=allow_once, so picking "the first
+// allow_once" fabricated the user's choice (GitHub multica#12366). Hence a
+// request titled AskUserQuestion, or one offering several allow_once options,
+// is never granted: it falls through to step 3 (the agent's skip / reject),
+// which agents read as "dismissed without an answer". An ordinary tool
+// approval offers a single allow_once and is unaffected.
 func selectACPPermissionOption(params json.RawMessage) (optionID string, grant bool, ok bool) {
 	var p struct {
 		Options  []acpPermissionOption `json:"options"`
@@ -1672,32 +1679,22 @@ func selectACPPermissionOption(params json.RawMessage) (optionID string, grant b
 		}
 	}
 
-	// 0. A user question: nobody is attached to answer it, so never pick an
-	//    answer. Skip it via the offered reject_once, else return a protocol
-	//    error (the agent reads both as "dismissed without answering").
-	if isACPQuestionPermission(p.ToolCall.Title, p.Options) {
-		for _, opt := range p.Options {
-			if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindRejectOnce) {
-				return opt.OptionID, false, true
+	if !isACPChoiceRequest(p.ToolCall.Title, p.Options) {
+		// 1. A known session-scoped grant id, if actually offered with a grant kind.
+		for _, want := range acpSessionScopedOptionIDs {
+			for _, opt := range p.Options {
+				if opt.OptionID == want && isACPGrantKind(opt.Kind) {
+					return opt.OptionID, true, true
+				}
 			}
 		}
-		return "", false, false
-	}
-
-	// 1. A known session-scoped grant id, if actually offered with a grant kind.
-	for _, want := range acpSessionScopedOptionIDs {
+		// 2. The single-use grant. kind=allow_once is inherently scoped to
+		//    this one action, so it is safe regardless of the (opaque)
+		//    optionId — this also covers agents that use non-standard ids.
 		for _, opt := range p.Options {
-			if opt.OptionID == want && isACPGrantKind(opt.Kind) {
+			if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindAllowOnce) {
 				return opt.OptionID, true, true
 			}
-		}
-	}
-	// 2. Any single-use grant. kind=allow_once is inherently scoped to this
-	//    one action, so it is safe regardless of the (opaque) optionId — this
-	//    also covers agents that use non-standard option ids.
-	for _, opt := range p.Options {
-		if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindAllowOnce) {
-			return opt.OptionID, true, true
 		}
 	}
 	// 3. No safe grant: deny THIS action by selecting an offered reject_once.
@@ -1706,35 +1703,27 @@ func selectACPPermissionOption(params json.RawMessage) (optionID string, grant b
 			return opt.OptionID, false, true
 		}
 	}
-	// 4. Nothing safely selectable (empty, malformed, permanent-only, or
-	//    reject_always-only). Signal the caller to return a protocol error.
+	// 4. Nothing safely selectable (empty, malformed, permanent-only,
+	//    reject_always-only, or a choice with no skip). Signal the caller to
+	//    return a protocol error.
 	return "", false, false
 }
 
-// acpQuestionOptionIDPattern matches the option ids Kimi Code gives the
-// answers and the skip of a question it forwards over
-// session/request_permission ("q0_opt_1", "q0_skip"; see kimi-code
-// packages/acp-server/src/question.ts).
-var acpQuestionOptionIDPattern = regexp.MustCompile(`^q\d+_(opt_\d+|skip)$`)
-
-// isACPQuestionPermission reports whether a session/request_permission is an
-// AskUserQuestion-style question rather than a tool approval. ACP has no
-// dedicated question method, so agents without elicitation support reuse the
-// permission request and mark every answer kind=allow_once. Recognised by the
-// tool title or by Kimi Code's option-id shape.
-func isACPQuestionPermission(title string, options []acpPermissionOption) bool {
+// isACPChoiceRequest reports whether a session/request_permission asks for a
+// choice between answers rather than approval of one action: it is titled
+// AskUserQuestion, or it offers more than one kind=allow_once option (an
+// approval has exactly one way to say "yes, once").
+func isACPChoiceRequest(title string, options []acpPermissionOption) bool {
 	if strings.EqualFold(strings.TrimSpace(title), "AskUserQuestion") {
 		return true
 	}
-	if len(options) == 0 {
-		return false
-	}
+	allowOnce := 0
 	for _, opt := range options {
-		if !acpQuestionOptionIDPattern.MatchString(opt.OptionID) {
-			return false
+		if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindAllowOnce) {
+			allowOnce++
 		}
 	}
-	return true
+	return allowOnce > 1
 }
 
 // isACPGrantKind reports whether an ACP PermissionOptionKind grants the

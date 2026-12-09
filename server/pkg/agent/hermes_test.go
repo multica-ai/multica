@@ -831,12 +831,26 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 			wantID:  "q0_skip",
 		},
 		{
-			// The question shape is recognised by its option ids even if the
-			// tool title changes.
-			name:    "kimi question recognised by option ids",
+			// Any request offering several allow_once options is a choice,
+			// not an approval, whatever its title.
+			name:    "several allow_once options are a choice, not a grant",
 			title:   "Which branch?",
-			options: `[{"optionId":"q0_opt_0","name":"main","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			options: `[{"optionId":"q0_opt_0","name":"main","kind":"allow_once"},{"optionId":"q0_opt_1","name":"dev","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
 			wantID:  "q0_skip",
+		},
+		{
+			// Kimi Code's multi-option plan_review: picking plan_opt_0 would
+			// approve a plan the user never chose. Select the offered revise.
+			name:    "kimi multi-option plan review is not approved",
+			title:   "ExitPlanMode",
+			options: `[{"optionId":"plan_opt_0","name":"Option A","kind":"allow_once"},{"optionId":"plan_opt_1","name":"Option B","kind":"allow_once"},{"optionId":"plan_revise","name":"Revise","kind":"reject_once"},{"optionId":"plan_reject_and_exit","name":"Reject and Exit","kind":"reject_once"}]`,
+			wantID:  "plan_revise",
+		},
+		{
+			// A session-scoped id does not turn a choice into an approval.
+			name:    "choice with session-scoped id still not granted",
+			options: `[{"optionId":"a","kind":"allow_once"},{"optionId":"b","kind":"allow_once"},{"optionId":"approve_for_session","kind":"allow_always"},{"optionId":"reject","kind":"reject_once"}]`,
+			wantID:  "reject",
 		},
 		{
 			// A question with no offered skip must still never be answered:
