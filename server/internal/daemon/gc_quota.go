@@ -126,6 +126,7 @@ func (d *Daemon) runArtifactsOnlyGC(ctx context.Context, dryRun bool, report *Ma
 		return
 	}
 	matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
+	managedOnlyMatcher := newArtifactMatcher(nil, execenv.ManagedReclaimableArtifactSubpaths())
 	for _, wsEntry := range entries {
 		if ctx.Err() != nil {
 			return
@@ -171,7 +172,11 @@ func (d *Daemon) runArtifactsOnlyGC(ctx context.Context, dryRun bool, report *Ma
 					continue
 				}
 			}
-			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun)
+			activeMatcher := matcher
+			if meta, metaErr := execenv.ReadGCMeta(taskDir); metaErr == nil && meta.LocalDirectory {
+				activeMatcher = managedOnlyMatcher
+			}
+			removed, bytes, perPattern, _, _ := d.sweepTaskArtifactsWithMode(ctx, taskDir, activeMatcher, dryRun)
 			if release != nil {
 				release()
 			}
@@ -271,6 +276,7 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 
 	// Tier 2: regenerable artifacts across all remaining inactive tasks.
 	matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
+	managedOnlyMatcher := newArtifactMatcher(nil, execenv.ManagedReclaimableArtifactSubpaths())
 	for _, c := range candidates {
 		if ctx.Err() != nil || currentBytes <= rc.maxBytes {
 			return
@@ -278,7 +284,11 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 		if rc.plannedRemovedDirs[c.taskDir] {
 			continue
 		}
-		bytes := d.evictQuotaArtifacts(ctx, c.taskDir, matcher, rc, stats)
+		tierMatcher := matcher
+		if c.meta != nil && c.meta.LocalDirectory {
+			tierMatcher = managedOnlyMatcher
+		}
+		bytes := d.evictQuotaArtifacts(ctx, c.taskDir, tierMatcher, rc, stats)
 		if bytes > 0 {
 			currentBytes -= bytes
 		}

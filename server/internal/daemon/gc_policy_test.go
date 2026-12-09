@@ -721,3 +721,315 @@ func indexContaining(items []string, sub string) int {
 	}
 	return -1
 }
+
+// Regression test for Must-fix 1: partial clones must never invoke `git cherry`
+// (which triggers unlocked promisor lazy fetches and breaks --dry-run).
+func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *testing.T) {
+	t.Parallel()
+
+	srcDir := t.TempDir()
+	runGitForGC(t, srcDir, "init", "-b", "main")
+	runGitForGC(t, srcDir, "config", "uploadpack.allowFilter", "true")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "init")
+	remoteURL := "file://" + srcDir
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	cache := repocache.New(filepath.Join(d.cfg.WorkspacesRoot, reposDirName), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cache.SetPartialClone(true)
+	if err := cache.Sync("ws1", []repocache.RepoInfo{{URL: remoteURL}}); err != nil {
+		t.Fatalf("cache.Sync: %v", err)
+	}
+	barePath := cache.Lookup("ws1", remoteURL)
+
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "t-partial", &execenv.GCMeta{
+		Kind:        execenv.GCKindIssue,
+		IssueID:     "iss-partial",
+		WorkspaceID: "ws1",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+		CompletedAt: time.Now().Add(-48 * time.Hour),
+	})
+	workDir := filepath.Join(taskDir, "workdir")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID: "ws1",
+		RepoURL:     remoteURL,
+		WorkDir:     workDir,
+		AgentName:   "lambda",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+
+	// Make a local commit on the worktree AND a patch-equivalent commit on the
+	// remote modifying the same file, then fetch refs/trees (without blobs) into
+	// the partial bare cache.
+	if err := os.WriteFile(filepath.Join(res.Path, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, res.Path, "add", "a.txt")
+	runGitForGC(t, res.Path, "-c", "commit.gpgsign=false", "commit", "-m", "local change")
+
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "squash change")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+
+	// Remove the remote so any promisor lazy fetch would fail, and snapshot the
+	// pack directory to verify read-only inspection does not mutate it.
+	if err := os.RemoveAll(srcDir); err != nil {
+		t.Fatal(err)
+	}
+	packDir := filepath.Join(barePath, "objects", "pack")
+	beforePacks, _ := os.ReadDir(packDir)
+
+	if !isCheckoutPartialClone(context.Background(), res.Path) {
+		t.Fatal("expected worktree backed by partial bare cache to be detected as partial clone")
+	}
+	got := inspectCheckoutGitState(context.Background(), res.Path)
+	if got != checkoutStateUnpushed {
+		t.Fatalf("inspectCheckoutGitState = %s, want unpushed (fail-closed without invoking git cherry)", got)
+	}
+
+	afterPacks, _ := os.ReadDir(packDir)
+	if len(afterPacks) != len(beforePacks) {
+		t.Fatalf("pack count changed from %d to %d during read-only inspection", len(beforePacks), len(afterPacks))
+	}
+}
+
+// Regression test for Must-fix 2: generic artifact names outside Git checkouts
+// fail closed, basename patterns stay scoped to workdir/, and local_directory
+// tasks only reclaim managed subpaths under --artifacts-only and Quota Tier 2.
+func TestCleanTaskArtifacts_ProtectsNonGitAmbiguousAndNonWorkdirDirs(t *testing.T) {
+	t.Parallel()
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "t-scope", &execenv.GCMeta{
+		Kind:        execenv.GCKindIssue,
+		IssueID:     "iss-scope",
+		WorkspaceID: "ws1",
+		CompletedAt: time.Now().Add(-24 * time.Hour),
+	})
+
+	// Generic names outside any Git checkout -> must be preserved (fail-closed).
+	for _, name := range []string{"dist", "build", "out", "target", "venv", "coverage"} {
+		writeFile(t, filepath.Join(taskDir, "workdir", name, "deliverable.txt"), 64)
+	}
+	// Non-workdir sibling subtrees -> must NEVER be touched by basename patterns.
+	writeFile(t, filepath.Join(taskDir, "output", "build", "report.html"), 64)
+	writeFile(t, filepath.Join(taskDir, "output", "node_modules", "keep.js"), 64)
+	writeFile(t, filepath.Join(taskDir, "hermes-home", ".cache", "state.bin"), 64)
+	writeFile(t, filepath.Join(taskDir, "codex-home", ".cache", "state.bin"), 64)
+	// Exact managed subpath + unambiguous workdir cache -> SHOULD be removed.
+	writeFile(t, filepath.Join(taskDir, "codex-home", ".sandbox-bin", "codex"), 128)
+	writeFile(t, filepath.Join(taskDir, "workdir", "node_modules", "pkg.js"), 128)
+
+	removed, _, _ := d.cleanTaskArtifacts(context.Background(), taskDir, DefaultGCArtifactPatterns)
+	if removed != 2 {
+		t.Fatalf("removed = %d, want 2 (workdir/node_modules + codex-home/.sandbox-bin)", removed)
+	}
+	for _, kept := range []string{
+		"workdir/dist/deliverable.txt",
+		"workdir/build/deliverable.txt",
+		"workdir/out/deliverable.txt",
+		"workdir/target/deliverable.txt",
+		"workdir/venv/deliverable.txt",
+		"workdir/coverage/deliverable.txt",
+		"output/build/report.html",
+		"output/node_modules/keep.js",
+		"hermes-home/.cache/state.bin",
+		"codex-home/.cache/state.bin",
+	} {
+		if _, err := os.Stat(filepath.Join(taskDir, filepath.FromSlash(kept))); err != nil {
+			t.Errorf("expected %s to be preserved: %v", kept, err)
+		}
+	}
+	for _, gone := range []string{"codex-home/.sandbox-bin", "workdir/node_modules"} {
+		if _, err := os.Stat(filepath.Join(taskDir, filepath.FromSlash(gone))); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be removed, stat err = %v", gone, err)
+		}
+	}
+
+	// LocalDirectory tasks under --artifacts-only and Quota Tier 2 must only
+	// clean exact managed subpaths.
+	localDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "t-local", &execenv.GCMeta{
+		Kind:           execenv.GCKindChat,
+		ChatSessionID:  "cs-local",
+		WorkspaceID:    "ws1",
+		LocalDirectory: true,
+		CompletedAt:    time.Now(),
+	})
+	writeFile(t, filepath.Join(localDir, "workdir", "node_modules", "stay.js"), 256)
+	writeFile(t, filepath.Join(localDir, "codex-home", ".sandbox-bin", "codex"), 256)
+
+	report := d.RunManualGC(context.Background(), ManualGCOptions{ArtifactsOnly: true})
+	if report.TotalBytesReclaimed != 256 {
+		t.Fatalf("artifacts-only reclaimed = %d, want 256 (managed cache only)", report.TotalBytesReclaimed)
+	}
+	if _, err := os.Stat(filepath.Join(localDir, "workdir", "node_modules", "stay.js")); err != nil {
+		t.Fatalf("local_directory workdir/node_modules was removed under --artifacts-only: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(localDir, "codex-home", ".sandbox-bin")); !os.IsNotExist(err) {
+		t.Fatalf("local_directory managed cache should be removed, stat err = %v", err)
+	}
+
+	// Re-seed managed cache and verify Quota Tier 2 respects the same boundary
+	// on an active (non-hard-deleted) local_directory chat.
+	d.SetClientToken("")
+	writeFile(t, filepath.Join(localDir, "codex-home", ".sandbox-bin", "codex"), 256)
+	_ = d.RunManualGC(context.Background(), ManualGCOptions{MaxBytes: 1, HasMaxBytes: true})
+	if _, err := os.Stat(filepath.Join(localDir, "workdir", "node_modules", "stay.js")); err != nil {
+		t.Fatalf("local_directory workdir/node_modules was removed under Quota Tier 2: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(localDir, "codex-home", ".sandbox-bin")); !os.IsNotExist(err) {
+		t.Fatalf("local_directory managed cache should be removed under Quota Tier 2, stat err = %v", err)
+	}
+}
+
+// Regression test for Must-fix 3: read-only pull/merge/rebase sync operations
+// and detached-HEAD inspection must not misclassify a read-only checkout as
+// merged, and merged-branch whole-dir deletion must re-verify under lock.
+func TestInspectCheckoutGitState_ReadOnlySyncNotMergedAndTOCTOUReverify(t *testing.T) {
+	t.Parallel()
+
+	const wsID = "ws-sync-not-merged"
+	d := newGCTestDaemon(t, http.NewServeMux())
+	d.cfg.GCTTL = 24 * time.Hour
+	remoteDir, barePath, cache := setupRemoteAndBareCache(t, d.cfg.WorkspacesRoot, wsID)
+	d.repoCache = cache
+
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, wsID, "t-ro-sync", &execenv.GCMeta{
+		Kind:        execenv.GCKindIssue,
+		IssueID:     "iss-ro",
+		WorkspaceID: wsID,
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+		CompletedAt: time.Now().Add(-48 * time.Hour),
+	})
+	workDir := filepath.Join(taskDir, "workdir")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID: wsID,
+		RepoURL:     remoteDir,
+		WorkDir:     workDir,
+		AgentName:   "lambda",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+
+	// Advance remote main, fetch into bare cache, and fast-forward / rebase the
+	// read-only task branch onto origin/main (records merge/rebase in reflog
+	// without authoring any local commit).
+	if err := os.WriteFile(filepath.Join(remoteDir, "upstream.txt"), []byte("upstream\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, remoteDir, "add", "upstream.txt")
+	runGitForGC(t, remoteDir, "-c", "commit.gpgsign=false", "commit", "-m", "upstream advance")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+	runGitForGC(t, res.Path, "merge", "--ff-only", "origin/main")
+	runGitForGC(t, res.Path, "rebase", "origin/main")
+
+	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnchanged {
+		t.Fatalf("read-only synced checkout state = %s, want unchanged (not merged)", got)
+	}
+
+	// Verify TOCTOU re-check aborts merged-branch deletion if a dirty file
+	// appears between decision and execution.
+	if err := os.WriteFile(filepath.Join(res.Path, "authored.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, res.Path, "add", "authored.txt")
+	runGitForGC(t, res.Path, "-c", "commit.gpgsign=false", "commit", "-m", "feat: authored")
+	branch := strings.TrimSpace(runGitOutputForGC(t, res.Path, "symbolic-ref", "--short", "HEAD"))
+	runGitForGC(t, remoteDir, "fetch", barePath, branch)
+	runGitForGC(t, remoteDir, "-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", "merge authored", "FETCH_HEAD")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+
+	meta, _ := execenv.ReadGCMeta(taskDir)
+	if !d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
+		t.Fatal("expected clean merged task dir to pass re-verification")
+	}
+	// Introduce an uncommitted edit before removal -> re-verification MUST abort.
+	if err := os.WriteFile(filepath.Join(res.Path, "unsaved.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
+		t.Fatal("expected dirty checkout to fail merged-branch TOCTOU re-verification")
+	}
+}
+
+// Regression test for Must-fix 4: a branch whose upstream @{u} tracks another
+// local branch (refs/heads/...) must NOT be classified as pushed.
+func TestInspectCheckoutGitState_LocalUpstreamTrackingNotTreatedAsPushed(t *testing.T) {
+	t.Parallel()
+
+	const wsID = "ws-local-upstream"
+	d := newGCTestDaemon(t, http.NewServeMux())
+	remoteDir, _, cache := setupRemoteAndBareCache(t, d.cfg.WorkspacesRoot, wsID)
+
+	workDir := t.TempDir()
+	res, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID:         wsID,
+		RepoURL:             remoteDir,
+		WorkDir:             workDir,
+		AgentName:           "lambda",
+		TaskID:              "11111111-1111-1111-1111-111111111111",
+		IsolatedGitMetadata: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(res.Path, "local.txt"), []byte("unpushed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, res.Path, "add", "local.txt")
+	runGitForGC(t, res.Path, "-c", "commit.gpgsign=false", "commit", "-m", "local parent commit")
+	parentBranch := strings.TrimSpace(runGitOutputForGC(t, res.Path, "symbolic-ref", "--short", "HEAD"))
+	runGitForGC(t, res.Path, "checkout", "-b", "child-local", "--track", parentBranch)
+
+	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnpushed {
+		t.Fatalf("local-upstream branch state = %s, want unpushed", got)
+	}
+	_ = d
+}
+
+// Regression test for Must-fix 5: newly dispatched tasks that have not yet
+// installed markActiveEnvRoot must block heavy git gc via pendingEnvRootMarks.
+func TestMaintainRepoCache_DefersWhilePendingEnvRootMarkActive(t *testing.T) {
+	t.Parallel()
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	sourceRepo := createGCGitRepo(t)
+	barePath := filepath.Join(t.TempDir(), "pending-guard.git")
+	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+	runGitForGC(t, "", "-C", barePath, "branch", "agent/stale/87654321", "HEAD")
+
+	d.pendingEnvRootMarks.Store(1)
+	d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
+		t.Fatalf("heavy maintenance should defer while pendingEnvRootMarks > 0: %v", err)
+	}
+
+	d.pendingEnvRootMarks.Store(0)
+	d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
+		t.Fatalf("heavy maintenance should complete once pendingEnvRootMarks == 0, stat err = %v", err)
+	}
+}

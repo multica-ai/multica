@@ -70,15 +70,24 @@ func runDaemonGC(cmd *cobra.Command, _ []string) error {
 		opts.HasMaxBytes = true
 	}
 
-	// If targeting the profile's default workspaces root and a live daemon is
+	// If targeting the profile's default workspaces root (either omitted or
+	// explicitly resolving to the same canonical path) and a live daemon is
 	// running for this profile, delegate to its /gc endpoint so in-memory task
 	// and localenv guards remain authoritative.
-	if rootOverride == "" {
-		healthPort := resolveHealthPort(profile)
-		probeCtx, probeCancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-		health := checkDaemonHealthOnPort(probeCtx, healthPort)
-		probeCancel()
-		if daemonAlive(health) && daemonIdentityMismatch(health, profile, healthPort) == nil {
+	healthPort := resolveHealthPort(profile)
+	probeCtx, probeCancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+	health := checkDaemonHealthOnPort(probeCtx, healthPort)
+	probeCancel()
+	if daemonAlive(health) && daemonIdentityMismatch(health, profile, healthPort) == nil {
+		forwardToDaemon := rootOverride == ""
+		if !forwardToDaemon {
+			if targetRoot, err := resolveWorkspacesRootForProfile(profile, rootOverride); err == nil {
+				if daemonRoot, err := resolveWorkspacesRootForProfile(profile, ""); err == nil && samePath(targetRoot, daemonRoot) {
+					forwardToDaemon = true
+				}
+			}
+		}
+		if forwardToDaemon {
 			report, statusCode, err := requestDaemonGC(cmd.Context(), healthPort, opts)
 			if err == nil {
 				return renderDaemonGCReport(os.Stdout, report, output)

@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -124,7 +126,7 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 	}
 	isIsolated := gitMetaInfo.IsDir()
 
-	gitDirRaw, err := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--git-dir")
+	gitDirRaw, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-dir")
 	if err != nil || gitDirRaw == "" {
 		return checkoutStateUnknown
 	}
@@ -136,7 +138,7 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 		return checkoutStateUnknown
 	}
 
-	statusOut, err := runGitGCCommandContext(ctx, repoDir, "status", "--porcelain=v1", "--untracked-files=normal")
+	statusOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "status", "--porcelain=v1", "--untracked-files=normal")
 	if err != nil {
 		return checkoutStateUnknown
 	}
@@ -145,7 +147,7 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 	}
 
 	if isIsolated {
-		stashOut, err := runGitGCCommandContext(ctx, repoDir, "stash", "list")
+		stashOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "stash", "list")
 		if err != nil {
 			return checkoutStateUnknown
 		}
@@ -154,11 +156,11 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 		}
 	}
 
-	headSHA, err := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", "HEAD^{commit}")
+	headSHA, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil || headSHA == "" {
 		return checkoutStateUnknown
 	}
-	branch, _ := runGitGCCommandContext(ctx, repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branch, _ := runGitGCReadOnlyCommandContext(ctx, repoDir, "symbolic-ref", "--quiet", "--short", "HEAD")
 
 	baseRef := resolveCheckoutDefaultBaseRef(ctx, repoDir)
 	if baseRef == "" {
@@ -174,7 +176,7 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 		}
 	}
 
-	aheadStr, err := runGitGCCommandContext(ctx, repoDir, "rev-list", "--count", baseRef+"..HEAD")
+	aheadStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", baseRef+"..HEAD")
 	if err != nil {
 		return checkoutStateUnknown
 	}
@@ -220,24 +222,24 @@ func checkoutHasActiveOperationOrLock(gitDir string) bool {
 // (e.g. "refs/remotes/origin/main") visible from repoDir, or "" if it cannot
 // be determined reliably.
 func resolveCheckoutDefaultBaseRef(ctx context.Context, repoDir string) string {
-	if ref, err := runGitGCCommandContext(ctx, repoDir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && ref != "" {
-		if _, verifyErr := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", ref+"^{commit}"); verifyErr == nil {
+	if ref, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && ref != "" {
+		if _, verifyErr := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", ref+"^{commit}"); verifyErr == nil {
 			return ref
 		}
 	}
 	for _, candidate := range []string{"refs/remotes/origin/main", "refs/remotes/origin/master"} {
-		if _, err := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", candidate+"^{commit}"); err == nil {
+		if _, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", candidate+"^{commit}"); err == nil {
 			return candidate
 		}
 	}
-	commonDir, err := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--git-common-dir")
+	commonDir, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-common-dir")
 	if err == nil && commonDir != "" {
 		if !filepath.IsAbs(commonDir) {
 			commonDir = filepath.Join(repoDir, commonDir)
 		}
-		if bareHead, err := runGitGCCommandContext(ctx, commonDir, "symbolic-ref", "--quiet", "HEAD"); err == nil && strings.HasPrefix(bareHead, "refs/heads/") {
+		if bareHead, err := runGitGCReadOnlyCommandContext(ctx, commonDir, "symbolic-ref", "--quiet", "HEAD"); err == nil && strings.HasPrefix(bareHead, "refs/heads/") {
 			candidate := "refs/remotes/origin/" + strings.TrimPrefix(bareHead, "refs/heads/")
-			if _, verifyErr := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", candidate+"^{commit}"); verifyErr == nil {
+			if _, verifyErr := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", candidate+"^{commit}"); verifyErr == nil {
 				return candidate
 			}
 		}
@@ -246,7 +248,7 @@ func resolveCheckoutDefaultBaseRef(ctx context.Context, repoDir string) string {
 }
 
 func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, baseRef string) bool {
-	out, err := runGitGCCommandContext(ctx, repoDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 	if err != nil {
 		return false
 	}
@@ -256,7 +258,7 @@ func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, base
 			continue
 		}
 		ref := "refs/heads/" + b
-		countStr, err := runGitGCCommandContext(ctx, repoDir, "rev-list", "--count", ref, "--not", "--remotes=origin")
+		countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", ref, "--not", "--remotes=origin")
 		if err != nil {
 			return false
 		}
@@ -273,34 +275,30 @@ func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, base
 
 // checkoutHadLocalCommits distinguishes a branch whose commits were merged
 // into baseRef from an unchanged read-only checkout sitting on an older
-// commit of baseRef.
+// commit of baseRef (or synchronized via pull/merge/rebase without authoring
+// new commits).
 func checkoutHadLocalCommits(ctx context.Context, repoDir, branch, baseRef, headSHA string) bool {
-	targets := []string{"HEAD"}
+	// Only inspect the branch's own reflog (never HEAD, which also records
+	// detached-HEAD review checkouts) and only match commit/cherry-pick
+	// entries so read-only sync operations (pull/merge/rebase) are never
+	// misclassified as authored commits.
 	if branch != "" {
-		targets = append(targets, "refs/heads/"+branch)
-	}
-	for _, target := range targets {
-		out, err := runGitGCCommandContext(ctx, repoDir, "reflog", "show", "--format=%gs", "-n", "50", target)
-		if err != nil || out == "" {
-			continue
-		}
-		for _, line := range strings.Split(out, "\n") {
-			entry := strings.TrimSpace(line)
-			if strings.HasPrefix(entry, "commit") ||
-				strings.HasPrefix(entry, "cherry-pick") ||
-				strings.HasPrefix(entry, "rebase") ||
-				strings.HasPrefix(entry, "merge") ||
-				strings.HasPrefix(entry, "pull") {
-				return true
+		out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "reflog", "show", "--format=%gs", "-n", "50", "refs/heads/"+branch)
+		if err == nil && out != "" {
+			for _, line := range strings.Split(out, "\n") {
+				entry := strings.TrimSpace(line)
+				if strings.HasPrefix(entry, "commit") || strings.HasPrefix(entry, "cherry-pick") {
+					return true
+				}
 			}
 		}
 	}
 	// If HEAD is reachable from baseRef (ahead == 0) but differs from baseRef
 	// and is NOT on baseRef's first-parent lineage, it was merged as a side
 	// branch via a merge commit.
-	baseSHA, baseErr := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", baseRef+"^{commit}")
+	baseSHA, baseErr := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", baseRef+"^{commit}")
 	if baseErr == nil && baseSHA != "" && baseSHA != headSHA {
-		firstParentOut, err := runGitGCCommandContext(ctx, repoDir, "rev-list", "--first-parent", headSHA+"^.."+baseRef)
+		firstParentOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--first-parent", headSHA+"^.."+baseRef)
 		if err == nil && firstParentOut != "" {
 			onFirstParent := false
 			for _, line := range strings.Split(firstParentOut, "\n") {
@@ -317,11 +315,37 @@ func checkoutHadLocalCommits(ctx context.Context, repoDir, branch, baseRef, head
 	return false
 }
 
+// isCheckoutPartialClone reports whether repoDir (or its shared bare cache) is
+// configured with any promisor remote. Any lookup error fails closed (returns
+// true) so callers skip commands that could trigger an unlocked lazy fetch.
+func isCheckoutPartialClone(ctx context.Context, repoDir string) bool {
+	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "config", "--get-regexp", `^remote\..*\.promisor$`)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return false
+		}
+		return true
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && strings.EqualFold(fields[len(fields)-1], "true") {
+			return true
+		}
+	}
+	return false
+}
+
 // allCommitsPatchMerged reports whether every commit in baseRef..targetRef has
 // an equivalent patch already present on baseRef (e.g. single-commit squash or
-// cherry-pick merge).
+// cherry-pick merge). Skipped for partial clones because `git cherry` computes
+// patch-ids by lazily fetching missing blobs from the promisor remote without
+// holding the bare repo lock (and would violate --dry-run read-only semantics).
 func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef string) bool {
-	out, err := runGitGCCommandContext(ctx, repoDir, "cherry", baseRef, targetRef)
+	if isCheckoutPartialClone(ctx, repoDir) {
+		return false
+	}
+	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "cherry", baseRef, targetRef)
 	if err != nil || strings.TrimSpace(out) == "" {
 		return false
 	}
@@ -346,8 +370,8 @@ func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string)
 	// to origin/<branch> without `-u` as unpushed.
 	if branch != "" {
 		remoteRef := "refs/remotes/origin/" + branch
-		if _, err := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", "--quiet", remoteRef); err == nil {
-			countStr, err := runGitGCCommandContext(ctx, repoDir, "rev-list", "--count", remoteRef+"..HEAD")
+		if _, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", "--quiet", remoteRef); err == nil {
+			countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", remoteRef+"..HEAD")
 			if err != nil {
 				return checkoutStateUnknown
 			}
@@ -360,8 +384,11 @@ func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string)
 			}
 		}
 	}
-	if _, err := runGitGCCommandContext(ctx, repoDir, "rev-parse", "--verify", "--quiet", "@{u}"); err == nil {
-		countStr, err := runGitGCCommandContext(ctx, repoDir, "rev-list", "--count", "@{u}..HEAD")
+	// Only treat @{u} as pushed when it resolves to an actual remote-tracking
+	// ref (refs/remotes/...). A branch tracking another local branch
+	// (refs/heads/...) has not been pushed to any remote.
+	if upstreamRef, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--symbolic-full-name", "--quiet", "@{u}"); err == nil && strings.HasPrefix(upstreamRef, "refs/remotes/") {
+		countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", upstreamRef+"..HEAD")
 		if err != nil {
 			return checkoutStateUnknown
 		}
@@ -378,7 +405,7 @@ func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string)
 		return checkoutStateUnpushed
 	}
 	// Detached HEAD: verify whether HEAD is reachable from any origin ref.
-	countStr, err := runGitGCCommandContext(ctx, repoDir, "rev-list", "--count", "HEAD", "--not", "--remotes=origin")
+	countStr, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-list", "--count", "HEAD", "--not", "--remotes=origin")
 	if err != nil {
 		return checkoutStateUnknown
 	}

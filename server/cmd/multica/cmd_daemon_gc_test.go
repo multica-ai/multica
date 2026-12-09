@@ -200,4 +200,34 @@ func TestDaemonGC_ForwardsToRunningDaemon(t *testing.T) {
 	if !report.ViaDaemon || report.TotalBytesReclaimed != 1024 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
+
+	// Passing --workspaces-root equal to the running daemon's own workspaces
+	// root must still forward to /gc rather than bypassing the live daemon.
+	defaultRoot, err := resolveWorkspacesRootForProfile("", "")
+	if err != nil {
+		t.Fatalf("resolveWorkspacesRootForProfile: %v", err)
+	}
+	gotOpts = daemon.ManualGCOptions{}
+	var out2 bytes.Buffer
+	r2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w2
+	rootCmd.SetArgs([]string{"daemon", "gc", "--dry-run", "--workspaces-root", defaultRoot, "--output", "json"})
+	execErr = rootCmd.Execute()
+	w2.Close()
+	os.Stdout = origStdout
+	_, _ = out2.ReadFrom(r2)
+	r2.Close()
+	if execErr != nil {
+		t.Fatalf("daemon gc with explicit matching root failed: %v", execErr)
+	}
+	var report2 daemon.ManualGCReport
+	if err := json.Unmarshal(out2.Bytes(), &report2); err != nil {
+		t.Fatalf("unmarshal report2: %v", err)
+	}
+	if !report2.ViaDaemon {
+		t.Fatalf("expected explicit --workspaces-root matching daemon root to forward via /gc, got %+v", report2)
+	}
 }

@@ -440,6 +440,12 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 			})
 			return 1
 		}
+		if action == gcActionClean && removal.verifyMergedBeforeClean {
+			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
+				stats.skipped++
+				return 0
+			}
+		}
 		bytes, removed := d.cleanTaskDir(taskDir)
 		if !removed {
 			stats.skipped++
@@ -717,9 +723,10 @@ func recordArtifactCleanup(stats *gcStats, removed int, bytes int64, perPattern 
 }
 
 type gcRemovalDetails struct {
-	reason    string
-	status    string
-	retention time.Duration
+	reason                  string
+	status                  string
+	retention               time.Duration
+	verifyMergedBeforeClean bool
 }
 
 type gcAction int
@@ -1000,9 +1007,10 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 						return s == checkoutStateMerged
 					}) {
 					return gcActionClean, gcRemovalDetails{
-						reason:    "merged branch retention expired",
-						status:    result.Status,
-						retention: d.cfg.GCTTL,
+						reason:                  "merged branch retention expired",
+						status:                  result.Status,
+						retention:               d.cfg.GCTTL,
+						verifyMergedBeforeClean: true,
 					}
 				}
 				if anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
@@ -1632,7 +1640,14 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 	if repoRoot == absArtifact {
 		return true, nil // the removal target is itself an entire checkout
 	}
-	if repoRoot != "" {
+	if repoRoot == "" {
+		// Outside a Git checkout we have no `.gitignore` proof that a generic
+		// directory name (`dist`, `build`, `out`, `target`, `venv`, `coverage`)
+		// is regenerable rather than user/agent output. Fail closed.
+		if _, ambiguous := ambiguousArtifactPatterns[filepath.Base(absArtifact)]; ambiguous {
+			return true, nil
+		}
+	} else {
 		rel, err := filepath.Rel(repoRoot, absArtifact)
 		if err != nil {
 			return false, fmt.Errorf("resolve artifact path relative to git checkout: %w", err)
@@ -1644,7 +1659,7 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 		// -- ends option parsing, not pathspec magic. These are filesystem
 		// paths, so names such as :(top)fixture must be interpreted literally.
 		// NUL output also makes whitespace-only tracked names unambiguous.
-		out, err := runGitGCCommandContext(ctx, repoRoot, "--literal-pathspecs", "ls-files", "-z", "--", slashRel)
+		out, err := runGitGCReadOnlyCommandContext(ctx, repoRoot, "--literal-pathspecs", "ls-files", "-z", "--", slashRel)
 		if err != nil {
 			return false, fmt.Errorf("list tracked files below %s: %w", rel, err)
 		}
@@ -1696,7 +1711,7 @@ func artifactDirectoryNeedsPreservation(ctx context.Context, taskRoot, artifactP
 // when ignored, 1 when not ignored, and >=128 on fatal errors (which fail
 // closed by returning an error).
 func gitPathIsIgnoredContext(ctx context.Context, repoRoot, slashRel string) (bool, error) {
-	if _, err := runGitGCCommandContext(ctx, repoRoot, "check-ignore", "-q", "--", slashRel+"/"); err != nil {
+	if _, err := runGitGCReadOnlyCommandContext(ctx, repoRoot, "check-ignore", "-q", "--", slashRel+"/"); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return false, nil
@@ -2073,7 +2088,7 @@ func linkedWorktreeCountContext(ctx context.Context, barePath string) (int, erro
 }
 
 func linkedWorktreePathsContext(ctx context.Context, barePath string) ([]string, error) {
-	out, err := runGitGCCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
+	out, err := runGitGCReadOnlyCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -2113,6 +2128,12 @@ func linkedWorktreePathsContext(ctx context.Context, barePath string) ([]string,
 // unrelated task is active elsewhere in the daemon, while failing closed if
 // worktree membership cannot be determined.
 func (d *Daemon) repoHasActiveTask(ctx context.Context, barePath string) bool {
+	// Fail closed while any newly dispatched task is still between
+	// CancelMaintenance() and markActiveEnvRoot(), so heavy git gc cannot slip
+	// in before the task's env root is registered.
+	if d.pendingEnvRootMarks.Load() > 0 {
+		return true
+	}
 	activeRoots := d.snapshotActiveEnvRoots()
 	hasActiveEnvs := d.environments != nil && d.environments.hasActive()
 	if len(activeRoots) == 0 && !hasActiveEnvs {
@@ -2286,14 +2307,62 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 	return runGitCommandContext(ctx, barePath, gitCmdTimeout, args...)
 }
 
+// runGitGCReadOnlyCommandContext executes a read-only Git inspection command
+// with GIT_OPTIONAL_LOCKS=0 so status/inspection probes never write index.lock
+// or contend with concurrent tasks, and with interactive credential prompts
+// disabled.
+func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
+	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_TERMINAL_PROMPT=0",
+		"GCM_INTERACTIVE=never",
+	}, args...)
+}
+
 func runGitCommandContext(parent context.Context, barePath string, timeout time.Duration, args ...string) (string, error) {
+	return runGitCommandWithEnvContext(parent, barePath, timeout, []string{
+		"GIT_TERMINAL_PROMPT=0",
+		"GCM_INTERACTIVE=never",
+	}, args...)
+}
+
+func runGitCommandWithEnvContext(parent context.Context, dir string, timeout time.Duration, extraEnv []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmdArgs := append([]string{"-C", barePath}, args...)
+	cmdArgs := append([]string{"-C", dir}, args...)
 	cmd := exec.Command("git", cmdArgs...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
 	return strings.TrimSpace(string(out)), err
+}
+
+// reverifyMergedTaskDirLocked re-checks GC metadata and local Git state under
+// the env-root reservation before deleting a whole task directory selected by
+// the merged-branch early reclamation rule, closing any TOCTOU window between
+// decision and removal.
+func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string, checked *execenv.GCMeta) bool {
+	meta, err := execenv.ReadGCMeta(taskDir)
+	if err != nil || meta.LocalDirectory || meta.CompletedAt.IsZero() {
+		return false
+	}
+	if checked != nil && !meta.CompletedAt.Equal(checked.CompletedAt) {
+		return false
+	}
+	if d.cfg.GCTTL <= 0 || time.Since(meta.CompletedAt) <= d.cfg.GCTTL {
+		return false
+	}
+	checkouts, hasNonCheckoutContent := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	if hasNonCheckoutContent || len(checkouts) == 0 {
+		return false
+	}
+	return allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
+		return s == checkoutStateMerged || s == checkoutStateUnchanged
+	}) && anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
+		return s == checkoutStateMerged
+	})
 }
 
 type repoMaintenanceArtifactSnapshot map[string]struct{}
@@ -2364,7 +2433,7 @@ func (d *Daemon) cleanupNewRepoMaintenanceArtifacts(barePath string, before repo
 }
 
 func agentWorktreeBranchesContext(ctx context.Context, barePath string) (map[string]struct{}, error) {
-	out, err := runGitGCCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
+	out, err := runGitGCReadOnlyCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -2387,7 +2456,7 @@ func listAgentBranchesContext(ctx context.Context, barePath string) ([]string, e
 	// Trailing slash narrows the pattern to the `agent/` namespace only. Without
 	// it, `for-each-ref` would also return a branch literally named `agent`,
 	// which `agentWorktreeBranchesContext` ignores — that branch would then be deleted.
-	out, err := runGitGCCommandContext(ctx, barePath, "for-each-ref", "--format=%(refname:short)", "refs/heads/agent/")
+	out, err := runGitGCReadOnlyCommandContext(ctx, barePath, "for-each-ref", "--format=%(refname:short)", "refs/heads/agent/")
 	if err != nil {
 		return nil, err
 	}
