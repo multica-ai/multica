@@ -103,6 +103,17 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE doc_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: CancelAgentTasksByDocExceptOriginator :many
+-- Visibility reclaim cleanup: when a workspace doc becomes private, cancel
+-- active runs not originated by its new owner.
+UPDATE agent_task_queue
+SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
+WHERE doc_id = @doc_id
+  AND originator_user_id IS DISTINCT FROM @owner_id::uuid
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+RETURNING *;
+
 -- name: CancelAgentTasksByDocThread :many
 -- Discussion deletion cleanup, the counterpart of CancelAgentTasksByDoc.
 UPDATE agent_task_queue

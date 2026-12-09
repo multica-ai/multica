@@ -1,0 +1,136 @@
+package handler
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/events"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+const (
+	docVisibilityWorkspace = "workspace"
+	docVisibilityPrivate   = "private"
+
+	docScopeAll       = "all"
+	docScopeWorkspace = "workspace"
+	docScopePrivate   = "private"
+)
+
+func validDocVisibility(v string) bool {
+	return v == docVisibilityWorkspace || v == docVisibilityPrivate
+}
+
+// parseDocScope reads the optional ?scope= parameter for list and search.
+// Human callers default to "all" (workspace + own private docs). Agent task
+// runs default to "workspace" so an agent working on a public issue does not
+// accidentally pull private drafts into a shared thread; they opt in with
+// --scope private or --scope all when acting for the user.
+func parseDocScope(r *http.Request) (string, bool) {
+	scope := r.URL.Query().Get("scope")
+	if scope == "" {
+		if isTaskTokenRequest(r) {
+			return docScopeWorkspace, true
+		}
+		return docScopeAll, true
+	}
+	switch scope {
+	case docScopeAll, docScopeWorkspace, docScopePrivate:
+		return scope, true
+	default:
+		return "", false
+	}
+}
+
+// docViewerID returns the user whose private docs the request may access.
+// Doc routes run under PreferTrigger, so a human caller or a run triggered by
+// that person with their own (or unowned) agent resolves to that person; any
+// other agent run gets an invalid UUID and sees workspace docs only.
+func (h *Handler) docViewerID(r *http.Request) pgtype.UUID {
+	viewer := h.privateViewerID(r)
+	if viewer == "" {
+		return pgtype.UUID{}
+	}
+	return parseUUIDOrInvalid(viewer)
+}
+
+func canAccessDoc(visibility string, ownerID, viewerID pgtype.UUID) bool {
+	if visibility != docVisibilityPrivate {
+		return true
+	}
+	return viewerID.Valid && ownerID.Valid && ownerID == viewerID
+}
+
+// publishDocEvent publishes a doc or folder event, routing private items
+// strictly to their owner's workspace-member scope so private metadata never
+// enters workspace fanout.
+func (h *Handler) publishDocEvent(eventType, workspaceID, actorType, actorID, visibility string, ownerID pgtype.UUID, payload any) {
+	e := events.Event{
+		Type:        eventType,
+		WorkspaceID: workspaceID,
+		ActorType:   actorType,
+		ActorID:     actorID,
+		Payload:     payload,
+	}
+	if visibility == docVisibilityPrivate {
+		if !ownerID.Valid {
+			slog.Warn("doc event: dropping private event without owner", "event_type", eventType, "workspace_id", workspaceID)
+			return
+		}
+		e.MemberPrivateUserID = uuidToString(ownerID)
+	}
+	h.Bus.Publish(e)
+}
+
+// canReclaimDocItem reports whether actorID (with workspace member record) may
+// reclaim a workspace doc or folder into their private space. Mirrors deletion
+// authority: workspace owners/admins, the member who created it, or the current
+// owner of the agent that created it.
+func (h *Handler) canReclaimDocItem(r *http.Request, workspaceID pgtype.UUID, actorID string, member db.Member, creatorType string, creatorID pgtype.UUID) bool {
+	if roleAllowed(member.Role, "owner", "admin") {
+		return true
+	}
+	switch creatorType {
+	case "member":
+		return uuidToString(creatorID) == actorID
+	case "agent":
+		agent, err := h.Queries.GetAgent(r.Context(), creatorID)
+		return err == nil && agent.WorkspaceID == workspaceID && uuidToString(agent.OwnerID) == actorID
+	default:
+		return false
+	}
+}
+
+// requireDocVisibilityChange guards transitions between workspace and private
+// visibility. Only human actors may flip visibility (blocking prompt-injected
+// agents from publishing private docs or reclaiming shared docs). Reclaiming a
+// workspace item to private additionally requires creator/admin authority via
+// checkReclaim.
+func (h *Handler) requireDocVisibilityChange(
+	w http.ResponseWriter,
+	r *http.Request,
+	workspaceID string,
+	toVis string,
+	noun string,
+	checkReclaim func(actorID string, member db.Member) bool,
+) (pgtype.UUID, bool) {
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	if isMachineCredentialActor(r) || actorType != "member" || r.Header.Get("X-Agent-ID") != "" {
+		writeError(w, http.StatusForbidden, "only humans can change "+noun+" visibility")
+		return pgtype.UUID{}, false
+	}
+	if toVis == docVisibilityWorkspace {
+		return pgtype.UUID{}, true
+	}
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return pgtype.UUID{}, false
+	}
+	if !checkReclaim(actorID, member) {
+		writeError(w, http.StatusForbidden, "making a workspace "+noun+" private is restricted to its creator, the creating agent's owner, and workspace owners or admins")
+		return pgtype.UUID{}, false
+	}
+	return parseUUID(actorID), true
+}
