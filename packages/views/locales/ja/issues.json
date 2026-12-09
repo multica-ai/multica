@@ -823,7 +823,7 @@
       "unpin_failed": "ピン留めを解除できませんでした"
     },
     "recipient_steer": "現在の実行に追加",
-    "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。テキストのみ。",
+    "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。",
     "recipient_after_run": "この実行の後に開始",
     "recipient_after_run_desc": "現在の実行は止めず、終了後に新しい実行で扱います。",
     "recipient_restart": "停止してやり直す",
