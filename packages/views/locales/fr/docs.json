@@ -13,7 +13,11 @@
     "history": "Historique",
     "more": "Plus",
     "copy_link": "Copier le lien",
-    "open_folder": "Ouvrir le dossier"
+    "open_folder": "Ouvrir le dossier",
+    "new_workspace_doc": "Nouveau document d'espace",
+    "new_workspace_folder": "Nouveau dossier d'espace",
+    "new_private_doc": "Nouveau document personnel",
+    "new_private_folder": "Nouveau dossier personnel"
   },
   "errors": {
     "move": "Impossible de déplacer l'élément",
@@ -25,7 +29,13 @@
     "destination": "Destination",
     "root": "Documents (niveau racine)",
     "current": "Actuel",
-    "confirm": "Déplacer"
+    "confirm": "Déplacer",
+    "workspace_root": "Espace de travail (racine)",
+    "private_root": "Moi uniquement (racine)",
+    "confirm_publish": "Déplacer et publier",
+    "confirm_private": "Déplacer vers Moi uniquement",
+    "hint_publish": "Sera visible et modifiable par tous les membres de l'espace.",
+    "hint_private": "Ne sera visible que par vous et déconnectera les autres éditeurs en direct."
   },
   "delete": {
     "title": "Supprimer ce document ?",
@@ -48,7 +58,12 @@
     "show_count": "Afficher le nombre",
     "collapse_all": "Tout réduire",
     "expand_all": "Tout développer",
-    "folder_name_placeholder": "Nom du dossier..."
+    "folder_name_placeholder": "Nom du dossier...",
+    "section_workspace": "Espace de travail",
+    "section_private": "Moi uniquement",
+    "private_empty": "Documents privés visibles uniquement par vous",
+    "new_workspace_doc": "Nouveau document d'espace",
+    "new_private_doc": "Nouveau document personnel"
   },
   "editor": {
     "placeholder": "Écrivez, ou tapez / pour les commandes...",
@@ -157,5 +172,27 @@
       "change": "Procédure · 4 étapes ajoutées",
       "from_comment": "Depuis un commentaire"
     }
+  },
+  "visibility": {
+    "workspace": "Espace de travail",
+    "private": "Moi uniquement",
+    "private_title": "Visible par vous uniquement",
+    "private_description": "Seuls vous et les agents que vous lancez pouvez consulter, commenter et modifier ce document.",
+    "publish_to_workspace": "Publier dans l'espace",
+    "publish_destination": "Publier dans l'espace de travail",
+    "publish_confirm_button": "Publier dans l'espace",
+    "publish_confirm_into": "Publier dans « {{folder}} »",
+    "publish_note": "Tous les membres de l'espace pourront le consulter et le modifier. Le lien et l'historique sont conservés.",
+    "publish_dialog_title": "Publier « {{title}} » dans l'espace ?",
+    "publish_folder_dialog_title": "Publier le dossier « {{title}} » dans l'espace ?",
+    "publish_folder_note": "Ce dossier et tous les documents qu'il contient seront visibles et modifiables par tout l'espace.",
+    "make_private": "Déplacer vers Moi uniquement",
+    "make_private_title": "Rendre « {{title}} » privé ?",
+    "make_private_description": "Vous seul pourrez consulter et modifier ce document. Les autres éditeurs en direct seront immédiatement déconnectés.",
+    "make_private_folder_title": "Rendre le dossier « {{title}} » privé ?",
+    "make_private_folder_description": "Ce dossier et tous ses documents ne seront visibles que par vous. Les autres éditeurs en direct seront immédiatement déconnectés.",
+    "make_private_confirm": "Déplacer vers Moi uniquement",
+    "published_toast": "Publié dans l'espace de travail",
+    "made_private_toast": "Déplacé vers Moi uniquement"
   }
 }

@@ -26,6 +26,8 @@ const doc = (revision: number, content: string): Doc => ({
   title: "Plan",
   revision,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "u1",
   updatedByType: "member",

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Clock, FileText, Layers, Loader2, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
+import { Clock, FileText, Layers, Loader2, Lock, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
 import { useCommandFrecencyStore } from "@multica/core/command-bar";
@@ -357,20 +357,33 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
       score: objects.docs[0]!.score,
       node: (
         <PaletteGroup key="docs" heading={t(($) => $.groups.docs)}>
-          {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => (
-            <ObjectRow
-              key={doc.id}
-              disabled={stale}
-              value={`doc:${doc.id}`}
-              prefetchDocId={doc.id}
-              icon={<FileText className={ROW_ICON_CLASS} />}
-              title={doc.title || t(($) => $.untitled_doc)}
-              query={query}
-              // A content hit says why it matched; a title hit says where it lives.
-              detail={snippet ? stripMentionMarkdown(snippet) : (folder ?? undefined)}
-              onSelect={() => palette.navigate(p.docDetail(doc.id))}
-            />
-          ))}
+          {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => {
+            const isPrivate = doc.visibility === "private";
+            const textDetail = snippet ? stripMentionMarkdown(snippet) : (folder ?? undefined);
+            return (
+              <ObjectRow
+                key={doc.id}
+                disabled={stale}
+                value={`doc:${doc.id}`}
+                prefetchDocId={doc.id}
+                icon={<FileText className={ROW_ICON_CLASS} />}
+                title={doc.title || t(($) => $.untitled_doc)}
+                query={query}
+                // A content hit says why it matched; a title hit says where it lives.
+                detail={
+                  isPrivate ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Lock className="size-3 shrink-0 text-faint-foreground" />
+                      {textDetail ? <span className="truncate">{textDetail}</span> : null}
+                    </span>
+                  ) : (
+                    textDetail
+                  )
+                }
+                onSelect={() => palette.navigate(p.docDetail(doc.id))}
+              />
+            );
+          })}
         </PaletteGroup>
       ),
     });

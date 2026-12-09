@@ -13,7 +13,11 @@
     "history": "History",
     "more": "More",
     "copy_link": "Copy link",
-    "open_folder": "Open folder"
+    "open_folder": "Open folder",
+    "new_workspace_doc": "New workspace doc",
+    "new_workspace_folder": "New workspace folder",
+    "new_private_doc": "New personal doc",
+    "new_private_folder": "New personal folder"
   },
   "errors": {
     "move": "Couldn't move item",
@@ -25,7 +29,13 @@
     "destination": "Destination",
     "root": "Docs (top level)",
     "current": "Current",
-    "confirm": "Move"
+    "confirm": "Move",
+    "workspace_root": "Workspace (top level)",
+    "private_root": "Only me (top level)",
+    "confirm_publish": "Move & publish",
+    "confirm_private": "Move to Only me",
+    "hint_publish": "This will make it visible and editable to all workspace members.",
+    "hint_private": "This will make it visible only to you and disconnect other live editors."
   },
   "delete": {
     "title": "Delete this doc?",
@@ -48,7 +58,12 @@
     "show_count": "Show doc count",
     "collapse_all": "Collapse all",
     "expand_all": "Expand all",
-    "folder_name_placeholder": "Folder name..."
+    "folder_name_placeholder": "Folder name...",
+    "section_workspace": "Workspace",
+    "section_private": "Only me",
+    "private_empty": "Private docs only you can see",
+    "new_workspace_doc": "New workspace doc",
+    "new_private_doc": "New personal doc"
   },
   "editor": {
     "placeholder": "Write, or type / for commands...",
@@ -157,5 +172,27 @@
       "change": "Runbook · added 4 steps",
       "from_comment": "From a comment"
     }
+  },
+  "visibility": {
+    "workspace": "Workspace",
+    "private": "Only me",
+    "private_title": "Only visible to you",
+    "private_description": "Only you and agents you run can view, comment on, and edit this doc.",
+    "publish_to_workspace": "Publish to workspace",
+    "publish_destination": "Publish to workspace",
+    "publish_confirm_button": "Publish to workspace",
+    "publish_confirm_into": "Publish to \"{{folder}}\"",
+    "publish_note": "Everyone in the workspace can view and edit it. The link and version history stay the same.",
+    "publish_dialog_title": "Publish \"{{title}}\" to workspace?",
+    "publish_folder_dialog_title": "Publish folder \"{{title}}\" to workspace?",
+    "publish_folder_note": "This folder and every doc inside it will become visible and editable to all workspace members.",
+    "make_private": "Make private",
+    "make_private_title": "Make \"{{title}}\" private?",
+    "make_private_description": "Only you will be able to view and edit this doc. Other live editors will be disconnected immediately.",
+    "make_private_folder_title": "Make folder \"{{title}}\" private?",
+    "make_private_folder_description": "This folder and every doc inside it will become visible only to you. Other live editors will be disconnected immediately.",
+    "make_private_confirm": "Make private",
+    "published_toast": "Published to workspace",
+    "made_private_toast": "Moved to Only me"
   }
 }

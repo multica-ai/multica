@@ -7,6 +7,7 @@ import type {
   CreateDocRequest,
   Doc,
   DocTree,
+  DocVisibility,
   ReorderDocTreeRequest,
   UpdateDocRequest,
 } from "../types";
@@ -88,9 +89,16 @@ export function useUpdateDoc() {
 export function useMoveDoc() {
   const { qc, wsId, update } = useDocTreeCache();
   return useMutation({
-    mutationFn: ({ id, folderId }: { id: string; folderId: string | null }) =>
-      api.moveDoc(id, folderId),
-    onMutate: ({ id, folderId }) => {
+    mutationFn: ({
+      id,
+      folderId,
+      visibility,
+    }: {
+      id: string;
+      folderId: string | null;
+      visibility?: DocVisibility;
+    }) => (visibility ? api.moveDoc(id, folderId, visibility) : api.moveDoc(id, folderId)),
+    onMutate: ({ id, folderId, visibility }) => {
       // Synchronous optimistic patch so DnD drops into folders land in 0ms without snap-back.
       void qc.cancelQueries({ queryKey: docKeys.tree(wsId) });
       void qc.cancelQueries({ queryKey: docKeys.detail(wsId, id) });
@@ -98,12 +106,17 @@ export function useMoveDoc() {
       const prevDetail = qc.getQueryData<Doc>(docKeys.detail(wsId, id));
       update((tree) => ({
         ...tree,
-        docs: tree.docs.map((d) => (d.id === id ? { ...d, folderId } : d)),
+        docs: tree.docs.map((d) =>
+          d.id === id
+            ? { ...d, folderId, ...(visibility ? { visibility } : {}) }
+            : d,
+        ),
       }));
       if (prevDetail) {
         qc.setQueryData<Doc>(docKeys.detail(wsId, id), {
           ...prevDetail,
           folderId,
+          ...(visibility ? { visibility } : {}),
         });
       }
       return { prevTree, prevDetail };
@@ -187,18 +200,52 @@ export function useRenameDocFolder() {
 export function useMoveDocFolder() {
   const { qc, wsId, update } = useDocTreeCache();
   return useMutation({
-    mutationFn: ({ id, parentId }: { id: string; parentId: string | null }) =>
-      api.moveDocFolder(id, parentId),
-    onMutate: ({ id, parentId }) => {
+    mutationFn: ({
+      id,
+      parentId,
+      visibility,
+    }: {
+      id: string;
+      parentId: string | null;
+      visibility?: DocVisibility;
+    }) =>
+      visibility
+        ? api.moveDocFolder(id, parentId, visibility)
+        : api.moveDocFolder(id, parentId),
+    onMutate: ({ id, parentId, visibility }) => {
       void qc.cancelQueries({ queryKey: docKeys.tree(wsId) });
       const prevTree = qc.getQueryData<DocTree>(docKeys.tree(wsId));
       update((tree) => {
         if (!canMoveFolder(tree.folders, id, parentId)) return tree;
+        const subtreeIds = new Set([id]);
+        if (visibility) {
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (const f of tree.folders) {
+              if (f.parentId && subtreeIds.has(f.parentId) && !subtreeIds.has(f.id)) {
+                subtreeIds.add(f.id);
+                grew = true;
+              }
+            }
+          }
+        }
         return {
           ...tree,
-          folders: tree.folders.map((f) =>
-            f.id === id ? { ...f, parentId } : f,
-          ),
+          folders: tree.folders.map((f) => {
+            if (f.id === id) {
+              return { ...f, parentId, ...(visibility ? { visibility } : {}) };
+            }
+            if (visibility && subtreeIds.has(f.id)) {
+              return { ...f, visibility };
+            }
+            return f;
+          }),
+          docs: visibility
+            ? tree.docs.map((d) =>
+                d.folderId && subtreeIds.has(d.folderId) ? { ...d, visibility } : d,
+              )
+            : tree.docs,
         };
       });
       return { prevTree };
@@ -223,6 +270,7 @@ export function useReorderDocTree() {
       const previous = qc.getQueryData<DocTree>(docKeys.tree(wsId));
       const rank = new Map(req.orderedIds.map((id, i) => [id, i]));
       const offset = req.orderedIds.length + 1;
+      const targetVis = req.visibility ?? "workspace";
       update((tree) => {
         if (req.kind === "folder") {
           return {
@@ -232,7 +280,11 @@ export function useReorderDocTree() {
               if (pos !== undefined) {
                 return { ...folder, parentId: req.parentId, position: pos };
               }
-              if (folder.parentId === req.parentId && folder.position != null) {
+              if (
+                folder.parentId === req.parentId &&
+                (req.parentId !== null || folder.visibility === targetVis) &&
+                folder.position != null
+              ) {
                 return { ...folder, position: Math.max(folder.position, 0) + offset };
               }
               return folder;
@@ -246,7 +298,11 @@ export function useReorderDocTree() {
             if (pos !== undefined) {
               return { ...doc, folderId: req.parentId, position: pos };
             }
-            if (doc.folderId === req.parentId && doc.position != null) {
+            if (
+              doc.folderId === req.parentId &&
+              (req.parentId !== null || doc.visibility === targetVis) &&
+              doc.position != null
+            ) {
               return { ...doc, position: Math.max(doc.position, 0) + offset };
             }
             return doc;
