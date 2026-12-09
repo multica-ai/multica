@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -293,8 +293,11 @@ vi.mock("@multica/core/api", () => ({
 
 // Mock view store
 const mockViewState = {
-  viewMode: "board" as "board" | "list",
+  viewMode: "board" as "board" | "list" | "swimlane",
   grouping: "status" as "status" | "assignee",
+  swimlaneGrouping: "assignee" as const,
+  swimlaneOrders: { assignee: [] },
+  collapsedSwimlanes: {},
   statusFilters: [] as string[],
   priorityFilters: [] as string[],
   assigneeFilters: [] as { type: string; id: string }[],
@@ -344,7 +347,8 @@ const mockViewState = {
   toggleListCollapsed: vi.fn(),
 };
 
-vi.mock("@multica/core/issues/stores/view-store", () => ({
+vi.mock("@multica/core/issues/stores/view-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/issues/stores/view-store")>()),
   useClearFiltersOnWorkspaceChange: () => {},
   PROPERTY_VIEW_PREFIX: "property:",
   propertyIdFromViewKey: (key: string) =>
@@ -718,6 +722,33 @@ describe("IssuesPage (shared)", () => {
     expect(
       screen.getAllByRole("generic").some((el) => el.getAttribute("data-slot") === "skeleton"),
     ).toBe(true);
+  });
+
+  it.each([
+    ["list", "status", "status"],
+    ["board", "status", "status"],
+    ["board", "assignee", "assignee"],
+    ["swimlane", "assignee", "compound"],
+  ] as const)("searches and clears the %s layout grouped by %s", async (mode, grouping, kind) => {
+    mockViewState.viewMode = mode;
+    mockViewState.grouping = grouping;
+    const endpoint = kind === "status" ? mockListIssueTableRows : mockListIssueTableGroups;
+
+    renderWithQuery(<IssuesPage />);
+    const search = screen.getByRole("searchbox", { name: "Search title or issue ID..." });
+    fireEvent.change(search, { target: { value: "  TES-2  " } });
+    await waitFor(() => expect(endpoint).toHaveBeenCalledWith(expect.objectContaining({
+      group: expect.objectContaining({ kind }),
+      query: expect.objectContaining({ search: "TES-2" }),
+    })));
+
+    endpoint.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search).toHaveValue("");
+    await waitFor(() => expect(endpoint).toHaveBeenCalledWith(expect.objectContaining({
+      group: expect.objectContaining({ kind }),
+      query: expect.not.objectContaining({ search: expect.anything() }),
+    })));
   });
 
   it("renders issue titles after data loads", async () => {

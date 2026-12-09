@@ -430,7 +430,7 @@ function IssueSurfaceContent({
                 serverQuery={controller.tableQuerySpec}
                 childProgressMap={controller.childProgressMap}
                 search={controller.tableSearch}
-                onSearchChange={controller.setTableSearch}
+                onSearchChange={searchAllModes ? undefined : controller.setTableSearch}
                 onLoadedIssuesChange={handleTableLoadedIssuesChange}
                 onCreateIssue={guest ? undefined : openCreateIssue}
                 exportIssues={controller.exportTableIssues}
