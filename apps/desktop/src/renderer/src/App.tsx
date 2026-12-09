@@ -607,51 +607,53 @@ export default function App() {
     });
   }, [localeAdapter, locale]);
 
-  if (runtimeConfigResult.ok && !resources) return null;
-
   return (
     <MotionProvider>
       <ThemeProvider>
         <DesktopThemeSync />
         <AppearanceSync />
         {runtimeConfigResult.ok ? (
-          <CoreProvider
-            apiBaseUrl={runtimeConfigResult.config.apiUrl}
-            wsUrl={runtimeConfigResult.config.wsUrl}
-            onLogout={
-              windowContext.kind === "main" ? handleDaemonLogout : undefined
-            }
-            onSessionExpired={
-              windowContext.kind === "main" ? handleSessionExpired : undefined
-            }
-            identity={identity}
-            locale={locale}
-            resources={resources!}
-            localeAdapter={localeAdapter}
-          >
-            <DesktopAuthSessionBridge />
-            <AppConnectDeepLinkBridge />
-            <NativeContextMenu />
-            {windowContext.kind === "main" && <DiagnosticRouteReporter />}
-            {windowContext.kind === "main" && <WorkspaceWindowBridge />}
-            {windowContext.kind === "main" && <IssueDeepLinkBridge />}
-            {windowContext.kind === "main" && (
-              <DesktopClientUsageReporter
-                apiUrl={runtimeConfigResult.config.apiUrl}
-              />
-            )}
-            {windowContext.kind === "issue" ? (
-              <IssueWindowContent />
-            ) : (
-              <AppContent />
-            )}
-            {/* Opt-in dev status bar; see "Dev Toolbar" in CONTRIBUTING.md. */}
-            {import.meta.env.DEV &&
-              import.meta.env.VITE_DEV_TOOLBAR &&
-              windowContext.kind === "main" && (
-                <DesktopDevToolbar apiUrl={runtimeConfigResult.config.apiUrl} />
+          // Wait for the active locale; theme and appearance above still mount
+          // before first paint.
+          resources ? (
+            <CoreProvider
+              apiBaseUrl={runtimeConfigResult.config.apiUrl}
+              wsUrl={runtimeConfigResult.config.wsUrl}
+              onLogout={
+                windowContext.kind === "main" ? handleDaemonLogout : undefined
+              }
+              onSessionExpired={
+                windowContext.kind === "main" ? handleSessionExpired : undefined
+              }
+              identity={identity}
+              locale={locale}
+              resources={resources}
+              localeAdapter={localeAdapter}
+            >
+              <DesktopAuthSessionBridge />
+              <AppConnectDeepLinkBridge />
+              <NativeContextMenu />
+              {windowContext.kind === "main" && <DiagnosticRouteReporter />}
+              {windowContext.kind === "main" && <WorkspaceWindowBridge />}
+              {windowContext.kind === "main" && <IssueDeepLinkBridge />}
+              {windowContext.kind === "main" && (
+                <DesktopClientUsageReporter
+                  apiUrl={runtimeConfigResult.config.apiUrl}
+                />
               )}
-          </CoreProvider>
+              {windowContext.kind === "issue" ? (
+                <IssueWindowContent />
+              ) : (
+                <AppContent />
+              )}
+              {/* Opt-in dev status bar; see "Dev Toolbar" in CONTRIBUTING.md. */}
+              {import.meta.env.DEV &&
+                import.meta.env.VITE_DEV_TOOLBAR &&
+                windowContext.kind === "main" && (
+                  <DesktopDevToolbar apiUrl={runtimeConfigResult.config.apiUrl} />
+                )}
+            </CoreProvider>
+          ) : null
         ) : (
           <BlockingRuntimeConfigError
             locale={locale}

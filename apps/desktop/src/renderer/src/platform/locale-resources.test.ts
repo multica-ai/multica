@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { RESOURCES } from "@multica/views/locales";
 import { loadLocaleResources } from "./locale-resources";
