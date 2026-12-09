@@ -18,6 +18,39 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
+func TestLoadConfigGCWorkPreservationControls(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	for _, tc := range []struct {
+		name, requirePushed, ttl string
+		wantPushed               bool
+		wantTTL                  time.Duration
+		wantErr                  bool
+	}{
+		{name: "defaults"},
+		{name: "enabled", requirePushed: "true", ttl: "2h", wantPushed: true, wantTTL: 2 * time.Hour},
+		{name: "explicitly disabled", requirePushed: "false", ttl: "0"},
+		{name: "invalid TTL", ttl: "not-a-duration", wantErr: true},
+		{name: "negative TTL", ttl: "-1h", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MULTICA_GC_REQUIRE_PUSHED", tc.requirePushed)
+			t.Setenv("MULTICA_GC_SUPERSEDED_TASK_TTL", tc.ttl)
+			cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "MULTICA_GC_SUPERSEDED_TASK_TTL") {
+					t.Fatalf("TTL error = %v", err)
+				}
+				return
+			}
+			if err != nil || cfg.GCRequirePushed != tc.wantPushed || cfg.GCSupersededTaskTTL != tc.wantTTL {
+				t.Fatalf("GC controls = %t, %s, %v", cfg.GCRequirePushed, cfg.GCSupersededTaskTTL, err)
+			}
+		})
+	}
+}
+
 func TestResolveAgentExecutablePath_PreservesDispatchShimName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks requires elevated privileges on Windows")

@@ -202,6 +202,8 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
 
+设置 `MULTICA_GC_REQUIRE_PUSHED=true`，可在删除整个目录前保护尚未发布的 Git 工作。设置 `MULTICA_GC_SUPERSEDED_TASK_TTL=24h`，可提前清理已被同一智能体、同一任务的更新已完成或活动运行取代的已完成环境；此清理始终要求工作区干净、提交已推送，并获得服务器确认。两项设置默认为 `false` 和 `0`（关闭）。Git 检查基于远程跟踪引用离线进行，因此过期引用或与其他 worktree 共享的未发布分支和 stash可能导致目录继续保留。符合条件的构建产物仍会清理，独立的缓存和会话到期策略不变。
+
 未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 
 当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。运行中任务、活跃本地环境、直接运行记录目录以及含未提交或未推送改动的检出永不被驱逐。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。

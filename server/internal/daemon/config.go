@@ -155,6 +155,8 @@ type Config struct {
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
 	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs; local_directory envs expire only codex-home, preserving daemon logs/output and externally stored sessions (default: 14d; 0 disables)
+	GCRequirePushed                bool                  // retain task folders containing dirty, stashed or unpushed Git work before full cleanup
+	GCSupersededTaskTTL            time.Duration         // clean pushed completed issue-task envs superseded by a newer run (default: 0 disables)
 	GCUnchangedCheckoutTTL         time.Duration         // reclaim clean read-only workdir/<repo> checkouts on open issues while keeping envRoot logs/output (default: 24h; 0 disables)
 	GCIdleChatCheckoutTTL          time.Duration         // reclaim clean workdir/<repo> checkouts on idle active chats while keeping chat metadata and history (default: 7d; 0 disables)
 	GCOrphanTTL                    time.Duration         // clean orphan dirs with no meta, or dirs whose issue gc-check returns 404, once they exceed this age (default: 72h). The 404 path uses the same TTL — a scoped-down token can't instantly wipe live workspaces.
@@ -623,6 +625,13 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcSupersededTaskTTL, err := durationFromEnv("MULTICA_GC_SUPERSEDED_TASK_TTL", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if gcSupersededTaskTTL < 0 {
+		return Config{}, fmt.Errorf("MULTICA_GC_SUPERSEDED_TASK_TTL must not be negative")
+	}
 	gcUnchangedCheckoutTTL, err := durationFromEnv("MULTICA_GC_UNCHANGED_CHECKOUT_TTL", DefaultGCUnchangedCheckoutTTL)
 	if err != nil {
 		return Config{}, err
@@ -719,6 +728,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
 		GCCompletedTaskTTL:              gcCompletedTaskTTL,
+		GCRequirePushed:                 boolFromEnv("MULTICA_GC_REQUIRE_PUSHED", false),
+		GCSupersededTaskTTL:             gcSupersededTaskTTL,
 		GCUnchangedCheckoutTTL:          gcUnchangedCheckoutTTL,
 		GCIdleChatCheckoutTTL:           gcIdleChatCheckoutTTL,
 		GCOrphanTTL:                     gcOrphanTTL,

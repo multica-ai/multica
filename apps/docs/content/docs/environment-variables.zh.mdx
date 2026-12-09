@@ -317,6 +317,8 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_INTERVAL` | `2h` | 两轮清理之间的间隔；守护进程启动约 30 秒后先清理一次 |
 | `MULTICA_GC_TTL` | `24h` | 任务进入 `done` 或 `closed` 分类、聊天会话归档、或未关闭任务的干净分支已合入远端默认分支后，再过多久删除对应运行目录 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 运行完成后多久删除托管任务目录；本地目录运行只删除 `codex-home`，保留 daemon 日志、输出和外部会话存储，仍有本地会话记录的 home 不删除。`0` 表示关闭此到期清理 |
+| `MULTICA_GC_REQUIRE_PUSHED` | `false` | 删除整个目录前，保留含有未忽略的未提交内容、Git stash 中保存的更改，或含有未被远程跟踪引用覆盖的本地分支、HEAD 提交的 Git 工作区。缓存和会话清理策略不变。 |
+| `MULTICA_GC_SUPERSEDED_TASK_TTL` | `0` | 同一智能体、同一任务存在更新的已完成或活动运行时，提前清理受管理的已完成运行。始终要求 Git 工作区干净、提交已推送，并获得服务器确认。`0` 表示关闭。 |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未关闭任务中干净且无改动的只读 `workdir/<repo>` 检出完成后多久回收（仅清代码目录，保留 `logs/` 与 `output/`）；`0` 表示关闭 |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | 活跃聊天会话中干净且已推送的 `workdir/<repo>` 检出闲置多久后回收（保留聊天元数据与历史）；`0` 表示保留 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 找不到归属的目录多久没有改动后删除 |
