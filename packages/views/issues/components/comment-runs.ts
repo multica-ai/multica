@@ -1,7 +1,7 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { resolveRedirectedAnchorId } from "@multica/core/issues/delegated-failure";
-import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
+import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
 
 export interface CommentRun {
   task: AgentTask;
@@ -409,11 +409,11 @@ export function orderThreadWithRuns(
  * guidance on that reply ("Replying to …" pointing at a later message).
  *
  * Arrival is the receipt's delivery time for this run: a comment written
- * before the reply can still reach the run after it. Guidance still in flight
- * has not arrived. A receipt without a delivery time (older servers, failed
- * delivery) falls back to the comment's own time. Guidance not loaded yet, or
- * a run without a comment, keeps every id so the wait-for-missing-comments
- * logic still applies.
+ * before the reply can still reach the run after it. Guidance still in flight,
+ * or whose delivery failed, never reached the run. A delivered receipt without
+ * a delivery time (older servers), or no receipt at all, falls back to the
+ * comment's own time. Guidance not loaded yet, or a run without a comment,
+ * keeps every id so the wait-for-missing-comments logic still applies.
  */
 export function supplementsBeforeReply<T extends string | null | undefined>(
   supplementIds: readonly T[],
@@ -428,7 +428,7 @@ export function supplementsBeforeReply<T extends string | null | undefined>(
     const comment = id ? comments.get(id) : undefined;
     if (!comment) return true;
     const receipt = commentSupplementReceipts(comment).find((candidate) => candidate.task_id === taskId);
-    if (receipt && !receipt.delivered_at && isSupplementInFlight(receipt)) return false;
+    if (receipt && receipt.status !== "delivered") return false;
     const arrived = receipt?.delivered_at ?? comment.created_at;
     return Math.floor(Date.parse(arrived) / 1000) <= replySecond;
   });

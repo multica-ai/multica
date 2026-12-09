@@ -39,10 +39,14 @@ describe("supplementsBeforeReply", () => {
     const sameSecond = comment("sameSecond", { created_at: "2026-09-07T10:41:00Z",
       ...receipt("delivered", "2026-09-07T10:42:16.800Z") });
     const inFlight = comment("inFlight", { created_at: "2026-09-07T10:40:00Z", ...receipt("pending") });
+    // Delivery failed (rejected, or settled as failed when the turn ended): never reached the run.
     const failedOld = comment("failedOld", { created_at: "2026-09-07T10:40:00Z", ...receipt("failed") });
-    const all = new Map([...comments, ...[writtenEarly, sameSecond, inFlight, failedOld].map((e) => [e.id, e] as const)]);
-    expect(supplementsBeforeReply(["writtenEarly", "sameSecond", "inFlight", "failedOld"], all, reply, "run"))
-      .toEqual(["sameSecond", "failedOld"]);
+    // Older servers record delivery without a time: fall back to when it was written.
+    const deliveredUntimed = comment("deliveredUntimed", { created_at: "2026-09-07T10:40:00Z", ...receipt("delivered") });
+    const all = new Map([...comments, ...[writtenEarly, sameSecond, inFlight, failedOld, deliveredUntimed]
+      .map((e) => [e.id, e] as const)]);
+    expect(supplementsBeforeReply(["writtenEarly", "sameSecond", "inFlight", "failedOld", "deliveredUntimed"], all, reply, "run"))
+      .toEqual(["sameSecond", "deliveredUntimed"]);
   });
 
   it("keeps guidance before the reply, guidance not loaded yet, and everything while there is no reply", () => {
