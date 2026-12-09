@@ -15,11 +15,12 @@ import { PluginKey } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
+import { chatKeys } from "@multica/core/chat/queries";
 import { getCurrentWsId } from "@multica/core/platform";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import { workspaceKeys } from "@multica/core/workspace/queries";
-import type { Agent, AgentSkillSummary, MemberWithUser } from "@multica/core/types";
+import type { Agent, AgentSkillSummary, ChatSession, MemberWithUser } from "@multica/core/types";
 import { useT } from "../../i18n";
 import {
   createSuggestionPopupRender,
@@ -198,7 +199,7 @@ function rankSkillMatches<T extends { name: string; description?: string }>(
     .map((entry) => entry.skill);
 }
 
-function buildItems(qc: QueryClient, query: string): SlashCommandItem[] {
+function buildItems(qc: QueryClient, query: string, sessionId?: string | null): SlashCommandItem[] {
   const wsId = getCurrentWsId();
   if (!wsId) return [];
 
@@ -216,10 +217,15 @@ function buildItems(qc: QueryClient, query: string): SlashCommandItem[] {
       !a.archived_at &&
       canAssignAgentToIssue(a, { userId, role: memberRole }).allowed,
   );
-  const activeAgent =
-    availableAgents.find((a) => a.id === selectedAgentId) ??
-    availableAgents[0] ??
-    null;
+  let activeAgent: Agent | undefined;
+  if (sessionId) {
+    // 直链打开会话时，工作区的 Agent 偏好可能仍指向上一次选择
+    const sessions = qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId));
+    const session = sessions?.find((s) => s.id === sessionId);
+    activeAgent = availableAgents.find((a) => a.id === session?.agent_id);
+  } else {
+    activeAgent = availableAgents.find((a) => a.id === selectedAgentId) ?? availableAgents[0];
+  }
 
   const q = query.toLowerCase();
   return rankSkillMatches(
@@ -261,7 +267,7 @@ function insertSlashSkill(
   window.getSelection()?.collapseToEnd();
 }
 
-export function createSlashCommandSuggestion(qc: QueryClient): Omit<
+export function createSlashCommandSuggestion(qc: QueryClient, getSessionId?: () => string | null): Omit<
   SuggestionOptions<SlashCommandItem>,
   "editor"
 > {
@@ -273,7 +279,7 @@ export function createSlashCommandSuggestion(qc: QueryClient): Omit<
     // Only open over a `/` the user actually typed, so a pasted path
     // (`/usr/local/bin`) never opens the skill picker (MUL-5429).
     shouldShow: ({ editor, range }) => isTriggerArmedAt(editor, range.from),
-    items: ({ query }) => buildItems(qc, query),
+    items: ({ query }) => buildItems(qc, query, getSessionId?.()),
     command: ({ editor, range, props }) => {
       insertSlashSkill(editor, range, props.id, props.label);
     },

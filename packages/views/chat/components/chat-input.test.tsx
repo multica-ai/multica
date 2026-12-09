@@ -400,6 +400,15 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
   );
 }
 
+it("scopes slash skills to the open chat only in the chat's own composer", () => {
+  useChatStore.getState().activeSessionId = "session-1";
+  const { rerender } = renderInput();
+  expect(editorProps.last?.skillSessionId).toBe("session-1");
+
+  rerender(element({ draftKeyOverride: "agent-builder:builder-session" }));
+  expect(editorProps.last?.skillSessionId).toBeNull();
+});
+
 describe("ChatInput annotations", () => {
   const key = "chat:session-1" as const;
   const annotation = {

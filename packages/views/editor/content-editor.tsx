@@ -226,6 +226,7 @@ interface ContentEditorBaseProps {
   mentionHideSquads?: boolean;
   /** Enable the `/` command picker. Defaults false. */
   enableSlashCommands?: boolean;
+  skillSessionId?: string | null;
   /**
    * Which `/` menu to show when enableSlashCommands is true: "skill" (default)
    * lists the active agent's skills (chat); "command" merges Issue quick
@@ -438,6 +439,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionHideGuests = false,
       mentionHideSquads = false,
       enableSlashCommands = false,
+      skillSessionId = null,
       slashCommandMode = "skill",
       showBlockHandles = false,
       quickActionMenu,
@@ -474,6 +476,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // set is built once at mount, so a directly-captured options object would
     // freeze whatever closures existed then and stop seeing new quick actions.
     const quickActionMenuRef = useRef<BuiltinCommandSuggestionOptions | undefined>(quickActionMenu);
+    const skillSessionIdRef = useRef(skillSessionId);
     const quickActionMenuListeners = useRef(new Set<() => void>());
     const lastEmittedRef = useRef<string | null>(null);
     // `content` already consumes the initial synchronized value when Tiptap
@@ -589,6 +592,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     pasteAsFileThresholdRef.current = pasteAsFileThreshold;
     mentionContextItemsRef.current = mentionContextItems ?? [];
     quickActionMenuRef.current = quickActionMenu;
+    skillSessionIdRef.current = skillSessionId;
     flushPendingOnUnmountRef.current = flushPendingOnUnmount;
 
     const queryClient = useQueryClient();
@@ -672,6 +676,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         mentionHideGuests,
         mentionHideSquads,
         enableSlashCommands,
+        getSkillSessionId: () => skillSessionIdRef.current,
         slashCommandMode,
         quickActionMenu: {
           getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],

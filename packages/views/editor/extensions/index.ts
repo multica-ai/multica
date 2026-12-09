@@ -148,6 +148,7 @@ export interface EditorExtensionsOptions {
   mentionHideSquads?: boolean;
   /** When true, attach the `/` picker. Default false. */
   enableSlashCommands?: boolean;
+  getSkillSessionId?: () => string | null;
   /**
    * Which `/` menu to attach when enableSlashCommands is true:
    * - "skill" (default) — the chat picker listing the active agent's skills.
@@ -284,7 +285,7 @@ export function createEditorExtensions(
           : options.slashCommandMode === "command"
             ? createBuiltinCommandSuggestion(options.quickActionMenu)
             : options.queryClient
-              ? createSlashCommandSuggestion(options.queryClient)
+              ? createSlashCommandSuggestion(options.queryClient, options.getSkillSessionId)
               : { char: "/", allow: () => false },
     }),
     Typography,

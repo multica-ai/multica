@@ -1,9 +1,10 @@
 import { act, render } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { chatKeys } from "@multica/core/chat/queries";
 import { workspaceKeys } from "@multica/core/workspace/queries";
-import type { Agent, MemberWithUser } from "@multica/core/types";
+import type { Agent, ChatSession, MemberWithUser } from "@multica/core/types";
 import type { QueryClient } from "@tanstack/react-query";
 import enEditor from "../../locales/en/editor.json";
 
@@ -79,17 +80,19 @@ function agent(overrides: Partial<Agent>): Agent {
 function fakeQc(data: {
   members?: Array<Pick<MemberWithUser, "user_id" | "name" | "role">>;
   agents?: Agent[];
+  sessions?: Array<Pick<ChatSession, "id" | "agent_id">>;
 }): QueryClient {
   const map = new Map<string, unknown>();
   map.set(JSON.stringify(workspaceKeys.members("ws-1")), data.members ?? []);
   map.set(JSON.stringify(workspaceKeys.agents("ws-1")), data.agents ?? []);
+  map.set(JSON.stringify(chatKeys.sessions("ws-1")), data.sessions);
   return {
     getQueryData: (key: readonly unknown[]) => map.get(JSON.stringify(key)),
   } as unknown as QueryClient;
 }
 
-function items(qc: QueryClient, query = ""): SlashCommandItem[] {
-  const config = createSlashCommandSuggestion(qc);
+function items(qc: QueryClient, query = "", sessionId: string | null = null): SlashCommandItem[] {
+  const config = createSlashCommandSuggestion(qc, () => sessionId);
   return config.items!({
     query,
     editor: {} as never,
@@ -98,6 +101,46 @@ function items(qc: QueryClient, query = ""): SlashCommandItem[] {
 }
 
 describe("slash command suggestion items", () => {
+  beforeEach(() => {
+    chatState.selectedAgentId = "agent-1";
+  });
+
+  it.each([null, "agent-1"])("uses the open session's agent with preference %s", (preference) => {
+    chatState.selectedAgentId = preference;
+    const qc = fakeQc({
+      members: [{ user_id: "u1", name: "Alice", role: "member" }],
+      sessions: [{ id: "session-2", agent_id: "agent-2" }],
+      agents: [
+        agent({}),
+        agent({ id: "agent-2", skills: [{ id: "review", name: "review", description: "" }] }),
+      ],
+    });
+
+    expect(items(qc, "", "session-2").map((item) => item.id)).toEqual(["review"]);
+  });
+
+  it("does not offer another agent's skills when the session is missing or its agent is unavailable", () => {
+    const skill = { id: "review", name: "review", description: "" };
+    const qc = fakeQc({
+      members: [{ user_id: "u1", name: "Alice", role: "member" }],
+      sessions: [{ id: "private-chat", agent_id: "private-agent" }],
+      agents: [
+        agent({ skills: [skill] }),
+        agent({
+          id: "private-agent",
+          permission_mode: "private",
+          visibility: "private",
+          owner_id: "u2",
+          invocation_targets: [],
+          skills: [skill],
+        }),
+      ],
+    });
+
+    expect(items(qc, "", "missing-chat")).toEqual([]);
+    expect(items(qc, "", "private-chat")).toEqual([]);
+  });
+
   it("returns all active agent skills when query is empty", () => {
     chatState.selectedAgentId = "agent-1";
     const qc = fakeQc({
