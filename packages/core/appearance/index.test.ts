@@ -43,6 +43,24 @@ describe("appearance store", () => {
     expect(saved.state).toMatchObject({ theme: "github", fontSize: 16, contentSize: 17 });
   });
 
+  it("keeps the status palette preference across themes and clears it on reset", () => {
+    useAppearanceStore.getState().set({ stableStatusColors: true, theme: "github" });
+    const prefs = sanitizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!).state);
+    for (const theme of [defaults, github, pop]) {
+      expect(appearanceThemeAttributes(theme, prefs)).toMatchObject({ "data-stable-status-colors": "on" });
+    }
+    useAppearanceStore.getState().reset();
+    expect(appearanceThemeAttributes(defaults, useAppearanceStore.getState())).not.toHaveProperty("data-stable-status-colors");
+  });
+
+  it("temporarily suppresses Pop status blocks without changing the stored choice", () => {
+    const prefs = { ...DEFAULT_APPEARANCE, theme: "pop", themeOptions: { pop: { "status-blocks": true } } };
+    const key = "data-theme-option-status-blocks";
+    expect(appearanceThemeAttributes(pop, { ...prefs, stableStatusColors: true })[key]).toBeNull();
+    expect(appearanceThemeAttributes(pop, prefs)[key]).toBe("on");
+    expect(appearanceThemeAttributes({ ...pop, id: "other" }, { ...prefs, stableStatusColors: true })[key]).toBe("on");
+  });
+
   it("keeps option values per theme", () => {
     const { setThemeOption } = useAppearanceStore.getState();
     setThemeOption("pop", "signal", "mint");

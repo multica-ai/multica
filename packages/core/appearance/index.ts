@@ -7,6 +7,7 @@ import { THEME_ID_PATTERN, themeCss } from "./theme-package";
 import { DEFAULT_THEME_ID, findBuiltInTheme } from "./built-in-themes";
 import { isLocalFont, localFontFamily, type LocalFont } from "./local-fonts";
 import {
+  THEME_OPTION_ATTR_PREFIX,
   themeOptionAttributes,
   themeOptionVariables,
   type Theme,
@@ -92,6 +93,7 @@ export interface AppearancePreferences {
   density: Density;
   reduceMotion: boolean;
   highContrast: boolean;
+  stableStatusColors: boolean;
 }
 
 export const DEFAULT_APPEARANCE: AppearancePreferences = {
@@ -109,6 +111,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   density: "default",
   reduceMotion: false,
   highContrast: false,
+  stableStatusColors: false,
 };
 
 export const APPEARANCE_STORAGE_KEY = "multica_appearance";
@@ -184,6 +187,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     density: pick("density", oneOf(DENSITIES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
+    stableStatusColors: pick("stableStatusColors", (v): v is boolean => typeof v === "boolean"),
   };
 }
 
@@ -352,11 +356,14 @@ export function appearanceThemeAttributes(
   theme: Theme,
   prefs: AppearancePreferences,
 ): Record<string, string | null> {
-  if (theme.id === DEFAULT_THEME_ID) return { [APPEARANCE_THEME_ATTR]: null };
-  return {
-    [APPEARANCE_THEME_ATTR]: theme.id,
-    ...themeOptionAttributes(theme, prefs.themeOptions[theme.id]),
-  };
+  const palette: Record<string, string> = prefs.stableStatusColors ? { "data-stable-status-colors": "on" } : {};
+  if (theme.id === DEFAULT_THEME_ID) return { [APPEARANCE_THEME_ATTR]: null, ...palette };
+  const options = themeOptionAttributes(theme, prefs.themeOptions[theme.id]);
+  // Pop's solid group headers override status icons. Keep the saved option intact.
+  if (prefs.stableStatusColors && theme.id === "pop") {
+    options[`${THEME_OPTION_ATTR_PREFIX}status-blocks`] = null;
+  }
+  return { [APPEARANCE_THEME_ATTR]: theme.id, ...options, ...palette };
 }
 
 interface AppearanceState extends AppearancePreferences {
@@ -405,6 +412,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     density: state.density,
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,
+    stableStatusColors: state.stableStatusColors,
   };
 }
 
