@@ -102,6 +102,22 @@ Quando uma versão mais recente estiver disponível para um daemon standalone da
 
 A instalação começa automaticamente assim que a última tarefa em execução termina. Apenas uma atualização inacabada é permitida por máquina; uma atualização na fila expira após 24 horas se a máquina nunca ficar ociosa, e pode ser cancelada até que a instalação comece. Daemons em versões mais antigas da CLI sem suporte a fila recusam atualizações remotas enquanto estão ocupados; tente novamente quando a máquina estiver ociosa. Daemons iniciados pelo Multica Desktop são gerenciados pelo Desktop e atualizados junto com o aplicativo Desktop.
 
+### Pausar novas execuções antes de uma manutenção [#drain]
+
+Antes de reiniciar ou substituir um daemon por conta própria (uma nova imagem de contêiner, uma reinicialização do host), você pode impedir que ele pegue novas execuções e esperar que as que ele já pegou terminem. Os endpoints ficam na porta de saúde local do daemon (`127.0.0.1:19514` no perfil padrão) e não são acessíveis pelo servidor Multica:
+
+```bash
+curl -X POST http://127.0.0.1:19514/drain -d '{"timeout_ms": 1800000}'   # esperar no máximo 30 minutos
+curl http://127.0.0.1:19514/drain                                        # só o estado
+curl -X POST http://127.0.0.1:19514/resume
+```
+
+`POST /drain` retorna `200` com `"status": "drained"` assim que não há nenhuma captura em andamento e nenhuma execução capturada ainda rodando. Novas execuções ficam na fila do servidor e são capturadas pelo próximo daemon que ficar online para o runtime. O trabalho em andamento nunca é interrompido. Se a espera expirar (`408`, no máximo uma hora) ou quem chamou se desconectar antes de o drain terminar, o daemon volta a capturar execuções sozinho. Um drain concluído dura até `POST /resume` ou até o processo terminar, e chamadas repetidas a `POST /drain` entram no mesmo drain.
+
+Qualquer processo da máquina consegue acessar a porta de loopback, inclusive as próprias execuções. Para restringir as duas chamadas de escrita, defina `MULTICA_DAEMON_CONTROL_TOKEN_FILE` como um arquivo que só o operador consiga ler; as requisições passam a precisar de `Authorization: Bearer <conteúdo do arquivo>`.
+
+Para impedir que um daemon capture qualquer coisa enquanto você trabalha na máquina, por exemplo ao longo de várias reinicializações, defina `MULTICA_DAEMON_START_PAUSED=true`. O daemon então inicia como se um drain já tivesse terminado: `GET /drain` informa `"status": "drained"` com `"started_paused": true`, ele registra um aviso a cada cinco minutos e só captura execuções depois de `POST /resume`. Enquanto isso, o runtime continua aparecendo como online e suas execuções ficam na fila.
+
 ## Despacho e status online
 
 Depois de registrado, um runtime mantém uma conexão persistente. Quando uma nova execução entra na fila, o servidor notifica o daemon correspondente; o daemon também faz polling periodicamente para que uma queda de conexão não perca a notificação. Quando um runtime está online com capacidade livre, as execuções geralmente começam imediatamente.
