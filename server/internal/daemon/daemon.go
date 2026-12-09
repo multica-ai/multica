@@ -793,6 +793,7 @@ type Daemon struct {
 	activeEnvRootsCond *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
 	activeEnvRoots     map[string]int  // env root guard key -> reference count (handles reuse paths marked twice)
 	deletingEnvRoots   map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
+	gcMu               sync.Mutex      // serializes background GC cycles and manual `daemon gc` runs
 
 	activeStoresMu   sync.Mutex
 	activeStoresCond *sync.Cond      // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
@@ -872,10 +873,12 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// Tag every daemon HTTP request with the daemon's CLI version so the
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
+	repoCache := repocache.New(cacheRoot, logger)
+	repoCache.SetPartialClone(cfg.RepoCachePartialClone)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,
-		repoCache:                   repocache.New(cacheRoot, logger),
+		repoCache:                   repoCache,
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
 		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
 		logger:                      logger,
@@ -928,6 +931,21 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
 	return d
+}
+
+// SetClientToken configures the HTTP client token for standalone CLI helpers
+// (such as offline/stopped-daemon `multica daemon gc`). Passing an empty token
+// disables server gc-check requests so local-only cleanup never stalls on
+// unauthenticated network calls.
+func (d *Daemon) SetClientToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		d.client = nil
+		return
+	}
+	if d.client != nil {
+		d.client.SetToken(token)
+	}
 }
 
 // setAgentVersion records the detected CLI version for an agent provider so
@@ -11507,6 +11525,21 @@ func (d *Daemon) isActiveEnvRoot(envRoot string) bool {
 	defer d.activeEnvRootsMu.Unlock()
 	d.ensureActiveEnvRootStateLocked()
 	return d.activeEnvRoots[key] > 0
+}
+
+func (d *Daemon) snapshotActiveEnvRoots() []string {
+	d.activeEnvRootsMu.Lock()
+	defer d.activeEnvRootsMu.Unlock()
+	if len(d.activeEnvRoots) == 0 {
+		return nil
+	}
+	roots := make([]string, 0, len(d.activeEnvRoots))
+	for key, count := range d.activeEnvRoots {
+		if count > 0 {
+			roots = append(roots, key)
+		}
+	}
+	return roots
 }
 
 func (d *Daemon) ensureActiveEnvRootStateLocked() {
