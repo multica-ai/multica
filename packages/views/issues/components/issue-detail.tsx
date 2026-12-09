@@ -2590,7 +2590,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // calling `/api/attachments/{id}`.
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
-  const { data: issueAttachments } = useQuery(issueAttachmentsOptions(id));
+  const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -4303,7 +4303,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 {descriptionAnnotations.popup}
                 <div ref={descContentRef} data-comment-content={descriptionSourceId}>
                   {guest ? (
-                    <ReadonlyContent content={issue.description ?? ""} attachments={descEditorAttachments} />
+                    <ReadonlyContent
+                      content={issue.description ?? ""}
+                      attachments={descEditorAttachments}
+                      attachmentsLoading={issueAttachmentsLoading}
+                    />
                   ) : (
                   <>
                   {descLive?.ready && (
@@ -4321,6 +4325,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                         currentIssueId={id}
                         selectionAction={descriptionSelectionAction}
                         attachments={descEditorAttachments}
+                        attachmentsLoading={issueAttachmentsLoading}
                       />
                     </div>
                   )}
@@ -4369,6 +4374,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     currentIssueId={id}
                     selectionAction={descriptionSelectionAction}
                     attachments={descEditorAttachments}
+                    attachmentsLoading={issueAttachmentsLoading}
                   />
                   )}
                   </>
