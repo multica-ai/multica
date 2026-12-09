@@ -92,6 +92,7 @@ export interface AppearancePreferences {
   density: Density;
   reduceMotion: boolean;
   highContrast: boolean;
+  stableStatusColors: boolean;
 }
 
 export const DEFAULT_APPEARANCE: AppearancePreferences = {
@@ -109,6 +110,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   density: "default",
   reduceMotion: false,
   highContrast: false,
+  stableStatusColors: false,
 };
 
 export const APPEARANCE_STORAGE_KEY = "multica_appearance";
@@ -184,6 +186,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     density: pick("density", oneOf(DENSITIES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
+    stableStatusColors: pick("stableStatusColors", (v): v is boolean => typeof v === "boolean"),
   };
 }
 
@@ -352,10 +355,12 @@ export function appearanceThemeAttributes(
   theme: Theme,
   prefs: AppearancePreferences,
 ): Record<string, string | null> {
-  if (theme.id === DEFAULT_THEME_ID) return { [APPEARANCE_THEME_ATTR]: null };
+  const palette: Record<string, string> = prefs.stableStatusColors ? { "data-stable-status-colors": "on" } : {};
+  if (theme.id === DEFAULT_THEME_ID) return { [APPEARANCE_THEME_ATTR]: null, ...palette };
   return {
     [APPEARANCE_THEME_ATTR]: theme.id,
     ...themeOptionAttributes(theme, prefs.themeOptions[theme.id]),
+    ...palette,
   };
 }
 
@@ -405,6 +410,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     density: state.density,
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,
+    stableStatusColors: state.stableStatusColors,
   };
 }
 
