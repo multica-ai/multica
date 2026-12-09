@@ -297,7 +297,7 @@ function OverviewBody({
                     </button>
                     {file.versions.length > 1 && <VersionBadge version={displayedVersion(file)} className="ms-2 bg-secondary" />}
                   </td>
-                  <td className="px-2 text-end text-caption tabular-nums">
+                  <td className="whitespace-nowrap px-2 text-end text-caption tabular-nums">
                     <time dateTime={file.latest.created_at}>{new Date(file.latest.created_at).toLocaleString(locale)}</time>
                   </td>
                 </tr>
