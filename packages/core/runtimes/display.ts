@@ -54,6 +54,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   omp: "Oh-My-Pi",
   zeroclaw: "ZeroClaw",
   zcode: "ZCode",
+  freehand: "FreeHand",
 };
 
 /**

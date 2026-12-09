@@ -367,6 +367,15 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// ModelSelectionSupported. Return an empty list rather than spawning
 		// an ACP subprocess that can only ever come back empty.
 		return Catalog{Models: []Model{}}, nil
+	case "freehand":
+		// FreeHand's ACP server (0.1.4) advertises no catalog: session/new
+		// answers exactly {sessionId}, and "ACP model/mode selectors are not
+		// exposed in this version" — the model comes from `freehand login` /
+		// ~/.freehand config, so there is no session-scoped selection to
+		// consume one anyway — see ModelSelectionSupported. Return an empty
+		// list rather than spawning an ACP subprocess that can only ever come
+		// back empty.
+		return Catalog{Models: []Model{}}, nil
 	case "museapp":
 		// museapp (muse.ai) is a single personal agent behind a remote receptionist, not a
 		// model family: there is no catalog to discover and no session-scoped
@@ -493,7 +502,7 @@ func QualifyModelID(catalog Catalog, model string) (string, bool) {
 // in splitZcodeModelSelection.
 func ModelSelectionSupported(providerType string) bool {
 	switch providerType {
-	case "qwenpaw", "zeroclaw", "museapp":
+	case "qwenpaw", "zeroclaw", "museapp", "freehand":
 		// QwenPaw's `session/set_model` persists to agent.json at the agent
 		// scope, not the session scope. Calling it would mutate the user's
 		// shared, persistent agent config. Model override is therefore
@@ -507,6 +516,11 @@ func ModelSelectionSupported(providerType string) bool {
 		// can change it. museapp is a single personal agent behind a remote
 		// receptionist: the wire protocol has no model parameter, so the
 		// receptionist's own configuration is the source of truth.
+		// FreeHand matches: `freehand acp` (0.1.4) exposes no model/mode
+		// selector at all — "the model and reasoning effort cannot yet be
+		// changed from the client" — so the model is whatever `freehand
+		// login` / ~/.freehand config selected and nothing Multica sends can
+		// change it.
 		return false
 	default:
 		return true

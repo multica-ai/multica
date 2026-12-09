@@ -7041,6 +7041,7 @@ var runtimeDisplayNameOverrides = map[string]string{
 	"museapp":    "Muse app",
 	"zcode":      "ZCode",
 	"zeroclaw":   "ZeroClaw",
+	"freehand":   "FreeHand",
 }
 
 func init() {
@@ -7089,9 +7090,18 @@ func providerDisplayName(name string) string {
 // https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/configuration.md
 // That is the loader contract, not a canary result. No fresh MUL-5392 canary
 // was run for 1.5.2.
+//
+// FreeHand 0.1.4 evidence (verified against the source, src/freehand/session.py
+// session.create): the CLI loads AGENTS.md only for a *trusted* project —
+// config.json's project_instructions is `trust(cwd) is True`, and `freehand
+// acp` (acp.py open → session.create) does not auto-trust. A daemon checkout
+// the person never opened in FreeHand is untrusted, so the context file is
+// silently skipped there; the inline brief is the only delivery that always
+// lands. In a trusted project the brief then arrives twice (file + inline),
+// which is the accepted trade-off traecli/qwenpaw already make.
 func providerNeedsInlineSystemPrompt(provider string) bool {
 	switch provider {
-	case "openclaw", "kimi", "traecli", "qwenpaw":
+	case "openclaw", "kimi", "traecli", "qwenpaw", "freehand":
 		return true
 	default:
 		return false
