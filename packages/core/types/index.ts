@@ -345,6 +345,8 @@ export type {
 export type {
   DingTalkInstallation,
   ListDingTalkInstallationsResponse,
+  DingTalkScanSession,
+  DingTalkScanStatus,
   DingTalkGroupBot,
   DingTalkGroup,
   ListDingTalkGroupsResponse,

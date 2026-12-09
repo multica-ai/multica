@@ -3,6 +3,9 @@ import {
   AgentTaskSchema,
   IssueSchema,
   AppConfigSchema,
+  DingTalkScanSessionSchema,
+  DingTalkScanStatusSchema,
+  ListDingTalkInstallationsResponseSchema,
   WecomInstallationSchema,
   ListWecomInstallationsResponseSchema,
   RedeemWecomBindingTokenResponseSchema,
@@ -2725,5 +2728,40 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("DingTalk scan responses", () => {
+  const session = {
+    session_id: "11111111-1111-4111-8111-111111111111",
+    qr_code_url: "https://open-dev.dingtalk.com/openapp/registration/openClaw?code=test",
+    expires_in_seconds: 7200,
+    poll_interval_seconds: 2,
+  };
+
+  it("accepts a provider session and strips fields the dialog does not consume", () => {
+    expect(
+      DingTalkScanSessionSchema.parse({ ...session, device_code: "internal-only" }),
+    ).toEqual(session);
+  });
+
+  it.each(["javascript:alert(1)", "https://dingtalk.com.evil.invalid", "https://open-dev.dingtalk.com@evil.invalid"])(
+    "does not accept an authorization link to %s",
+    (qr_code_url) => {
+      expect(DingTalkScanSessionSchema.safeParse({ ...session, qr_code_url }).success).toBe(false);
+    },
+  );
+
+  it("ends polling for unrecognized statuses and treats QR support as opt-in from the server", () => {
+    expect(DingTalkScanStatusSchema.parse({ status: "future-state" })).toEqual({ status: "failed" });
+    expect(DingTalkScanStatusSchema.parse({ status: { unexpected: true } })).toEqual({ status: "failed" });
+    const legacy = ListDingTalkInstallationsResponseSchema.parse({ configured: true });
+    expect(legacy.scan_install_supported).not.toBe(true);
+    const malformed = ListDingTalkInstallationsResponseSchema.parse({
+      configured: true,
+      scan_install_supported: "true",
+    });
+    expect(malformed.scan_install_supported).toBe(false);
+    expect(malformed.configured).toBe(true);
   });
 });

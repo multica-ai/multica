@@ -4703,12 +4703,28 @@ export const ListDingTalkInstallationsResponseSchema = z.object({
   installations: z.array(DingTalkInstallationSchema).default([]),
   configured: z.boolean().default(false),
   install_supported: z.boolean().optional(),
+  scan_install_supported: z.boolean().catch(false).optional(),
 }).loose();
 
 export const EMPTY_LIST_DINGTALK_INSTALLATIONS_RESPONSE: ListDingTalkInstallationsResponse = {
   installations: [],
   configured: false,
 };
+
+export const DingTalkScanSessionSchema = z.object({
+  session_id: z.uuid(),
+  qr_code_url: z
+    .url({ protocol: /^https$/ })
+    .regex(/^https:\/\/(?:[a-z0-9-]+\.)*dingtalk\.com(?:[/?#]|$)/i),
+  expires_in_seconds: z.number().int().positive(),
+  poll_interval_seconds: z.number().int().positive(),
+});
+
+export const DingTalkScanStatusSchema = z.object({
+  status: z
+    .enum(["pending", "connected", "expired", "failed", "conflict"])
+    .catch("failed"),
+});
 
 export const DingTalkGroupBotSchema = z.object({
   installation_id: z.string().default(""),
