@@ -401,6 +401,7 @@
     "value_unavailable": "Valor indisponível",
     "group_property_unavailable": "A propriedade agrupada não está mais disponível. O agrupamento foi limpo.",
     "hierarchy": "Hierarquia",
+    "follow_parent_group": "Manter subtarefas no grupo da tarefa principal",
     "hierarchy_description": "Aninhar subtarefas abaixo das tarefas principais",
     "group_label": "Agrupar",
     "group_none": "Sem agrupamento",

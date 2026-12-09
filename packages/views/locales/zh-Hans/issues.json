@@ -394,6 +394,7 @@
     "value_unavailable": "不可用的值",
     "group_property_unavailable": "用于分组的属性已不可用，分组已清除。",
     "hierarchy": "层级",
+    "follow_parent_group": "子任务跟随父任务分组",
     "hierarchy_description": "将子任务嵌套显示在父任务下方",
     "group_label": "分组",
     "group_none": "不分组",

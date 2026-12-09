@@ -394,6 +394,7 @@
     "value_unavailable": "不可用的值",
     "group_property_unavailable": "用於分組的屬性已不可用，分組已清除。",
     "hierarchy": "層級",
+    "follow_parent_group": "子任務跟隨父任務分組",
     "hierarchy_description": "將子任務巢狀顯示在父任務下方",
     "group_label": "分組",
     "group_none": "不分組",

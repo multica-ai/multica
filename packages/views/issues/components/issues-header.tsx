@@ -1927,6 +1927,7 @@ export function IssueDisplayControls({
   const swimlaneGrouping = useViewStore((s) => s.swimlaneGrouping);
   const cardProperties = useViewStore((s) => s.cardProperties);
   const tableGrouping = useViewStore((s) => s.tableGrouping ?? "none");
+  const followParent = useViewStore((s) => s.tableFollowParentGroup);
   const tableHierarchy = useViewStore((s) => s.tableHierarchy ?? true);
   const tableColumnCount = useViewStore((s) => s.tableColumns.length);
   const showSubIssues = useViewStore((s) => s.showSubIssues);
@@ -2405,6 +2406,18 @@ export function IssueDisplayControls({
                     size="sm"
                     checked={tableHierarchy}
                     onCheckedChange={() => act.toggleTableHierarchy()}
+                  />
+                </label>
+              )}
+              {viewMode === "table" && tableHierarchy && tableGrouping !== "none" && (
+                <label className="flex cursor-pointer items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.table.follow_parent_group)}
+                  </span>
+                  <Switch
+                    size="sm"
+                    checked={followParent}
+                    onCheckedChange={() => act.toggleTableFollowParentGroup()}
                   />
                 </label>
               )}

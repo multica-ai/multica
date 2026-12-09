@@ -56,6 +56,7 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
       tableColumns: state.tableColumns,
       tableGrouping: state.tableGrouping,
       tableHierarchy: state.tableHierarchy,
+      tableFollowParentGroup: state.tableFollowParentGroup,
       tableCalculation: state.tableCalculation,
       swimlaneGrouping: state.swimlaneGrouping,
       ganttZoom: state.ganttZoom,

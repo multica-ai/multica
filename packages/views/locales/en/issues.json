@@ -401,6 +401,7 @@
     "value_unavailable": "Unavailable value",
     "group_property_unavailable": "The grouped property is no longer available. Grouping was cleared.",
     "hierarchy": "Hierarchy",
+    "follow_parent_group": "Keep sub-issues in their parent’s group",
     "hierarchy_description": "Nest sub-issues beneath their parents",
     "group_label": "Group",
     "group_none": "No grouping",

@@ -394,6 +394,7 @@
     "value_unavailable": "利用できない値",
     "group_property_unavailable": "グループ化に使っていたプロパティは利用できないため、グループ化を解除しました。",
     "hierarchy": "階層",
+    "follow_parent_group": "サブタスクを親タスクと同じグループに表示",
     "hierarchy_description": "サブタスクを親タスクの下に入れ子で表示",
     "group_label": "グループ",
     "group_none": "グループ化なし",
