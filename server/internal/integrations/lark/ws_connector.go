@@ -298,6 +298,12 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 			case FrameHeaderTypePing:
 				if werr := c.writeFrame(&writeMu, conn, NewPongFrame(endpoint.ServiceID)); werr != nil {
 					log.Warn("lark ws connector: pong write failed", "err", werr.Error())
+					// A failed write leaves the gorilla connection unusable
+					// for every later write. Staying in the read loop would
+					// block the Hub's reconnect backoff until a read deadline
+					// or a later ping write expiry; exit so the deferred
+					// cleanup closes the socket and the Hub can reconnect.
+					return fmt.Errorf("write pong: %w", werr)
 				}
 			case FrameHeaderTypePong:
 				if len(frame.Payload) == 0 {

@@ -973,6 +973,48 @@ func TestWSConnectorPingFailureUnblocksRead(t *testing.T) {
 	})
 }
 
+func TestWSConnectorPongFailureExitsRun(t *testing.T) {
+	t.Parallel()
+	conn := newFakeWSConn()
+	pongFailure := errors.New("injected pong write failure")
+	conn.writeErr = pongFailure
+	// The ping-loop cadence stays far in the future so the injected write
+	// failure is only ever observed by the pong reply to a server ping,
+	// and the read deadline is never reached: Run must exit on its own.
+	c := quietConnector(t, conn, FrameDecoderFunc(func([]byte, Installation) (InboundMessage, bool, error) { return InboundMessage{}, false, nil }), time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Run(ctx, Installation{AppID: "test_app"}, func(context.Context, InboundMessage) (DispatchResult, error) {
+			return DispatchResult{}, nil
+		})
+	}()
+
+	conn.Push((&Frame{
+		Method:  FrameMethodControl,
+		Service: 7,
+		Headers: []FrameHeader{{Key: FrameHeaderTypeKey, Value: FrameHeaderTypePing}},
+	}).Marshal())
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, pongFailure) {
+			t.Fatalf("Run error = %v; want wrapped pong write failure", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run stayed blocked after pong write failure")
+	}
+
+	// Run's deferred cleanup must close the unusable socket so the Hub's
+	// reconnect backoff starts immediately, not at the next deadline.
+	select {
+	case <-conn.closed:
+	default:
+		t.Error("socket stayed open after pong write failure")
+	}
+}
+
 func TestWSConnectorPongArmsUnarmedPingLoop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := newFakeWSConn()
