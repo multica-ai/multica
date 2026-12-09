@@ -7164,6 +7164,15 @@ func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
 	s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
 }
 
+// NotifyRuntimeMayHaveWork is the cross-package shim for state changes outside
+// a task transition that can make queued work claimable again — resuming a
+// paused agent (PANT-1973). Same bump-before-wakeup contract as an enqueue:
+// the runtime's cached empty verdict must not swallow the rows that were
+// queued while the agent was paused.
+func (s *TaskService) NotifyRuntimeMayHaveWork(runtimeID pgtype.UUID) {
+	s.notifyRuntimeMayHaveWork(runtimeID, "")
+}
+
 // notifyTasksFinished is the batch form used by bulk terminal transitions.
 // Coalesce by runtime so cancelling many tasks on one machine produces one
 // cache bump and one websocket hint rather than a burst of identical work.
