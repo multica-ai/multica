@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -212,6 +213,78 @@ func TestClaudeOrphanSessionsSweepBudgetStopsInspection(t *testing.T) {
 			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
 			if removed != tc.wantFound {
 				t.Errorf("removed = %d, want %d", removed, tc.wantFound)
+			}
+		})
+	}
+}
+
+func TestClaudeOwnershipBudgetMakesProgressPastRetainedHistory(t *testing.T) {
+	for _, limit := range []string{"directories", "bytes"} {
+		t.Run(limit, func(t *testing.T) {
+			oldDirs, oldBytes := claudeOwnershipMaxDirsPerSweep, claudeOwnershipMaxBytesPerSweep
+			if limit == "directories" {
+				claudeOwnershipMaxDirsPerSweep = 1
+			} else {
+				claudeOwnershipMaxBytesPerSweep = 1024
+			}
+			t.Cleanup(func() { claudeOwnershipMaxDirsPerSweep, claudeOwnershipMaxBytesPerSweep = oldDirs, oldBytes })
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			aged := now.Add(-20 * 24 * time.Hour)
+			var ownedDir, retainedDir string
+			for _, task := range []string{"a-retained", "b-owned"} {
+				cwd := filepath.Join(root, "ws", task, "workdir")
+				dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				data := []byte("{}\n")
+				if task == "a-retained" {
+					retainedDir = dir
+				}
+				if limit == "bytes" {
+					data = []byte("{\"padding\":\"" + strings.Repeat("x", 1100) + "\"}\n")
+				}
+				if task == "b-owned" {
+					data = transcriptOwnershipLine(t, cwd)
+					ownedDir = dir
+				}
+				file := filepath.Join(dir, "session.jsonl")
+				if err := os.WriteFile(file, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				for _, path := range []string{file, dir} {
+					if err := os.Chtimes(path, aged, aged); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			removed := 0
+			for pass := 0; pass < 3; pass++ {
+				// Repeated previews must not move the pruning position.
+				MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+				n, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+				want := 0
+				if pass == 1 {
+					want = 1
+				}
+				if n != want {
+					t.Fatalf("sweep %d removed %d, want %d after preview", pass+1, n, want)
+				}
+				removed += n
+			}
+			if removed != 1 {
+				t.Fatalf("three bounded sweeps removed %d, want owned history reclaimed once", removed)
+			}
+			if _, err := os.Stat(ownedDir); !os.IsNotExist(err) {
+				t.Fatalf("owned history remains: %v", err)
+			}
+			if _, err := os.Stat(retainedDir); err != nil {
+				t.Fatalf("retained history lost: %v", err)
 			}
 		})
 	}

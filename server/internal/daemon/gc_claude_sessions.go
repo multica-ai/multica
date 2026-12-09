@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -65,6 +67,22 @@ func (b *claudeOwnershipBudget) exhausted() bool {
 }
 
 var errClaudeOwnershipBudgetExhausted = errors.New("claude ownership sweep budget exhausted")
+
+// Pruning resumes after the last inspected name, including retained histories.
+// Preview reads do not advance this position. Positions are process-local: a
+// restart begins a new sweep without writing metadata into shared Claude data.
+var claudeOrphanPrunePositions sync.Map
+
+type claudeOrphanPrunePosition struct {
+	mu    sync.Mutex
+	after string
+}
+
+func claudePrunePosition(configDir, workspacesRoot string) *claudeOrphanPrunePosition {
+	key := [2]string{filepath.Clean(configDir), filepath.Clean(workspacesRoot)}
+	position, _ := claudeOrphanPrunePositions.LoadOrStore(key, &claudeOrphanPrunePosition{})
+	return position.(*claudeOrphanPrunePosition)
+}
 
 // resolveDefaultClaudeConfigDir locates the user's Claude config directory,
 // honoring an absolute CLAUDE_CONFIG_DIR override and otherwise defaulting to
@@ -179,18 +197,19 @@ func claudeOrphanCandidates(
 	grace time.Duration,
 	now time.Time,
 	maxItems int,
-) []string {
+	after string,
+) ([]string, string) {
 	if claudeConfigDir == "" || workspacesRoot == "" || ttl <= 0 {
-		return nil
+		return nil, after
 	}
 	projectsDir := filepath.Join(claudeConfigDir, "projects")
 	pInfo, err := os.Lstat(projectsDir)
 	if err != nil || pInfo.Mode()&linkedDirModes != 0 || !pInfo.IsDir() {
-		return nil
+		return nil, after
 	}
 	prefixes := claudeEncodedRootPrefixes(workspacesRoot)
 	if len(prefixes) == 0 {
-		return nil
+		return nil, after
 	}
 	liveEncoded := collectLiveClaudeEncodedCwds(workspacesRoot, activeRoots)
 	activePrefixes := make([]string, 0, len(activeRoots)*2)
@@ -213,12 +232,14 @@ func claudeOrphanCandidates(
 
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return nil
+		return nil, after
 	}
 
 	budget := newClaudeOwnershipBudget(time.Now())
 	var orphans []string
-	for _, entry := range entries {
+	start := sort.Search(len(entries), func(i int) bool { return entries[i].Name() > after })
+	for offset := 0; offset < len(entries); offset++ {
+		entry := entries[(start+offset)%len(entries)]
 		if ctx.Err() != nil {
 			break
 		}
@@ -247,6 +268,7 @@ func claudeOrphanCandidates(
 		if budget.exhausted() {
 			break
 		}
+		after = name
 		owned, err := claudeTranscriptDirectoryIsOwnedOrphan(ctx, fullPath, workspacesRoot, budget)
 		if errors.Is(err, errClaudeOwnershipBudgetExhausted) {
 			break
@@ -256,7 +278,7 @@ func claudeOrphanCandidates(
 		}
 		orphans = append(orphans, fullPath)
 	}
-	return orphans
+	return orphans, after
 }
 
 // Shared Claude storage also contains projects whose encoded paths collide with
@@ -418,7 +440,14 @@ func PruneClaudeOrphanSessions(
 	if maxPerCycle <= 0 {
 		maxPerCycle = claudeOrphanSweepMaxPerCycle
 	}
-	orphans := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, maxPerCycle)
+	position := claudePrunePosition(claudeConfigDir, workspacesRoot)
+	position.mu.Lock()
+	after := position.after
+	position.mu.Unlock()
+	orphans, after := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, maxPerCycle, after)
+	position.mu.Lock()
+	position.after = after
+	position.mu.Unlock()
 	for _, dir := range orphans {
 		if ctx.Err() != nil {
 			break
@@ -450,7 +479,7 @@ func MeasureClaudeOrphanSessions(
 	grace time.Duration,
 	now time.Time,
 ) (count int, bytes int64) {
-	orphans := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, claudeOrphanSweepMaxPerCycle)
+	orphans, _ := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, claudeOrphanSweepMaxPerCycle, "")
 	for _, dir := range orphans {
 		count++
 		bytes += physicalReclaimableDirBytes(dir)
