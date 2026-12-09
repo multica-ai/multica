@@ -276,6 +276,45 @@ func TestNormalizeSlackMarkdownLinks(t *testing.T) {
 			}, "\n"),
 		},
 		{
+			name: "two column table row with slack entity pipe still wraps trailing bare url",
+			in: strings.Join([]string{
+				"| 类型 | 链接 |",
+				"| --- | --- |",
+				"| 实体 | <https://example.com/a|查看>（详见：https://example.com/b） |",
+			}, "\n"),
+			want: strings.Join([]string{
+				"| 类型 | 链接 |",
+				"| --- | --- |",
+				"| 实体 | <https://example.com/a|查看>（详见：<https://example.com/b>） |",
+			}, "\n"),
+		},
+		{
+			name: "two column table row with pipe in inline code still wraps bare url",
+			in: strings.Join([]string{
+				"| 命令 | 链接 |",
+				"| --- | --- |",
+				"| `a | b` | 详见：https://example.com/b |",
+			}, "\n"),
+			want: strings.Join([]string{
+				"| 命令 | 链接 |",
+				"| --- | --- |",
+				"| `a | b` | 详见：<https://example.com/b> |",
+			}, "\n"),
+		},
+		{
+			name: "three column table row keeps slack entity label intact",
+			in: strings.Join([]string{
+				"| 类型 | 链接 | 备注 |",
+				"| --- | --- | --- |",
+				"| 实体 | <https://example.com/a|查看 https://example.com/b> | 无 |",
+			}, "\n"),
+			want: strings.Join([]string{
+				"| 类型 | 链接 | 备注 |",
+				"| --- | --- | --- |",
+				"| 实体 | <https://example.com/a|查看 https://example.com/b> | 无 |",
+			}, "\n"),
+		},
+		{
 			name: "unclosed angle bracket url not double wrapped",
 			in:   "未闭合 <https://example.com/a 另见：https://example.com/b",
 			want: "未闭合 <https://example.com/a 另见：<https://example.com/b>",
@@ -284,6 +323,16 @@ func TestNormalizeSlackMarkdownLinks(t *testing.T) {
 			name: "many unclosed brackets stay linear and wrap trailing url",
 			in:   strings.Repeat("[", 5000) + "https://example.com/linear",
 			want: strings.Repeat("[", 5000) + "<https://example.com/linear>",
+		},
+		{
+			name: "long trailing semicolon run trimmed in linear time",
+			in:   "详见：https://example.com/a?x=1&y=2" + strings.Repeat(";", 20000),
+			want: "详见：<https://example.com/a?x=1&y=2>" + strings.Repeat(";", 20000),
+		},
+		{
+			name: "numeric html entity at url end preserved",
+			in:   "详见：https://example.com/?q=a&#38;",
+			want: "详见：<https://example.com/?q=a&#38;>",
 		},
 		{
 			name: "repeated invalid authority schemes stay linear",

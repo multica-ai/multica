@@ -42,7 +42,7 @@ func newSlackMarkdownLinkParser() parser.Parser {
 	)
 	md := goldmark.New(
 		goldmark.WithParser(p),
-		goldmark.WithExtensions(extension.Table, extension.Strikethrough),
+		goldmark.WithExtensions(extension.Strikethrough),
 	)
 	return md.Parser()
 }
@@ -323,23 +323,24 @@ func trimTrailingBareURLPunct(source []byte, start, end int) int {
 	return end
 }
 
+// endsWithHTMLEntity reports whether u ends with an entity such as "&amp;" or
+// "&#38;". It scans left from the final ';' only, so trimming a long run of
+// ';' stays linear.
 func endsWithHTMLEntity(u []byte) bool {
-	amp := bytes.LastIndexByte(u, '&')
-	if amp < 0 || len(u)-amp < 3 {
-		return false
+	i := len(u) - 2
+	alnum := 0
+	for i >= 0 && isASCIIAlnum(u[i]) {
+		alnum++
+		i--
 	}
-	body := u[amp+1 : len(u)-1]
-	if len(body) == 1 && body[0] == '#' {
-		return false
+	if i >= 0 && u[i] == '#' {
+		i--
 	}
-	for i := 0; i < len(body); i++ {
-		c := body[i]
-		isValid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (i == 0 && c == '#')
-		if !isValid {
-			return false
-		}
-	}
-	return true
+	return alnum > 0 && i >= 0 && u[i] == '&'
+}
+
+func isASCIIAlnum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 func hasValidURLAuthority(afterScheme []byte) bool {
