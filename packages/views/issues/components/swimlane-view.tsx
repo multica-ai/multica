@@ -40,6 +40,7 @@ import { filterIssues, type IssueFilters } from "../utils/filter";
 import { getMoveAnchors, insertIdByPosition, IssueCardPointerSensor } from "../utils/drag-utils";
 import type { SwimlaneGrouping } from "@multica/core/issues/stores/view-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { IssueStatusCatalog } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -1757,9 +1758,11 @@ function DraggableSwimLane({
               {lane.identifier}
             </span>
           )}
-          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-            {laneTotal}
-          </span>
+          <NumberFlow
+            value={laneTotal}
+            format={{ maximumFractionDigits: 0 }}
+            className="shrink-0 text-caption text-muted-foreground"
+          />
         </button>
         {lane.parentIssue && (
           <DeferredTooltip
