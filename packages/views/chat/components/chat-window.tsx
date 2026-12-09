@@ -3,10 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, X } from "@multica/ui/icons";
+import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Square, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import {
   Popover,
@@ -956,7 +957,7 @@ function SessionDropdown({
           ) : (
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
-                {isRunning && <Loader2 className="size-3 animate-spin" />}
+                {isRunning && <Spinner aria-hidden className="size-3" />}
                 {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
                 {showUnread && !isRunning && !showCompleted && (
                   <span
@@ -1025,9 +1026,9 @@ function SessionDropdown({
             )}
             <span className="min-w-0 truncate text-body font-medium">{title}</span>
             {currentSessionRunning && (
-              <Loader2
+              <Spinner
                 aria-label={t(($) => $.session_history.row_subtitle.working)}
-                className="size-3 shrink-0 animate-spin text-muted-foreground"
+                className="size-3 text-muted-foreground"
               />
             )}
             <ChevronDown className="size-3 text-muted-foreground shrink-0" />
@@ -1038,7 +1039,7 @@ function SessionDropdown({
               title={t(($) => $.window.another_running)}
               className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption font-medium text-muted-foreground"
             >
-              <Loader2 className="size-3 animate-spin" />
+              <Spinner aria-hidden className="size-3" />
               {otherRunningCount > 1 && <span>{otherRunningCount}</span>}
             </span>
           ) : otherUnreadCount > 0 ? (

@@ -116,6 +116,8 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 - 动画期间不要每帧读布局：不要在 `onUpdate` 或 `requestAnimationFrame` 循环中调用 `getBoundingClientRect()`。在 layout effect 中量一次，然后在量好的值之间做动画。
 - 优先使用 `transform` 和 `opacity`。只对尺寸真正变化的容器做宽高动画。
 - 循环动效离开屏幕时暂停（`useRunAnimationVisibility`）。
+- 运行期间常驻的转圈（agent 运行、检查进行中、等待中的运行时）使用 `Spinner`，图标不是 `Loader2` 时传 `icon`。Chromium 不会把 `<svg>` 上的 transform 动画交给合成器，图标上的 `animate-spin` 每帧都要重绘；`Spinner` 改为旋转外层 HTML 元素。只在按钮请求进行中短暂出现的转圈，可以继续在图标上用 `animate-spin`。
+- 循环动画隐藏后要卸载。不要依赖 `transitionend` 来卸载：过渡根本没发生时不会触发该事件。
 
 ## 共享原语
 
@@ -138,6 +140,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 虚拟列表中的实时到达 | `useNewRunIds`、`useRunCommentMotion`、`useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | 变化的数字 | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
 | 复制确认 | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
+| 转圈图标 | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | 加载占位 | `.animate-skeleton` | `packages/ui/styles/base.css` |
 
 新增原语时在表中加一行，并让上面的规则指向它。

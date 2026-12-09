@@ -18,6 +18,7 @@ import { dispatchReasonCode } from "@multica/core/api";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { Button } from "@multica/ui/components/ui/button";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
@@ -107,7 +108,7 @@ function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const step = redactSecrets(traceToolArgSummary(pending.call?.input, { formatText }) || pending.tool);
   const text = t(($) => $.inline_run.reply_pending_call, { step });
   return <div className="flex min-h-7 min-w-0 items-center gap-2 py-1 text-label text-muted-foreground" data-reply-pending-call={task.id}>
-    <Loader2 aria-hidden className="size-3.5 shrink-0 text-info motion-safe:animate-spin motion-safe:[animation-duration:900ms]" />
+    <Spinner aria-hidden className="size-3.5 text-info [animation-duration:900ms] motion-reduce:animate-none" />
     <span role="status" className="min-w-0 flex-1 truncate" title={text}>{text}</span>
     <span className="shrink-0 whitespace-nowrap tabular-nums">{formatDuration(pending.startedAt!, now)}</span>
     <RunStopControl task={task} />
@@ -527,7 +528,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   return <details className="min-w-0 text-caption" onToggle={onToggle}>
     <TruncatedTooltip content={tooltip}>
       <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        {pending ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-info motion-reduce:animate-none" />
+        {pending ? <Spinner aria-hidden className="size-3.5 text-info motion-reduce:animate-none" />
           : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
         <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
         {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
@@ -554,9 +555,9 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
 
 function RunActivityIndicator({ status, animate }: { status: AgentTask["status"]; animate: boolean }) {
   if (status === "running" || status === "dispatched") {
-    return <Loader2 aria-hidden data-run-loading-indicator className={cn(
-      "size-3.5 shrink-0 stroke-[2.25] text-info",
-      animate && "motion-safe:animate-spin motion-safe:[animation-duration:900ms]",
+    return <Spinner aria-hidden data-run-loading-indicator strokeWidth={2.25} className={cn(
+      "size-3.5 text-info [animation-duration:900ms] motion-reduce:animate-none",
+      !animate && "animate-none",
     )} />;
   }
   if (status === "waiting_local_directory") {
