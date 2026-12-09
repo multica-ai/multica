@@ -160,8 +160,28 @@ func ScanDiskUsageRoots(roots []DiskUsageRoot, artifactPatterns []string) (Aggre
 	agg.ArtifactPatterns = sortedKeys(matcher.basenames)
 	agg.ManagedArtifactSubpaths = matcher.managedSubpaths()
 
-	for _, r := range roots {
-		report, err := ScanDiskUsage(r.Root, artifactPatterns)
+	// Compare roots as absolute paths: the walkers below see absolute paths,
+	// so a relative root would otherwise never match an excluded subtree.
+	absRoots := make([]string, len(roots))
+	for i, r := range roots {
+		absRoots[i] = r.Root
+		if abs, err := filepath.Abs(r.Root); err == nil {
+			absRoots[i] = abs
+		}
+	}
+	for i, r := range roots {
+		// A nested profile can have its workspace root inside another
+		// profile's root. Count that subtree only in its own report.
+		var excluded []string
+		for j, candidate := range absRoots {
+			if j == i || candidate == absRoots[i] {
+				continue
+			}
+			if rel, err := filepath.Rel(absRoots[i], candidate); err == nil && rel != "." && filepath.IsLocal(rel) {
+				excluded = append(excluded, candidate)
+			}
+		}
+		report, err := scanDiskUsage(r.Root, artifactPatterns, excluded)
 		if err != nil {
 			return agg, err
 		}
@@ -189,6 +209,12 @@ const DiskUsageKindUnknown = "unknown"
 // bytes, and reports both apparent logical size and true reclaimable physical
 // bytes.
 func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageReport, error) {
+	return scanDiskUsage(workspacesRoot, artifactPatterns, nil)
+}
+
+// scanDiskUsage is ScanDiskUsage with a set of absolute directories that
+// belong to other, separately scanned workspace roots and must be skipped.
+func scanDiskUsage(workspacesRoot string, artifactPatterns, excludedRoots []string) (DiskUsageReport, error) {
 	report := DiskUsageReport{
 		WorkspacesRoot:   workspacesRoot,
 		GeneratedAt:      time.Now().UTC(),
@@ -216,8 +242,12 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 		if !wsEntry.IsDir() {
 			continue
 		}
+		wsDir := filepath.Join(workspacesRoot, wsEntry.Name())
+		if isExcludedDiskUsageRoot(wsDir, excludedRoots) {
+			continue
+		}
 		if wsEntry.Name() == reposDirName {
-			caches, totalSize, totalPhysical := scanRepoCaches(filepath.Join(workspacesRoot, wsEntry.Name()))
+			caches, totalSize, totalPhysical := scanRepoCaches(wsDir, excludedRoots)
 			report.RepoCaches = caches
 			report.RepoCacheSizeBytes = totalSize
 			report.RepoCachePhysicalBytes = totalPhysical
@@ -225,14 +255,13 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 			continue
 		}
 		if wsEntry.Name() == gcTrashDirName {
-			report.TrashEntryCount, report.TrashSizeBytes = measureTrashDir(filepath.Join(workspacesRoot, wsEntry.Name()))
+			report.TrashEntryCount, report.TrashSizeBytes = measureTrashDir(wsDir)
 			continue
 		}
 		if strings.HasPrefix(wsEntry.Name(), ".") {
 			continue
 		}
 		physicalWorkspace := wsEntry.Name()
-		wsDir := filepath.Join(workspacesRoot, physicalWorkspace)
 		taskEntries, err := os.ReadDir(wsDir)
 		if err != nil {
 			continue
@@ -242,7 +271,15 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 				continue
 			}
 			taskDir := filepath.Join(wsDir, t.Name())
-			usage := buildTaskUsage(taskDir, physicalWorkspace, t.Name(), matcher)
+			if isExcludedDiskUsageRoot(taskDir, excludedRoots) {
+				continue
+			}
+			usage := buildTaskUsage(taskDir, physicalWorkspace, t.Name(), matcher, excludedRoots)
+			if usage.Kind == DiskUsageKindUnknown && usage.SizeBytes == 0 && containsNestedDiskUsageRoot(taskDir, excludedRoots) {
+				// This directory only leads to a separately scanned profile;
+				// it is not a run in the parent profile.
+				continue
+			}
 
 			report.Tasks = append(report.Tasks, usage)
 			report.TotalSizeBytes += usage.SizeBytes
@@ -295,7 +332,7 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 // scanRepoCaches inspects `.repos/<workspace-id>/<repo-dir>` and reports each
 // cached bare repository with both logical and physical bytes plus live
 // linked-worktree count.
-func scanRepoCaches(reposRoot string) (caches []RepoCacheDiskUsage, totalSize int64, totalPhysical int64) {
+func scanRepoCaches(reposRoot string, excludedRoots []string) (caches []RepoCacheDiskUsage, totalSize int64, totalPhysical int64) {
 	wsEntries, err := os.ReadDir(reposRoot)
 	if err != nil {
 		return nil, 0, 0
@@ -305,6 +342,9 @@ func scanRepoCaches(reposRoot string) (caches []RepoCacheDiskUsage, totalSize in
 			continue
 		}
 		wsDir := filepath.Join(reposRoot, wsEntry.Name())
+		if isExcludedDiskUsageRoot(wsDir, excludedRoots) {
+			continue
+		}
 		repoEntries, err := os.ReadDir(wsDir)
 		if err != nil {
 			continue
@@ -314,7 +354,10 @@ func scanRepoCaches(reposRoot string) (caches []RepoCacheDiskUsage, totalSize in
 				continue
 			}
 			repoPath := filepath.Join(wsDir, repoEntry.Name())
-			m := measureDirFootprint(repoPath, time.Now().Add(diskUsageTaskScanTimeout))
+			if isExcludedDiskUsageRoot(repoPath, excludedRoots) {
+				continue
+			}
+			m := measureDirFootprint(repoPath, time.Now().Add(diskUsageTaskScanTimeout), excludedRoots)
 			wtCount := countLinkedWorktreesInBareRepo(repoPath)
 			var modTime time.Time
 			if info, statErr := os.Stat(repoPath); statErr == nil {
@@ -396,7 +439,7 @@ func sortedKeys(set map[string]struct{}) []string {
 	return out
 }
 
-func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher) TaskDiskUsage {
+func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher, excludedRoots []string) TaskDiskUsage {
 	usage := TaskDiskUsage{
 		WorkspaceID:    wsID,
 		WorkspaceShort: ShortID(wsID),
@@ -440,7 +483,7 @@ func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher) Ta
 		}
 	}
 
-	m := measureTaskFootprint(taskDir, matcher)
+	m := measureTaskFootprintExcluding(taskDir, matcher, excludedRoots)
 	usage.SizeBytes = m.logicalBytes
 	usage.ArtifactSizeBytes = m.artifactLogicalBytes
 	usage.PhysicalBytes = m.physicalBytes
@@ -570,6 +613,12 @@ type dirFootprint struct {
 // measureTaskFootprint walks taskDir with hardlink deduplication, pnpm virtual
 // store APFS CoW exclusion, and bounded entry/time caps.
 func measureTaskFootprint(taskDir string, matcher artifactMatcher) dirFootprint {
+	return measureTaskFootprintExcluding(taskDir, matcher, nil)
+}
+
+// measureTaskFootprintExcluding is measureTaskFootprint that also skips any
+// directory in excludedRoots (absolute paths of other profiles' roots).
+func measureTaskFootprintExcluding(taskDir string, matcher artifactMatcher, excludedRoots []string) dirFootprint {
 	var out dirFootprint
 	if taskDir == "" {
 		return out
@@ -627,6 +676,9 @@ func measureTaskFootprint(taskDir string, matcher artifactMatcher) dirFootprint 
 		}
 
 		if entry.IsDir() {
+			if isExcludedDiskUsageRoot(path, excludedRoots) {
+				return filepath.SkipDir
+			}
 			name := entry.Name()
 			if name == ".git" && gitRoot == "" && artifactRoot == "" {
 				gitRoot = path
@@ -714,7 +766,7 @@ func measureTaskFootprint(taskDir string, matcher artifactMatcher) dirFootprint 
 	return out
 }
 
-func measureDirFootprint(dir string, deadline time.Time) dirFootprint {
+func measureDirFootprint(dir string, deadline time.Time, excludedRoots []string) dirFootprint {
 	var out dirFootprint
 	if dir == "" {
 		return out
@@ -751,6 +803,9 @@ func measureDirFootprint(dir string, deadline time.Time) dirFootprint {
 			return nil
 		}
 		if entry.IsDir() {
+			if isExcludedDiskUsageRoot(path, excludedRoots) {
+				return filepath.SkipDir
+			}
 			if strings.EqualFold(entry.Name(), "node_modules") {
 				if _, markerErr := os.Lstat(filepath.Join(path, ".modules.yaml")); markerErr == nil {
 					out.hasPnpmVirtualStore = true
@@ -795,7 +850,41 @@ func measureDirFootprint(dir string, deadline time.Time) dirFootprint {
 }
 
 func physicalReclaimableDirBytes(dir string) int64 {
-	return measureDirFootprint(dir, time.Now().Add(diskUsageTaskScanTimeout)).reclaimableBytes
+	return measureDirFootprint(dir, time.Now().Add(diskUsageTaskScanTimeout), nil).reclaimableBytes
+}
+
+// containsNestedDiskUsageRoot reports whether any of roots lives strictly
+// below path.
+func containsNestedDiskUsageRoot(path string, roots []string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	for _, root := range roots {
+		if rel, err := filepath.Rel(path, root); err == nil && rel != "." && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// isExcludedDiskUsageRoot reports whether path is one of excludedRoots. It
+// compares lexical absolute paths without following symlinks.
+func isExcludedDiskUsageRoot(path string, excludedRoots []string) bool {
+	if len(excludedRoots) == 0 {
+		return false
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	for _, root := range excludedRoots {
+		if rel, err := filepath.Rel(root, path); err == nil && rel == "." {
+			return true
+		}
+	}
+	return false
 }
 
 // taskSize preserves the existing helper signature for internal tests and callers.

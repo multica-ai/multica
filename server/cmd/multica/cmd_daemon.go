@@ -2239,8 +2239,8 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 
 // enumerateDiskUsageRoots returns the ordered, de-duplicated set of workspace
 // roots to scan in --all-profiles mode: the default root first (always, for
-// orientation even when empty), then each ~/.multica/profiles/* root that
-// exists on disk, sorted by profile name. Roots that resolve to the same path
+// orientation even when empty), then each configured or legacy flat profile
+// root that exists on disk, sorted by profile name. Roots that resolve to the same path
 // (e.g. when MULTICA_WORKSPACES_ROOT pins every profile to one directory) are
 // collapsed to a single entry.
 func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
@@ -2250,18 +2250,32 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		out = append(out, daemon.DiskUsageRoot{Profile: "", Root: root})
 	}
 
-	profilesRoot, err := profilesRootDir()
+	// Use the same configured profile names as daemon status. A directory
+	// like "team" may just contain profiles such as "team/dev", not be a
+	// profile itself.
+	names, err := knownProfiles()
 	if err != nil {
 		return out, nil
 	}
-	entries, err := os.ReadDir(profilesRoot)
-	if err != nil {
-		return out, nil
+	// Keep finding pre-existing flat roots even if their profile config
+	// is missing. A bare parent of a configured nested profile is a
+	// namespace, unless it is also itself a configured profile.
+	configured := make(map[string]bool, len(names))
+	namespaces := make(map[string]bool)
+	for _, name := range names {
+		configured[name] = true
+		if top, _, nested := strings.Cut(name, "/"); nested {
+			namespaces[top] = true
+		}
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			names = append(names, entry.Name())
+	if profilesRoot, err := profilesRootDir(); err == nil {
+		if entries, err := os.ReadDir(profilesRoot); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() && !configured[name] && !namespaces[name] {
+					names = append(names, name)
+				}
+			}
 		}
 	}
 	sort.Strings(names)
