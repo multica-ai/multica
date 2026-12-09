@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronRight, Zap } from "@multica/ui/icons";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { IssueAutopilotOrigin } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -119,17 +120,21 @@ export function AutopilotDescriptionBlock({
   const locale = useLocale();
   const paths = useWorkspacePaths();
   const bodyId = useId();
+  const reduceMotion = useReducedMotion();
+  const skipTransition = instantReveal || reduceMotion;
   // Keep `overflow-hidden` while collapsed or mid-expand transition, then
   // switch to `overflow-visible` once open so ProseMirror block handles and
-  // selection annotation popups are never clipped.
+  // selection annotation popups are never clipped. When transitions are
+  // disabled (instant reveal or reduced motion), `transitionend` never fires,
+  // so flip immediately on expand.
   const [overflowVisible, setOverflowVisible] = useState(expanded);
   useEffect(() => {
     if (!expanded) {
       setOverflowVisible(false);
-    } else if (instantReveal) {
+    } else if (skipTransition) {
       setOverflowVisible(true);
     }
-  }, [expanded, instantReveal]);
+  }, [expanded, skipTransition]);
 
   const sourceLabel = useMemo(() => {
     switch (origin.trigger_source) {
@@ -194,9 +199,12 @@ export function AutopilotDescriptionBlock({
       data-slot="autopilot-description-block"
       data-open={expanded ? "true" : "false"}
       className={cn(
-        "@container mt-3.5 rounded-lg border transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none",
+        "@container mt-3.5 rounded-lg border motion-reduce:transition-none",
+        skipTransition
+          ? "transition-none"
+          : "transition-[background-color,border-color,box-shadow] duration-150 ease-ui-out",
         expanded
-          ? "border-border bg-card shadow-xs"
+          ? "border-border bg-card shadow-surface"
           : "border-border/70 bg-muted/30",
       )}
     >
@@ -221,7 +229,7 @@ export function AutopilotDescriptionBlock({
             {originSummary}
             {sourceLabel && (
               <>
-                <span className="shrink-0 text-muted-foreground/50" aria-hidden>
+                <span className="shrink-0 text-faint-foreground" aria-hidden>
                   ·
                 </span>
                 <span className="shrink-0 text-muted-foreground">{sourceLabel}</span>
@@ -230,7 +238,7 @@ export function AutopilotDescriptionBlock({
             {formattedTime && (
               <>
                 <span
-                  className="hidden shrink-0 text-muted-foreground/50 @[440px]:inline"
+                  className="hidden shrink-0 text-faint-foreground @[440px]:inline"
                   aria-hidden
                 >
                   ·
@@ -241,7 +249,7 @@ export function AutopilotDescriptionBlock({
               </>
             )}
             {metaChipText && (
-              <span className="hidden shrink-0 items-center gap-1 rounded bg-muted/80 px-1.5 py-0.5 text-micro tabular-nums text-muted-foreground @[580px]:inline-flex">
+              <span className="hidden shrink-0 items-center gap-1 rounded-sm bg-muted/80 px-1.5 py-0.5 text-micro tabular-nums text-muted-foreground @[580px]:inline-flex">
                 <span>{metaChipText}</span>
                 {hasWebhookPayload && (
                   <span className="hidden @[740px]:inline">
@@ -258,7 +266,7 @@ export function AutopilotDescriptionBlock({
             <>
               <AppLink
                 href={paths.autopilotDetail(origin.autopilot_id)}
-                className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span>{t(($) => $.autopilot_origin.open_autopilot)}</span>
                 <ArrowUpRight className="size-3" aria-hidden />
@@ -271,7 +279,7 @@ export function AutopilotDescriptionBlock({
             aria-expanded={expanded}
             aria-controls={bodyId}
             onClick={() => onExpandedChange(!expanded)}
-            className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded px-1.5 text-caption font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded-sm px-1.5 text-caption font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>
               {expanded
@@ -280,7 +288,10 @@ export function AutopilotDescriptionBlock({
             </span>
             <ChevronRight
               className={cn(
-                "size-3.5 text-muted-foreground/70 transition-transform duration-150 motion-reduce:transition-none",
+                "size-3.5 text-faint-foreground motion-reduce:transition-none",
+                skipTransition
+                  ? "transition-none"
+                  : "transition-transform duration-150 ease-ui-out",
                 expanded && "rotate-90 text-muted-foreground",
               )}
               aria-hidden
@@ -302,13 +313,14 @@ export function AutopilotDescriptionBlock({
         }}
         className={cn(
           "grid motion-reduce:transition-none",
-          instantReveal
+          skipTransition
             ? "transition-none"
-            : "transition-[grid-template-rows] duration-150 ease-out",
+            : "transition-[grid-template-rows] duration-150 ease-ui-out",
           expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
         )}
       >
         <div
+          data-slot="autopilot-description-body-inner"
           className={cn(
             "min-h-0",
             overflowVisible && expanded ? "overflow-visible" : "overflow-hidden",

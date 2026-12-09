@@ -1,10 +1,16 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { IssueAutopilotOrigin } from "@multica/core/types";
 import enIssues from "../../locales/en/issues.json";
 import zhHansIssues from "../../locales/zh-Hans/issues.json";
+
+const reducedMotionMock = vi.hoisted(() => ({ value: false }));
+
+vi.mock("@multica/core/appearance", () => ({
+  useReducedMotion: () => reducedMotionMock.value,
+}));
 
 vi.mock("../../navigation", () => ({
   AppLink: ({ href, ...props }: ComponentProps<"a">) => <a href={href} {...props} />,
@@ -63,6 +69,10 @@ function renderBlock(
 }
 
 describe("AutopilotDescriptionBlock", () => {
+  beforeEach(() => {
+    reducedMotionMock.value = false;
+  });
+
   it("renders collapsed by default with origin summary, autopilot link, and reveal marker", () => {
     const { container, onExpandedChange } = renderBlock({ expanded: false });
 
@@ -126,6 +136,54 @@ describe("AutopilotDescriptionBlock", () => {
     expect(screen.getByText("每日巡检")).toBeInTheDocument();
     expect(screen.getByText("触发")).toBeInTheDocument();
     expect(screen.getByText("约 20 字")).toBeInTheDocument();
+  });
+
+  it("switches to overflow-visible immediately on expand when reduced motion is enabled", () => {
+    reducedMotionMock.value = true;
+    const resources = {
+      en: { issues: enIssues },
+      "zh-Hans": { issues: zhHansIssues },
+    };
+    const origin: IssueAutopilotOrigin = {
+      autopilot_id: "ap-1",
+      autopilot_title: "PR risk patrol",
+      trigger_source: "schedule",
+    };
+
+    const { container, rerender } = render(
+      <I18nProvider locale="en" resources={resources}>
+        <AutopilotDescriptionBlock
+          origin={origin}
+          description="Check PRs"
+          expanded={false}
+          onExpandedChange={vi.fn()}
+          collapseRevealId="description:issue-1"
+        >
+          <div>Body</div>
+        </AutopilotDescriptionBlock>
+      </I18nProvider>,
+    );
+
+    const inner = container.querySelector('[data-slot="autopilot-description-body-inner"]');
+    expect(inner).toHaveClass("overflow-hidden");
+
+    // Expand without firing transitionend (transitions are disabled under reduced motion).
+    rerender(
+      <I18nProvider locale="en" resources={resources}>
+        <AutopilotDescriptionBlock
+          origin={origin}
+          description="Check PRs"
+          expanded={true}
+          onExpandedChange={vi.fn()}
+          collapseRevealId="description:issue-1"
+        >
+          <div>Body</div>
+        </AutopilotDescriptionBlock>
+      </I18nProvider>,
+    );
+
+    expect(inner).toHaveClass("overflow-visible");
+    expect(inner).not.toHaveClass("overflow-hidden");
   });
 });
 
