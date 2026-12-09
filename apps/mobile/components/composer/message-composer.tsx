@@ -473,9 +473,17 @@ export function MessageComposer({
           size={18}
           color={theme.mutedForeground}
         />
-        <Text className="text-base text-muted-foreground">
-          {disabled && disabledReason ? disabledReason : resolvedPillLabel}
-        </Text>
+        {/* A draft kept while collapsed (a picked suggestion, or a stored
+            draft after remount) shows here instead of the label. */}
+        {!disabled && text.trim() ? (
+          <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
+            {text}
+          </Text>
+        ) : (
+          <Text className="text-base text-muted-foreground">
+            {disabled && disabledReason ? disabledReason : resolvedPillLabel}
+          </Text>
+        )}
       </Pressable>
     </View>
   );
