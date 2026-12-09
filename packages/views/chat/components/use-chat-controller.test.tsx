@@ -570,11 +570,16 @@ describe("useChatController slash skills", () => {
     invokableAgentIds.current = null;
   });
 
-  function render(activeSessionId: string | null, sessions: ChatSession[], agents: Agent[]) {
+  function render(
+    activeSessionId: string | null,
+    sessions: ChatSession[],
+    agents: Agent[],
+    // By default the stored preference still points at the other agent, the
+    // way opening an older chat by its link leaves it.
+    selectedAgentId: string | null = planner.id,
+  ) {
     h.store.activeSessionId = activeSessionId;
-    // The stored preference still points at the other agent, the way opening
-    // an older chat by its link leaves it.
-    h.store.selectedAgentId = planner.id;
+    h.store.selectedAgentId = selectedAgentId;
     h.store.selectedProjectId = null;
     h.sessions = sessions;
     h.agents = agents;
@@ -594,6 +599,11 @@ describe("useChatController slash skills", () => {
     expect(result.current.slashSkills).toEqual([]);
   });
 
+  it("stays empty while the agent list has not loaded", () => {
+    const result = render(reviewSession.id, [reviewSession], []);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
   it("stays empty when the open chat's agent is archived", () => {
     const archived = { ...reviewer, archived_at: "2026-12-01T00:00:00Z" } as Agent;
     const result = render(reviewSession.id, [reviewSession], [planner, archived]);
@@ -609,6 +619,11 @@ describe("useChatController slash skills", () => {
   it("lists the selected agent's skills for a new chat", () => {
     const result = render(null, [reviewSession], [planner, reviewer]);
     expect(result.current.slashSkills).toEqual([plannerSkill]);
+  });
+
+  it("falls back to the first available agent for a new chat without a preference", () => {
+    const result = render(null, [], [reviewer, planner], null);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
   });
 });
 
