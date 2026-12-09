@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "参照元には {{count}} 件の添付ファイルがあります。上限は 100 件です。",
     "error_attachment_size_limit": "参照元の添付ファイルは合計 {{size}} バイトです。上限は 500 MiB です。"
   },
+  "autopilot_origin": {
+    "triggered_by": "自動化 {{name}} によりトリガー",
+    "triggered_by_unknown": "自動化によりトリガー",
+    "source_schedule": "スケジュール",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 文字",
+    "includes_webhook_payload": "Webhook ペイロードあり",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "折りたたむ"
+  },
   "revision": {
     "conflict": "タスクまたはコメントが変更されました。最新版に更新したので、比較してからもう一度保存してください。",
     "compare_title": "タイトルが同時に変更されました。両方の内容を比較してください。",

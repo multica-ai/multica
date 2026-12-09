@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "원본에 첨부 파일이 {{count}}개 있습니다. 제한은 100개입니다.",
     "error_attachment_size_limit": "원본 첨부 파일의 총 크기는 {{size}}바이트입니다. 제한은 500 MiB입니다."
   },
+  "autopilot_origin": {
+    "triggered_by": "자동화 {{name}}에서 트리거됨",
+    "triggered_by_unknown": "자동화에서 트리거됨",
+    "source_schedule": "일정",
+    "source_webhook": "Webhook",
+    "source_manual": "수동",
+    "source_api": "API",
+    "approx_length": "약 {{amount}}자",
+    "includes_webhook_payload": "Webhook 페이로드 포함",
+    "open_autopilot": "자동화",
+    "expand": "펼치기",
+    "collapse": "접기"
+  },
   "revision": {
     "conflict": "태스크 또는 댓글이 변경되었습니다. 최신 버전으로 새로 고쳤으니 비교한 후 다시 저장하세요.",
     "compare_title": "제목이 동시에 변경되었습니다. 두 버전을 비교하세요.",

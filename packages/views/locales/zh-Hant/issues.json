@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "來源包含 {{count}} 個附件，上限為 100 個。",
     "error_attachment_size_limit": "來源附件合計 {{size}} 位元組，上限為 500 MiB。"
   },
+  "autopilot_origin": {
+    "triggered_by": "由自動化 {{name}} 觸發",
+    "triggered_by_unknown": "由自動化觸發",
+    "source_schedule": "排程",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 字",
+    "includes_webhook_payload": "含 Webhook 負載",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "收合"
+  },
   "revision": {
     "conflict": "任務或評論已發生變化。已重新整理到最新版本，請比較後重新儲存。",
     "compare_title": "標題存在併發修改，請比較兩個版本。",
