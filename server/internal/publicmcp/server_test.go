@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -27,10 +28,12 @@ type recordedCall struct {
 
 func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 	t.Helper()
+	var mu sync.Mutex
 	r := chi.NewRouter()
 	record := func(req *http.Request) map[string]any {
 		var body map[string]any
 		_ = json.NewDecoder(req.Body).Decode(&body)
+		mu.Lock()
 		*calls = append(*calls, recordedCall{
 			Method:      req.Method,
 			Path:        req.URL.Path,
@@ -41,6 +44,7 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 			IdemKey:     req.Header.Get("Idempotency-Key"),
 			Body:        body,
 		})
+		mu.Unlock()
 		return body
 	}
 	writeJSON := func(w http.ResponseWriter, status int, v any) {

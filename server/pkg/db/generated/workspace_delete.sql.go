@@ -698,6 +698,34 @@ func (q *Queries) DeleteWorkspaceLeafData(ctx context.Context, workspaceID pgtyp
 	return err
 }
 
+const deleteWorkspacePersonalAccessTokens = `-- name: DeleteWorkspacePersonalAccessTokens :many
+DELETE FROM personal_access_token
+WHERE workspace_id = $1
+RETURNING token_hash
+`
+
+// Delete PATs pinned to the deleted workspace (leaving global PATs with
+// workspace_id IS NULL untouched) and return their hashes for cache eviction.
+func (q *Queries) DeleteWorkspacePersonalAccessTokens(ctx context.Context, workspaceID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteWorkspacePersonalAccessTokens, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var token_hash string
+		if err := rows.Scan(&token_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, token_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteWorkspacePluginData = `-- name: DeleteWorkspacePluginData :exec
 WITH installations AS MATERIALIZED (
     SELECT plugin_installation.id
