@@ -15,7 +15,7 @@ import {
   runWithSyncCauses,
   type SyncCauses,
 } from "../api/realtime-observer";
-import type { ProjectResourceCreatedPayload, WSMessage } from "../types/events";
+import type { WSMessage } from "../types/events";
 import type { StoreApi, UseBoundStore } from "zustand";
 import type { AuthState } from "../auth/store";
 import { createLogger } from "../logger";
@@ -1312,13 +1312,19 @@ export function useRealtimeSync(
     // Filtering by actor_id would block other tabs of the same user.
     // Instead, both mutations and WS handlers use dedup checks to be idempotent.
 
-    const unsubProjectResourceCreated = ws.on("project_resource:created", (payload) => {
+    // Resource changes made by another client (CLI, another tab, another
+    // member) only reach an open project through these events; the local
+    // mutations refresh their own client via onSettled.
+    const refreshProjectResources = (payload: unknown) => {
       const wsId = getCurrentWsId();
-      const projectId = (payload as ProjectResourceCreatedPayload | null)?.project_id;
-      if (wsId && projectId) {
+      const projectId = (payload as { project_id?: unknown } | null)?.project_id;
+      if (wsId && typeof projectId === "string" && projectId) {
         markForCoalescedRefresh(qc, wsId, [{ queryKey: projectResourceKeys.list(wsId, projectId) }]);
       }
-    });
+    };
+    const unsubProjectResourceEvents = (
+      ["project_resource:created", "project_resource:updated", "project_resource:deleted"] as const
+    ).map((type) => ws.on(type, refreshProjectResources));
 
     const unsubGitHubInstallationCreated = ws.on("github_installation:created", (payload) => {
       useGitHubConnectionStore.getState().complete(payload);
@@ -2202,7 +2208,7 @@ export function useRealtimeSync(
       releaseSyncTarget();
       unsubAny();
       unsubChatWakeupChanged();
-      unsubProjectResourceCreated();
+      for (const unsub of unsubProjectResourceEvents) unsub();
       unsubGitHubInstallationCreated();
       unsubIssueUpdated();
       unsubIssueCreated();

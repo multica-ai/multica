@@ -80,6 +80,8 @@ export type WSEventType =
   | "project:updated"
   | "project:deleted"
   | "project_resource:created"
+  | "project_resource:updated"
+  | "project_resource:deleted"
   | "squad:created"
   | "squad:updated"
   | "squad:deleted"
@@ -643,6 +645,16 @@ export interface ProjectResourceCreatedPayload {
   resource: ProjectResource;
 }
 
+export interface ProjectResourceUpdatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceDeletedPayload {
+  project_id: string;
+  resource_id: string;
+}
+
 export interface InvitationCreatedPayload {
   invitation: Invitation;
   workspace_name?: string;
@@ -758,6 +770,8 @@ export interface WSEventPayloadMap {
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
   "project_resource:created": ProjectResourceCreatedPayload;
+  "project_resource:updated": ProjectResourceUpdatedPayload;
+  "project_resource:deleted": ProjectResourceDeletedPayload;
   "invitation:created": InvitationCreatedPayload;
   "invitation:accepted": InvitationAcceptedPayload;
   "invitation:declined": InvitationDeclinedPayload;

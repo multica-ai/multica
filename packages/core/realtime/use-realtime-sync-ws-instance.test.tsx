@@ -9,6 +9,7 @@ import type { WSClient } from "../api/ws-client";
 import { replayRealtimeEvent } from "../api/realtime-observer";
 import { projectResourceKeys, projectResourcesOptions } from "../projects/resource-queries";
 import type { ProjectResource } from "../types/project";
+import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
@@ -270,7 +271,32 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
   });
 
-  it.each(["project:created", "project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
+  it.each([
+    { type: "project_resource:updated", payload: { project_id: "project-1", resource: { id: "repo-a" } } },
+    { type: "project_resource:deleted", payload: { project_id: "project-1", resource_id: "repo-a" } },
+  ] as const)("refreshes only that project's resources after $type from another client", async ({ type, payload }) => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      const project = projectResourceKeys.list("ws-1", "project-1");
+      const otherProject = projectResourceKeys.list("ws-1", "other-project");
+      qc.setQueryData(project, { resources: [], total: 0 });
+      qc.setQueryData(otherProject, { resources: [], total: 0 });
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const handler = vi.mocked(ws.on).mock.calls.find(([name]) => name === type)?.[1];
+      expect(handler).toBeDefined();
+
+      handler!(payload);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+      expect(qc.getQueryState(project)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["project:created","project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
     vi.useFakeTimers();
     try {
       const ws = createMockWs();
