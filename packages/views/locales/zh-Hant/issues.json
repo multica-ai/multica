@@ -1675,6 +1675,8 @@
     "on_merge_to": "合併後 → {{status}}"
   },
   "deliverables": {
+    "grid_view": "格狀",
+    "file_name": "名稱",
     "section_title": "產物",
     "view_all_other": "檢視全部 {{count}} 個產物",
     "name_with_version": "{{name}}，第 {{version}} 版",

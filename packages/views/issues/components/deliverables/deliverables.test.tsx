@@ -295,11 +295,12 @@ describe("DeliverablesOverview", () => {
 
   it("sorts list rows across comments by the displayed upload time", () => {
     renderOverview();
-    fireEvent.click(screen.getByRole("button", { name: "List", exact: true }));
-    const list = within(screen.getByRole("list"));
-    const filenames = () => list.getAllByRole("button").map((row) => row.querySelector("span")?.textContent);
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const list = within(screen.getByRole("table").querySelector("tbody")!);
+    const filenames = () => list.getAllByRole("button").map((row) => row.textContent);
     expect(filenames()).toEqual(["latency.csv", "report.md", "settings.png"]);
-    fireEvent.click(screen.getByRole("button", { name: "Newest first" }));
+    fireEvent.click(screen.getByRole("button", { name: "Created" }));
+    expect(screen.getByRole("columnheader", { name: "Created" })).toHaveAttribute("aria-sort", "ascending");
     expect(filenames()).toEqual(["settings.png", "report.md", "latency.csv"]);
     fireEvent.click(screen.getByRole("button", { name: /^Documents/ }));
     expect(filenames()).toEqual(["report.md"]);

@@ -1740,6 +1740,8 @@
     "on_merge_to": "On merge → {{status}}"
   },
   "deliverables": {
+    "grid_view": "Grid",
+    "file_name": "Name",
     "section_title": "Deliverables",
     "view_all_one": "View {{count}} deliverable",
     "view_all_other": "View all {{count}} deliverables",

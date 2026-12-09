@@ -1675,6 +1675,8 @@
     "on_merge_to": "マージ後 → {{status}}"
   },
   "deliverables": {
+    "grid_view": "グリッド",
+    "file_name": "名前",
     "section_title": "成果物",
     "view_all_other": "成果物 {{count}} 件をすべて表示",
     "name_with_version": "{{name}}（バージョン {{version}}）",

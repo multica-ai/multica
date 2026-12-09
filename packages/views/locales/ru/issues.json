@@ -1869,6 +1869,8 @@
     "on_merge_to": "После мёржа → {{status}}"
   },
   "deliverables": {
+    "grid_view": "Сетка",
+    "file_name": "Название",
     "section_title": "Результаты",
     "view_all_one": "Смотреть все {{count}} результат",
     "view_all_other": "Смотреть все {{count}} результата",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { LayoutGrid, Link2, MessageSquareText, X } from "@multica/ui/icons";
+import { ArrowDown, ArrowUp, LayoutGrid, Link2, MessageSquareText, X } from "@multica/ui/icons";
 import type { DeliverableFile } from "@multica/core/attachments/deliverables";
 import type { TimelineEntry } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -156,7 +156,7 @@ function OverviewBody({
   const { t } = useT("issues");
   const files = useMemo(() => displayDeliverableFiles(groupedFiles), [groupedFiles]);
   const [filter, setFilter] = useState<Filter>("all");
-  const [listView, setListView] = useState(false);
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [oldestFirst, setOldestFirst] = useState(false);
   const locale = useLocale();
   const count = files.length;
@@ -252,14 +252,11 @@ function OverviewBody({
           <SegmentedToggle value={filter} options={filterOptions} onChange={setFilter} />
         </div>
         <div className="flex items-center justify-self-end" style={NO_DRAG}>
-          <button
-            type="button"
-            aria-pressed={listView}
-            onClick={() => setListView((value) => !value)}
-            className="rounded-md px-2 py-1 text-body hover:bg-secondary"
-          >
-            {t(($) => $.view.list)}
-          </button>
+          <SegmentedToggle
+            value={layout}
+            options={[["grid", t(($) => $.deliverables.grid_view)], ["list", t(($) => $.view.list)]]}
+            onChange={setLayout}
+          />
           <TooltipHint label={t(($) => $.deliverables.overview_close)} side="bottom">
             <button
               type="button"
@@ -278,32 +275,35 @@ function OverviewBody({
           <p className="pt-24 text-center text-body text-muted-foreground">
             {t(($) => $.deliverables.overview_empty)}
           </p>
-        ) : listView ? (
-          <div>
-            <button
-              type="button"
-              className="mb-2 block ms-auto rounded-md px-2 py-1 text-caption hover:bg-secondary"
-              onClick={() => setOldestFirst((value) => !value)}
-            >
-              {oldestFirst ? t(($) => $.display.oldest_first) : t(($) => $.display.newest_first)}
-            </button>
-            <ul>
-              {listFiles.map((file) => (
-                <li key={file.key} className="border-b border-border">
-                  <button
-                    type="button"
-                    className="flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-start hover:bg-secondary"
-                    onClick={() => onOpenFile(file)}
-                  >
-                    <span className="min-w-0 flex-1 break-all text-body">{file.latest.filename}</span>
-                    <time className="shrink-0 text-caption tabular-nums" dateTime={file.latest.created_at}>
-                      {new Date(file.latest.created_at).toLocaleString(locale)}
-                    </time>
+        ) : layout === "list" ? (
+          <table className="w-full text-start text-body">
+            <thead>
+              <tr className="border-b border-border">
+                <th scope="col" className="px-2 py-2 text-start">{t(($) => $.deliverables.file_name)}</th>
+                <th scope="col" className="whitespace-nowrap text-end" aria-sort={oldestFirst ? "ascending" : "descending"}>
+                  <button type="button" className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-secondary" onClick={() => setOldestFirst((value) => !value)}>
+                    {t(($) => $.table.columns.created_at)}
+                    {oldestFirst ? <ArrowUp aria-hidden="true" className="size-4" /> : <ArrowDown aria-hidden="true" className="size-4" />}
                   </button>
-                </li>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {listFiles.map((file) => (
+                <tr key={file.key} className="border-b border-border">
+                  <td className="w-full px-2 py-1">
+                    <button type="button" className="break-all rounded-md py-1 text-start hover:underline" onClick={() => onOpenFile(file)}>
+                      {file.latest.filename}
+                    </button>
+                    {file.versions.length > 1 && <VersionBadge version={displayedVersion(file)} className="ms-2 bg-secondary" />}
+                  </td>
+                  <td className="px-2 text-end text-caption tabular-nums">
+                    <time dateTime={file.latest.created_at}>{new Date(file.latest.created_at).toLocaleString(locale)}</time>
+                  </td>
+                </tr>
               ))}
-            </ul>
-          </div>
+            </tbody>
+          </table>
         ) : (
           <div className="space-y-10">
             {groups.map((group) => (

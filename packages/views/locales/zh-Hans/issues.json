@@ -1675,6 +1675,8 @@
     "on_merge_to": "合并后 → {{status}}"
   },
   "deliverables": {
+    "grid_view": "网格",
+    "file_name": "名称",
     "section_title": "产物",
     "view_all_other": "查看全部 {{count}} 个产物",
     "name_with_version": "{{name}}，第 {{version}} 版",
