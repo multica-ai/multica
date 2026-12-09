@@ -138,6 +138,10 @@
     }
   },
   "resources": {
+    "add_drive": "Google Drive フォルダ",
+    "add_drive_hint": "課題の成果物を Google Drive に保存します",
+    "empty_with_drive": "リポジトリ、ローカルフォルダ、または Google Drive フォルダを追加します。",
+    "toast_drive_attached": "Google Drive フォルダを追加しました",
     "section_header": "リソース",
     "add": "追加",
     "add_repo": "GitHub リポジトリ",

@@ -142,6 +142,10 @@
     }
   },
   "resources": {
+    "add_drive": "Carpeta de Google Drive",
+    "add_drive_hint": "Archiva los resultados de las tareas en Google Drive",
+    "empty_with_drive": "Añade un repositorio, una carpeta local o una carpeta de Google Drive.",
+    "toast_drive_attached": "Carpeta de Google Drive añadida",
     "section_header": "Recursos",
     "add": "Añadir",
     "add_repo": "Repositorio de GitHub",

@@ -120,6 +120,17 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 | `GOOGLE_CLIENT_SECRET` | 空 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Google Console のコールバックアドレスと完全に一致している必要があります |
 
+### Google Drive [#google-drive]
+
+バックエンドにこれらの変数を設定して Drive 接続を有効にします。[セルフホストの設定](/google-drive-integration#self-hosted-setup)を参照してください。
+
+| 変数 | デフォルト | 説明 |
+| --- | --- | --- |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_ID` | 空 | Google のウェブ アプリケーションの OAuth クライアント ID。 |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_SECRET` | 空 | OAuth クライアントシークレット。バックエンドに保存します。 |
+| `MULTICA_GOOGLE_DRIVE_REDIRECT_URI` | 空 | 登録済みの正確なコールバック URL。例 `https://app.example.com/google-drive/callback`。 |
+| `MULTICA_GOOGLE_DRIVE_SECRET_KEY` | 空 | Drive の認証情報を暗号化するための、Base64 でエンコードした永続的な 32 バイトのキー。`openssl rand -base64 32` で一度生成します。 |
+
 ### サインアップ範囲
 
 | 変数 | デフォルト | 説明 |

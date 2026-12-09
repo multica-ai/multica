@@ -138,6 +138,10 @@
     }
   },
   "resources": {
+    "add_drive": "Google Drive 文件夹",
+    "add_drive_hint": "将 Issue 产出归档到 Google Drive",
+    "empty_with_drive": "添加代码仓库、本地文件夹或 Google Drive 文件夹。",
+    "toast_drive_attached": "已添加 Google Drive 文件夹",
     "section_header": "资源",
     "add": "添加",
     "add_repo": "GitHub 仓库",

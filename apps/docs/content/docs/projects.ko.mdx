@@ -21,7 +21,7 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 | **접근 권한** | 전체 워크스페이스 또는 프로젝트 멤버만입니다. [비공개 프로젝트](#private-projects)를 참고하세요. |
 | **시작일과 마감일** | 프로젝트의 계획 기간입니다. |
 | **태스크와 진행률** | 프로젝트에 속한 작업과 완료 비율입니다. |
-| **리소스** | 연결된 GitHub 저장소 또는 지정한 컴퓨터의 로컬 디렉터리입니다. |
+| **리소스** | 연결된 GitHub 저장소, 지정한 컴퓨터의 로컬 디렉터리, Google Drive 폴더. |
 | **워크플로** | 태스크가 거칠 단계와 각 단계를 이어받을 담당자. |
 
 ## 프로젝트 탐색
@@ -64,10 +64,11 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 
 ## 리소스 추가
 
-프로젝트 리소스는 에이전트가 사용할 코드와 작업 디렉터리를 지정합니다.
+프로젝트 리소스는 에이전트에 코드, 작업 디렉터리, 공유 파일을 제공합니다.
 
 - **GitHub 저장소**: checkout할 수 있는 저장소와 선택적 ref를 제공합니다.
 - **로컬 디렉터리**: 지정한 컴퓨터의 런타임이 기존 디렉터리를 사용하게 합니다. 에이전트는 디렉터리를 직접 수정하거나 해당 디렉터리의 독립된 worktree에서 작업합니다.
+- [Google Drive 폴더](/google-drive-integration) — 프로젝트 입력 파일을 공유하고 성공한 실행의 결과물을 보관합니다.
 
 선택 방법과 안전 경계는 [프로젝트 리소스](/project-resources)를 참고하세요.
 
@@ -154,6 +155,6 @@ multica project member add <project-id> carol@example.com
 
 ## 다음 단계
 
-- [프로젝트 리소스](/project-resources) — GitHub 저장소나 로컬 디렉터리를 연결합니다.
+- [프로젝트 리소스](/project-resources) — 저장소, 로컬 디렉터리, Google Drive 폴더를 연결합니다.
 - [태스크](/issues) — 프로젝트 안의 구체적인 작업을 만들고 구성합니다.
 - [에이전트](/agents) — 에이전트의 정체성, 설정, Access를 알아봅니다.

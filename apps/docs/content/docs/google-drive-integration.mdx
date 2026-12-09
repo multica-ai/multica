@@ -1,0 +1,59 @@
+---
+title: Google Drive integration
+description: Share project inputs, archive run outputs, and hand off work between runtimes with Google Drive.
+---
+
+Connect a Google Drive folder to a workspace to give agents and teammates a shared place for project files, such as research notes, site audit exports, and reports. On a Drive-backed project, the runtime that produces files publishes them after a successful run. Another runtime can download the published files and continue the same issue.
+
+## Connect the workspace
+
+1. As a workspace owner or admin, open **Settings → Connections & extensions → Google Drive**.
+2. Enter a shared folder URL or ID and click **Connect Google Drive**. Choose a Google account that can create files and folders in the selected folder.
+3. Complete Google authorization. Multica shows the connected account, folder, and connection status.
+
+The saved folder address is hidden by default. Use the eye icon to reveal it, **Change folder** to edit it, or **Reconnect Google Drive** to renew access to the same root.
+
+Under **Team access**, you can keep Google’s existing permissions, invite current workspace members as editors using their Multica email addresses, or allow anyone with the link to edit if Google permits it. The invitation applies to current members and excludes guests. People open archived files using their Google Drive permissions. For a first-time connection, **Anyone with the link can edit** is preselected. Choose a different setting before authorizing if the folder needs more limited access.
+
+## Add a project folder
+
+Once the workspace is connected, a project with **Entire workspace** visibility can use Drive.
+
+- In **New project**, open **Project files → Google Drive** and create the project.
+- On an existing project, use **Overview → Resources → Add → Google Drive folder**.
+
+Multica creates a project subfolder in the connected workspace folder. Open it from **Resources**. If the project needs reference files, create one `inputs/` folder inside that subfolder and put the files there.
+
+## Publish and continue a run
+
+1. Use a [runtime](/daemon-runtimes) that supports Drive transfers. Before the agent starts, the runtime stages project inputs and any selected upstream outputs in its local run directory.
+2. Have the agent save deliverables to the run’s designated `output/` directory. A successful run publishes those files under the issue identifier in Drive.
+3. On the issue, check the **Google Drive** panel. **Open in Drive** opens the issue folder. Click a published row’s **Run - 1**, **Run - 2**, or other numbered link to open that run’s subfolder. The panel and the folder name use the same number. In Drive, open **Details → Description** to find the full Multica Run ID.
+4. To hand off a specific publication, select **Continue from this run**. The downstream runtime downloads those files before starting. When a [Squad](/squads) handoff identifies an upstream run, the downstream run waits for that run’s publication automatically.
+
+### Archive naming [#archive-folder-names]
+
+The project folder takes its name from the project when it’s attached. Inside it, Multica uses the issue identifier and a run number assigned within that issue. The run number stays the same on retry. Paths and file names under `output/` carry over to the archive.
+
+```text
+Research / RES-12 / Run - 2 / reports / findings.csv
+```
+
+Earlier archives may use the full Run ID as the Drive folder name. Follow the numbered link in Multica to open the corresponding folder.
+
+## File limits and recovery
+
+Each transfer supports up to 5 MiB per file, 128 MiB in total, and 256 files. Use downloadable files such as `.xlsx`, `.csv`, and `.pdf` in `inputs/`. Export native Google Docs or Sheets before adding them.
+
+If the panel shows **Publication failed**, choose **Retry publication** while the producing runtime still has the output files. The retry reuses the run folder. Downstream runs use completed publications. If the output files are gone, run the producer again.
+
+### Drive folder permissions [#drive-permissions]
+
+If Google Drive cannot open the folder with write access, check the folder URL or ID. Give the connected Google account **Editor** access, or a Shared Drive role that can create files there, then reconnect. If access changed after setup, restore it before retrying publication.
+
+## Enable on a self-hosted deployment [#self-hosted-setup]
+
+1. Enable the Google Drive API in your Google Cloud project. Create an OAuth client of type **Web application** and register your web app’s exact callback URL, such as `https://app.example.com/google-drive/callback`.
+2. Configure the consent screen in **Google Auth Platform → Branding**. The owning Google Cloud project supplies the app name and support email. The integration requests the restricted `https://www.googleapis.com/auth/drive` scope. Review [Google’s Drive scope guidance](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) when configuring access.
+3. Set the four [Google Drive environment variables](/environment-variables#google-drive) on the backend. For Docker Compose, save them in the deployment’s environment and run `docker compose -f docker-compose.selfhost.yml up -d backend`. Keep the encryption key persistent so the backend can read saved authorizations.
+4. Open the workspace settings and connect a folder.

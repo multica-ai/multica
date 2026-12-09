@@ -1,6 +1,6 @@
 ---
 title: Project resources
-description: Link GitHub repositories or local directories to a project so later runs get a stable working context.
+description: Attach repositories, local directories, or Google Drive folders to a project.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,14 +9,13 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
-[Project](/projects) resources tell agents which code this body of work uses and where to run. Resources stay linked to the project, so there is no need to re-paste repository URLs or local paths into every issue.
-
-Two resource types are supported today:
+[Project](/projects) resources give agents access to the code, working directories, and shared files they need for a project.
 
 | Resource | Best for | Where runs happen |
 |---|---|---|
 | **GitHub repository** | Code shared by the team, with checkouts managed by the runtime | A runtime-managed working directory |
 | **Local directory** | An existing checkout, a very large repository, or when you want to inspect local changes directly | The original folder or an isolated worktree on a specific computer |
+| [Google Drive folder](/google-drive-integration) | Shared project inputs and published deliverables | The run’s local working directory |
 
 ## How resources enter a run
 

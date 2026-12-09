@@ -21,7 +21,7 @@ Un travail qu'une seule tâche suffit à décrire n'a pas besoin de projet. Les 
 | **Accès** | Tout l'espace de travail, ou seulement les membres du projet. Voir [Projets privés](#private-projects). |
 | **Dates de début et d'échéance** | La période prévue du projet. |
 | **Tâches et avancement** | Le travail du projet et la part déjà terminée. |
-| **Ressources** | Dépôts GitHub rattachés ou répertoires locaux sur des ordinateurs précis. |
+| **Ressources** | Dépôts GitHub rattachés, répertoires locaux sur des ordinateurs précis ou dossier Google Drive. |
 | **Workflow** | Les étapes des tâches et qui prend le relais à chacune. |
 
 ## Parcourir les projets
@@ -64,10 +64,11 @@ Lorsqu'un agent traite une tâche d'un projet, le nom et la description du proje
 
 ## Ajouter des ressources
 
-Les ressources du projet indiquent aux agents quel code et quels répertoires de travail utiliser :
+Les ressources de projet donnent aux agents le code, les répertoires de travail et les fichiers partagés dont ils ont besoin.
 
 - **Dépôts GitHub** : fournissez un dépôt que le runtime peut récupérer (checkout), avec une ref facultative.
 - **Répertoires locaux** : permettez au runtime d'un ordinateur précis d'utiliser un répertoire existant ; l'agent le modifie directement ou travaille dans un worktree isolé de ce répertoire.
+- [Dossier Google Drive](/google-drive-integration) — partagez les fichiers de référence et archivez les livrables des exécutions réussies.
 
 Voir [Ressources de projet](/project-resources) pour savoir comment choisir et connaître les limites de sécurité.
 
@@ -154,6 +155,6 @@ Supprimer un projet ne supprime pas ses tâches : elles sont détachées et rest
 
 ## Étapes suivantes
 
-- [Ressources de projet](/project-resources) — rattachez des dépôts GitHub ou des répertoires locaux.
+- [Ressources de projet](/project-resources) — rattachez des dépôts, des répertoires locaux ou des dossiers Google Drive.
 - [Tâches](/issues) — créez et organisez le travail concret d'un projet.
 - [Agents](/agents) — découvrez l'identité, la configuration et l'Accès des agents.

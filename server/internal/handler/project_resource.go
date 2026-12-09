@@ -14,6 +14,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/integrations/googledrive"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -573,6 +575,10 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "resource_type is required")
 		return
 	}
+	if req.ResourceType == googledrive.ProjectResourceType {
+		h.attachGoogleDriveProjectFolder(w, r, project, userID)
+		return
+	}
 	normalizedRef, err := validateAndNormalizeResourceRef(req.ResourceType, req.ResourceRef)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -623,6 +629,10 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	h.publishCreatedProjectResource(w, resource, project, userID)
+}
+
+func (h *Handler) publishCreatedProjectResource(w http.ResponseWriter, resource db.ProjectResource, project db.Project, userID string) {
 	resp := projectResourceToResponse(resource)
 	h.publish(
 		protocol.EventProjectResourceCreated,

@@ -1,6 +1,6 @@
 ---
 title: 프로젝트 리소스
-description: 프로젝트에 GitHub 저장소나 로컬 디렉터리를 연결해 이후 실행에 안정적인 실행 컨텍스트를 제공합니다.
+description: 프로젝트에 저장소, 로컬 디렉터리, Google Drive 폴더를 연결합니다.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,14 +9,13 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
-[프로젝트](/projects) 리소스는 이 작업 묶음에 어떤 코드가 필요하며 어디에서 실행할지 에이전트에게 알려 줍니다. 리소스는 프로젝트에 계속 연결되어 있으므로 각 태스크에 저장소 주소나 로컬 경로를 반복해서 붙여 넣을 필요가 없습니다.
-
-현재 두 가지 리소스를 지원합니다.
+[프로젝트](/projects) 리소스는 에이전트에 필요한 코드, 작업 디렉터리, 공유 파일을 제공합니다.
 
 | 리소스 | 적합한 경우 | 실행 위치 |
 |---|---|---|
 | **GitHub 저장소** | 팀이 공유하는 코드베이스이며 런타임이 checkout을 관리해야 할 때 | 런타임이 관리하는 작업 디렉터리 |
 | **로컬 디렉터리** | 이미 존재하는 checkout, 매우 큰 저장소, 로컬 변경 내용을 직접 확인해야 할 때 | 지정한 컴퓨터의 원본 폴더 또는 격리된 worktree |
+| [Google Drive 폴더](/google-drive-integration) | 프로젝트 입력 파일 공유와 게시된 결과물 보관 | 실행의 로컬 작업 디렉터리 |
 
 ## 리소스가 실행에 들어가는 방식
 

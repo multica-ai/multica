@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
 import {
   Copy,
   FolderGit,
@@ -166,10 +167,12 @@ const chipClassName = cn(
 export function ProjectResourcesSection({
   projectId,
   readOnly = false,
+  privateProject = false,
 }: {
   projectId: string;
   /** Lists the resources without adding, editing or removing (a guest's view). */
   readOnly?: boolean;
+  privateProject?: boolean;
 }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
@@ -177,6 +180,15 @@ export function ProjectResourcesSection({
   const { data: resources = [] } = useQuery(
     projectResourcesOptions(wsId, projectId),
   );
+  const googleDriveAvailable = useConfigStore((state) => state.googleDriveAvailable);
+  const hasDriveFolder = resources.some((resource) => resource.resource_type === "google_drive_folder");
+  const canCheckDrive = googleDriveAvailable && !readOnly && !privateProject && !hasDriveFolder;
+  const { data: driveStatus } = useQuery({
+    queryKey: ["google-drive", wsId],
+    queryFn: () => api.googleDriveStatus(wsId),
+    enabled: Boolean(wsId) && canCheckDrive,
+  });
+  const canAddDrive = canCheckDrive && driveStatus?.connected === true;
 
   const repos = resources.filter(isGithubRef);
   const folders = resources.filter(isLocalDirectoryRef);
@@ -238,6 +250,7 @@ export function ProjectResourcesSection({
             attachedUrls={new Set(repos.map((r) => r.resource_ref.url))}
             workspaceRepos={workspace?.repos ?? []}
             canAddFolder={canAddFolder}
+            canAddDrive={canAddDrive}
             hasCurrentFolder={hasCurrentFolder}
             daemonStatus={daemonStatus}
             runtimes={runtimes}
@@ -252,7 +265,9 @@ export function ProjectResourcesSection({
           description={
             readOnly
               ? t(($) => $.resources.empty_read_only)
-              : t(($) => $.resources.empty)
+              : canAddDrive
+                ? t(($) => $.resources.empty_with_drive)
+                : t(($) => $.resources.empty)
           }
         />
       ) : (
@@ -280,7 +295,18 @@ export function ProjectResourcesSection({
             />
           ))}
           {others.map((resource) => (
-            <UnknownResourceRow key={resource.id} resource={resource} readOnly={readOnly} />
+            resource.resource_type === "google_drive_folder" &&
+            "folder_id" in resource.resource_ref &&
+            typeof resource.resource_ref.folder_id === "string" ? (
+              <GoogleDriveResourceRow
+                key={resource.id}
+                resource={resource}
+                folderId={resource.resource_ref.folder_id}
+                readOnly={readOnly}
+              />
+            ) : (
+              <UnknownResourceRow key={resource.id} resource={resource} readOnly={readOnly} />
+            )
           ))}
         </ObjectSectionCard>
       )}
@@ -312,6 +338,7 @@ function AddResourceMenu({
   attachedUrls,
   workspaceRepos,
   canAddFolder,
+  canAddDrive,
   hasCurrentFolder,
   daemonStatus,
   runtimes,
@@ -322,6 +349,7 @@ function AddResourceMenu({
   attachedUrls: Set<string>;
   workspaceRepos: { url: string; description?: string | null }[];
   canAddFolder: boolean;
+  canAddDrive: boolean;
   hasCurrentFolder: boolean;
   daemonStatus: LocalDaemonStatus;
   runtimes: AgentRuntime[];
@@ -361,6 +389,16 @@ function AddResourceMenu({
       });
       toast.success(t(($) => $.resources.toast_attached));
       setRepoOpen(false);
+    } catch (err) {
+      toast.error(errorMessage(err, t(($) => $.resources.toast_attach_failed)));
+    }
+  };
+
+  const attachDrive = async () => {
+    if (!canAddDrive || createResource.isPending) return;
+    try {
+      await createResource.mutateAsync({ resource_type: "google_drive_folder" });
+      toast.success(t(($) => $.resources.toast_drive_attached));
     } catch (err) {
       toast.error(errorMessage(err, t(($) => $.resources.toast_attach_failed)));
     }
@@ -445,7 +483,7 @@ function AddResourceMenu({
       <DropdownMenu>
         <DropdownMenuTrigger
           ref={setAnchor}
-          render={<ObjectSectionAction icon={Plus} disabled={picking} />}
+          render={<ObjectSectionAction icon={Plus} disabled={picking || createResource.isPending} />}
         >
           {t(($) => $.resources.add)}
         </DropdownMenuTrigger>
@@ -474,6 +512,14 @@ function AddResourceMenu({
             disabled={folderBlocker !== null}
             onClick={() => void pickFolder()}
           />
+          {canAddDrive && (
+            <AddMenuItem
+              icon={<FolderOpen />}
+              title={t(($) => $.resources.add_drive)}
+              hint={t(($) => $.resources.add_drive_hint)}
+              onClick={() => void attachDrive()}
+            />
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <Popover open={repoOpen} onOpenChange={setRepoOpen}>
@@ -801,6 +847,32 @@ function LocalFolderRow({
           />
         )
       }
+    />
+  );
+}
+
+function GoogleDriveResourceRow({ resource, folderId, readOnly }: {
+  resource: ProjectResource;
+  folderId: string;
+  readOnly: boolean;
+}) {
+  const { t } = useT("projects");
+  const ref = resource.resource_ref;
+  const name = "folder_name" in ref && typeof ref.folder_name === "string" ? ref.folder_name : "Google Drive";
+  const url = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
+  return (
+    <ResourceRow
+      icon={FolderOpen}
+      name={<a className="truncate hover:underline" href={url} target="_blank" rel="noreferrer">{name}</a>}
+      aside="Google Drive"
+      menu={readOnly ? undefined : (
+        <ResourceRowMenu
+          resource={resource}
+          name={name}
+          copyLabel={t(($) => $.resources.copy_url)}
+          copyValue={url}
+        />
+      )}
     />
   );
 }

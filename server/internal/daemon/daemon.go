@@ -5631,6 +5631,7 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 	}
 
 	pollerCtx, pollerCancel := context.WithCancel(ctx)
+	go d.pollDrivePublicationRetries(pollerCtx)
 	pollerDone := make(chan struct{})
 	go func() {
 		defer close(pollerDone)
@@ -6370,6 +6371,12 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		result.Comment = "daemon shut down while task was in flight"
 	}
 
+	if relative := driveRunDirectory(task); relative != "" && result.Status == "completed" {
+		if err := d.client.publishDriveRun(ctx, task.ID, result.WorkDir, relative); err != nil {
+			taskLog.Warn("Google Drive publication failed", "error", err)
+			d.client.reportDrivePublicationFailure(ctx, task.ID)
+		}
+	}
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
 	// Write GC metadata after the task finishes so the periodic GC loop
@@ -8558,6 +8565,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	agentName = task.Agent.Name
 	skills = task.Agent.Skills
 	instructions = task.Agent.Instructions
+	driveDirectory := driveRunDirectory(task)
+	if driveDirectory != "" {
+		instructions += driveRunInstructions(driveDirectory)
+	}
 
 	// Prepare isolated execution environment.
 	// Repos are passed as metadata only — the agent checks them out on demand
@@ -9301,6 +9312,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// other errors use its existing FailTask + taskfailure.Classify path with the same
 	// "start task failed: <…>" string and the same failure_reason
 	// taxonomy as before — see MUL-2946 for the classifier contract.
+	if driveDirectory != "" {
+		if err := d.client.prepareDriveRun(prepareCtx, task.ID, env.WorkDir, driveDirectory); err != nil {
+			return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare Google Drive files: %w", err))
+		}
+	}
 	var taskCapabilities []string
 	if provider == "pi" || provider == "omp" {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityPiProcessCleanupV1)

@@ -400,6 +400,14 @@ import {
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
+  GoogleDriveAuthorizationSchema,
+  GoogleDrivePublicationsSchema,
+  GoogleDriveStatusSchema,
+  GoogleDriveSharingSchema,
+  type GoogleDriveStatus,
+  type GoogleDriveSharingMode,
+  type GoogleDriveSharingResult,
+  type GoogleDrivePublications,
   type AppConfigResponse,
   StoreThemeListSchema,
   EMPTY_STORE_THEME_LIST,
@@ -6224,6 +6232,54 @@ export class ApiClient {
       EMPTY_ISSUE_PULL_REQUESTS_RESPONSE,
       { endpoint: "PUT /api/issues/:id/pr-auto-complete" },
     );
+  }
+
+  async googleDriveStatus(workspaceId: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/google-drive`;
+    return parseWithFallback<GoogleDriveStatus>(await this.fetch(endpoint), GoogleDriveStatusSchema, { available: false, connected: false }, { endpoint });
+  }
+
+  async beginGoogleDriveConnection(workspaceId: string, folder: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/google-drive/connect`;
+    return parseWithFallback(
+      await this.fetch(endpoint, { method: "POST", body: JSON.stringify({ folder }) }),
+      GoogleDriveAuthorizationSchema,
+      { authorization_url: "" },
+      { endpoint },
+    );
+  }
+
+  async completeGoogleDriveConnection(workspaceId: string, state: string, code: string) {
+    const endpoint = `/api/workspaces/${workspaceId}/google-drive/complete`;
+    const response = await this.fetch(endpoint, {
+      method: "POST",
+      body: JSON.stringify({ state, code }),
+    });
+    return parseWithFallback<GoogleDriveStatus>(response, GoogleDriveStatusSchema, { available: false, connected: false }, { endpoint });
+  }
+
+  async applyGoogleDriveSharing(workspaceId: string, rootFolderId: string, mode: GoogleDriveSharingMode) {
+    const endpoint = `/api/workspaces/${workspaceId}/google-drive/sharing`;
+    return parseWithFallback<GoogleDriveSharingResult | null>(await this.fetch(endpoint, {
+      method: "POST",
+      body: JSON.stringify({ mode, root_folder_id: rootFolderId }),
+    }), GoogleDriveSharingSchema.nullable(), null, { endpoint });
+  }
+
+  async disconnectGoogleDrive(workspaceId: string): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/google-drive`, { method: "DELETE" });
+  }
+
+  async listIssueGoogleDrivePublications(issueId: string): Promise<GoogleDrivePublications> {
+    const endpoint = `/api/issues/${encodeURIComponent(issueId)}/google-drive/publications`;
+    return parseWithFallback(await this.fetch(endpoint), GoogleDrivePublicationsSchema,
+      { attached: false, publications: [] }, { endpoint });
+  }
+
+  async retryGoogleDrivePublication(issueId: string, runId: string): Promise<void> {
+    await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/google-drive/publications/${encodeURIComponent(runId)}/retry`, {
+      method: "POST",
+    });
   }
 
   // VCS integration (Forgejo / Gitea / GitLab)

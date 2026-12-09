@@ -1,0 +1,56 @@
+---
+title: Intégration Google Drive
+description: Partagez les fichiers source d’un projet, archivez les livrables et transmettez le travail entre runtimes avec Google Drive.
+---
+
+Rattachez un dossier Google Drive à l’espace de travail pour partager les fichiers d’un projet, par exemple des recherches, des audits ou des rapports. Après une exécution réussie, le runtime qui a produit les fichiers les publie. Un autre runtime peut les télécharger pour reprendre la même tâche.
+
+## Connecter l’espace de travail
+
+1. En tant que propriétaire ou administrateur, ouvrez **Paramètres → Connexions et extensions → Google Drive**.
+2. Saisissez l’URL ou l’identifiant d’un dossier partagé, puis cliquez sur **Connecter Google Drive**. Choisissez un compte Google autorisé à créer des fichiers et dossiers à cet emplacement.
+3. Terminez l’autorisation Google. Multica affiche le compte, le dossier et l’état de la connexion.
+
+L’adresse enregistrée est masquée par défaut. L’icône en forme d’œil l’affiche. Utilisez **Changer de dossier** pour la modifier ou **Reconnecter Google Drive** pour renouveler l’accès au même dossier racine.
+
+Dans **Accès de l’équipe**, vous pouvez conserver les autorisations existantes, inviter les membres actuels à modifier les fichiers via les adresses e-mail de leurs comptes Multica, ou autoriser la modification par lien si Google le permet. Les invitations excluent les invités. L’accès aux fichiers suit les autorisations Google Drive de chaque personne. Lors de la première connexion, la modification par toute personne disposant du lien est présélectionnée. Choisissez un autre mode avant d’autoriser la connexion pour restreindre l’accès.
+
+## Ajouter un dossier de projet
+
+Pour un projet visible par tout l’espace de travail, sélectionnez **Fichiers du projet → Google Drive** lors de sa création. Pour un projet existant, ouvrez **Vue d’ensemble → Ressources → Ajouter**, puis choisissez **Dossier Google Drive**.
+
+Multica crée un sous-dossier dans le dossier racine connecté. Ouvrez-le depuis **Ressources**. Pour fournir des fichiers de référence, créez un dossier `inputs/` dans ce sous-dossier et déposez-y les fichiers.
+
+## Publier et reprendre une exécution
+
+1. Utilisez un [runtime](/daemon-runtimes) compatible. Il prépare les fichiers du projet et les résultats amont sélectionnés dans le répertoire de travail local avant de lancer l’agent.
+2. Demandez à l’agent d’enregistrer les livrables dans le dossier `output/` de l’exécution. Après une exécution réussie, Multica publie les fichiers dans Drive, sous l’identifiant de la tâche.
+3. Dans le panneau **Google Drive** de la tâche, **Ouvrir dans Drive** ouvre le dossier de la tâche. Le lien numéroté d’une exécution publiée ouvre son sous-dossier, par exemple `Run - 2`. L’identifiant Multica complet apparaît dans **Détails → Description** sur Drive.
+4. Cliquez sur **Reprendre depuis cette exécution** pour télécharger ses fichiers avant de relancer l’agent. Lorsqu’un transfert au sein d’une [Squad](/squads) identifie l’exécution amont, le runtime suivant attend automatiquement sa publication.
+
+### Noms des dossiers d’archive [#archive-folder-names]
+
+À la création du dossier, Multica reprend le nom du projet. Les fichiers sont ensuite classés par identifiant de tâche et numéro d’exécution au sein de cette tâche. Une nouvelle tentative conserve le numéro. Les noms et sous-répertoires de `output/` sont conservés dans l’archive.
+
+```text
+Research / RES-12 / Run - 2 / reports / findings.csv
+```
+
+Les anciens dossiers peuvent porter l’identifiant complet de l’exécution. Le lien numéroté dans Multica ouvre le dossier correspondant.
+
+## Limites et nouvelle tentative
+
+Chaque transfert accepte jusqu’à 256 fichiers, 128 Mio au total et 5 Mio par fichier. Utilisez des fichiers téléchargeables comme `.xlsx`, `.csv` ou `.pdf` dans `inputs/`. Exportez d’abord les documents Google Docs ou Sheets.
+
+Si le panneau affiche **Échec de la publication**, cliquez sur **Réessayer la publication** tant que le runtime d’origine possède les fichiers. La nouvelle tentative réutilise le même dossier. Les exécutions suivantes lisent les publications terminées. Si les fichiers ont disparu, relancez l’agent qui les a produits.
+
+### Autorisations du dossier Drive [#drive-permissions]
+
+Si le dossier ne s’ouvre pas en écriture, vérifiez son URL ou son identifiant. Accordez au compte Google connecté le rôle **Éditeur** ou un rôle du Drive partagé qui permet de créer des fichiers dans ce dossier, puis reconnectez le compte. Si l’accès a changé après la connexion, rétablissez-le avant de réessayer la publication.
+
+## Activer sur une instance auto-hébergée [#self-hosted-setup]
+
+1. Activez l’API Google Drive. Créez un client OAuth de type **Application Web** et enregistrez l’URL de rappel exacte, par exemple `https://app.example.com/google-drive/callback`.
+2. Dans **Google Auth Platform → Branding**, configurez l’écran d’autorisation. Le projet Google Cloud du client OAuth définit le nom de l’application et l’adresse d’assistance. L’intégration demande l’autorisation restreinte `https://www.googleapis.com/auth/drive`. Consultez les [autorisations de l’API Google Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
+3. Définissez les quatre [variables d’environnement Google Drive](/environment-variables#google-drive) sur le serveur. Avec Docker Compose, relancez le service avec `docker compose -f docker-compose.selfhost.yml up -d backend`. Conservez la clé de chiffrement pour relire les autorisations enregistrées.
+4. Connectez le dossier depuis les paramètres de l’espace de travail.

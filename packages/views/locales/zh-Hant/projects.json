@@ -138,6 +138,10 @@
     }
   },
   "resources": {
+    "add_drive": "Google Drive 資料夾",
+    "add_drive_hint": "將 Issue 產出封存到 Google Drive",
+    "empty_with_drive": "新增程式碼儲存庫、本機資料夾或 Google Drive 資料夾。",
+    "toast_drive_attached": "已新增 Google Drive 資料夾",
     "section_header": "資源",
     "add": "新增",
     "add_repo": "GitHub 倉庫",

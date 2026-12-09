@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	"github.com/multica-ai/multica/server/internal/integrations/googledrive"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
@@ -1545,6 +1546,21 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("vcs integration", "MULTICA_VCS_SECRET_KEY", err)
 	}
 
+	if clientID := os.Getenv("MULTICA_GOOGLE_DRIVE_CLIENT_ID"); clientID != "" {
+		key, err := secretbox.LoadKey("MULTICA_GOOGLE_DRIVE_SECRET_KEY")
+		if err != nil {
+			logSecretboxGateDisabled("Google Drive integration", "MULTICA_GOOGLE_DRIVE_SECRET_KEY", err)
+		} else if box, err := newSecretBox("MULTICA_GOOGLE_DRIVE_SECRET_KEY", key); err != nil {
+			slog.Error("Google Drive encryption unavailable", "error", err)
+		} else {
+			h.GoogleDrive, err = googledrive.NewWorkspaceService(pool, box, clientID,
+				os.Getenv("MULTICA_GOOGLE_DRIVE_CLIENT_SECRET"), os.Getenv("MULTICA_GOOGLE_DRIVE_REDIRECT_URI"), nil)
+			if err != nil {
+				slog.Error("Google Drive integration unavailable", "error", err)
+			}
+		}
+	}
+
 	// Plugin secrets use a dedicated deployment key. Keeping this separate from
 	// VCS and channel secrets gives operators an isolated rotation and blast
 	// radius; without it, saving a `secret` config field fails closed rather
@@ -1842,6 +1858,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/claim", h.ClaimTasksByRuntime)
 		r.Post("/runtimes/{runtimeId}/tasks/{taskId}/prepare-lease", h.ExtendTaskPrepareLease)
 		r.Post("/runtimes/{runtimeId}/tasks/{taskId}/skill-bundles/resolve", h.ResolveTaskSkillBundles)
+		r.Get("/runtimes/{runtimeId}/google-drive/retry", h.NextGoogleDrivePublicationRetry)
 		r.Get("/runtimes/{runtimeId}/tasks/pending", h.ListPendingTasksByRuntime)
 		r.Post("/runtimes/{runtimeId}/update/{updateId}/result", h.ReportUpdateResult)
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
@@ -1852,6 +1869,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Get("/tasks/{taskId}/status", h.GetTaskStatus)
 		r.Post("/tasks/{taskId}/start", h.StartTask)
+		r.Get("/tasks/{taskId}/google-drive/inputs", h.DownloadGoogleDriveRunInputs)
+		r.Post("/tasks/{taskId}/google-drive/publication", h.PublishGoogleDriveRun)
+		r.Post("/tasks/{taskId}/google-drive/publication-failure", h.FailGoogleDrivePublication)
 		r.Post("/tasks/{taskId}/supplements/claim", h.ClaimTaskSupplement)
 		r.Post("/tasks/{taskId}/supplements/{commentId}/ack", h.AckTaskSupplement)
 		r.Post("/tasks/{taskId}/wait-local-directory", h.MarkTaskWaitingLocalDirectory)
@@ -2010,6 +2030,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// for the same reason as GitHub installations; connect /
 					// disconnect are admin-gated in the group below.
 					r.Get("/vcs/connections", h.ListVCSConnections)
+					r.Get("/google-drive", h.GoogleDriveStatus)
 					r.Get("/qoder", h.GetQoderConnection)
 					r.Get("/qoder/agents", h.ListQoderAgents)
 					// Custom runtime profiles — listing/reading is member-visible
@@ -2111,6 +2132,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
 					// VCS connect / disconnect / webhook regeneration (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
+					r.Post("/google-drive/connect", h.BeginGoogleDriveConnection)
+					r.Post("/google-drive/complete", h.CompleteGoogleDriveConnection)
+					r.Post("/google-drive/sharing", h.ApplyGoogleDriveSharing)
+					r.Delete("/google-drive", h.DisconnectGoogleDrive)
 					r.Put("/qoder", h.SaveQoderConnection)
 					r.Post("/qoder/check", h.CheckQoderConnection)
 					r.Post("/qoder/environments", h.ListQoderEnvironments)
@@ -2425,6 +2450,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements", h.CreateTaskSupplement)
 					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements/{commentId}/retry", h.RetryTaskSupplement)
 					r.Post("/rerun", h.RerunIssue)
+					r.Get("/google-drive/publications", h.ListIssueGoogleDrivePublications)
+					r.With(h.RequireTrigger).Post("/google-drive/publications/{runId}/retry", h.RequestGoogleDrivePublicationRetry)
 					r.Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
 					r.Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
 					r.Get("/task-runs", h.ListTasksByIssue)

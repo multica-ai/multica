@@ -52,6 +52,7 @@
     "weixin-bot-integration",
     "telegram-bot-integration",
     "github-integration",
+    "google-drive-integration",
     "vcs-integration",
     "---客戶端---",
     "desktop-app",

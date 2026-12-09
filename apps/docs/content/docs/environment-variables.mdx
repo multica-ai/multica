@@ -120,6 +120,17 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 | `GOOGLE_CLIENT_SECRET` | empty | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Must exactly match the callback URL in the Google Console |
 
+### Google Drive [#google-drive]
+
+Set these backend variables to enable workspace Drive connections. See [self-hosted setup](/google-drive-integration#self-hosted-setup).
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_ID` | empty | OAuth client ID of a Google Web application. |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_SECRET` | empty | OAuth client secret. Store it on the backend. |
+| `MULTICA_GOOGLE_DRIVE_REDIRECT_URI` | empty | Exact registered callback URL, such as `https://app.example.com/google-drive/callback`. |
+| `MULTICA_GOOGLE_DRIVE_SECRET_KEY` | empty | Persistent Base64-encoded 32-byte key for encrypting saved Drive credentials. Generate it once with `openssl rand -base64 32`. |
+
 ### Signup scope
 
 | Variable | Default | Description |

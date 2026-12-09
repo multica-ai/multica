@@ -155,6 +155,7 @@ export interface Project {
    * Optional because older servers do not send it. (MUL-7420)
    */
   workflow_id?: string | null;
+  google_drive_request_id?: string;
   /**
    * Set while the project is archived: hidden from default lists and pickers
    * and closed to new issues, otherwise intact. Orthogonal to `status`.
@@ -186,7 +187,7 @@ export interface CreateProjectRequest {
   workflow_id?: string | null;
   // Resources to attach in the same transaction as the project. Server returns
   // 4xx (and rolls back) if any one is invalid or duplicate.
-  resources?: CreateProjectResourceRequest[];
+  resources?: ProjectResourcePayload[];
 }
 
 export interface UpdateProjectRequest {
@@ -217,7 +218,7 @@ export interface ListProjectsResponse {
 //   - github_repo: cloud-side git checkout, ref = { url, ref?, default_branch_hint? }
 //   - local_directory: agent execution on a specific daemon,
 //     ref = { local_path, daemon_id, label?, execution_mode? }
-export type ProjectResourceType = "github_repo" | "local_directory";
+export type ProjectResourceType = "github_repo" | "local_directory" | "google_drive_folder";
 
 export interface GithubRepoResourceRef {
   url: string;
@@ -252,9 +253,16 @@ export interface LocalDirectoryResourceRef {
   execution_mode?: LocalDirectoryExecutionMode;
 }
 
+export interface GoogleDriveProjectResourceRef {
+  folder_id: string;
+  folder_name: string;
+  root_folder_id: string;
+}
+
 export type ProjectResourceRef =
   | GithubRepoResourceRef
   | LocalDirectoryResourceRef
+  | GoogleDriveProjectResourceRef
   | Record<string, unknown>;
 
 export interface ProjectResource {
@@ -269,12 +277,16 @@ export interface ProjectResource {
   created_by: string | null;
 }
 
-export interface CreateProjectResourceRequest {
-  resource_type: ProjectResourceType;
+interface ProjectResourcePayload {
+  resource_type: Exclude<ProjectResourceType, "google_drive_folder">;
   resource_ref: ProjectResourceRef;
   label?: string;
   position?: number;
 }
+
+export type CreateProjectResourceRequest = ProjectResourcePayload | {
+  resource_type: "google_drive_folder";
+};
 
 // resource_type is immutable server-side; partial-update payload mirrors that.
 // Sending only the field(s) you want to change is fine — the server merges

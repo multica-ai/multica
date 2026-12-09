@@ -6,6 +6,7 @@ import {
   Blocks,
   CreditCard,
   FolderGit2,
+  FolderOpen,
   Keyboard,
   KeyRound,
   ListPlus,
@@ -26,7 +27,7 @@ import {
 } from "@multica/ui/icons";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useFeatureEnabled } from "@multica/core/config";
+import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
@@ -44,6 +45,8 @@ import { TokensTab } from "./tokens-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
+import { GoogleDriveTab } from "./google-drive-tab";
+import { isDesktopShell } from "../../platform";
 import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
@@ -136,6 +139,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   const paths = useWorkspacePaths();
   const listCollapsed = useListColumnCollapsed();
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
+  const googleDriveAvailable = useConfigStore((state) => state.googleDriveAvailable);
   const billingEnabled = useFeatureEnabled(
     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
     false,
@@ -249,6 +253,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             entry("code", t(($) => $.page.tabs.code), FolderGit2, <CodeTab />, {
               adminOnly: true,
             }),
+            ...(googleDriveAvailable && !isDesktopShell()
+              ? [entry("google-drive", "Google Drive", FolderOpen, <GoogleDriveTab key={workspace?.id} />, { adminOnly: true })]
+              : []),
             entry(
               "channels",
               t(($) => $.page.tabs.channels),
