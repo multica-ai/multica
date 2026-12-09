@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "参照元には {{count}} 件の添付ファイルがあります。上限は 100 件です。",
     "error_attachment_size_limit": "参照元の添付ファイルは合計 {{size}} バイトです。上限は 500 MiB です。"
   },
+  "autopilot_origin": {
+    "triggered_by": "自動化 {{name}} によりトリガー",
+    "triggered_by_unknown": "自動化によりトリガー",
+    "source_schedule": "スケジュール",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 文字",
+    "includes_webhook_payload": "Webhook ペイロードあり",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "折りたたむ"
+  },
   "revision": {
     "conflict": "タスクまたはコメントが変更されました。最新版に更新したので、比較してからもう一度保存してください。",
     "compare_title": "タイトルが同時に変更されました。両方の内容を比較してください。",
@@ -649,6 +662,7 @@
   },
   "timeline": {
     "loading": "読み込み中...",
+    "load_failed": "アクティビティを読み込めませんでした。",
     "jump_to_latest": "最新に移動",
     "new_comments_other": "新しいコメント {{count}} 件",
     "quiet_runs_other": "が {{count}} 回実行、コメントなし",
@@ -813,16 +827,14 @@
     "pin": {
       "pin_action": "ピン留め",
       "unpin_action": "ピン留めを解除",
-      "limit_action": "ピン留めは最大 {{max}} 件",
       "pinned_marker": "ピン留め中",
       "pinned_by": "{{name}} がピン留め",
       "list_label": "ピン留めされたコメント",
-      "limit_reached": "1 つの Issue にピン留めできるコメントは最大 {{max}} 件です。先にいずれかを解除してください。",
       "pin_failed": "コメントをピン留めできませんでした",
       "unpin_failed": "ピン留めを解除できませんでした"
     },
     "recipient_steer": "現在の実行に追加",
-    "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。テキストのみ。",
+    "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。",
     "recipient_after_run": "この実行の後に開始",
     "recipient_after_run_desc": "現在の実行は止めず、終了後に新しい実行で扱います。",
     "recipient_restart": "停止してやり直す",
@@ -833,7 +845,6 @@
     "recipient_state_starting": "起動中",
     "recipient_state_queued": "待機中",
     "recipient_count_other": "{{count}} 個のエージェントが受け取ります",
-    "steer_attachment_notice": "進行中の実行に追加できるのはテキストのみです。ファイルを含むメッセージは実行終了後に処理されます。",
     "restart_send": "停止して送信",
     "restart_failed": "現在の実行を停止できませんでした。メッセージは送信されていません。",
     "reply_action": "返信",
@@ -857,7 +868,10 @@
       "find_action": "コメント内を検索",
       "locate_action": "コメントへ移動",
       "close_action": "閉じる"
-    }
+    },
+    "sending": "送信中...",
+    "retry_send": "再試行",
+    "discard_failed": "破棄"
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",
@@ -2131,5 +2145,15 @@
     "marker_notify": "すべて終了すると {{name}} に通知されます。",
     "marker_unavailable": "{{name}} は現在実行できないため、すべて終了しても自動では開始しません。",
     "marker_unassigned": "担当者がいないため、すべて終了しても自動では開始しません。"
+  },
+  "undo": {
+    "action": "元に戻す",
+    "failed": "変更を元に戻せませんでした",
+    "status_updated": "ステータスを更新しました",
+    "assignee_updated": "担当者を更新しました",
+    "priority_updated": "優先度を更新しました",
+    "project_updated": "プロジェクトを更新しました",
+    "issue_moved": "イシューを移動しました",
+    "issue_updated": "イシューを更新しました"
   }
 }

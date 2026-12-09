@@ -71,7 +71,7 @@ function SubmitButton({
   const isDisabled = !running && !!(disabled || loading || busy);
   const showReason = !running && isDisabled && !loading && disabledReason != null && disabledReason !== false;
   const iconLayerClass =
-    "col-start-1 row-start-1 flex items-center justify-center transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none";
+    "col-start-1 row-start-1 flex items-center justify-center transition-[opacity,transform] duration-150 ease-ui-out motion-reduce:transition-none";
 
   const button = (
     <Button

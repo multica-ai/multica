@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Palette, PanelLeft, Pin, Quote, Server, Sparkles, Target, Terminal, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Quote, Server, Sparkles, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -52,6 +52,274 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
   {
+    version: "0.14.3",
+    date: "2026-12-09",
+    highlights: [
+      {
+        id: "block-editing",
+        icon: Blocks,
+        hero: BLOCK_EDITING_HERO,
+        copy: {
+          en: {
+            title: "Write in blocks in issues, projects, and docs",
+            body: "Type / in an issue description, project overview, or doc to add a callout, toggle, or code block, and drag the handle beside a block to move it. Type # to link another issue.",
+          },
+          "zh-Hans": {
+            title: "任务、项目和文档都能按块编辑",
+            body: "在任务描述、项目概览或文档里输入 /，可插入提示块、折叠块或代码块；拖动内容块旁的手柄即可移动它。输入 # 可链接其他任务。",
+          },
+          "zh-Hant": {
+            title: "任務、專案和文件都能按區塊編輯",
+            body: "在任務描述、專案概覽或文件中輸入 /，可插入提示區塊、摺疊區塊或程式碼區塊；拖曳區塊旁的把手即可移動它。輸入 # 可連結其他任務。",
+          },
+          ja: {
+            title: "タスク、プロジェクト、ドキュメントをブロックで編集",
+            body: "タスクの説明、プロジェクトの概要、ドキュメントで / を入力すると、コールアウト、トグル、コードブロックを追加できます。ブロック横のハンドルをドラッグすると移動でき、# で別のタスクにリンクできます。",
+          },
+          ko: {
+            title: "태스크, 프로젝트, 문서를 블록으로 편집하기",
+            body: "태스크 설명, 프로젝트 개요, 문서에서 /를 입력해 콜아웃, 토글, 코드 블록을 추가하고, 블록 옆 핸들을 드래그해 옮기세요. #을 입력하면 다른 태스크를 연결할 수 있습니다.",
+          },
+          fr: {
+            title: "Écrivez en blocs dans les tâches, les projets et les documents",
+            body: "Tapez / dans la description d'une tâche, l'aperçu d'un projet ou un document pour ajouter un encadré, une section dépliable ou un bloc de code, et faites glisser la poignée d'un bloc pour le déplacer. Tapez # pour lier une autre tâche.",
+          },
+          es: {
+            title: "Escribe en bloques en tareas, proyectos y documentos",
+            body: "Escribe / en la descripción de una tarea, el resumen de un proyecto o un documento para añadir un aviso, un desplegable o un bloque de código, y arrastra el asa de un bloque para moverlo. Escribe # para enlazar otra tarea.",
+          },
+          ru: {
+            title: "Пишите блоками в задачах, проектах и документах",
+            body: "Введите / в описании задачи, обзоре проекта или документе, чтобы добавить выноску, спойлер или блок кода, и перетащите маркер рядом с блоком, чтобы его переместить. Введите #, чтобы сослаться на другую задачу.",
+          },
+          "pt-BR": {
+            title: "Escreva em blocos em tarefas, projetos e documentos",
+            body: "Digite / na descrição de uma tarefa, na visão geral de um projeto ou em um documento para adicionar um destaque, um bloco recolhível ou um bloco de código, e arraste a alça de um bloco para movê-lo. Digite # para vincular outra tarefa.",
+          },
+        },
+      },
+      {
+        id: "issue-undo",
+        icon: Undo2,
+        copy: {
+          en: {
+            title: "Undo changes to issues",
+            body: "After you change an issue's status, assignee, priority, or project, drag it on a board, or edit several at once, click Undo on the notice, or press Z while it shows.",
+          },
+          "zh-Hans": {
+            title: "撤销任务改动",
+            body: "修改任务的状态、负责人、优先级或项目，在看板上拖动任务，或批量编辑之后，趁提示还在时点「撤销」或按 Z 即可恢复。",
+          },
+          "zh-Hant": {
+            title: "復原任務變更",
+            body: "修改任務的狀態、負責人、優先順序或專案，在看板上拖曳任務，或批次編輯之後，趁提示還在時點「復原」或按 Z 即可還原。",
+          },
+          ja: {
+            title: "タスクの変更を元に戻す",
+            body: "タスクのステータス、担当者、優先度、プロジェクトを変えたり、ボードでドラッグしたり、まとめて編集したりしたあと、通知が出ている間に「元に戻す」を押すか Z キーを押します。",
+          },
+          ko: {
+            title: "태스크 변경 되돌리기",
+            body: "태스크의 상태, 담당자, 우선순위, 프로젝트를 바꾸거나 보드에서 드래그하거나 여러 개를 한 번에 편집한 뒤, 알림이 떠 있는 동안 '실행 취소'를 누르거나 Z를 누르세요.",
+          },
+          fr: {
+            title: "Annulez les changements sur les tâches",
+            body: "Après avoir changé le statut, l'assigné, la priorité ou le projet d'une tâche, l'avoir déplacée sur un tableau ou modifié plusieurs tâches à la fois, cliquez sur Annuler dans la notification, ou appuyez sur Z tant qu'elle est affichée.",
+          },
+          es: {
+            title: "Deshaz cambios en las tareas",
+            body: "Después de cambiar el estado, el responsable, la prioridad o el proyecto de una tarea, arrastrarla en un tablero o editar varias a la vez, haz clic en Deshacer en el aviso, o pulsa Z mientras se muestra.",
+          },
+          ru: {
+            title: "Отменяйте изменения задач",
+            body: "Изменили статус, исполнителя, приоритет или проект задачи, перетащили её на доске или отредактировали несколько задач сразу? Пока видно уведомление, нажмите «Отменить» или клавишу Z.",
+          },
+          "pt-BR": {
+            title: "Desfaça alterações em tarefas",
+            body: "Depois de mudar o status, o responsável, a prioridade ou o projeto de uma tarefa, arrastá-la em um quadro ou editar várias de uma vez, clique em Desfazer no aviso, ou pressione Z enquanto ele aparece.",
+          },
+        },
+      },
+      {
+        id: "desktop-tray",
+        icon: Monitor,
+        copy: {
+          en: {
+            title: "Check local runs from the menu bar",
+            body: "In the desktop app, click the Multica icon in the macOS menu bar or the Windows and Linux system tray to see runs in progress on this computer, jump to one, or start, restart, or stop the local daemon.",
+          },
+          "zh-Hans": {
+            title: "在菜单栏查看本地运行",
+            body: "在桌面端点击 macOS 菜单栏或 Windows、Linux 系统托盘里的 Multica 图标，可查看这台电脑上正在进行的运行并直接跳转，也能启动、重启或停止本地守护进程。",
+          },
+          "zh-Hant": {
+            title: "在選單列查看本地執行",
+            body: "在桌面端點選 macOS 選單列或 Windows、Linux 系統匣中的 Multica 圖示，可查看這台電腦上正在進行的執行並直接跳轉，也能啟動、重新啟動或停止本地守護程序。",
+          },
+          ja: {
+            title: "メニューバーからローカルの実行を確認",
+            body: "デスクトップアプリで、macOS のメニューバーか Windows・Linux のシステムトレイにある Multica アイコンをクリックすると、このコンピューターで進行中の実行を確認して移動したり、ローカルデーモンを起動・再起動・停止したりできます。",
+          },
+          ko: {
+            title: "메뉴 막대에서 로컬 실행 확인하기",
+            body: "데스크톱 앱에서 macOS 메뉴 막대나 Windows·Linux 시스템 트레이의 Multica 아이콘을 누르면, 이 컴퓨터에서 진행 중인 실행을 보고 바로 이동하거나 로컬 데몬을 시작, 재시작, 중지할 수 있습니다.",
+          },
+          fr: {
+            title: "Suivez les exécutions locales depuis la barre des menus",
+            body: "Dans l'app de bureau, cliquez sur l'icône Multica dans la barre des menus de macOS ou la zone de notification de Windows et Linux pour voir les exécutions en cours sur cet ordinateur, ouvrir l'une d'elles, ou démarrer, redémarrer ou arrêter le daemon local.",
+          },
+          es: {
+            title: "Consulta las ejecuciones locales desde la barra de menús",
+            body: "En la app de escritorio, haz clic en el icono de Multica en la barra de menús de macOS o en la bandeja del sistema de Windows y Linux para ver las ejecuciones en curso en este equipo, abrir una, o iniciar, reiniciar o detener el daemon local.",
+          },
+          ru: {
+            title: "Следите за локальными запусками из строки меню",
+            body: "В десктопном приложении нажмите значок Multica в строке меню macOS или в системном трее Windows и Linux, чтобы увидеть текущие запуски на этом компьютере, перейти к любому из них, а также запустить, перезапустить или остановить локальный демон.",
+          },
+          "pt-BR": {
+            title: "Acompanhe execuções locais pela barra de menus",
+            body: "No app desktop, clique no ícone do Multica na barra de menus do macOS ou na bandeja do sistema do Windows e do Linux para ver as execuções em andamento neste computador, abrir uma delas, ou iniciar, reiniciar ou parar o daemon local.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.14.2",
+    date: "2026-12-08",
+    highlights: [
+      {
+        id: "pinned-comments",
+        icon: Pin,
+        hero: PINNED_COMMENTS_HERO,
+        copy: {
+          en: {
+            title: "Pin the comments that matter",
+            body: "Open a comment's ⋯ menu or right-click it, then choose Pin to top. Up to three pinned comments sit at the top of Activity; click one to jump to it. Agents read them first.",
+          },
+          "zh-Hans": {
+            title: "置顶关键评论",
+            body: "在评论的 ⋯ 菜单或右键菜单中选择「置顶」。每个任务最多置顶三条，显示在「动态」顶部，点击即可跳到原评论。智能体也会先读这些评论。",
+          },
+          "zh-Hant": {
+            title: "置頂關鍵留言",
+            body: "在留言的 ⋯ 選單或右鍵選單中選擇「置頂」。每個任務最多置頂三則，顯示在「動態」頂部，點選即可跳到原留言。AI 代理也會先讀這些留言。",
+          },
+          ja: {
+            title: "大事なコメントをピン留め",
+            body: "コメントの ⋯ メニューか右クリックで「ピン留め」を選びます。1 つのタスクで最大 3 件が「アクティビティ」の上部に並び、クリックすると元のコメントに移動します。エージェントもまずピン留めされたコメントを読みます。",
+          },
+          ko: {
+            title: "중요한 댓글 고정하기",
+            body: "댓글의 ⋯ 메뉴나 오른쪽 클릭 메뉴에서 '상단에 고정'을 고르세요. 태스크마다 최대 3개가 '활동' 맨 위에 표시되고, 누르면 원래 댓글로 이동합니다. 에이전트도 고정된 댓글을 먼저 읽습니다.",
+          },
+          fr: {
+            title: "Épinglez les commentaires importants",
+            body: "Dans le menu ⋯ d'un commentaire ou d'un clic droit, choisissez Épingler en haut. Jusqu'à trois commentaires s'affichent en haut d'Activité ; cliquez sur l'un d'eux pour y aller. Les agents les lisent en premier.",
+          },
+          es: {
+            title: "Fija los comentarios importantes",
+            body: "En el menú ⋯ de un comentario o con clic derecho, elige Fijar arriba. Hasta tres comentarios quedan al principio de Actividad; haz clic en uno para ir a él. Los agentes los leen primero.",
+          },
+          ru: {
+            title: "Закрепляйте важные комментарии",
+            body: "В меню ⋯ комментария или по правому клику выберите «Закрепить наверху». До трёх комментариев показываются вверху раздела «Активность»; нажмите на любой, чтобы перейти к нему. Агенты читают их первыми.",
+          },
+          "pt-BR": {
+            title: "Fixe os comentários importantes",
+            body: "No menu ⋯ de um comentário ou com o botão direito, escolha Fixar no topo. Até três comentários ficam no topo de Atividade; clique em um para ir até ele. Os agentes os leem primeiro.",
+          },
+        },
+      },
+      {
+        id: "chat-issue-preview",
+        icon: PanelRight,
+        action: { kind: "route", to: (p) => p.chat() },
+        copy: {
+          en: {
+            title: "Preview issues without leaving chat",
+            body: "Hover an issue mentioned in a conversation and choose Preview, or Shift+Click it. It opens beside the chat, and J or K moves to the other issues the conversation mentions.",
+          },
+          "zh-Hans": {
+            title: "不离开聊天就能预览任务",
+            body: "把鼠标悬停在对话里提到的任务上，点「预览」，或按住 Shift 点击。任务会在聊天旁打开，按 J、K 可切换到对话里提到的其他任务。",
+          },
+          "zh-Hant": {
+            title: "不離開聊天就能預覽任務",
+            body: "將滑鼠懸停在對話中提到的任務上，點「預覽」，或按住 Shift 點選。任務會在聊天旁開啟，按 J、K 可切換到對話中提到的其他任務。",
+          },
+          ja: {
+            title: "チャットを離れずにタスクをプレビュー",
+            body: "会話で言及されたタスクにポインターを合わせて「プレビュー」を選ぶか、Shift キーを押しながらクリックします。チャットの横に開き、J / K で会話に出てくるほかのタスクに移れます。",
+          },
+          ko: {
+            title: "채팅을 떠나지 않고 태스크 미리보기",
+            body: "대화에 언급된 태스크에 포인터를 올리고 '미리보기'를 누르거나 Shift를 누른 채 클릭하세요. 채팅 옆에 열리고, J/K로 대화에 나온 다른 태스크로 이동할 수 있습니다.",
+          },
+          fr: {
+            title: "Prévisualisez une tâche sans quitter la discussion",
+            body: "Survolez une tâche mentionnée dans une conversation et choisissez Aperçu, ou faites Maj+clic dessus. Elle s'ouvre à côté de la discussion, et J ou K passent aux autres tâches mentionnées.",
+          },
+          es: {
+            title: "Previsualiza tareas sin salir del chat",
+            body: "Pasa el puntero sobre una tarea mencionada en una conversación y elige Vista previa, o haz Mayús+clic. Se abre junto al chat, y J o K te llevan a las demás tareas mencionadas.",
+          },
+          ru: {
+            title: "Просматривайте задачи, не выходя из чата",
+            body: "Наведите указатель на задачу, упомянутую в разговоре, и выберите «Предпросмотр» или нажмите на неё с Shift. Она откроется рядом с чатом, а J и K переключают на другие упомянутые задачи.",
+          },
+          "pt-BR": {
+            title: "Pré-visualize tarefas sem sair do chat",
+            body: "Passe o cursor sobre uma tarefa mencionada na conversa e escolha Pré-visualizar, ou use Shift+clique. Ela abre ao lado do chat, e J ou K levam às outras tarefas mencionadas.",
+          },
+        },
+      },
+      {
+        id: "bulk-agent-env",
+        icon: KeyRound,
+        action: { kind: "route", to: (p) => p.agents() },
+        copy: {
+          en: {
+            title: "Set environment variables on many agents",
+            body: "In Agents, select the agents, then choose Environment variables to set or remove the same variables on all of them. You see what changes for each agent before you apply.",
+          },
+          "zh-Hans": {
+            title: "一次给多个智能体设置环境变量",
+            body: "在「智能体」中选中要改的智能体，点「环境变量」，即可统一设置或删除相同的变量。应用前可以看到每个智能体会有哪些变化。",
+          },
+          "zh-Hant": {
+            title: "一次為多個 AI 代理設定環境變數",
+            body: "在「AI 代理」中選取要修改的 AI 代理，點「環境變數」，即可統一設定或刪除相同的變數。套用前可以看到每個 AI 代理會有哪些變化。",
+          },
+          ja: {
+            title: "複数のエージェントに環境変数をまとめて設定",
+            body: "「エージェント」で対象のエージェントを選び、「環境変数」から同じ変数をまとめて設定・削除できます。適用する前に、エージェントごとの変更内容を確認できます。",
+          },
+          ko: {
+            title: "여러 에이전트에 환경 변수 한 번에 설정하기",
+            body: "'에이전트'에서 원하는 에이전트를 선택한 뒤 '환경 변수'를 눌러 같은 변수를 한꺼번에 설정하거나 삭제하세요. 적용하기 전에 에이전트별로 무엇이 바뀌는지 볼 수 있습니다.",
+          },
+          fr: {
+            title: "Définissez des variables d'environnement sur plusieurs agents",
+            body: "Dans Agents, sélectionnez les agents, puis choisissez Variables d'environnement pour définir ou retirer les mêmes variables sur tous. Vous voyez ce qui change pour chaque agent avant d'appliquer.",
+          },
+          es: {
+            title: "Define variables de entorno en varios agentes",
+            body: "En Agentes, selecciona los agentes y elige Variables de entorno para definir o quitar las mismas variables en todos. Antes de aplicar, ves qué cambia en cada agente.",
+          },
+          ru: {
+            title: "Задавайте переменные окружения сразу нескольким агентам",
+            body: "В разделе «Агенты» выберите нужных агентов и нажмите «Переменные окружения», чтобы задать или удалить одни и те же переменные у всех. Перед применением видно, что изменится у каждого агента.",
+          },
+          "pt-BR": {
+            title: "Defina variáveis de ambiente em vários agentes",
+            body: "Em Agentes, selecione os agentes e escolha Variáveis de ambiente para definir ou remover as mesmas variáveis em todos. Antes de aplicar, você vê o que muda em cada agente.",
+          },
+        },
+      },
+    ],
+  },
+  {
     version: "0.14.0",
     date: "2026-12-02",
     highlights: [
@@ -95,7 +363,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           },
           "pt-BR": {
             title: "Escreva documentos com sua equipe e seus agentes",
-            body: "Clique em Documentos na barra lateral do app para guardar notas, decisões e procedimentos. Selecione um texto e escolha Comentar para discuti-lo, e mencione um agente com @ para pedir a edição.",
+            body: "Clique em Documentos na barra lateral do app para registrar anotações, decisões e procedimentos. Selecione um trecho e escolha Comentar para iniciar uma discussão. No comentário, mencione um agente com @ para pedir que ele faça a edição.",
           },
         },
       },

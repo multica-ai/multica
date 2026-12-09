@@ -26,12 +26,16 @@ import { MentionSchema } from "./mention";
 import { BlockMathSchema, InlineMathSchema } from "./math";
 import { ImageSchema } from "./image";
 import { SlashCommandSchema } from "./slash-command";
+import { CalloutSchema } from "./callout";
+import { ToggleContentSchema, ToggleSchema, ToggleSummarySchema } from "./toggle";
 
 export { FileCardSchema } from "./file-card";
 export { MentionSchema, mentionText } from "./mention";
 export { BlockMathSchema, InlineMathSchema } from "./math";
 export { ImageSchema } from "./image";
 export { SlashCommandSchema } from "./slash-command";
+export { CalloutSchema, CALLOUT_TONES, isCalloutTone, type CalloutTone } from "./callout";
+export { ToggleSchema, ToggleSummarySchema, ToggleContentSchema } from "./toggle";
 
 export const STARTER_KIT_OPTIONS: Partial<StarterKitOptions> = {
   // Every level Markdown can express. The Markdown parser keeps the source
@@ -99,6 +103,10 @@ export function createMarkdownSchemaExtensions(): AnyExtension[] {
     BlockMathSchema,
     InlineMathSchema,
     HighlightExtension,
+    CalloutSchema,
+    ToggleSchema,
+    ToggleSummarySchema,
+    ToggleContentSchema,
     Markdown.configure({ ...MARKDOWN_OPTIONS, marked: createMarkedInstance() }),
     FileCardSchema,
     MentionSchema,

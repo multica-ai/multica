@@ -1326,6 +1326,16 @@ type IssueLabel struct {
 	Description  string             `json:"description"`
 }
 
+type IssueNotifyCursor struct {
+	IssueID              pgtype.UUID        `json:"issue_id"`
+	WorkspaceID          pgtype.UUID        `json:"workspace_id"`
+	LastSettledCommentID pgtype.UUID        `json:"last_settled_comment_id"`
+	SettledAt            pgtype.Timestamptz `json:"settled_at"`
+	PendingSince         pgtype.Timestamptz `json:"pending_since"`
+	PendingCommentID     pgtype.UUID        `json:"pending_comment_id"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
 type IssuePrAutomation struct {
 	IssueID              pgtype.UUID        `json:"issue_id"`
 	WorkspaceID          pgtype.UUID        `json:"workspace_id"`
@@ -1836,6 +1846,7 @@ type ProjectFolder struct {
 	CreatorID   pgtype.UUID        `json:"creator_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	ParentID    pgtype.UUID        `json:"parent_id"`
 }
 
 type ProjectMember struct {

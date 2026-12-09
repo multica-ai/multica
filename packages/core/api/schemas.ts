@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { normalizeIssueStatusCategory } from "../issues/config/status";
 import type {
+  BatchAgentEnvResult,
+  BatchAgentEnvStatus,
+  BatchUpdateAgentEnvResponse,
   BatchIssueOutcome,
   BatchIssueResult,
   BatchUpdateIssuesResponse,
@@ -479,14 +482,23 @@ export const PRAutoCompleteSchema = z.object({
   target_status: z.string().optional().catch(undefined),
 }).loose();
 
+// Whether PRs can reach the workspace at all. Older backends omit it, and a
+// malformed block degrades to null like auto_complete.
+export const PRAutoLinkSchema = z.object({
+  active: z.boolean(),
+  reason: z.string().optional().catch(undefined),
+}).loose();
+
 export const IssuePullRequestsResponseSchema = z.object({
   pull_requests: z.array(GitHubPullRequestSchema).default([]),
   auto_complete: PRAutoCompleteSchema.nullable().optional().default(null).catch(null),
+  auto_link: PRAutoLinkSchema.nullable().optional().default(null).catch(null),
 }).loose();
 
 export const EMPTY_ISSUE_PULL_REQUESTS_RESPONSE: IssuePullRequestsResponse = {
   pull_requests: [],
   auto_complete: null,
+  auto_link: null,
 };
 
 // An action record from a newer server with an unknown action is dropped;
@@ -1711,6 +1723,14 @@ const IssueBlockerSchema = z.object({
   via: z.string(), closed: z.boolean(),
 });
 
+const IssueAutopilotOriginSchema = z.object({
+  autopilot_id: z.string().optional(),
+  autopilot_title: z.string().optional(),
+  trigger_source: z.string().optional(),
+  triggered_at: z.string().optional(),
+  webhook_event: z.string().optional(),
+}).loose();
+
 export const IssueSchema = z.object({
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
@@ -1778,6 +1798,8 @@ export const IssueSchema = z.object({
   // Detail-only and potentially large. A malformed additive field must not
   // erase an otherwise usable issue returned by a mixed-version server.
   source_context: IssueSourceContextSchema.optional().catch(undefined),
+  // Detail-only lightweight origin metadata for autopilot-created issues.
+  autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
 }).loose();
 
 export const ListIssuesResponseSchema = z.object({
@@ -4051,6 +4073,60 @@ export const BatchUpdateIssuesResponseSchema = z
 /** A batch response that failed validation: whatever was written is unknown. */
 export const UNCONFIRMED_BATCH_UPDATE: BatchUpdateIssuesResponse = { updated: 0, unconfirmed: true };
 
+const BATCH_AGENT_ENV_STATUSES: readonly string[] = [
+  "updated",
+  "unchanged",
+  "skipped",
+  "failed",
+] satisfies BatchAgentEnvStatus[];
+
+const envKeyList = z.array(z.string()).catch([]);
+
+// A status this client does not know is not a confirmed write: it reads as
+// skipped, never as updated.
+const BatchAgentEnvResultSchema = z
+  .object({
+    agent_id: z.string().min(1),
+    status: z.string(),
+    reason: z.string().optional().catch(undefined),
+    added: envKeyList.optional(),
+    overwritten: envKeyList.optional(),
+    removed: envKeyList.optional(),
+  })
+  .loose()
+  .transform(
+    (value): BatchAgentEnvResult => ({
+      agent_id: value.agent_id,
+      status: BATCH_AGENT_ENV_STATUSES.includes(value.status)
+        ? (value.status as BatchAgentEnvStatus)
+        : "skipped",
+      ...(value.reason !== undefined ? { reason: value.reason } : {}),
+      added: value.added ?? [],
+      overwritten: value.overwritten ?? [],
+      removed: value.removed ?? [],
+    }),
+  );
+
+export const BatchUpdateAgentEnvResponseSchema = z
+  .object({
+    dry_run: z.boolean().catch(false),
+    results: z.array(BatchAgentEnvResultSchema),
+  })
+  .loose()
+  .transform(
+    (value): BatchUpdateAgentEnvResponse => ({
+      dry_run: value.dry_run,
+      results: value.results,
+    }),
+  );
+
+/** A batch env response that failed validation: whatever was written is unknown. */
+export const UNCONFIRMED_BATCH_AGENT_ENV: BatchUpdateAgentEnvResponse = {
+  dry_run: false,
+  results: [],
+  unconfirmed: true,
+};
+
 const WorkspaceSubscriptionPriceSchema = (
   expected: "month" | "year",
 ) =>
@@ -4675,8 +4751,8 @@ export const EMPTY_REDEEM_DINGTALK_BINDING_TOKEN_RESPONSE: RedeemDingTalkBinding
 };
 
 // WeCom smart-bot ("智能机器人" / aibot) installation responses. `.loose()` so a
-// newer backend field never fails the parse on an older desktop build (see
-// CLAUDE.md → API Compatibility). Defaults are chosen so a malformed response
+// newer backend field never fails the parse on an older desktop build.
+// Defaults are chosen so a malformed response
 // degrades safely: `configured` defaults false (renders the "ask your operator"
 // state rather than a Connect dialog whose submit is guaranteed to fail), and a
 // missing `status` defaults to "revoked" rather than "active" so a broken read
@@ -5126,7 +5202,7 @@ export const IssueWakeupSummaryRowSchema = IssueWakeupSchema.pick({
   id: true, issue_id: true, agent_id: true, agent_name: true, kind: true, mode: true,
   event_types: true, filter_task_id: true, filter_agent_name: true, interval_seconds: true,
   filter_actor_type: true, filter_actor_id: true, filter_actor_name: true,
-  cron_expression: true, timezone: true, next_fire_at: true, condition: true,
+  cron_expression: true, timezone: true, next_fire_at: true, expires_at: true, condition: true,
 }).extend({ active_count: z.number().int().positive(), event_count: z.number().int().nonnegative() });
 
 export const WorkspaceWakeupPageSchema = z.object({

@@ -496,6 +496,14 @@
         "label": "回覆",
         "description": "聚焦目前任務的留言框。"
       },
+      "copyIssueLink": {
+        "label": "複製任務連結",
+        "description": "複製目前任務的可分享連結。"
+      },
+      "copyIssueId": {
+        "label": "複製任務編號",
+        "description": "複製目前任務編號（例如 MUL-123）。"
+      },
       "showShortcuts": {
         "label": "顯示快捷鍵",
         "description": "開啟快捷鍵列表，目前頁面相關的排在前面。"
@@ -602,6 +610,13 @@
         "list_clear": "取消選取",
         "editor_leave": "離開輸入框"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "列表下移",
+      "listMoveUp": "列表上移",
+      "listSelect": "列表選取",
+      "listPeek": "列表預覽",
+      "collectionSearch": "篩選列表"
     }
   },
   "chat": {
@@ -948,7 +963,7 @@
         "to_delete_title": "隨帳號一起刪除",
         "to_delete_hint": "這些工作區只有你一位成員。",
         "to_leave_title": "你將退出的工作區",
-        "to_leave_hint": "你在其中留下的內容會保留，顯示為\"已註銷使用者\"。",
+        "to_leave_hint": "你在其中留下的內容會保留，但作者處不再顯示你的名字。",
         "private_data": "你的私人對話、個人授權和 token 會被刪除。",
         "sign_out": "所有裝置都會退出登入。",
         "continue": "繼續",

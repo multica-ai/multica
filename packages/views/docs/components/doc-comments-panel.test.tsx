@@ -108,6 +108,12 @@ it("folds a discussion that is not selected to its first message and a reply cou
   expect(screen.queryByText("body of c2")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull();
 
+  const replyRing = thread.querySelector<HTMLElement>(".ring-card");
+  expect(replyRing).not.toBeNull();
+  expect(replyRing?.className).toContain("inline-flex");
+  expect(replyRing?.className).toContain("rounded-full");
+  expect(replyRing?.parentElement?.className).toContain("items-center");
+
   fireEvent.click(thread);
   expect(onActivate).toHaveBeenCalledWith("c1");
 });

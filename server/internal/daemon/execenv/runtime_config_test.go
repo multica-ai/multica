@@ -2696,7 +2696,9 @@ func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 			t.Fatalf("doc brief missing %q:\n%s", want, brief)
 		}
 	}
-	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting"} {
+	// "Read the doc and the whole discussion" lives only in the per-turn
+	// message, whose read steps carry the doc and discussion IDs.
+	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion"} {
 		if strings.Contains(brief, unwanted) {
 			t.Fatalf("doc brief must not contain %q", unwanted)
 		}

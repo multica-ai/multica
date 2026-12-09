@@ -71,6 +71,7 @@ vi.mock("@multica/core/issues/queries", () => ({
 // return for the current render.
 const queryState = vi.hoisted(() => ({
   data: undefined as unknown,
+  threadData: undefined as unknown,
   isLoading: false,
 }));
 
@@ -81,6 +82,8 @@ const cacheUpdates = vi.hoisted(() => ({
   invalidations: 0,
   cancellations: 0,
   isFetching: 0,
+  timelineCache: undefined as unknown,
+  threadCaches: [] as Array<[unknown, unknown]>,
 }));
 
 vi.mock("@tanstack/react-query", async () => {
@@ -90,7 +93,7 @@ vi.mock("@tanstack/react-query", async () => {
   return {
     ...actual,
     useQuery: (options: { queryKey: string[] }) => ({
-      data: options.queryKey.includes("thread") ? undefined : queryState.data,
+      data: options.queryKey.includes("thread") ? queryState.threadData : queryState.data,
       isLoading: options.queryKey.includes("thread") ? false : queryState.isLoading,
     }),
     useQueryClient: () => ({
@@ -102,7 +105,8 @@ vi.mock("@tanstack/react-query", async () => {
           ? (updater as (old: unknown) => unknown)(queryState.data)
           : updater;
       }),
-      getQueryData: vi.fn(),
+      getQueryData: vi.fn(() => cacheUpdates.timelineCache),
+      getQueriesData: vi.fn(() => cacheUpdates.threadCaches),
       cancelQueries: vi.fn(async () => {
         cacheUpdates.cancellations += 1;
       }),
@@ -123,6 +127,8 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));
 
+import { useCommentDraftStore, usePendingCommentsStore } from "@multica/core/issues/stores";
+import { registerReplyComposerFocus } from "../components/composer-focus";
 import { useIssueTimeline } from "./use-issue-timeline";
 
 describe("useIssueTimeline", () => {
@@ -134,11 +140,16 @@ describe("useIssueTimeline", () => {
     stableHandles.resolveMutateAsync.mockClear();
     stableHandles.toggleMutate.mockClear();
     queryState.data = [];
+    queryState.threadData = undefined;
     queryState.isLoading = false;
     cacheUpdates.last = null;
     cacheUpdates.invalidations = 0;
     cacheUpdates.cancellations = 0;
     cacheUpdates.isFetching = 0;
+    cacheUpdates.timelineCache = undefined;
+    cacheUpdates.threadCaches = [];
+    usePendingCommentsStore.getState().reset();
+    useCommentDraftStore.setState({ drafts: {} });
   });
 
   // CommentCard is wrapped in React.memo (perf fix for long timelines, see
@@ -680,5 +691,242 @@ describe("useIssueTimeline", () => {
 
     expect((cacheUpdates.last as Array<{ id: string }>).map((e) => e.id)).toEqual(["act-race"]);
     expect(cacheUpdates.invalidations).toBe(2);
+  });
+
+  it("replaces an optimistic comment reaction in place when WS reaction:added arrives", () => {
+    queryState.data = [
+      {
+        type: "comment",
+        id: "c-1",
+        author_type: "member",
+        author_id: "user-1",
+        content: "hello",
+        parent_id: null,
+        created_at: "2026-05-06T05:00:00Z",
+        updated_at: "2026-05-06T05:00:00Z",
+        revision: 1,
+        reactions: [
+          {
+            id: "optimistic-comment-reaction-1-👍",
+            comment_id: "c-1",
+            actor_type: "member",
+            actor_id: "user-1",
+            emoji: "👍",
+            created_at: "2026-05-06T05:00:01Z",
+          },
+        ],
+        attachments: [],
+      },
+    ];
+    renderHook(() => useIssueTimeline("issue-1", "user-1"));
+
+    const serverReaction = {
+      id: "rx-real-1",
+      comment_id: "c-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-05-06T05:00:02Z",
+    };
+
+    act(() => {
+      wsHandlers.get("reaction:added")!({
+        issue_id: "issue-1",
+        comment_revision: 2,
+        reaction: serverReaction,
+      });
+    });
+
+    const updated = cacheUpdates.last as Array<{ id: string; reactions: unknown[] }>;
+    expect(updated[0]?.reactions).toEqual([serverReaction]);
+  });
+
+  it("finds an existing reaction on a deep-linked comment loaded only in commentThread cache", async () => {
+    const existingReaction = {
+      id: "rx-thread-1",
+      comment_id: "c-thread",
+      actor_type: "member" as const,
+      actor_id: "user-1",
+      emoji: "👍",
+      created_at: "2026-05-06T05:00:01Z",
+    };
+    const mainComment = {
+      type: "comment" as const,
+      id: "c-main",
+      author_type: "member" as const,
+      author_id: "user-2",
+      content: "main timeline comment",
+      parent_id: null,
+      created_at: "2026-05-06T04:00:00Z",
+      updated_at: "2026-05-06T04:00:00Z",
+      reactions: [],
+      attachments: [],
+    };
+    const threadComment = {
+      id: "c-thread",
+      issue_id: "issue-1",
+      author_type: "member" as const,
+      author_id: "user-2",
+      content: "deep-linked thread comment",
+      type: "comment" as const,
+      parent_id: null,
+      created_at: "2026-05-06T03:00:00Z",
+      updated_at: "2026-05-06T03:00:00Z",
+      reactions: [existingReaction],
+      attachments: [],
+    };
+
+    queryState.data = [mainComment];
+    queryState.threadData = [threadComment];
+    // Main timeline cache is present and does NOT contain c-thread; only thread cache has it.
+    cacheUpdates.timelineCache = [mainComment];
+    cacheUpdates.threadCaches = [
+      [["issues", "timeline", "issue-1", "thread", "c-thread"], [threadComment]],
+    ];
+
+    const { result } = renderHook(() => useIssueTimeline("issue-1", "user-1", "c-thread"));
+
+    await act(async () => {
+      await result.current.toggleReaction("c-thread", "👍");
+    });
+
+    expect(stableHandles.toggleMutate).toHaveBeenCalledWith({
+      commentId: "c-thread",
+      emoji: "👍",
+      existing: existingReaction,
+      actorId: "user-1",
+    });
+  });
+
+  it("merges pending comments, deduplicates WS comment:created, and recovers failed comments via retry/edit/discard", async () => {
+    const pending = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Optimistic note",
+      createdAt: "2026-05-06T06:00:00Z",
+    });
+
+    queryState.data = [];
+    const { result, rerender } = renderHook(() => useIssueTimeline("issue-1", "user-1"));
+    expect(result.current.timeline).toHaveLength(1);
+    expect(result.current.timeline[0]?.id).toBe(pending.clientId);
+    expect(result.current.timeline[0]?.optimistic_status).toBe("pending");
+
+    // WS comment:created matches and hides the pending bubble so zero duplicates appear
+    const handler = wsHandlers.get("comment:created")!;
+    act(() => {
+      handler({
+        comment: {
+          id: "server-comment-1",
+          issue_id: "issue-1",
+          author_type: "member",
+          author_id: "user-1",
+          content: "Optimistic note",
+          parent_id: null,
+          created_at: "2026-05-06T06:00:00Z",
+          updated_at: "2026-05-06T06:00:00Z",
+          type: "comment",
+          reactions: [],
+          attachments: [],
+        },
+      });
+    });
+    queryState.data = cacheUpdates.last;
+    rerender();
+    expect(result.current.timeline.map((e) => e.id)).toEqual(["server-comment-1"]);
+
+    // Failed comment edit restores draft and removes failed bubble
+    const failed = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Failed message",
+      createdAt: "2026-05-06T06:05:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failed.clientId, "Offline");
+    });
+    expect(result.current.timeline.some((e) => e.id === failed.clientId && e.optimistic_status === "failed")).toBe(true);
+
+    act(() => {
+      result.current.editPendingComment(failed.clientId);
+    });
+    expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("Failed message");
+    expect(usePendingCommentsStore.getState().getById("issue-1", failed.clientId)).toBeUndefined();
+
+    // Failed comment retry re-calls createComment with the same clientId
+    const failedForRetry = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Retry payload",
+      createdAt: "2026-05-06T06:06:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failedForRetry.clientId, "500");
+    });
+    await act(async () => {
+      await result.current.retryPendingComment(failedForRetry.clientId);
+    });
+    expect(stableHandles.createMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "Retry payload",
+        clientId: failedForRetry.clientId,
+        authorId: "user-1",
+      }),
+    );
+
+    // Discard removes failed bubble
+    act(() => {
+      result.current.discardPendingComment(failedForRetry.clientId);
+    });
+    expect(usePendingCommentsStore.getState().getById("issue-1", failedForRetry.clientId)).toBeUndefined();
+
+    // Failed thread reply edit restores draft to reply:<issueId>:<rootId> and focuses the thread ReplyInput
+    queryState.data = [
+      {
+        type: "comment",
+        id: "root-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Root comment",
+        parent_id: null,
+        created_at: "2026-05-06T05:00:00Z",
+        updated_at: "2026-05-06T05:00:00Z",
+        reactions: [],
+        attachments: [],
+      },
+      {
+        type: "comment",
+        id: "reply-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "First reply",
+        parent_id: "root-1",
+        created_at: "2026-05-06T05:01:00Z",
+        updated_at: "2026-05-06T05:01:00Z",
+        reactions: [],
+        attachments: [],
+      },
+    ];
+    rerender();
+    const focusReplySpy = vi.fn();
+    const releaseReplyFocus = registerReplyComposerFocus("reply:issue-1:root-1", focusReplySpy);
+    const failedReply = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Failed reply text",
+      parentId: "reply-1",
+      createdAt: "2026-05-06T06:07:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failedReply.clientId, "Offline");
+    });
+    act(() => {
+      result.current.editPendingComment(failedReply.clientId);
+    });
+    releaseReplyFocus();
+
+    expect(useCommentDraftStore.getState().getDraft("reply:issue-1:root-1")).toBe("Failed reply text");
+    expect(focusReplySpy).toHaveBeenCalledTimes(1);
+    expect(usePendingCommentsStore.getState().getById("issue-1", failedReply.clientId)).toBeUndefined();
   });
 });

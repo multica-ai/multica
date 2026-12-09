@@ -422,7 +422,7 @@ export function applyChatSessionUpdatedToCache(
             ...("project_id" in payload ? { project_id: payload.project_id } : {}),
             pinned: payload.pinned ?? s.pinned,
             status: payload.status ?? s.status,
-            updated_at: payload.updated_at ?? s.updated_at,
+            updated_at: payload.updated_at || s.updated_at,
             ...(payload.status === "archived"
               ? { unread_count: 0, has_unread: false }
               : {}),
@@ -1241,16 +1241,18 @@ export function useRealtimeSync(
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task" && msg.type !== "task:progress") {
-        const payload = msg.payload as { issue_id?: unknown; doc_id?: unknown };
+        const payload = msg.payload as { issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown };
         const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
         const docId = typeof payload?.doc_id === "string" && payload.doc_id ? payload.doc_id : null;
+        const chatSessionId = typeof payload?.chat_session_id === "string" && payload.chat_session_id ? payload.chat_session_id : null;
         const wsId = getCurrentWsId();
         // A doc discussion run only changes that doc's run status.
         if (docId) {
           if (wsId) debouncedRefresh(`doc-task:${docId}`, () => {
             qc.invalidateQueries({ queryKey: docKeys.tasks(wsId, docId) });
           });
-        } else {
+        } else if (issueId || !chatSessionId) {
+          // A chat run belongs to no issue; only an unscoped event refreshes them all.
           const isTerminalTaskEvent =
             msg.type === "task:completed" ||
             msg.type === "task:failed" ||
@@ -1272,6 +1274,7 @@ export function useRealtimeSync(
               qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
               if (wsId) {
                 qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+                qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
               }
             });
           }
@@ -1395,7 +1398,12 @@ export function useRealtimeSync(
     // Personal; may belong to a workspace other than the open one.
     const unsubIssueUnreadChanged = ws.on("issue_unread:changed", (p) => {
       const { workspace_id } = p as IssueUnreadChangedPayload;
-      if (workspace_id) void refreshIssueUnread(qc, workspace_id);
+      if (workspace_id) {
+        void refreshIssueUnread(qc, workspace_id);
+        debouncedRefresh(`issue-wakeup-summaries:${workspace_id}`, () => {
+          qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", workspace_id] });
+        });
+      }
     });
 
     const unsubIssueAttachmentsChanged = ws.on("issue_attachments:changed", (p) => {
@@ -1580,8 +1588,16 @@ export function useRealtimeSync(
     });
 
     const unsubActivityCreated = ws.on("activity:created", (p) => {
-      const { issue_id } = p as ActivityCreatedPayload;
+      const { issue_id, entry } = p as ActivityCreatedPayload & { entry?: { action?: string } };
       if (issue_id) invalidateTimeline(issue_id);
+      if (entry?.action?.startsWith("wakeup_")) {
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          debouncedRefresh(`issue-wakeup-summaries:${wsId}`, () => {
+            qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
+          });
+        }
+      }
     });
 
     const unsubReactionAdded = ws.on("reaction:added", (p) => {

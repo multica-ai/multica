@@ -66,19 +66,75 @@ const (
 // soon answer 503 with Retry-After, and clients back off with jitter.
 var searchIndexBootstrapSlots = make(chan struct{}, 4)
 
-const searchIndexBootstrapWait = 2 * time.Second
+// searchIndexChangesSlots bounds the catch-ups one API process runs at once.
+// A catch-up is usually a handful of small rows, but every open client asks
+// for one after each burst of writes, and the pages it reads are held in
+// memory while they are encoded. A slot is taken before the read transaction
+// opens, so a caller waiting for one never holds a database connection.
+var searchIndexChangesSlots = make(chan struct{}, 16)
+
+// searchIndexOversizedSlots bounds the catch-up pages that carry one entity
+// larger than the page budget (descriptions and comments from before content
+// limits existed can be many MiB). Such a page is still served, alone, so the
+// cursor advances; callers that find both slots taken answer 503 at once
+// instead of waiting while their read transaction holds a connection.
+var searchIndexOversizedSlots = make(chan struct{}, 2)
+
+// searchIndexChangesPageBytes is the estimated text one catch-up page may
+// carry. Pages used to be bounded by entity count only, so a run of large
+// comments could put gigabytes into one response.
+var searchIndexChangesPageBytes int64 = 4 << 20
+
+// searchIndexEntityOverhead approximates the encoded fields around an entity's
+// text: ids, timestamps, status, labels, blockers.
+const searchIndexEntityOverhead = 1 << 10
+
+var searchIndexSlotWait = 2 * time.Second
+
+var errSearchIndexBusy = errors.New("search index is busy")
 
 func acquireSearchIndexBootstrapSlot(ctx context.Context) (release func(), ok bool) {
-	timer := time.NewTimer(searchIndexBootstrapWait)
+	return acquireSearchIndexSlot(ctx, searchIndexBootstrapSlots)
+}
+
+func acquireSearchIndexSlot(ctx context.Context, slots chan struct{}) (release func(), ok bool) {
+	timer := time.NewTimer(searchIndexSlotWait)
 	defer timer.Stop()
 	select {
-	case searchIndexBootstrapSlots <- struct{}{}:
-		return func() { <-searchIndexBootstrapSlots }, true
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
 	case <-timer.C:
 		return nil, false
 	case <-ctx.Done():
 		return nil, false
 	}
+}
+
+func tryAcquireSearchIndexSlot(slots chan struct{}) (release func(), ok bool) {
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
+	default:
+		return nil, false
+	}
+}
+
+// fitSearchIndexChangesPage keeps the longest prefix of changes whose estimated
+// encoded size fits the budget, and always the first change, so every catch-up
+// advances even past an entity larger than the budget. It returns the size of
+// what it kept and whether it dropped any. Each entity's stored size gets a
+// tenth more for JSON escaping and its encoded fields; the budget is an
+// estimate, not a hard cap on the encoded page.
+func fitSearchIndexChangesPage(changes []db.ListSearchIndexChangesRow, budget int64) ([]db.ListSearchIndexChangesRow, int64, bool) {
+	var total int64
+	for i, c := range changes {
+		size := c.StoredBytes + c.StoredBytes/10 + searchIndexEntityOverhead
+		if i > 0 && total+size > budget {
+			return changes[:i], total, true
+		}
+		total += size
+	}
+	return changes, total, false
 }
 
 func writeSearchIndexBusy(w http.ResponseWriter) {
@@ -482,18 +538,30 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 	if req.Limit > 0 {
 		limit = min(req.Limit, searchIndexChangesMaxLimit)
 	}
+	release, ok := acquireSearchIndexSlot(ctx, searchIndexChangesSlots)
+	if !ok {
+		if writeRequestCancellation(w, r, ctx.Err()) {
+			return
+		}
+		writeSearchIndexBusy(w)
+		return
+	}
+	defer release()
 
 	// Agents and other non-user callers have no per-user marker to check.
 	viewer, _ := util.ParseUUID(requestUserID(r))
 	var (
-		pruned        bool
-		accessChanged bool
-		target        = cur.Target
-		changes       []db.ListSearchIndexChangesRow
-		issues        []db.Issue
-		comments      []db.ListSearchIndexCommentsByIDsRow
-		projects      []db.Project
+		pruned           bool
+		accessChanged    bool
+		hasMore          bool
+		releaseOversized = func() {}
+		target           = cur.Target
+		changes          []db.ListSearchIndexChangesRow
+		issues           []db.Issue
+		comments         []db.ListSearchIndexCommentsByIDsRow
+		projects         []db.Project
 	)
+	defer func() { releaseOversized() }()
 	err = h.runSearchIndexRead(ctx, func(q *db.Queries) error {
 		var err error
 		if pruned, err = q.SearchIndexSinceIsPruned(ctx, cur.Since); err != nil || pruned {
@@ -530,6 +598,18 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 		}
 		if len(changes) > limit {
 			changes = changes[:limit]
+			hasMore = true
+		}
+		var pageBytes int64
+		var cut bool
+		changes, pageBytes, cut = fitSearchIndexChangesPage(changes, searchIndexChangesPageBytes)
+		hasMore = hasMore || cut
+		if pageBytes > searchIndexChangesPageBytes {
+			release, ok := tryAcquireSearchIndexSlot(searchIndexOversizedSlots)
+			if !ok {
+				return errSearchIndexBusy
+			}
+			releaseOversized = release
 		}
 		var issueIDs, commentIDs, projectIDs []pgtype.UUID
 		for _, c := range changes {
@@ -559,6 +639,10 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 		}
 		return nil
 	})
+	if errors.Is(err, errSearchIndexBusy) {
+		writeSearchIndexBusy(w)
+		return
+	}
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
@@ -661,10 +745,10 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	if n := len(changes); n == limit {
-		// A full page may have more behind it. Keep the target snapshot fixed
-		// until the keyset runs dry, then promote it to the next Since.
-		last := changes[n-1]
+	if hasMore {
+		// Keep the target snapshot fixed until the keyset runs dry, then
+		// promote it to the next Since.
+		last := changes[len(changes)-1]
 		resp.HasMore = true
 		resp.Cursor = encodeSearchIndexCursor(searchIndexCursor{
 			Since:     cur.Since,

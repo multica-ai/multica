@@ -648,3 +648,284 @@
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+
+/* ==========================================================================
+ * Callout blocks (GFM Alerts: > [!NOTE], [!IMPORTANT], [!TIP], [!WARNING], [!CAUTION])
+ * Soft tinted surface without a heavy left rail or forced uppercase header.
+ * Uses color-mix(in srgb, ..., transparent) so hues never shift against white/black.
+ * ========================================================================== */
+.rich-text-editor [data-node-view-wrapper].callout-node,
+.rich-text-editor .callout-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin: 0.625rem 0;
+  padding: 0.625rem 0.8125rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--surface-border);
+  background: var(--muted);
+}
+
+.dark .rich-text-editor [data-node-view-wrapper].callout-node,
+.dark .rich-text-editor .callout-node {
+  background: var(--surface);
+}
+
+.rich-text-editor .callout-node[data-tone="important"] {
+  background: color-mix(in srgb, var(--info) 8%, transparent);
+  border-color: color-mix(in srgb, var(--info) 22%, transparent);
+}
+.dark .rich-text-editor .callout-node[data-tone="important"] {
+  background: color-mix(in srgb, var(--info) 11%, transparent);
+  border-color: color-mix(in srgb, var(--info) 24%, transparent);
+}
+
+.rich-text-editor .callout-node[data-tone="tip"] {
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+  border-color: color-mix(in srgb, var(--success) 22%, transparent);
+}
+.dark .rich-text-editor .callout-node[data-tone="tip"] {
+  background: color-mix(in srgb, var(--success) 11%, transparent);
+  border-color: color-mix(in srgb, var(--success) 24%, transparent);
+}
+
+.rich-text-editor .callout-node[data-tone="warning"] {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+}
+.dark .rich-text-editor .callout-node[data-tone="warning"] {
+  background: color-mix(in srgb, var(--warning) 11%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 24%, transparent);
+}
+
+.rich-text-editor .callout-node[data-tone="caution"] {
+  background: color-mix(in srgb, var(--destructive) 8%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 22%, transparent);
+}
+.dark .rich-text-editor .callout-node[data-tone="caution"] {
+  background: color-mix(in srgb, var(--destructive) 11%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 24%, transparent);
+}
+
+.rich-text-editor .callout-icon-slot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.0625rem;
+  color: var(--muted-foreground);
+}
+
+.rich-text-editor .callout-node[data-tone="important"] .callout-icon-slot,
+.callout-tone-option[data-tone="important"] .callout-tone-option-icon {
+  color: var(--info);
+}
+
+.rich-text-editor .callout-node[data-tone="tip"] .callout-icon-slot,
+.callout-tone-option[data-tone="tip"] .callout-tone-option-icon {
+  color: var(--success);
+}
+
+.rich-text-editor .callout-node[data-tone="warning"] .callout-icon-slot,
+.callout-tone-option[data-tone="warning"] .callout-tone-option-icon {
+  color: color-mix(in srgb, var(--warning) 72%, var(--foreground));
+}
+.dark .rich-text-editor .callout-node[data-tone="warning"] .callout-icon-slot,
+.dark .callout-tone-option[data-tone="warning"] .callout-tone-option-icon {
+  color: var(--warning);
+}
+
+.rich-text-editor .callout-node[data-tone="caution"] .callout-icon-slot,
+.callout-tone-option[data-tone="caution"] .callout-tone-option-icon {
+  color: var(--destructive);
+}
+
+.callout-tone-option[data-tone="note"] .callout-tone-option-icon {
+  color: var(--muted-foreground);
+}
+
+.rich-text-editor .callout-icon-button,
+.rich-text-editor .callout-icon-static {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
+  color: inherit;
+}
+
+.rich-text-editor .callout-icon-button {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.rich-text-editor .callout-icon-button:hover {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.rich-text-editor .callout-content {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.rich-text-editor .callout-content > :first-child,
+.rich-text-editor .callout-content > [data-node-view-content-react] > :first-child {
+  margin-top: 0;
+}
+
+.rich-text-editor .callout-content > :last-child,
+.rich-text-editor .callout-content > [data-node-view-content-react] > :last-child {
+  margin-bottom: 0;
+}
+
+/* ==========================================================================
+ * Toggle blocks (<details> / <summary>)
+ * Frameless disclosure with rotating chevron & 1px left guide line.
+ * ========================================================================== */
+.rich-text-editor [data-node-view-wrapper].toggle-node {
+  display: block;
+  position: relative;
+  margin: 0.5rem 0;
+  padding-inline-start: 1.625rem;
+}
+
+.rich-text-editor .toggle-trigger {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.125rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.375rem;
+  border-radius: var(--radius-xs);
+  color: var(--faint-foreground);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rich-text-editor .toggle-trigger:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.rich-text-editor .toggle-node[data-open="true"] > .toggle-trigger {
+  color: var(--muted-foreground);
+}
+
+.rich-text-editor .toggle-chevron {
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.rich-text-editor .toggle-node[data-open="true"] > .toggle-trigger .toggle-chevron {
+  transform: rotate(90deg);
+}
+
+.rich-text-editor .toggle-inner > summary,
+.rich-text-editor .toggle-inner > [data-node-view-content-react] > summary {
+  display: block;
+  list-style: none;
+  font-weight: 500;
+  line-height: 1.55;
+  min-height: 1.5rem;
+  padding: 0.0625rem 0;
+  color: var(--foreground);
+}
+
+.rich-text-editor .toggle-inner > summary::marker,
+.rich-text-editor .toggle-inner > summary::-webkit-details-marker,
+.rich-text-editor .toggle-inner > [data-node-view-content-react] > summary::marker,
+.rich-text-editor .toggle-inner > [data-node-view-content-react] > summary::-webkit-details-marker {
+  display: none;
+}
+
+.rich-text-editor .toggle-inner > [data-type="toggle-content"],
+.rich-text-editor .toggle-inner > [data-node-view-content-react] > [data-type="toggle-content"] {
+  margin-top: 0.125rem;
+  margin-inline-start: -0.9375rem;
+  padding-inline-start: 0.9375rem;
+  border-inline-start: 1px solid var(--surface-border);
+}
+
+.rich-text-editor .toggle-node[data-open="false"] > .toggle-inner > [data-type="toggle-content"],
+.rich-text-editor .toggle-node[data-open="false"] > .toggle-inner > [data-node-view-content-react] > [data-type="toggle-content"] {
+  display: none;
+}
+
+.rich-text-editor .toggle-inner > [data-type="toggle-content"] > :first-child,
+.rich-text-editor .toggle-inner > [data-node-view-content-react] > [data-type="toggle-content"] > :first-child {
+  margin-top: 0;
+}
+
+.rich-text-editor .toggle-inner > [data-type="toggle-content"] > :last-child,
+.rich-text-editor .toggle-inner > [data-node-view-content-react] > [data-type="toggle-content"] > :last-child {
+  margin-bottom: 0;
+}
+
+/* Readonly <details> / <summary> in RichContent — mirrors the editor Toggle */
+.rich-text-editor details.toggle-readonly {
+  margin: 0.5rem 0;
+}
+
+.rich-text-editor details.toggle-readonly > summary.toggle-readonly-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  list-style: none;
+  cursor: pointer;
+  padding: 0.125rem 0.25rem 0.125rem 0;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  line-height: 1.55;
+  color: var(--foreground);
+  transition: background-color 120ms ease;
+}
+
+.rich-text-editor details.toggle-readonly > summary.toggle-readonly-summary:hover {
+  background: var(--surface-hover);
+}
+
+.rich-text-editor details.toggle-readonly > summary.toggle-readonly-summary::marker,
+.rich-text-editor details.toggle-readonly > summary.toggle-readonly-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rich-text-editor details.toggle-readonly > summary.toggle-readonly-summary .toggle-readonly-chevron-wrap {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.375rem;
+  margin-top: 0.0625rem;
+  color: var(--faint-foreground);
+}
+
+.rich-text-editor details.toggle-readonly[open] > summary.toggle-readonly-summary .toggle-readonly-chevron-wrap {
+  color: var(--muted-foreground);
+}
+
+.rich-text-editor details.toggle-readonly[open] > summary.toggle-readonly-summary .toggle-chevron {
+  transform: rotate(90deg);
+}
+
+.rich-text-editor details.toggle-readonly > .toggle-readonly-body {
+  margin: 0.125rem 0 0.25rem 0.625rem;
+  padding: 0.125rem 0 0.125rem 0.9375rem;
+  border-inline-start: 1px solid var(--surface-border);
+}
+
+.rich-text-editor details.toggle-readonly > .toggle-readonly-body > :first-child {
+  margin-top: 0;
+}
+
+.rich-text-editor details.toggle-readonly > .toggle-readonly-body > :last-child {
+  margin-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rich-text-editor .toggle-chevron {
+    transition: none;
+  }
+}

@@ -111,6 +111,15 @@ multica --debug login
 Se isso funcionar, defina `GODEBUG=tlsmlkem=0` permanentemente para o usuário que executa a CLI e o daemon — no Windows, execute `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` e abra um novo terminal — e depois reinicie o daemon ou o aplicativo Desktop. Aumentar `MULTICA_HTTP_TIMEOUT` não ajuda: ele não controla o handshake. A correção definitiva está na rede: atualize ou reconfigure o dispositivo ou software que descarta handshakes TLS fragmentados.
 
 </Accordion>
+<Accordion title={<>A CLI falha com <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+Comandos `multica`, inclusive os que os agentes executam, falham com `tls: failed to verify certificate: x509: certificate signed by unknown authority`, enquanto curl, git ou um navegador no mesmo computador conectam normalmente. Um proxy entre o computador e a API do Multica, como um proxy corporativo ou o proxy local que algumas ferramentas de código com IA colocam na frente dos próprios comandos, assina de novo o tráfego HTTPS com a própria autoridade certificadora (CA), e a CLI do Multica não confia nessa CA.
+
+No Windows e no macOS, a CLI e o daemon também confiam no arquivo de CA indicado em `SSL_CERT_FILE`, então ferramentas que publicam a CA do proxy ali, como o Antigravity CLI, funcionam sem configuração extra. Nos outros casos, defina `MULTICA_CA_BUNDLE` permanentemente com o caminho do arquivo PEM da CA para o usuário que executa a CLI e o daemon — no Windows, execute `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` e abra um novo terminal — e depois reinicie o daemon ou o aplicativo Desktop.
+
+O arquivo é confiável além do repositório de certificados do sistema, e a verificação de certificados continua ativa. O daemon repassa `MULTICA_CA_BUNDLE` às execuções, então a CLI chamada pelos agentes confia na mesma CA. Se o arquivo não existir ou não tiver nenhum certificado PEM, a CLI mostra um aviso e usa só o repositório do sistema.
+
+</Accordion>
 </Accordions>
 
 ## Execuções e ferramentas de código com IA

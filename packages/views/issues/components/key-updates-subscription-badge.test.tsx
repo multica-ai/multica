@@ -57,7 +57,7 @@ describe("KeyUpdatesSubscriptionBadge", () => {
     expect(screen.queryByRole("button", { name: "Key updates only" })).toBeNull();
   });
 
-  // Clickable chips use rounded-md (packages/ui/docs/button.md).
+  // Clickable chips use rounded-md (enforced by NO_ROUND_CONTROLS in packages/eslint-config/control-shape.js).
   it("uses the clickable chip radius", () => {
     renderBadge({ delivery: "key_updates" });
     const trigger = screen.getByRole("button", { name: "Key updates only" });

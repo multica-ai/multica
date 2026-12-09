@@ -16,7 +16,7 @@
 
 - 界面动效不超过 200ms。退场比进场短。
 - 不阻塞输入。动画过程中的点击按终点状态生效，动画从当前位置转向新目标。
-- 在 class 中写成 `ease-[cubic-bezier(0.23,1,0.32,1)]`；在 JavaScript 中使用常量。
+- 在 class 中写成 `ease-ui-out` / `ease-ui-in`（定义在 `packages/ui/styles/tokens.css`）；在 JavaScript 中使用常量。
 - Tailwind v4 中，`translate-*`、`scale-*` 和 `rotate-*` 写的是独立的 `translate`、`scale`、`rotate` 属性，不是 `transform`。手写过渡时要写出这些属性名，比如 `transition-[translate,opacity]`；写成 `transition-[transform,opacity]` 时它们会直接跳变。`transition` 和 `transition-transform` 已经包含这四个属性。3D 的 `rotate-x/y/z-*` 仍然走 `transform`。`pnpm check:ui-transitions` 会报出这类写错。
 
 ## 按交互类型的规则
@@ -26,7 +26,7 @@
 Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、HoverCard、Tooltip。
 
 - 进场：淡入，并朝触发元素从 95% 缩放到 100%（Sheet 从所在边滑入），100–150ms，`UI_EASE_OUT`。退场反向，时长不超过进场。
-- 直接使用 `packages/ui/components/ui/` 中的组件。Dialog 的时长和曲线在 `--dialog-*` token 中（见 `dialog.md`）；不要在调用处覆盖浮层动画。
+- 直接使用 `packages/ui/components/ui/` 中的组件。Dialog 的时长和曲线在 `--dialog-*` token 中（见 `packages/ui/styles/tokens.css`）；不要在调用处覆盖浮层动画。
 - 退场结束前保持内容挂载。不要用 `{open && …}` 包住弹层内容，也不要在关闭时卸载根组件；Base UI 的 Portal 会在退场后卸载。一次只渲染一个弹窗的宿主，要保留上一个弹窗及其数据，直到 `onOpenChangeComplete(false)`。
 - 退场期间，内容和数据也要保持不变。`open` 在退场第一帧就变为 false：不要把它传给数据 hook、查询的 `enabled` 或会重置状态的 effect，否则列表会被清空，面板在淡出过程中变矮。`open` 只用来停掉输入，比如键盘监听。`packages/views/search/search-command.tsx` 中的命令面板调用 `useRootModel(…, { active: true })`，由 Portal 在退场后卸载它。
 - 指针扫过工具栏时立即打开的 Tooltip 把动画时长归零来跳过动画（`data-[instant]:animation-duration-0`）。不要在退场动画播放中移除它（在可能于退场中途生效的状态上用 `animate-none`）：Base UI 会因此永远不卸载弹层，弹层一直留在屏幕上。
@@ -116,6 +116,8 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 - 动画期间不要每帧读布局：不要在 `onUpdate` 或 `requestAnimationFrame` 循环中调用 `getBoundingClientRect()`。在 layout effect 中量一次，然后在量好的值之间做动画。
 - 优先使用 `transform` 和 `opacity`。只对尺寸真正变化的容器做宽高动画。
 - 循环动效离开屏幕时暂停（`useRunAnimationVisibility`）。
+- 运行期间常驻的转圈（agent 运行、检查进行中、等待中的运行时）使用 `Spinner`，图标不是 `Loader2` 时传 `icon`。Chromium 不会把 `<svg>` 上的 transform 动画交给合成器，图标上的 `animate-spin` 每帧都要重绘；`Spinner` 改为旋转外层 HTML 元素。只在按钮请求进行中短暂出现的转圈，可以继续在图标上用 `animate-spin`。
+- 循环动画隐藏后要卸载。不要依赖 `transitionend` 来卸载：过渡根本没发生时不会触发该事件。
 
 ## 共享原语
 
@@ -138,6 +140,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 虚拟列表中的实时到达 | `useNewRunIds`、`useRunCommentMotion`、`useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | 变化的数字 | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
 | 复制确认 | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
+| 转圈图标 | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | 加载占位 | `.animate-skeleton` | `packages/ui/styles/base.css` |
 
 新增原语时在表中加一行，并让上面的规则指向它。

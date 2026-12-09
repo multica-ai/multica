@@ -51,9 +51,11 @@
     "./issues/wakeups": "./issues/wakeups.ts",
     "./issues/environments": "./issues/environments.ts",
     "./issues/mutations": "./issues/mutations.ts",
+    "./issues/undo": "./issues/undo.ts",
     "./issues/timeline-sort": "./issues/timeline-sort.ts",
     "./issues/comment-thread": "./issues/comment-thread.ts",
     "./issues/comment-deletion": "./issues/comment-deletion.ts",
+    "./issues/delegated-failure": "./issues/delegated-failure.ts",
     "./issues/pinned-comments": "./issues/pinned-comments.ts",
     "./issues/comment-trigger-outcomes": "./issues/comment-trigger-outcomes.ts",
     "./issues/run-steering": "./issues/run-steering.ts",
@@ -222,6 +224,7 @@
     "./skills/stores": "./skills/stores/index.ts",
     "./autopilots/stores": "./autopilots/stores/index.ts",
     "./runtimes/qoder": "./runtimes/qoder.ts",
+    "./undo": "./undo/index.ts",
     "./docs": "./docs/index.ts"
   },
   "dependencies": {

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -917,24 +916,11 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	metadataCtx, cancelMetadata := context.WithTimeout(ctx, attemptTimeout)
 	version, _ := detectCLIVersion(metadataCtx, runtimeCmd)
 	parsed, versionErr := parseSemver(version)
+	usesV2 := versionErr == nil && parsed.Major >= 2
 	var models []Model
-	if versionErr == nil && parsed.Major >= 2 {
-		// Use a private server so profile environment and cwd are inherited and
-		// discovery does not start a resident service. An explicitly selected
-		// server in the runtime prefix must still win.
-		if directory, err := os.Getwd(); err == nil {
-			query := url.Values{"location[directory]": {directory}}
-			args := []string{"api", "GET", "/api/model?" + query.Encode()}
-			server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
-			if server == "" && !standalone {
-				args = append(args, "--standalone")
-			}
-			cmd := runtimeCmd.exec(metadataCtx, args...)
-			hideAgentWindow(cmd)
-			if out, err := outputOwned(cmd, runtimeCmd.logger); err == nil {
-				models = parseOpenCodeV2Models(out)
-			}
-		}
+	var metadataIncomplete bool
+	if usesV2 {
+		models, metadataIncomplete = discoverOpenCodeV2Models(metadataCtx, runtimeCmd)
 	} else {
 		cmd := runtimeCmd.exec(metadataCtx, "models", "--verbose")
 		hideAgentWindow(cmd)
@@ -945,22 +931,29 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	metadataTimedOut := metadataCtx.Err() == context.DeadlineExceeded
 	cancelMetadata()
 	if len(models) > 0 {
-		return Catalog{Models: models}, nil
+		return Catalog{Models: models, Fallback: metadataIncomplete}, nil
 	}
 
 	// A timed-out metadata probe must not expire the plain listing.
 	fallbackCtx, cancelFallback := context.WithTimeout(ctx, attemptTimeout)
 	defer cancelFallback()
-	cmd := runtimeCmd.exec(fallbackCtx, "models")
+	args := []string{"models"}
+	if usesV2 && !parsed.lessThan(openCodeColdCatalogVersion) {
+		server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
+		if server == "" && !standalone {
+			args = append(args, "--standalone")
+		}
+	}
+	cmd := runtimeCmd.exec(fallbackCtx, args...)
 	hideAgentWindow(cmd)
 	out, _ := outputOwned(cmd, runtimeCmd.logger)
 	models = parseOpenCodeModels(string(out))
 	if len(models) == 0 {
-		return Catalog{Models: []Model{}}, nil
+		return Catalog{Models: []Model{}, Fallback: metadataIncomplete}, nil
 	}
-	// After a timeout, the plain IDs can populate the picker but cannot
-	// validate saved variants or replace an existing complete catalog.
-	return Catalog{Models: models, Fallback: metadataTimedOut}, nil
+	// V2's plain listing contains IDs only. It can't validate saved variants
+	// or replace an existing complete catalog, even if the API failed quickly.
+	return Catalog{Models: models, Fallback: usesV2 || metadataTimedOut}, nil
 }
 
 // OpenCode 2.x GET /api/model returns Location.response(Model.Info[]): an
@@ -976,10 +969,10 @@ func parseOpenCodeV2Models(output []byte) []Model {
 			} `json:"variants"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(output, &response); err != nil {
+	if err := json.Unmarshal(output, &response); err != nil || response.Data == nil {
 		return nil
 	}
-	var models []Model
+	models := make([]Model, 0, len(response.Data))
 	seen := make(map[string]bool)
 	for _, entry := range response.Data {
 		if entry.ID == "" || entry.ProviderID == "" {

@@ -766,8 +766,8 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			want: []string{
 				"## When to create a doc",
 				"Do not use Docs as a default destination for task output",
-				"belong on the\nissue, in your comment.",
-				"only when the user or task instructions\n  (issue, comment, or autopilot prompt) explicitly ask to create a workspace\n  doc",
+				"belong where\nyour task delivers its result: your issue comment, chat reply, doc\ndiscussion reply, or final output.",
+				"**Create a new doc or folder (`doc create`, `doc folder create`)** only when\n  the user or task instructions (issue, comment, or autopilot prompt)\n  explicitly ask for one.",
 				"Moves and folder commands do not take it",
 				"Prefer `doc edit` for a\ntargeted change",
 				"never retry the same body with a newer revision",

@@ -1,0 +1,346 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// turnSilenceMaxAge bounds how long an unsettled agent comment may wait for
+// other tasks or wakeups on the same issue before the sweeper force-settles it
+// (MUL-10815).
+const turnSilenceMaxAge = 60 * time.Minute
+
+func hasHumanMention(mentions []mention) bool {
+	for _, m := range mentions {
+		if m.Type == "member" || m.Type == "all" {
+			return true
+		}
+	}
+	return false
+}
+
+func isSquadResult(details []byte) bool {
+	if len(details) == 0 {
+		return false
+	}
+	var d map[string]any
+	if err := json.Unmarshal(details, &d); err != nil {
+		return false
+	}
+	return d[inbox.SquadResultDetail] == "true"
+}
+
+func withIssueNotifyLock(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, issueID pgtype.UUID, fn func(q *db.Queries) error) error {
+	if pool == nil {
+		return fn(queries)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	qtx := queries.WithTx(tx)
+	if err := qtx.LockIssueNotifyCursor(ctx, issueID); err != nil {
+		return err
+	}
+	if err := fn(qtx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func recordPendingAgentComment(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, workspaceID, issueID, commentID string) {
+	wsUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		return
+	}
+	issueUUID, err := util.ParseUUID(issueID)
+	if err != nil {
+		return
+	}
+	commentUUID, err := util.ParseUUID(commentID)
+	if err != nil {
+		return
+	}
+	if err := withIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error {
+		return q.RecordPendingAgentComment(ctx, db.RecordPendingAgentCommentParams{
+			IssueID:     issueUUID,
+			WorkspaceID: wsUUID,
+			CommentID:   commentUUID,
+		})
+	}); err != nil {
+		slog.Warn("turn settlement: record pending agent comment failed",
+			"issue_id", issueID, "comment_id", commentID, "error", err)
+	}
+}
+
+func markIssueCommentSettled(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, workspaceID, issueID, commentID string) {
+	wsUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		return
+	}
+	issueUUID, err := util.ParseUUID(issueID)
+	if err != nil {
+		return
+	}
+	commentUUID, err := util.ParseUUID(commentID)
+	if err != nil {
+		return
+	}
+	if err := withIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error {
+		return q.MarkIssueCommentSettled(ctx, db.MarkIssueCommentSettledParams{
+			IssueID:     issueUUID,
+			WorkspaceID: wsUUID,
+			CommentID:   commentUUID,
+		})
+	}); err != nil {
+		slog.Warn("turn settlement: mark comment settled failed",
+			"issue_id", issueID, "comment_id", commentID, "error", err)
+	}
+}
+
+// settleCompletedTask runs on task:completed. Under the Turn-Boundary model
+// (MUL-10815), agent comments authored inside a task (without @member/@all)
+// stay silent while the issue still has autonomous work in flight (another
+// active task on an online runtime, delegated failure recovery, or an active
+// continuation wakeup). Once the last in-flight work finishes, this settles
+// the turn once and delivers the final deliverable comment to quiet-mode
+// subscribers.
+func settleCompletedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, e events.Event) {
+	payload, ok := e.Payload.(map[string]any)
+	if !ok {
+		return
+	}
+	issueID, _ := payload["issue_id"].(string)
+	issueUUID, err := util.ParseUUID(issueID)
+	if err != nil {
+		return
+	}
+
+	var completedTask *db.AgentTaskQueue
+	if taskID, _ := payload["task_id"].(string); taskID != "" {
+		if taskUUID, parseErr := util.ParseUUID(taskID); parseErr == nil {
+			if t, lookupErr := queries.GetAgentTask(ctx, taskUUID); lookupErr == nil {
+				completedTask = &t
+			}
+		}
+	}
+	if completedTask != nil && service.HasWakeupCheckin(*completedTask) {
+		return
+	}
+
+	if _, _, err := trySettleIssueTurn(ctx, pool, queries, bus, e.WorkspaceID, issueUUID, completedTask, false); err != nil {
+		slog.Warn("turn settlement: settle completed task failed",
+			"issue_id", issueID, "error", err)
+	}
+}
+
+// trySettleIssueTurn serializes settlement on issueID with a per-issue
+// advisory lock, checks whether autonomous work is still active (unless
+// forceOverdue is true for the max-silence fallback), advances
+// issue_notify_cursor atomically, and publishes the settled final report
+// outside the transaction.
+func trySettleIssueTurn(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	queries *db.Queries,
+	bus *events.Bus,
+	workspaceID string,
+	issueID pgtype.UUID,
+	completedTask *db.AgentTaskQueue,
+	forceOverdue bool,
+) (settled *db.Comment, hadActiveWork bool, err error) {
+	wsUUID, parseErr := util.ParseUUID(workspaceID)
+	if parseErr != nil {
+		return nil, false, parseErr
+	}
+
+	var excludeTaskID pgtype.UUID
+	if completedTask != nil && completedTask.ID.Valid {
+		excludeTaskID = completedTask.ID
+	}
+
+	if err := withIssueNotifyLock(ctx, pool, queries, issueID, func(q *db.Queries) error {
+		if !forceOverdue {
+			active, activeErr := q.IssueHasActiveWork(ctx, db.IssueHasActiveWorkParams{
+				IssueID:       issueID,
+				ExcludeTaskID: excludeTaskID,
+			})
+			if activeErr != nil {
+				slog.Warn("turn settlement: active-work check failed; settling",
+					"issue_id", util.UUIDToString(issueID), "error", activeErr)
+			} else if active {
+				hadActiveWork = true
+				return nil
+			}
+		}
+
+		var cursor db.IssueNotifyCursor
+		hasCursor := false
+		if row, cursorErr := q.GetIssueNotifyCursor(ctx, issueID); cursorErr == nil {
+			cursor = row
+			hasCursor = true
+		} else if !errors.Is(cursorErr, pgx.ErrNoRows) {
+			return cursorErr
+		}
+
+		var settledRow *db.Comment
+		if hasCursor && cursor.LastSettledCommentID.Valid {
+			if row, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+				ID:          cursor.LastSettledCommentID,
+				WorkspaceID: wsUUID,
+			}); err == nil {
+				settledRow = &row
+			}
+		}
+
+		candidateID := selectSettlementCandidate(ctx, q, wsUUID, issueID, cursor, hasCursor, completedTask)
+		if !candidateID.Valid {
+			if hasCursor && cursor.PendingSince.Valid {
+				return q.ClearPendingIssueNotify(ctx, issueID)
+			}
+			return nil
+		}
+
+		comment, commentErr := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+			ID:          candidateID,
+			WorkspaceID: wsUUID,
+		})
+		if commentErr != nil {
+			if errors.Is(commentErr, pgx.ErrNoRows) && hasCursor && cursor.PendingSince.Valid {
+				return q.ClearPendingIssueNotify(ctx, issueID)
+			}
+			return commentErr
+		}
+
+		if commentCoveredByCursor(comment, cursor, hasCursor, settledRow) ||
+			comment.DeletedAt.Valid ||
+			comment.IssueID != issueID ||
+			comment.AuthorType != "agent" ||
+			comment.Type == "system" ||
+			hasHumanMention(parseMentions(comment.Content)) {
+			if hasCursor && cursor.PendingSince.Valid {
+				return q.ClearPendingIssueNotify(ctx, issueID)
+			}
+			return nil
+		}
+
+		if err := q.MarkIssueCommentSettled(ctx, db.MarkIssueCommentSettledParams{
+			IssueID:     issueID,
+			WorkspaceID: wsUUID,
+			CommentID:   comment.ID,
+		}); err != nil {
+			return err
+		}
+		settled = &comment
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+
+	if hadActiveWork || settled == nil {
+		return nil, hadActiveWork, nil
+	}
+
+	issue, issueErr := queries.GetIssue(ctx, issueID)
+	if issueErr != nil {
+		return settled, false, issueErr
+	}
+	commentID := util.UUIDToString(settled.ID)
+	details, _ := json.Marshal(map[string]string{
+		"comment_id":            commentID,
+		inbox.SquadResultDetail: "true",
+	})
+	author := events.Event{
+		Type:        "task:completed",
+		WorkspaceID: workspaceID,
+		ActorType:   "agent",
+		ActorID:     util.UUIDToString(settled.AuthorID),
+	}
+	notifySubscribers(ctx, queries, bus, util.UUIDToString(issue.ID), issue.Status, workspaceID, author,
+		nil, "new_comment", "info",
+		issue.Title, settled.Content,
+		details)
+	return settled, false, nil
+}
+
+// commentCoveredByCursor reports whether candidate has already been settled or
+// superseded by a newer settled comment (for example, a leader posting an
+// explicit @member report after a worker handoff, or a concurrent task
+// settling a newer comment before an older task finishes).
+func commentCoveredByCursor(candidate db.Comment, cursor db.IssueNotifyCursor, hasCursor bool, settledRow *db.Comment) bool {
+	if !hasCursor || !cursor.LastSettledCommentID.Valid {
+		return false
+	}
+	if candidate.ID == cursor.LastSettledCommentID {
+		return true
+	}
+	if settledRow != nil {
+		if candidate.CreatedAt.Time.Before(settledRow.CreatedAt.Time) {
+			return true
+		}
+		if candidate.CreatedAt.Time.Equal(settledRow.CreatedAt.Time) &&
+			util.UUIDToString(candidate.ID) <= util.UUIDToString(settledRow.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func selectSettlementCandidate(
+	ctx context.Context,
+	q *db.Queries,
+	workspaceID pgtype.UUID,
+	issueID pgtype.UUID,
+	cursor db.IssueNotifyCursor,
+	hasCursor bool,
+	completedTask *db.AgentTaskQueue,
+) pgtype.UUID {
+	if hasCursor && cursor.PendingCommentID.Valid {
+		return cursor.PendingCommentID
+	}
+
+	if completedTask == nil || !completedTask.ID.Valid {
+		return pgtype.UUID{}
+	}
+
+	// Fallback when no pending cursor row was written (for example a comment
+	// created prior to this migration or a test fixture that inserted comments
+	// directly without publishing comment:created). If the completing task
+	// posted its own comment, stop here even if that comment is already
+	// settled — never fall through to an earlier TriggerCommentID.
+	latest, err := q.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
+		IssueID:     issueID,
+		WorkspaceID: workspaceID,
+		TaskID:      completedTask.ID,
+	})
+	if err == nil {
+		return latest.ID
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return pgtype.UUID{}
+	}
+
+	if completedTask.IsLeaderTask && completedTask.TriggerCommentID.Valid {
+		if trigger, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+			ID:          completedTask.TriggerCommentID,
+			WorkspaceID: workspaceID,
+		}); err == nil && !trigger.DeletedAt.Valid && trigger.AuthorType == "agent" && trigger.AuthorID != completedTask.AgentID && trigger.IssueID == issueID {
+			return trigger.ID
+		}
+	}
+
+	return pgtype.UUID{}
+}

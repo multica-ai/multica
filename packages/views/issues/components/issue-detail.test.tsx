@@ -5167,6 +5167,47 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
   });
 
+  it("renders more than 3 pinned comments and keeps Pin to top enabled on unpinned comments", async () => {
+    const pinnedEntries: TimelineEntry[] = [1, 2, 3, 4].map((n) => ({
+      type: "comment",
+      id: `c-pinned-${n}`,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: `Pinned decision ${n}`,
+      parent_id: null,
+      pinned_at: `2026-01-18T0${n}:00:00Z`,
+      pinned_by_type: "member",
+      pinned_by_id: "user-1",
+      created_at: `2026-01-17T0${n}:00:00Z`,
+      updated_at: `2026-01-17T0${n}:00:00Z`,
+      comment_type: "comment",
+    }));
+    const unpinnedEntry: TimelineEntry = {
+      type: "comment",
+      id: "c-unpinned-5",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Fifth comment ready to pin",
+      parent_id: null,
+      created_at: "2026-01-17T05:00:00Z",
+      updated_at: "2026-01-17T05:00:00Z",
+      comment_type: "comment",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([...pinnedEntries, unpinnedEntry]);
+
+    renderIssueDetail();
+    const pinnedRegion = await screen.findByRole("region", { name: "Pinned comments" });
+    expect(within(pinnedRegion).getAllByRole("button")).toHaveLength(4);
+    for (let n = 1; n <= 4; n++) {
+      expect(within(pinnedRegion).getByRole("button", { name: new RegExp(`Pinned decision ${n}`) })).toBeInTheDocument();
+    }
+
+    const actionButtons = screen.getAllByRole("button", { name: "Comment actions" });
+    fireEvent.click(actionButtons[actionButtons.length - 1]!);
+    const pinItem = await screen.findByRole("menuitem", { name: "Pin to top" });
+    expect(pinItem).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   it("switches out of Activity filter and scrolls when jumping to an active run from the header chip", async () => {
     const activeTask: AgentTask = {
       id: "task-active-1", agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
@@ -5298,6 +5339,48 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(revealButton);
     await waitFor(() => expect(screen.getByText(/created this issue/i)).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
+  });
+
+  it("folds autopilot-generated descriptions by default and expands locally without saving", async () => {
+    const autopilotIssue: Issue = {
+      ...mockIssue,
+      description: "Automated PR patrol SOP.\n\n---\n*Autopilot run triggered at 2026-12-09 09:00 UTC.*",
+      autopilot_origin: {
+        autopilot_id: "ap-42",
+        autopilot_title: "PR risk patrol",
+        trigger_source: "webhook",
+        triggered_at: "2026-12-09T09:00:00Z",
+        webhook_event: "pull_request.opened",
+      },
+    };
+    mockApiObj.getIssue.mockResolvedValue(autopilotIssue);
+
+    const { container } = renderIssueDetail();
+
+    const expandButton = await screen.findByRole("button", { name: "Expand" });
+    const block = container.querySelector('[data-slot="autopilot-description-block"]');
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(screen.getByText("PR risk patrol")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Automation" })).toHaveAttribute(
+      "href",
+      "/test/autopilots/ap-42",
+    );
+
+    fireEvent.click(expandButton);
+    expect(block).toHaveAttribute("data-open", "true");
+    expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+  });
+
+  it("renders regular non-autopilot issues without the autopilot collapse container", async () => {
+    const { container } = renderIssueDetail();
+
+    await screen.findByDisplayValue("Add JWT auth to the backend");
+    expect(container.querySelector('[data-slot="autopilot-description-block"]')).toBeNull();
   });
 
 });

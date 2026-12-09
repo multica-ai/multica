@@ -21,6 +21,7 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { Agent, AgentTask } from "@multica/core/types";
 import {
@@ -672,14 +673,15 @@ function LiveTaskRow({
           isRunning ? "bg-brand/10" : "bg-muted",
         )}
       >
-        <Icon
-          className={cn(
-            "size-4",
-            cfg.color,
-            isRunning && "animate-spin motion-reduce:animate-none",
-          )}
-          aria-hidden="true"
-        />
+        {isRunning ? (
+          <Spinner
+            icon={Icon}
+            aria-hidden="true"
+            className={cn("size-4 motion-reduce:animate-none", cfg.color)}
+          />
+        ) : (
+          <Icon className={cn("size-4", cfg.color)} aria-hidden="true" />
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">

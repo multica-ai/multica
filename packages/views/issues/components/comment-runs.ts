@@ -1,5 +1,6 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { resolveRedirectedAnchorId } from "@multica/core/issues/delegated-failure";
 import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
 
 export interface CommentRun {
@@ -9,6 +10,17 @@ export interface CommentRun {
   anchorCommentId?: string;
   /** The comment already contains this run's reply; only append its activity. */
   hasReply: boolean;
+  /** Messages delivered to this run while it worked, in timeline order. */
+  steers?: readonly DeliveredSteer[];
+}
+
+/** A message that steered a running turn, placed where the run read it. */
+export interface DeliveredSteer {
+  id: string;
+  actorType: string;
+  actorId: string;
+  content: string;
+  deliveredAt: string;
 }
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
@@ -57,11 +69,14 @@ function isObsoleteCommentRun(task: AgentTask): boolean {
     && !task.dispatched_at && !task.started_at && !task.delivered_comment_ids?.length;
 }
 
+const EMPTY_ANCHOR_REDIRECTS: ReadonlyMap<string, string | null> = new Map();
+
 /** Anchor each run on its latest covered input; associate replies by task identity. */
 export function buildCommentRunView(
   tasks: readonly AgentTask[],
   timeline: readonly TimelineEntry[],
   previous = new Map<string, CommentRun[]>(),
+  anchorRedirects: ReadonlyMap<string, string | null> = EMPTY_ANCHOR_REDIRECTS,
 ): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[] } {
   // Quick create owns the issue's creation, not a turn inside the issue. The
   // backend links that task to the issue after success so it remains available
@@ -69,12 +84,18 @@ export function buildCommentRunView(
   const inlineTasks = tasks.filter((task) => task.kind !== "quick_create");
   const comments = new Map(timeline.filter((entry) => entry.type === "comment").map((entry) => [entry.id, entry]));
   const supplementalByTask = new Map<string, string[]>();
+  const steersByTask = new Map<string, DeliveredSteer[]>();
   for (const entry of comments.values()) {
     // One message can steer several turns; it is input to each of them.
     for (const receipt of commentSupplementReceipts(entry)) {
       const ids = supplementalByTask.get(receipt.task_id) ?? [];
       ids.push(entry.id);
       supplementalByTask.set(receipt.task_id, ids);
+      if (receipt.status !== "delivered" || !receipt.delivered_at) continue;
+      const steers = steersByTask.get(receipt.task_id) ?? [];
+      if (steers.at(-1)?.id === entry.id) continue;
+      steers.push({ id: entry.id, actorType: entry.actor_type, actorId: entry.actor_id, content: entry.content ?? "", deliveredAt: receipt.delivered_at });
+      steersByTask.set(receipt.task_id, steers);
     }
   }
   const timelineOrder = new Map(timeline.map((entry, index) => [entry.id, index]));
@@ -125,18 +146,26 @@ export function buildCommentRunView(
       const baseIds = !usesPlannedCoverage && source.delivered_comment_ids !== undefined
         ? source.delivered_comment_ids
         : [source.trigger_comment_id, ...(source.coalesced_comment_ids ?? [])];
-      const ids = [...new Set([
+      const rawIds = [
         ...baseIds,
         ...(source.supplement_comment_ids ?? []),
         ...(supplementalByTask.get(source.id) ?? []),
-      ])];
+      ];
+      const ids = [...new Set(
+        rawIds.flatMap((id) => {
+          if (!id) return [];
+          const resolved = resolveRedirectedAnchorId(id, anchorRedirects);
+          return resolved ? [resolved] : [];
+        }),
+      )];
       const candidates = ids.flatMap((id) => id && comments.has(id) ? [comments.get(id)!] : []);
       const latestCandidateId = () => [...candidates].sort((a, b) => b.created_at.localeCompare(a.created_at)
         || (timelineOrder.get(b.id) ?? -1) - (timelineOrder.get(a.id) ?? -1))[0]?.id;
+      const resolvedTriggerId = resolveRedirectedAnchorId(source.trigger_comment_id, anchorRedirects);
       // Task events can arrive before their comments. Preserve the intended
       // anchor even when it cannot be rendered yet; it is not an assignment.
-      anchorId = source.trigger_comment_id && ids.includes(source.trigger_comment_id)
-        ? source.trigger_comment_id
+      anchorId = resolvedTriggerId && ids.includes(resolvedTriggerId)
+        ? resolvedTriggerId
         : latestCandidateId() ?? ids.find((id) => !!id);
       // A same-thread batch answers its latest covered input: the comment its
       // reply hangs under and quotes when the two are apart (MUL-7628). Before
@@ -150,7 +179,7 @@ export function buildCommentRunView(
         && candidates.every((entry) => threadRoot(entry.id) === root)) {
         anchorId = latestCandidateId();
       }
-      const priorAnchor = priorAnchors.get(source.id);
+      const priorAnchor = resolveRedirectedAnchorId(priorAnchors.get(source.id), anchorRedirects);
       if (priorAnchor && ids.includes(priorAnchor) && candidates.length < ids.filter(Boolean).length) {
         // Realtime task metadata can arrive before a new trigger comment; keep
         // the existing visible slot in that window. If the prior slot itself
@@ -168,7 +197,7 @@ export function buildCommentRunView(
       parents.set(reply.id, anchorId);
     }
     placements.push({ task, commentId: reply?.id ?? anchorId,
-      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply });
+      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id) });
   }
   // Use the same projected tree for run grouping, replies, resolution, and navigation.
   const cyclic = new Set<string>();
@@ -205,7 +234,8 @@ export function buildCommentRunView(
   for (const [root, rows] of grouped) {
     const prior = previous.get(root);
     if (prior?.length === rows.length && rows.every((row, i) =>
-      row.task === prior[i]!.task && row.commentId === prior[i]!.commentId && row.anchorCommentId === prior[i]!.anchorCommentId && row.hasReply === prior[i]!.hasReply)) {
+      row.task === prior[i]!.task && row.commentId === prior[i]!.commentId && row.anchorCommentId === prior[i]!.anchorCommentId && row.hasReply === prior[i]!.hasReply
+      && sameSteers(row.steers, prior[i]!.steers))) {
       grouped.set(root, prior);
     }
   }
@@ -215,6 +245,14 @@ export function buildCommentRunView(
     runs: grouped,
     standaloneRuns: placements.filter((run) => !run.anchorCommentId),
   };
+}
+
+function sameSteers(a: readonly DeliveredSteer[] = [], b: readonly DeliveredSteer[] = []): boolean {
+  return a.length === b.length && a.every((steer, i) => {
+    const other = b[i]!;
+    return steer.id === other.id && steer.content === other.content && steer.deliveredAt === other.deliveredAt
+      && steer.actorType === other.actorType && steer.actorId === other.actorId;
+  });
 }
 
 /**
@@ -353,7 +391,9 @@ export function orderThreadWithRuns(
     if (!("task" in item)) return item;
     const reply = publishedReply(item, entryById);
     const anchor = item.anchorCommentId ? entryById.get(item.anchorCommentId) : undefined;
+    const isDelegatedRecovery = item.task.attribution?.evidence?.kind === "delegated_failure";
     const replyTo = anchor && anchor.id !== reply?.id && !isDeletedComment(anchor)
+      && !(isDelegatedRecovery && anchor.id === root.id)
       && anchor.id !== commentAbove(index, item) ? anchor : undefined;
     return { run: item, reply, replyTo };
   });

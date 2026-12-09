@@ -931,7 +931,7 @@ function ModifiedDot() {
 }
 
 const OPERATOR_SEGMENT_CLASS =
-  "h-6 flex-1 justify-center rounded-md px-3 py-0 text-caption text-muted-foreground focus:bg-background/60 data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden";
+  "h-6 flex-1 justify-center rounded-md px-3 py-0 text-caption text-muted-foreground focus:bg-background/60 data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:shadow-surface [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden";
 
 /** "Is" / "is not" for one dimension, heading its submenu. Radio items keep
  *  it in the menu's keyboard order; the selection below is left as it is. */
@@ -2169,7 +2169,7 @@ export function IssueDisplayControls({
                           transition={viewToggleTransition}
                           aria-hidden="true"
                           data-slot="view-toggle-indicator"
-                          className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-sm"
+                          className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
                         />
                       )}
                       <Icon className="relative z-10 size-4" />

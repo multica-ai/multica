@@ -48,6 +48,12 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "プライバシーポリシー — Multica",
       ogDescription: "Multica が個人情報をどのように収集、利用、保護するか。",
     },
+    terms: {
+      title: "利用規約",
+      description: "multica.ai でホストされている Multica サービスの利用に適用される規約。",
+      ogTitle: "利用規約 — Multica",
+      ogDescription: "ホスト型の Multica サービスの利用に適用される規約。",
+    },
   },
   site: {
     nav: {
@@ -70,6 +76,7 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       security: "セキュリティ",
       licensing: "ライセンス",
       privacy: "プライバシー",
+      terms: "利用規約",
     },
     header: {
       home: "Multica ホーム",

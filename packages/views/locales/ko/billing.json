@@ -36,7 +36,9 @@
       "add_seats": "좌석 추가",
       "cancel": "취소",
       "continue_to_stripe": "Stripe로 이동",
-      "check_status": "상태 확인"
+      "check_status": "상태 확인",
+      "billing_and_invoices": "청구 및 인보이스",
+      "compare_plans": "요금제 비교"
     },
     "errors": {
       "action_title": "결제 작업 실패",
@@ -93,7 +95,11 @@
       "plan_change_confirming": "{{plan}}(으)로 전환하는 중입니다. Stripe의 확인을 기다리고 있으며, 확인될 때까지 좌석과 요금제를 변경할 수 없습니다.",
       "plan_change_unresolved": "{{plan}}(으)로의 전환을 확인할 수 없습니다. 지원팀에 문의하세요. 해결될 때까지 좌석과 요금제를 변경할 수 없습니다.",
       "plan_change_state_confirming": "확인 중",
-      "plan_change_state_unresolved": "지원 필요"
+      "plan_change_state_unresolved": "지원 필요",
+      "title_with_seats": "구독 및 좌석",
+      "renews_on": "{{date}} 갱신",
+      "ends_on": "{{date}} 종료",
+      "dashboard_history_meta": "분석 기록 {{days}}일"
     },
     "upgrade": {
       "title": "업그레이드",
@@ -111,19 +117,24 @@
       "recommended": "추천",
       "features": {
         "pro_members": "멤버 수 무제한",
+        "pro_guests": "멤버당 게스트 최대 5명",
         "pro_autopilots": "멤버당 매월 자동화 실행 1,000회",
+        "pro_app_calls": "멤버당 매월 앱 호출 500회",
         "pro_storage": "멤버당 첨부 파일 저장 공간 10GB",
         "pro_dashboard": "90일 분석 기록",
         "business_everything": "Pro의 모든 기능",
         "business_access": "비공개 프로젝트와 멤버별 접근 권한",
         "business_apps": "팀 앱 계정",
-        "business_autopilots": "멤버당 매월 자동화 실행 3,000회"
+        "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
+        "business_app_calls": "멤버당 매월 앱 호출 1,500회",
+        "business_storage": "멤버당 첨부 파일 저장 공간 100GB",
+        "business_dashboard": "365일 분석 기록"
       }
     },
     "management": {
       "title": "구독 관리",
       "description": "결제 수단, 청구서, 구독 취소.",
-      "portal": "Stripe Billing Portal",
+      "portal": "청구 및 인보이스",
       "portal_unavailable": "이 워크스페이스에서 사용할 수 있는 Stripe Billing Portal이 없습니다."
     },
     "limits": {
@@ -159,7 +170,10 @@
       "addon_buy": "추가 구매 · {{price}} / {{runs}}회",
       "addon_buy_fallback": "실행 횟수 추가 구매",
       "dashboard_history": "분석 조회 기간",
-      "dashboard_history_days": "최근 {{days}}일"
+      "dashboard_history_days": "최근 {{days}}일",
+      "app_calls_by_member_toggle": "멤버별 ({{count}})",
+      "app_calls_total": "총 {{total}}회",
+      "addon_buy_compact": "추가 구매 · {{price}}"
     },
     "seats": {
       "title": "좌석",
@@ -184,7 +198,11 @@
       "members_over_capacity_description": "이 워크스페이스에는 멤버가 {{actual}}명이지만 구매한 좌석은 {{purchased}}개입니다. 더 초대하기 전에 좌석을 추가하거나 멤버를 제거하세요.",
       "occupancy_over_capacity_description": "이 워크스페이스는 구매한 좌석 {{purchased}}개에 대해 {{occupied}}개를 점유하고 있습니다(멤버 {{members}}명, 대기 중인 초대 {{reserved}}건). 더 초대하기 전에 좌석을 추가하거나 멤버를 제거하거나 대기 중인 초대를 취소하세요.",
       "updated": "좌석 구매를 제출했습니다",
-      "available_help": "사용 가능한 좌석 계산 방법"
+      "available_help": "사용 가능한 좌석 계산 방법",
+      "agents_free": "에이전트는 좌석을 차지하지 않습니다.",
+      "occupied_summary": "{{occupied}} / {{purchased}} 사용 중",
+      "pending_short": "대기 중 초대 {{count}}",
+      "available_short": "사용 가능 {{count}}"
     },
     "seat_purchase": {
       "title": "좌석 추가",
@@ -256,6 +274,12 @@
       "role_member": "멤버",
       "send": "초대 보내기",
       "discard": "버리기"
+    },
+    "compare": {
+      "title": "요금제 비교",
+      "description": "모든 요금제에서 에이전트와 런타임은 무제한이며 좌석을 차지하지 않습니다.",
+      "current_badge": "현재 요금제",
+      "active_plan": "사용 중"
     }
   },
   "return_page": {
@@ -349,23 +373,23 @@
       "guests": {
         "name": "게스트",
         "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Pro 또는 Business가 필요합니다."
-      }
+      },
+      "toggle": "체험 종료 후 안내"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "멤버 기준 요금, 에이전트와 런타임은 무제한",
-    "intro": "Multica Cloud에 Free, Pro, Business 세 가지 요금제가 생겼습니다. 에이전트, 런타임, 직접 시작한 실행은 모든 요금제에서 무제한입니다.",
-    "trial_title_other": "{{workspace}}에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
-    "trial_title_without_name_other": "이 워크스페이스에서 Business를 {{count}}일 동안 무료로 체험할 수 있습니다",
-    "trial_body": "카드가 필요 없습니다. 비공개 프로젝트, 멤버 단위 접근 권한, 팀 앱 계정을 바로 쓸 수 있습니다.",
-    "unchanged_title": "지금은 아무것도 바뀌지 않습니다",
-    "unchanged_body": "지금은 한도를 집계만 하고 제한하지 않습니다.",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Multica 요금제를 소개합니다",
+    "subtitle": "이 워크스페이스는 Free 요금제입니다. 에이전트와 런타임은 계속 무제한입니다.",
+    "trial_title_other": "Business {{count}}일 무료 체험",
+    "trial_body": "카드가 필요 없습니다. 비공개 프로젝트와 멤버 단위 접근 권한이 포함됩니다.",
+    "unchanged_title": "아직 한도가 적용되지 않습니다",
+    "unchanged_body": "이 워크스페이스는 이전과 똑같이 쓸 수 있습니다.",
     "enforced_title": "Free 한도가 적용됩니다",
-    "enforced_body": "적용 중인 Free 한도를 넘으면 워크스페이스를 업그레이드할 때까지 더 추가할 수 없습니다.",
-    "discount_title_first_year": "출시 혜택: 첫해 {{percent}}% 할인",
-    "discount_title_yearly": "출시 혜택: {{percent}}% 할인",
-    "discount_body": "{{date}} 전에 Pro 또는 Business를 연간 결제로 구독하세요.",
+    "enforced_body": "한도를 넘으면 업그레이드해야 더 추가할 수 있습니다.",
+    "discount_title_first_year": "첫해 {{percent}}% 할인",
+    "discount_title_yearly": "{{percent}}% 할인",
+    "discount_body": "연간 결제, {{date}} 전까지.",
     "view_plans": "요금제 보기",
     "later": "나중에",
     "start": "Business 체험 시작",

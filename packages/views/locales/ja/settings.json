@@ -496,6 +496,14 @@
         "label": "返信",
         "description": "開いているタスクのコメント欄にフォーカスします。"
       },
+      "copyIssueLink": {
+        "label": "タスクのリンクをコピー",
+        "description": "タスクの共有リンクをコピーします。"
+      },
+      "copyIssueId": {
+        "label": "タスク ID をコピー",
+        "description": "タスクの識別子（例: MUL-123）をコピーします。"
+      },
       "showShortcuts": {
         "label": "キーボードショートカットを表示",
         "description": "ショートカットの一覧を開きます。今のページのものが先頭です。"
@@ -602,6 +610,13 @@
         "list_clear": "選択を解除",
         "editor_leave": "入力欄から出る"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "下へ移動（リスト）",
+      "listMoveUp": "上へ移動（リスト）",
+      "listSelect": "選択（リスト）",
+      "listPeek": "プレビュー（リスト）",
+      "collectionSearch": "リストを絞り込む"
     }
   },
   "chat": {
@@ -948,7 +963,7 @@
         "to_delete_title": "アカウントと一緒に削除",
         "to_delete_hint": "メンバーがあなただけのワークスペースです。",
         "to_leave_title": "退出するワークスペース",
-        "to_leave_hint": "そこに書いた内容は残り、\"削除済みユーザー\"として表示されます。",
+        "to_leave_hint": "そこに書いた内容は残りますが、作成者としてあなたの名前は表示されなくなります。",
         "private_data": "プライベートなチャット、個人の認可、トークンは削除されます。",
         "sign_out": "すべてのデバイスからログアウトされます。",
         "continue": "続行",

@@ -130,8 +130,8 @@ function ProgressSummary({ progress }: { progress: ProjectProgress }) {
         role="img"
         aria-label={legend.map((item) => `${item.label} ${item.count}`).join(", ")}
       >
-        <div className="h-full bg-info transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none" style={{ width: share(progress.completed) }} />
-        <div className="h-full bg-warning transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none" style={{ width: share(progress.started) }} />
+        <div className="h-full bg-info transition-[width] duration-200 ease-ui-out motion-reduce:transition-none" style={{ width: share(progress.completed) }} />
+        <div className="h-full bg-warning transition-[width] duration-200 ease-ui-out motion-reduce:transition-none" style={{ width: share(progress.started) }} />
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted-foreground">
         {legend.map((item) => (
@@ -342,7 +342,7 @@ function BreakdownRow({
       </span>
       <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
         <span
-          className="block h-full rounded-full bg-info transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+          className="block h-full rounded-full bg-info transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
           style={{ width: `${scope > 0 ? (completed / scope) * 100 : 0}%` }}
         />
       </span>

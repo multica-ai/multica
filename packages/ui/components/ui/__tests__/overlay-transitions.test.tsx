@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from "../alert-dialog";
@@ -33,7 +35,37 @@ function expectAnimationOnlyDuration(classes: string[], expected: string[]) {
   expect(classes).not.toContain("transition-none");
 }
 
-describe("keyframe-animated Base UI overlays", () => {
+function expectInterruptiblePopupTransition(classes: string[]) {
+  expect(classes).toContain("transition-[opacity,scale,translate]");
+  expect(classes).toContain("duration-150");
+  expect(classes).toContain("ease-ui-out");
+  expect(classes).toContain("data-ending-style:duration-100");
+  expect(classes).toContain("data-ending-style:ease-ui-in");
+  expect(classes).toContain("motion-reduce:transition-none");
+  expect(classes).toContain("data-starting-style:opacity-0");
+  expect(classes).toContain("data-starting-style:scale-95");
+  expect(classes).toContain("data-ending-style:opacity-0");
+  expect(classes).toContain("data-ending-style:scale-95");
+  expect(classes).not.toContain("data-open:animate-in");
+  expect(classes).not.toContain("data-closed:animate-out");
+}
+
+describe("Dialog motion tokens", () => {
+  it("keeps dialog exit shorter than enter and uses UI_EASE_IN on exit", () => {
+    const css = readFileSync(resolve(__dirname, "../../../styles/tokens.css"), "utf8");
+    const enterMs = Number(css.match(/--dialog-enter-duration:\s*(\d+)ms/)?.[1]);
+    const exitMs = Number(css.match(/--dialog-exit-duration:\s*(\d+)ms/)?.[1]);
+    expect(enterMs).toBe(150);
+    expect(exitMs).toBe(100);
+    expect(exitMs).toBeLessThan(enterMs);
+    expect(css).toContain("--dialog-enter-easing: cubic-bezier(0.23, 1, 0.32, 1);");
+    expect(css).toContain("--dialog-exit-easing: cubic-bezier(0.4, 0, 1, 1);");
+    expect(css).toContain("--ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);");
+    expect(css).toContain("--ease-ui-in: cubic-bezier(0.4, 0, 1, 1);");
+  });
+});
+
+describe("keyframe-animated Base UI dialogs", () => {
   it("uses animation-duration tokens on Dialog overlay and content", () => {
     render(
       <Dialog open>
@@ -79,17 +111,19 @@ describe("keyframe-animated Base UI overlays", () => {
     expectAnimationOnlyDuration(slotClasses("alert-dialog-overlay"), expected);
     expectAnimationOnlyDuration(slotClasses("alert-dialog-content"), expected);
   });
+});
 
-  it("uses animation-duration-100 on Popover content", () => {
+describe("Base UI interruptible popup transitions", () => {
+  it("uses starting/ending-style CSS transitions on Popover content", () => {
     render(
       <Popover open>
         <PopoverContent>Body</PopoverContent>
       </Popover>,
     );
-    expectAnimationOnlyDuration(slotClasses("popover-content"), ["animation-duration-100"]);
+    expectInterruptiblePopupTransition(slotClasses("popover-content"));
   });
 
-  it("uses animation-duration-100 on DropdownMenu content and sub-content", () => {
+  it("uses starting/ending-style CSS transitions on DropdownMenu content and sub-content", () => {
     render(
       <DropdownMenu open>
         <DropdownMenuContent>
@@ -102,11 +136,11 @@ describe("keyframe-animated Base UI overlays", () => {
         </DropdownMenuContent>
       </DropdownMenu>,
     );
-    expectAnimationOnlyDuration(slotClasses("dropdown-menu-content"), ["animation-duration-100"]);
-    expectAnimationOnlyDuration(slotClasses("dropdown-menu-sub-content"), ["animation-duration-100"]);
+    expectInterruptiblePopupTransition(slotClasses("dropdown-menu-content"));
+    expectInterruptiblePopupTransition(slotClasses("dropdown-menu-sub-content"));
   });
 
-  it("uses animation-duration-100 on ContextMenu content", () => {
+  it("uses starting/ending-style CSS transitions on ContextMenu content", () => {
     render(
       <ContextMenu open>
         <ContextMenuContent>
@@ -114,10 +148,10 @@ describe("keyframe-animated Base UI overlays", () => {
         </ContextMenuContent>
       </ContextMenu>,
     );
-    expectAnimationOnlyDuration(slotClasses("context-menu-content"), ["animation-duration-100"]);
+    expectInterruptiblePopupTransition(slotClasses("context-menu-content"));
   });
 
-  it("uses animation-duration-100 on Select content", () => {
+  it("uses starting/ending-style CSS transitions on Select content and keeps aligned trigger instant", () => {
     render(
       <Select open items={{ a: "Alpha" }} value="a">
         <SelectContent>
@@ -125,16 +159,29 @@ describe("keyframe-animated Base UI overlays", () => {
         </SelectContent>
       </Select>,
     );
-    expectAnimationOnlyDuration(slotClasses("select-content"), ["animation-duration-100"]);
+    const classes = slotClasses("select-content");
+    expectInterruptiblePopupTransition(classes);
+    expect(classes).toContain("data-[align-trigger=true]:transition-none");
   });
 
-  it("uses animation-duration-100 on HoverCard content and preserves instant-close overrides", () => {
+  it("uses starting/ending-style CSS transitions on HoverCard content and lets callers override exit duration", () => {
     render(
       <HoverCard open>
-        <HoverCardContent className="data-closed:animation-duration-0">Preview</HoverCardContent>
+        <HoverCardContent>Preview</HoverCardContent>
+      </HoverCard>,
+    );
+    expectInterruptiblePopupTransition(slotClasses("hover-card-content"));
+    cleanup();
+
+    render(
+      <HoverCard open>
+        <HoverCardContent className="data-ending-style:duration-0">Preview</HoverCardContent>
       </HoverCard>,
     );
     const classes = slotClasses("hover-card-content");
-    expectAnimationOnlyDuration(classes, ["animation-duration-100", "data-closed:animation-duration-0"]);
+    expect(classes).toContain("transition-[opacity,scale,translate]");
+    expect(classes).toContain("duration-150");
+    expect(classes).toContain("data-ending-style:duration-0");
+    expect(classes).not.toContain("data-ending-style:duration-100");
   });
 });
