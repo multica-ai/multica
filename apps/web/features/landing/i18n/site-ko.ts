@@ -48,6 +48,12 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "개인정보 처리방침 — Multica",
       ogDescription: "Multica가 개인정보를 수집, 이용, 보호하는 방법.",
     },
+    terms: {
+      title: "이용약관",
+      description: "multica.ai에서 호스팅되는 Multica 서비스 이용에 적용되는 약관.",
+      ogTitle: "이용약관 — Multica",
+      ogDescription: "호스팅되는 Multica 서비스 이용에 적용되는 약관.",
+    },
   },
   site: {
     nav: {
@@ -70,6 +76,7 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       security: "보안",
       licensing: "라이선스",
       privacy: "개인정보 처리방침",
+      terms: "이용약관",
     },
     header: {
       home: "Multica 홈",

@@ -1233,6 +1233,9 @@ func printIssuePullRequestsResult(cmd *cobra.Command, result map[string]any) err
 	if autoComplete, ok := result["auto_complete"].(map[string]any); ok {
 		printIssuePRAutoComplete(autoComplete)
 	}
+	if autoLink, ok := result["auto_link"].(map[string]any); ok {
+		printIssuePRAutoLink(autoLink)
+	}
 	return nil
 }
 

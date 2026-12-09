@@ -1179,9 +1179,18 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
 		return
 	}
+	// Informational only: a failed lookup sends null rather than failing the
+	// PR list.
+	var autoLink *prAutoLinkResponse
+	if status, err := h.prAutoLinkStatus(r.Context(), ws); err != nil {
+		slog.Warn("pull requests: auto-link status lookup failed", "err", err, "workspace_id", uuidToString(ws.ID))
+	} else {
+		autoLink = &status
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pull_requests": out,
 		"auto_complete": prAutoCompleteToResponse(decision),
+		"auto_link":     autoLink,
 	})
 }
 

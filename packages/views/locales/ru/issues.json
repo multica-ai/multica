@@ -681,6 +681,7 @@
   },
   "timeline": {
     "loading": "Загрузка...",
+    "load_failed": "Не удалось загрузить активность.",
     "jump_to_latest": "К последним событиям",
     "new_comments_one": "{{count}} новый комментарий",
     "new_comments_few": "{{count}} новых комментария",

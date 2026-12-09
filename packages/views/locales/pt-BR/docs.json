@@ -58,8 +58,8 @@
     "save_failed": "Não salvo · Tentar novamente",
     "retry": "Tentar novamente",
     "conflict": "Atualizado por {{name}}. Seu rascunho foi mantido. Recarregue para continuar.",
-    "too_long": "Um documento pode ter até {{max}} caracteres; este tem {{actual}}. As alterações só serão salvas depois que você o encurtar.",
-    "too_long_uncounted": "Um documento pode ter até {{max}} caracteres. As alterações só serão salvas depois que você encurtar este.",
+    "too_long": "O limite é de {{max}} caracteres. Este documento tem {{actual}}. Encurte o texto para salvar as alterações.",
+    "too_long_uncounted": "O limite é de {{max}} caracteres. Encurte o texto para salvar as alterações.",
     "reload": "Recarregar versão mais recente",
     "draft": "Seu rascunho salvo",
     "unsaved_changes": "Alterações não salvas",
@@ -127,11 +127,11 @@
     }
   },
   "intro": {
-    "title": "Mantenha o conhecimento do time com seus agentes",
-    "description": "Guarde checklists de onboarding, decisões de projeto e runbooks no seu espaço de trabalho. Membros e agentes podem ler e editar, e cada alteração pode ser restaurada.",
+    "title": "Compartilhe o conhecimento da equipe com seus agentes",
+    "description": "Salve checklists de integração, decisões de projeto e runbooks no seu espaço de trabalho. Membros e agentes podem ler e editar, e cada alteração pode ser restaurada.",
     "slides": {
       "library": {
-        "title": "O conhecimento do time em um só lugar",
+        "title": "O conhecimento da equipe em um só lugar",
         "description": "Documentos e pastas pertencem a todo o espaço de trabalho. Qualquer membro pode abrir e editar."
       },
       "agents": {
@@ -144,8 +144,8 @@
       }
     },
     "art": {
-      "folder": "Time",
-      "doc_title": "Checklist de onboarding",
+      "folder": "Equipe",
+      "doc_title": "Checklist de integração",
       "doc_meta": "Mia · editado há 2 horas",
       "heading": "Primeira semana",
       "task_accounts": "Criar contas no GitHub e no Multica",
