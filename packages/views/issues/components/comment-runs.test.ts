@@ -15,6 +15,23 @@ function comment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEn
 }
 
 describe("groupCommentRuns", () => {
+  it("links earlier agent comments to their transcript under the projected thread", () => {
+    const run = task("run", { trigger_comment_id: "input", status: "failed" });
+    const output = { actor_type: "agent", source_task_id: run.id } as const;
+    const view = buildCommentRunView([run], [
+      comment("input"),
+      comment("early", output),
+      comment("nested", { ...output, parent_id: "early" }),
+      comment("deleted", { ...output, deleted_at: "2026-09-07T00:02:00Z" }),
+      comment("notice", { ...output, comment_type: "system" }),
+      comment("member", { source_task_id: run.id }),
+      comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" }),
+    ]);
+    expect([...view.earlierLogs.get("input")!.entries()]).toEqual([["early", run], ["nested", run]]);
+    expect(view.runs.get("input")?.map((row) => row.commentId)).toEqual(["last"]);
+    expect(view.standaloneRuns).toHaveLength(0);
+  });
+
   it("moves one run after each accepted supplement and keeps the final answer in that block", () => {
     const root = comment("root");
     const supplement = comment("supplement", {

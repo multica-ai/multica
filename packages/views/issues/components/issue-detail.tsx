@@ -1752,7 +1752,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [timeline],
   );
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
-  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
+  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns, earlierLogs } = useMemo(() => {
     const next = buildCommentRunView(
       commentTasks ?? [],
       normalizedTimeline,
@@ -3819,6 +3819,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             latestCommentId: threadContainsComment(reply.id, runReplies, latestCommentId) ? latestCommentId ?? undefined : undefined,
             deepLinkTargetId: threadContainsComment(reply.id, runReplies, highlightTargetId) ? highlightTargetId : undefined,
             runs: commentRuns.get(reply.id) ?? EMPTY_COMMENT_RUNS,
+            earlierLogs: earlierLogs.get(reply.id),
             enteringRunIds: enteringRunIdsByThread.get(reply.id),
           } : undefined} />}
       </div>;
@@ -3843,6 +3844,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             issueId={id}
             replyScrollParent={scrollContainerEl}
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}
+            earlierLogs={earlierLogs.get(item.id)}
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}

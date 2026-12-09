@@ -153,7 +153,7 @@ interface InlineCommentRunProps {
 
 export function InlineCommentRun(props: InlineCommentRunProps) {
   if (props.presentation === "header" && showCommentRunInHeader(props.run)) {
-    return <HeaderCommentRun run={props.run} viewState={props.viewState} />;
+    return <CommentRunLogButton task={props.run.task} viewState={props.viewState} />;
   }
   return <InlineCommentRunBody {...props} />;
 }
@@ -162,8 +162,7 @@ export function InlineCommentRun(props: InlineCommentRunProps) {
  * A replied run's log button in the comment header. The transcript, its
  * queries and the step builders mount only once the reader opens the log.
  */
-function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: InlineCommentRunState }) {
-  const { task } = run;
+export function CommentRunLogButton({ task, viewState }: { task: AgentTask; viewState?: InlineCommentRunState }) {
   const { t } = useT("issues");
   const [localFullLogOpen, setLocalFullLogOpen] = useState(false);
   const [localLogFromKeyboard, setLocalLogFromKeyboard] = useState(false);
