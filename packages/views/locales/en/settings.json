@@ -705,7 +705,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -1105,8 +1106,8 @@
   },
   "tokens": {
     "title": "API tokens",
-    "description": "Personal access tokens let the CLI, API scripts, and external MCP clients (Claude Code, Codex, Cursor) act on your account. Choose an MCP-only scope to restrict a token to MCP tools, and optionally lock it to a single workspace.",
-    "security_note": "Full-access tokens can use your whole account; choose an MCP scope or lock to one workspace for least privilege.",
+    "description": "Personal access tokens allow the CLI and external integrations to authenticate with your account. Use one via multica login --token, or as a Bearer token when calling the API.",
+    "security_note": "A token grants full access to your account — treat it like a password.",
     "empty": "No API tokens yet.",
     "load_failed": "Could not load your API tokens. Reload the page to try again.",
     "name_placeholder": "Token name (e.g. My CLI)",
@@ -1143,30 +1144,10 @@
       "copy_tooltip": "Copy token",
       "cli_hint": "Sign in to the CLI with:",
       "copy_command_tooltip": "Copy command",
-      "done": "Done",
-      "mcp_setup_hint": "Quick setup for MCP clients or CLI:",
-      "clients": {
-        "claude": "Claude Code",
-        "codex": "Codex",
-        "cursor": "Cursor",
-        "cli": "CLI"
-      }
+      "done": "Done"
     },
-    "purpose": "Authenticate the CLI, API, and external MCP clients.",
-    "usage_help": "Usage",
-    "scope_label": "Token scope",
-    "workspace_label": "Workspace access",
-    "all_workspaces": "All workspaces",
-    "scopes": {
-      "full": "Full access (CLI & API)",
-      "mcp_rw": "MCP (Read & Write)",
-      "mcp_ro": "MCP (Read-only)"
-    },
-    "scope_badges": {
-      "full": "Full access",
-      "mcp_rw": "MCP Read & Write",
-      "mcp_ro": "MCP Read-only"
-    }
+    "purpose": "Authenticate the CLI and API.",
+    "usage_help": "Usage"
   },
   "workspace": {
     "section_general": "Workspace details",
@@ -2398,5 +2379,45 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "multica_mcp": {
+    "description": "Connect Claude Code, Codex, Cursor, or any MCP client to this workspace.",
+    "connect_title": "Connect",
+    "connected_title": "Connected clients",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Read & write",
+      "ro": "Read-only"
+    },
+    "connect_action": "Connect",
+    "copy": "Copy",
+    "copy_url": "Copy URL",
+    "copied": "Copied",
+    "add_to_cursor": "Add to Cursor",
+    "cli_note": "Uses your local multica login session — no key required.",
+    "shown_once_note": "Shown once — copy now, or disconnect below anytime.",
+    "empty": "No external clients connected yet.",
+    "load_failed": "Could not load connected clients. Reload the page to try again.",
+    "all_workspaces": "All workspaces",
+    "last_used_with_date": "Last used {{date}}",
+    "last_used_never": "Never used",
+    "disconnect": "Disconnect",
+    "disconnect_dialog": {
+      "title": "Disconnect client?",
+      "description": "{{name}} will immediately lose access to Multica MCP.",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
+    },
+    "toast_load_failed": "Failed to load connected clients",
+    "toast_connect_failed": "Failed to connect client",
+    "toast_disconnected": "Client disconnected",
+    "toast_disconnect_failed": "Failed to disconnect client"
   }
 }

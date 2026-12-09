@@ -699,7 +699,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -1095,8 +1096,8 @@
   },
   "tokens": {
     "title": "API Token",
-    "description": "個人存取權杖可供 CLI、API 腳本及外部 MCP 用戶端（Claude Code、Codex、Cursor）代表你的帳號操作。可選擇僅限 MCP 的權限範圍，並視需要鎖定至單一工作區。",
-    "security_note": "完整權限權杖可存取你的全部帳號能力；接入外部工具時建議選用 MCP 權限並鎖定工作區。",
+    "description": "個人訪問 token 讓 CLI 和外部整合可以代表你的帳號進行身份驗證。可透過 multica login --token 使用，或在呼叫 API 時作為 Bearer token 傳送。",
+    "security_note": "Token 擁有你帳號的完整訪問權限，請像密碼一樣妥善保管。",
     "empty": "暫無 API token。",
     "load_failed": "無法載入 API token，請重新整理頁面重試。",
     "name_placeholder": "Token 名稱（例如：我的 CLI）",
@@ -1133,30 +1134,10 @@
       "copy_tooltip": "複製 token",
       "cli_hint": "使用以下命令登入 CLI：",
       "copy_command_tooltip": "複製命令",
-      "done": "完成",
-      "mcp_setup_hint": "快速設定 MCP 用戶端或 CLI：",
-      "clients": {
-        "claude": "Claude Code",
-        "codex": "Codex",
-        "cursor": "Cursor",
-        "cli": "CLI"
-      }
+      "done": "完成"
     },
-    "purpose": "用於 CLI、API 與外部 MCP 用戶端的身分驗證。",
-    "usage_help": "使用方法",
-    "scope_label": "權限範圍",
-    "workspace_label": "工作區範圍",
-    "all_workspaces": "全部工作區",
-    "scopes": {
-      "full": "完整權限（CLI 與 API）",
-      "mcp_rw": "MCP（讀寫）",
-      "mcp_ro": "MCP（唯讀）"
-    },
-    "scope_badges": {
-      "full": "完整權限",
-      "mcp_rw": "MCP 讀寫",
-      "mcp_ro": "MCP 唯讀"
-    }
+    "purpose": "用於 CLI 和 API 身份驗證。",
+    "usage_help": "使用方法"
   },
   "workspace": {
     "section_general": "工作區資訊",
@@ -2376,5 +2357,45 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "multica_mcp": {
+    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "connect_title": "連線用戶端",
+    "connected_title": "已連線的用戶端",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "權限",
+    "access": {
+      "rw": "讀寫",
+      "ro": "唯讀"
+    },
+    "connect_action": "產生設定",
+    "copy": "複製",
+    "copy_url": "複製 URL",
+    "copied": "已複製",
+    "add_to_cursor": "加入 Cursor",
+    "cli_note": "沿用本機 multica login 登入狀態，無需額外金鑰。",
+    "shown_once_note": "僅顯示一次，請立即複製；隨時可在下方中斷連線。",
+    "empty": "尚未連線外部用戶端。",
+    "load_failed": "無法載入已連線的用戶端，請重新整理頁面再試。",
+    "all_workspaces": "所有工作區",
+    "last_used_with_date": "最後使用於 {{date}}",
+    "last_used_never": "尚未使用",
+    "disconnect": "中斷連線",
+    "disconnect_dialog": {
+      "title": "中斷用戶端連線？",
+      "description": "{{name}} 將立即失去 Multica MCP 存取權限。",
+      "cancel": "取消",
+      "confirm": "中斷連線"
+    },
+    "toast_load_failed": "載入已連線的用戶端失敗",
+    "toast_connect_failed": "產生連線設定失敗",
+    "toast_disconnected": "已中斷連線",
+    "toast_disconnect_failed": "中斷連線失敗"
   }
 }

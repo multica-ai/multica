@@ -705,7 +705,8 @@
       "code": "Código",
       "channels": "Mensageria",
       "workflows": "Fluxos de trabalho",
-      "voice_input": "Entrada de voz"
+      "voice_input": "Entrada de voz",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Pessoal",
@@ -1105,8 +1106,8 @@
   },
   "tokens": {
     "title": "Tokens de API",
-    "description": "Tokens de acesso pessoal permitem que a CLI, scripts de API e clientes MCP externos (Claude Code, Codex, Cursor) acessem sua conta. Escolha um escopo somente MCP para limitar o token às ferramentas MCP e, opcionalmente, fixe-o em um único workspace.",
-    "security_note": "Tokens de acesso total dão acesso a toda a conta; prefira um escopo MCP ou limite a um workspace.",
+    "description": "Os tokens de acesso pessoal permitem que a CLI e integrações externas se autentiquem na sua conta. Use um via multica login --token ou como token Bearer ao chamar a API.",
+    "security_note": "Um token concede acesso total à sua conta — trate-o como uma senha.",
     "empty": "Nenhum token de API ainda.",
     "load_failed": "Não foi possível carregar seus tokens de API. Recarregue a página para tentar novamente.",
     "name_placeholder": "Nome do token (ex.: Minha CLI)",
@@ -1143,30 +1144,10 @@
       "copy_tooltip": "Copiar token",
       "cli_hint": "Entre na CLI com:",
       "copy_command_tooltip": "Copiar comando",
-      "done": "Concluído",
-      "mcp_setup_hint": "Configuração rápida para clientes MCP ou CLI:",
-      "clients": {
-        "claude": "Claude Code",
-        "codex": "Codex",
-        "cursor": "Cursor",
-        "cli": "CLI"
-      }
+      "done": "Concluído"
     },
-    "purpose": "Autenticar a CLI, a API e clientes MCP externos.",
-    "usage_help": "Uso",
-    "scope_label": "Escopo do token",
-    "workspace_label": "Acesso aos workspaces",
-    "all_workspaces": "Todos os workspaces",
-    "scopes": {
-      "full": "Acesso total (CLI e API)",
-      "mcp_rw": "MCP (Leitura e escrita)",
-      "mcp_ro": "MCP (Somente leitura)"
-    },
-    "scope_badges": {
-      "full": "Acesso total",
-      "mcp_rw": "MCP Leitura/escrita",
-      "mcp_ro": "MCP Somente leitura"
-    }
+    "purpose": "Autenticar a CLI e a API.",
+    "usage_help": "Uso"
   },
   "workspace": {
     "section_general": "Detalhes do espaço de trabalho",
@@ -2398,5 +2379,45 @@
     "cancel": "Cancelar",
     "toast_joined": "Você entrou em {{title}}",
     "toast_failed": "Não foi possível entrar no projeto."
+  },
+  "multica_mcp": {
+    "description": "Conecte Claude Code, Codex, Cursor ou qualquer cliente MCP a este workspace.",
+    "connect_title": "Conectar",
+    "connected_title": "Clientes conectados",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permissão",
+    "access": {
+      "rw": "Leitura e escrita",
+      "ro": "Somente leitura"
+    },
+    "connect_action": "Conectar",
+    "copy": "Copiar",
+    "copy_url": "Copiar URL",
+    "copied": "Copiado",
+    "add_to_cursor": "Adicionar ao Cursor",
+    "cli_note": "Usa sua sessão local do multica login — nenhuma chave necessária.",
+    "shown_once_note": "Exibido uma vez — copie agora ou desconecte abaixo quando quiser.",
+    "empty": "Nenhum cliente externo conectado ainda.",
+    "load_failed": "Não foi possível carregar os clientes conectados. Recarregue a página para tentar novamente.",
+    "all_workspaces": "Todos os workspaces",
+    "last_used_with_date": "Último uso em {{date}}",
+    "last_used_never": "Nunca usado",
+    "disconnect": "Desconectar",
+    "disconnect_dialog": {
+      "title": "Desconectar cliente?",
+      "description": "{{name}} perderá imediatamente o acesso ao Multica MCP.",
+      "cancel": "Cancelar",
+      "confirm": "Desconectar"
+    },
+    "toast_load_failed": "Falha ao carregar clientes conectados",
+    "toast_connect_failed": "Falha ao conectar cliente",
+    "toast_disconnected": "Cliente desconectado",
+    "toast_disconnect_failed": "Falha ao desconectar cliente"
   }
 }

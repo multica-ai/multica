@@ -705,7 +705,8 @@
       "channels": "Mensajería",
       "code": "Código",
       "workflows": "Flujos de trabajo",
-      "voice_input": "Entrada de voz"
+      "voice_input": "Entrada de voz",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -1105,8 +1106,8 @@
   },
   "tokens": {
     "title": "Tokens de API",
-    "description": "Los tokens de acceso personal permiten que la CLI, scripts de API y clientes MCP externos (Claude Code, Codex, Cursor) actúen con tu cuenta. Elige un alcance solo MCP para limitar el token a herramientas MCP y, opcionalmente, fíjalo a un solo espacio de trabajo.",
-    "security_note": "Un token de acceso completo da acceso a toda tu cuenta; elige un alcance MCP o fíjalo a un espacio de trabajo para mínimo privilegio.",
+    "description": "Los tokens de acceso personal permiten que la CLI y las integraciones externas se autentiquen con tu cuenta. Usa uno con multica login --token o como token Bearer al llamar a la API.",
+    "security_note": "Un token concede acceso completo a tu cuenta: trátalo como una contraseña.",
     "empty": "Aún no hay tokens de API.",
     "load_failed": "No se han podido cargar tus tokens de API. Recarga la página para reintentarlo.",
     "name_placeholder": "Nombre del token (p. ej. Mi CLI)",
@@ -1143,30 +1144,10 @@
       "copy_tooltip": "Copiar token",
       "cli_hint": "Inicia sesión en la CLI con:",
       "copy_command_tooltip": "Copiar comando",
-      "done": "Hecho",
-      "mcp_setup_hint": "Configuración rápida para clientes MCP o CLI:",
-      "clients": {
-        "claude": "Claude Code",
-        "codex": "Codex",
-        "cursor": "Cursor",
-        "cli": "CLI"
-      }
+      "done": "Hecho"
     },
-    "purpose": "Autenticar la CLI, la API y clientes MCP externos.",
-    "usage_help": "Uso",
-    "scope_label": "Alcance del token",
-    "workspace_label": "Acceso a espacios de trabajo",
-    "all_workspaces": "Todos los espacios de trabajo",
-    "scopes": {
-      "full": "Acceso completo (CLI y API)",
-      "mcp_rw": "MCP (Lectura y escritura)",
-      "mcp_ro": "MCP (Solo lectura)"
-    },
-    "scope_badges": {
-      "full": "Acceso completo",
-      "mcp_rw": "MCP Lectura/escritura",
-      "mcp_ro": "MCP Solo lectura"
-    }
+    "purpose": "Autenticar la CLI y la API.",
+    "usage_help": "Uso"
   },
   "workspace": {
     "section_general": "Detalles del espacio de trabajo",
@@ -2398,5 +2379,45 @@
     "cancel": "Cancelar",
     "toast_joined": "Te uniste a {{title}}",
     "toast_failed": "No se pudo unir al proyecto."
+  },
+  "multica_mcp": {
+    "description": "Conecta Claude Code, Codex, Cursor o cualquier cliente MCP a este espacio de trabajo.",
+    "connect_title": "Conectar",
+    "connected_title": "Clientes conectados",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permiso",
+    "access": {
+      "rw": "Lectura y escritura",
+      "ro": "Solo lectura"
+    },
+    "connect_action": "Conectar",
+    "copy": "Copiar",
+    "copy_url": "Copiar URL",
+    "copied": "Copiado",
+    "add_to_cursor": "Añadir a Cursor",
+    "cli_note": "Usa tu sesión local de multica login, sin clave adicional.",
+    "shown_once_note": "Se muestra una sola vez — cópialo ahora o desconéctalo abajo cuando quieras.",
+    "empty": "Aún no hay clientes externos conectados.",
+    "load_failed": "No se pudieron cargar los clientes conectados. Recarga la página e inténtalo de nuevo.",
+    "all_workspaces": "Todos los espacios de trabajo",
+    "last_used_with_date": "Último uso el {{date}}",
+    "last_used_never": "Nunca usado",
+    "disconnect": "Desconectar",
+    "disconnect_dialog": {
+      "title": "¿Desconectar cliente?",
+      "description": "{{name}} perderá inmediatamente el acceso a Multica MCP.",
+      "cancel": "Cancelar",
+      "confirm": "Desconectar"
+    },
+    "toast_load_failed": "No se pudieron cargar los clientes conectados",
+    "toast_connect_failed": "No se pudo conectar el cliente",
+    "toast_disconnected": "Cliente desconectado",
+    "toast_disconnect_failed": "No se pudo desconectar el cliente"
   }
 }
