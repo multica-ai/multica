@@ -466,18 +466,23 @@ func TestSearchIndexChangesServeOversizedEntityAlone(t *testing.T) {
 	huge := dbfx.Comment(t, issue, strings.Repeat("y", 16<<10), testutil.Cols{"workspace_id": wsID})
 	small := dbfx.Comment(t, issue, "small", testutil.Cols{"workspace_id": wsID})
 
-	for i := 0; i < cap(searchIndexOversizedSlots); i++ {
+	held := 0
+	for ; held < cap(searchIndexOversizedSlots); held++ {
 		searchIndexOversizedSlots <- struct{}{}
 	}
+	releaseHeld := func() {
+		for ; held > 0; held-- {
+			<-searchIndexOversizedSlots
+		}
+	}
+	t.Cleanup(releaseHeld)
 	busy := testutil.Call(t, testHandler.ListSearchIndexChanges,
 		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
 		Want(http.StatusServiceUnavailable)
 	if busy.Header().Get("Retry-After") == "" {
 		t.Fatal("a shed catch-up must tell the client when to retry")
 	}
-	for i := 0; i < cap(searchIndexOversizedSlots); i++ {
-		<-searchIndexOversizedSlots
-	}
+	releaseHeld()
 
 	first := searchIndexChanges(t, wsID, cursor, 500)
 	assertIDs(t, "first page", commentIDs(first.Comments), []string{huge})

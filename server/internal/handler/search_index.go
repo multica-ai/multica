@@ -75,7 +75,7 @@ var searchIndexChangesSlots = make(chan struct{}, 16)
 
 // searchIndexOversizedSlots bounds the catch-up pages that carry one entity
 // larger than the page budget (descriptions and comments from before content
-// limits existed reach tens of MiB). Such a page is still served, alone, so the
+// limits existed can be many MiB). Such a page is still served, alone, so the
 // cursor advances; callers that find both slots taken answer 503 at once
 // instead of waiting while their read transaction holds a connection.
 var searchIndexOversizedSlots = make(chan struct{}, 2)
@@ -122,8 +122,9 @@ func tryAcquireSearchIndexSlot(slots chan struct{}) (release func(), ok bool) {
 // fitSearchIndexChangesPage keeps the longest prefix of changes whose estimated
 // encoded size fits the budget, and always the first change, so every catch-up
 // advances even past an entity larger than the budget. It returns the size of
-// what it kept and whether it dropped any. Encoding adds little to stored text
-// (at most 1.08x for the largest bodies stored), so a tenth covers it.
+// what it kept and whether it dropped any. Each entity's stored size gets a
+// tenth more for JSON escaping and its encoded fields; the budget is an
+// estimate, not a hard cap on the encoded page.
 func fitSearchIndexChangesPage(changes []db.ListSearchIndexChangesRow, budget int64) ([]db.ListSearchIndexChangesRow, int64, bool) {
 	var total int64
 	for i, c := range changes {
