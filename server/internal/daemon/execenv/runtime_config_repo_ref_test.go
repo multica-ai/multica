@@ -200,3 +200,47 @@ func TestResumeWarningAbsentWithoutRepos(t *testing.T) {
 		t.Errorf("no repositories, so no checkout guidance; got:\n%s", out)
 	}
 }
+
+func TestRepositoriesSectionCarriesSparsePathsAndExpandHint(t *testing.T) {
+	t.Parallel()
+	ctx := TaskContextForEnv{
+		IssueID: "i-1", AgentName: "Eve", AgentID: "eve-1",
+		ProjectID: "p-1", ProjectTitle: "Billing",
+		Repos: []RepoContextForEnv{
+			{
+				URL:         "https://github.com/multica-ai/monorepo",
+				SparsePaths: []string{"services/billing", "packages/shared"},
+			},
+		},
+		ProjectResources: []ProjectResourceForEnv{{
+			ResourceType: "github_repo",
+			ResourceRef:  []byte(`{"url":"https://github.com/multica-ai/monorepo","sparse_paths":["services/billing","packages/shared"]}`),
+		}},
+	}
+	out := buildMetaSkillContent("claude", ctx)
+
+	if !strings.Contains(out, "https://github.com/multica-ai/monorepo (sparse paths: `services/billing`, `packages/shared`)") {
+		t.Errorf("Repositories section should render sparse paths; got:\n%s", out)
+	}
+	if !strings.Contains(out, "git sparse-checkout add <dir>") {
+		t.Errorf("brief should explain how to expand sparse checkout on demand; got:\n%s", out)
+	}
+	if !strings.Contains(out, "**GitHub repo**: https://github.com/multica-ai/monorepo (sparse paths: `services/billing`, `packages/shared`)") {
+		t.Errorf("Project Context should render sparse paths on github_repo resource; got:\n%s", out)
+	}
+}
+
+func TestRepositoriesSectionOmitsSparseHintWhenNoSparsePathsConfigured(t *testing.T) {
+	t.Parallel()
+	ctx := TaskContextForEnv{
+		IssueID: "i-1", AgentName: "Eve", AgentID: "eve-1",
+		Repos: []RepoContextForEnv{
+			{URL: "https://github.com/multica-ai/multica"},
+		},
+	}
+	out := buildMetaSkillContent("claude", ctx)
+
+	if strings.Contains(out, "sparse-checkout add") || strings.Contains(out, "(sparse paths:") {
+		t.Errorf("non-sparse repo should omit sparse-checkout guidance; got:\n%s", out)
+	}
+}
