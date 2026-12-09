@@ -850,7 +850,7 @@
       "unpin_failed": "Failed to unpin comment"
     },
     "recipient_steer": "Add to current run",
-    "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task. Text only.",
+    "recipient_steer_desc": "{{name}} reads it after the current step and keeps working on the original task.",
     "recipient_after_run": "Start after this run",
     "recipient_after_run_desc": "Doesn't interrupt the current run; it's handled in a new run afterwards.",
     "recipient_restart": "Stop and start over",
@@ -862,7 +862,6 @@
     "recipient_state_queued": "Queued",
     "recipient_count_one": "{{count}} agent will receive this",
     "recipient_count_other": "{{count}} agents will receive this",
-    "steer_attachment_notice": "Only text can be added to an active run; messages with files are handled after it finishes.",
     "restart_send": "Stop and send",
     "restart_failed": "Couldn't stop the current run. Your message wasn't sent.",
     "reply_action": "Reply",

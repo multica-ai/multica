@@ -823,7 +823,7 @@
       "unpin_failed": "取消置頂失敗"
     },
     "recipient_steer": "插話到當前執行",
-    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",
+    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。",
     "recipient_after_run": "本輪結束後開始",
     "recipient_after_run_desc": "不打斷當前執行，結束後作為新一輪處理。",
     "recipient_restart": "停止並重新開始",
@@ -834,7 +834,6 @@
     "recipient_state_starting": "正在啟動",
     "recipient_state_queued": "排隊中",
     "recipient_count_other": "{{count}} 個 AI 代理會收到",
-    "steer_attachment_notice": "進行中的執行僅支援追加文字；附帶檔案的訊息會在執行結束後處理。",
     "restart_send": "停止併傳送",
     "restart_failed": "沒能停止當前執行，訊息還沒有傳送。",
     "reply_action": "回覆",

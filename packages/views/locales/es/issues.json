@@ -829,7 +829,7 @@
       "unpin_failed": "No se pudo desfijar el comentario"
     },
     "recipient_steer": "Añadir a la ejecución actual",
-    "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original. Solo texto.",
+    "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original.",
     "recipient_after_run": "Empezar tras esta ejecución",
     "recipient_after_run_desc": "No interrumpe la ejecución actual; se procesa en una ejecución nueva después.",
     "recipient_restart": "Detener y empezar de nuevo",
@@ -841,7 +841,6 @@
     "recipient_state_queued": "En cola",
     "recipient_count_one": "{{count}} agente recibirá esto",
     "recipient_count_other": "{{count}} agentes recibirán esto",
-    "steer_attachment_notice": "Solo se puede añadir texto a una ejecución activa; los mensajes con archivos se atienden cuando termine.",
     "restart_send": "Detener y enviar",
     "restart_failed": "No se ha podido detener la ejecución actual. Tu mensaje no se envió.",
     "reply_action": "Responder",

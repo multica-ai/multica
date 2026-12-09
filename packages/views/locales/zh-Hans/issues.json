@@ -823,7 +823,7 @@
       "unpin_failed": "取消置顶失败"
     },
     "recipient_steer": "插话到当前运行",
-    "recipient_steer_desc": "{{name}} 会在当前步骤结束后读到，并继续完成原任务。仅支持文字。",
+    "recipient_steer_desc": "{{name}} 会在当前步骤结束后读到，并继续完成原任务。",
     "recipient_after_run": "本轮结束后开始",
     "recipient_after_run_desc": "不打断当前运行，结束后作为新一轮处理。",
     "recipient_restart": "停止并重新开始",
@@ -834,7 +834,6 @@
     "recipient_state_starting": "正在启动",
     "recipient_state_queued": "排队中",
     "recipient_count_other": "{{count}} 个智能体会收到",
-    "steer_attachment_notice": "插话只支持文字，带附件的消息会在本轮结束后处理。",
     "restart_send": "停止并发送",
     "restart_failed": "没能停止当前运行，消息还没有发送。",
     "reply_action": "回复",
