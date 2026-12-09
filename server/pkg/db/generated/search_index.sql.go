@@ -109,16 +109,28 @@ func (q *Queries) GetSearchIndexManifest(ctx context.Context, arg GetSearchIndex
 }
 
 const listSearchIndexChanges = `-- name: ListSearchIndexChanges :many
-SELECT entity_type, entity_id, change_xid::text AS change_xid
-FROM search_index_change
-WHERE workspace_id = $1
-  AND change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
-  AND change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
-  AND NOT pg_visible_in_snapshot(change_xid, ($2::text)::pg_snapshot)
-  AND pg_visible_in_snapshot(change_xid, ($3::text)::pg_snapshot)
-  AND (change_xid, entity_type, entity_id)
+SELECT c.entity_type, c.entity_id, c.change_xid::text AS change_xid,
+       COALESCE(CASE c.entity_type
+           WHEN 'issue' THEN (
+               SELECT octet_length(i.title) + COALESCE(octet_length(i.description), 0)
+                    + COALESCE(pg_column_size(i.metadata), 0) + COALESCE(pg_column_size(i.properties), 0)
+               FROM issue i WHERE i.id = c.entity_id AND i.workspace_id = c.workspace_id)
+           WHEN 'comment' THEN (
+               SELECT octet_length(cm.content)
+               FROM comment cm WHERE cm.id = c.entity_id AND cm.workspace_id = c.workspace_id)
+           WHEN 'project' THEN (
+               SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0)
+               FROM project p WHERE p.id = c.entity_id AND p.workspace_id = c.workspace_id)
+       END, 0)::bigint AS stored_bytes
+FROM search_index_change c
+WHERE c.workspace_id = $1
+  AND c.change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
+  AND c.change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
+  AND NOT pg_visible_in_snapshot(c.change_xid, ($2::text)::pg_snapshot)
+  AND pg_visible_in_snapshot(c.change_xid, ($3::text)::pg_snapshot)
+  AND (c.change_xid, c.entity_type, c.entity_id)
       > (($4::text)::xid8, $5::text, $6::uuid)
-ORDER BY change_xid, entity_type, entity_id
+ORDER BY c.change_xid, c.entity_type, c.entity_id
 LIMIT $7
 `
 
@@ -133,14 +145,19 @@ type ListSearchIndexChangesParams struct {
 }
 
 type ListSearchIndexChangesRow struct {
-	EntityType string      `json:"entity_type"`
-	EntityID   pgtype.UUID `json:"entity_id"`
-	ChangeXid  string      `json:"change_xid"`
+	EntityType  string      `json:"entity_type"`
+	EntityID    pgtype.UUID `json:"entity_id"`
+	ChangeXid   string      `json:"change_xid"`
+	StoredBytes int64       `json:"stored_bytes"`
 }
 
 // Changes committed in the target snapshot but not in the since snapshot, in
 // keyset order. An entity rewritten after the target snapshot carries a newer
 // xid, drops out of this range, and is returned by the next catch-up instead.
+// stored_bytes sizes the entity's text so the caller can cut the page before
+// reading any body: octet_length reads the stored length without
+// decompressing TOAST, and jsonb columns count their stored size. A deleted
+// entity counts zero.
 func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchIndexChangesParams) ([]ListSearchIndexChangesRow, error) {
 	rows, err := q.db.Query(ctx, listSearchIndexChanges,
 		arg.WorkspaceID,
@@ -158,7 +175,12 @@ func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchInde
 	items := []ListSearchIndexChangesRow{}
 	for rows.Next() {
 		var i ListSearchIndexChangesRow
-		if err := rows.Scan(&i.EntityType, &i.EntityID, &i.ChangeXid); err != nil {
+		if err := rows.Scan(
+			&i.EntityType,
+			&i.EntityID,
+			&i.ChangeXid,
+			&i.StoredBytes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
