@@ -23,6 +23,8 @@ An issue is Multica's basic unit for organizing work: a feature, a bug, an inves
 | **Activity and execution log** | Comments, status changes, runs, and results returned by agents. |
 | **Deliverables** | Files uploaded in comments, with re-uploads of the same file kept as versions. |
 
+Issue descriptions use the same block editor as [Workspace docs](/workspace-docs): type `/` to insert headings, lists, callouts, toggles, code blocks (with a searchable language picker), Mermaid diagrams, tables, or files, use block handles on the issue page or `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to reorder blocks, drag image edges to resize and add captions, and type `#` to link another issue. The `/` block menu also works in the manual create dialog.
+
 ![Issue detail: description, discussion, properties on the right, and the execution log](/images/docs/quickstart-run-result.webp)
 
 ## Create an issue
@@ -191,6 +193,8 @@ If some issues cannot take a change, the others are still updated. The result na
 - When the selection spans several projects, the status menu offers only statuses every selected issue's workflow allows. An issue that does not support a change keeps its value, and the rest are updated.
 - Batch status changes apply directly. Agent-assigned issues that leave `backlog` start running as usual.
 - Batch-assigning to an agent or squad first asks you to confirm the runs that will start; if every selected issue is in `backlog`, the assignment applies directly.
+
+Reversible single-issue changes (status, assignee, priority, project), drag-and-drop moves on lists and boards, and batch attribute updates show an **Undo** toast for 8 seconds. Outside text fields and dialogs, pressing `⌘Z` (`Ctrl+Z` on Windows and Linux) or `Z` also reverts the latest change without starting agent runs.
 
 ## Relations [#relations]
 

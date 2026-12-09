@@ -12,7 +12,7 @@ Members and agents add background, ask questions, and post results in the commen
 
 ## Post comments and replies
 
-Type into the issue's activity area and send, and a comment is created. Comments support formatting, code blocks, links, and attachments. A comment holds at most 65,536 characters; attach longer text, such as a pasted log or JSON export, as a file.
+Type into the issue's activity area and send, and a comment is created. Comments support formatting, code blocks, links, and attachments. A comment holds at most 65,536 characters; attach longer text, such as a pasted log or JSON export, as a file. Sent comments and replies appear immediately while sending; if delivery fails, the pending entry stays in place with **Retry**, **Edit**, and **Discard** actions so your text isn't lost.
 
 An `html` or `mermaid` code block renders in place as a chart or diagram, with a switch to its source. Attached files show as cards that open in the viewer; that includes HTML files.
 
@@ -121,7 +121,7 @@ Type `@` and pick a target from the list:
 | **Project** | Inserts a link to a project — no notification, no agent trigger. |
 | **@all** | Notifies every workspace member; the mention itself starts no agent. A worker agent's comment still returns to the assigned squad leader, or the guest squad leader in its delegation thread, unless an agent or squad is explicitly mentioned. |
 
-Typing plain-text `@name` does not create a mention; pick from the editor's suggestion list. Typing a valid issue key converts it into an issue link automatically.
+Typing plain-text `@name` does not create a mention; pick from the editor's suggestion list. You can also type `#` to search and link an issue quickly, and typing a valid issue key converts it into an issue link automatically.
 
 <Callout type="info">
 @-mentioning an agent in a comment does not change the issue's assignee or status. For the trigger preview, automatic routing of plain replies, and how consecutive comments merge, see [@-mention agents in comments](/mentioning-agents).

@@ -46,7 +46,8 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 | Mark notification unread / read | `U` | `U` | On the Inbox page, toggles unread/read on the open active notification without leaving it. |
 | Next notification | `J` | `J` | On the Inbox page, moves to the next notification in the current tab without archiving. |
 | Previous notification | `K` | `K` | On the Inbox page, moves to the previous notification in the current tab without archiving. |
-| Undo inbox action | `Z` | `Z` | While an archive, snooze or unsubscribe confirmation shows, undoes that action. Without one, puts back the open notification once it is archived, or undoes what **Inbox cleared** names. See [Inbox](/inbox#when-a-notification-leaves-the-inbox). |
+| Undo inbox action | `Z` | `Z` | While an archive, snooze or unsubscribe confirmation shows, undoes that action (`⌘Z` / `Ctrl+Z` also works). Without one, puts back the open notification once it is archived, or undoes what **Inbox cleared** names. See [Inbox](/inbox#when-a-notification-leaves-the-inbox). |
+| Undo last issue change | `⌘Z` or `Z` | `Ctrl+Z` or `Z` | Within 8 seconds, reverts the latest status, assignee, priority, project, drag-and-drop, or batch change on issues from any page, without starting agent runs. Doesn't fire in text fields or dialogs; while an Inbox undo confirmation shows, `Z` undoes that instead. |
 | Send | `⌘↵` | `Ctrl+Enter` | Sends comments and chat messages, and also submits new issues. |
 | Voice input | Unassigned | Unassigned | Desktop only; turn it on first under Settings → Voice input. See [Voice input](/desktop-app#voice-input). |
 | Go back | `⌘[` | `Ctrl+[` | |
@@ -105,6 +106,14 @@ On an issue list, table, or board, the keys below move a cursor over the issues.
 | Select all | `⌘A` | `Ctrl+A` | Once the cursor is showing or something is selected. |
 | Clear selection | `Esc` | `Esc` | A second `Esc` hides the cursor. |
 
+### Edit blocks
+
+In the rich-text editor (docs, issue descriptions, project descriptions, and comments):
+
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| Move block or list item up / down | `⌥↑` / `⌥↓` | `Alt+↑` / `Alt+↓` |
+
 ### Edit a table
 
 In a table you're editing, pointing at a row or putting the cursor in a cell shows a button for that row, left of the table, and one for that column, on its header. Their menus insert and delete rows and columns. The header row can't be deleted, and no row can be inserted above it.
@@ -122,7 +131,11 @@ These can't be changed. Except for `Esc`, they work only in the [desktop app](/d
 | Action | macOS | Windows / Linux |
 |---|---|---|
 | Open Settings | `⌘,` | `Ctrl+,` |
+| New tab | `⌘T` | `Ctrl+T` |
+| Reopen closed tab | `⇧⌘T` | `Ctrl+Shift+T` |
+| New workspace window | `⇧⌘N` | `Ctrl+Shift+N` |
 | Close active tab | `⌘W` | `Ctrl+W` |
+| Close window | `⇧⌘W` | `Ctrl+Shift+W` |
 | Select tab 1–8 | `⌘1`–`⌘8` | `Ctrl+1`–`Ctrl+8` |
 | Select last tab | `⌘9` | `Ctrl+9` |
 | Zoom in / Zoom out / Reset zoom | `⌘+` / `⌘−` / `⌘0` | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
