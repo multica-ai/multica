@@ -917,8 +917,14 @@ function ContentTextSection() {
   const themeFontLabel = t(($) => $.appearance.theme_font);
   const localCodes = useDeviceFontChoices(codeFont);
   const fromTheme = (id: CodeFont | LocalFont) => themeCodeFont && id === DEFAULT_APPEARANCE.codeFont;
-  const codeName = (id: CodeFont | LocalFont) => isLocalFont(id) ? localFontFamily(id) : (fromTheme(id) ? themeFontLabel : CODE_FONT_NAME[id]);
-  const codeSample = (id: CodeFont | LocalFont) => isLocalFont(id) ? `"${localFontFamily(id)}", monospace` : (fromTheme(id) ? "var(--font-mono)" : CODE_FONT_SAMPLE[id]);
+  const codeName = (id: CodeFont | LocalFont) => {
+    if (isLocalFont(id)) return localFontFamily(id);
+    return fromTheme(id) ? themeFontLabel : CODE_FONT_NAME[id];
+  };
+  const codeSample = (id: CodeFont | LocalFont) => {
+    if (isLocalFont(id)) return `"${localFontFamily(id)}", monospace`;
+    return fromTheme(id) ? "var(--font-mono)" : CODE_FONT_SAMPLE[id];
+  };
   const codeOptions = [...CODE_FONTS, ...localCodes.values].map((id) => ({ value: id, label: codeName(id) }));
 
   return (
@@ -1015,7 +1021,7 @@ function ContentTextSection() {
   );
 }
 
-/** Latin faces, each drawn in itself; `follow` adds "same as interface" for content. */
+/** Keep the saved family visible until device fonts have been loaded. */
 function useDeviceFontChoices(value: string) {
   const { allFamilies, status, load } = useLocalCjkFonts();
   const values = allFamilies.map((name): LocalFont => `local:${name}`);
@@ -1023,21 +1029,28 @@ function useDeviceFontChoices(value: string) {
   return { values, status, load };
 }
 
+/** Show installed families and the permission-triggering load action. */
 function DeviceFontOptions({ choices }: { choices: ReturnType<typeof useDeviceFontChoices> }) {
   const { t } = useT("settings");
   if (choices.status === "unavailable" && !choices.values.length) return null;
-  return <SelectGroup>
-    <SelectSeparator />
-    <SelectLabel>{t(($) => $.appearance.cjk_font.local)}</SelectLabel>
-    {choices.values.map((id) => <SelectItem key={id} value={id}>
-      <span style={{ fontFamily: `"${localFontFamily(id)}"` }}>{localFontFamily(id)}</span>
-    </SelectItem>)}
-    {(choices.status === "idle" || choices.status === "error") &&
-      <SelectItem value={LOAD_LOCAL_FONTS}>{t(($) => $.appearance.cjk_font.load_local)}</SelectItem>}
-    {choices.status === "loading" && <SelectLabel>{t(($) => $.appearance.cjk_font.loading)}</SelectLabel>}
-  </SelectGroup>;
+  return (
+    <SelectGroup>
+      <SelectSeparator />
+      <SelectLabel>{t(($) => $.appearance.cjk_font.local)}</SelectLabel>
+      {choices.values.map((id) => (
+        <SelectItem key={id} value={id}>
+          <span style={{ fontFamily: `"${localFontFamily(id)}"` }}>{localFontFamily(id)}</span>
+        </SelectItem>
+      ))}
+      {(choices.status === "idle" || choices.status === "error") && (
+        <SelectItem value={LOAD_LOCAL_FONTS}>{t(($) => $.appearance.cjk_font.load_local)}</SelectItem>
+      )}
+      {choices.status === "loading" && <SelectLabel>{t(($) => $.appearance.cjk_font.loading)}</SelectLabel>}
+    </SelectGroup>
+  );
 }
 
+/** Latin faces, each drawn in itself; `follow` adds "same as interface" for content. */
 function LatinFontSelect({
   value,
   follow = false,
@@ -1056,8 +1069,11 @@ function LatinFontSelect({
   const followLabel = t(($) => $.appearance.follow_ui);
   const themeFontLabel = t(($) => $.appearance.theme_font);
   const fromTheme = (id: string) => themeFont && id === DEFAULT_APPEARANCE.uiFont;
-  const name = (id: string) =>
-    isLocalFont(id) ? localFontFamily(id) : id === FOLLOW_UI ? followLabel : fromTheme(id) ? themeFontLabel : UI_FONT_NAME[id as UiFont];
+  const name = (id: string) => {
+    if (isLocalFont(id)) return localFontFamily(id);
+    if (id === FOLLOW_UI) return followLabel;
+    return fromTheme(id) ? themeFontLabel : UI_FONT_NAME[id as UiFont];
+  };
   const family = (id: string) =>
     id === FOLLOW_UI ? undefined : fromTheme(id) ? "var(--font-ui)" : uiFontStack(id as UiFont);
   const ids: string[] = [...(follow ? [FOLLOW_UI] : []), ...UI_FONTS];

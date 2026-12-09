@@ -252,7 +252,9 @@ export function appearanceRootVariables(
       prefs.contentFont === FOLLOW_UI ? null : UI_FONT_FAMILIES[prefs.contentFont],
     "--font-content-cjk":
       prefs.contentCjkFont === FOLLOW_UI ? null : cjkFontStack(prefs.contentCjkFont),
-    "--font-mono": isLocalFont(prefs.codeFont) ? `"${localFontFamily(prefs.codeFont)}", var(--font-ui-mono), monospace` : CODE_FONT_FAMILIES[prefs.codeFont],
+    "--font-mono": isLocalFont(prefs.codeFont)
+      ? `"${localFontFamily(prefs.codeFont)}", var(--font-ui-mono), monospace`
+      : CODE_FONT_FAMILIES[prefs.codeFont],
     "--font-scale": prefs.fontSize === DEFAULT_FONT_SIZE ? null : String(prefs.fontSize / 14),
     "--content-scale": prefs.contentSize === FOLLOW_UI ? null : String(prefs.contentSize / 14),
     "--content-leading": leading?.[0] ?? null,
