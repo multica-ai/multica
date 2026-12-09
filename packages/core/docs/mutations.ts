@@ -123,7 +123,7 @@ export function useMoveDoc() {
 }
 
 // Confirmation delete awaits the server before mutating tree cache or navigating
-// (AGENTS.md State Rules: never optimistically delete entities).
+// (never optimistically delete entities).
 export function useDeleteDoc() {
   const { qc, wsId, update } = useDocTreeCache();
   return useMutation({
@@ -267,7 +267,7 @@ export function useReorderDocTree() {
 }
 
 // Confirmation delete awaits the server before mutating tree cache or navigating
-// (AGENTS.md State Rules: never optimistically delete entities).
+// (never optimistically delete entities).
 export function useDeleteDocFolder() {
   const { qc, wsId, update } = useDocTreeCache();
   return useMutation({
