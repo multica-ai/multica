@@ -1988,6 +1988,17 @@ export class ApiClient {
     return this.fetch(`/api/agents/${id}/restore`, { method: "POST" });
   }
 
+  // Non-destructive dispatch pause (PANT-1973): the agent stops claiming new
+  // tasks; queued tasks wait and running tasks finish. Permission: agent owner
+  // or workspace admin/owner, same as archive.
+  async pauseAgent(id: string): Promise<Agent> {
+    return this.fetch(`/api/agents/${id}/pause`, { method: "POST" });
+  }
+
+  async resumeAgent(id: string): Promise<Agent> {
+    return this.fetch(`/api/agents/${id}/resume`, { method: "POST" });
+  }
+
   // Bulk-cancel every active task (queued/dispatched/running) for the agent.
   // Permission: agent owner or workspace admin/owner. Server returns the
   // count of cancelled rows; broadcasts task:cancelled for each so other

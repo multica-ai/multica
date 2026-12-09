@@ -621,6 +621,14 @@ export interface Agent {
   updated_at: string;
   archived_at: string | null;
   archived_by: string | null;
+  /**
+   * Non-null while dispatch is paused (PANT-1973): the agent claims no new
+   * tasks, queued tasks stay queued, and running work finishes normally.
+   * Unlike `archived_at` this neither cancels work nor hides the agent.
+   * Older backends omit it; treat undefined as not paused.
+   */
+  paused_at?: string | null;
+  paused_by?: string | null;
 }
 
 export interface AgentConversationStarter {
