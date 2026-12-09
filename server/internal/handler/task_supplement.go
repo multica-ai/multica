@@ -498,7 +498,11 @@ func (h *Handler) loadSupplementClaimAttachments(ctx context.Context, commentID,
 	atts, err := h.Queries.ListAttachmentsByComment(ctx, db.ListAttachmentsByCommentParams{
 		CommentID: commentID, WorkspaceID: workspaceID,
 	})
-	return atts, err == nil
+	if err != nil {
+		slog.Warn("load comment attachments for supplement claim failed", "error", err, "comment_id", uuidToString(commentID))
+		return nil, false
+	}
+	return atts, true
 }
 
 // loadChatSupplementAttachments is the chat-carrier variant: attachments bind
@@ -507,7 +511,11 @@ func loadChatSupplementAttachments(ctx context.Context, q *db.Queries, messageID
 	atts, err := q.ListAttachmentsByChatMessage(ctx, db.ListAttachmentsByChatMessageParams{
 		ChatMessageID: messageID, WorkspaceID: workspaceID,
 	})
-	return atts, err == nil
+	if err != nil {
+		slog.Warn("load chat attachments for supplement claim failed", "error", err, "message_id", uuidToString(messageID))
+		return nil, false
+	}
+	return atts, true
 }
 
 func (h *Handler) writeExistingTaskSupplement(w http.ResponseWriter, r *http.Request, existing db.TaskSupplement) {
