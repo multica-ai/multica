@@ -600,8 +600,32 @@ test_with_server_does_not_claim_ready_after_health_timeout() {
   fi
   if ! grep -q "Backend readiness was not confirmed" "$tmp/install.err" ||
     ! grep -q "docker compose -f docker-compose.selfhost.yml logs" "$tmp/install.out" ||
-    ! grep -q "Multica CLI is ready" "$tmp/install.out"; then
+    ! grep -qF "⚠ Multica CLI is ready, but the backend did not pass its health check." "$tmp/install.out" ||
+    ! grep -qF "Check the logs before connecting:" "$tmp/install.out"; then
     echo "expected an unconfirmed backend status, log command, and CLI readiness" >&2
+    cat "$tmp/install.out" "$tmp/install.err" >&2
+    return 1
+  fi
+}
+
+test_with_server_reports_ready_backend() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_server_sandbox "$tmp"
+  cp "$tmp/server/.env.example" "$tmp/server/.env"
+
+  _run_with_server "$tmp" || return 1
+  if ! grep -qF "✓ Multica server is running" "$tmp/install.out" ||
+    ! grep -qF "✓ Multica server is running and CLI is ready!" "$tmp/install.out"; then
+    echo "expected the ready backend to be reported during setup and in the summary" >&2
+    cat "$tmp/install.out" >&2
+    return 1
+  fi
+  if grep -q "Backend readiness was not confirmed" "$tmp/install.err" ||
+    grep -q "did not pass its health check" "$tmp/install.out"; then
+    echo "installer reported an unready backend after the health check passed" >&2
     cat "$tmp/install.out" "$tmp/install.err" >&2
     return 1
   fi
@@ -871,6 +895,7 @@ test_local_install_does_not_print_token_login_hint
 test_with_server_uses_compose_published_ports
 test_with_server_fails_when_compose_port_is_unavailable
 test_with_server_does_not_claim_ready_after_health_timeout
+test_with_server_reports_ready_backend
 test_with_server_refuses_ports_already_in_use
 test_with_server_port_preflight_allows_free_and_own_ports
 test_with_server_stops_on_compose_too_old_for_name
