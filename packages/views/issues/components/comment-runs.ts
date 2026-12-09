@@ -9,6 +9,17 @@ export interface CommentRun {
   anchorCommentId?: string;
   /** The comment already contains this run's reply; only append its activity. */
   hasReply: boolean;
+  /** Messages delivered to this run while it worked, in timeline order. */
+  steers?: readonly DeliveredSteer[];
+}
+
+/** A message that steered a running turn, placed where the run read it. */
+export interface DeliveredSteer {
+  id: string;
+  actorType: string;
+  actorId: string;
+  content: string;
+  deliveredAt: string;
 }
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
@@ -18,6 +29,15 @@ export function commentRunOutput(task: AgentTask): string | null {
   if (task.status !== "completed" || !task.result || typeof task.result !== "object") return null;
   return "comment" in task.result && typeof task.result.comment === "string" && task.result.comment.trim()
     ? task.result.comment : null;
+}
+
+/**
+ * A finished top-level run that left nothing to read: no reply, no output.
+ * Repeated ones, like a babysitter's scheduled checks, fold together in the
+ * timeline (MUL-10549). Failed and cancelled runs stay out: they need someone.
+ */
+export function isQuietRun(run: CommentRun): boolean {
+  return run.task.status === "completed" && !run.hasReply && !run.anchorCommentId && !commentRunOutput(run.task);
 }
 
 export function isActiveCommentRun(task: AgentTask): boolean {
@@ -41,9 +61,10 @@ export function showCommentRunInHeader(run: CommentRun): boolean {
   return run.hasReply && (isActiveCommentRun(run.task) || run.task.status === "completed");
 }
 
-/** Invalidated queued input is history, not an agent response to the new text. */
+/** Invalidated or reassigned queued input is history, not an agent response to the new text. */
 function isObsoleteCommentRun(task: AgentTask): boolean {
-  return task.status === "cancelled" && task.cancelled_by_comment_change === true
+  return task.status === "cancelled"
+    && (task.cancelled_by_comment_change === true || Boolean(task.reassigned_to_task_id))
     && !task.dispatched_at && !task.started_at && !task.delivered_comment_ids?.length;
 }
 
@@ -59,12 +80,18 @@ export function buildCommentRunView(
   const inlineTasks = tasks.filter((task) => task.kind !== "quick_create");
   const comments = new Map(timeline.filter((entry) => entry.type === "comment").map((entry) => [entry.id, entry]));
   const supplementalByTask = new Map<string, string[]>();
+  const steersByTask = new Map<string, DeliveredSteer[]>();
   for (const entry of comments.values()) {
     // One message can steer several turns; it is input to each of them.
     for (const receipt of commentSupplementReceipts(entry)) {
       const ids = supplementalByTask.get(receipt.task_id) ?? [];
       ids.push(entry.id);
       supplementalByTask.set(receipt.task_id, ids);
+      if (receipt.status !== "delivered" || !receipt.delivered_at) continue;
+      const steers = steersByTask.get(receipt.task_id) ?? [];
+      if (steers.at(-1)?.id === entry.id) continue;
+      steers.push({ id: entry.id, actorType: entry.actor_type, actorId: entry.actor_id, content: entry.content ?? "", deliveredAt: receipt.delivered_at });
+      steersByTask.set(receipt.task_id, steers);
     }
   }
   const timelineOrder = new Map(timeline.map((entry, index) => [entry.id, index]));
@@ -158,7 +185,7 @@ export function buildCommentRunView(
       parents.set(reply.id, anchorId);
     }
     placements.push({ task, commentId: reply?.id ?? anchorId,
-      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply });
+      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id) });
   }
   // Use the same projected tree for run grouping, replies, resolution, and navigation.
   const cyclic = new Set<string>();
@@ -195,7 +222,8 @@ export function buildCommentRunView(
   for (const [root, rows] of grouped) {
     const prior = previous.get(root);
     if (prior?.length === rows.length && rows.every((row, i) =>
-      row.task === prior[i]!.task && row.commentId === prior[i]!.commentId && row.anchorCommentId === prior[i]!.anchorCommentId && row.hasReply === prior[i]!.hasReply)) {
+      row.task === prior[i]!.task && row.commentId === prior[i]!.commentId && row.anchorCommentId === prior[i]!.anchorCommentId && row.hasReply === prior[i]!.hasReply
+      && sameSteers(row.steers, prior[i]!.steers))) {
       grouped.set(root, prior);
     }
   }
@@ -205,6 +233,14 @@ export function buildCommentRunView(
     runs: grouped,
     standaloneRuns: placements.filter((run) => !run.anchorCommentId),
   };
+}
+
+function sameSteers(a: readonly DeliveredSteer[] = [], b: readonly DeliveredSteer[] = []): boolean {
+  return a.length === b.length && a.every((steer, i) => {
+    const other = b[i]!;
+    return steer.id === other.id && steer.content === other.content && steer.deliveredAt === other.deliveredAt
+      && steer.actorType === other.actorType && steer.actorId === other.actorId;
+  });
 }
 
 /**

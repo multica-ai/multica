@@ -248,6 +248,22 @@ describe("groupCommentRuns", () => {
     expect(buildCommentRunView([run], [reply]).standaloneRuns).toHaveLength(1);
     expect(buildCommentRunView([run], []).standaloneRuns).toEqual([]);
   });
+
+  it("hides an unstarted queued run that was switched to another agent", () => {
+    const cancelled = task("old", {
+      status: "cancelled",
+      trigger_comment_id: "root",
+      reassigned_to_task_id: "new",
+      reassigned_to_agent_id: "codex",
+    });
+    const replacement = task("new", {
+      agent_id: "codex",
+      status: "queued",
+      trigger_comment_id: "root",
+    });
+    const view = buildCommentRunView([cancelled, replacement], [comment("root")]);
+    expect(view.runs.get("root")?.map((run) => run.task.id)).toEqual(["new"]);
+  });
   it("keeps merged runs after their latest delivered input, including nested replies", () => {
     const timeline = [comment("root"), comment("reply", { parent_id: "root" }), comment("nested", { parent_id: "reply" })];
     const run = task("run", { trigger_comment_id: "nested", coalesced_comment_ids: ["root", "reply"], delivered_comment_ids: ["root", "reply", "nested"] });
@@ -324,6 +340,39 @@ describe("groupCommentRuns", () => {
     const before = groupCommentRuns([run], timeline);
     const after = groupCommentRuns([run, task("other", { trigger_comment_id: "other" })], [...timeline, comment("other")], before);
     expect(after.get("delivery")).toBe(before.get("delivery"));
+  });
+});
+
+describe("run steers", () => {
+  const root = comment("root");
+  const run = task("run", { trigger_comment_id: root.id, delivered_comment_ids: [root.id] });
+  const steer = (id: string, overrides: Partial<TimelineEntry> = {}) => comment(id, {
+    parent_id: root.id,
+    content: `steer ${id}`,
+    supplements: [{ task_id: run.id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }],
+    ...overrides,
+  });
+
+  it("collects only delivered messages for each run, in timeline order", () => {
+    const first = steer("first");
+    const pending = steer("pending", { supplements: [{ task_id: run.id, agent_id: "agent", status: "pending" }] });
+    const other = steer("other", { supplements: [{ task_id: "other-run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }] });
+    const second = steer("second", { actor_type: "agent", actor_id: "lead" });
+    const [placed] = groupCommentRuns([run], [root, first, pending, other, second]).get(root.id)!;
+    expect(placed!.steers).toEqual([
+      { id: "first", actorType: "member", actorId: "user", content: "steer first", deliveredAt: "2026-09-07T00:01:00Z" },
+      { id: "second", actorType: "agent", actorId: "lead", content: "steer second", deliveredAt: "2026-09-07T00:01:00Z" },
+    ]);
+  });
+
+  it("keeps a thread's runs when its steers are unchanged and replaces them when one is edited", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const unrelated = comment("unrelated", { created_at: "2026-09-07T00:05:00Z" });
+    expect(groupCommentRuns([run], [root, first, unrelated], previous).get(root.id)).toBe(previous.get(root.id));
+    const edited = groupCommentRuns([run], [root, { ...first, content: "edited" }], previous).get(root.id);
+    expect(edited).not.toBe(previous.get(root.id));
+    expect(edited?.[0]?.steers?.[0]?.content).toBe("edited");
   });
 });
 

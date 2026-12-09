@@ -52,7 +52,7 @@ export const metadata: Metadata = {
     default: "Multica Docs",
   },
   description:
-    "Documentation for Multica — the source-available managed agents platform.",
+    "Documentation for Multica — the team workspace for coding agents.",
 };
 
 export function generateStaticParams() {

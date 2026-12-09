@@ -128,10 +128,9 @@ func buildProjectProgressHistory(issues []progressIssue, categoryOf func(string)
 
 	points := make([]ProjectProgressPoint, len(days))
 	for i, d := range days {
+		// Not capped at now: today's point is the current state, including rows
+		// the database stamped slightly ahead of this server's clock.
 		at := d.AddDate(0, 0, 1)
-		if at.After(now) {
-			at = now
-		}
 		p := ProjectProgressPoint{Date: d.Format("2006-01-02")}
 		for _, issue := range issues {
 			if issue.createdAt.After(at) {

@@ -358,5 +358,25 @@ describe("KeyboardShortcutsTab", () => {
       fireEvent.keyDown(recorder, { key: "n" });
       expect(getShortcut("createIssue")).toEqual(createShortcutChord("N"));
     });
+
+    it("rejects keys owned by fixed list/cursor and filter shortcuts (X, /, J)", () => {
+      renderWithI18n(<KeyboardShortcutsTab />);
+      const recorder = recorderFor("Create issue");
+
+      fireEvent.click(recorder);
+      fireEvent.keyDown(recorder, { key: "x" });
+      expect(screen.getByRole("alert")).toHaveTextContent("Already used by Select (list).");
+      expect(getShortcut("createIssue")).toEqual(createShortcutChord("C"));
+
+      fireEvent.keyDown(recorder, { key: "/" });
+      expect(screen.getByRole("alert")).toHaveTextContent("Already used by Filter list.");
+      expect(getShortcut("createIssue")).toEqual(createShortcutChord("C"));
+
+      // Even after disabling Next notification (J), J stays reserved for the list cursor.
+      useShortcutStore.getState().setShortcut("nextInboxItem", null);
+      fireEvent.keyDown(recorder, { key: "j" });
+      expect(screen.getByRole("alert")).toHaveTextContent("Already used by Move down (list).");
+      expect(getShortcut("createIssue")).toEqual(createShortcutChord("C"));
+    });
   });
 });

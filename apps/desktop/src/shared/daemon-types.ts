@@ -21,6 +21,10 @@ export interface DaemonStatus {
   deviceName?: string;
   agents?: string[];
   workspaceCount?: number;
+  /** Number of claimed/in-flight tasks currently owned by the local daemon. */
+  activeTaskCount?: number;
+  /** Number of live provider execution sessions currently running. */
+  runningTaskCount?: number;
   /** CLI profile this daemon belongs to. Empty string means the default profile. */
   profile?: string;
   /** Backend URL the daemon connects to. */
@@ -53,14 +57,14 @@ export type LocalRuntimeProbe =
   | { probeResult: "error" };
 
 export const DAEMON_STATE_COLORS: Record<DaemonState, string> = {
-  running: "bg-emerald-500",
+  running: "bg-success",
   stopped: "bg-muted-foreground/40",
-  starting: "bg-amber-500 animate-pulse",
-  stopping: "bg-amber-500 animate-pulse",
-  installing_cli: "bg-sky-500 animate-pulse",
-  cli_not_found: "bg-red-500",
-  recovery_paused: "bg-amber-500",
-  auth_expired: "bg-red-500",
+  starting: "bg-warning animate-pulse motion-reduce:animate-none",
+  stopping: "bg-warning animate-pulse motion-reduce:animate-none",
+  installing_cli: "bg-info animate-pulse motion-reduce:animate-none",
+  cli_not_found: "bg-destructive",
+  recovery_paused: "bg-warning",
+  auth_expired: "bg-destructive",
 };
 
 export function formatUptime(uptime?: string): string {

@@ -108,7 +108,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Tab>
 <Tab value="worktree（并行运行）" id="worktree">
 
-每次运行拿到你仓库的一个独立 [git worktree](https://git-scm.com/docs/git-worktree)，建在运行时自己的工作区目录里。同一目录上的运行并发执行，谁都不用排队，也都不会写你的工作副本。
+每次运行拿到你仓库的一个独立 [git worktree](https://git-scm.com/docs/git-worktree)，建在运行时自己的工作区目录里。worktree 运行并发执行，都不会写你的工作副本。如果同一目录上正有 `in_place` 运行，获取快照时会进入 `waiting_local_directory` 等待，等待期间释放守护进程执行槽位，待目录和执行容量都可用后继续。
 
 这个目录必须是至少有一次提交的 git 仓库；不满足时运行会明确报错，不会悄悄退回串行。
 

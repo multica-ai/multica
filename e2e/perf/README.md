@@ -445,7 +445,7 @@ opens a doc; `--from`, `--link` and `--until` time any other link.
 the length of one command, then starts the dev server again:
 
 ```bash
-make up ARGS="--ephemeral"    # docs also need FF_DOCS_V1=true in the env file
+make up ARGS="--ephemeral"
 make env-exec ARGS="-- node scripts/web-nav-timing.mjs --label dev"
 make web-prod ARGS="-- node scripts/web-nav-timing.mjs --label prod"
 make destroy ARGS="--yes"

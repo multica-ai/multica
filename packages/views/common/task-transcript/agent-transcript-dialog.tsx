@@ -29,6 +29,7 @@ import {
   Coins,
   GitBranch,
   Trash2,
+  Lock,
 } from "@multica/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -121,6 +122,7 @@ import {
 } from "./detail-surfaces";
 import { languageForPath } from "./diff-highlight";
 import { useLocale, useT } from "../../i18n";
+import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "./tool-details-hidden";
 import {
   formatTokens,
   hasTokenFigure,
@@ -606,6 +608,10 @@ export function AgentTranscriptDialog({
   const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
   const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
+  // Hidden: the server withheld some of this run's tool details from the
+  // viewer. Restricted alone: the viewer is one of the people allowed them.
+  const toolDetailsHidden = useMemo(() => items.some((item) => item.detailsHidden), [items]);
+  const toolDetailsRestricted = agentInfo?.tool_details_visibility === "restricted";
 
   const selectedStep = useMemo(() => {
     if (selectedSeq === null) return null;
@@ -846,7 +852,7 @@ export function AgentTranscriptDialog({
       case "running":
         return (
           <span className={cn(base, "bg-info/15 text-info")}>
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
             {t(($) => $.transcript.status_running)}
           </span>
         );
@@ -1207,7 +1213,9 @@ export function AgentTranscriptDialog({
         <RunTriggerRow task={task} />
 
         {/* ── What the run produced ──────────────────────────────────── */}
-        <RunOutcomeRow outcome={outcome} branch={task.branch_name} />
+        {/* Read off the tool inputs, so it has nothing true to say when those
+            were withheld. */}
+        {!toolDetailsHidden && <RunOutcomeRow outcome={outcome} branch={task.branch_name} />}
 
         {/* ── Where the time went ────────────────────────────────────── */}
         {lanes && (
@@ -1238,7 +1246,21 @@ export function AgentTranscriptDialog({
               className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-faint-foreground"
             />
           </label>
-          <span className="ml-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground">
+          {(toolDetailsHidden || toolDetailsRestricted) && (
+            <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground">
+              <Lock aria-hidden className="h-3 w-3" />
+              {toolDetailsHidden
+                ? t(($) => $.transcript.tool_details_hidden_toolbar)
+                : t(($) => $.transcript.tool_details_restricted_toolbar)}
+              <span aria-hidden className="text-faint-foreground">·</span>
+            </span>
+          )}
+          <span
+            className={cn(
+              "shrink-0 whitespace-nowrap text-caption text-muted-foreground",
+              !(toolDetailsHidden || toolDetailsRestricted) && "ml-auto",
+            )}
+          >
             {activeFilterKeys.length > 0 || trimmedQuery.length > 0
               ? t(($) => $.transcript.steps_filtered, {
                   shown: filteredSteps.length,
@@ -1350,7 +1372,7 @@ export function AgentTranscriptDialog({
               <div className="flex h-full items-center justify-center text-body text-muted-foreground">
                 {isLive && steps.length === 0 ? (
                   <div className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                     {t(($) => $.transcript.waiting_events)}
                   </div>
                 ) : purge ? (
@@ -1435,7 +1457,7 @@ export function AgentTranscriptDialog({
             <AlertDialogFooter>
               <AlertDialogCancel disabled={purging}>{t(($) => $.transcript.purge_cancel)}</AlertDialogCancel>
               <AlertDialogAction variant="destructive" disabled={purging} aria-busy={purging} onClick={handlePurge}>
-                {purging && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {purging && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
                 {t(($) => $.transcript.purge_confirm_action)}
               </AlertDialogAction>
             </AlertDialogFooter>
@@ -1668,7 +1690,7 @@ function DurationCell({ ms, pending }: { ms?: number; pending?: boolean }) {
   if (pending) {
     return (
       <span className="shrink-0 pt-0.5 text-micro text-info" title={t(($) => $.transcript.step_running)}>
-        <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+        <Loader2 aria-hidden className="h-3 w-3 animate-spin motion-reduce:animate-none" />
         <span className="sr-only">{t(($) => $.transcript.step_running)}</span>
       </span>
     );
@@ -1811,7 +1833,7 @@ function StepRow({
             call && "font-mono",
           )}
         >
-          {summary}
+          {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
         </span>
       </span>
       <DurationCell ms={call?.durationMs} pending={pending} />
@@ -1853,7 +1875,7 @@ function GroupRow({
         <ChevronRight
           aria-hidden
           className={cn(
-            "mt-1 h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "mt-1 h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
             expanded && "rotate-90",
           )}
         />
@@ -1862,7 +1884,7 @@ function GroupRow({
           {/* Name the first thing it touched, not just how many: "Read · 4
               calls" hides the one detail that makes a folded group scannable. */}
           <span className="truncate font-mono text-micro text-muted-foreground">
-            {callSummary(row.steps[0]!, summaryLabels)}
+            {callDetailsHidden(row.steps[0]!) ? <HiddenDetails /> : callSummary(row.steps[0]!, summaryLabels)}
           </span>
           <span className="shrink-0 text-micro text-faint-foreground">
             {t(($) => $.transcript.group_calls, { count: row.steps.length })}
@@ -1887,7 +1909,7 @@ function GroupRow({
                 )}
               >
                 <span className="truncate font-mono text-muted-foreground">
-                  {callSummary(step, summaryLabels) || step.tool}
+                  {callDetailsHidden(step) ? <HiddenDetails /> : callSummary(step, summaryLabels) || step.tool}
                 </span>
                 {step.durationMs === undefined ? (
                   <span className="ml-auto shrink-0" />
@@ -1954,6 +1976,7 @@ function StepInspector({
 
   const call = isCallStep(step) ? step : null;
   const message = call ? null : (step as TraceMessageStep);
+  const detailsHidden = call !== null && callDetailsHidden(call);
 
   const handleCopy = useCallback(() => {
     const parts: string[] = [];
@@ -1999,16 +2022,18 @@ function StepInspector({
             </>
           )}
         </span>
-        <IconButton
-          variant="ghost"
-          size="icon-sm"
-          onClick={handleCopy}
-          label={t(($) => $.transcript.copy_step)}
-          tooltipSide="bottom"
-          className="shrink-0 text-muted-foreground"
-        >
-          <CopyCheckIcon copied={copied} />
-        </IconButton>
+        {!detailsHidden && (
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            onClick={handleCopy}
+            label={t(($) => $.transcript.copy_step)}
+            tooltipSide="bottom"
+            className="shrink-0 text-muted-foreground"
+          >
+            <CopyCheckIcon copied={copied} />
+          </IconButton>
+        )}
         <IconButton
           variant="ghost"
           size="icon-sm"
@@ -2027,7 +2052,12 @@ function StepInspector({
           animate={{ opacity: 1 }}
           transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}
         >
-          {call ? (
+          {detailsHidden ? (
+            <div className="flex flex-col items-center gap-1.5 px-6 py-12 text-center">
+              <Lock aria-hidden className="mb-1 h-4 w-4 text-faint-foreground" />
+              <HiddenDetailsNotice className="contents" />
+            </div>
+          ) : call ? (
             <>
               {call.call && (
                 <InspectorSection label={t(($) => $.transcript.step_input)}>

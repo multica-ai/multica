@@ -1,0 +1,45 @@
+---
+title: Excluir sua conta
+description: Exclua permanentemente sua conta Multica e veja o que acontece com seus espaços de trabalho e conteúdos.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Você pode excluir sua própria conta na web e no aplicativo desktop. A exclusão vale assim que você confirma. Não há período de carência, e nem você nem o suporte do Multica conseguem restaurar a conta ou o que foi excluído com ela.
+
+## O que acontece com seus dados
+
+- **Espaços de trabalho em que você é o único membro** são excluídos com sua conta, junto com tudo o que há neles. A tela de exclusão lista esses espaços pelo nome.
+- **Seus outros espaços de trabalho**: você sai deles. Tarefas, comentários, documentos e outros conteúdos que você escreveu neles permanecem, mas seu nome deixa de aparecer como autor.
+- **Dados pessoais** são excluídos: seu perfil, chats privados, autorizações pessoais de apps conectados, tokens de acesso pessoal e as credenciais de CLI e de runtime vinculadas à sua conta.
+- **Todos os dispositivos** têm a sessão encerrada.
+
+## O que precisa ser resolvido antes
+
+A tela de exclusão lista tudo o que impede a exclusão, com um link para onde resolver. **Continuar** fica indisponível até que não reste nada:
+
+| Bloqueio | O que fazer |
+|---|---|
+| Você é o único `owner` de um espaço de trabalho que tem outros membros | Torne outro membro `owner` em **Configurações → Membros** desse espaço de trabalho ou exclua o espaço de trabalho na **Zona de perigo** de **Configurações → Geral**. Veja [Membros e funções](/members-roles). |
+| Você paga a assinatura de um espaço de trabalho, que ainda é renovada | Cancele a assinatura em **Configurações → Faturamento** desse espaço de trabalho. Uma assinatura com o cancelamento já agendado não impede a exclusão. Se você não consegue mais abrir esse espaço de trabalho, envie para support@multica.ai o ID mostrado na tela de exclusão. |
+| Um espaço de trabalho que seria excluído com sua conta tem uma assinatura que ainda é renovada | Cancele a assinatura em **Configurações → Faturamento** desse espaço de trabalho. |
+| Não foi possível verificar se alguma das suas assinaturas de espaço de trabalho ainda é renovada | Cancele as que ainda são renovadas em **Configurações → Faturamento** do espaço de trabalho (as que já têm o cancelamento agendado podem ficar como estão) e clique em **Verificar novamente** na tela de exclusão. Se a verificação continuar falhando, envie um e-mail para support@multica.ai. |
+
+## Excluir sua conta
+
+1. Abra **Configurações → Perfil** e clique em **Excluir conta** na **Zona de perigo**.
+2. Revise o que está listado e clique em **Continuar**.
+3. Digite o e-mail da sua conta, clique em **Enviar código** e informe o código de 6 dígitos enviado para esse endereço. Você pode pedir um novo código uma vez por minuto.
+4. Clique em **Excluir conta permanentemente**.
+
+Se os espaços de trabalho a excluir mudarem antes da sua confirmação, por exemplo porque o outro membro de um espaço de trabalho saiu dele, a tela de exclusão mostra a nova lista. Revise-a e clique em **Continuar** novamente; o código que você informou continua valendo.
+
+Quando a exclusão termina, você volta para a página de login e recebe uma confirmação por e-mail.
+
+<Callout type="info">
+Só você pode excluir sua conta. `owner` e `admin` de um espaço de trabalho podem remover você dele, mas não excluir sua conta.
+</Callout>
+
+## Cadastrar-se novamente
+
+Você pode se cadastrar de novo com o mesmo e-mail. Você recebe uma conta nova e vazia; nada da conta excluída volta.

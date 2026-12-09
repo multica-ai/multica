@@ -234,7 +234,7 @@ export function ManualCreateAgentPage() {
                     onClick={() => void askAi()}
                   >
                     {startingAi ? (
-                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                     ) : (
                       <Sparkles aria-hidden="true" className="size-3.5" />
                     )}

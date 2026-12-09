@@ -41,6 +41,7 @@ import {
   memberListOptions,
 } from "@multica/core/workspace/queries";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
+import { folderPathName } from "@multica/core/projects/folder-tree";
 import { useModalStore } from "@multica/core/modals";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
@@ -526,7 +527,11 @@ export function ProjectsPage() {
       if (field === "folder") {
         const folder = folders.folders.find((f) => f.id === key);
         return folder
-          ? { label: folder.name, icon: <Folder className="size-4 shrink-0 text-muted-foreground" /> }
+          ? {
+              // Subfolders' names repeat across parents, so a group names the whole path.
+              label: folderPathName(folder.id, folders.folders),
+              icon: <Folder className="size-4 shrink-0 text-muted-foreground" />,
+            }
           : {
               label: folders.labels.noFolder,
               icon: <FolderMinus className="size-4 shrink-0 text-muted-foreground" />,
@@ -928,7 +933,7 @@ export function ProjectsPage() {
                       key={option}
                       pressed={layout === option}
                       onPressedChange={() => changeLayout(option)}
-                      className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-background"
+                      className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-surface aria-pressed:hover:bg-background"
                     >
                       <Icon className="size-4" />
                       <span className="max-w-full truncate">

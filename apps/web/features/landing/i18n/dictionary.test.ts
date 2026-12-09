@@ -19,7 +19,9 @@ describe("createLandingDict", () => {
     const en = createLandingDict("en");
     for (const locale of ["zh-Hans", "ja", "ko"] as const) {
       const t = createLandingDict(locale);
+      expect(t.home.hero.headline).not.toBe(en.home.hero.headline);
       expect(t.home.hero.lead).not.toBe(en.home.hero.lead);
+      expect(t.site.footer.tagline).not.toBe(en.site.footer.tagline);
       expect(t.home.features.items.skills.body).not.toBe(en.home.features.items.skills.body);
       expect(t.home.logoWall.title).not.toBe(en.home.logoWall.title);
       expect(t.site.nav.resources).not.toBe(en.site.nav.resources);
@@ -32,7 +34,7 @@ describe("createLandingDict", () => {
     for (const locale of ["en", "zh-Hans", "ja", "ko"] as const) {
       const t = createLandingDict(locale);
       expect(shape(t.demo)).toEqual(shape(en.demo));
-      for (const key of ["ship", "launch", "triage"] as const) {
+      for (const key of ["ship", "triage", "checks"] as const) {
         expect(Object.keys(t.demo.hero[key].cards).sort()).toEqual([...new Set(HERO_CARD_IDS[key])].sort());
       }
       if (locale !== "en") {

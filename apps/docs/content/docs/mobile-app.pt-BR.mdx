@@ -1,0 +1,110 @@
+---
+title: Aplicativo mobile (iOS)
+description: Instale o Multica no seu iPhone a partir do código-fonte e conecte ao Cloud ou a uma instância self-hosted.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+O cliente iOS do Multica ainda não está na App Store. Você pode compilar uma versão Release a partir do repositório público em um Mac e instalá-la no seu próprio iPhone. Ainda não há cliente para Android.
+
+O aplicativo instalado conecta-se ao Multica Cloud por padrão; entre com sua conta existente. Espaços de trabalho, tarefas, comentários e histórico de execuções ficam todos no servidor, portanto nada precisa ser sincronizado a partir da web ou do Desktop.
+
+## Pré-requisitos
+
+Você precisa de:
+
+- um Mac com o Xcode instalado;
+- uma Conta Apple conectada em **Xcode → Settings → Accounts**;
+- um iPhone conectado via USB;
+- o Modo Desenvolvedor ativado no iPhone em **Ajustes → Privacidade e Segurança**;
+- Node.js, pnpm e Git.
+
+Se o Xcode ou o ambiente de desenvolvimento no dispositivo ainda não estiverem configurados, conclua primeiro a [configuração de ambiente para dispositivo iOS](https://docs.expo.dev/get-started/set-up-your-environment/) do Expo.
+
+## Instalando no seu iPhone
+
+<Steps>
+<Step>
+Clone o repositório e instale as dependências:
+
+```bash
+git clone https://github.com/multica-ai/multica.git
+cd multica
+pnpm install
+```
+</Step>
+<Step>
+Execute a partir da raiz do repositório:
+
+```bash
+pnpm ios:mobile:device:prod:release
+```
+
+Isso compila uma versão Release sem dependência do Metro e a instala no iPhone conectado. O primeiro build baixa as dependências iOS e compila o React Native; builds posteriores reutilizam o cache do Xcode.
+</Step>
+<Step>
+Abra o aplicativo no iPhone. Se o iOS impedir a abertura, confie no certificado de desenvolvedor em **Ajustes → Geral → VPN e Gerenciamento de Dispositivos**.
+</Step>
+</Steps>
+
+## Limite de 7 dias da assinatura gratuita
+
+Aplicativos assinados com uma Conta Apple gratuita funcionam apenas por 7 dias. Quando o prazo expirar, reconecte o iPhone ao Mac e execute novamente o mesmo comando de build para assinar de novo.
+
+Builds assinados com uma conta do Apple Developer Program permanecem válidos por mais tempo e também podem ser usados no TestFlight e em distribuição regular. Em qualquer tipo de assinatura, os dados no servidor nunca são perdidos ao reinstalar ou assinar novamente.
+
+## Falhas de assinatura
+
+Se o Xcode informar `No matching provisioning profiles found`, o identificador de pacote (bundle identifier) padrão pode não pertencer à sua Conta Apple. Troque para um nome em formato de domínio reverso que você controle e compile novamente:
+
+```bash
+export EXPO_BUNDLE_IDENTIFIER_PROD=com.yourname.multica
+pnpm ios:mobile:device:prod:release
+```
+
+Esse valor só precisa estar disponível na sua equipe do Apple Developer; ele não afeta sua conta nem seus espaços de trabalho no Multica.
+
+## Atualizando
+
+O build iOS instalado manualmente não atualiza automaticamente. Baixe o código mais recente, atualize as dependências e compile novamente:
+
+```bash
+git pull --ff-only
+pnpm install
+pnpm ios:mobile:device:prod:release
+```
+
+## Conectando a uma instância self-hosted
+
+Builds Release gravam o endereço da API dentro do aplicativo. `apps/mobile/.env.production` vem no repositório com os padrões públicos de multica.ai, então um clone novo compila apontando para produção sem ajustes.
+
+Para conectar a uma instância self-hosted:
+
+<Steps>
+<Step>
+Copie `apps/mobile/.env.production.example` para `apps/mobile/.env.production.local` e preencha os endereços na cópia:
+
+```dotenv
+EXPO_PUBLIC_API_URL=https://api.example.com
+EXPO_PUBLIC_WEB_URL=https://app.example.com
+```
+
+O arquivo `.local` sobrescreve os padrões do repositório chave por chave e está no `.gitignore`, evitando que endpoints pessoais cheguem ao repositório. `EXPO_PUBLIC_API_URL` é obrigatório. `EXPO_PUBLIC_WEB_URL` alimenta ações como "Copiar link" e "Abrir na web". Defina ambos: qualquer chave omitida recai no padrão de multica.ai, fazendo essas ações abrirem multica.ai em vez da sua instância.
+</Step>
+<Step>
+Execute novamente o comando de build `pnpm ios:mobile:device:prod:release`. O iPhone precisa conseguir alcançar o endereço da API; ao usar um endereço na rede local (LAN), não use `localhost`, pois no iPhone ele aponta para o próprio celular.
+</Step>
+</Steps>
+
+<Callout type="warning">
+Editar `.env.production` diretamente altera a configuração de produção do checkout atual. Mantenha valores pessoais no arquivo `.env.production.local` (ignorado pelo Git).
+</Callout>
+
+Para desenvolvimento mobile, uso do Simulator ou conexão com staging, consulte [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) no repositório.
+
+## Próximos passos
+
+- [Início rápido](/cloud-quickstart) — conclua sua primeira execução.
+- [Aplicativo Desktop](/desktop-app) — abas do Desktop e o daemon integrado.
+- [Solução de problemas](/troubleshooting) — diagnóstico de problemas de conexão e execução.
