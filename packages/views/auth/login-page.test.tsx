@@ -82,6 +82,7 @@ vi.mock("@multica/core/types", () => ({}));
 // Import after mocks
 // ---------------------------------------------------------------------------
 
+import { configStore } from "@multica/core/config";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -106,6 +107,7 @@ describe("LoginPage", () => {
     vi.clearAllMocks();
     mockAuthState.expired = false;
     mockAuthState.accessNotAllowed = false;
+    configStore.setState({ emailLoginDisabled: false });
     // Default: no existing session (getMe rejects when no auth)
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     localStorage.clear();
@@ -909,5 +911,64 @@ describe("validateCliCallback", () => {
 
   it("rejects invalid URLs", () => {
     expect(validateCliCallback("not-a-url")).toBe(false);
+  });
+});
+
+describe("LoginPage — DISABLE_EMAIL_LOGIN", () => {
+  beforeEach(() => {
+    configStore.setState({ emailLoginDisabled: true });
+    sessionStorage.clear();
+    Object.defineProperty(window, "location", {
+      writable: true,
+      value: { href: "http://localhost:3000" },
+    });
+  });
+
+  afterEach(() => {
+    configStore.setState({ emailLoginDisabled: false });
+  });
+
+  it("hides the email form and renders Google sign-in when Google OAuth is configured", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(
+      <LoginPage
+        onSuccess={vi.fn()}
+        google={{
+          clientId: "client-123.apps.googleusercontent.com",
+          redirectUri: "https://multica.example.com/auth/callback",
+        }}
+      />,
+    );
+
+    expect(document.querySelector('input[type="email"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: enAuth.signin.continue })).toBeNull();
+
+    const googleButton = screen.getByRole("button", { name: enAuth.signin.google });
+    await user.click(googleButton);
+
+    const url = new URL(window.location.href);
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(url.searchParams.get("client_id")).toBe("client-123.apps.googleusercontent.com");
+    expect(consumeGoogleOAuthState(url.searchParams.get("state"))).not.toBeNull();
+  });
+
+  it("hides the email form and invokes onGoogleLogin on desktop", async () => {
+    const user = userEvent.setup();
+    const onGoogleLogin = vi.fn();
+    renderWithI18n(
+      <LoginPage onSuccess={vi.fn()} onGoogleLogin={onGoogleLogin} />,
+    );
+
+    expect(document.querySelector('input[type="email"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: enAuth.signin.google }));
+    expect(onGoogleLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an alert when email login is disabled and Google sign-in is unavailable", () => {
+    renderWithI18n(<LoginPage onSuccess={vi.fn()} />);
+
+    expect(document.querySelector('input[type="email"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: enAuth.signin.google })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(enAuth.errors.no_signin_methods);
   });
 });

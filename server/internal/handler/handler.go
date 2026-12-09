@@ -77,6 +77,11 @@ type Config struct {
 	AllowSignup         bool
 	AllowedEmails       []string
 	AllowedEmailDomains []string
+	// DisableEmailLogin, when true, rejects POST /auth/send-code and
+	// POST /auth/verify-code with 403 so users must authenticate via another
+	// provider such as Google OAuth. The public /api/config endpoint mirrors
+	// this flag so the sign-in UI can hide the email verification-code form.
+	DisableEmailLogin bool
 	// DisableWorkspaceCreation, when true, makes POST /api/workspaces return
 	// 403 for every caller. There is no role/owner exception because the repo
 	// has no platform-admin concept; operators bootstrap the workspace with
