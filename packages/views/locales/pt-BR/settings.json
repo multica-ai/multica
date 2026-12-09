@@ -1573,6 +1573,8 @@
       "auto_start_description": "Iniciar o daemon automaticamente quando o Desktop for aberto.",
       "auto_stop_title": "Parar automaticamente ao sair",
       "auto_stop_description": "Parar o daemon quando o Desktop for fechado.",
+      "show_tray_task_count_title": "Mostrar tarefas ativas na barra de menus",
+      "show_tray_task_count_description": "Exibe a contagem em tempo real de tarefas locais em execução ao lado do ícone na barra de menus.",
       "cli_status": "Status da CLI",
       "cli_checking": "Verificando...",
       "cli_installed": "multica CLI está instalada e disponível no PATH.",

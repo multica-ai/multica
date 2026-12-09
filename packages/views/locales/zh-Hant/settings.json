@@ -1561,6 +1561,8 @@
       "auto_start_description": "開啟 Multica 桌面端時自動啟動本機守護程序",
       "auto_stop_title": "退出應用時自動停止",
       "auto_stop_description": "關閉桌面端時停止守護程序。",
+      "show_tray_task_count_title": "在選單列顯示進行中任務數",
+      "show_tray_task_count_description": "開啟後，當本機有任務執行時，在選單列圖示旁顯示即時數量。",
       "cli_status": "CLI 狀態",
       "cli_checking": "檢查中...",
       "cli_installed": "multica CLI 已安裝，並可透過 PATH 呼叫。",

@@ -3707,7 +3707,64 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
 		return
 	}
+	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on
+// non-restricted issue tasks in one batch read. Called after
+// redactHiddenProjectTasks so restricted private-project tasks never receive
+// issue titles or identifiers.
+func (h *Handler) hydrateSnapshotIssueMetadata(ctx context.Context, workspaceID string, resp []AgentTaskResponse) {
+	seen := make(map[string]struct{})
+	issueIDs := make([]pgtype.UUID, 0)
+	for i := range resp {
+		if resp[i].Restricted || resp[i].IssueID == "" {
+			continue
+		}
+		if _, dup := seen[resp[i].IssueID]; dup {
+			continue
+		}
+		seen[resp[i].IssueID] = struct{}{}
+		issueIDs = append(issueIDs, parseUUID(resp[i].IssueID))
+	}
+	if len(issueIDs) == 0 {
+		return
+	}
+	wsUUID := parseUUID(workspaceID)
+	ws, err := h.Queries.GetWorkspace(ctx, wsUUID)
+	if err != nil {
+		slog.Warn("agent task snapshot: get workspace for issue metadata failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	refs, err := h.Queries.ListIssueRefsInWorkspace(ctx, db.ListIssueRefsInWorkspaceParams{
+		WorkspaceID: wsUUID,
+		Ids:         issueIDs,
+	})
+	if err != nil {
+		slog.Warn("agent task snapshot: list issue refs failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	type issueMeta struct {
+		identifier string
+		title      string
+	}
+	byID := make(map[string]issueMeta, len(refs))
+	for _, ref := range refs {
+		byID[uuidToString(ref.ID)] = issueMeta{
+			identifier: service.IssueIdentifier(ws.IssuePrefix, ref.Number),
+			title:      ref.Title,
+		}
+	}
+	for i := range resp {
+		if resp[i].Restricted || resp[i].IssueID == "" {
+			continue
+		}
+		if meta, ok := byID[resp[i].IssueID]; ok {
+			resp[i].IssueIdentifier = meta.identifier
+			resp[i].IssueTitle = meta.title
+		}
+	}
 }
