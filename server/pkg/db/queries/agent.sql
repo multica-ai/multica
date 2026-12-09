@@ -196,6 +196,20 @@ SET disabled_runtime_skills = $2, updated_at = now()
 WHERE id = $1
 RETURNING *;
 
+-- name: PauseAgent :one
+-- Non-destructive dispatch pause (PANT-1973): the agent stops claiming NEW
+-- tasks while queued rows stay queued and running work finishes normally.
+-- The handler rejects an already-paused agent before calling this, so the
+-- original paused_at/paused_by attribution is never overwritten.
+UPDATE agent SET paused_at = now(), paused_by = $2, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: ResumeAgent :one
+UPDATE agent SET paused_at = NULL, paused_by = NULL, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
 -- name: ArchiveAgent :one
 UPDATE agent SET archived_at = now(), archived_by = $2, updated_at = now()
 WHERE id = $1
@@ -774,6 +788,10 @@ WHERE id = (
           WHERE a.id = atq.agent_id
             -- A task's persisted runtime is not authority after an agent rebind.
             AND a.runtime_id = atq.runtime_id
+            -- A paused agent claims no NEW work (PANT-1973). Already-dispatched
+            -- and running rows are untouched, so in-flight work finishes and
+            -- resume lets the queued rows claim again.
+            AND a.paused_at IS NULL
             -- Queued private-runtime rows are claimable so the handler can
             -- settle an owner mismatch through the existing FailTask path
             -- before daemon delivery. Public runtimes remain shareable across
@@ -2308,6 +2326,9 @@ WHERE atq.runtime_id = $1
       JOIN agent_runtime r ON r.id = atq.runtime_id
       WHERE a.id = atq.agent_id
         AND a.runtime_id = atq.runtime_id
+        -- Paused agents are not claim candidates (PANT-1973); their queued
+        -- rows stay queued until resume.
+        AND a.paused_at IS NULL
         AND (
             r.visibility = 'public'
             OR r.visibility = 'private'
@@ -2429,6 +2450,9 @@ WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
       JOIN agent_runtime r ON r.id = atq.runtime_id
       WHERE a.id = atq.agent_id
         AND a.runtime_id = atq.runtime_id
+        -- Paused agents are not claim candidates (PANT-1973); their queued
+        -- rows stay queued until resume.
+        AND a.paused_at IS NULL
         AND (
             r.visibility = 'public'
             OR r.visibility = 'private'
