@@ -434,12 +434,12 @@ type workspaceState struct {
 	runtimeIDs               []string
 	reposVersion             string // stored for future use: skip refresh when version unchanged
 	allowedRepoURLs          map[string]struct{}
-	workspaceRepoSparsePaths map[string][]string            // repo URL -> workspace default sparse paths
+	workspaceRepoSparsePaths map[string][]string // repo URL -> workspace default sparse paths
 	taskRepoURLs             map[string]struct{}
 	taskRepoRefs             map[string]map[string]string   // taskID -> repo URL -> checkout ref
 	taskRepoSparsePaths      map[string]map[string][]string // taskID -> repo URL -> sparse paths
 	settings                 json.RawMessage                // workspace settings (JSONB)
-	repoRefreshMu   contextLock
+	repoRefreshMu            contextLock
 	// coAuthorPublishMu serializes publication of the Co-authored-by verdict
 	// for this workspace. Unlike the fields above it is NOT guarded by
 	// Daemon.mu: it exists precisely so the verdict can be read and written as
@@ -3625,6 +3625,96 @@ func (d *Daemon) workspaceCoAuthoredByEnabled(workspaceID string) bool {
 		return true // default: enabled
 	}
 	return *s.CoAuthoredByEnabled
+}
+
+// workspaceAgentGitIdentityMode returns "bot" when the workspace opted into
+// Managed Bot Git identity (with GitHub enabled) and "host" otherwise.
+func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, ok := d.workspaces[workspaceID]
+	if !ok || len(ws.settings) == 0 {
+		return "host"
+	}
+	var s struct {
+		GitHubEnabled        *bool  `json:"github_enabled"`
+		AgentGitIdentityMode string `json:"agent_git_identity_mode"`
+	}
+	if err := json.Unmarshal(ws.settings, &s); err != nil {
+		return "host"
+	}
+	if s.GitHubEnabled != nil && !*s.GitHubEnabled {
+		return "host"
+	}
+	if s.AgentGitIdentityMode == "bot" {
+		return "bot"
+	}
+	return "host"
+}
+
+// resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
+// process when the workspace uses Managed Bot Git identity and the task targets
+// a single GitHub repository. Multi-repo tasks skip GH_TOKEN so a single-repo
+// installation token cannot break gh commands against a sibling repository.
+func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) string {
+	if d.client == nil {
+		return ""
+	}
+	mode := d.workspaceAgentGitIdentityMode(task.WorkspaceID)
+	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasSettings {
+			mode = "bot"
+		}
+	}
+	if mode != "bot" {
+		return ""
+	}
+	seen := make(map[string]struct{})
+	var candidateURL string
+	collect := func(urls []string) {
+		for _, raw := range urls {
+			u := strings.TrimSpace(raw)
+			if u == "" {
+				continue
+			}
+			lower := strings.ToLower(u)
+			if !strings.Contains(lower, "github.com") {
+				continue
+			}
+			seen[lower] = struct{}{}
+			candidateURL = u
+		}
+	}
+	var taskURLs []string
+	for _, r := range task.Repos {
+		taskURLs = append(taskURLs, r.URL)
+	}
+	collect(taskURLs)
+	if len(seen) == 0 {
+		d.mu.Lock()
+		if ws := d.workspaces[task.WorkspaceID]; ws != nil {
+			var wsURLs []string
+			for u := range ws.allowedRepoURLs {
+				wsURLs = append(wsURLs, u)
+			}
+			collect(wsURLs)
+		}
+		d.mu.Unlock()
+	}
+	if len(seen) != 1 || candidateURL == "" {
+		return ""
+	}
+	tokCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, candidateURL)
+	if err != nil || resp == nil || !resp.Managed {
+		return ""
+	}
+	return resp.Token
 }
 
 // registerTaskRepos merges task-scoped repos (e.g. project github_repo
@@ -9614,6 +9704,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.AutopilotID != "" {
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
+	if ghToken := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
+		agentEnv["GH_TOKEN"] = ghToken
+	}
 	// Quick-create marker — when set, the multica CLI's `issue create`
 	// command stamps the new issue with origin_type=quick_create +
 	// origin_id=<task_id> so the completion handler can find it
@@ -9953,12 +10046,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// fields or ambient process environment. Register only for the provider
 	// execution window and always remove the credential afterwards.
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
-		WorkspaceID: task.WorkspaceID,
-		TaskID:      task.ID,
-		IssueID:     task.IssueID,
-		AgentID:     task.AgentID,
-		AgentName:   task.Agent.Name,
-		WorkDir:     env.WorkDir,
+		WorkspaceID:          task.WorkspaceID,
+		TaskID:               task.ID,
+		IssueID:              task.IssueID,
+		AgentID:              task.AgentID,
+		AgentName:            task.Agent.Name,
+		WorkDir:              env.WorkDir,
+		RuntimeOwnerID:       task.RuntimeOwnerID,
+		InitiatorID:          task.InitiatorID,
+		InitiatorName:        task.InitiatorName,
+		InitiatorGitHubLogin: task.InitiatorGitHubLogin,
+		InitiatorGitName:     task.InitiatorGitName,
+		InitiatorGitEmail:    task.InitiatorGitEmail,
+		AgentGitIdentityMode: task.AgentGitIdentityMode,
+		GitHubBotName:        task.GitHubBotName,
+		GitHubBotEmail:       task.GitHubBotEmail,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
 	defer d.environments.trackTask(env.RootDir, localenv.Task{

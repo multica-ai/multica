@@ -51,7 +51,8 @@ A seção **Pull requests e tarefas** de **Configurações → Código** oferece
 | Opção | Efeito |
 |---|---|
 | Barra lateral de PRs | Exibe pull requests vinculados nos detalhes da tarefa. |
-| Co-authored-by | Adiciona `Co-authored-by: multica-agent <github@multica.ai>` aos commits criados por agentes. |
+| Identidade Git dos agentes | Escolha **Identidade Bot gerenciada (`multica[bot]`)** (padrão para novos workspaces: push e PR via GitHub App no ambiente local e na nuvem, agente como autor principal e solicitante em `Co-authored-by`) ou **Identidade Git da máquina local** (padrão de compatibilidade para workspaces existentes). |
+| Co-authored-by | No modo Bot gerenciado, adiciona a identidade Git configurada pelo solicitante em **Configurações → Perfil** (omitido sem vínculo ou em tarefas autônomas). No modo de compatibilidade, adiciona `Co-authored-by: multica-agent <github@multica.ai>`. |
 | Vincular PRs automaticamente | Vincula um PR à tarefa cujo identificador aparece no nome da branch ou no título, ou logo após uma palavra-chave de fechamento no corpo. |
 | Após mesclar PRs, mover a tarefa para | Define o que acontece quando todos os PRs vinculados a uma tarefa são mesclados: mover para um status (`Done` — Concluído por padrão) ou não alterar. Consulte [Quando PRs mesclados movem uma tarefa](#when-merged-prs-move-an-issue). |
 | Cartão de PR → CI e capacidade de merge | Para cada PR vinculado, o Multica busca um snapshot da API do GitHub como o App e mostra seu status de CI e capacidade de merge no cartão. Consulte [Visualizar PRs em uma tarefa](#view-prs-on-an-issue). |

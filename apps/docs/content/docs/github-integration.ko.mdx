@@ -51,7 +51,8 @@ GitHub에서 사용자 인증을 반환하지 않으면 App이 이미 설치되�
 | 설정 | 역할 |
 |---|---|
 | PR 사이드바 | 태스크 상세 화면에 연결된 pull request를 표시합니다. |
-| Co-authored-by | 에이전트가 만든 commit에 `Co-authored-by: multica-agent <github@multica.ai>`를 추가합니다. |
+| 에이전트 Git 신원 | **관리형 Bot 신원(`multica[bot]`)**(새 워크스페이스 기본값: 로컬과 클라우드 모두 GitHub App으로 푸시하고 PR을 생성하며 에이전트를 작성자, 트리거한 사용자를 `Co-authored-by`로 기록) 또는 **런타임 호스트 Git 신원**(기존 워크스페이스 호환 기본값)을 선택합니다. |
+| Co-authored-by | 관리형 Bot 모드에서는 **설정 → 프로필**에 등록된 트리거 사용자의 Git 신원을 추가합니다(미연결 또는 자동 실행 시 생략). 호환 모드에서는 `Co-authored-by: multica-agent <github@multica.ai>`를 추가합니다. |
 | PR 자동 연결 | 브랜치 이름이나 제목에 태스크 번호가 있거나, 본문에서 closing keyword 바로 뒤에 태스크 번호를 쓴 PR을 해당 태스크에 연결합니다. |
 | PR 병합 후 태스크 상태 | 태스크에 연결된 PR이 모두 병합되면 태스크를 특정 상태(기본값 `Done`)로 바꿀지, 바꾸지 않을지 정합니다. [PR 병합 후 상태 변경](#pr-병합-후-상태-변경)을 참고하세요. |
 | PR 카드 → CI와 merge 가능 여부 | 연결된 각 PR에 대해 Multica는 App 신원으로 GitHub API에서 snapshot을 가져와 CI 상태와 merge 가능 여부를 카드에 표시합니다. [태스크에서 PR 확인](#태스크에서-pr-확인)을 참고하세요. |

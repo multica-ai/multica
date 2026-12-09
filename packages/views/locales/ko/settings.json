@@ -986,6 +986,38 @@
         "submit": "계정 영구 삭제",
         "deleting": "삭제 중..."
       }
+    },
+    "git_identity": {
+      "section_title": "Git 신원",
+      "section_description": "에이전트가 대신 코드를 커밋하고 PR을 생성할 때 공동 작성자로 표시하고 GitHub 계정을 연결하는 데 사용됩니다.",
+      "github_label": "GitHub",
+      "status_connected": "연결됨",
+      "status_not_connected": "연결 안 됨",
+      "github_connect_hint": "연결하면 GitHub 사용자명과 noreply 이메일이 자동 동기화되어 기여 기록에 반영됩니다.",
+      "github_connect": "GitHub 연결",
+      "github_connecting": "여는 중...",
+      "github_sync": "동기화",
+      "github_disconnect": "연결 해제",
+      "github_disconnecting": "해제 중...",
+      "co_author_label": "커밋 공동 작성자 서명",
+      "customize": "사용자 지정",
+      "done_customizing": "완료",
+      "manual_label": "수동 커밋 서명 설정",
+      "manual_hint": "GitLab, 자체 호스팅 Git을 사용하거나 GitHub를 연결하지 않으려면 이름과 이메일을 직접 입력하세요.",
+      "manual_action": "설정",
+      "git_name_label": "Git 커밋 이름",
+      "git_name_hint": "Co-authored-by에 기록되는 표시 이름입니다.",
+      "git_name_placeholder": "이름",
+      "git_email_label": "Git 커밋 이메일",
+      "git_email_hint": "Git 호스트에 연결된 이메일을 입력하세요. Multica 로그인 이메일은 자동으로 사용되지 않습니다.",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "서명 미리보기",
+      "toast_connected": "GitHub 신원이 연결되었습니다",
+      "toast_disconnected": "GitHub 신원 연결이 해제되었습니다",
+      "toast_connect_failed": "GitHub 신원 연결에 실패했습니다",
+      "toast_disconnect_failed": "GitHub 신원 연결 해제에 실패했습니다",
+      "toast_not_configured": "이 배포에는 GitHub 연동이 구성되어 있지 않습니다",
+      "toast_save_failed": "Git 신원 저장에 실패했습니다"
     }
   },
   "notifications": {
@@ -1237,7 +1269,8 @@
       "bad_workspace": "연결할 워크스페이스를 찾을 수 없습니다. 대상 워크스페이스를 열고 설정 → 코드에서 다시 시도하세요.",
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
       "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
-    }
+    },
+    "feature_co_author_bot_description": "관리형 Bot 모드에서는 에이전트가 주 작성자가 되며 트리거한 사용자를 Co-authored-by로 추가합니다(미연결 또는 자동 실행 시 생략)."
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",
@@ -1843,7 +1876,22 @@
   "code": {
     "hosting_title": "코드 호스팅",
     "pr_linking_title": "풀 리퀘스트와 태스크",
-    "github_actions": "GitHub 작업"
+    "github_actions": "GitHub 작업",
+    "agent_git_identity": {
+      "section_title": "에이전트 Git 신원",
+      "section_description": "에이전트가 코드를 푸시하고 PR을 생성할 때 사용할 신원을 선택합니다. 기존 워크스페이스는 호환 모드를 유지합니다.",
+      "bot_label": "관리형 Bot 신원 (multica[bot])",
+      "bot_badge": "권장",
+      "bot_description": "연결된 저장소에서 로컬과 클라우드 모두 multica[bot]으로 푸시하고 PR을 생성하며, 커밋 작성자는 에이전트, 트리거한 사용자는 Co-authored-by로 기록됩니다.",
+      "host_label": "런타임 호스트 Git 신원 유지",
+      "host_badge": "호환 모드",
+      "host_description": "실행 머신의 로컬 Git 설정과 자격 증명을 사용하는 기존 동작을 유지합니다. CLA 또는 리뷰 규칙을 조정하는 동안 유용합니다.",
+      "upgrade_title": "관리형 Bot 신원으로 전환",
+      "upgrade_description": "로컬과 클라우드 Git 신원을 multica[bot]으로 통일해 공유 런타임에서 귀속 오류를 방지합니다. 언제든 되돌릴 수 있습니다.",
+      "upgrade_action": "지금 전환",
+      "toast_updated": "에이전트 Git 신원 모드가 업데이트되었습니다",
+      "toast_failed": "에이전트 Git 신원 모드 업데이트에 실패했습니다"
+    }
   },
   "channels": {
     "breadcrumb": "탐색 경로",

@@ -955,6 +955,10 @@ type WorktreeParams struct {
 	// checkout for these repository-relative directories (plus root files).
 	// Empty means a standard full checkout.
 	SparsePaths []string
+	// GitIdentity configures worktree-private Managed Bot identity, dynamic
+	// remote credentials, and per-worktree Co-authored-by trailer (MUL-10855).
+	// Nil preserves host compatibility identity.
+	GitIdentity *GitIdentityConfig
 }
 
 // WorktreeResult describes a successfully created worktree.
@@ -1140,7 +1144,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		for _, pattern := range agentGitExcludePatterns {
 			_ = excludeFromGitContext(ctx, worktreePath, pattern)
 		}
-		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath); err != nil {
+		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
 			return nil, fmt.Errorf("isolate checkout Git identity: %w", err)
 		}
 		c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
@@ -1169,7 +1173,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 			_ = excludeFromGitContext(ctx, worktreePath, pattern)
 		}
 
-		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath); err != nil {
+		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
 			return nil, fmt.Errorf("isolate checkout Git identity: %w", err)
 		}
 
@@ -1200,7 +1204,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		_ = excludeFromGitContext(ctx, worktreePath, pattern)
 	}
 
-	if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath); err != nil {
+	if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
 		return nil, fmt.Errorf("isolate checkout Git identity: %w", err)
 	}
 
@@ -2539,6 +2543,18 @@ case "$COMMIT_SOURCE" in
 esac
 
 ` + gate + `TRAILER="Co-authored-by: multica-agent <github@multica.ai>"
+
+# Per-worktree trailer override (MUL-10855): in Managed Bot mode the agent is
+# already the commit author, so the trailer attributes the human triggerer (or
+# "__NONE__" when omitted for unlinked users / unattended autopilot runs).
+WORKTREE_GIT_DIR="$(git rev-parse --git-dir 2>/dev/null)"
+if [ -n "$WORKTREE_GIT_DIR" ] && [ -f "$WORKTREE_GIT_DIR/multica-commit-trailer" ]; then
+  CUSTOM_TRAILER="$(head -n 1 "$WORKTREE_GIT_DIR/multica-commit-trailer" 2>/dev/null)"
+  case "$CUSTOM_TRAILER" in
+    ""|__NONE__) exit 0 ;;
+    *) TRAILER="$CUSTOM_TRAILER" ;;
+  esac
+fi
 
 # Don't add if already present.
 if grep -qF "$TRAILER" "$COMMIT_MSG_FILE"; then

@@ -51,7 +51,8 @@ La section **Pull requests et tâches** de **Paramètres → Code** comporte ces
 | Réglage | Effet |
 |---|---|
 | Barre latérale des pull requests | Affiche les pull requests associées dans le détail de la tâche. |
-| Mention Co-authored-by | Ajoute `Co-authored-by: multica-agent <github@multica.ai>` aux commits créés par les agents. |
+| Identité Git des agents | Choisissez **Identité Bot gérée (`multica[bot]`)** (par défaut pour les nouveaux espaces : push et PR via la GitHub App en local et dans le cloud, l'agent comme auteur principal et le déclencheur en `Co-authored-by`) ou **Identité Git de la machine hôte** (mode compatibilité pour les espaces existants). |
+| Mention Co-authored-by | En mode Bot géré, ajoute l'identité Git configurée par le déclencheur dans **Paramètres → Profil** (omis si non lié ou autonome). En mode compatibilité, ajoute `Co-authored-by: multica-agent <github@multica.ai>`. |
 | Lier automatiquement tâches et PR | Associe une PR à la tâche dont l'identifiant figure dans son nom de branche ou son titre, ou suit un mot-clé de clôture dans sa description. |
 | Après la fusion des PR, passer la tâche à | Ce que fait la fusion de toutes les PR liées à une tâche : la passer à un statut (`Done` par défaut) ou ne rien changer. Voir [Quand des PR fusionnées changent le statut d'une tâche](#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé). |
 | Carte de PR → CI et possibilité de fusion | Pour chaque PR associée, Multica récupère un instantané via l'API GitHub en tant qu'App et affiche son statut CI et sa possibilité de fusion sur la carte. Voir [Voir les PR d'une tâche](#voir-les-pr-dune-tâche). |

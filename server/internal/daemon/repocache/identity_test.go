@@ -241,7 +241,7 @@ func TestCheckoutIdentityRejectsForeignWorktree(t *testing.T) {
 	f := newExistingCheckoutFixture(t, false)
 	foreign := filepath.Join(t.TempDir(), "foreign")
 	gitIdentityCommand(t, "-C", f.source, "worktree", "add", "-b", "foreign", foreign)
-	err := isolateWorktreeIdentityContext(context.Background(), f.cache.Lookup("ws-1", f.source), foreign)
+	err := isolateWorktreeIdentityContext(context.Background(), f.cache.Lookup("ws-1", f.source), foreign, nil)
 	if err == nil || !strings.Contains(err.Error(), "does not match cache") {
 		t.Fatalf("identity isolation error = %v, want foreign repository rejection", err)
 	}
@@ -358,5 +358,109 @@ func TestEditGitConfigFileRollback(t *testing.T) {
 				t.Fatalf("owned lock not cleaned up: %v", err)
 			}
 		})
+	}
+}
+
+func TestCheckoutManagedBotIdentityAndPerWorktreeTrailer(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	gitIdentityCommand(t, "config", "--global", "user.name", "Host Owner")
+	gitIdentityCommand(t, "config", "--global", "user.email", "host@example.com")
+
+	commitAndAssertManaged := func(repoPath, wantAuthor, wantCommitter, wantEmail string) string {
+		t.Helper()
+		gitIdentityCommand(t, "-C", repoPath, "commit", "--allow-empty", "-m", "managed commit")
+		got := gitIdentityCommand(t, "-C", repoPath, "log", "-1", "--format=%an <%ae>|%cn <%ce>")
+		want := fmt.Sprintf("%s <%s>|%s <%s>", wantAuthor, wantEmail, wantCommitter, wantEmail)
+		if got != want {
+			t.Fatalf("commit identity = %q, want %q", got, want)
+		}
+		return gitIdentityCommand(t, "-C", repoPath, "log", "-1", "--format=%B")
+	}
+
+	// Linked worktree 1: Managed Bot mode with triggerer Co-authored-by.
+	wt1, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Emacs",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:          "Emacs (Multica)",
+			AuthorEmail:         "12345+multica[bot]@users.noreply.github.com",
+			CommitterName:       "multica[bot]",
+			CommitterEmail:      "12345+multica[bot]@users.noreply.github.com",
+			DisableSigning:      true,
+			RemoteHTTPSURL:      "https://github.com/acme/demo.git",
+			GitHubOwner:         "acme",
+			GitHubRepo:          "demo",
+			CredentialHelperURL: "http://127.0.0.1:19514/repo/git-credential",
+			CoAuthorTrailer:     "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree wt1: %v", err)
+	}
+	msg1 := commitAndAssertManaged(wt1.Path, "Emacs (Multica)", "multica[bot]", "12345+multica[bot]@users.noreply.github.com")
+	if !strings.Contains(msg1, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("wt1 commit message missing triggerer co-author:\n%s", msg1)
+	}
+	if strings.Contains(msg1, "multica-agent <github@multica.ai>") {
+		t.Fatalf("wt1 commit message unexpectedly included legacy multica-agent trailer:\n%s", msg1)
+	}
+	if got := gitIdentityCommand(t, "-C", wt1.Path, "config", "--get", "remote.origin.pushurl"); got != "https://github.com/acme/demo.git" {
+		t.Fatalf("wt1 pushurl = %q, want https://github.com/acme/demo.git", got)
+	}
+
+	// Linked worktree 2 (concurrent on same bare cache): unattended / unlinked triggerer omits trailer.
+	wt2, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "QA-Bot",
+		TaskID:              secondTaskID,
+		CoAuthoredByEnabled: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "QA-Bot (Multica)",
+			AuthorEmail:     "12345+multica[bot]@users.noreply.github.com",
+			CommitterName:   "multica[bot]",
+			CommitterEmail:  "12345+multica[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: CoAuthorTrailerNone,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree wt2: %v", err)
+	}
+	msg2 := commitAndAssertManaged(wt2.Path, "QA-Bot (Multica)", "multica[bot]", "12345+multica[bot]@users.noreply.github.com")
+	if strings.Contains(msg2, "Co-authored-by:") {
+		t.Fatalf("wt2 unattended commit should omit Co-authored-by trailer:\n%s", msg2)
+	}
+
+	// Isolated checkout in Managed Bot mode also applies agent author + triggerer trailer.
+	wtIso, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Lambda",
+		TaskID:              "33333333-3333-3333-3333-333333333333",
+		CoAuthoredByEnabled: true,
+		IsolatedGitMetadata: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "12345+multica[bot]@users.noreply.github.com",
+			CommitterName:   "multica[bot]",
+			CommitterEmail:  "12345+multica[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Carol <carol@example.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree isolated: %v", err)
+	}
+	msgIso := commitAndAssertManaged(wtIso.Path, "Lambda (Multica)", "multica[bot]", "12345+multica[bot]@users.noreply.github.com")
+	if !strings.Contains(msgIso, "Co-authored-by: Carol <carol@example.com>") {
+		t.Fatalf("isolated commit missing triggerer co-author:\n%s", msgIso)
 	}
 }
