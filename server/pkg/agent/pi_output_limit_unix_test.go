@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestPiExecuteOutputTokenLimit(t *testing.T) {
@@ -46,6 +48,20 @@ func TestPiExecuteOutputTokenLimit(t *testing.T) {
 			`{"type":"turn_end","message":` + stop + `}`,
 			`{"type":"agent_end","messages":[` + stop + `]}`,
 		}, false, "complete reply", "pi", false},
+		{"recovered answer without stop reason", []string{
+			`{"type":"turn_start"}`, partial,
+			`{"type":"turn_end","message":` + length + `}`,
+			`{"type":"turn_start"}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"complete reply"}}`,
+			`{"type":"turn_end","message":{"role":"assistant","model":"test"}}`,
+			`{"type":"agent_end","messages":[{"role":"assistant","model":"test"}]}`,
+		}, false, "complete reply", "pi", false},
+		{"recovered after automatic retry", []string{
+			`{"type":"turn_end","message":` + length + `}`,
+			`{"type":"auto_retry_start"}`,
+			`{"type":"auto_retry_end","success":true}`,
+			`{"type":"agent_end","messages":[{"role":"assistant","model":"test"}]}`,
+		}, false, "", "pi", false},
 		{"Pi RPC settlement", []string{
 			`{"type":"agent_start"}`,
 			`{"type":"turn_start"}`, partial,
@@ -90,8 +106,15 @@ func TestPiExecuteOutputTokenLimit(t *testing.T) {
 			if result.Status != wantStatus || result.Output != tc.output {
 				t.Fatalf("result=%+v; want %s with output %q", result, wantStatus, tc.output)
 			}
-			if tc.failed && !strings.Contains(result.Error, "output token limit") {
-				t.Fatalf("error=%q; want output token limit", result.Error)
+			if tc.failed && !strings.Contains(result.Error, "output length limit") {
+				t.Fatalf("error=%q; want output length limit", result.Error)
+			}
+			// A truncated reply is not evidence of an oversized history, so it
+			// must not retire the session as a context overflow would.
+			if tc.failed {
+				if reason := taskfailure.Classify(result.Error); reason != taskfailure.ReasonAgentUnknown {
+					t.Fatalf("failure reason=%q; want generic agent failure", reason)
+				}
 			}
 			if !tc.failed && result.Error != "" {
 				t.Fatalf("recovered run retains error %q", result.Error)
