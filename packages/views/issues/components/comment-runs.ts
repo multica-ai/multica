@@ -1,6 +1,6 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
+import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 
 export interface CommentRun {
   task: AgentTask;
@@ -127,8 +127,11 @@ export function buildCommentRunView(
         : [source.trigger_comment_id, ...(source.coalesced_comment_ids ?? [])];
       const ids = [...new Set([
         ...baseIds,
-        ...(source.supplement_comment_ids ?? []),
-        ...(supplementalByTask.get(source.id) ?? []),
+        // Guidance that reached the run after its reply is not that reply's input.
+        ...supplementsBeforeReply([
+          ...(source.supplement_comment_ids ?? []),
+          ...(supplementalByTask.get(source.id) ?? []),
+        ], comments, reply, source.id),
       ])];
       const candidates = ids.flatMap((id) => id && comments.has(id) ? [comments.get(id)!] : []);
       const latestCandidateId = () => [...candidates].sort((a, b) => b.created_at.localeCompare(a.created_at)
@@ -356,5 +359,37 @@ export function orderThreadWithRuns(
     const replyTo = anchor && anchor.id !== reply?.id && !isDeletedComment(anchor)
       && anchor.id !== commentAbove(index, item) ? anchor : undefined;
     return { run: item, reply, replyTo };
+  });
+}
+
+/**
+ * Guidance a member added to a run counts as an input that run answers only
+ * when it reached the run before the run's latest comment. A reply posted
+ * earlier cannot be answering it; without this, the thread quoted the late
+ * guidance on that reply ("Replying to …" pointing at a later message).
+ *
+ * Arrival is the receipt's delivery time for this run: a comment written
+ * before the reply can still reach the run after it. Guidance still in flight
+ * has not arrived. A receipt without a delivery time (older servers, failed
+ * delivery) falls back to the comment's own time. Guidance not loaded yet, or
+ * a run without a comment, keeps every id so the wait-for-missing-comments
+ * logic still applies.
+ */
+export function supplementsBeforeReply<T extends string | null | undefined>(
+  supplementIds: readonly T[],
+  comments: ReadonlyMap<string, TimelineEntry>,
+  reply: TimelineEntry | undefined,
+  taskId: string,
+): T[] {
+  if (!reply) return [...supplementIds];
+  // The API serializes comment times to whole seconds; compare at that grain.
+  const replySecond = Math.floor(Date.parse(reply.created_at) / 1000);
+  return supplementIds.filter((id) => {
+    const comment = id ? comments.get(id) : undefined;
+    if (!comment) return true;
+    const receipt = commentSupplementReceipts(comment).find((candidate) => candidate.task_id === taskId);
+    if (receipt && !receipt.delivered_at && isSupplementInFlight(receipt)) return false;
+    const arrived = receipt?.delivered_at ?? comment.created_at;
+    return Math.floor(Date.parse(arrived) / 1000) <= replySecond;
   });
 }
