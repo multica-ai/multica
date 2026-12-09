@@ -7647,8 +7647,13 @@ func priorEnvRootForGuard(workspacesRoot, priorWorkDir string) string {
 		return ""
 	}
 	if workspacesRoot != "" {
-		if root, _, ok := resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir); ok {
-			return root
+		// Spell the root through the configured workspaces root, the same way
+		// the GC scan reaches it, so both sides derive one envRootGuardKey. The
+		// canonical root can differ in spelling (a Windows 8.3 short name in
+		// the configured root expands to its long form) and would then leave
+		// the root unguarded.
+		if _, relRoot, ok := resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir); ok {
+			return filepath.Join(workspacesRoot, relRoot)
 		}
 	}
 	return filepath.Dir(priorWorkDir)
@@ -7667,7 +7672,7 @@ func resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir string) (canonical
 	if err != nil {
 		return "", "", false
 	}
-	resolvedPrior, err := util.ResolveSymlinksBestEffort(priorWorkDir)
+	resolvedPrior, err := resolveWithCanonicalExistingPrefix(priorWorkDir)
 	if err != nil {
 		return "", "", false
 	}
@@ -7681,6 +7686,40 @@ func resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir string) (canonical
 	}
 	relRoot = filepath.Join(parts[0], parts[1])
 	return filepath.Join(canonicalWorkspacesRoot, relRoot), relRoot, true
+}
+
+// resolveWithCanonicalExistingPrefix resolves p the way ResolveSymlinks
+// would, except that a missing tail is allowed: the longest existing prefix is
+// resolved with util.ResolveSymlinks and the missing components are
+// re-attached. ResolveSymlinksBestEffort alone keeps the existing prefix in
+// its input spelling, so on Windows a workspaces root reached through an 8.3
+// short name would not be relative to the canonical (long-name) workspaces
+// root and the prior env root would be rejected.
+func resolveWithCanonicalExistingPrefix(p string) (string, error) {
+	resolved, err := util.ResolveSymlinksBestEffort(p)
+	if err != nil {
+		return "", err
+	}
+	prefix, tail := resolved, ""
+	for {
+		if _, statErr := os.Lstat(prefix); statErr == nil {
+			break
+		}
+		parent := filepath.Dir(prefix)
+		if parent == prefix {
+			return resolved, nil
+		}
+		tail = filepath.Join(filepath.Base(prefix), tail)
+		prefix = parent
+	}
+	canonicalPrefix, err := util.ResolveSymlinks(prefix)
+	if err != nil {
+		return "", err
+	}
+	if tail == "" {
+		return canonicalPrefix, nil
+	}
+	return filepath.Join(canonicalPrefix, tail), nil
 }
 
 func sameLocalWorktreeSourcePath(a, b string) bool {
