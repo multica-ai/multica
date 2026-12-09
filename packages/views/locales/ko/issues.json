@@ -649,6 +649,7 @@
   },
   "timeline": {
     "loading": "불러오는 중...",
+    "load_failed": "활동을 불러올 수 없습니다.",
     "jump_to_latest": "최신으로 이동",
     "new_comments_other": "새 댓글 {{count}}개",
     "quiet_runs_other": "{{count}}회 실행, 댓글 없음",

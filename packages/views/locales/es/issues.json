@@ -639,6 +639,7 @@
   },
   "timeline": {
     "loading": "Cargando...",
+    "load_failed": "No se ha podido cargar la actividad.",
     "jump_to_latest": "Ir a lo más reciente",
     "new_comments_one": "{{count}} comentario nuevo",
     "new_comments_other": "{{count}} comentarios nuevos",

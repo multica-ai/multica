@@ -643,6 +643,9 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   return {
     timeline,
     loading: loading || (needsThread && threadQuery.isPending),
+    error: query.error,
+    refetch: query.refetch,
+    fetching: query.isFetching,
     /**
      * When the cached timeline was last written (Query's `dataUpdatedAt`).
      * Lets a caller tell whether `timeline` already reflects a read it

@@ -660,6 +660,7 @@
   },
   "timeline": {
     "loading": "Chargement...",
+    "load_failed": "Impossible de charger l'activité.",
     "jump_to_latest": "Aller au plus récent",
     "new_comments_one": "{{count}} nouveau commentaire",
     "new_comments_other": "{{count}} nouveaux commentaires",
