@@ -47,6 +47,8 @@ case "$input" in
  IFS= read -r input;;
 esac
 printf '%s\n' "$input" > "$DIRECTORY_CAPTURE/input"
+command_uuid=$(printf '%s' "$input" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p')
+printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "$command_uuid"
 printf '%s\n' '{"type":"result","subtype":"success","session_id":"directory-session","result":"done"}'
 cat >/dev/null
 `))
@@ -61,6 +63,7 @@ cat >/dev/null
 			logs := &lockedBuffer{}
 			logger := slog.New(slog.NewTextHandler(logs, nil))
 			d := New(Config{DaemonID: "directory-daemon", ServerBaseURL: srv.URL, WorkspacesRoot: t.TempDir(), AgentTimeout: 20 * time.Second, AgentLocalDirectories: map[string]string{directoryTestAgentID: directory}, Agents: map[string]AgentEntry{"claude": {Path: fake}}}, logger)
+			t.Cleanup(func() { d.warmPool.Close() })
 			d.executionEnvironmentCommand = nil
 			d.cancelPollInterval = time.Hour
 			d.runtimeIndex["directory-runtime"] = Runtime{ID: "directory-runtime", Provider: "claude"}
@@ -84,7 +87,8 @@ cat >/dev/null
 			prior.Agent = &priorAgent
 			previous, err := d.runTask(t.Context(), prior, "claude", 0, logger)
 			if err != nil || previous.Status != "completed" {
-				t.Fatalf("prior managed run: %+v, %v", previous, err)
+				input, _ := os.ReadFile(filepath.Join(priorAgent.CustomEnv["DIRECTORY_CAPTURE"], "input"))
+				t.Fatalf("prior managed run: %+v, %v; input: %s; logs: %s", previous, err, input, logs.String())
 			}
 			d.cfg.AgentLocalDirectories = configured
 			task.PriorWorkDir = previous.WorkDir
