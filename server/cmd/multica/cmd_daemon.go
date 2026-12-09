@@ -2237,8 +2237,8 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 
 // enumerateDiskUsageRoots returns the ordered, de-duplicated set of workspace
 // roots to scan in --all-profiles mode: the default root first (always, for
-// orientation even when empty), then each configured profile root that
-// exists on disk, sorted by profile name. Roots that resolve to the same path
+// orientation even when empty), then each configured or legacy flat profile
+// root that exists on disk, sorted by profile name. Roots that resolve to the same path
 // (e.g. when MULTICA_WORKSPACES_ROOT pins every profile to one directory) are
 // collapsed to a single entry.
 func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
@@ -2255,6 +2255,28 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 	if err != nil {
 		return out, nil
 	}
+	// Keep finding pre-existing flat roots even if their profile config
+	// is missing. A bare parent of a configured nested profile is a
+	// namespace, unless it is also itself a configured profile.
+	configured := make(map[string]bool, len(names))
+	namespaces := make(map[string]bool)
+	for _, name := range names {
+		configured[name] = true
+		if top, _, nested := strings.Cut(name, "/"); nested {
+			namespaces[top] = true
+		}
+	}
+	if profilesRoot, err := profilesRootDir(); err == nil {
+		if entries, err := os.ReadDir(profilesRoot); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() && !configured[name] && !namespaces[name] {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	sort.Strings(names)
 	for _, name := range names {
 		root, err := resolveWorkspacesRootForProfile(name, "")
 		if err != nil || containsDiskUsageRoot(out, root) {

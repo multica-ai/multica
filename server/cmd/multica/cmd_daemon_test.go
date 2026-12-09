@@ -855,13 +855,10 @@ func TestEnumerateDiskUsageRoots(t *testing.T) {
 	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 
-	// Two profiles configured under ~/.multica/profiles, but only one has its
-	// workspaces root created on disk; the other (never-run) profile is skipped.
-	for _, profile := range []string{"desktop-host", "never-ran"} {
-		if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{}, profile); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// A flat profile can still have disk usage even without config.json.
+	// A profile with no workspaces root is skipped.
+	mkdirProfile(t, home, "desktop-host")
+	mkdirProfile(t, home, "never-ran")
 	writeDiskUsageTaskFile(t, home, "desktop-host", "ws1", "task1", "workdir/main.go")
 	writeDefaultDiskUsageTaskFile(t, home, "ws0", "task0", "workdir/main.go")
 
