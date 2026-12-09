@@ -102,6 +102,13 @@ describe("sanitizeAppearance", () => {
 });
 
 describe("appearanceRootVariables", () => {
+  it("restores local interface and code families with fallbacks", () => {
+    const prefs = sanitizeAppearance({ uiFont: "local:Garden Sans", codeFont: "local:Garden Mono" });
+    const vars = appearanceRootVariables(prefs);
+    expect(vars["--font-ui"]).toBe('"Garden Sans", var(--font-ui-inter)');
+    expect(vars["--font-mono"]).toBe('"Garden Mono", var(--font-ui-mono), monospace');
+  });
+
   it("leaves every variable unset for the defaults", () => {
     expect(Object.values(appearanceRootVariables(DEFAULT_APPEARANCE)).every((v) => v === null)).toBe(true);
   });

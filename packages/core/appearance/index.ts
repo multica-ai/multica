@@ -71,14 +71,14 @@ export interface AppearancePreferences {
   theme: string;
   /** Option values per theme id, so switching themes keeps each one's choices. */
   themeOptions: Readonly<Record<string, ThemeOptionValues>>;
-  uiFont: UiFont;
+  uiFont: UiFont | LocalFont;
   uiCjkFont: CjkFontChoice;
   fontSize: FontSize;
   contentFont: ContentFont;
   contentCjkFont: ContentCjkFont;
   contentSize: ContentSize;
   contentLeading: ContentLeading;
-  codeFont: CodeFont;
+  codeFont: CodeFont | LocalFont;
   density: Density;
   reduceMotion: boolean;
   highContrast: boolean;
@@ -161,14 +161,14 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
       p.theme ?? p.style,
     ),
     themeOptions: sanitizeThemeOptions(p.themeOptions),
-    uiFont: pick("uiFont", oneOf(UI_FONTS)),
+    uiFont: pick("uiFont", (v): v is UiFont | LocalFont => oneOf(UI_FONTS)(v) || isLocalFont(v)),
     uiCjkFont: pick("uiCjkFont", isCjkChoice, p.uiCjkFont ?? p.cjkFont),
     fontSize: pick("fontSize", oneOf(FONT_SIZES)),
     contentFont: pick("contentFont", (v): v is ContentFont => isFollow(v) || oneOf(UI_FONTS)(v)),
     contentCjkFont: pick("contentCjkFont", (v): v is ContentCjkFont => isFollow(v) || isCjkChoice(v)),
     contentSize: pick("contentSize", (v): v is ContentSize => isFollow(v) || oneOf(CONTENT_SIZES)(v)),
     contentLeading: pick("contentLeading", oneOf(CONTENT_LEADINGS)),
-    codeFont: pick("codeFont", oneOf(CODE_FONTS)),
+    codeFont: pick("codeFont", (v): v is CodeFont | LocalFont => oneOf(CODE_FONTS)(v) || isLocalFont(v)),
     density: pick("density", oneOf(DENSITIES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
@@ -202,8 +202,8 @@ export function cjkFontStack(choice: CjkFontChoice): string {
     : CJK_FONT_FAMILIES[choice];
 }
 
-export function uiFontStack(font: UiFont): string {
-  return UI_FONT_FAMILIES[font];
+export function uiFontStack(font: UiFont | LocalFont): string {
+  return isLocalFont(font) ? `"${localFontFamily(font)}", var(--font-ui-inter)` : UI_FONT_FAMILIES[font];
 }
 
 const CODE_FONT_FAMILIES: Record<CodeFont, string | null> = {
@@ -246,13 +246,13 @@ export function appearanceRootVariables(
 ): Record<string, string | null> {
   const leading = LEADINGS[prefs.contentLeading];
   return {
-    "--font-ui": prefs.uiFont === "inter" ? null : UI_FONT_FAMILIES[prefs.uiFont],
+    "--font-ui": prefs.uiFont === "inter" ? null : uiFontStack(prefs.uiFont),
     "--font-cjk": prefs.uiCjkFont === "sans" ? null : cjkFontStack(prefs.uiCjkFont),
     "--font-content-latin":
       prefs.contentFont === FOLLOW_UI ? null : UI_FONT_FAMILIES[prefs.contentFont],
     "--font-content-cjk":
       prefs.contentCjkFont === FOLLOW_UI ? null : cjkFontStack(prefs.contentCjkFont),
-    "--font-mono": CODE_FONT_FAMILIES[prefs.codeFont],
+    "--font-mono": isLocalFont(prefs.codeFont) ? `"${localFontFamily(prefs.codeFont)}", var(--font-ui-mono), monospace` : CODE_FONT_FAMILIES[prefs.codeFont],
     "--font-scale": prefs.fontSize === DEFAULT_FONT_SIZE ? null : String(prefs.fontSize / 14),
     "--content-scale": prefs.contentSize === FOLLOW_UI ? null : String(prefs.contentSize / 14),
     "--content-leading": leading?.[0] ?? null,

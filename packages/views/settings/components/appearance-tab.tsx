@@ -77,6 +77,7 @@ import {
   writeZip,
   type CjkFontChoice,
   type CodeFont,
+  type LocalFont,
   type ContentSize,
   type FontSize,
   type Theme,
@@ -914,10 +915,11 @@ function ContentTextSection() {
   const leadingLabel = t(($) => $.appearance.content_leading.title);
   const themeCodeFont = useThemeSetsFont("font-mono");
   const themeFontLabel = t(($) => $.appearance.theme_font);
-  const fromTheme = (id: CodeFont) => themeCodeFont && id === DEFAULT_APPEARANCE.codeFont;
-  const codeName = (id: CodeFont) => (fromTheme(id) ? themeFontLabel : CODE_FONT_NAME[id]);
-  const codeSample = (id: CodeFont) => (fromTheme(id) ? "var(--font-mono)" : CODE_FONT_SAMPLE[id]);
-  const codeOptions = CODE_FONTS.map((id) => ({ value: id, label: codeName(id) }));
+  const localCodes = useDeviceFontChoices(codeFont);
+  const fromTheme = (id: CodeFont | LocalFont) => themeCodeFont && id === DEFAULT_APPEARANCE.codeFont;
+  const codeName = (id: CodeFont | LocalFont) => isLocalFont(id) ? localFontFamily(id) : (fromTheme(id) ? themeFontLabel : CODE_FONT_NAME[id]);
+  const codeSample = (id: CodeFont | LocalFont) => isLocalFont(id) ? `"${localFontFamily(id)}", monospace` : (fromTheme(id) ? "var(--font-mono)" : CODE_FONT_SAMPLE[id]);
+  const codeOptions = [...CODE_FONTS, ...localCodes.values].map((id) => ({ value: id, label: codeName(id) }));
 
   return (
     <SettingsSection
@@ -950,11 +952,12 @@ function ContentTextSection() {
           anchor="code-font"
           size="select"
         >
-          <Select
+          <Select<CodeFont | LocalFont | typeof LOAD_LOCAL_FONTS>
             items={codeOptions}
             value={codeFont}
             onValueChange={(next) => {
-              if (next) set({ codeFont: next as CodeFont });
+              if (next === LOAD_LOCAL_FONTS) void localCodes.load();
+              else if (next) set({ codeFont: next });
             }}
           >
             <SelectTrigger size="sm" className="w-full" aria-label={codeLabel}>
@@ -973,6 +976,7 @@ function ContentTextSection() {
                   </span>
                 </SelectItem>
               ))}
+              <DeviceFontOptions choices={localCodes} />
             </SelectContent>
           </Select>
         </SettingsRow>
@@ -1012,6 +1016,28 @@ function ContentTextSection() {
 }
 
 /** Latin faces, each drawn in itself; `follow` adds "same as interface" for content. */
+function useDeviceFontChoices(value: string) {
+  const { allFamilies, status, load } = useLocalCjkFonts();
+  const values = allFamilies.map((name): LocalFont => `local:${name}`);
+  if (isLocalFont(value) && !values.includes(value)) values.unshift(value);
+  return { values, status, load };
+}
+
+function DeviceFontOptions({ choices }: { choices: ReturnType<typeof useDeviceFontChoices> }) {
+  const { t } = useT("settings");
+  if (choices.status === "unavailable" && !choices.values.length) return null;
+  return <SelectGroup>
+    <SelectSeparator />
+    <SelectLabel>{t(($) => $.appearance.cjk_font.local)}</SelectLabel>
+    {choices.values.map((id) => <SelectItem key={id} value={id}>
+      <span style={{ fontFamily: `"${localFontFamily(id)}"` }}>{localFontFamily(id)}</span>
+    </SelectItem>)}
+    {(choices.status === "idle" || choices.status === "error") &&
+      <SelectItem value={LOAD_LOCAL_FONTS}>{t(($) => $.appearance.cjk_font.load_local)}</SelectItem>}
+    {choices.status === "loading" && <SelectLabel>{t(($) => $.appearance.cjk_font.loading)}</SelectLabel>}
+  </SelectGroup>;
+}
+
 function LatinFontSelect({
   value,
   follow = false,
@@ -1025,21 +1051,23 @@ function LatinFontSelect({
   onChange: (value: string) => void;
 }) {
   const { t } = useT("settings");
+  const localChoices = useDeviceFontChoices(value);
   const label = t(($) => $.appearance.latin_font.title);
   const followLabel = t(($) => $.appearance.follow_ui);
   const themeFontLabel = t(($) => $.appearance.theme_font);
   const fromTheme = (id: string) => themeFont && id === DEFAULT_APPEARANCE.uiFont;
   const name = (id: string) =>
-    id === FOLLOW_UI ? followLabel : fromTheme(id) ? themeFontLabel : UI_FONT_NAME[id as UiFont];
+    isLocalFont(id) ? localFontFamily(id) : id === FOLLOW_UI ? followLabel : fromTheme(id) ? themeFontLabel : UI_FONT_NAME[id as UiFont];
   const family = (id: string) =>
     id === FOLLOW_UI ? undefined : fromTheme(id) ? "var(--font-ui)" : uiFontStack(id as UiFont);
   const ids: string[] = [...(follow ? [FOLLOW_UI] : []), ...UI_FONTS];
   return (
     <Select
-      items={ids.map((id) => ({ value: id, label: name(id) }))}
+      items={[...ids, ...(follow ? [] : localChoices.values)].map((id) => ({ value: id, label: name(id) }))}
       value={value}
       onValueChange={(next) => {
-        if (next) onChange(next);
+        if (!follow && next === LOAD_LOCAL_FONTS) void localChoices.load();
+        else if (next) onChange(next);
       }}
     >
       <SelectTrigger size="sm" className="w-full" aria-label={label}>
@@ -1060,6 +1088,7 @@ function LatinFontSelect({
             </span>
           </SelectItem>
         ))}
+        {!follow && <DeviceFontOptions choices={localChoices} />}
       </SelectContent>
     </Select>
   );
