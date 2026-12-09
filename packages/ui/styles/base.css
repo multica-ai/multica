@@ -725,3 +725,7 @@ html[data-resizing] [data-right-sidebar-panel] {
 ::highlight(doc-comment-active) {
   background-color: color-mix(in oklch, var(--warning) 42%, transparent);
 }
+/* Persistent selection tint while the inline Create Issue popover owns focus. */
+::highlight(doc-create-issue) {
+  background-color: color-mix(in oklch, var(--brand) 18%, transparent);
+}

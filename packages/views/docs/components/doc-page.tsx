@@ -416,6 +416,10 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   };
   const titleValue = solo ? draft.title : liveTitle.value;
   const headerTitle = titleValue.trim() || t(($) => $.untitled);
+  const docIssueCreate = useMemo(
+    () => ({ docId: doc.id, docTitle: headerTitle }),
+    [doc.id, headerTitle],
+  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <BreadcrumbHeader
@@ -630,6 +634,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
                           selectionAction={commentAction}
+                          docIssueCreate={docIssueCreate}
                           placeholder={t(($) => $.editor.placeholder)}
                           enableSlashCommands
                           slashCommandMode="blocks"
@@ -644,6 +649,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 <ContentEditor
                   ref={soloEditor}
                   selectionAction={commentAction}
+                  docIssueCreate={docIssueCreate}
                   value={draft.content}
                   onUpdate={(content) => change({ content })}
                   flushPendingOnUnmount
