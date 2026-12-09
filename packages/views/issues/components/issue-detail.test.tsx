@@ -5019,14 +5019,21 @@ describe("IssueDetail under a window title bar", () => {
     const { container } = renderIssueDetail();
 
     await screen.findByRole("button", { name: enCommon.more_actions });
-    // The header still sits above the panel group; nothing is reserved for
-    // controls that do not exist.
+    const header = container.querySelector("[data-mc='page-header']");
+    const group = container.querySelector("[data-slot='resizable-panel-group']");
+    const sidebarPanel = container.querySelector(
+      "[data-right-sidebar-panel]",
+    ) as HTMLElement;
+
+    // Nothing is reserved for controls that do not exist.
     expect(container.querySelector("header")?.style.paddingRight).toBe("");
-    expect(
-      container.querySelector("[data-slot='resizable-panel-group']")?.contains(
-        container.querySelector("[data-mc='page-header']")!,
-      ),
-    ).toBe(false);
+    // The header starts the content panel rather than spanning the group, so
+    // the sidebar panel runs the full height beside it: both live in the
+    // group and neither contains the other.
+    expect(group!.contains(header!)).toBe(true);
+    expect(group!.contains(sidebarPanel)).toBe(true);
+    expect(sidebarPanel.contains(header!)).toBe(false);
+    expect(header!.contains(sidebarPanel)).toBe(false);
   });
 });
 

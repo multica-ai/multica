@@ -206,6 +206,7 @@ import {
   useRestoredViewState,
   useViewStateWriter,
 } from "../../platform";
+import { useWindowTitleBar } from "../../platform/window-title-bar";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
@@ -1443,6 +1444,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const user = useAuthStore((s) => s.user);
   const paths = useWorkspacePaths();
   const openModal = useModalStore((state) => state.open);
+
+  // Only the Desktop issue window mounts this provider, and there the page
+  // header doubles as the window's title bar: Windows draws its caption
+  // buttons over the window's top-right corner, so the header has to be a row
+  // of its own above the panels rather than one of them. Every other host
+  // leaves the header inside the content column.
+  const headerIsTitleBar = !!useWindowTitleBar();
 
   // Issue navigation — read from TQ list cache
   const wsId = useWorkspaceId();
@@ -3981,10 +3989,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <FindBar
               key="find-bar"
               find={find}
-              className={cn("absolute top-2 z-30", isMobile ? "right-4" : "right-10")}
+              className={cn(
+                // Both shapes leave the same 8px between the header and the
+                // bar: 8px past the 48px header while the header starts the
+                // column, 8px past the column's top once the header is the
+                // title bar above it.
+                "absolute z-30",
+                headerIsTitleBar ? "top-2" : "top-14",
+                isMobile ? "right-4" : "right-10",
+              )}
             />
           )}
         </AnimatePresence>
+        {!headerIsTitleBar && headerRow}
 
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —
             macOS with a mouse or "always show", Windows, Linux — the global
@@ -4784,63 +4801,87 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // The peek has no room for the properties sidebar: its core properties are
   // the pills under the title, and the rest is one click away on the page.
   if (isPeek) {
-    return withPreview(
-      <div className="flex flex-1 min-h-0 flex-col">
-        {headerRow}
-        <div className="flex flex-1 min-h-0">{detailContent}</div>
-      </div>,
-    );
+    return withPreview(<div className="flex flex-1 min-h-0">{detailContent}</div>);
   }
 
   if (isMobile) {
     return withPreview(
+      <div className="flex flex-1 min-h-0">
+        {detailContent}
+        <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+          <SheetContent
+            side="right"
+            showCloseButton={false}
+            className="w-[320px] overflow-y-auto [scrollbar-gutter:stable] px-2 py-4"
+            onKeyDown={letSidebarSettingsDragKeysThrough}
+          >
+            {sidebarContent}
+          </SheetContent>
+        </Sheet>
+      </div>,
+    );
+  }
+
+  // The title bar shape: the header spans the window above the panel group, so
+  // the sidebar panel starts below it and never reaches the caption buttons.
+  if (headerIsTitleBar) {
+    return withPreview(
       <div className="flex flex-1 min-h-0 flex-col">
         {headerRow}
-        <div className="flex flex-1 min-h-0">
-          {detailContent}
-          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-            <SheetContent
-              side="right"
-              showCloseButton={false}
-              className="w-[320px] overflow-y-auto [scrollbar-gutter:stable] px-2 py-4"
-              onKeyDown={letSidebarSettingsDragKeysThrough}
-            >
+        <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+          <ResizablePanel id="content" minSize="50%">
+            {detailContent}
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel
+            id="sidebar"
+            {...rightSidebarPanelMotionProps}
+            data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+            defaultSize={desktopSidebarOpen ? 320 : 0}
+            minSize={260}
+            maxSize={420}
+            collapsible
+            groupResizeBehavior="preserve-pixel-size"
+            panelRef={sidebarRef}
+            onResize={handleDesktopSidebarResize}
+          >
+            {/* Sections inset their own bodies and rows, so the panel itself only
+                needs a narrow gutter. */}
+            <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
               {sidebarContent}
-            </SheetContent>
-          </Sheet>
-        </div>
+            </AnimatedRightSidebar>
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </div>,
     );
   }
 
   return withPreview(
-    <div className="flex flex-1 min-h-0 flex-col">
-      {headerRow}
-      <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-        <ResizablePanel id="content" minSize="50%">
-          {detailContent}
-        </ResizablePanel>
-        <ResizableHandle />
-        <ResizablePanel
-          id="sidebar"
-          {...rightSidebarPanelMotionProps}
-          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-          defaultSize={desktopSidebarOpen ? 320 : 0}
-          minSize={260}
-          maxSize={420}
-          collapsible
-          groupResizeBehavior="preserve-pixel-size"
-          panelRef={sidebarRef}
-          onResize={handleDesktopSidebarResize}
-        >
-          {/* Sections inset their own bodies and rows, so the panel itself only
-              needs a narrow gutter. */}
-          <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
-            {sidebarContent}
-          </AnimatedRightSidebar>
-        </ResizablePanel>
-      </ResizablePanelGroup>
-    </div>,
+    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+      <ResizablePanel id="content" minSize="50%">
+        {detailContent}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel
+        id="sidebar"
+        {...rightSidebarPanelMotionProps}
+        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+        defaultSize={desktopSidebarOpen ? 320 : 0}
+        minSize={260}
+        maxSize={420}
+        collapsible
+        groupResizeBehavior="preserve-pixel-size"
+        panelRef={sidebarRef}
+        onResize={handleDesktopSidebarResize}
+      >
+        {/* Sections inset their own bodies and rows, so the panel itself only
+            needs a narrow gutter. pt-2.5 centres the first 28px section
+            header on the 48px page header beside it. */}
+        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
+          {sidebarContent}
+        </AnimatedRightSidebar>
+      </ResizablePanel>
+    </ResizablePanelGroup>,
   );
 }
 
