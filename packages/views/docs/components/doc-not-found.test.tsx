@@ -2,9 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { docKeys, useDocDraftStore } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Doc } from "@multica/core/types";
 import { DocPage } from "./doc-page";
 import { DocHistoryPage } from "./doc-history-page";
@@ -67,6 +65,14 @@ vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
+vi.mock("./use-doc-collab", () => ({ useDocCollab: () => ({ mode: "solo" }) }));
+vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
+vi.mock("./doc-live-session", () => ({
+  liveEditingOff: new Set(["ws://collab.test/collab"]),
+  peekDocLive: () => undefined,
+  findDocSession: () => undefined,
+  prefetchDocLive: () => Promise.resolve({ enabled: false }),
+}));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../layout/breadcrumb-header", () => ({
   BreadcrumbHeader: ({ actions }: { actions?: React.ReactNode }) => <header>{actions}</header>,
@@ -80,6 +86,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -91,7 +99,6 @@ const gone = () => new ApiError("doc not found", 404);
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [] });

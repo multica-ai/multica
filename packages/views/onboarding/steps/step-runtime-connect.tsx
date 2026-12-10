@@ -280,7 +280,7 @@ function FancyView({
             onClick={handleContinue}
           >
             {submitting && !skipping && (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
             )}
             {t(($) => $.step_runtime.continue)}
           </Button>
@@ -292,7 +292,7 @@ function FancyView({
             disabled={submitting}
             onClick={handleSkip}
           >
-            {skipping && <Loader2 className="h-4 w-4 animate-spin" />}
+            {skipping && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
             {t(($) => $.step_runtime.skip)}
           </Button>
         )}
@@ -515,7 +515,7 @@ function RefreshButton({
       className={className}
     >
       <RefreshCw
-        className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
+        className={cn("h-3.5 w-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
         aria-hidden
       />
       {refreshing
@@ -563,7 +563,7 @@ function EmptyCard({
       >
         {actionLabel}
         {busy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
         ) : (
           <ArrowRight className="h-3.5 w-3.5" />
         )}
@@ -578,7 +578,7 @@ function SkeletonRuntimeCard() {
   return (
     <div
       aria-hidden
-      className="flex animate-pulse items-center gap-3 rounded-lg border bg-card p-4"
+      className="flex animate-pulse motion-reduce:animate-none items-center gap-3 rounded-lg border bg-card p-4"
     >
       <div className="h-7 w-7 shrink-0 rounded-md bg-muted" />
       <div className="flex-1 space-y-2">

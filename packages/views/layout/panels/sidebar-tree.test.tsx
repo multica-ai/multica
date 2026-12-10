@@ -7,7 +7,8 @@ import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { SidebarIssuesRequest } from "@multica/core/issues/sidebar-list";
 import { issueUnreadOptions } from "@multica/core/issues/unread";
-import type { AgentTask, Issue, IssueUnread } from "@multica/core/types";
+import { workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
+import type { AgentTask, Issue, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { SidebarIssueList, TreeRow } from "./sidebar-tree";
@@ -47,6 +48,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
 vi.mock("../../navigation", () => ({
+  useWarmRoute: () => undefined,
   AppLink: ({
     children,
     href,
@@ -59,6 +61,9 @@ vi.mock("../../navigation", () => ({
   ),
 }));
 vi.mock("../../issues/components/status-icon", () => ({ StatusIcon: () => <span /> }));
+vi.mock("../../common/use-viewing-timezone", () => ({
+  useViewingTimezone: () => "UTC",
+}));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Lambda" }),
 }));
@@ -79,19 +84,21 @@ const PARAMS: SidebarIssuesRequest = {
   },
 };
 const issues = (count: number): Issue[] =>
-  Array.from({ length: count }, (_, i) => ({ id: `issue-${i + 1}`, title: `Issue ${i + 1}`, status: "todo" }) as Issue);
+  Array.from({ length: count }, (_, i) => ({ id: `issue-${i + 1}`, identifier: `MUL-${i + 1}`, title: `Issue ${i + 1}`, status: "todo" }) as Issue);
 
 function renderList({
   total = 18,
   params = PARAMS,
   tasks = [],
   unread = [],
+  wakeups = [],
   onCollapse = vi.fn(),
 }: {
   total?: number;
   params?: SidebarIssuesRequest | null;
   tasks?: Partial<AgentTask>[];
   unread?: IssueUnread[];
+  wakeups?: Partial<IssueWakeupSummaryRow>[];
   onCollapse?: () => void;
 } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
@@ -101,6 +108,7 @@ function renderList({
   }
   qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, tasks as AgentTask[]);
   qc.setQueryData(issueUnreadOptions("ws-1").queryKey, unread);
+  qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, wakeups as IssueWakeupSummaryRow[]);
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <IssueContextMenuProvider variant="sidebar">
@@ -131,11 +139,11 @@ describe("SidebarIssueList", () => {
       ],
     });
     expect(rows().map((row) => row.getAttribute("href"))).toEqual([
-      "/acme/issues/issue-1#comment-comment-1",
-      "/acme/issues/issue-2",
-      "/acme/issues/issue-3#comment-task-3",
-      "/acme/issues/issue-4",
-      "/acme/issues/issue-5",
+      "/acme/issues/MUL-1#comment-comment-1",
+      "/acme/issues/MUL-2",
+      "/acme/issues/MUL-3#comment-task-3",
+      "/acme/issues/MUL-4",
+      "/acme/issues/MUL-5",
     ]);
   });
 
@@ -178,6 +186,92 @@ describe("SidebarIssueList", () => {
     expect(queued).toHaveTextContent("Queued");
     expect(queued.querySelector(".shimmer-text")).toBeNull();
     expect(screen.getByRole("link", { name: "Issue 2" }).querySelector("[data-testid=agents]")).toBeNull();
+  });
+
+  it("shows a waiting badge instead of the unread dot during an active one-shot wakeup", () => {
+    const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const past = new Date(Date.now() - 60 * 1000).toISOString();
+    renderList({
+      total: 3,
+      unread: [
+        { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
+        { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
+      ],
+      wakeups: [
+        {
+          id: "w-1",
+          issue_id: "issue-1",
+          agent_id: "a1",
+          agent_name: "Agent A",
+          kind: "event",
+          mode: "once",
+          event_types: [],
+          expires_at: future,
+          condition: { type: "pull_request", event: "checks_finished" },
+          active_count: 1,
+          event_count: 1,
+        },
+        {
+          id: "w-3",
+          issue_id: "issue-3",
+          agent_id: "a1",
+          agent_name: "Agent A",
+          kind: "event",
+          mode: "continuous",
+          event_types: ["comment.created"],
+          expires_at: future,
+          active_count: 1,
+          event_count: 1,
+        },
+      ],
+    });
+
+    // issue-1 has an unexpired one-shot wakeup: shows waiting badge, hides unread dot & bright title.
+    const waitingRow = screen.getByRole("link", { name: /Issue 1/ });
+    expect(waitingRow.querySelector(".bg-brand")).toBeNull();
+    expect(waitingRow.querySelector("span.text-foreground")).toBeNull();
+    expect(waitingRow.querySelector("[role=img]")).not.toBeNull();
+
+    // issue-3 only has a continuous listener wakeup: keeps normal unread dot.
+    const unreadRow = screen.getByRole("link", { name: /Issue 3/ });
+    expect(unreadRow.querySelector(".bg-brand")).not.toBeNull();
+  });
+
+  it("clears the waiting badge automatically when its wakeup expires", () => {
+    vi.useFakeTimers();
+    try {
+      const expiresSoon = new Date(Date.now() + 5_000).toISOString();
+      const past = new Date(Date.now() - 60 * 1000).toISOString();
+      renderList({
+        total: 1,
+        unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
+        wakeups: [
+          {
+            id: "w-exp",
+            issue_id: "issue-1",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "event",
+            mode: "once",
+            event_types: [],
+            expires_at: expiresSoon,
+            condition: { type: "pull_request", event: "checks_finished" },
+            active_count: 1,
+            event_count: 1,
+          },
+        ],
+      });
+
+      const row = screen.getByRole("link", { name: /Issue 1/ });
+      expect(row.querySelector(".bg-brand")).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(5_100);
+      });
+      expect(row.querySelector(".bg-brand")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("collapses the row from the keyboard", () => {
@@ -246,6 +340,6 @@ describe("sidebar title disclosure", () => {
       vi.useRealTimers();
     }
     expect(document.querySelector("[data-slot=tooltip-content]")).toBeNull();
-    expect(link).toHaveAttribute("href", "/acme/issues/issue-1");
+    expect(link).toHaveAttribute("href", "/acme/issues/MUL-1");
   });
 });

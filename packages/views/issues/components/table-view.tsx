@@ -1,6 +1,7 @@
 "use client";
 
 import { subIssueCreateDefaults } from "@multica/core/issues";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useStatusLabel } from "../utils/status-label";
 import {
   useCallback,
@@ -94,7 +95,7 @@ import {
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { propertyListOptions } from "@multica/core/properties";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { buildActorNameResolver, useActorName } from "@multica/core/workspace/hooks";
 import {
   agentListOptions,
@@ -134,6 +135,7 @@ import { ProjectPicker } from "../../projects/components/project-picker";
 import { useT } from "../../i18n";
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
 import { useIssueSurfaceSelection } from "../surface/selection-context";
+import { CURSOR_ROW_CLASS, useIssueCursorId } from "../surface/issue-cursor";
 import {
   PEEK_TARGET_ATTR,
   useIssuePeekClick,
@@ -166,6 +168,7 @@ import {
 import type { ChildProgress } from "./list-row";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
 import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-request-chips";
 import { issuePullRequestSummariesOptions } from "@multica/core/github";
@@ -329,26 +332,19 @@ function SelectAllCheckbox({
   label: string;
 }) {
   const selection = useIssueSurfaceSelection();
-  const ref = useRef<HTMLInputElement>(null);
   const selectedCount = issueIds.filter((id) => selection.selectedIds.has(id)).length;
   const checked = issueIds.length > 0 && selectedCount === issueIds.length;
-
-  useEffect(() => {
-    if (ref.current) {
-      ref.current.indeterminate = selectedCount > 0 && !checked;
-    }
-  }, [checked, selectedCount]);
+  const indeterminate = selectedCount > 0 && !checked;
 
   return (
-    <input
-      ref={ref}
-      type="checkbox"
+    <Checkbox
       aria-label={label}
       checked={checked}
-      onChange={() =>
+      indeterminate={indeterminate}
+      onCheckedChange={() =>
         checked ? selection.deselect(issueIds) : selection.select(issueIds)
       }
-      className="size-3.5 cursor-pointer accent-primary"
+      className="size-3.5 cursor-pointer"
     />
   );
 }
@@ -362,19 +358,30 @@ function IssueCheckbox({
   label: string;
   onToggle: (shiftKey: boolean) => void;
 }) {
+  const shiftRef = useRef(false);
+
   return (
-    <input
-      type="checkbox"
-      aria-label={label}
-      checked={checked}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggle(event.shiftKey);
+    <span
+      className="inline-flex"
+      onClickCapture={(event) => {
+        if (event.target instanceof HTMLElement && event.target.tagName !== "INPUT") {
+          shiftRef.current = event.shiftKey;
+        }
       }}
+      onClick={stopRowNavigation}
       onAuxClick={stopRowNavigation}
-      onChange={() => undefined}
-      className="size-3.5 cursor-pointer accent-primary"
-    />
+    >
+      <Checkbox
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={() => {
+          const shiftKey = shiftRef.current;
+          shiftRef.current = false;
+          onToggle(shiftKey);
+        }}
+        className="size-3.5 cursor-pointer"
+      />
+    </span>
   );
 }
 
@@ -426,7 +433,7 @@ function SortableColumnHeader({
     const cell = nodeRef.current?.closest("th");
     if (!cell || !isReordering) return;
     cell.style.overflow = "visible";
-    if (isDragging) cell.style.zIndex = "20";
+    if (isDragging) cell.style.zIndex = "var(--z-chrome)";
     return () => {
       cell.style.removeProperty("overflow");
       cell.style.removeProperty("z-index");
@@ -741,18 +748,19 @@ export function InlineTitle({
               }}
               onAuxClick={stopRowNavigation}
             >
-              {row.collapsed ? (
-                <ChevronRight className="size-3.5" />
-              ) : (
-                <ChevronDown className="size-3.5" />
-              )}
+              <ChevronRight
+                className={cn(
+                  "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  !row.collapsed && "rotate-90",
+                )}
+              />
             </button>
           }
         />
       ) : (
         <span className="w-4 shrink-0" />
       )}
-      <span className="min-w-16 shrink-0 text-caption text-muted-foreground">
+      <span className="min-w-[10ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
         {row.issue.identifier}
       </span>
       <IssueAgentActivityIndicator issueId={row.issue.id} />
@@ -784,6 +792,7 @@ export function InlineTitle({
           >
             {row.issue.title}
           </button>
+          <IssueBlockedMarker issue={row.issue} />
           <IssueDuplicateOfMarker issue={row.issue} />
           {/* Lifted out of the flex flow, the way SidebarMenuAction is. Laid
             * out inline these two reserved ~40px of the title column for
@@ -925,11 +934,12 @@ export function IssueTableGroupRow({
           type="button"
           className="sticky left-4 flex w-fit items-center gap-2 text-caption font-medium"
         >
-          {group.collapsed ? (
-            <ChevronRight className="size-3.5" />
-          ) : (
-            <ChevronDown className="size-3.5" />
-          )}
+          <ChevronRight
+            className={cn(
+              "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              !group.collapsed && "rotate-90",
+            )}
+          />
           {group.label}
           <span className="font-normal tabular-nums text-muted-foreground">
             {group.count}
@@ -2162,6 +2172,7 @@ export function TableView({
   // Side peek steps through the loaded rows top to bottom.
   const peek = useIssuePeekActions();
   const peekedId = useIssuePeekId();
+  const cursorId = useIssueCursorId();
   const handlePeekClick = useIssuePeekClick();
   useEffect(() => {
     peek?.publishColumns([visibleIssueIds]);
@@ -2225,7 +2236,7 @@ export function TableView({
   const openIssue = useCallback(
     (issue: Issue, event?: React.MouseEvent) => {
       // Match card links, including the preferred default and modifier keys.
-      if (handlePeekClick(issue.id, event)) {
+      if (handlePeekClick(issue, event)) {
         if (event?.shiftKey) window.getSelection()?.removeAllRanges();
         return;
       }
@@ -2233,7 +2244,7 @@ export function TableView({
       // middle clicks open tabs. Callbacks without an event (keyboard
       // affordances) count as plain clicks.
       intentNavigate(
-        paths.issueDetail(issue.id),
+        paths.issueDetail(issueRouteRef(issue)),
         event ? resolveClickIntent(event) : "push",
         issue.identifier,
       );
@@ -2517,7 +2528,7 @@ export function TableView({
                 disabled={exporting !== null}
               >
                 {exporting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                 ) : (
                   <Download className="size-3.5" />
                 )}
@@ -2580,8 +2591,12 @@ export function TableView({
               row.original.kind === "issue"
                 ? {
                     [PEEK_TARGET_ATTR]: row.original.issue.id,
-                    className:
-                      row.original.issue.id === peekedId ? PEEKED_TABLE_ROW_CLASS : undefined,
+                    "data-cursor": row.original.issue.id === cursorId ? "" : undefined,
+                    className: cn(
+                      row.original.issue.id === peekedId && PEEKED_TABLE_ROW_CLASS,
+                      CURSOR_ROW_CLASS,
+                      "data-[cursor]:[&>td]:bg-issue-row-hover",
+                    ),
                   }
                 : undefined
             }

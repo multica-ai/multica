@@ -5,8 +5,7 @@
  * — the swipe and the press behaviour live in the wrapper.
  *
  * Visual structure mirrors web's InboxListItem
- * (packages/views/inbox/components/inbox-list-item.tsx). Per
- * apps/mobile/CLAUDE.md "Visual alignment is baseline":
+ * (packages/views/inbox/components/inbox-list-item.tsx):
  *   - Right column stacks vertically: status icon on top row, time on bottom.
  *   - Secondary line uses the type-aware `InboxDetailLabel`, not raw body.
  */

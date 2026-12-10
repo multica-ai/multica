@@ -45,6 +45,9 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { wakeup: reply, events: ["wakeup.manual"], actor_type: "member", actor_id: "u" }))).toBe(
       "Jiayuan 立即唤醒了 Emacs",
     );
+    expect(read(entry("wakeup_triggered", { rule: "blockers_done", target_type: "agent", target_id: "a", outcome: "woke" }))).toBe(
+      "等待的任务已结束，唤醒了 Emacs",
+    );
     expect(read(entry("wakeup_triggered", { rule: "child_done", stage: 1, total: 2, target_type: "agent", target_id: "a", outcome: "woke" }))).toBe(
       "第 1 阶段的 2 个子任务已全部结束，唤醒了 Emacs",
     );
@@ -70,6 +73,15 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_paused", { wakeup: reply, reason: "loop" }))).toBe("已暂停：与其他唤醒规则互相触发");
     expect(read(entry("wakeup_checkin", { wakeup: reply, note: "进度 72%" }, { actor_type: "agent", actor_id: "g", coalesced_count: 3 }))).toBe(
       "静默检查 3 次 · 最近一次：进度 72%",
+    );
+    expect(read(entry("wakeup_disabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "停用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "启用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_deleted", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "删除了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
   });
 

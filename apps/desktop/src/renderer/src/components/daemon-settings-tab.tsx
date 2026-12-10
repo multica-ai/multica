@@ -50,7 +50,11 @@ function DiagnosticsRow({
 
 export function DaemonSettingsTab() {
   const { t } = useT("settings");
-  const [prefs, setPrefs] = useState<DaemonPrefs>({ autoStart: true, autoStop: false });
+  const [prefs, setPrefs] = useState<DaemonPrefs>({
+    autoStart: true,
+    autoStop: false,
+    showTrayTaskCount: false,
+  });
   const [cliInstalled, setCliInstalled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
@@ -159,6 +163,19 @@ export function DaemonSettingsTab() {
             disabled={saving || externallyManaged}
           />
         </SettingsRow>
+
+        {window.desktopAPI?.appInfo?.os === "macos" && (
+          <SettingsRow
+            label={t(($) => $.desktop.daemon.show_tray_task_count_title)}
+            description={t(($) => $.desktop.daemon.show_tray_task_count_description)}
+          >
+            <Switch
+              checked={Boolean(prefs.showTrayTaskCount)}
+              onCheckedChange={(checked) => updatePref("showTrayTaskCount", checked)}
+              disabled={saving}
+            />
+          </SettingsRow>
+        )}
 
         <SettingsRow
           label={t(($) => $.desktop.daemon.cli_status)}

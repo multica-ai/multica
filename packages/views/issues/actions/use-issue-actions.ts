@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import type { Issue, UpdateIssueRequest } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -18,6 +18,12 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { titleLinkPayload } from "../../common/title-link";
 import { runConfirmIntent } from "./run-confirm-gate";
+import {
+  captureSingleIssueUndoSnapshot,
+  pushSingleIssueUndo,
+  useOptionalQueryClient,
+  type IssueUndoKind,
+} from "./issue-undo";
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
 import type { IssueSurfaceMutationOptions } from "../surface/actions-context";
 
@@ -40,6 +46,8 @@ export interface UseIssueActionsResult {
   removeParent: () => void;
   openAddChild: () => void;
   openMarkDuplicate: () => void;
+  openAddBlocker: () => void;
+  openAddBlocking: () => void;
   openDeleteConfirm: (opts?: { onDeletedFallbackPath?: string }) => void;
 }
 
@@ -50,6 +58,7 @@ export interface UseIssueActionsResult {
  */
 export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
   const { t } = useT("issues");
+  const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
@@ -106,28 +115,70 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
           ...options,
         });
       } else {
-        // Keep UI callbacks observer-scoped; error feedback belongs to the request.
+        const undoSnapshot = captureSingleIssueUndoSnapshot(
+          qc,
+          wsId,
+          issueId,
+          updates,
+          { fallbackIssue: issue },
+        );
+        const undoMessageForKind = (kind: IssueUndoKind) => {
+          switch (kind) {
+            case "status":
+              return t(($) => $.undo.status_updated);
+            case "assignee":
+              return t(($) => $.undo.assignee_updated);
+            case "priority":
+              return t(($) => $.undo.priority_updated);
+            case "project":
+              return t(($) => $.undo.project_updated);
+            case "move":
+              return t(($) => $.undo.issue_moved);
+            default:
+              return t(($) => $.undo.issue_updated);
+          }
+        };
+        const undoMessage = undoSnapshot ? undoMessageForKind(undoSnapshot.kind) : null;
+        const undoLabel = t(($) => $.undo.action);
+        const undoFailed = t(($) => $.undo.failed);
+
+        // Keep UI callbacks observer-scoped; undo registration and error feedback
+        // attach to the request promise so they survive caller unmount.
         void updateIssue
           .mutateAsync(
             { id: issueId, ...updates },
             {
-              onSuccess: (issue) => options?.onSuccess?.(issue),
+              onSuccess: (updated) => options?.onSuccess?.(updated),
               onError: (err) => options?.onError?.(err),
               onSettled: () => options?.onSettled?.(),
             },
           )
-          .catch((err: unknown) => {
-            toast.error(
-              errorCode(err) === "revision_conflict"
-                ? t(($) => $.revision.conflict)
-                : err instanceof Error && err.message
-                ? err.message
-                : t(($) => $.detail.update_failed),
-            );
-          });
+          .then(
+            () => {
+              if (qc && undoSnapshot && undoMessage) {
+                pushSingleIssueUndo({
+                  qc,
+                  wsId,
+                  snapshot: undoSnapshot,
+                  message: undoMessage,
+                  undoLabel,
+                  undoFailedMessage: undoFailed,
+                });
+              }
+            },
+            (err: unknown) => {
+              toast.error(
+                errorCode(err) === "revision_conflict"
+                  ? t(($) => $.revision.conflict)
+                  : err instanceof Error && err.message
+                    ? err.message
+                    : t(($) => $.detail.update_failed),
+              );
+            },
+          );
       }
     },
-    [issue, issueId, entryOf, surfaceActions, updateIssue, openModal, t],
+    [issue, issueId, entryOf, surfaceActions, updateIssue, openModal, qc, wsId, t],
   );
 
   // Explicit "open it somewhere else" CTA, so the new tab takes focus
@@ -143,7 +194,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     // tab at the shareable URL, so it is a link the user sees and may copy out
     // of the address bar. Opening on the UUID would also make the route
     // immediately rewrite the fresh tab's URL.
-    const path = paths.issueDetail(issueIdentifier || issueId);
+    const path = paths.issueDetail(issueRouteRef({ id: issueId, identifier: issueIdentifier }));
     if (navigation.openInNewTab) {
       navigation.openInNewTab(path, issueIdentifier ?? undefined, {
         activate: true,
@@ -160,17 +211,17 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
   const openInNewWindow = useCallback(() => {
     if (!issueId) return;
     navigation.openIssueInNewWindow?.(
-      paths.issueDetail(issueIdentifier || issueId),
+      paths.issueDetail(issueRouteRef({ id: issueId, identifier: issueIdentifier })),
       issueIdentifier ? `${issueIdentifier} ${issueTitle}` : issueTitle,
     );
   }, [issueId, issueIdentifier, issueTitle, navigation, paths]);
 
   const openInDesktop = useCallback(() => {
     if (!issueId) return;
-    const path = paths.issueDetail(issueIdentifier || issueId);
+    const path = paths.issueDetail(issueRouteRef({ id: issueId, identifier: issueIdentifier }));
     const isCurrentIssue =
       navigation.pathname === path ||
-      navigation.pathname === paths.issueDetail(issueId);
+      navigation.pathname === paths.issueDetail(issueRouteRef({ id: issueId, identifier: null }));
     navigation.openInDesktop?.(path + (isCurrentIssue ? navigation.hash : ""));
   }, [issueId, issueIdentifier, navigation, paths]);
 
@@ -188,7 +239,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     // Share the identifier form (`/{ws}/issues/MUL-123`): a pasted link should
     // say which issue it points at. The UUID form stays valid, so links copied
     // before this still resolve.
-    const url = navigation.getShareableUrl(paths.issueDetail(issueIdentifier || issueId));
+    const url = navigation.getShareableUrl(paths.issueDetail(issueRouteRef({ id: issueId, identifier: issueIdentifier })));
     if (await copyText(url)) {
       toast.success(t(($) => $.detail.link_copied));
     } else {
@@ -198,7 +249,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
 
   const copyTitleAsLink = useCallback(async () => {
     if (!issueId) return;
-    const url = navigation.getShareableUrl(paths.issueDetail(issueIdentifier || issueId));
+    const url = navigation.getShareableUrl(paths.issueDetail(issueRouteRef({ id: issueId, identifier: issueIdentifier })));
     // Keep the identifier in front of the title, matching how the issue reads
     // in lists and activity feeds, so the pasted link stays recognizable.
     const label = [issueIdentifier, issueTitle].filter(Boolean).join(" ");
@@ -215,7 +266,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
   // memoized comment card, so depending on it would re-render all of them on
   // any unrelated page update. Identifier form for the same reason as `copyLink`.
   const issueShareUrl = issueId
-    ? navigation.getShareableUrl(paths.issueDetail(issueIdentifier || issueId))
+    ? navigation.getShareableUrl(paths.issueDetail(issueRouteRef({ id: issueId, identifier: issueIdentifier })))
     : null;
   const copyCommentLink = useCallback(async (commentId: string) => {
     if (!issueShareUrl) return;
@@ -320,6 +371,16 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     openModal("issue-add-child", { issueId });
   }, [openModal, issueId]);
 
+  const openAddBlocker = useCallback(() => {
+    if (!issueId) return;
+    openModal("issue-add-blocker", { issueId });
+  }, [openModal, issueId]);
+
+  const openAddBlocking = useCallback(() => {
+    if (!issueId) return;
+    openModal("issue-add-blocking", { issueId });
+  }, [openModal, issueId]);
+
   const openDeleteConfirm = useCallback(
     (opts?: { onDeletedFallbackPath?: string }) => {
       if (!issueId) return;
@@ -348,6 +409,8 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     removeParent,
     openAddChild,
     openMarkDuplicate,
+    openAddBlocker,
+    openAddBlocking,
     openDeleteConfirm,
   };
 }

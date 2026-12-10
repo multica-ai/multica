@@ -98,6 +98,13 @@ export type ProjectContextChange =
   | { kind: "startFreshChat"; agentId: string; projectId: string }
   | { kind: "setDraftProject"; projectId: string | null };
 
+export type ChatArchiveAdvanceDirection = "next" | "prev";
+
+export type ChatArchiveAdvanceResult =
+  | { moved: false }
+  | { moved: true; targetSessionId: string; direction: ChatArchiveAdvanceDirection }
+  | { moved: true; targetSessionId: null; direction: null };
+
 export function planProjectContextChange(input: {
   targetProjectId: string | null;
   activeSessionId: string | null;
@@ -280,6 +287,17 @@ export function useChatController(opts?: { isActive?: boolean }) {
     () => setConversationStarterRequest(null),
     [],
   );
+  // A follow-up suggestion the user wants to reword before sending. ChatInput
+  // puts it into the draft and focuses the caret after it.
+  const [draftInsertRequest, setDraftInsertRequest] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
+  const nextDraftInsertRequestIdRef = useRef(0);
+  const insertIntoDraft = useCallback((content: string) => {
+    setDraftInsertRequest({ id: ++nextDraftInsertRequestIdRef.current, content });
+  }, []);
+  const handleDraftInsertApplied = useCallback(() => setDraftInsertRequest(null), []);
 
   const currentSession = activeSessionId
     ? sessions.find((s) => s.id === activeSessionId)
@@ -355,6 +373,22 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // (MUL-6380). Same rule the server enforces, via the shared predicate.
   const isAgentAccessRevoked =
     !!activeAgent && !canAssignAgent(activeAgent, user?.id, memberRole);
+
+  // Skills the `/` picker lists. An open chat only offers its own agent's: while
+  // the session row or agent list is still loading, or once that agent is
+  // archived or no longer invocable, the picker stays empty rather than falling
+  // back to the stored preference like `activeAgent` does. A new chat offers
+  // the skills of the agent its first send goes to.
+  const slashSkillAgent = activeSessionId
+    ? sessionAgent &&
+      !sessionAgent.archived_at &&
+      canAssignAgent(sessionAgent, user?.id, memberRole)
+      ? sessionAgent
+      : null
+    : activeAgent;
+  const slashSkills = (slashSkillAgent?.skills ?? []).filter(
+    (skill) => skill.enabled !== false,
+  );
 
   const agentAvailability = useWorkspaceAgentAvailability();
   const noAgent = agentAvailability === "none";
@@ -829,15 +863,24 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // right agent even when the next chat belongs to a different agent. A no-op
   // when the archived session isn't the open one — that selection stays put.
   const advanceSelectionAfterArchive = useCallback(
-    (session: { id: string; agent_id: string }) => {
-      if (activeSessionId !== session.id) return;
+    (session: { id: string; agent_id: string }): ChatArchiveAdvanceResult => {
+      if (activeSessionId !== session.id) return { moved: false };
       const history = sortChatSessions(
         sessions.filter((s) => s.status !== "archived"),
       );
       const idx = history.findIndex((s) => s.id === session.id);
-      const next = history[idx + 1] ?? history[idx - 1] ?? null;
-      if (next) handleSelectSession(next);
-      else setActiveSession(null);
+      const next = history[idx + 1] ?? null;
+      if (next) {
+        handleSelectSession(next);
+        return { moved: true, targetSessionId: next.id, direction: "next" };
+      }
+      const prev = history[idx - 1] ?? null;
+      if (prev) {
+        handleSelectSession(prev);
+        return { moved: true, targetSessionId: prev.id, direction: "prev" };
+      }
+      setActiveSession(null);
+      return { moved: true, targetSessionId: null, direction: null };
     },
     [activeSessionId, sessions, handleSelectSession, setActiveSession],
   );
@@ -870,6 +913,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     isAgentAccessRevoked,
     isAgentRuntimeBound,
     activeAgent,
+    slashSkills,
     noAgent,
     availability,
     // messages
@@ -891,6 +935,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     conversationStarterRequest,
     handleConversationStarterApplied,
     sendConversationStarter,
+    draftInsertRequest,
+    handleDraftInsertApplied,
+    insertIntoDraft,
     // actions
     handleSend,
     handleStop,
@@ -911,5 +958,3 @@ export function useChatController(opts?: { isActive?: boolean }) {
     setSelectedAgentId,
   };
 }
-
-export type ChatController = ReturnType<typeof useChatController>;

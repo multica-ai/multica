@@ -558,6 +558,75 @@ describe("useChatController project context", () => {
   });
 });
 
+describe("useChatController slash skills", () => {
+  const plannerSkill = { id: "plan", name: "plan", description: "" };
+  const reviewSkill = { id: "review-patch", name: "review-patch", description: "" };
+  const pausedSkill = { id: "paused", name: "paused", description: "", enabled: false };
+  const planner = { ...agentA, skills: [plannerSkill] } as Agent;
+  const reviewer = { ...agentB, skills: [reviewSkill, pausedSkill] } as Agent;
+  const reviewSession = makeSession({ id: "review-session", agent_id: reviewer.id });
+
+  afterEach(() => {
+    invokableAgentIds.current = null;
+  });
+
+  function render(
+    activeSessionId: string | null,
+    sessions: ChatSession[],
+    agents: Agent[],
+    // By default the stored preference still points at the other agent, the
+    // way opening an older chat by its link leaves it.
+    selectedAgentId: string | null = planner.id,
+  ) {
+    h.store.activeSessionId = activeSessionId;
+    h.store.selectedAgentId = selectedAgentId;
+    h.store.selectedProjectId = null;
+    h.sessions = sessions;
+    h.agents = agents;
+    h.projects = [];
+    h.pendingTask = null;
+    return renderHook(() => useChatController()).result;
+  }
+
+  it("lists the open chat's agent skills, not the stored preference's", () => {
+    const result = render(reviewSession.id, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
+  });
+
+  it("stays empty while the open chat's session row has not loaded", () => {
+    const result = render(reviewSession.id, [], [planner, reviewer]);
+    expect(result.current.activeAgent?.id).toBe(planner.id);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty while the agent list has not loaded", () => {
+    const result = render(reviewSession.id, [reviewSession], []);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty when the open chat's agent is archived", () => {
+    const archived = { ...reviewer, archived_at: "2026-12-01T00:00:00Z" } as Agent;
+    const result = render(reviewSession.id, [reviewSession], [planner, archived]);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty when the open chat's agent can no longer be invoked", () => {
+    invokableAgentIds.current = [planner.id];
+    const result = render(reviewSession.id, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("lists the selected agent's skills for a new chat", () => {
+    const result = render(null, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([plannerSkill]);
+  });
+
+  it("falls back to the first available agent for a new chat without a preference", () => {
+    const result = render(null, [], [reviewer, planner], null);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
+  });
+});
+
 describe("useChatController message loading", () => {
   it("does not load the open session's messages while its surface is hidden", () => {
     h.store.activeSessionId = "session-1";
@@ -583,8 +652,12 @@ describe("useChatController.advanceSelectionAfterArchive", () => {
 
   it("advances to the next chat and syncs the selected agent across agents", () => {
     const result = setup("sA", [sA, sB, sC], [agentA, agentB]);
-    act(() => result.current.advanceSelectionAfterArchive(sA));
+    let outcome;
+    act(() => {
+      outcome = result.current.advanceSelectionAfterArchive(sA);
+    });
 
+    expect(outcome).toEqual({ moved: true, targetSessionId: "sB", direction: "next" });
     expect(h.store.setActiveSession).toHaveBeenCalledWith("sB");
     // The next chat belongs to a different agent — selectedAgentId must follow
     // so a subsequent "new chat" defaults to the right agent (the review bug).
@@ -597,32 +670,48 @@ describe("useChatController.advanceSelectionAfterArchive", () => {
     const a1 = makeSession({ id: "a1", agent_id: "agent-a", updated_at: "2026-07-08T03:00:00Z" });
     const a2 = makeSession({ id: "a2", agent_id: "agent-a", updated_at: "2026-07-08T02:00:00Z" });
     const result = setup("a1", [a1, a2], [agentA, agentB]);
-    act(() => result.current.advanceSelectionAfterArchive(a1));
+    let outcome;
+    act(() => {
+      outcome = result.current.advanceSelectionAfterArchive(a1);
+    });
 
+    expect(outcome).toEqual({ moved: true, targetSessionId: "a2", direction: "next" });
     expect(h.store.setActiveSession).toHaveBeenCalledWith("a2");
     expect(h.store.setSelectedAgentId).not.toHaveBeenCalled();
   });
 
   it("falls back to the previous chat when archiving the last open one", () => {
     const result = setup("sC", [sA, sB, sC], [agentA, agentB]);
-    act(() => result.current.advanceSelectionAfterArchive(sC));
+    let outcome;
+    act(() => {
+      outcome = result.current.advanceSelectionAfterArchive(sC);
+    });
 
+    expect(outcome).toEqual({ moved: true, targetSessionId: "sB", direction: "prev" });
     expect(h.store.setActiveSession).toHaveBeenCalledWith("sB");
   });
 
   it("clears the selection when archiving the only chat", () => {
     const only = makeSession({ id: "only", agent_id: "agent-a" });
     const result = setup("only", [only], [agentA]);
-    act(() => result.current.advanceSelectionAfterArchive(only));
+    let outcome;
+    act(() => {
+      outcome = result.current.advanceSelectionAfterArchive(only);
+    });
 
+    expect(outcome).toEqual({ moved: true, targetSessionId: null, direction: null });
     expect(h.store.setActiveSession).toHaveBeenCalledWith(null);
     expect(h.store.setSelectedAgentId).not.toHaveBeenCalled();
   });
 
   it("is a no-op when the archived chat is not the open one", () => {
     const result = setup("sB", [sA, sB, sC], [agentA, agentB]);
-    act(() => result.current.advanceSelectionAfterArchive(sA));
+    let outcome;
+    act(() => {
+      outcome = result.current.advanceSelectionAfterArchive(sA);
+    });
 
+    expect(outcome).toEqual({ moved: false });
     expect(h.store.setActiveSession).not.toHaveBeenCalled();
     expect(h.store.setSelectedAgentId).not.toHaveBeenCalled();
   });

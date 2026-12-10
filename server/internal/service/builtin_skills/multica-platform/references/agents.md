@@ -21,7 +21,7 @@ These commands read state and have no side effects:
 ```bash
 multica agent get <agent-id> --output json      # full persisted agent record
 multica agent skills list <agent-id> --output json   # current skill bindings
-multica agent env get <agent-id> --output json  # plaintext env (agent owner or ws owner/admin; agents denied)
+multica agent env get <agent-id> --output json  # env keys, values masked as **** (agent owner or ws owner/admin; agents denied)
 ```
 
 An agent can also be **unbound**: `runtime_id` is `NULL` (served as `""` with
@@ -109,7 +109,8 @@ multica agent copy <source-agent-id> --runtime-id <target> --model <model>  # cr
 - Never copied: `custom_env`, `mcp_config`, `runtime_config` (secret /
   machine-local; redacted or masked on read anyway). Supply fresh values with
   the same secret-safe flags as `agent create` (`--custom-env*`, `--mcp-config*`,
-  `--runtime-config`), or with `agent env set` after the copy exists.
+  `--runtime-config`), or have the agent's owner or a workspace owner/admin
+  run `agent env set` after the copy exists (agents get 403).
 - `--no-skills` skips copying the source's skill bindings.
 
 ## Field contracts
@@ -260,6 +261,13 @@ Read-side facts (these are the wrong assumptions to avoid):
   owner** or a workspace **owner/admin**, and **agent actors are denied**
   regardless of the backing member's role — a running agent cannot read another
   agent's secrets, not even one its own human owns.
+- `agent env get` and `agent env set` mask every value as `****` in their
+  output by default; pass `--show-values` to print plaintext. Feeding masked
+  output back into `env set` on the **same** agent keeps each value, but on a
+  different agent the `****` keys are dropped. Agents cannot read or set env
+  (403), so they cannot copy env between agents: ask the agent's owner or a
+  workspace owner/admin to copy it with `multica agent env get --show-values`,
+  or to do it in the app.
 - Writing values after creation does NOT go through `agent update`. The generic
   update path rejects any `custom_env` field with a 400 ("use PUT
   /api/agents/{id}/env"). Plaintext env writes are handled by
@@ -351,7 +359,8 @@ capability belongs in a bound skill, not pasted into `instructions`.
 
 ## Side effects needing approval
 
-Read-only (safe): `agent get`, `agent skills list`, `agent env get`.
+Read-only (safe): `agent get`, `agent skills list`. `agent env get` is also
+read-only, but humans only — agents get 403.
 
 State-changing (require an explicit instruction — do not run speculatively):
 
@@ -361,7 +370,7 @@ State-changing (require an explicit instruction — do not run speculatively):
 - `multica agent skills add` / `set` — mutate bindings (`set` is destructive:
   it drops bindings not in the new list).
 - `multica agent env set` — overwrites the full `custom_env` map and writes an
-  audit row.
+  audit row. Humans only — agents get 403.
 
 ## Common wrong assumptions
 

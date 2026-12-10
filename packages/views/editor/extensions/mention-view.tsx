@@ -34,6 +34,7 @@ export function MentionView({ node }: NodeViewProps) {
       <NodeViewWrapper
         as="span"
         className="inline"
+        data-issue-id={id}
         onClick={(e: React.MouseEvent) => e.stopPropagation()}
       >
         <IssueMentionCard issueId={id} fallbackLabel={label} />

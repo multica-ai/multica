@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -84,7 +85,8 @@ var daemonDiskUsageCmd = &cobra.Command{
 		"root — the default root plus each ~/.multica/profiles/* root, including the Desktop app's dedicated\n" +
 		"`desktop-<host>` root — and prints a per-root breakdown with a combined grand total. In that mode --top\n" +
 		"applies within each root and --workspaces-root is not allowed.\n\n" +
-		"Bytes are split into total and the artifact-cleanable subset (node_modules, .next, .turbo by default,\n" +
+		"Bytes are split into total and the artifact-cleanable subset (regenerable build and dependency caches\n" +
+		"such as node_modules, .next, .turbo, target, .venv, dist, build, Pods, etc. by default,\n" +
 		"overridable via MULTICA_GC_ARTIFACT_PATTERNS) so the report stays in sync with what the GC reclaims.\n" +
 		"A .git directory counts toward the total but never toward the artifact subset — the GC frees it only\n" +
 		"when it removes the whole run directory. Symlinks are never followed.\n\n" +
@@ -157,6 +159,7 @@ func init() {
 	daemonCmd.AddCommand(daemonProbeRuntimesCmd)
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
+	daemonCmd.AddCommand(daemonGCCmd)
 }
 
 type daemonRuntimeProbe struct {
@@ -230,6 +233,11 @@ const (
 	defaultDaemonLogMaxSizeMB  = 20 // rotate the active daemon.log once it reaches this size
 	defaultDaemonLogMaxBackups = 5  // how many rotated files to keep
 	defaultDaemonLogMaxAgeDays = 30 // drop rotated files older than this
+	// lumberjack converts MB to int64 bytes and days to time.Duration.
+	// Bound both conversions before passing user-provided values to it.
+	maxDaemonLogSizeMB  = math.MaxInt64 / (1024 * 1024)
+	maxDaemonLogBackups = math.MaxInt64
+	maxDaemonLogAgeDays = math.MaxInt64 / int64(24*time.Hour)
 	// errLogMaxBytes bounds daemon.err.log (raw crash/panic sink). It is
 	// enforced by rolling the file to a single ".1" backup at open time, so a
 	// crash loop that repeatedly appends panic output can't reintroduce the
@@ -242,28 +250,37 @@ const (
 // bulk of daemon.log volume is the daemon's own slog output plus agent
 // subprocess stderr (all forwarded through slog), so bounding this writer
 // bounds essentially all growth.
-func newDaemonLogRotator(logPath string) *lumberjack.Logger {
+func newDaemonLogRotator(logPath string, cfg cli.CLIConfig) *lumberjack.Logger {
 	return &lumberjack.Logger{
 		Filename:   logPath,
-		MaxSize:    envPositiveIntOrDefault("MULTICA_DAEMON_LOG_MAX_SIZE_MB", defaultDaemonLogMaxSizeMB),
-		MaxBackups: envPositiveIntOrDefault("MULTICA_DAEMON_LOG_MAX_BACKUPS", defaultDaemonLogMaxBackups),
-		MaxAge:     envPositiveIntOrDefault("MULTICA_DAEMON_LOG_MAX_AGE_DAYS", defaultDaemonLogMaxAgeDays),
+		MaxSize:    daemonLogInt("MULTICA_DAEMON_LOG_MAX_SIZE_MB", cfg.DaemonLogMaxSizeMB, defaultDaemonLogMaxSizeMB, maxDaemonLogSizeMB),
+		MaxBackups: daemonLogInt("MULTICA_DAEMON_LOG_MAX_BACKUPS", cfg.DaemonLogMaxBackups, defaultDaemonLogMaxBackups, maxDaemonLogBackups),
+		MaxAge:     daemonLogInt("MULTICA_DAEMON_LOG_MAX_AGE_DAYS", cfg.DaemonLogMaxAgeDays, defaultDaemonLogMaxAgeDays, maxDaemonLogAgeDays),
 		Compress:   true,
 	}
 }
 
+// Ignore invalid persisted values too: hand-edited config must not disable
+// retention or overflow lumberjack's size/age conversions.
+func daemonLogInt(key string, saved, def int, max int64) int {
+	if saved > 0 && int64(saved) <= max {
+		def = saved
+	}
+	return envPositiveIntOrDefault(key, def, max)
+}
+
 // envPositiveIntOrDefault reads a strictly positive integer env var, falling
-// back to def when unset, blank, malformed, zero, or negative. Zero is treated
+// back to def when unset, blank, malformed, zero, negative, or over max. Zero is treated
 // as "use default" on purpose: lumberjack reads MaxSize=0 as 100MB and
 // MaxBackups=0 / MaxAge=0 as "keep everything", so honoring a literal 0 would
 // silently disable retention and reintroduce unbounded growth.
-func envPositiveIntOrDefault(key string, def int) int {
+func envPositiveIntOrDefault(key string, def int, max int64) int {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
 		return def
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || int64(n) > max {
 		return def
 	}
 	return n
@@ -794,6 +811,8 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		strings.Contains(joined, "returned 401") ||
 		strings.Contains(joined, "not authenticated"):
 		return fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
+	case strings.Contains(strings.ToLower(daemonStartupExitReason(lines, crashLines)), "tls handshake timeout"):
+		return fmt.Errorf("daemon failed to start: %s\nFull log: %s", cli.TLSHandshakeTimeoutMessage(), logs.logPath)
 	case strings.Contains(joined, "connection refused") ||
 		strings.Contains(joined, "no such host") ||
 		strings.Contains(joined, "i/o timeout") ||
@@ -829,6 +848,26 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
 	return errors.New(b.String())
+}
+
+// daemonStartupExitReason returns the text that describes why the child
+// exited. The child prints its final error (already formatted, with no
+// "Error: " prefix) to raw stderr, so whatever this attempt wrote to the
+// crash sink is the exit cause. Only when the crash sink is empty does it
+// fall back to the structured log, minus DBG lines: startup logs failures it
+// survives at debug level (the opening token renewal does), and matching a
+// network symptom there could blame a hiccup that was not the exit cause.
+func daemonStartupExitReason(lines, crashLines []string) string {
+	if len(crashLines) > 0 {
+		return strings.Join(crashLines, "\n")
+	}
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.Contains(line, " DBG ") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // filterDaemonLogNoise drops DBG/INF log lines from an excerpt, keeping
@@ -973,6 +1012,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// than server URL: an unreadable / missing config only means "no
 	// persisted overrides", not "cannot start".
 	fileCfg, _ := cli.LoadCLIConfigForProfile(profile)
+	logLevel := resolveDaemonLogLevel(fileCfg.LogLevel)
 	// Pick the log sink. A user who runs `daemon start --foreground` in a shell
 	// keeps live, colored logging on their terminal (a documented debugging
 	// path — see docs troubleshooting). A detached/background child, whose
@@ -984,7 +1024,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		logRotator *lumberjack.Logger
 	)
 	if logger_pkg.StderrIsTerminal() {
-		logger = logger_pkg.NewLogger("daemon")
+		logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, false)
 	} else {
 		// An older self-update launcher may have handed this process daemon.log
 		// itself as stdout/stderr. On Windows that inherited handle lacks
@@ -993,12 +1033,12 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		// daemon.log solely owned by the rotator. No-op on Unix, where an open
 		// fd never blocks rename.
 		repointStdioToErrLog(daemonStderrLogPathForProfile(profile))
-		logRotator = newDaemonLogRotator(daemonLogPathForProfile(profile))
+		logRotator = newDaemonLogRotator(daemonLogPathForProfile(profile), fileCfg)
 		defer logRotator.Close()
 		// Route both this process's structured logger and the package-global
 		// slog default through the rotator, so every log line — including
 		// LoadConfig's slog.Warn below — is captured and rotated.
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", logRotator)
+		logger = logger_pkg.NewWriterLoggerDefault("daemon", logRotator, logLevel, true)
 	}
 
 	serverURL := resolveDaemonServerURL(cmd, profile)
@@ -1199,7 +1239,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		// including the package-global slog default (which would otherwise
 		// reopen daemon.log on its next write).
 		if logRotator != nil {
-			logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr)
+			logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, true)
 			_ = logRotator.Close()
 		}
 
@@ -1558,7 +1598,7 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 	case "running":
 		printDaemonStatusReport(os.Stdout, label, health)
 	case "starting":
-		fmt.Fprintf(os.Stdout, "%s: starting (pid %v)\n", label, health["pid"])
+		fmt.Fprintf(os.Stdout, "%s: starting (pid %s)\n", label, formatHealthPID(health["pid"]))
 	default:
 		fmt.Fprintf(os.Stdout, "%s: stopped\n", label)
 	}
@@ -1603,13 +1643,39 @@ func describeDaemonManager(launchedBy string) string {
 	return launchedBy
 }
 
+// formatHealthPID renders the pid from a decoded daemon health response. The
+// map comes from encoding/json, so an integer pid arrives as a float64, and
+// fmt's %v switches to exponent notation once it needs seven digits: a pid of
+// 1531839 prints as "1.531839e+06". Converting to int first keeps the pid
+// readable, which matters because a daemon that has been up a while is exactly
+// the one a reader is trying to identify. Anything that is not a number is
+// passed through unchanged so an older or newer daemon still shows something.
+func formatHealthPID(v any) string {
+	switch pid := v.(type) {
+	case float64:
+		return strconv.FormatInt(int64(pid), 10)
+	case float32:
+		return strconv.FormatInt(int64(pid), 10)
+	case int:
+		return strconv.Itoa(pid)
+	case int64:
+		return strconv.FormatInt(pid, 10)
+	case string:
+		return pid
+	case nil:
+		return "?"
+	default:
+		return fmt.Sprint(pid)
+	}
+}
+
 // printDaemonStatusReport renders a key/value summary of the daemon health
 // response. The value column is aligned to the widest label so the dynamic
 // "Daemon [profile]" row stays in step with the static rows below it.
 func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	type row struct{ key, value string }
 	rows := []row{
-		{label, fmt.Sprintf("running (pid %v, uptime %v)", health["pid"], health["uptime"])},
+		{label, fmt.Sprintf("running (pid %s, uptime %v)", formatHealthPID(health["pid"]), health["uptime"])},
 	}
 	if version, ok := health["cli_version"].(string); ok && version != "" {
 		rows = append(rows, row{"Version", version})
@@ -1811,6 +1877,16 @@ func resolveWorkspacesRootForProfile(profile, flagValue string) (string, error) 
 		fileCfg.WorkspacesRoot,
 	)
 	return daemon.ResolveWorkspacesRoot(profile, override)
+}
+
+// resolveDaemonLogLevel picks the daemon log level: LOG_LEVEL wins when set,
+// otherwise the profile's log_level. An empty result leaves the logger on its
+// built-in default (debug).
+func resolveDaemonLogLevel(cfgValue string) string {
+	if !envUnset("LOG_LEVEL") {
+		return os.Getenv("LOG_LEVEL")
+	}
+	return cfgValue
 }
 
 // resolveDaemonDurationOverride is the numeric counterpart for
@@ -2163,8 +2239,8 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 
 // enumerateDiskUsageRoots returns the ordered, de-duplicated set of workspace
 // roots to scan in --all-profiles mode: the default root first (always, for
-// orientation even when empty), then each ~/.multica/profiles/* root that
-// exists on disk, sorted by profile name. Roots that resolve to the same path
+// orientation even when empty), then each configured or legacy flat profile
+// root that exists on disk, sorted by profile name. Roots that resolve to the same path
 // (e.g. when MULTICA_WORKSPACES_ROOT pins every profile to one directory) are
 // collapsed to a single entry.
 func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
@@ -2174,18 +2250,32 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		out = append(out, daemon.DiskUsageRoot{Profile: "", Root: root})
 	}
 
-	profilesRoot, err := profilesRootDir()
+	// Use the same configured profile names as daemon status. A directory
+	// like "team" may just contain profiles such as "team/dev", not be a
+	// profile itself.
+	names, err := knownProfiles()
 	if err != nil {
 		return out, nil
 	}
-	entries, err := os.ReadDir(profilesRoot)
-	if err != nil {
-		return out, nil
+	// Keep finding pre-existing flat roots even if their profile config
+	// is missing. A bare parent of a configured nested profile is a
+	// namespace, unless it is also itself a configured profile.
+	configured := make(map[string]bool, len(names))
+	namespaces := make(map[string]bool)
+	for _, name := range names {
+		configured[name] = true
+		if top, _, nested := strings.Cut(name, "/"); nested {
+			namespaces[top] = true
+		}
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			names = append(names, entry.Name())
+	if profilesRoot, err := profilesRootDir(); err == nil {
+		if entries, err := os.ReadDir(profilesRoot); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() && !configured[name] && !namespaces[name] {
+					names = append(names, name)
+				}
+			}
 		}
 	}
 	sort.Strings(names)

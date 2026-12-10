@@ -125,15 +125,27 @@ func formatProjectResource(r ProjectResourceForEnv) string {
 	switch r.ResourceType {
 	case "github_repo":
 		var payload struct {
-			URL               string `json:"url"`
-			DefaultBranchHint string `json:"default_branch_hint,omitempty"`
-			Ref               string `json:"ref,omitempty"`
+			URL               string   `json:"url"`
+			DefaultBranchHint string   `json:"default_branch_hint,omitempty"`
+			Ref               string   `json:"ref,omitempty"`
+			SparsePaths       []string `json:"sparse_paths,omitempty"`
 		}
 		_ = json.Unmarshal(r.ResourceRef, &payload)
 		out := fmt.Sprintf("**GitHub repo**: %s", payload.URL)
-		details := make([]string, 0, 2)
+		details := make([]string, 0, 3)
 		if payload.Ref != "" {
 			details = append(details, fmt.Sprintf("checkout ref: `%s`", payload.Ref))
+		}
+		if len(payload.SparsePaths) > 0 {
+			quoted := make([]string, 0, len(payload.SparsePaths))
+			for _, p := range payload.SparsePaths {
+				if p = strings.TrimSpace(p); p != "" {
+					quoted = append(quoted, "`"+p+"`")
+				}
+			}
+			if len(quoted) > 0 {
+				details = append(details, "sparse paths: "+strings.Join(quoted, ", "))
+			}
 		}
 		if payload.DefaultBranchHint != "" {
 			details = append(details, fmt.Sprintf("default branch hint: `%s`", payload.DefaultBranchHint))
@@ -178,11 +190,20 @@ func formatProjectResource(r ProjectResourceForEnv) string {
 // For DSH:         writes {workDir}/AGENTS.md  (DSH reads AGENTS.md and .dsh/skills/ natively)
 // For Kiro:        writes {workDir}/AGENTS.md  (Kiro CLI reads AGENTS.md natively; skills auto-discovered from project skills dirs)
 // For Qoder/Qoder CN: writes {workDir}/AGENTS.md  (skills discovered from .qoder/skills/; user-level roots are unaffected)
-// For Antigravity: writes {workDir}/AGENTS.md  (agy CLI reads AGENTS.md natively; skills discovered natively from .agents/skills/ — see https://antigravity.google/docs/gcli-migration)
+// For Antigravity: writes {workDir}/.agents/rules/multica-runtime-NN.md  (agy caps each rule file at 24,000 bytes, so the brief is split by role; see runtime_config_rules.go. Skills discovered natively from .agents/skills/ — see https://antigravity.google/docs/gcli-migration)
 // For Traecli:     writes {workDir}/AGENTS.md  (traecli reads .trae/rules/ not AGENTS.md, so the brief is delivered inline via providerNeedsInlineSystemPrompt; the file is written for parity/visibility only)
 // For Grok:        writes {workDir}/AGENTS.md  (Grok Build CLI reads AGENTS.md natively from the workdir)
 // For Qwen:        writes {workDir}/QWEN.md (Qwen Code's native context file; it also reads AGENTS.md, but QWEN.md avoids cross-runtime ambiguity)
 func InjectRuntimeConfig(workDir, provider string, ctx TaskContextForEnv) (string, error) {
+	if runtimeBriefInRuleFiles(provider) {
+		content, segments := buildMetaSkillSegments(provider, ctx)
+		// Drop the previous run's parts and any brief block an older daemon
+		// appended to AGENTS.md before writing the current parts.
+		if err := CleanupRuntimeConfig(workDir, provider); err != nil {
+			return content, err
+		}
+		return content, writeAntigravityRuleFiles(workDir, segments)
+	}
 	content := buildMetaSkillContent(provider, ctx)
 	path := runtimeConfigPath(workDir, provider)
 	if path == "" {
@@ -472,6 +493,12 @@ func locateMarkerBlock(content string) (start, end int, found bool) {
 // Missing files, unknown providers, and files without a marker block are
 // no-ops — Cleanup is safe to call defensively.
 func CleanupRuntimeConfig(workDir, provider string) error {
+	if runtimeBriefInRuleFiles(provider) {
+		if err := cleanupAntigravityRuleFiles(workDir); err != nil {
+			return err
+		}
+		// Fall through: AGENTS.md may still carry a block from an older daemon.
+	}
 	path := runtimeConfigPath(workDir, provider)
 	if path == "" {
 		return nil

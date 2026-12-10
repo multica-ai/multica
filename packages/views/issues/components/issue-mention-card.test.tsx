@@ -11,10 +11,12 @@ import {
 } from "../current-issue-render-context";
 import {
   IssuePeekActionsContext,
+  IssuePeekIdContext,
   type IssuePeekActions,
 } from "../surface/peek-context";
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
@@ -178,9 +180,29 @@ describe("IssueMentionCard", () => {
         shiftKey: true,
       });
       expect(defaultNotPrevented).toBe(false);
-      expect(peek.toggle).toHaveBeenCalledWith("issue-1");
+      // The peek grows out of the chip that was clicked.
+      expect(peek.toggle).toHaveBeenCalledWith("issue-1", {
+        origin: expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+      });
       expect(push).not.toHaveBeenCalled();
       expect(openInNewTab).not.toHaveBeenCalled();
+    });
+
+    it("marks the chip while its issue is the peeked one", () => {
+      renderWithI18n(
+        <NavigationProvider value={makeAdapter()}>
+          <IssuePeekActionsContext.Provider value={makePeek()}>
+            <IssuePeekIdContext.Provider value="issue-1">
+              <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" />
+              <IssueMentionCard issueId="issue-2" fallbackLabel="MUL-8" />
+            </IssuePeekIdContext.Provider>
+          </IssuePeekActionsContext.Provider>
+        </NavigationProvider>,
+      );
+
+      const [open, other] = screen.getAllByRole("link");
+      expect(open).toHaveAttribute("data-peeked");
+      expect(other).not.toHaveAttribute("data-peeked");
     });
 
     it("keeps shift-mousedown from extending the text selection", () => {

@@ -56,7 +56,7 @@ function makeIssue(
   };
 }
 
-const updateIssueMutate = vi.hoisted(() => vi.fn());
+const updateIssueMutateAsync = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 const batchUpdateMutateAsync = vi.hoisted(() => vi.fn());
 const batchDeleteMutateAsync = vi.hoisted(() => vi.fn());
 const openModal = vi.hoisted(() => vi.fn());
@@ -71,7 +71,11 @@ vi.mock("@multica/core/auth", () => ({
 }));
 
 vi.mock("@multica/core/issues/mutations", () => ({
-  useUpdateIssue: () => ({ mutate: updateIssueMutate, isPending: false }),
+  useUpdateIssue: () => ({
+    mutate: updateIssueMutateAsync,
+    mutateAsync: updateIssueMutateAsync,
+    isPending: false,
+  }),
   useBatchUpdateIssues: () => ({
     mutateAsync: batchUpdateMutateAsync,
     isPending: false,
@@ -204,7 +208,6 @@ describe("useIssueSurfaceController", () => {
       ...tableMethods,
       listIssueTableRows,
       listIssueTableFacets,
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       getAgentTaskSnapshot,
       getWorkspaceWorkingAgents,
@@ -215,7 +218,8 @@ describe("useIssueSurfaceController", () => {
       listSubscribedIssueIds,
     } as unknown as ApiClient);
     pruneIssueSurfaceViewStates([]);
-    updateIssueMutate.mockClear();
+    updateIssueMutateAsync.mockClear();
+    updateIssueMutateAsync.mockResolvedValue({});
     openModal.mockClear();
     batchUpdateMutateAsync.mockResolvedValue(undefined);
     batchDeleteMutateAsync.mockResolvedValue(undefined);
@@ -378,7 +382,6 @@ describe("useIssueSurfaceController", () => {
       listIssues,
       listIssueTableRows,
       listIssueTableFacets,
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       getAgentTaskSnapshot,
       getChildIssueProgress: vi.fn(() => never()),
@@ -464,7 +467,6 @@ describe("useIssueSurfaceController", () => {
       listIssues: legacyListIssues,
       listIssueTableRows: tableRows,
       listIssueTableFacets: tableFacets,
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       getAgentTaskSnapshot,
       getChildIssueProgress: vi.fn(() => never()),
@@ -629,7 +631,7 @@ describe("useIssueSurfaceController", () => {
       );
     });
 
-    expect(updateIssueMutate).toHaveBeenCalledWith(
+    expect(updateIssueMutateAsync).toHaveBeenCalledWith(
       {
         id: "issue-1",
         status: "in_progress",
@@ -641,12 +643,11 @@ describe("useIssueSurfaceController", () => {
         },
       },
       expect.objectContaining({
-        onError: expect.any(Function),
         onSettled: expect.any(Function),
       }),
     );
 
-    const options = updateIssueMutate.mock.calls[0]?.[1] as
+    const options = updateIssueMutateAsync.mock.calls[0]?.[1] as
       | { onSettled?: () => void }
       | undefined;
     options?.onSettled?.();
@@ -754,7 +755,6 @@ describe("useIssueSurfaceController", () => {
       listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
       listIssues,
       listIssueTableFacets,
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       listProperties: vi.fn(() => Promise.resolve({ properties: [] })),
       getAgentTaskSnapshot: vi.fn(() => Promise.resolve([])),
@@ -844,7 +844,6 @@ describe("useIssueSurfaceController", () => {
         listIssues,
         ...tableMethods,
         listIssueTableFacets,
-        listGroupedIssues: vi.fn(() => never()),
         listProjects: vi.fn(() => never()),
         listProperties: vi.fn(() =>
           Promise.resolve({ properties, total: properties.length }),
@@ -906,7 +905,6 @@ describe("useIssueSurfaceController", () => {
         listIssues,
         ...tableMethods,
         listIssueTableGroups,
-        listGroupedIssues: vi.fn(() => never()),
         listProjects: vi.fn(() => Promise.resolve({ projects: [], total: 0 })),
         getAgentTaskSnapshot: vi.fn(() => Promise.resolve([])),
         getChildIssueProgress: vi.fn(() => Promise.resolve([])),
@@ -950,7 +948,6 @@ describe("useIssueSurfaceController", () => {
       listIssues,
       listIssueTableRows,
       listIssueTableFacets: vi.fn(() => never()),
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       listProperties: vi.fn(() => Promise.resolve({ properties: [] })),
       getAgentTaskSnapshot: vi.fn(() => Promise.resolve([])),
@@ -1004,7 +1001,6 @@ describe("useIssueSurfaceController", () => {
       listIssues,
       listIssueTableRows,
       listIssueTableFacets: vi.fn(() => never()),
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       listProperties: vi.fn(() => Promise.resolve({ properties: [] })),
       getAgentTaskSnapshot: vi.fn(() => Promise.resolve([])),
@@ -1059,7 +1055,6 @@ describe("useIssueSurfaceController", () => {
       // a built-in key IS its own category. (MUL-6243)
       listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
       listIssues,
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       getAgentTaskSnapshot: vi.fn(() =>
         Promise.resolve([
@@ -1104,7 +1099,6 @@ describe("useIssueSurfaceController", () => {
       // a built-in key IS its own category. (MUL-6243)
       listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
       listIssues,
-      listGroupedIssues: vi.fn(() => never()),
       listProjects: vi.fn(() => never()),
       getAgentTaskSnapshot: vi.fn(() => Promise.resolve([])),
       getWorkspaceWorkingAgents,

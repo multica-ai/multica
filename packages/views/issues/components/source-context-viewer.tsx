@@ -10,7 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { cn } from "@multica/ui/lib/utils";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { ProgressRing } from "./progress-ring";
@@ -71,7 +71,7 @@ export function SourceContextBadge({
 
   const openCurrent = (value: IssueSourceContext) => {
     if (value.anchor_comment_state !== "available" || !value.current_source || value.can_open_current_source !== true) return;
-    navigation.push(`${paths.issueDetail(value.current_source.issue_id)}#comment-${value.current_source.anchor_comment_id}`);
+    navigation.push(`${paths.issueDetail(issueRouteRef({ id: value.current_source.issue_id, identifier: value.current_source.identifier }))}#comment-${value.current_source.anchor_comment_id}`);
   };
   const refresh = async () => {
     try {
@@ -156,7 +156,7 @@ export function SourceContextBadge({
           </span>
           {parentIssue ? (
             <AppLink
-              href={paths.issueDetail(parentIssue.id)}
+              href={paths.issueDetail(issueRouteRef(parentIssue))}
               aria-label={`${originIdentifier} ${originTitle}`}
               className="group/source-parent flex min-w-0 items-center gap-1.5 rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -209,7 +209,7 @@ export function SourceContextBadge({
         <DialogContent
           showCloseButton={false}
           className={cn(
-            "flex w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[height,max-width] motion-reduce:transition-none",
+            "flex w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[height,max-width] duration-100 motion-reduce:transition-none",
             viewerExpanded
               ? "h-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
               : "h-[min(82%,56rem)] sm:max-w-4xl",
@@ -273,9 +273,9 @@ export function SourceContextBadge({
             {current.display_state !== "unchanged" && (
               <div
                 data-slot="source-context-change-summary"
-                className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-caption"
+                className="flex gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-caption text-foreground"
               >
-                <AlertTriangle className="size-4 shrink-0" aria-hidden />
+                <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <p className="break-words font-medium" role="status" aria-live="polite">
                     {sourceStateSentence}
