@@ -927,16 +927,6 @@
       "approx_chars": "~{{value}} chars",
       "approx_words": "~{{value}} words"
     },
-    "reader": {
-      "open_button": "Reading mode",
-      "open_action": "Open in reading mode",
-      "dialog_label": "{{name}}’s comment — Reading mode",
-      "reading_minutes": "~{{minutes}} min read",
-      "go_to_reply": "Reply",
-      "find_action": "Find in comment",
-      "locate_action": "Jump to comment",
-      "close_action": "Close"
-    },
     "sending": "Sending...",
     "retry_send": "Retry",
     "discard_failed": "Discard",
