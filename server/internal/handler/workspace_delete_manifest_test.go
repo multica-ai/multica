@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	dbfx "github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 type workspaceDeleteAction string
@@ -293,18 +293,18 @@ func TestWorkspaceDeletionClearsOnlyItsGoogleDriveData(t *testing.T) {
 
 	createWorkspace := func() string {
 		wsID := createDeleteLockTestWorkspace(t, "delete-drive-"+uuid.NewString())
-		fx := dbfx.New(testPool, wsID, testUserID)
+		fx := testutil.New(testPool, wsID, testUserID)
 		projectID, issueID, runID := uuid.NewString(), uuid.NewString(), uuid.NewString()
-		fx.InsertNoID(t, "workspace_google_drive_connection", dbfx.Cols{"workspace_id": wsID, "root_folder_id": "root-folder"}, "workspace_id = $1", wsID)
-		fx.InsertNoID(t, "google_drive_project_request", dbfx.Cols{
+		fx.InsertNoID(t, "workspace_google_drive_connection", testutil.Cols{"workspace_id": wsID, "root_folder_id": "root-folder"}, "workspace_id = $1", wsID)
+		fx.InsertNoID(t, "google_drive_project_request", testutil.Cols{
 			"workspace_id": wsID, "request_id": uuid.NewString(), "actor_id": testUserID,
 			"root_folder_id": "root-folder", "folder_id": "project-folder", "folder_name": "Project", "project_id": projectID,
 		}, "workspace_id = $1", wsID)
-		fx.InsertNoID(t, "google_drive_object", dbfx.Cols{
+		fx.InsertNoID(t, "google_drive_object", testutil.Cols{
 			"workspace_id": wsID, "scope": "project", "owner_id": projectID,
 			"relative_path": "folder", "parent_id": "root-folder", "drive_id": "project-folder",
 		}, "workspace_id = $1", wsID)
-		fx.InsertNoID(t, "google_drive_run_publication", dbfx.Cols{
+		fx.InsertNoID(t, "google_drive_run_publication", testutil.Cols{
 			"workspace_id": wsID, "run_id": runID, "project_id": projectID, "issue_id": issueID,
 			"issue_folder_id": "issue-folder", "run_folder_id": "run-folder", "state": "published", "attempt_id": uuid.NewString(),
 		}, "workspace_id = $1", wsID)
