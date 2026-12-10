@@ -677,7 +677,7 @@ multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
   [--sparse-paths apps/web,packages/ui | --no-sparse]
 ```
 
-Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths` / `--clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. Kept checkouts preserve their existing sparse state; expand on demand with `git -C <path> sparse-checkout add <dir>`.
+Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. Kept checkouts preserve their existing sparse state; expand on demand with `git -C <path> sparse-checkout add <dir>`.
 
 ## Issues
 
@@ -1453,7 +1453,7 @@ multica doc folder update <folder-id> --title "Engineering Runbooks"
 multica doc folder move <folder-id> --parent <folder-id>|root [--visibility workspace|private]
 ```
 
-`doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all` (agent runs default to `workspace` unless explicitly requesting `private` or `all`). `doc create`, `doc move`, `doc folder create`, and `doc folder move` accept `--visibility workspace|private`. `doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
+`doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all` (agent runs default to `workspace` unless explicitly requesting `private` or `all`). `doc create`, `doc move`, `doc folder create`, and `doc folder move` accept `--visibility workspace|private` (changing visibility via `doc move` / `doc folder move` is human-only). `doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
 
 A workspace doc holds at most 65,536 characters (Unicode code points) across `doc create`, `doc update`, `doc edit`, and `doc restore`; longer writes are rejected with HTTP 413 (`field_too_long`). A longer doc saved before this limit can still be edited and shortened (not made longer), and bypasses live co-editing until it is under the limit.
 
