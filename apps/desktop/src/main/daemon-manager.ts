@@ -1233,7 +1233,7 @@ async function probeLocalRuntimes(): Promise<LocalRuntimeProbe> {
 // Env passed to every CLI child so the daemon process knows it was spawned
 // by the Desktop app. The server uses this to mark runtimes as managed and
 // hide CLI self-update UI. Computed lazily so it picks up the PATH fix
-// applied by fix-path in main/index.ts — as a top-level const it would
+// applied by fix-path in main/main-app.ts — as a top-level const it would
 // snapshot process.env at import time, before that block runs.
 function desktopSpawnEnv(): NodeJS.ProcessEnv {
   return daemonSpawnEnv(process.env);
