@@ -599,17 +599,27 @@ func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueRespons
 // label rendering is non-critical and we'd rather serve issues without labels
 // than fail the whole list call.
 func (h *Handler) labelsByIssue(ctx context.Context, wsUUID pgtype.UUID, issueIDs []pgtype.UUID) map[string][]LabelResponse {
+	out, err := h.loadLabelsByIssue(ctx, wsUUID, issueIDs)
+	if err != nil {
+		slog.Warn("ListLabelsForIssues failed", "error", err)
+		return map[string][]LabelResponse{}
+	}
+	return out
+}
+
+// loadLabelsByIssue is labelsByIssue for callers that must not treat a failed
+// read as "no labels".
+func (h *Handler) loadLabelsByIssue(ctx context.Context, wsUUID pgtype.UUID, issueIDs []pgtype.UUID) (map[string][]LabelResponse, error) {
 	out := map[string][]LabelResponse{}
 	if len(issueIDs) == 0 {
-		return out
+		return out, nil
 	}
 	rows, err := h.Queries.ListLabelsForIssues(ctx, db.ListLabelsForIssuesParams{
 		IssueIds:    issueIDs,
 		WorkspaceID: wsUUID,
 	})
 	if err != nil {
-		slog.Warn("ListLabelsForIssues failed", "error", err)
-		return out
+		return nil, err
 	}
 	for _, r := range rows {
 		issueID := uuidToString(r.IssueID)
@@ -624,7 +634,7 @@ func (h *Handler) labelsByIssue(ctx context.Context, wsUUID pgtype.UUID, issueID
 			UpdatedAt:    timestampToString(r.UpdatedAt),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func openIssueRowToResponse(i db.ListOpenIssuesRow, issuePrefix string) IssueResponse {

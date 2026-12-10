@@ -1,29 +1,18 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
-import type { WSEventType } from "../types";
+import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "../issues/projection-refresh";
 import { workspaceListOptions } from "../workspace/queries";
+import { eventLeavesCopyCurrent } from "./events";
 import { getLocalSearchIndex } from "./instance";
-
-/** Server events after which the local copy is likely behind. */
-const SEARCH_INDEX_EVENTS: WSEventType[] = [
-  "issue:created",
-  "issue:updated",
-  "issue:deleted",
-  "issue_metadata:changed",
-  "issue_properties:changed",
-  "comment:created",
-  "comment:updated",
-  "comment:deleted",
-  "project:created",
-  "project:updated",
-  "project:deleted",
-];
+import { isLocalIssueTableQuery } from "./table";
 
 /**
  * Keeps the local search index attached to the workspace this tab shows and
  * nudges it to catch up after realtime events, reconnects, and returning to
- * the tab. The worker also catches up on its own every few minutes.
+ * the tab. The worker also catches up on its own every few minutes; when such
+ * a catch-up changes issues, the issue table queries answered from the copy
+ * refresh (MUL-10738).
  */
 export function useLocalSearchIndexSync(
   wsClient: WSClient | null,
@@ -31,6 +20,8 @@ export function useLocalSearchIndexSync(
   workspaceId: string | null,
   workspaceSlug: string | null,
 ): void {
+  const qc = useQueryClient();
+
   useEffect(() => {
     if (!userId || !workspaceId || !workspaceSlug) return;
     const index = getLocalSearchIndex();
@@ -53,11 +44,27 @@ export function useLocalSearchIndexSync(
 
   useEffect(() => {
     if (!wsClient) return;
-    const poke = () => getLocalSearchIndex().poke();
-    const unsubscribes = SEARCH_INDEX_EVENTS.map((event) => wsClient.on(event, poke));
-    unsubscribes.push(wsClient.onReconnect(poke));
+    const dirty = () => getLocalSearchIndex().markDirty();
+    // onAny runs after every per-event handler of the same message, and a
+    // table query those handlers invalidate checks freshness a microtask
+    // later, so it always sees this mark.
+    const unsubscribes = [
+      wsClient.onAny((message) => {
+        if (!eventLeavesCopyCurrent(message.type)) dirty();
+      }),
+      wsClient.onReconnect(dirty),
+    ];
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   }, [wsClient]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    return getLocalSearchIndex().onChanged(() => {
+      if (!getLocalSearchIndex().isTableServing(workspaceId)) return;
+      refreshIssueTableQueries(qc, workspaceId, isLocalIssueTableQuery);
+      refreshSidebarIssueQueries(qc, workspaceId, isLocalIssueTableQuery);
+    });
+  }, [qc, workspaceId]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;

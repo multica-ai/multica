@@ -2025,6 +2025,7 @@ export const EMPTY_SEARCH_PROJECTS_RESPONSE: SearchProjectsResponse = {
 // or change set would be applied to the local copy as truth.
 const SearchIndexIssueSchema = IssueSchema.extend({
   search_updated_at: z.string(),
+  search_created_at: z.string().optional().catch(undefined),
 }).loose();
 
 const SearchIndexProjectSchema = ProjectSchema.extend({
@@ -2044,6 +2045,7 @@ export const SearchIndexManifestSchema = z.object({
   comment_count: z.number(),
   project_count: z.number(),
   text_bytes: z.number(),
+  issue_table: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const SearchIndexSnapshotPageSchema = z.object({
@@ -2065,6 +2067,7 @@ export const SearchIndexChangesSchema = z.object({
   }).loose(),
   cursor: z.string().min(1),
   has_more: z.boolean(),
+  issue_table: z.boolean().optional().catch(undefined),
 }).loose();
 
 const IssueTableActorRefSchema = z.object({

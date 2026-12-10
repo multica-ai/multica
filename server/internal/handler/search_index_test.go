@@ -378,6 +378,84 @@ func TestRequireLocalSearchIndexHonorsKillSwitch(t *testing.T) {
 	testutil.Call(t, guarded.ServeHTTP, newRequest(http.MethodGet, "/api/search-index/manifest", nil)).Want(http.StatusNotFound)
 }
 
+// The issue table is answered from these records on the client (MUL-10738),
+// so they carry labels and the microsecond created_at the table's ordering
+// breaks ties with, and a label change reaches the copy as an issue change.
+func TestSearchIndexIssueRecordsCarryIssueTableFields(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIT")
+	labelled := dbfx.Issue(t, "Labelled issue", testutil.Cols{"workspace_id": wsID})
+	plain := dbfx.Issue(t, "Plain issue", testutil.Cols{"workspace_id": wsID})
+	label, err := testHandler.Queries.CreateLabel(ctx, db.CreateLabelParams{
+		WorkspaceID: parseUUID(wsID), ResourceType: "issue", Name: "Backend", Color: "#336699",
+	})
+	if err != nil {
+		t.Fatalf("create label: %v", err)
+	}
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue_label WHERE id = $1`, label.ID) })
+	attach := func() {
+		t.Helper()
+		if _, err := testHandler.Queries.AttachLabelToIssue(ctx, db.AttachLabelToIssueParams{
+			IssueID: parseUUID(labelled), LabelID: label.ID, WorkspaceID: parseUUID(wsID),
+		}); err != nil {
+			t.Fatalf("attach label: %v", err)
+		}
+	}
+	attach()
+
+	manifest := searchIndexManifest(t, wsID)
+	if !manifest.IssueTable {
+		t.Fatal("manifest issue_table = false, want the default true")
+	}
+	page := testutil.Decode[SearchIndexSnapshotResponse](t, testHandler.GetSearchIndexSnapshot,
+		searchIndexRequest(http.MethodGet, "/api/search-index/snapshot", wsID, nil), http.StatusOK)
+	records := map[string]SearchIndexIssue{}
+	for _, is := range page.Issues {
+		records[is.ID] = is
+	}
+	if got := records[labelled].Labels; got == nil || len(*got) != 1 || (*got)[0].ID != uuidToString(label.ID) {
+		t.Fatalf("labelled issue labels = %+v, want the attached label", got)
+	}
+	if got := records[plain].Labels; got == nil || len(*got) != 0 {
+		t.Fatalf("plain issue labels = %+v, want an empty list, not an absent one", got)
+	}
+	for id, is := range records {
+		created, err := time.Parse(time.RFC3339Nano, is.SearchCreatedAt)
+		if err != nil {
+			t.Fatalf("issue %s search_created_at %q: %v", id, is.SearchCreatedAt, err)
+		}
+		var stored time.Time
+		if err := testPool.QueryRow(ctx, `SELECT created_at FROM issue WHERE id = $1`, id).Scan(&stored); err != nil {
+			t.Fatalf("read created_at: %v", err)
+		}
+		if !created.Equal(stored) {
+			t.Fatalf("issue %s search_created_at = %s, want the stored %s", id, created, stored)
+		}
+	}
+
+	if _, err := testHandler.Queries.DetachLabelFromIssue(ctx, db.DetachLabelFromIssueParams{
+		IssueID: parseUUID(labelled), LabelID: label.ID, WorkspaceID: parseUUID(wsID),
+	}); err != nil {
+		t.Fatalf("detach label: %v", err)
+	}
+	changes := searchIndexChanges(t, wsID, manifest.Cursor, 100)
+	if !changes.IssueTable {
+		t.Fatal("changes issue_table = false, want the default true")
+	}
+	assertIDs(t, "issues changed by the label writes", issueIDs(changes.Issues), []string{labelled})
+	if got := changes.Issues[0].Labels; got == nil || len(*got) != 0 {
+		t.Fatalf("detached issue labels = %+v, want none", got)
+	}
+
+	withFeatureFlag(t, testHandler, featureflags.LocalIssueTable, false)
+	if searchIndexManifest(t, wsID).IssueTable || searchIndexChanges(t, wsID, changes.Cursor, 100).IssueTable {
+		t.Fatal("issue_table stayed true with local_issue_table off")
+	}
+}
+
 func TestSearchIndexBootstrapReadsShedLoadWhenSaturated(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")

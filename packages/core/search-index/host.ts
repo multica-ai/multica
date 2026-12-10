@@ -129,6 +129,12 @@ export class SearchIndexHost {
       case "search":
         void this.search(entry, message.id, message.kind, message.params);
         return;
+      case "table":
+        void this.table(entry, message);
+        return;
+      case "sync":
+        void this.syncFor(entry, message.id);
+        return;
       case "fetch-result": {
         const pending = this.pending.get(message.id);
         if (!pending) return;
@@ -166,6 +172,7 @@ export class SearchIndexHost {
       created.index = new WorkspaceIndex(key, this.deps.createStore(target), this.fetcherFor(key), {
         ...this.deps.indexOptions,
         onChange: () => this.broadcastServing(key),
+        onApplied: () => this.broadcastChanged(key),
       });
       indexEntry = created;
       this.indexes.set(key, indexEntry);
@@ -178,7 +185,12 @@ export class SearchIndexHost {
       indexEntry.releaseTimer = null;
     }
     indexEntry.ports.add(entry);
-    entry.port.postMessage({ type: "serving", key, serving: indexEntry.index.isServing() });
+    entry.port.postMessage({
+      type: "serving",
+      key,
+      serving: indexEntry.index.isServing(),
+      table: indexEntry.index.isTableServing(),
+    });
     indexEntry.index.requestSync();
   }
 
@@ -218,6 +230,25 @@ export class SearchIndexHost {
     entry.port.postMessage({ type: "search-result", id, result });
   }
 
+  private async table(entry: PortEntry, message: Extract<TabMessage, { type: "table" }>): Promise<void> {
+    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    let result = null;
+    try {
+      if (indexEntry) result = await indexEntry.index.queryTable(message.request, message.context, message.continuation);
+    } catch {
+      // The tab asks the server.
+      result = null;
+    }
+    entry.port.postMessage({ type: "table-result", id: message.id, result });
+  }
+
+  private async syncFor(entry: PortEntry, id: number): Promise<void> {
+    const key = entry.target ? indexTargetKey(entry.target) : "";
+    const indexEntry = this.indexes.get(key);
+    if (indexEntry) await indexEntry.index.syncFresh();
+    entry.port.postMessage({ type: "synced", id, key, table: indexEntry?.index.isTableServing() ?? false });
+  }
+
   private async wipe(entry: PortEntry, id: number): Promise<void> {
     await this.destroyIndexes(() => true);
     await this.deps.deleteDatabases(() => true).catch(() => undefined);
@@ -252,7 +283,7 @@ export class SearchIndexHost {
       if (indexEntry.releaseTimer) clearTimeout(indexEntry.releaseTimer);
       for (const port of indexEntry.ports) {
         port.target = null;
-        port.port.postMessage({ type: "serving", key, serving: false });
+        port.port.postMessage({ type: "serving", key, serving: false, table: false });
       }
       doomed.push(indexEntry);
     }
@@ -263,7 +294,14 @@ export class SearchIndexHost {
     const indexEntry = this.indexes.get(key);
     if (!indexEntry) return;
     const serving = indexEntry.index.isServing();
-    for (const port of indexEntry.ports) port.port.postMessage({ type: "serving", key, serving });
+    const table = indexEntry.index.isTableServing();
+    for (const port of indexEntry.ports) port.port.postMessage({ type: "serving", key, serving, table });
+  }
+
+  private broadcastChanged(key: string): void {
+    const indexEntry = this.indexes.get(key);
+    if (!indexEntry) return;
+    for (const port of indexEntry.ports) port.port.postMessage({ type: "changed", key });
   }
 
   private fetcherFor(key: string): IndexFetcher {

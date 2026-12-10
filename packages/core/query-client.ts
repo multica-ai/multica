@@ -1,11 +1,17 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
+import { getLocalSearchIndex } from "./search-index/instance";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
 import type { Workspace } from "./types";
 
 export function createQueryClient(): QueryClient {
   const client = new QueryClient({
+    mutationCache: new MutationCache({
+      // Runs before the mutation's own callbacks, so the issue table queries
+      // they invalidate wait for the local copy to hold the write (MUL-10738).
+      onSuccess: () => getLocalSearchIndex().markDirty(),
+    }),
     defaultOptions: {
       queries: {
         staleTime: Infinity,

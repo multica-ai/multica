@@ -15,6 +15,12 @@ import {
   type IssueSearchParams,
   type ProjectSearchParams,
 } from "./engine";
+import {
+  IssueTableEngine,
+  type IssueTableContext,
+  type IssueTableRequest,
+  type IssueTableResponse,
+} from "./table-engine";
 import { SEARCH_INDEX_SCHEMA_VERSION, emptyIndexMeta, type IndexMeta, type IndexStore } from "./store";
 
 /**
@@ -87,6 +93,8 @@ export interface WorkspaceIndexOptions {
   withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T>;
   /** Called whenever whether the index can serve searches may have changed. */
   onChange?: () => void;
+  /** Called after a catch-up wrote changes into the copy. */
+  onApplied?: () => void;
 }
 
 export const defaultWorkspaceIndexOptions = (): WorkspaceIndexOptions => ({
@@ -105,6 +113,17 @@ export const defaultWorkspaceIndexOptions = (): WorkspaceIndexOptions => ({
 
 export class WorkspaceIndex {
   private readonly engine = new SearchIndexEngine();
+  private readonly table = new IssueTableEngine();
+  /** The server's local_issue_table switch, as of the last manifest or catch-up. */
+  private issueTable = false;
+  /** Mirrors IndexMeta.builtForTable for the copy in memory. */
+  private builtForTable = false;
+  /** Catch-up runs started so far. */
+  private runs = 0;
+  /** Callers waiting for a run that starts after `after`. */
+  private readonly runWaiters: { after: number; resolve: () => void }[] = [];
+  /** Whether the latest catch-up failed. */
+  private lastSyncFailed = false;
   private readonly options: WorkspaceIndexOptions;
   private state: IndexState = "idle";
   /** Cursor the in-memory engine reflects; differs from the store's when another context advanced it. */
@@ -158,13 +177,40 @@ export class WorkspaceIndex {
       try {
         do {
           this.rerun = false;
+          const run = ++this.runs;
           await this.options.withLock(`multica-search-index:${this.key}`, () => this.syncOnce());
+          this.settleWaiters((waiter) => waiter.after < run);
         } while (this.rerun && this.state !== "disposed");
       } finally {
         this.running = null;
+        // Disposed mid-run: nothing will run for the rest.
+        if (this.state === "disposed") this.settleWaiters(() => true);
       }
     })();
     return this.running;
+  }
+
+  /**
+   * Resolves once a catch-up that started after this call has finished. Unlike
+   * `sync`, it does not wait for the reruns later callers ask for, so a stream
+   * of events cannot hold it back.
+   */
+  syncFresh(): Promise<void> {
+    if (this.state === "disposed") return Promise.resolve();
+    const done = new Promise<void>((resolve) => this.runWaiters.push({ after: this.runs, resolve }));
+    // Backing off after a failure: wait for the scheduled retry rather than
+    // asking the server again sooner.
+    if (!(this.lastSyncFailed && this.timer)) void this.sync();
+    return done;
+  }
+
+  private settleWaiters(select: (waiter: { after: number }) => boolean): void {
+    for (let i = this.runWaiters.length - 1; i >= 0; i--) {
+      const waiter = this.runWaiters[i]!;
+      if (!select(waiter)) continue;
+      this.runWaiters.splice(i, 1);
+      waiter.resolve();
+    }
   }
 
   /** True when a search can be answered locally with current data. */
@@ -172,6 +218,59 @@ export class WorkspaceIndex {
     if (this.state !== "ready" || this.lastSyncOkAt === null) return false;
     if (this.lastErrorAt === null || this.lastErrorAt <= this.lastSyncOkAt) return true;
     return this.options.now() - this.lastSyncOkAt < this.options.staleAfterMs;
+  }
+
+  /**
+   * True when the issue table can be answered locally. Stricter than search:
+   * the table follows writes the user just made, so any failed catch-up since
+   * the last good one sends it back to the server.
+   */
+  isTableServing(): boolean {
+    if (!this.issueTable || !this.table.complete) return false;
+    return this.state === "ready" && this.lastSyncOkAt !== null && !this.lastSyncFailed;
+  }
+
+  /**
+   * Answers one issue table request, or null to send it to the server.
+   * `continuation` serves a page of a local cursor while the copy is merely
+   * behind: that cursor means nothing to the server.
+   */
+  async queryTable(
+    request: IssueTableRequest,
+    ctx: IssueTableContext,
+    continuation = false,
+  ): Promise<IssueTableResponse | null> {
+    const usable = continuation
+      ? this.state === "ready" && this.issueTable && this.table.complete
+      : this.isTableServing();
+    if (!usable) return null;
+    switch (request.op) {
+      case "groups":
+        return this.table.groups(request.request, ctx);
+      case "facets":
+        return this.table.facets(request.request, ctx);
+      case "rows": {
+        const plan = this.table.rows(request.request, ctx);
+        if (!plan) return null;
+        const records = await this.store.getIssues(plan.rows.map((row) => row.id));
+        const rows = [];
+        for (const row of plan.rows) {
+          const record = records.get(row.id);
+          // Deleted between the scan and the read; the next query drops it too.
+          if (!record) continue;
+          rows.push({ record, direct_child_count: row.direct_child_count });
+        }
+        const issues = this.table.hydrateIssues(
+          rows.map((row) => row.record),
+          ctx,
+        );
+        return {
+          ...plan.response,
+          branch_total: rows.length,
+          rows: rows.map((row, i) => ({ issue: issues[i]!, direct_child_count: row.direct_child_count })),
+        };
+      }
+    }
   }
 
   async searchIssues(params: IssueSearchParams): Promise<SearchIssuesResponse | null> {
@@ -213,6 +312,8 @@ export class WorkspaceIndex {
     this.timer = null;
     this.pollTimer = null;
     this.engine.clear();
+    this.table.clear();
+    this.settleWaiters(() => true);
     if (destroy) await this.store.destroy();
   }
 
@@ -231,6 +332,7 @@ export class WorkspaceIndex {
         await this.store.reset(meta);
         this.forgetLoaded();
       }
+      this.builtForTable = meta.builtForTable === true;
       if (this.state === "unavailable" && this.lastErrorAt !== null) {
         if (this.options.now() - this.lastErrorAt < this.options.unavailableRetryMs) return;
       }
@@ -242,13 +344,29 @@ export class WorkspaceIndex {
         meta = await this.bootstrap(meta);
         if (!meta.cursor) return;
       } else if (this.loadedCursor !== meta.cursor) {
+        // Another context (a dedicated worker in another tab) caught the copy
+        // up, or this is the first load.
+        const reloaded = this.loadedCursor !== null;
         await this.reloadFromStore();
         this.checkBudget();
         this.loadedCursor = meta.cursor;
+        if (reloaded) this.options.onApplied?.();
       }
       this.setState("ready");
       await this.catchUp(meta);
+      if (this.issueTable && !this.table.complete && !this.builtForTable) {
+        // Built by a server that did not send what the table needs; the
+        // server now does, so build the copy again. A copy built while the
+        // server already did is not rebuilt: a record it lacks (a rolling
+        // deploy) only keeps the table on the server until it is rewritten.
+        await this.store.reset(emptyIndexMeta());
+        this.forgetLoaded();
+        this.setState("loading");
+        this.scheduleRetry(0);
+        return;
+      }
       this.lastSyncOkAt = this.options.now();
+      this.lastSyncFailed = false;
       this.failures = 0;
       this.options.onChange?.();
     } catch (err) {
@@ -266,9 +384,11 @@ export class WorkspaceIndex {
       this.checkBudget();
     } else {
       const manifest = await this.fetcher.manifest();
+      this.issueTable = manifest.issue_table === true;
+      this.builtForTable = this.issueTable;
       if (manifest.text_bytes > this.options.maxTextBytes) throw new OverBudgetError();
       progress = { cursor: manifest.cursor, afterNumber: 0 };
-      await this.store.reset({ ...emptyIndexMeta(), bootstrap: progress });
+      await this.store.reset(this.meta({ bootstrap: progress }));
       this.forgetLoaded();
     }
     this.setState("bootstrapping");
@@ -277,8 +397,8 @@ export class WorkspaceIndex {
       if (this.state === "disposed") return meta;
       const page = await this.fetcher.snapshot(progress.afterNumber, SNAPSHOT_PAGE_SIZE);
       const next: IndexMeta = page.done
-        ? { ...emptyIndexMeta(), cursor: progress.cursor }
-        : { ...emptyIndexMeta(), bootstrap: { cursor: progress.cursor, afterNumber: page.next_after_number } };
+        ? this.meta({ cursor: progress.cursor })
+        : this.meta({ bootstrap: { cursor: progress.cursor, afterNumber: page.next_after_number } });
       await this.store.write({ issues: page.issues, comments: page.comments, projects: page.projects, meta: next });
       this.applyUpserts(page.issues, page.comments, page.projects);
       this.checkBudget();
@@ -292,38 +412,63 @@ export class WorkspaceIndex {
 
   private async catchUp(meta: IndexMeta): Promise<void> {
     let cursor = meta.cursor!;
-    for (;;) {
-      if (this.state === "disposed") return;
-      const changes = await this.fetcher.changes(cursor, CHANGES_PAGE_SIZE);
-      await this.store.write({
-        issues: changes.issues,
-        comments: changes.comments,
-        projects: changes.projects,
-        deletedIssues: changes.deleted.issues,
-        deletedComments: changes.deleted.comments,
-        deletedProjects: changes.deleted.projects,
-        meta: { ...emptyIndexMeta(), cursor: changes.cursor },
-      });
-      this.engine.deleteIssues(changes.deleted.issues);
-      changes.deleted.comments.forEach((id) => this.engine.deleteComment(id));
-      changes.deleted.projects.forEach((id) => this.engine.deleteProject(id));
-      this.applyUpserts(changes.issues, changes.comments, changes.projects);
-      this.checkBudget();
-      cursor = changes.cursor;
-      this.loadedCursor = cursor;
-      if (!changes.has_more) return;
+    let applied = false;
+    try {
+      for (;;) {
+        if (this.state === "disposed") return;
+        const changes = await this.fetcher.changes(cursor, CHANGES_PAGE_SIZE);
+        this.issueTable = changes.issue_table === true;
+        await this.store.write({
+          issues: changes.issues,
+          comments: changes.comments,
+          projects: changes.projects,
+          deletedIssues: changes.deleted.issues,
+          deletedComments: changes.deleted.comments,
+          deletedProjects: changes.deleted.projects,
+          meta: this.meta({ cursor: changes.cursor }),
+        });
+        this.engine.deleteIssues(changes.deleted.issues);
+        this.table.deleteIssues(changes.deleted.issues);
+        changes.deleted.comments.forEach((id) => this.engine.deleteComment(id));
+        changes.deleted.projects.forEach((id) => {
+          this.engine.deleteProject(id);
+          this.table.deleteProject(id);
+        });
+        this.applyUpserts(changes.issues, changes.comments, changes.projects);
+        // Comments reach the table only through their issue's own change.
+        applied ||=
+          changes.issues.length + changes.projects.length + changes.deleted.issues.length + changes.deleted.projects.length > 0;
+        this.checkBudget();
+        cursor = changes.cursor;
+        this.loadedCursor = cursor;
+        if (!changes.has_more) return;
+      }
+    } finally {
+      if (applied) this.options.onApplied?.();
     }
   }
 
+  /** Meta for a write that keeps what this copy was built with. */
+  private meta(fields: Partial<IndexMeta>): IndexMeta {
+    return { ...emptyIndexMeta(), builtForTable: this.builtForTable, ...fields };
+  }
+
   private applyUpserts(issues: SearchIndexIssue[], comments: SearchIndexComment[], projects: SearchIndexProject[]): void {
-    issues.forEach((issue) => this.engine.upsertIssue(issue));
+    issues.forEach((issue) => {
+      this.engine.upsertIssue(issue);
+      this.table.upsertIssue(issue);
+    });
     comments.forEach((comment) => this.engine.upsertComment(comment));
-    projects.forEach((project) => this.engine.upsertProject(project));
+    projects.forEach((project) => {
+      this.engine.upsertProject(project);
+      this.table.upsertProject(project);
+    });
   }
 
   private async reloadFromStore(): Promise<void> {
     const records = await this.store.loadAll();
     this.engine.clear();
+    this.table.clear();
     this.applyUpserts(records.issues, records.comments, records.projects);
   }
 
@@ -344,12 +489,14 @@ export class WorkspaceIndex {
 
   private forgetLoaded(): void {
     this.engine.clear();
+    this.table.clear();
     this.loadedCursor = null;
   }
 
   private async handleFailure(err: unknown): Promise<void> {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
+    this.lastSyncFailed = true;
     const status = err instanceof IndexFetchError ? err.status : undefined;
     if (status === 410) {
       // Retention pruning passed our snapshot: rebuild from a fresh manifest.

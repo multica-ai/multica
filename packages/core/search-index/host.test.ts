@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SearchIndexHost, type PortLike } from "./host";
 import type { IndexTarget, TabMessage, WorkerMessage } from "./protocol";
 import { MemoryIndexStore, type SearchIndexDatabaseOwner } from "./store";
-import { FakeServer, issueRecord } from "./testing";
+import { FakeServer, issueRecord, tableIssueRecord } from "./testing";
 
 const target: IndexTarget = { userId: "user", workspaceId: "ws", workspaceSlug: "acme" };
 
@@ -97,7 +97,7 @@ describe("SearchIndexHost", () => {
     await settle();
 
     expect(tab.received.filter((m) => m.type === "fetch").every((m) => m.type === "fetch" && m.workspaceSlug === "acme")).toBe(true);
-    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true });
+    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true, table: false });
 
     tab.send({ type: "search", id: 7, kind: "issues", params: { q: "hosted" } });
     await settle();
@@ -195,7 +195,7 @@ describe("SearchIndexHost", () => {
     await vi.advanceTimersByTimeAsync(4_000);
     tab.send({ type: "ping" });
     await vi.advanceTimersByTimeAsync(10);
-    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true });
+    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: true, table: false });
 
     tab.send({ type: "search", id: 77, kind: "issues", params: { q: "needle" } });
     await vi.advanceTimersByTimeAsync(10);
@@ -235,7 +235,7 @@ describe("SearchIndexHost", () => {
     await settle();
     expect(store.destroyed).toBe(true);
     expect(stores.has("user:ws")).toBe(false);
-    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: false });
+    expect(tab.last("serving")).toEqual({ type: "serving", key: "user:ws", serving: false, table: false });
 
     tab.send({ type: "search", id: 9, kind: "issues", params: { q: "gone" } });
     await settle();
@@ -263,5 +263,55 @@ describe("SearchIndexHost", () => {
     await settle();
 
     expect([...stores.keys()].sort()).toEqual(["user:joined-just-now", "user:ws"]);
+  });
+
+  it("answers issue table requests and the catch-ups a tab asks for", async () => {
+    const server = new FakeServer();
+    server.issueTable = true;
+    server.apply({ kind: "issue", record: tableIssueRecord(1) });
+    const { connect } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target });
+    await settle();
+    expect(tab.last("serving")).toMatchObject({ serving: true, table: true });
+
+    tab.send({ type: "sync", id: 5 });
+    await settle();
+    expect(tab.last("synced")).toEqual({ type: "synced", id: 5, key: "user:ws", table: true });
+
+    tab.send({
+      type: "table",
+      id: 6,
+      request: {
+        op: "facets",
+        request: {
+          query: { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } },
+          facets: [{ kind: "status" }],
+        },
+      },
+      context: { userId: "user", issuePrefix: "MUL", statuses: [], labels: [], myAgentIds: [], mySquadIds: [] },
+      continuation: false,
+    });
+    await settle();
+    expect(tab.last("table-result")).toMatchObject({ id: 6, result: { total: 1, facets: [{ kind: "status", values: [{ key: "todo", count: 1 }] }] } });
+  });
+
+  it("tells every tab when a catch-up changed issues", async () => {
+    const server = new FakeServer();
+    server.issueTable = true;
+    server.apply({ kind: "issue", record: tableIssueRecord(1) });
+    const { connect } = setup(server);
+    const asking = connect();
+    const other = connect();
+    asking.send({ type: "attach", target });
+    other.send({ type: "attach", target });
+    await settle();
+    expect(other.last("changed")).toBeUndefined();
+
+    server.apply({ kind: "issue", record: tableIssueRecord(1, { title: "Changed" }) });
+    asking.send({ type: "sync", id: 1 });
+    await settle();
+    expect(asking.last("changed")).toEqual({ type: "changed", key: "user:ws" });
+    expect(other.last("changed")).toEqual({ type: "changed", key: "user:ws" });
   });
 });

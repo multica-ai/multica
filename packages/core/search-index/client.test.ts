@@ -72,7 +72,7 @@ describe("LocalSearchIndexClient", () => {
     expect(await client.searchIssues({ q: "early" })).toBeNull();
 
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
     expect(client.isServing()).toBe(true);
 
     const pending = client.searchIssues({ q: "needle", limit: 5, include_closed: true });
@@ -88,7 +88,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     const pending = client.searchIssues({ q: "slow" });
     await vi.advanceTimersByTimeAsync(2_000);
@@ -100,10 +100,10 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:other", serving: true });
+    worker.deliver({ type: "serving", key: "user:other", serving: true, table: false });
     expect(client.isServing()).toBe(false);
 
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
     client.attach({ ...target, workspaceId: "ws2", workspaceSlug: "beta" });
     expect(client.isServing()).toBe(false);
   });
@@ -130,7 +130,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     worker.fail();
     expect(client.isServing()).toBe(false);
@@ -142,7 +142,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     const pending = client.searchIssues({ q: "lost" });
     const request = worker.posted.at(-1) as { id: number };
@@ -157,7 +157,7 @@ describe("LocalSearchIndexClient", () => {
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
     client.attach(target);
     worker.deliver({ type: "hello" });
-    worker.deliver({ type: "serving", key: "user:ws", serving: true });
+    worker.deliver({ type: "serving", key: "user:ws", serving: true, table: false });
 
     await client.forget("ws");
 
@@ -189,5 +189,78 @@ describe("LocalSearchIndexClient", () => {
     await client.prune("user", ["ws", "ws2"]);
     expect(worker.posted.at(-1)).toEqual({ type: "prune", userId: "user", workspaceIds: ["ws", "ws2"] });
     expect(deleteSearchIndexDatabases).not.toHaveBeenCalled();
+  });
+
+  describe("issue table", () => {
+    function servingTable() {
+      const worker = fakeChannel();
+      const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+      client.attach(target);
+      worker.deliver({ type: "hello" });
+      worker.deliver({ type: "serving", key: "user:ws", serving: true, table: true });
+      return { worker, client };
+    }
+
+    it("catches up only when a table query needs it, and stays behind until a catch-up lands", async () => {
+      const { worker, client } = servingTable();
+      expect(client.isTableServing("ws")).toBe(true);
+      expect(client.isTableServing("other-ws")).toBe(false);
+      // Attaching counts as behind: another tab's worker may have kept the copy.
+      const first = client.awaitFresh();
+      const sync = worker.posted.at(-1) as { type: string; id: number };
+      expect(sync.type).toBe("sync");
+      worker.deliver({ type: "synced", id: sync.id, key: "user:ws", table: true });
+      await expect(first).resolves.toBe(true);
+      await expect(client.awaitFresh()).resolves.toBe(true);
+      expect(worker.posted.filter((m) => m.type === "sync")).toHaveLength(1);
+
+      // A write only marks the copy behind (and pokes the background catch-up).
+      client.markDirty();
+      expect(worker.posted.at(-1)).toEqual({ type: "poke" });
+      const second = client.awaitFresh();
+      const next = worker.posted.at(-1) as { type: string; id: number };
+      expect(next.type).toBe("sync");
+      // A reply for another workspace does not count.
+      worker.deliver({ type: "synced", id: next.id, key: "user:elsewhere", table: true });
+      await expect(second).resolves.toBe(false);
+    });
+
+    it("falls back when a catch-up it waits for fails, or a table answer is slow", async () => {
+      vi.useFakeTimers();
+      const { worker, client } = servingTable();
+      const fresh = client.awaitFresh();
+      const sync = worker.posted.at(-1) as { id: number };
+      await vi.advanceTimersByTimeAsync(3_500);
+      await expect(fresh).resolves.toBe(false);
+      // Still behind: a later query does not answer from the copy either,
+      // until the slow catch-up lands.
+      await expect(client.awaitFresh()).resolves.toBe(false);
+      worker.deliver({ type: "synced", id: sync.id, key: "user:ws", table: true });
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(client.awaitFresh()).resolves.toBe(true);
+
+      const ctx = { userId: "user", issuePrefix: "MUL", statuses: [], labels: [], myAgentIds: [], mySquadIds: [] };
+      const request = {
+        op: "facets" as const,
+        request: { query: { scope: { kind: "workspace" as const }, filters: {}, sort: { field: "position" as const, direction: "asc" as const } }, facets: [] },
+      };
+      const answer = client.queryTable("ws", request, ctx, false);
+      expect(worker.posted.at(-1)).toMatchObject({ type: "table", continuation: false });
+      await vi.advanceTimersByTimeAsync(3_500);
+      await expect(answer).resolves.toBeNull();
+    });
+
+    it("tells listeners when the copy changed without this tab asking", () => {
+      const { worker, client } = servingTable();
+      const listener = vi.fn();
+      const unsubscribe = client.onChanged(listener);
+      worker.deliver({ type: "changed", key: "other:ws" });
+      expect(listener).not.toHaveBeenCalled();
+      worker.deliver({ type: "changed", key: "user:ws" });
+      expect(listener).toHaveBeenCalledTimes(1);
+      unsubscribe();
+      worker.deliver({ type: "changed", key: "user:ws" });
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
   });
 });
