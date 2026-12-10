@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"testing"
 )
@@ -67,5 +68,30 @@ func TestDisableMLKEMDropsKeyShare(t *testing.T) {
 		if id == tls.X25519MLKEM768 || id == tls.SecP256r1MLKEM768 || id == tls.SecP384r1MLKEM1024 {
 			t.Fatalf("ClientHello after DisableMLKEM still offered %v", offered)
 		}
+	}
+}
+
+func TestEnvWithoutInjectedMLKEM(t *testing.T) {
+	t.Cleanup(func() { inheritedGODEBUG = nil })
+	env := []string{"PATH=/bin", "GODEBUG=http2client=0,tlsmlkem=0"}
+
+	inheritedGODEBUG = nil
+	if got := EnvWithoutInjectedMLKEM(env); !slices.Equal(got, env) {
+		t.Errorf("without DisableMLKEM: got %v, want env unchanged", got)
+	}
+
+	t.Setenv("GODEBUG", "http2client=0")
+	DisableMLKEM()
+	got := EnvWithoutInjectedMLKEM([]string{"PATH=/bin", "GODEBUG=http2client=0,tlsmlkem=0"})
+	if want := []string{"PATH=/bin", "GODEBUG=http2client=0"}; !slices.Equal(got, want) {
+		t.Errorf("inherited GODEBUG: got %v, want %v", got, want)
+	}
+
+	inheritedGODEBUG = nil
+	os.Unsetenv("GODEBUG")
+	DisableMLKEM()
+	got = EnvWithoutInjectedMLKEM([]string{"PATH=/bin", "GODEBUG=tlsmlkem=0"})
+	if want := []string{"PATH=/bin"}; !slices.Equal(got, want) {
+		t.Errorf("no inherited GODEBUG: got %v, want %v", got, want)
 	}
 }

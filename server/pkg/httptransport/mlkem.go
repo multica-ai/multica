@@ -23,12 +23,47 @@ import (
 
 const mlkemGODEBUGKey = "tlsmlkem"
 
+// inheritedGODEBUG records the GODEBUG this process started with once
+// DisableMLKEM has changed it; nil means it was left alone.
+var inheritedGODEBUG *struct {
+	value string
+	set   bool
+}
+
 // DisableMLKEM adds tlsmlkem=0 to GODEBUG unless GODEBUG already sets
 // tlsmlkem, which keeps an explicit environment value in charge.
 func DisableMLKEM() {
-	if v, changed := godebugWithMLKEMDisabled(os.Getenv("GODEBUG")); changed {
+	orig, set := os.LookupEnv("GODEBUG")
+	if v, changed := godebugWithMLKEMDisabled(orig); changed {
+		if inheritedGODEBUG == nil {
+			inheritedGODEBUG = &struct {
+				value string
+				set   bool
+			}{orig, set}
+		}
 		_ = os.Setenv("GODEBUG", v)
 	}
+}
+
+// EnvWithoutInjectedMLKEM returns env with GODEBUG put back to the value this
+// process inherited, undoing DisableMLKEM. Use it for a successor multica
+// process of the same profile (a background or self-updated daemon): it
+// re-reads disable_tls_mlkem itself, and an inherited tlsmlkem=0 would look
+// like an explicit environment value and outlive a later change to false.
+func EnvWithoutInjectedMLKEM(env []string) []string {
+	if inheritedGODEBUG == nil {
+		return env
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GODEBUG=") {
+			out = append(out, kv)
+		}
+	}
+	if inheritedGODEBUG.set {
+		out = append(out, "GODEBUG="+inheritedGODEBUG.value)
+	}
+	return out
 }
 
 func godebugWithMLKEMDisabled(godebug string) (string, bool) {
