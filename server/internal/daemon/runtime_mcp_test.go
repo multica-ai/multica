@@ -148,7 +148,7 @@ func TestMergeRuntimeAndAgentMcpConfigPiLeavesUserFileAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	merged, err := mergeRuntimeAndAgentMcpConfig("pi", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-server"}}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("pi", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-server"}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestMergeRuntimeAndAgentMcpConfigPiLeavesUserFileAlone(t *testing.T) {
 
 func TestMergeRuntimeAndAgentMcpConfigOmpUsesAgentConfig(t *testing.T) {
 	redirectTestHome(t, t.TempDir())
-	merged, err := mergeRuntimeAndAgentMcpConfig("omp", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-server"}}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("omp", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-server"}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestMergeRuntimeAndAgentMcpConfigClaudeCombinesAndAgentWins(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"shared":{"command":"agent-shared"},"agent-only":{"url":"https://agent.example/mcp"}}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"shared":{"command":"agent-shared"},"agent-only":{"url":"https://agent.example/mcp"}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ args = ["mcp-server-fetch"]
 		t.Fatal(err)
 	}
 
-	merged, err := mergeRuntimeAndAgentMcpConfig("codex", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"node","args":["agent.js"]}}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("codex", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"node","args":["agent.js"]}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ args = ["mcp-server-fetch"]
 func TestMergeRuntimeAndAgentMcpConfigNullKeepsNativeInheritance(t *testing.T) {
 	redirectTestHome(t, t.TempDir())
 	for _, raw := range []json.RawMessage{nil, json.RawMessage("null"), json.RawMessage(" null ")} {
-		merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", raw)
+		merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", raw, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +296,7 @@ func TestCodeArtsMcpConfigLoadsJSONCAndAgentWins(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	merged, err := mergeRuntimeAndAgentMcpConfig("codearts", "", json.RawMessage(`{"mcp":{"shared":{"command":"agent-shared"},"agent-only":{"command":"agent-cmd"}}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("codearts", "", json.RawMessage(`{"mcp":{"shared":{"command":"agent-shared"},"agent-only":{"command":"agent-cmd"}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestMergeRuntimeAndAgentMcpConfigCodebuddyIsPassthrough(t *testing.T) {
 	}
 
 	agentConfig := json.RawMessage(`{"mcpServers":{"agent-only":{"command":"agent-cmd"}}}`)
-	merged, err := mergeRuntimeAndAgentMcpConfig("codebuddy", "", agentConfig)
+	merged, err := mergeRuntimeAndAgentMcpConfig("codebuddy", "", agentConfig, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,7 +743,7 @@ func TestLoadRuntimeMcpServerConfigsOpencode(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			servers, supported, err := loadRuntimeMcpServerConfigs("opencode", "")
+			servers, supported, err := loadRuntimeMcpServerConfigs("opencode", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -805,7 +805,7 @@ func TestMergeRuntimeAndAgentMcpConfigOpencodeDisabledServers(t *testing.T) {
 				}
 			}
 
-			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", "2.2.0", json.RawMessage(tc.agentConfig))
+			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", "2.2.0", json.RawMessage(tc.agentConfig), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -904,7 +904,7 @@ func TestMergeRuntimeAndAgentMcpConfigKimiIsPassthrough(t *testing.T) {
 	}
 
 	agentConfig := json.RawMessage(`{"mcpServers":{"agent-only":{"command":"agent-cmd"}}}`)
-	merged, err := mergeRuntimeAndAgentMcpConfig("kimi", "", agentConfig)
+	merged, err := mergeRuntimeAndAgentMcpConfig("kimi", "", agentConfig, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1007,7 +1007,7 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 				t.Fatalf("inventory did not reflect the JSONC layer: %+v", inventory)
 			}
 
-			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", tc.cliVersion, json.RawMessage(`{"mcpServers":{"managed":{"command":"managed-server"}}}`))
+			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", tc.cliVersion, json.RawMessage(`{"mcpServers":{"managed":{"command":"managed-server"}}}`), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1069,7 +1069,7 @@ func writeClaudeConfigDirFixture(t *testing.T) {
 func TestMergeRuntimeAndAgentMcpConfigClaudeHonorsConfigDir(t *testing.T) {
 	writeClaudeConfigDirFixture(t)
 
-	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-cmd"}}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-cmd"}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1110,17 +1110,18 @@ func TestListRuntimeLocalMcpServersClaudeHonorsConfigDir(t *testing.T) {
 	}
 }
 
-func TestMergeRuntimeAndAgentMcpConfigClaudeIgnoresRelativeConfigDir(t *testing.T) {
+func TestClaudeRuntimeMcpSkipsRelativeConfigDir(t *testing.T) {
 	home := t.TempDir()
 	redirectTestHome(t, home)
-	// A relative value depends on the task working directory, which this
-	// runtime-level read does not have; keep the default location.
+	// Claude resolves a relative value against the task working directory and
+	// never reads ~/.claude.json then; these reads have no working directory,
+	// so they must read nothing rather than fall back to the home config.
 	t.Setenv("CLAUDE_CONFIG_DIR", "relative-claude")
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"runtime":{"command":"runtime-cmd"}}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"personal":{"command":"personal-cmd"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{}}`))
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-cmd"}}}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1130,7 +1131,87 @@ func TestMergeRuntimeAndAgentMcpConfigClaudeIgnoresRelativeConfigDir(t *testing.
 	if err := json.Unmarshal(merged, &document); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := document.McpServers["runtime"]; !ok {
-		t.Fatalf("merged servers = %#v", document.McpServers)
+	if len(document.McpServers) != 1 || document.McpServers["agent"] == nil {
+		t.Fatalf("merged servers = %#v, want only the agent server", document.McpServers)
+	}
+
+	servers, supported, err := listRuntimeLocalMcpServers("claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !supported || len(servers) != 0 {
+		t.Fatalf("supported=%v servers=%#v", supported, servers)
+	}
+}
+
+func TestClaudeRuntimeMcpMissingConfigDirFileDoesNotFallBackToHome(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "empty-claude"))
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"personal":{"command":"personal-cmd"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		McpServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(merged, &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.McpServers) != 0 {
+		t.Fatalf("merged servers = %#v, want none", document.McpServers)
+	}
+}
+
+func TestMergeRuntimeAndAgentMcpConfigClaudeHonorsAgentCustomEnv(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"personal":{"command":"personal-cmd"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	daemonDir := filepath.Join(t.TempDir(), "daemon-claude")
+	agentDir := filepath.Join(t.TempDir(), "agent-claude")
+	for dir, server := range map[string]string{daemonDir: "daemon", agentDir: "isolated"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		config := `{"mcpServers":{"` + server + `":{"command":"` + server + `-cmd"}}}`
+		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", daemonDir)
+
+	serverNames := func(customEnv map[string]string) map[string]bool {
+		t.Helper()
+		merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{}}`), customEnv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var document struct {
+			McpServers map[string]any `json:"mcpServers"`
+		}
+		if err := json.Unmarshal(merged, &document); err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]bool{}
+		for name := range document.McpServers {
+			names[name] = true
+		}
+		return names
+	}
+
+	if got := serverNames(map[string]string{"CLAUDE_CONFIG_DIR": agentDir}); len(got) != 1 || !got["isolated"] {
+		t.Fatalf("agent override: servers = %v, want [isolated]", got)
+	}
+	if got := serverNames(map[string]string{"CLAUDE_CONFIG_DIR": "relative-claude"}); len(got) != 0 {
+		t.Fatalf("relative agent override: servers = %v, want none", got)
+	}
+	if got := serverNames(nil); len(got) != 1 || !got["daemon"] {
+		t.Fatalf("daemon environment: servers = %v, want [daemon]", got)
 	}
 }

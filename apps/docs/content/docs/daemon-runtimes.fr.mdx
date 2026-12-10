@@ -145,7 +145,7 @@ Dès qu'un agent a une configuration MCP (même vide), Multica génère une conf
 
 | Outil | Configuration de niveau utilisateur lue |
 |---|---|
-| Claude Code | `mcpServers` dans `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json` si le daemon définit un `CLAUDE_CONFIG_DIR` absolu), plus les serveurs MCP des plugins activés |
+| Claude Code | `mcpServers` dans `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json` si l'environnement du daemon ou le `custom_env` de l'agent définit `CLAUDE_CONFIG_DIR` ; un `CLAUDE_CONFIG_DIR` relatif n'est pas lu), plus les serveurs MCP des plugins activés |
 | Codex | `mcp_servers` dans `$CODEX_HOME/config.toml` (par défaut `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` dans `~/.cursor/mcp.json` |
 | OpenCode | `mcp` dans `$XDG_CONFIG_HOME/opencode/opencode.json` et dans `opencode.jsonc` du même dossier (par défaut `~/.config/opencode/`). Le fichier JSONC est prioritaire. |

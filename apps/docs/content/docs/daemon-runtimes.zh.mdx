@@ -146,7 +146,7 @@ Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套�
 
 | 工具 | 读取的用户级配置 |
 |---|---|
-| Claude Code | `~/.claude.json`（守护进程设置了绝对路径的 `CLAUDE_CONFIG_DIR` 时为 `$CLAUDE_CONFIG_DIR/.claude.json`）的 `mcpServers`，以及已启用插件的 MCP 服务器 |
+| Claude Code | `~/.claude.json`（守护进程环境或智能体的 `custom_env` 设置了 `CLAUDE_CONFIG_DIR` 时为 `$CLAUDE_CONFIG_DIR/.claude.json`；相对路径的 `CLAUDE_CONFIG_DIR` 不读取）的 `mcpServers`，以及已启用插件的 MCP 服务器 |
 | Codex | `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
 | OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目录下 `opencode.jsonc` 的 `mcp`（默认目录为 `~/.config/opencode/`）。JSONC 文件优先。 |
