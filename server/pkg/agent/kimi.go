@@ -30,6 +30,11 @@ var kimiBlockedArgs = map[string]blockedArgMode{
 // tests can shorten it. Mirrors qoderReaderDrainGrace / traecliReaderDrainGrace.
 var kimiReaderDrainGrace = 2 * time.Second
 
+const (
+	kimiWirePollInterval       = 100 * time.Millisecond
+	kimiContinuationNoDeadline = 5 * time.Minute
+)
+
 // kimiBackend implements Backend by spawning `kimi acp` and communicating
 // via the ACP (Agent Client Protocol) JSON-RPC 2.0 over stdin/stdout.
 //
@@ -391,7 +396,18 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
 		}
 
+		wireScan := kimiUsageScan{
+			startTime: startTime,
+			kimiHome:  kimiHome,
+			sessionID: sessionID,
+			resumed:   opts.ResumeSessionID != "",
+		}
+		// Keep a process-exit error separate until stderr and the wire log have
+		// been checked for a more specific failure.
+		continuationProcessExited := false
+
 		// 5. Send the prompt and wait for PromptResponse.
+		promptStartedAt := time.Now()
 		streamingCurrentTurn.Store(true)
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
@@ -440,6 +456,31 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			default:
 			}
 			waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, kimiReaderDrainGrace)
+			if finalStatus == "completed" {
+				promptScan := wireScan
+				promptScan.startTime = promptStartedAt
+				pending, waitErr := waitForKimiContinuation(runCtx, promptScan, readerDone)
+				switch {
+				case errors.Is(waitErr, context.DeadlineExceeded):
+					finalStatus = "timeout"
+					finalError = fmt.Sprintf("kimi timed out waiting for continuation (%s)", pending)
+				case errors.Is(waitErr, context.Canceled):
+					finalStatus = "aborted"
+					finalError = "execution cancelled while waiting for kimi continuation"
+				case runCtx.Err() == context.DeadlineExceeded:
+					finalStatus = "timeout"
+					finalError = "kimi timed out while draining the prompt response"
+				case runCtx.Err() == context.Canceled:
+					finalStatus = "aborted"
+					finalError = "execution cancelled"
+				case waitErr != nil:
+					continuationProcessExited = true
+				case pending != "":
+					// The wire log and ACP stdout are independent. Keep draining
+					// any last chunks that accompanied the terminal wire record.
+					waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, kimiReaderDrainGrace)
+				}
+			}
 		}
 
 		duration := time.Since(startTime)
@@ -497,13 +538,7 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			fallbackModel = "unknown"
 		}
 
-		wireScan := kimiUsageScan{
-			startTime:     startTime,
-			kimiHome:      kimiHome,
-			sessionID:     sessionID,
-			resumed:       opts.ResumeSessionID != "",
-			fallbackModel: fallbackModel,
-		}
+		wireScan.fallbackModel = fallbackModel
 		var usageMap map[string]TokenUsage
 		if acpTokenUsagePresent(u) {
 			usageMap = map[string]TokenUsage{fallbackModel: u}
@@ -542,6 +577,11 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 					finalError = fmt.Sprintf("kimi turn failed: %s", turnErr)
 				}
 			}
+		}
+
+		if finalStatus == "completed" && continuationProcessExited {
+			finalStatus = "failed"
+			finalError = "kimi process exited before its continuation completed"
 		}
 
 		resCh <- Result{
@@ -785,7 +825,10 @@ func kimiWireRecordInTurn(recordTimeMillis int64, startTime time.Time, resumed b
 
 // kimiTurnEndedRecordType is the wire record kimi-code appends when a turn
 // terminates, with its own verdict in `outcome`.
-const kimiTurnEndedRecordType = "agent.turn.ended"
+const (
+	kimiTurnEndedRecordType     = "agent.turn.ended"
+	kimiCoreTurnEndedRecordType = "turn.ended"
+)
 
 // kimiWireTurnEnd is the parsed shape of one `agent.turn.ended` record.
 // Turn ids alternate between number and string across kimi builds, so they
@@ -794,7 +837,153 @@ type kimiWireTurnEnd struct {
 	Type         string          `json:"type"`
 	Outcome      string          `json:"outcome"`
 	ErrorMessage json.RawMessage `json:"errorMessage"`
-	Time         int64           `json:"time"`
+	Reason       string          `json:"reason"`
+	Error        json.RawMessage `json:"error"`
+	Continuation string          `json:"continuation"`
+	LoopEnd      *struct {
+		Outcome string `json:"outcome"`
+	} `json:"loopEnd"`
+	Time int64 `json:"time"`
+}
+
+func parseKimiWireTurnEnd(line []byte, scan kimiUsageScan) (kimiWireTurnEnd, bool) {
+	var record kimiWireTurnEnd
+	if !bytes.Contains(line, []byte(kimiCoreTurnEndedRecordType)) || json.Unmarshal(line, &record) != nil {
+		return record, false
+	}
+	return record, (record.Type == kimiTurnEndedRecordType || record.Type == kimiCoreTurnEndedRecordType) &&
+		kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed)
+}
+
+func (record kimiWireTurnEnd) failed() bool {
+	return record.Outcome == "failed" || record.Reason == "failed"
+}
+
+func (record kimiWireTurnEnd) pendingWork() string {
+	if record.failed() || record.Reason == "cancelled" || record.Outcome == "cancelled" {
+		return ""
+	}
+	if record.LoopEnd != nil {
+		switch record.LoopEnd.Outcome {
+		case "drained":
+			return ""
+		case "idle":
+			return "background"
+		}
+	}
+	switch record.Continuation {
+	case "none":
+		return ""
+	case "turn", "background":
+		return record.Continuation
+	}
+	// With the newer core protocol queued work omits loopEnd altogether.
+	// The older agent.turn.ended record did not have lifecycle fields.
+	if record.Type == kimiCoreTurnEndedRecordType {
+		return "turn"
+	}
+	return ""
+}
+
+// waitForKimiContinuation follows the main agent's wire log because
+// session/prompt acknowledges a single turn and ACP does not report the
+// outcome of an agent-started follow-up turn.
+func waitForKimiContinuation(ctx context.Context, scan kimiUsageScan, readerDone <-chan struct{}) (string, error) {
+	root := kimiSessionRoot(scan.kimiHome)
+	if root == "" {
+		return "", nil
+	}
+	var file *os.File
+	for _, path := range kimiSessionWireLogs(root, scan.sessionID) {
+		if filepath.Base(filepath.Dir(path)) == "main" {
+			file, _ = os.Open(path)
+			if file != nil {
+				break
+			}
+		}
+	}
+	if file == nil {
+		return "", nil
+	}
+	defer file.Close()
+
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, kimiContinuationNoDeadline)
+		defer cancel()
+	}
+	ticker := time.NewTicker(kimiWirePollInterval)
+	defer ticker.Stop()
+
+	var offset int64
+	var pending string
+	for {
+		record, nextOffset := readKimiTurnEnds(ctx, file, scan, offset)
+		offset = nextOffset
+		if record.Type != "" {
+			work := record.pendingWork()
+			if work == "" {
+				return pending, nil
+			}
+			pending = work
+		}
+		if pending == "" {
+			return "", nil
+		}
+		if err := ctx.Err(); err != nil {
+			return pending, err
+		}
+		select {
+		case <-ctx.Done():
+			return pending, ctx.Err()
+		case <-readerDone:
+			// Check once more in case the last record and EOF arrived
+			// between the preceding scan and this select.
+			record, _ := readKimiTurnEnds(ctx, file, scan, offset)
+			if record.Type != "" && record.pendingWork() == "" {
+				return pending, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return pending, err
+			}
+			return pending, io.ErrUnexpectedEOF
+		case <-ticker.C:
+		}
+	}
+}
+
+// readKimiTurnEnds scans only appended records. Leave an unterminated line
+// unread so a poll racing a partial write can parse it on the next pass.
+func readKimiTurnEnds(ctx context.Context, file *os.File, scan kimiUsageScan, offset int64) (kimiWireTurnEnd, int64) {
+	var latest kimiWireTurnEnd
+	info, err := file.Stat()
+	if err != nil || info.Size() <= offset {
+		return latest, offset
+	}
+	section := io.NewSectionReader(file, offset, info.Size()-offset)
+	reader := bufio.NewReader(section)
+	var lastByte [1]byte
+	_, err = file.ReadAt(lastByte[:], info.Size()-1)
+	if err != nil {
+		return latest, offset
+	}
+	nextOffset := offset
+	for ctx.Err() == nil {
+		line, err := readAgentStreamLine(reader)
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) {
+			break
+		}
+		position, _ := section.Seek(0, io.SeekCurrent)
+		consumed := position - int64(reader.Buffered())
+		if consumed == section.Size() && lastByte[0] != '\n' {
+			break
+		}
+		nextOffset = offset + consumed
+		if record, ok := parseKimiWireTurnEnd(line, scan); ok {
+			latest = record
+		}
+	}
+	return latest, nextOffset
 }
 
 // kimiWireErrorMessage accepts string diagnostics and structured error payloads.
@@ -874,23 +1063,17 @@ func kimiWireTurnFailure(path string, scan kimiUsageScan) (string, bool) {
 			// tail above).
 			break
 		}
-		if line != nil && bytes.Contains(line, []byte(kimiTurnEndedRecordType)) {
-			var record kimiWireTurnEnd
-			if err := json.Unmarshal(line, &record); err != nil || record.Type != kimiTurnEndedRecordType {
-				continue
+		if record, ok := parseKimiWireTurnEnd(line, scan); ok && record.failed() {
+			// kimi's diagnostic is provider-authored text: a JSON
+			// credential in it (request={"api_key":...}) survives both
+			// the raw string and the shared redact.Text, so it takes
+			// the same sanitize pass as every child-process diagnostic
+			// before this reaches Result.Error (review on #9057).
+			detail = kimiWireErrorMessage(record.ErrorMessage)
+			if detail == "" {
+				detail = kimiWireErrorMessage(record.Error)
 			}
-			if !kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
-				continue
-			}
-			if record.Outcome == "failed" {
-				// kimi's diagnostic is provider-authored text: a JSON
-				// credential in it (request={"api_key":...}) survives both
-				// the raw string and the shared redact.Text, so it takes
-				// the same sanitize pass as every child-process diagnostic
-				// before this reaches Result.Error (review on #9057).
-				detail = kimiWireErrorMessage(record.ErrorMessage)
-				found = true
-			}
+			found = true
 		}
 		if errors.Is(err, io.EOF) {
 			break

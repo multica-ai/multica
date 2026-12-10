@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -1951,5 +1953,152 @@ func TestKimiBackendWireTurnFailurePastOversizedRecord(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timeout waiting for result")
+	}
+}
+
+// The fixture runs as a separate ACP process and writes the same turn-end
+// records as Kimi. Keep the follow-up quiet longer than the production drain.
+const kimiContinuationACPScript = `#!/bin/sh
+set -eu
+wire="$KIMI_CODE_HOME/sessions/wd_test/continuation_test/agents/main/wire.jsonl"
+mkdir -p "$(dirname "$wire")"
+printf '%s\n' "$$" > "$KIMI_CODE_HOME/acp.pid"
+
+update() {
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"continuation_test","update":%s}}\n' "$1"
+}
+
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"continuation_test"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking the results..."}}'
+      update '{"sessionUpdate":"tool_call","toolCallId":"review","title":"Read file: result","status":"pending","rawInput":{"path":"result"}}'
+      update '{"sessionUpdate":"tool_call_update","toolCallId":"review","status":"completed"}'
+      case "$KIMI_TEST_MODE" in
+        loopEnd) printf '%s\n' '{"type":"turn.ended","reason":"completed","turnId":0}' ;;
+        idle) printf '%s\n' '{"type":"turn.ended","reason":"completed","loopEnd":{"outcome":"idle"},"turnId":0}' ;;
+        background|none) printf '{"type":"turn.ended","reason":"completed","continuation":"%s","turnId":0}\n' "$KIMI_TEST_MODE" ;;
+        *) printf '%s\n' '{"type":"turn.ended","reason":"completed","continuation":"turn","turnId":0}' ;;
+      esac >> "$wire"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      case "$KIMI_TEST_MODE" in
+        background|idle|none) continue ;;
+        exit) exit 0 ;;
+      esac
+      sleep 2.3
+      case "$KIMI_TEST_MODE" in
+        failed)
+          printf '%s\n' '{"type":"turn.ended","reason":"failed","continuation":"none","error":{"code":"review_failed","message":"second turn failed"},"turnId":1}' >> "$wire"
+          ;;
+        loopEnd)
+          update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"APPROVED"}}'
+          printf '%s' '{"type":"turn.ended","reason":"completed",' >> "$wire"
+          sleep 0.2
+          printf '%s\n' '"loopEnd":{"outcome":"drained"},"turnId":1}' >> "$wire"
+          ;;
+        *)
+          update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"APPROVED"}}'
+          printf '%s\n' '{"type":"turn.ended","reason":"completed","continuation":"none","turnId":1}' >> "$wire"
+          ;;
+      esac
+      ;;
+  esac
+done
+`
+
+func TestKimiContinuation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ACP fixture requires a POSIX shell")
+	}
+	for _, tc := range []struct {
+		mode       string
+		timeout    time.Duration
+		cancel     bool
+		wantStatus string
+		wantOutput string
+		wantError  string
+	}{
+		{mode: "turn", wantStatus: "completed", wantOutput: "APPROVED"},
+		{mode: "loopEnd", wantStatus: "completed", wantOutput: "APPROVED"},
+		{mode: "background", timeout: time.Second, wantStatus: "timeout", wantError: "waiting for continuation (background)"},
+		{mode: "idle", timeout: time.Second, wantStatus: "timeout", wantError: "waiting for continuation (background)"},
+		{mode: "none", timeout: time.Second, wantStatus: "completed"},
+		{mode: "cancel", cancel: true, wantStatus: "aborted", wantError: "cancelled"},
+		{mode: "failed", wantStatus: "failed", wantError: "[review_failed] second turn failed"},
+		{mode: "exit", wantStatus: "failed", wantError: "process exited before its continuation completed"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			fakePath := filepath.Join(dir, "kimi")
+			writeTestExecutable(t, fakePath, []byte(kimiContinuationACPScript))
+			backend, err := New("kimi", Config{
+				ExecutablePath: fakePath,
+				Logger:         slog.Default(),
+				Env:            map[string]string{"KIMI_CODE_HOME": dir, "KIMI_TEST_MODE": tc.mode},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "Review the results", ExecOptions{Timeout: tc.timeout})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancel {
+				// The child has replied and the backend has had time to
+				// enter continuation wait. No second-turn output exists yet.
+				wire := filepath.Join(dir, "sessions", "wd_test", "continuation_test", "agents", "main", "wire.jsonl")
+				ticker := time.NewTicker(10 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					if data, _ := os.ReadFile(wire); strings.Contains(string(data), `"continuation":"turn"`) {
+						break
+					}
+					select {
+					case <-ticker.C:
+					case <-ctx.Done():
+						t.Fatal("fixture never recorded the first turn")
+					}
+				}
+				time.Sleep(2 * acpNotificationQuietTime)
+				cancel()
+			}
+			select {
+			case result := <-session.Result:
+				wantOutput := tc.wantOutput
+				if wantOutput == "" {
+					wantOutput = "Checking the results..."
+				}
+				if result.Status != tc.wantStatus || result.Output != wantOutput || !strings.Contains(result.Error, tc.wantError) {
+					t.Errorf("result = %+v, want status %q, output %q, error containing %q", result, tc.wantStatus, wantOutput, tc.wantError)
+				}
+			case <-time.After(12 * time.Second):
+				t.Fatal("backend never returned a result")
+			}
+			select {
+			case _, ok := <-session.Result:
+				if ok {
+					t.Fatal("backend sent a second result")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("backend did not finish cleanup")
+			}
+			pid, err := os.ReadFile(filepath.Join(dir, "acp.pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := exec.Command("kill", "-0", strings.TrimSpace(string(pid))).Run(); err == nil {
+				t.Errorf("ACP process %s is still alive after cleanup", strings.TrimSpace(string(pid)))
+			}
+		})
 	}
 }
