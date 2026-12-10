@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, Loader2 } from "@multica/ui/icons";
+import { ChevronDown, ChevronRight, ExternalLink, Loader2 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import type {
+  McpOAuthGrant,
   PersonalAccessToken,
   PersonalAccessTokenScope,
 } from "@multica/core/types";
@@ -37,13 +38,14 @@ import { useLocale, useT } from "../../i18n";
 import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
 import { isMcpOnlyToken } from "./tokens-tab";
 
-type ClientTab = "claude" | "codex" | "cursor" | "cli" | "http";
+type ClientTab = "claude" | "codex" | "cursor" | "claude_ai" | "cli" | "http";
 type McpAccess = "rw" | "ro";
 
 const CLIENT_TABS: readonly ClientTab[] = [
   "claude",
   "codex",
   "cursor",
+  "claude_ai",
   "cli",
   "http",
 ];
@@ -55,6 +57,17 @@ interface ProvisionedConnection {
   token: string;
   access: McpAccess;
   workspaceId: string | null;
+}
+
+interface UnifiedMcpConnection {
+  id: string;
+  kind: "oauth" | "pat";
+  name: string;
+  scopes?: PersonalAccessTokenScope[];
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
 }
 
 export function buildMCPEndpointURL(workspaceSlug?: string | null): string {
@@ -69,6 +82,38 @@ export function buildMCPEndpointURL(workspaceSlug?: string | null): string {
     return `${base}/w/${encodeURIComponent(workspaceSlug)}/mcp`;
   }
   return `${base}/mcp`;
+}
+
+export function buildOAuthClientSnippet(
+  client: ClientTab,
+  mcpUrl: string,
+  workspaceSlug?: string | null,
+): string {
+  switch (client) {
+    case "claude":
+      return `claude mcp add --transport http multica ${mcpUrl}`;
+    case "codex":
+      return ["[mcp_servers.multica]", `url = "${mcpUrl}"`].join("\n");
+    case "cursor":
+      return JSON.stringify(
+        {
+          mcpServers: {
+            multica: {
+              url: mcpUrl,
+            },
+          },
+        },
+        null,
+        2,
+      );
+    case "claude_ai":
+    case "http":
+      return mcpUrl;
+    case "cli":
+      return workspaceSlug
+        ? `multica mcp --workspace ${workspaceSlug}`
+        : "multica mcp";
+  }
 }
 
 export function buildClientSnippet(
@@ -105,16 +150,18 @@ export function buildClientSnippet(
       return workspaceSlug
         ? `multica mcp --workspace ${workspaceSlug}`
         : "multica mcp";
+    case "claude_ai":
     case "http":
       return `URL: ${mcpUrl}\nAuthorization: Bearer ${token}`;
   }
 }
 
-export function buildCursorDeepLink(mcpUrl: string, token: string): string {
-  const payload = JSON.stringify({
-    url: mcpUrl,
-    headers: { Authorization: `Bearer ${token}` },
-  });
+export function buildCursorDeepLink(mcpUrl: string, token?: string): string {
+  const payload = JSON.stringify(
+    token
+      ? { url: mcpUrl, headers: { Authorization: `Bearer ${token}` } }
+      : { url: mcpUrl },
+  );
   const encoded = typeof btoa === "function" ? btoa(payload) : "";
   return `cursor://anysphere.cursor-deeplink/mcp/install?name=multica&config=${encodeURIComponent(encoded)}`;
 }
@@ -127,6 +174,48 @@ function accessOf(scopes?: PersonalAccessTokenScope[]): McpAccess {
   return scopes?.includes("mcp:write") ? "rw" : "ro";
 }
 
+function clientInitials(name: string): string {
+  const words = name.trim().split(/[\s._·-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
+  }
+  const compact = name.replace(/[^a-zA-Z0-9\u4e00-\u9fff]/g, "");
+  return (compact.slice(0, 2) || "MC").toUpperCase();
+}
+
+function toUnifiedConnections(
+  grants: McpOAuthGrant[],
+  pats: PersonalAccessToken[],
+): UnifiedMcpConnection[] {
+  const items: UnifiedMcpConnection[] = [
+    ...grants.map((g) => ({
+      id: g.id,
+      kind: "oauth" as const,
+      name: g.client_name,
+      scopes: g.scopes,
+      workspaceId: g.workspace_id,
+      workspaceName: g.workspace_name,
+      lastUsedAt: g.last_used_at,
+      createdAt: g.created_at,
+    })),
+    ...pats.map((p) => ({
+      id: p.id,
+      kind: "pat" as const,
+      name: p.name,
+      scopes: p.scopes,
+      workspaceId: p.workspace_id,
+      workspaceName: p.workspace_name,
+      lastUsedAt: p.last_used_at,
+      createdAt: p.created_at,
+    })),
+  ];
+  return items.sort((a, b) => {
+    const aTime = new Date(a.lastUsedAt ?? a.createdAt).getTime();
+    const bTime = new Date(b.lastUsedAt ?? b.createdAt).getTime();
+    return bTime - aTime;
+  });
+}
+
 export function MulticaMcpTab() {
   const { t } = useT("settings");
   const locale = useLocale();
@@ -134,8 +223,10 @@ export function MulticaMcpTab() {
   const { data: workspaces = [] } = useQuery(workspaceListOptions());
 
   const [client, setClient] = useState<ClientTab>("claude");
+  const [showStaticFallback, setShowStaticFallback] = useState(false);
   const [access, setAccess] = useState<McpAccess>("rw");
-  const [connections, setConnections] = useState<PersonalAccessToken[]>([]);
+  const [oauthGrants, setOauthGrants] = useState<McpOAuthGrant[]>([]);
+  const [patConnections, setPatConnections] = useState<PersonalAccessToken[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -144,7 +235,7 @@ export function MulticaMcpTab() {
   >({});
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] =
-    useState<PersonalAccessToken | null>(null);
+    useState<UnifiedMcpConnection | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -166,14 +257,29 @@ export function MulticaMcpTab() {
 
   const loadConnections = useCallback(async () => {
     try {
-      const list = await api.listPersonalAccessTokens();
-      setConnections(list.filter(isMcpOnlyToken));
+      const [grantsResult, patsResult] = await Promise.allSettled([
+        api.listMcpOAuthGrants(),
+        api.listPersonalAccessTokens(),
+      ]);
+      const grantsOk = grantsResult.status === "fulfilled";
+      const patsOk = patsResult.status === "fulfilled";
+      if (!grantsOk && !patsOk) {
+        setLoadFailed(true);
+        const err = grantsResult.reason;
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : t(($) => $.multica_mcp.toast_load_failed),
+        );
+        return;
+      }
+      if (grantsOk) {
+        setOauthGrants(grantsResult.value);
+      }
+      if (patsOk) {
+        setPatConnections(patsResult.value.filter(isMcpOnlyToken));
+      }
       setLoadFailed(false);
-    } catch (e) {
-      setLoadFailed(true);
-      toast.error(
-        e instanceof Error ? e.message : t(($) => $.multica_mcp.toast_load_failed),
-      );
     } finally {
       setLoading(false);
     }
@@ -182,6 +288,11 @@ export function MulticaMcpTab() {
   useEffect(() => {
     void loadConnections();
   }, [loadConnections]);
+
+  const connections = useMemo(
+    () => toUnifiedConnections(oauthGrants, patConnections),
+    [oauthGrants, patConnections],
+  );
 
   const markCopied = useCallback(
     async (key: string, text: string) => {
@@ -208,7 +319,7 @@ export function MulticaMcpTab() {
     currentProvisioned.access === access &&
     currentProvisioned.workspaceId === currentWorkspaceId;
 
-  const handleConnect = async () => {
+  const handleGenerateStaticToken = async () => {
     if (connecting || client === "cli") return;
     setConnecting(true);
     try {
@@ -240,7 +351,7 @@ export function MulticaMcpTab() {
           workspaceId: currentWorkspaceId,
         },
       }));
-      setConnections((prev) => [
+      setPatConnections((prev) => [
         createdRecord,
         ...prev.filter((item) => item.id !== result.id),
       ]);
@@ -256,20 +367,25 @@ export function MulticaMcpTab() {
     }
   };
 
-  const handleDisconnect = async (id: string) => {
-    setDisconnectingId(id);
+  const handleDisconnect = async (conn: UnifiedMcpConnection) => {
+    setDisconnectingId(conn.id);
     try {
-      await api.revokePersonalAccessToken(id);
-      setConnections((prev) => prev.filter((item) => item.id !== id));
-      setProvisioned((prev) => {
-        const next = { ...prev };
-        for (const key of CLIENT_TABS) {
-          if (next[key]?.id === id) {
-            delete next[key];
+      if (conn.kind === "oauth") {
+        await api.revokeMcpOAuthGrant(conn.id);
+        setOauthGrants((prev) => prev.filter((item) => item.id !== conn.id));
+      } else {
+        await api.revokePersonalAccessToken(conn.id);
+        setPatConnections((prev) => prev.filter((item) => item.id !== conn.id));
+        setProvisioned((prev) => {
+          const next = { ...prev };
+          for (const key of CLIENT_TABS) {
+            if (next[key]?.id === conn.id) {
+              delete next[key];
+            }
           }
-        }
-        return next;
-      });
+          return next;
+        });
+      }
       toast.success(t(($) => $.multica_mcp.toast_disconnected));
     } catch (e) {
       toast.error(
@@ -283,10 +399,11 @@ export function MulticaMcpTab() {
     }
   };
 
-  const cliCommand = buildClientSnippet("cli", mcpUrl, "", workspace?.slug);
-  const activeSnippet = hasMatchingProvisioned
+  const oauthSnippet = buildOAuthClientSnippet(client, mcpUrl, workspace?.slug);
+  const staticSnippet = hasMatchingProvisioned
     ? buildClientSnippet(client, mcpUrl, currentProvisioned.token, workspace?.slug)
     : null;
+  const isMultilineOAuth = client === "codex" || client === "cursor";
 
   return (
     <SettingsTab
@@ -294,7 +411,10 @@ export function MulticaMcpTab() {
       description={t(($) => $.multica_mcp.description)}
       scope={workspace ? "workspace-only" : "account"}
     >
-      <SettingsSection title={t(($) => $.multica_mcp.connect_title)}>
+      <SettingsSection
+        title={t(($) => $.multica_mcp.connect_title)}
+        description={t(($) => $.multica_mcp.connect_description)}
+      >
         <SettingsCard>
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <Tabs
@@ -311,74 +431,33 @@ export function MulticaMcpTab() {
             </Tabs>
 
             {client !== "cli" ? (
-              <Select
-                value={access}
-                onValueChange={(value) => {
-                  if (value === "rw" || value === "ro") {
-                    setAccess(value);
-                  }
-                }}
-                items={accessItems}
-              >
-                <SelectTrigger
-                  className="h-8 w-auto min-w-36"
-                  aria-label={t(($) => $.multica_mcp.access_label)}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ACCESS_OPTIONS.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {t(($) => $.multica_mcp.access[value])}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-success"
+                />
+                {t(($) => $.multica_mcp.oauth_badge)}
+              </span>
             ) : null}
           </div>
 
           <div className="space-y-3 px-4 py-4">
-            {client === "cli" ? (
-              <>
-                <div className="flex min-w-0 items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-3 py-2 font-mono text-label select-all">
-                    {cliCommand}
-                  </code>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void markCopied("cli", cliCommand)}
-                  >
-                    <CopyCheckIcon copied={copiedKey === "cli"} className="size-3.5" />
-                    {copiedKey === "cli"
-                      ? t(($) => $.multica_mcp.copied)
-                      : t(($) => $.multica_mcp.copy)}
-                  </Button>
-                </div>
-                <p className="text-caption text-muted-foreground">
-                  {t(($) => $.multica_mcp.cli_note)}
-                </p>
-              </>
-            ) : activeSnippet && currentProvisioned ? (
+            {isMultilineOAuth ? (
               <>
                 <pre
-                  data-slot="mcp-setup-snippet"
+                  data-slot="mcp-oauth-snippet"
                   className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-muted/50 px-3 py-2.5 font-mono text-caption leading-5 select-all"
                 >
-                  {activeSnippet}
+                  {oauthSnippet}
                 </pre>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-caption text-muted-foreground">
-                    {t(($) => $.multica_mcp.shown_once_note)}
+                    {t(($) => $.multica_mcp.oauth_hint[client === "cursor" ? "cursor" : "codex"])}
                   </span>
                   <div className="flex items-center gap-2">
                     {client === "cursor" ? (
                       <a
-                        href={buildCursorDeepLink(
-                          mcpUrl,
-                          currentProvisioned.token,
-                        )}
+                        href={buildCursorDeepLink(mcpUrl)}
                         className={buttonVariants({
                           variant: "outline",
                           size: "sm",
@@ -391,15 +470,14 @@ export function MulticaMcpTab() {
                     <Button
                       type="button"
                       size="sm"
-                      onClick={() =>
-                        void markCopied(`snippet:${client}`, activeSnippet)
-                      }
+                      variant="outline"
+                      onClick={() => void markCopied(`oauth:${client}`, oauthSnippet)}
                     >
                       <CopyCheckIcon
-                        copied={copiedKey === `snippet:${client}`}
+                        copied={copiedKey === `oauth:${client}`}
                         className="size-3.5"
                       />
-                      {copiedKey === `snippet:${client}`
+                      {copiedKey === `oauth:${client}`
                         ? t(($) => $.multica_mcp.copied)
                         : t(($) => $.multica_mcp.copy)}
                     </Button>
@@ -407,35 +485,154 @@ export function MulticaMcpTab() {
                 </div>
               </>
             ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-3 py-1.5 font-mono text-label select-all">
-                  {mcpUrl}
-                </code>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void markCopied("url", mcpUrl)}
-                  aria-label={t(($) => $.multica_mcp.copy_url)}
-                >
-                  <CopyCheckIcon copied={copiedKey === "url"} className="size-3.5" />
-                  {copiedKey === "url"
-                    ? t(($) => $.multica_mcp.copied)
-                    : t(($) => $.multica_mcp.copy_url)}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={connecting}
-                  onClick={() => void handleConnect()}
-                >
-                  {connecting ? (
-                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
-                  ) : null}
-                  {t(($) => $.multica_mcp.connect_action)}
-                </Button>
-              </div>
+              <>
+                <div className="flex min-w-0 items-center gap-2">
+                  <code
+                    data-slot="mcp-oauth-snippet"
+                    className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-3 py-2 font-mono text-caption select-all"
+                  >
+                    {oauthSnippet}
+                  </code>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void markCopied(`oauth:${client}`, oauthSnippet)}
+                  >
+                    <CopyCheckIcon
+                      copied={copiedKey === `oauth:${client}`}
+                      className="size-3.5"
+                    />
+                    {copiedKey === `oauth:${client}`
+                      ? t(($) => $.multica_mcp.copied)
+                      : client === "claude_ai" || client === "http"
+                        ? t(($) => $.multica_mcp.copy_url)
+                        : t(($) => $.multica_mcp.copy)}
+                  </Button>
+                </div>
+                <p className="text-caption text-muted-foreground">
+                  {client === "cli"
+                    ? t(($) => $.multica_mcp.cli_note)
+                    : client === "claude"
+                      ? t(($) => $.multica_mcp.oauth_hint.claude)
+                      : client === "claude_ai"
+                        ? t(($) => $.multica_mcp.oauth_hint.claude_ai)
+                        : t(($) => $.multica_mcp.oauth_hint.http)}
+                </p>
+              </>
             )}
+
+            {client !== "cli" ? (
+              <div className="border-t border-surface-border pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowStaticFallback((v) => !v)}
+                  className="inline-flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground"
+                >
+                  {showStaticFallback ? (
+                    <ChevronDown className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                  )}
+                  <span>{t(($) => $.multica_mcp.static_fallback_toggle)}</span>
+                </button>
+
+                {showStaticFallback ? (
+                  <div className="mt-3 space-y-3 rounded-lg border border-surface-border bg-muted/30 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-caption text-muted-foreground">
+                        {t(($) => $.multica_mcp.static_fallback_note)}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={access}
+                          onValueChange={(value) => {
+                            if (value === "rw" || value === "ro") {
+                              setAccess(value);
+                            }
+                          }}
+                          items={accessItems}
+                        >
+                          <SelectTrigger
+                            className="h-8 w-auto min-w-32"
+                            aria-label={t(($) => $.multica_mcp.access_label)}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ACCESS_OPTIONS.map((value) => (
+                              <SelectItem key={value} value={value}>
+                                {t(($) => $.multica_mcp.access[value])}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={connecting}
+                          onClick={() => void handleGenerateStaticToken()}
+                        >
+                          {connecting ? (
+                            <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+                          ) : null}
+                          {t(($) => $.multica_mcp.connect_action)}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {staticSnippet && currentProvisioned ? (
+                      <>
+                        <pre
+                          data-slot="mcp-setup-snippet"
+                          className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-background px-3 py-2.5 font-mono text-caption leading-5 select-all"
+                        >
+                          {staticSnippet}
+                        </pre>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-caption text-muted-foreground">
+                            {t(($) => $.multica_mcp.shown_once_note)}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {client === "cursor" ? (
+                              <a
+                                href={buildCursorDeepLink(
+                                  mcpUrl,
+                                  currentProvisioned.token,
+                                )}
+                                className={buttonVariants({
+                                  variant: "outline",
+                                  size: "sm",
+                                })}
+                              >
+                                <ExternalLink className="size-3.5" aria-hidden="true" />
+                                {t(($) => $.multica_mcp.add_to_cursor)}
+                              </a>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() =>
+                                void markCopied(`snippet:${client}`, staticSnippet)
+                              }
+                            >
+                              <CopyCheckIcon
+                                copied={copiedKey === `snippet:${client}`}
+                                className="size-3.5"
+                              />
+                              {copiedKey === `snippet:${client}`
+                                ? t(($) => $.multica_mcp.copied)
+                                : t(($) => $.multica_mcp.copy)}
+                            </Button>
+                          </div>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </SettingsCard>
       </SettingsSection>
@@ -461,28 +658,45 @@ export function MulticaMcpTab() {
                 const accessLabel = t(
                   ($) => $.multica_mcp.access[accessOf(item.scopes)],
                 );
-                const workspaceLabel = item.workspace_id
-                  ? (workspaceNameById.get(item.workspace_id) ?? item.workspace_name)
+                const workspaceLabel = item.workspaceId
+                  ? (workspaceNameById.get(item.workspaceId) ?? item.workspaceName)
                   : t(($) => $.multica_mcp.all_workspaces);
-                const lastUsedLabel = item.last_used_at
+                const lastUsedLabel = item.lastUsedAt
                   ? t(($) => $.multica_mcp.last_used_with_date, {
-                      date: new Date(item.last_used_at).toLocaleDateString(locale),
+                      date: new Date(item.lastUsedAt).toLocaleDateString(locale),
                     })
                   : t(($) => $.multica_mcp.last_used_never);
                 const metaParts = [accessLabel, workspaceLabel, lastUsedLabel].filter(
                   Boolean,
                 );
+                const authTag =
+                  item.kind === "oauth"
+                    ? t(($) => $.multica_mcp.auth_type.oauth)
+                    : t(($) => $.multica_mcp.auth_type.pat);
                 return (
                   <li
-                    key={item.id}
+                    key={`${item.kind}:${item.id}`}
                     className="flex items-center justify-between gap-3 px-4 py-3"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-body font-medium">
-                        {item.name}
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div
+                        aria-hidden="true"
+                        className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-surface-border bg-muted text-caption font-semibold text-foreground"
+                      >
+                        {clientInitials(item.name)}
                       </div>
-                      <div className="truncate text-caption text-muted-foreground">
-                        {metaParts.join(" · ")}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-body font-medium">
+                            {item.name}
+                          </span>
+                          <span className="inline-flex h-4.5 shrink-0 items-center rounded-sm bg-muted px-1.5 text-micro font-medium text-muted-foreground">
+                            {authTag}
+                          </span>
+                        </div>
+                        <div className="truncate text-caption text-muted-foreground">
+                          {metaParts.join(" · ")}
+                        </div>
                       </div>
                     </div>
                     <Button
@@ -528,7 +742,7 @@ export function MulticaMcpTab() {
               variant="destructive"
               onClick={() => {
                 if (confirmDisconnect) {
-                  void handleDisconnect(confirmDisconnect.id);
+                  void handleDisconnect(confirmDisconnect);
                 }
               }}
             >

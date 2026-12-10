@@ -2481,7 +2481,8 @@
       "codex": "Codex",
       "cursor": "Cursor",
       "cli": "CLI",
-      "http": "HTTP"
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
     },
     "access_label": "Доступ",
     "access": {
@@ -2510,6 +2511,21 @@
     "toast_load_failed": "Не удалось загрузить подключённые клиенты",
     "toast_connect_failed": "Не удалось подключить клиент",
     "toast_disconnected": "Клиент отключён",
-    "toast_disconnect_failed": "Не удалось отключить клиент"
+    "toast_disconnect_failed": "Не удалось отключить клиент",
+    "connect_description": "Подключение по стандарту MCP OAuth 2.1 — подтвердите доступ в браузере без статических ключей.",
+    "oauth_badge": "OAuth 2.1 · Без ключа",
+    "oauth_hint": {
+      "claude": "Выполните /mcp после добавления — в браузере откроется страница подтверждения Multica.",
+      "codex": "Вставьте в ~/.codex/config.toml и подтвердите вход в браузере.",
+      "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
+      "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1."
+    },
+    "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
+    "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Статический токен"
+    }
   }
 }

@@ -190,3 +190,50 @@ func TestWorkspaceMiddleware_EnforcesPATWorkspaceBinding(t *testing.T) {
 		t.Fatalf("status = %d, want 403 (body: %s)", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAuthAndDaemonAuth_RejectMCPOAuthAccessToken(t *testing.T) {
+	rawOAuth := "moa_0123456789abcdef0123456789abcdef"
+
+	t.Run("REST Auth rejects moa_ token", func(t *testing.T) {
+		h := Auth(nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Fatal("REST handler must not accept moa_ OAuth access token")
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/api/issues", nil)
+		req.Header.Set("Authorization", "Bearer "+rawOAuth)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+	})
+
+	t.Run("DaemonAuth rejects moa_ token", func(t *testing.T) {
+		h := DaemonAuth(nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Fatal("DaemonAuth must not accept moa_ OAuth access token")
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/api/daemon/register", nil)
+		req.Header.Set("Authorization", "Bearer "+rawOAuth)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+	})
+
+	t.Run("MCPAuth 401 advertises RFC 9728 resource_metadata", func(t *testing.T) {
+		h := MCPAuthWithPublicURL(nil, nil, "https://api.multica.ai")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/w/acme/mcp", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+		got := rec.Header().Get("WWW-Authenticate")
+		want := `Bearer realm="multica-mcp", resource_metadata="https://api.multica.ai/.well-known/oauth-protected-resource/w/acme/mcp"`
+		if got != want {
+			t.Fatalf("WWW-Authenticate = %q, want %q", got, want)
+		}
+	})
+}

@@ -43,6 +43,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
 	"github.com/multica-ai/multica/server/internal/integrations/weixin"
+	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -1879,16 +1880,44 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/session", h.PinTaskSession)
 	})
 
-	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911).
-	// Accepts only Bearer personal access tokens (mul_) — never cookies or mat_
-	// task tokens — and dispatches solely to the curated internal domain router
-	// below with X-Actor-Source: mcp stamped server-side.
+	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911)
+	// and OAuth 2.1 Authorization Server (MUL-10948).
+	// Accepts Bearer OAuth 2.1 access tokens (moa_) and personal access tokens
+	// (mul_) — never cookies or mat_ task tokens — and dispatches solely to the
+	// curated internal domain router below with X-Actor-Source: mcp stamped server-side.
+	mcpPublicURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/")
+	mcpOAuthService := mcpoauth.New(mcpoauth.Config{
+		Queries:      queries,
+		Pool:         pool,
+		AppURL:       appURLFromEnv(),
+		PublicAPIURL: mcpPublicURL,
+	})
+	mcpOAuthDCRRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_MCP_OAUTH_DCR", 20), time.Hour, trustedProxies)
+	r.Group(func(r chi.Router) {
+		r.Use(mcpoauth.PublicCORS)
+		r.Get("/.well-known/oauth-protected-resource", mcpOAuthService.HandleProtectedResourceMetadata)
+		r.Get("/.well-known/oauth-protected-resource/*", mcpOAuthService.HandleProtectedResourceMetadata)
+		r.Get("/.well-known/oauth-authorization-server", mcpOAuthService.HandleAuthorizationServerMetadata)
+		r.Get("/.well-known/openid-configuration", mcpOAuthService.HandleAuthorizationServerMetadata)
+		r.Options("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/oauth-protected-resource/*", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.With(mcpOAuthDCRRL).Post("/oauth/register", mcpOAuthService.HandleRegister)
+		r.Options("/oauth/register", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Post("/oauth/token", mcpOAuthService.HandleToken)
+		r.Options("/oauth/token", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Post("/oauth/revoke", mcpOAuthService.HandleRevoke)
+		r.Options("/oauth/revoke", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	})
+
 	mcpService := publicmcp.New(publicmcp.Config{
 		Backend: newPublicMCPBackendRouter(h, queries),
 		AppURL:  appURLFromEnv(),
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(middleware.MCPAuth(queries, patCache))
+		r.Use(mcpoauth.PublicCORS)
+		r.Use(middleware.MCPAuthWithPublicURL(queries, patCache, mcpPublicURL))
 		r.Use(middleware.MCPRateLimit(rdb, envPositiveInt("RATE_LIMIT_PUBLIC_MCP", 120), time.Minute))
 		r.Handle("/mcp", mcpService)
 		r.Handle("/w/{slug}/mcp", mcpService)
@@ -2298,6 +2327,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/", h.CreatePersonalAccessToken)
 			r.Post("/current/renew", h.RenewCurrentPersonalAccessToken)
 			r.Delete("/{id}", h.RevokePersonalAccessToken)
+		})
+
+		// Public MCP OAuth 2.1 consent & grant management is human-only:
+		// machine credentials (agents, PATs with X-Actor-Source, MCP tokens)
+		// must never approve OAuth clients or list/revoke a user's grants.
+		r.Route("/api/oauth/mcp", func(r chi.Router) {
+			r.Use(handler.RequireHumanActor)
+			r.Get("/client", mcpOAuthService.HandleGetClientInfo)
+			r.Post("/authorize", mcpOAuthService.HandleAuthorize)
+			r.Get("/grants", mcpOAuthService.HandleListGrants)
+			r.Delete("/grants/{id}", mcpOAuthService.HandleRevokeGrant)
 		})
 
 		// Cloud Billing proxy. multica-cloud serves billing on its

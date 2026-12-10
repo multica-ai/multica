@@ -2437,7 +2437,8 @@
       "codex": "Codex",
       "cursor": "Cursor",
       "cli": "CLI",
-      "http": "HTTP"
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
     },
     "access_label": "Permission",
     "access": {
@@ -2466,6 +2467,21 @@
     "toast_load_failed": "Impossible de charger les clients connectés",
     "toast_connect_failed": "Impossible de connecter le client",
     "toast_disconnected": "Client déconnecté",
-    "toast_disconnect_failed": "Impossible de déconnecter le client"
+    "toast_disconnect_failed": "Impossible de déconnecter le client",
+    "connect_description": "Connexion via MCP OAuth 2.1 standard : autorisez dans votre navigateur, sans clé statique à copier.",
+    "oauth_badge": "OAuth 2.1 · Sans clé",
+    "oauth_hint": {
+      "claude": "Lancez /mcp après l’ajout : votre navigateur ouvrira la page d’autorisation Multica.",
+      "codex": "Collez dans ~/.codex/config.toml puis connectez-vous dans le navigateur.",
+      "cursor": "Cliquez sur Ajouter à Cursor ou ajoutez-le à mcp.json, puis autorisez dans le navigateur.",
+      "claude_ai": "Collez cette URL dans Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1."
+    },
+    "static_fallback_toggle": "Environnement sans navigateur ? Utiliser un jeton statique",
+    "static_fallback_note": "Génère un jeton Bearer statique limité à cet espace pour les scripts.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Jeton statique"
+    }
   }
 }

@@ -2415,7 +2415,8 @@
       "codex": "Codex",
       "cursor": "Cursor",
       "cli": "CLI",
-      "http": "HTTP"
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
     },
     "access_label": "权限",
     "access": {
@@ -2444,6 +2445,21 @@
     "toast_load_failed": "加载已连接的客户端失败",
     "toast_connect_failed": "生成连接配置失败",
     "toast_disconnected": "已断开连接",
-    "toast_disconnect_failed": "断开连接失败"
+    "toast_disconnect_failed": "断开连接失败",
+    "connect_description": "支持标准 MCP OAuth 2.1，复制端点后在客户端登录即可自动授权，无需管理静态密钥。",
+    "oauth_badge": "OAuth 2.1 免密钥",
+    "oauth_hint": {
+      "claude": "在终端执行后运行 /mcp，浏览器将自动打开 Multica 授权确认页。",
+      "codex": "粘贴到 ~/.codex/config.toml，首次连接时在浏览器完成授权。",
+      "cursor": "点击 \"添加到 Cursor\" 或写入 mcp.json，连接时通过浏览器授权。",
+      "claude_ai": "在 Claude.ai → Settings → Connectors → Add custom connector 中填入此 URL。",
+      "http": "适用于任何支持标准 MCP OAuth 2.1 自动发现的客户端。"
+    },
+    "static_fallback_toggle": "无浏览器环境？改用静态密钥",
+    "static_fallback_note": "为脚本或无浏览器客户端生成单工作区静态 Bearer 密钥。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "静态密钥"
+    }
   }
 }

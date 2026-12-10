@@ -698,6 +698,26 @@ func (q *Queries) DeleteWorkspaceLeafData(ctx context.Context, workspaceID pgtyp
 	return err
 }
 
+const deleteWorkspaceMCPOAuthData = `-- name: DeleteWorkspaceMCPOAuthData :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.workspace_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.workspace_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.workspace_id = $1
+`
+
+// Delete workspace-bound MCP OAuth auth codes, tokens, and grants.
+func (q *Queries) DeleteWorkspaceMCPOAuthData(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceMCPOAuthData, workspaceID)
+	return err
+}
+
 const deleteWorkspacePersonalAccessTokens = `-- name: DeleteWorkspacePersonalAccessTokens :many
 DELETE FROM personal_access_token
 WHERE workspace_id = $1

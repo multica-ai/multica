@@ -2437,7 +2437,8 @@
       "codex": "Codex",
       "cursor": "Cursor",
       "cli": "CLI",
-      "http": "HTTP"
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
     },
     "access_label": "Permissão",
     "access": {
@@ -2466,6 +2467,21 @@
     "toast_load_failed": "Falha ao carregar clientes conectados",
     "toast_connect_failed": "Falha ao conectar cliente",
     "toast_disconnected": "Cliente desconectado",
-    "toast_disconnect_failed": "Falha ao desconectar cliente"
+    "toast_disconnect_failed": "Falha ao desconectar cliente",
+    "connect_description": "Conecte via MCP OAuth 2.1 padrão — autorize no navegador no primeiro uso, sem copiar chaves estáticas.",
+    "oauth_badge": "OAuth 2.1 · Sem chave",
+    "oauth_hint": {
+      "claude": "Execute /mcp após adicionar — seu navegador abrirá o Multica para autorizar.",
+      "codex": "Cole em ~/.codex/config.toml e autorize no navegador quando solicitado.",
+      "cursor": "Clique em Adicionar ao Cursor ou cole em mcp.json e autorize no navegador.",
+      "claude_ai": "Cole esta URL em Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Use esta URL em qualquer cliente MCP com descoberta OAuth 2.1."
+    },
+    "static_fallback_toggle": "Ambiente sem navegador? Usar um token estático",
+    "static_fallback_note": "Gera um token Bearer estático limitado ao workspace para scripts.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Token estático"
+    }
   }
 }

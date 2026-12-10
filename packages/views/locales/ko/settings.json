@@ -2415,7 +2415,8 @@
       "codex": "Codex",
       "cursor": "Cursor",
       "cli": "CLI",
-      "http": "HTTP"
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
     },
     "access_label": "권한",
     "access": {
@@ -2444,6 +2445,21 @@
     "toast_load_failed": "연결된 클라이언트를 불러오지 못했습니다",
     "toast_connect_failed": "클라이언트 연결에 실패했습니다",
     "toast_disconnected": "연결이 해제되었습니다",
-    "toast_disconnect_failed": "연결 해제에 실패했습니다"
+    "toast_disconnect_failed": "연결 해제에 실패했습니다",
+    "connect_description": "표준 MCP OAuth 2.1을 지원합니다. 첫 연결 시 브라우저에서 승인하면 되며 정적 키가 필요 없습니다.",
+    "oauth_badge": "OAuth 2.1 · 키 없음",
+    "oauth_hint": {
+      "claude": "추가 후 /mcp를 실행하면 브라우저에서 Multica 승인 페이지가 열립니다.",
+      "codex": "~/.codex/config.toml에 붙여넣고 연결 시 브라우저에서 승인하세요.",
+      "cursor": "Cursor에 추가하거나 mcp.json에 넣은 뒤 브라우저에서 승인하세요.",
+      "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector에 이 URL을 붙여넣으세요.",
+      "http": "MCP OAuth 2.1 자동 탐색을 지원하는 모든 클라이언트에서 사용할 수 있습니다."
+    },
+    "static_fallback_toggle": "브라우저가 없는 환경인가요? 정적 토큰 사용",
+    "static_fallback_note": "스크립트 또는 비대화형 클라이언트를 위해 워크스페이스 한정 정적 Bearer 토큰을 생성합니다.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "정적 토큰"
+    }
   }
 }

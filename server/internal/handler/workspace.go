@@ -1929,6 +1929,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			},
 		},
 		{
+			name: "delete workspace MCP OAuth grants and tokens",
+			run:  func() error { return qtx.DeleteWorkspaceMCPOAuthData(ctx, wsID) },
+		},
+		{
 			// Never waits on the usage rollup, which holds its rows for a whole
 			// tick; see DeleteUnlockedWorkspaceUsageRollups. Last among the
 			// deletes so a tick recomputing this workspace waits on these row

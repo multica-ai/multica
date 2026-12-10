@@ -147,7 +147,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if headerWS == "" {
 		headerWS = strings.TrimSpace(r.Header.Get("X-Workspace-ID"))
 	}
-	clientName := strings.TrimSpace(r.Header.Get("X-MCP-Client"))
+	clientName := strings.TrimSpace(pat.ClientName)
+	if clientName == "" {
+		clientName = strings.TrimSpace(r.Header.Get("X-MCP-Client"))
+	}
 	if clientName == "" {
 		clientName = strings.TrimSpace(r.UserAgent())
 	}
@@ -209,6 +212,10 @@ func (s *Service) dispatch(ctx context.Context, cc *callContext, req rpcRequest)
 			"protocolVersion": version,
 			"capabilities": map[string]any{
 				"tools": map[string]any{},
+				"resources": map[string]any{
+					"subscribe":   false,
+					"listChanged": false,
+				},
 			},
 			"serverInfo": map[string]any{
 				"name":    serverName,
@@ -238,6 +245,34 @@ func (s *Service) dispatch(ctx context.Context, cc *callContext, req rpcRequest)
 			p.Arguments = map[string]any{}
 		}
 		resp.Result = s.executeTool(ctx, cc, p.Name, p.Arguments)
+
+	case "resources/templates/list":
+		resp.Result = map[string]any{
+			"resourceTemplates": resourceTemplates(),
+		}
+
+	case "resources/list":
+		res, rpcErr := s.handleListResources(ctx, cc)
+		if rpcErr != nil {
+			resp.Error = rpcErr
+		} else {
+			resp.Result = res
+		}
+
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || strings.TrimSpace(p.URI) == "" {
+			resp.Error = &rpcError{Code: -32602, Message: "invalid params: uri is required"}
+			break
+		}
+		res, rpcErr := s.handleReadResource(ctx, cc, p.URI)
+		if rpcErr != nil {
+			resp.Error = rpcErr
+		} else {
+			resp.Result = res
+		}
 
 	default:
 		if strings.HasPrefix(req.Method, "notifications/") {
