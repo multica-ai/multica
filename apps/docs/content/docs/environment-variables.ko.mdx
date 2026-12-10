@@ -120,6 +120,13 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 | `GOOGLE_CLIENT_SECRET` | 비어 있음 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Google Console의 callback 주소와 완전히 같아야 함 |
 
+### 싱글 사인온
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MULTICA_INSTANCE_ADMIN_EMAILS` | 비어 있음 | 싱글 사인온 등 인스턴스 전체 설정을 할 수 있는 계정(쉼표로 구분). SSO가 유일한 로그인 방법이어도 이메일 코드를 쓸 수 있습니다 |
+| `MULTICA_AUTH_SECRET_KEY` | 비어 있음 | OIDC 클라이언트 시크릿과 로그인 상태를 암호화하는 Base64 인코딩 32바이트 키. 없으면 싱글 사인온을 설정할 수 없습니다 |
+
 ### 가입 범위
 
 | 변수 | 기본값 | 설명 |

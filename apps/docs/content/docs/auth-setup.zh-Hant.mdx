@@ -127,6 +127,46 @@ GOOGLE_REDIRECT_URI=https://multica.example.com/auth/callback
 
 Google Console 與 `GOOGLE_REDIRECT_URI` 中的地址必須完全一致，包括協議、連接埠和結尾斜槓。配置生效後，登入頁會出現 Google 登入按鈕；前端映像不需要重新構建。
 
+## 單一登入 (OIDC)
+
+Multica 可以透過一個 OpenID Connect 身分提供者登入，例如 Keycloak、Authentik、Entra ID 或公司自己的 SSO。由執行個體管理員在應用程式內設定，設定好下面的變數後無需重新啟動。
+
+<Steps>
+<Step>
+
+設定執行個體管理員和用於加密用戶端密鑰的金鑰，然後重新啟動 API 服務：
+
+```dotenv
+MULTICA_INSTANCE_ADMIN_EMAILS=admin@example.com
+MULTICA_AUTH_SECRET_KEY=<openssl rand -base64 32 的輸出>
+```
+
+</Step>
+<Step>
+
+在身分提供者處建立使用 authorization code 流程的機密 OIDC 用戶端，並註冊以下重新導向 URI：
+
+```text
+https://multica.example.com/auth/oidc/callback
+```
+
+主機為 `MULTICA_APP_URL`（或 `FRONTEND_ORIGIN`）。設定頁面會顯示可複製的準確 URI。
+
+</Step>
+<Step>
+
+以執行個體管理員身分登入，開啟 **設定 → 單一登入**，填寫按鈕名稱、Issuer URL、用戶端 ID 和用戶端密鑰，然後點擊 **測試連線** 和 **儲存**。
+
+</Step>
+</Steps>
+
+之後 Web 和 Desktop 的登入頁會顯示 **使用 Company SSO 繼續**（顯示你設定的按鈕名稱），CLI 登入也會開啟同一頁面。
+
+- **帳號**：首次 SSO 登入時，如果提供者回報電子郵件已驗證，就使用相同電子郵件的帳號，並把提供者身分綁定到該帳號。之後依該身分查找帳號，因此提供者處電子郵件變更也仍是同一帳號。未驗證的電子郵件會被拒絕。
+- **新帳號** 遵循下面的[註冊範圍控制](#註冊範圍控制)，包括邀請。
+- **僅限單一登入** 會為執行個體管理員以外的所有人關閉電子郵件驗證碼登入；管理員保留它，作為提供者無法使用時的備用方式。行動版只支援電子郵件驗證碼登入，因此開啟後只有執行個體管理員能使用行動版。
+- 用戶端密鑰加密儲存，不會再次顯示。修改其他設定時留空即可保持不變。
+
 ## 註冊範圍控制
 
 三個變數共同決定新帳號能否建立：

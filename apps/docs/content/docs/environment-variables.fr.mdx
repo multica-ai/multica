@@ -120,6 +120,13 @@ SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
 | `GOOGLE_CLIENT_SECRET` | vide | Secret client Google OAuth |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Doit correspondre exactement à l'URL de rappel configurée dans la Google Console |
 
+### Authentification unique
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `MULTICA_INSTANCE_ADMIN_EMAILS` | vide | Comptes autorisés à configurer les réglages de l’instance comme l’authentification unique, séparés par des virgules. Ils conservent le code par e-mail lorsque le SSO est la seule méthode de connexion |
+| `MULTICA_AUTH_SECRET_KEY` | vide | Clé de 32 octets encodée en base64 qui chiffre le secret client OIDC et l’état de connexion. Sans elle, l’authentification unique ne peut pas être configurée |
+
 ### Périmètre des inscriptions
 
 | Variable | Valeur par défaut | Description |

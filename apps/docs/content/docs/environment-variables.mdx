@@ -120,6 +120,13 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 | `GOOGLE_CLIENT_SECRET` | empty | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Must exactly match the callback URL in the Google Console |
 
+### Single sign-on
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_INSTANCE_ADMIN_EMAILS` | empty | Accounts that may configure instance-wide settings such as single sign-on, comma-separated. They keep the email code when SSO is the only sign-in method |
+| `MULTICA_AUTH_SECRET_KEY` | empty | Base64-encoded 32-byte key that encrypts the OIDC client secret and login state. Without it, single sign-on cannot be configured |
+
 ### Signup scope
 
 | Variable | Default | Description |

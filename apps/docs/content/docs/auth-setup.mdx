@@ -127,6 +127,46 @@ Restart the API service.
 
 The URLs in the Google Console and in `GOOGLE_REDIRECT_URI` must match exactly, including protocol, port, and trailing slash. Once configured, the sign-in page shows a Google sign-in button; the frontend image needs no rebuild.
 
+## Single sign-on (OIDC)
+
+Multica can sign people in through one OpenID Connect identity provider, such as Keycloak, Authentik, Entra ID, or your own company SSO. Instance admins configure it in the app; no restart is needed after the variables below are set.
+
+<Steps>
+<Step>
+
+Set the instance admins and the key that encrypts the client secret, then restart the API service:
+
+```dotenv
+MULTICA_INSTANCE_ADMIN_EMAILS=admin@example.com
+MULTICA_AUTH_SECRET_KEY=<output of: openssl rand -base64 32>
+```
+
+</Step>
+<Step>
+
+At the identity provider, create a confidential OIDC client using the authorization code flow, and register this redirect URI:
+
+```text
+https://multica.example.com/auth/oidc/callback
+```
+
+The host is `MULTICA_APP_URL` (or `FRONTEND_ORIGIN`). The settings page shows the exact URI to copy.
+
+</Step>
+<Step>
+
+Signed in as an instance admin, open **Settings → Single sign-on**, enter the button name, issuer URL, client ID, and client secret, then **Test connection** and **Save**.
+
+</Step>
+</Steps>
+
+The sign-in page then shows **Continue with Company SSO** (with your button name) on the web and in Desktop; the CLI login opens the same page.
+
+- **Accounts.** The first SSO sign-in uses the account with the same email address if the provider reports the email as verified, and binds the provider identity to it. Later sign-ins resolve the account by that identity, so an email change at the provider keeps the same account. Unverified emails are refused.
+- **New accounts** follow the [signup restrictions](#signup-restrictions) below, including invitations.
+- **Single sign-on only** turns off the email code for everyone except instance admins, who keep it as a fallback if the provider is unreachable. The mobile app signs in with the email code only, so with this setting only instance admins can use it.
+- The client secret is stored encrypted and is never shown again. Leave the field empty to keep it when changing other settings.
+
 ## Signup restrictions
 
 Three variables together decide whether a new account can be created:

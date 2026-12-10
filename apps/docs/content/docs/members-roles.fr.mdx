@@ -43,6 +43,12 @@ Le lien d'invitation n'apparaît que dans l'e-mail ; il n'existe aucun endroit d
 
 Pour obtenir un lien à transmettre directement, générez-en un dans l'onglet **Liens de partage** de **Paramètres → Membres** en choisissant un rôle et une durée de validité. Toute personne qui a ce lien peut rejoindre l'espace de travail avec le rôle choisi, jusqu'à ce qu'il expire ou soit révoqué.
 
+## Importer des membres depuis un autre espace de travail
+
+Les `owner` et `admin` peuvent faire venir des personnes d’un autre espace de travail sans les inviter une par une. Dans **Paramètres → Membres**, cliquez sur **Importer depuis un espace de travail**, choisissez l’espace source, sélectionnez les personnes et importez-les. Elles rejoignent immédiatement ; aucune invitation ni e-mail n’est envoyé.
+
+Vous devez être `owner` ou `admin` des deux espaces de travail. Les personnes importées gardent leur rôle, sauf qu’un `owner` devient `admin`. Les invités ne sont pas importés, car leur accès est lié aux projets de l’espace source. Le bouton n’apparaît que si un autre espace de travail que vous gérez compte encore quelqu’un qui n’est pas membre ici. Une invitation en attente pour une personne importée est marquée comme acceptée.
+
 ## Invités
 
 Un invité ne voit que les projets partagés avec lui. Dans ces projets, il peut lire les tâches, les commenter, y réagir et les suivre ; il ne peut ni créer ni modifier de tâches, ni lancer ou mentionner d'agents, ni ouvrir les paramètres de l'espace de travail, et il ne voit aucun autre projet, agent, autopilot ou runtime.

@@ -17,6 +17,10 @@ interface ConfigState {
   // Explicit self-host opt-in for RFC 1918 IPv4 CLI callback hosts. Defaults
   // to false so only loopback hosts (localhost, 127.0.0.1, [::1]) are accepted.
   allowPrivateCliCallback: boolean;
+  // Label of the instance single sign-on button; empty when SSO is off.
+  ssoDisplayName: string;
+  // False when SSO is the only sign-in method.
+  emailLoginEnabled: boolean;
   daemonServerUrl: string;
   daemonAppUrl: string;
   daemonConfigStatus: DaemonConfigStatus;
@@ -65,6 +69,8 @@ interface ConfigState {
     allowSignup: boolean;
     googleClientId?: string;
     allowPrivateCliCallback?: boolean;
+    ssoDisplayName?: string;
+    emailLoginEnabled?: boolean;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
   }) => void;
@@ -92,6 +98,8 @@ export const configStore = createStore<ConfigState>((set) => ({
   allowSignup: true,
   googleClientId: "",
   allowPrivateCliCallback: false,
+  ssoDisplayName: "",
+  emailLoginEnabled: true,
   daemonServerUrl: "",
   daemonAppUrl: "",
   daemonConfigStatus: "loading",
@@ -113,6 +121,8 @@ export const configStore = createStore<ConfigState>((set) => ({
     allowSignup,
     googleClientId = "",
     allowPrivateCliCallback = false,
+    ssoDisplayName = "",
+    emailLoginEnabled = true,
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
   }) =>
@@ -120,6 +130,8 @@ export const configStore = createStore<ConfigState>((set) => ({
       allowSignup,
       googleClientId,
       allowPrivateCliCallback,
+      ssoDisplayName,
+      emailLoginEnabled,
       workspaceCreationDisabled,
       vcsIntegrationAvailable,
     }),
