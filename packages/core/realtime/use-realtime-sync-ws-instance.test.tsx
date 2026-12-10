@@ -11,7 +11,7 @@ import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
+import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -710,6 +710,20 @@ describe("useRealtimeSync — live usage", () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it("refreshes only the reporting run's transcript usage", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    qc.setQueryData(taskUsageKeys.detail("ws-1", "task-1"), []);
+    qc.setQueryData(taskUsageKeys.detail("ws-1", "task-2"), []);
+
+    onAny({ type: "task:usage", payload: { task_id: "task-1" } });
+
+    expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-1"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-2"))?.isInvalidated).toBe(false);
   });
 
   it("leaves working-agent membership and lifecycle aggregates alone", async () => {

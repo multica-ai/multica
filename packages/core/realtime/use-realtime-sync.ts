@@ -42,6 +42,7 @@ import {
   agentActivityKeys,
   agentRunCountsKeys,
   agentTasksKeys,
+  taskUsageKeys,
 } from "../agents/queries";
 import { githubKeys } from "../github/queries";
 import { useGitHubConnectionStore } from "../github/connection-store";
@@ -1290,6 +1291,12 @@ export function useRealtimeSync(
         if (wsId) debouncedRefresh("task-usage", () => {
           qc.invalidateQueries({ queryKey: agentTasksKeys.all(wsId) });
         });
+        // The transcript dialog fetches usage per run; the key is per task, so
+        // only a dialog open on this run refetches.
+        const taskId = (msg.payload as { task_id?: unknown } | undefined)?.task_id;
+        if (wsId && typeof taskId === "string" && taskId) {
+          qc.invalidateQueries({ queryKey: taskUsageKeys.detail(wsId, taskId) });
+        }
         return;
       }
       if (prefix === "agent" || (prefix === "task" && msg.type !== "task:progress")) {
