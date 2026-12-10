@@ -105,6 +105,10 @@ describe("P0 motion & tactile UI primitives", () => {
 
     rerender(<ProgressRing done={4} total={4} />);
     expect(svg?.getAttribute("class")).toContain("text-info");
+
+    rerender(<ProgressRing done={2} total={4} animated={false} />);
+    expect(svg?.getAttribute("class")).not.toContain("transition-colors");
+    expect(arc?.getAttribute("class")).toBeNull();
   });
 
   it("renders AnimatedHeight synchronously without animation under ReducedMotionProvider", () => {

@@ -5450,6 +5450,52 @@ describe("IssueDetail (shared)", () => {
     expect(container.querySelector('[data-slot="autopilot-description-block"]')).toBeNull();
   });
 
+  it("renders timeline filter counts and active tab without NumberFlow or layoutId projection", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      ...mockTimeline,
+      {
+        type: "activity",
+        id: "activity-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "status_changed",
+        details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-16T01:00:00Z",
+      },
+    ]);
+    mockApiObj.listChildIssues.mockResolvedValue({
+      issues: [
+        { ...mockIssue, id: "child-1", identifier: "TES-2", title: "Subtask 1", parent_issue_id: "issue-1", status: "done" },
+        { ...mockIssue, id: "child-2", identifier: "TES-3", title: "Subtask 2", parent_issue_id: "issue-1", status: "todo" },
+      ],
+    });
+    const { container } = renderIssueDetail();
+
+    const filter = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>("[data-timeline-filter]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(filter.querySelector("number-flow-react")).toBeNull();
+    expect(filter.querySelector('[data-slot="timeline-filter-indicator"]')).toBeNull();
+    const tabs = within(filter).getAllByRole("tab");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]!.className).toContain("bg-surface");
+
+    fireEvent.click(tabs[1]!);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]!.className).toContain("bg-surface");
+
+    const subIssues = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>(".group\\/sub-issues");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(subIssues.querySelector("number-flow-react")).toBeNull();
+    expect(within(subIssues).getByText("1/2")).toBeInTheDocument();
+  });
+
 });
 
 describe("groupSubIssuesByStage", () => {

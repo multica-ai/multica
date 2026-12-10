@@ -799,7 +799,8 @@ export function InboxPage() {
       writeViewState(issueHighlightMementoKey(target.issueId), undefined);
       useInboxSelectionStore.getState().requestLanding(target.issueId);
     }
-    recordTransition(wsId, target.key, direction);
+    // J/K rapid keyboard stepping stays instant (motion.md); reserve directional
+    // enter transitions for auto-advance after archive/snooze and undo.
     setSelectedKey(target.key);
   };
 
