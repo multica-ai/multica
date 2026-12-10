@@ -454,6 +454,7 @@ Chaves suportadas:
 | `disable_auto_update` | segue o ambiente | `true` desativa a atualização automática; `false` limpa a substituição local e volta para a variável de ambiente ou padrão |
 | `auto_update_check_interval` | `6h` | Intervalo de verificação de atualizações |
 | `disable_auto_reload` | segue o ambiente | `true` impede o daemon de acompanhar um binário substituído em disco; `false` limpa a substituição local. Resolvida separadamente de `disable_auto_update` |
+| `disable_tls_mlkem` | `false` | `true` remove o compartilhamento de chave pós-quântico dos handshakes TLS, para redes que descartam handshakes grandes; veja [Solução de problemas](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout). Um `GODEBUG` que define `tlsmlkem` tem prioridade |
 | `daemon_log_max_size_mb` | `20` | Tamanho em MB em que `daemon.log` rotaciona; veja [Logs do daemon](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | Número máximo de arquivos de log rotacionados mantidos |
 | `daemon_log_max_age_days` | `30` | Dias durante os quais os arquivos de log rotacionados são mantidos |

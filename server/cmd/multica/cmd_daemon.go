@@ -27,6 +27,7 @@ import (
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 var daemonCmd = &cobra.Command{
@@ -656,7 +657,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 		errLogOffset = info.Size()
 	}
 
+	// The child re-reads disable_tls_mlkem from the profile itself.
+	childEnv := httptransport.EnvWithoutInjectedMLKEM(os.Environ())
 	child := exec.Command(exePath, args...)
+	child.Env = childEnv
 	child.Stdout = logFile
 	child.Stderr = logFile
 	// On Windows we want to break the child out of the parent shell's Job
@@ -671,6 +675,7 @@ func runDaemonBackground(cmd *cobra.Command) error {
 			// Retry without breakaway. Reset the cmd state — exec.Cmd is
 			// not safe to Start() twice, so build a fresh one.
 			child = exec.Command(exePath, args...)
+			child.Env = childEnv
 			child.Stdout = logFile
 			child.Stderr = logFile
 			child.SysProcAttr = daemonSysProcAttr(false)
@@ -1261,7 +1266,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 
 		args := buildDaemonStartArgs(cmd)
 		child := exec.Command(restartBin, args...)
-		child.Env = append(os.Environ(), "MULTICA_DAEMON_HANDOFF=1")
+		// The successor re-reads disable_tls_mlkem, so a change made while
+		// this daemon ran takes effect across the update.
+		child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
 
 		// The successor is a fresh foreground daemon that will open daemon.log
 		// through its own rotating writer; hand it the raw-stderr sink so its
@@ -1287,7 +1294,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			// duplicate cleanup here.
 			if isAccessDeniedSpawnErr(err) {
 				child = exec.Command(restartBin, args...)
-				child.Env = append(os.Environ(), "MULTICA_DAEMON_HANDOFF=1")
+				child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
 				child.Stdout = logFile
 				child.Stderr = logFile
 				child.SysProcAttr = daemonSysProcAttr(false)
