@@ -82,6 +82,15 @@ html[lang="zh-TW"] {
   );
 }
 
+/* The full-window attachment viewer portals to <body>, so it cannot inherit
+   the tab bar's clearance. Drop its toolbar one button-height (2rem) below
+   the Windows caption buttons instead of narrowing it horizontally: the
+   viewer keeps the full width, while the native minimize/maximize/close row
+   keeps the top band to itself. */
+body:has([data-titlebar-overlay="true"]) [data-attachment-preview] [data-attachment-preview-header] {
+  margin-top: 2rem;
+}
+
 @source "../../../../../packages/ui/**/*.tsx";
 @source "../../../../../packages/core/**/*.{ts,tsx}";
 @source "../../../../../packages/views/**/*.{ts,tsx}";

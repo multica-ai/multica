@@ -620,6 +620,10 @@ export function AttachmentPreviewModal({
           // Blurred as well as dimmed: at any opacity that still reads as a
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
+          // The viewer portals to <body>, outside the app shell. This marker
+          // lets a host reserve its own window chrome (Windows caption buttons)
+          // around the viewer's toolbar instead of painting it over the actions.
+          data-attachment-preview=""
           className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl"
           // Only a click that lands on the backdrop itself closes. A pan that
           // starts on the zoom canvas and releases out here retargets its
@@ -998,7 +1002,11 @@ function PreviewPanel({
   return (
     <>
       <header
-        className="dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground"
+        data-attachment-preview-header=""
+        // A narrow viewer still has to fit the title and every action. Let the
+        // action row wrap instead of overflowing its grid column, where it
+        // would paint over the buttons to its left.
+        className="dark @container grid min-h-14 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)] items-center gap-x-4 gap-y-1 py-1 pl-3 pr-2 text-foreground"
         style={surface === "viewer" ? DRAG : undefined}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -1032,7 +1040,8 @@ function PreviewPanel({
           </div>
         </div>
         <div
-          className="flex items-center justify-self-end gap-0.5"
+          className="flex min-w-0 max-w-full flex-wrap items-center justify-self-end gap-0.5"
+          data-testid="attachment-preview-actions"
           style={NO_DRAG}
         >
           {/* Standalone preview keeps the original gate — no controls until
@@ -1168,7 +1177,7 @@ function PreviewPanel({
             )}
           </ChromeButton>
           {hasOverflowActions && (
-            <div className="@3xl:hidden">
+            <div className="@5xl:hidden">
               <DropdownMenu
                 onOpenChange={(open, details) => {
                   if (open) {
@@ -1299,10 +1308,14 @@ function PreviewPanel({
               </DropdownMenu>
             </div>
           )}
-          {(onOpenOverview || info) && <ChromeDivider />}
+          {(onOpenOverview || info) && (
+            <span className="hidden @5xl:contents">
+              <ChromeDivider />
+            </span>
+          )}
           {onOpenOverview && (
             <ChromeButton
-              className="hidden @3xl:flex"
+              className="hidden @5xl:flex"
               label={t(($) => $.attachment.overview)}
               shortcut="G"
               onClick={onOpenOverview}
@@ -1312,7 +1325,7 @@ function PreviewPanel({
           )}
           {info && (
             <ChromeButton
-              className="hidden @3xl:flex"
+              className="hidden @5xl:flex"
               label={t(($) => $.attachment.info)}
               shortcut="I"
               pressed={info.open}

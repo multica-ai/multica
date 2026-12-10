@@ -832,6 +832,31 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
+  it("marks the preview layer and its toolbar for host window chrome", () => {
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("data-attachment-preview");
+    expect(dialog.querySelector("[data-attachment-preview-header]")).not.toBeNull();
+
+    const actions = screen.getByTestId("attachment-preview-actions");
+    expect(actions.className).toContain("flex-wrap");
+    expect(actions.className).toContain("min-w-0");
+  });
+
+  it("removes the preview marker when the viewer closes", async () => {
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<ClosablePreview attachment={att} />);
+
+    expect(document.querySelector("[data-attachment-preview]")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(document.querySelector("[data-attachment-preview]")).toBeNull();
+    });
+  });
+
   it("clicking the backdrop closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
