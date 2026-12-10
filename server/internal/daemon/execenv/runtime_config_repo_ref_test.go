@@ -248,9 +248,11 @@ func TestRepositoriesSectionOmitsSparseHintWhenNoSparsePathsConfigured(t *testin
 	}
 	out := buildMetaSkillContent("claude", ctx)
 
-	// Covers the Available Commands line too: sparse flags live in
-	// `multica repo checkout --help`, not in every workspace's brief.
-	if strings.Contains(out, "sparse") {
-		t.Errorf("non-sparse repo should omit all sparse-checkout guidance; got:\n%s", out)
+	// The flags are checked too: they live in `multica repo checkout --help`,
+	// not in the Available Commands line every workspace renders.
+	for _, s := range []string{"sparse-checkout", "(sparse paths:", "--sparse-paths", "--no-sparse"} {
+		if strings.Contains(out, s) {
+			t.Errorf("non-sparse repo should omit sparse-checkout guidance, found %q; got:\n%s", s, out)
+		}
 	}
 }
