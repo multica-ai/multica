@@ -388,6 +388,21 @@ func TestViewUpdateAppliesTheDefinitionFileThenFlags(t *testing.T) {
 	}
 }
 
+func TestViewCreateAcceptsGraphViewMode(t *testing.T) {
+	srv := newViewWriteServer(t)
+	cmd := newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":      {"Dependency graph"},
+		"view-mode": {"graph"},
+	})
+	if _, err := captureStdout(t, func() error { return runViewCreate(cmd, nil) }); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	body := srv.recorded(http.MethodPost)[0].body
+	if !reflect.DeepEqual(body["display"], map[string]any{"viewMode": "graph"}) {
+		t.Fatalf("display = %v, want viewMode=graph", body["display"])
+	}
+}
+
 func writeViewDefinitionFile(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "view.json")

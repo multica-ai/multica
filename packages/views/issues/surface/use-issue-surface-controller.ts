@@ -108,6 +108,7 @@ export interface IssueSurfaceController {
   createDefaults: IssueCreateDefaults;
   viewMode: IssueSurfaceMode;
   allowGantt: boolean;
+  allowGraph: boolean;
   surfaceIssues: Issue[];
   projectIssues: Issue[];
   issues: Issue[];
@@ -121,6 +122,11 @@ export interface IssueSurfaceController {
   filteredGanttIssues: Issue[];
   sort: IssueSortParam;
   ganttIssues: Issue[];
+  graphIssues: Issue[];
+  graphTotal: number;
+  graphTruncated: boolean;
+  graphError: boolean;
+  retryGraph: () => void;
   visibleStatuses: IssueStatus[];
   /** Columns the viewer can show or hide from Display, in column order. */
   columnStatuses: IssueStatus[];
@@ -444,6 +450,7 @@ export function useIssueSurfaceController({
       : grouping;
   const usesGantt = effectiveViewMode === "gantt" && !!projectId;
   const usesTable = effectiveViewMode === "table";
+  const usesGraph = effectiveViewMode === "graph";
   const activeSearch = usesTable ? tableSearch : search;
   const debouncedActiveSearch = useDebouncedTableSearch(activeSearch);
   const usesServerStatusSurface =
@@ -453,7 +460,7 @@ export function useIssueSurfaceController({
     (effectiveViewMode === "board" && effectiveGrouping !== "status") ||
     effectiveViewMode === "swimlane";
   const usesServerFacets =
-    usesTable || usesServerStatusSurface || usesServerGroupSurface;
+    usesTable || usesGraph || usesServerStatusSurface || usesServerGroupSurface;
   const statusColumnsForFilters = useMemo(
     // Exclusion needs no category: it only removes the listed keys.
     () =>
@@ -765,7 +772,7 @@ export function useIssueSurfaceController({
     enabled:
       !membershipUnresolved && (
         usesServerStatusSurface ||
-        ((usesTable || usesServerGroupSurface) && activeTableFacet !== null)
+        ((usesTable || usesGraph || usesServerGroupSurface) && activeTableFacet !== null)
       ),
   });
   // The header chip's count, kept on its own query rather than folded into the
@@ -945,6 +952,9 @@ export function useIssueSurfaceController({
     projectId,
     usesGantt,
     usesTable,
+    usesGraph,
+    graphQueryEnabled: !statusFilterUnresolved && !membershipUnresolved,
+    tableQuerySpec,
     serverStatusBranches,
     serverGroupBranches,
     ganttShowCompleted,
@@ -987,7 +997,8 @@ export function useIssueSurfaceController({
       // the project itself.
       (usesTable && tableGrouping === "project") ||
       (effectiveViewMode === "board" && effectiveGrouping === "project") ||
-      (effectiveViewMode === "swimlane" && swimlaneGrouping === "project"),
+      (effectiveViewMode === "swimlane" && swimlaneGrouping === "project") ||
+      usesGraph,
   });
 
   // Gantt draws a client-materialized canvas, so its chip counts the agents
@@ -1087,6 +1098,7 @@ export function useIssueSurfaceController({
     createDefaults: resolvedCreateDefaults,
     viewMode: effectiveViewMode,
     allowGantt: allowedModes.has("gantt") && !!projectId,
+    allowGraph: allowedModes.has("graph"),
     ...surfaceData,
     isLoading: data.isLoading || workingDependency.pending || unreadDependency.pending,
     workingAgents,
@@ -1116,11 +1128,11 @@ export function useIssueSurfaceController({
     tableQuerySpec,
     tableFacetCounts:
       usesServerStatusSurface ||
-      ((usesTable || usesServerGroupSurface) && activeTableFacet !== null)
+      ((usesTable || usesGraph || usesServerGroupSurface) && activeTableFacet !== null)
         ? tableFacetsQuery.data
         : undefined,
     facetCountsExact:
-      !usesTable && !usesServerStatusSurface && !usesServerGroupSurface,
+      !usesTable && !usesGraph && !usesServerStatusSurface && !usesServerGroupSurface,
     setActiveTableFacet: requestActiveTableFacet,
     setTableSearch,
     openCreateIssue,
