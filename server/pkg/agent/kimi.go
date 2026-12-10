@@ -13,8 +13,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 )
 
 // kimiBlockedArgs are flags hardcoded by the daemon that must not be
@@ -31,8 +34,9 @@ var kimiBlockedArgs = map[string]blockedArgMode{
 var kimiReaderDrainGrace = 2 * time.Second
 
 const (
-	kimiWirePollInterval       = 100 * time.Millisecond
-	kimiContinuationNoDeadline = 5 * time.Minute
+	kimiWirePollInterval     = 100 * time.Millisecond
+	kimiContinuationIdle     = 5 * time.Minute
+	kimiContinuationToolIdle = 2 * time.Hour
 )
 
 // kimiBackend implements Backend by spawning `kimi acp` and communicating
@@ -141,6 +145,7 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 	promptDone := make(chan hermesPromptResult, 1)
 	activity := make(chan struct{}, 1)
+	var continuationActivity kimiContinuationActivity
 
 	// Reuse the hermesClient ACP transport — Kimi speaks the same protocol.
 	c := &hermesClient{
@@ -155,6 +160,10 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		terminals:       make(map[string]*acpTerminal),
 		acceptNotification: func(string) bool {
 			return streamingCurrentTurn.Load()
+		},
+		acceptUpdate: func(kind string, data json.RawMessage) bool {
+			continuationActivity.observeACP(kind, data)
+			return true
 		},
 		onActivity: func() {
 			select {
@@ -459,11 +468,15 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			if finalStatus == "completed" {
 				promptScan := wireScan
 				promptScan.startTime = promptStartedAt
-				pending, waitErr := waitForKimiContinuation(runCtx, promptScan, readerDone)
+				idleWindow := kimiContinuationIdle
+				if opts.IdleWatchdogTimeout > 0 {
+					idleWindow = min(idleWindow, opts.IdleWatchdogTimeout)
+				}
+				pending, waitErr := waitForKimiContinuation(runCtx, promptScan, readerDone, &continuationActivity, idleWindow)
 				switch {
 				case errors.Is(waitErr, context.DeadlineExceeded):
 					finalStatus = "timeout"
-					finalError = fmt.Sprintf("kimi timed out waiting for continuation (%s)", pending)
+					finalError = waitErr.Error()
 				case errors.Is(waitErr, context.Canceled):
 					finalStatus = "aborted"
 					finalError = "execution cancelled while waiting for kimi continuation"
@@ -595,7 +608,7 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	return &Session{Messages: msgCh, Result: resCh, ToolActivity: continuationActivity.watchdogActivity}, nil
 }
 
 // kimiToolNameFromTitle normalises tool names emitted by Kimi's ACP
@@ -885,10 +898,92 @@ func (record kimiWireTurnEnd) pendingWork() string {
 	return ""
 }
 
+// kimiContinuationActivity is shared by the ACP reader and the wire-log
+// follower. The two sources may use different IDs for the same tool. Keeping
+// their sets separate lets either source identify a silent in-flight tool.
+type kimiContinuationActivity struct {
+	mu        sync.Mutex
+	acpTools  map[string]struct{}
+	wireTools map[string]struct{}
+	last      time.Duration
+	kind      string
+}
+
+func (a *kimiContinuationActivity) observeACP(kind string, data json.RawMessage) {
+	switch kind {
+	case "agent_message_chunk", "agent_thought_chunk":
+		a.record("ACP "+kind, "", false, false)
+	case "tool_call", "tool_call_update":
+		var update struct {
+			ID     string `json:"toolCallId"`
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(data, &update) != nil || update.ID == "" {
+			return
+		}
+		switch update.Status {
+		case "completed", "failed", "cancelled", "canceled":
+			a.record("ACP "+kind, update.ID, false, false)
+		case "pending", "in_progress":
+			a.record("ACP "+kind, update.ID, true, false)
+		case "":
+			if kind == "tool_call" {
+				a.record("ACP "+kind, update.ID, true, false)
+			} else {
+				a.record("ACP "+kind, "", false, false)
+			}
+		}
+	}
+}
+
+func (a *kimiContinuationActivity) record(kind, toolID string, inFlight, wire bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if toolID != "" {
+		tools := &a.acpTools
+		if wire {
+			tools = &a.wireTools
+		}
+		if inFlight {
+			if *tools == nil {
+				*tools = make(map[string]struct{})
+			}
+			(*tools)[toolID] = struct{}{}
+		} else {
+			delete(*tools, toolID)
+		}
+	}
+	if wire && kind == "wire turn.ended" {
+		clear(a.wireTools)
+	}
+	a.last = awakeclock.Now()
+	a.kind = kind
+}
+
+func (a *kimiContinuationActivity) snapshot() (int32, time.Duration, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// The watchdog only distinguishes whether at least one tool is running.
+	return int32(max(len(a.acpTools), len(a.wireTools))), a.last, a.kind
+}
+
+func (a *kimiContinuationActivity) watchdogActivity() (int32, time.Duration) {
+	tools, last, _ := a.snapshot()
+	return tools, last
+}
+
+func kimiContinuationTimeout(pending, cause string, elapsed, idle time.Duration, lastKind string, tools int32) error {
+	if lastKind == "" {
+		lastKind = "prompt response"
+	}
+	return fmt.Errorf("kimi timed out waiting for continuation (%s): %s, waited %s, last activity %s ago (%s), tools in flight: %d: %w",
+		pending, cause, elapsed.Round(time.Millisecond), idle.Round(time.Millisecond), lastKind, tools, context.DeadlineExceeded)
+}
+
 // waitForKimiContinuation follows the main agent's wire log because
-// session/prompt acknowledges a single turn and ACP does not report the
-// outcome of an agent-started follow-up turn.
-func waitForKimiContinuation(ctx context.Context, scan kimiUsageScan, readerDone <-chan struct{}) (string, error) {
+// session/prompt acknowledges a single turn. An explicit run deadline still
+// applies. Without one, progress can renew the silence budget indefinitely.
+func waitForKimiContinuation(ctx context.Context, scan kimiUsageScan, readerDone <-chan struct{}, activity *kimiContinuationActivity, idleWindow time.Duration) (string, error) {
 	root := kimiSessionRoot(scan.kimiHome)
 	if root == "" {
 		return "", nil
@@ -907,19 +1002,16 @@ func waitForKimiContinuation(ctx context.Context, scan kimiUsageScan, readerDone
 	}
 	defer file.Close()
 
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, kimiContinuationNoDeadline)
-		defer cancel()
-	}
 	ticker := time.NewTicker(kimiWirePollInterval)
 	defer ticker.Stop()
 
+	started := awakeclock.Now()
 	var offset int64
 	var pending string
+	readerExited := false
 	for {
-		record, nextOffset := readKimiTurnEnds(ctx, file, scan, offset)
-		offset = nextOffset
+		var record kimiWireTurnEnd
+		record, offset = readKimiContinuationWire(ctx, file, scan, offset, activity)
 		if record.Type != "" {
 			work := record.pendingWork()
 			if work == "" {
@@ -930,31 +1022,43 @@ func waitForKimiContinuation(ctx context.Context, scan kimiUsageScan, readerDone
 		if pending == "" {
 			return "", nil
 		}
+
+		tools, last, lastKind := activity.snapshot()
+		now := awakeclock.Now()
+		idle := now - max(started, last)
 		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return pending, kimiContinuationTimeout(pending, "execution deadline exceeded", now-started, idle, lastKind, tools)
+			}
 			return pending, err
+		}
+		if readerExited {
+			return pending, io.ErrUnexpectedEOF
+		}
+
+		budget := idleWindow
+		cause := "idle timeout"
+		if tools > 0 {
+			budget = kimiContinuationToolIdle
+			cause = "in-flight tool idle timeout"
+		}
+		if idle >= budget {
+			return pending, kimiContinuationTimeout(pending, cause, now-started, idle, lastKind, tools)
 		}
 		select {
 		case <-ctx.Done():
-			return pending, ctx.Err()
 		case <-readerDone:
-			// Check once more in case the last record and EOF arrived
-			// between the preceding scan and this select.
-			record, _ := readKimiTurnEnds(ctx, file, scan, offset)
-			if record.Type != "" && record.pendingWork() == "" {
-				return pending, nil
-			}
-			if err := ctx.Err(); err != nil {
-				return pending, err
-			}
-			return pending, io.ErrUnexpectedEOF
+			// Rescan before treating EOF as a failure. The final wire
+			// record can land between the previous poll and stdout EOF.
+			readerExited = true
 		case <-ticker.C:
 		}
 	}
 }
 
-// readKimiTurnEnds scans only appended records. Leave an unterminated line
-// unread so a poll racing a partial write can parse it on the next pass.
-func readKimiTurnEnds(ctx context.Context, file *os.File, scan kimiUsageScan, offset int64) (kimiWireTurnEnd, int64) {
+// readKimiContinuationWire scans only appended records. Leave an unterminated
+// line unread so a poll racing a partial write can parse it on the next pass.
+func readKimiContinuationWire(ctx context.Context, file *os.File, scan kimiUsageScan, offset int64, activity *kimiContinuationActivity) (kimiWireTurnEnd, int64) {
 	var latest kimiWireTurnEnd
 	info, err := file.Stat()
 	if err != nil || info.Size() <= offset {
@@ -981,9 +1085,37 @@ func readKimiTurnEnds(ctx context.Context, file *os.File, scan kimiUsageScan, of
 		nextOffset = offset + consumed
 		if record, ok := parseKimiWireTurnEnd(line, scan); ok {
 			latest = record
+			activity.record("wire turn.ended", "", false, true)
+			continue
 		}
+		observeKimiWireProgress(line, scan, activity)
 	}
 	return latest, nextOffset
+}
+
+func observeKimiWireProgress(line []byte, scan kimiUsageScan, activity *kimiContinuationActivity) {
+	var record struct {
+		Type  string `json:"type"`
+		Time  int64  `json:"time"`
+		Event struct {
+			Type       string `json:"type"`
+			ToolCallID string `json:"toolCallId"`
+		} `json:"event"`
+	}
+	if json.Unmarshal(line, &record) != nil || !kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
+		return
+	}
+	switch record.Type {
+	case "turn.prompt", "agent.turn.started", "task.started", "task.terminated":
+		activity.record("wire "+record.Type, "", false, true)
+	case "context.append_loop_event":
+		switch record.Event.Type {
+		case "step.begin", "step.end", "content.part", "llm.request":
+			activity.record("wire "+record.Event.Type, "", false, true)
+		case "tool.call", "tool.result":
+			activity.record("wire "+record.Event.Type, record.Event.ToolCallID, record.Event.Type == "tool.call", true)
+		}
+	}
 }
 
 // kimiWireErrorMessage accepts string diagnostics and structured error payloads.

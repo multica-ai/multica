@@ -1991,8 +1991,31 @@ while IFS= read -r line; do
       case "$KIMI_TEST_MODE" in
         background|idle|none) continue ;;
         exit) exit 0 ;;
+        activeACP|activeWire)
+          step=1
+          while [ "$step" -le 6 ]; do
+            sleep 0.4
+            if [ "$KIMI_TEST_MODE" = activeACP ]; then
+              update "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"followup-$step\",\"title\":\"Read file: result\",\"status\":\"in_progress\"}"
+              update "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"followup-$step\",\"status\":\"completed\"}"
+            else
+              printf '%s\n' '{"type":"context.append_loop_event","event":{"type":"step.begin"},"time":0}' >> "$wire"
+            fi
+            step=$((step + 1))
+          done
+          ;;
+        silentTool|hardDeadline)
+          update '{"sessionUpdate":"tool_call","toolCallId":"long-tool","title":"Run command: test","status":"in_progress"}'
+          sleep 2.3
+          update '{"sessionUpdate":"tool_call_update","toolCallId":"long-tool","status":"completed"}'
+          ;;
+        silentWireTool)
+          printf '%s\n' '{"type":"context.append_loop_event","event":{"type":"tool.call","toolCallId":"wire-only"}}' >> "$wire"
+          sleep 2.3
+          printf '%s\n' '{"type":"context.append_loop_event","event":{"type":"tool.result","toolCallId":"wire-only"}}' >> "$wire"
+          ;;
+        *) sleep 2.3 ;;
       esac
-      sleep 2.3
       case "$KIMI_TEST_MODE" in
         failed)
           printf '%s\n' '{"type":"turn.ended","reason":"failed","continuation":"none","error":{"code":"review_failed","message":"second turn failed"},"turnId":1}' >> "$wire"
@@ -2020,6 +2043,7 @@ func TestKimiContinuation(t *testing.T) {
 	for _, tc := range []struct {
 		mode       string
 		timeout    time.Duration
+		idleWindow time.Duration
 		cancel     bool
 		wantStatus string
 		wantOutput string
@@ -2027,8 +2051,13 @@ func TestKimiContinuation(t *testing.T) {
 	}{
 		{mode: "turn", wantStatus: "completed", wantOutput: "APPROVED"},
 		{mode: "loopEnd", wantStatus: "completed", wantOutput: "APPROVED"},
-		{mode: "background", timeout: time.Second, wantStatus: "timeout", wantError: "waiting for continuation (background)"},
-		{mode: "idle", timeout: time.Second, wantStatus: "timeout", wantError: "waiting for continuation (background)"},
+		{mode: "activeACP", idleWindow: time.Second, wantStatus: "completed", wantOutput: "APPROVED"},
+		{mode: "activeWire", idleWindow: time.Second, wantStatus: "completed", wantOutput: "APPROVED"},
+		{mode: "silentTool", idleWindow: time.Second, wantStatus: "completed", wantOutput: "APPROVED"},
+		{mode: "silentWireTool", idleWindow: time.Second, wantStatus: "completed", wantOutput: "APPROVED"},
+		{mode: "background", idleWindow: time.Second, wantStatus: "timeout", wantError: "waiting for continuation (background): idle timeout"},
+		{mode: "idle", idleWindow: time.Second, wantStatus: "timeout", wantError: "waiting for continuation (background): idle timeout"},
+		{mode: "hardDeadline", timeout: 1500 * time.Millisecond, idleWindow: time.Second, wantStatus: "timeout", wantError: "execution deadline exceeded"},
 		{mode: "none", timeout: time.Second, wantStatus: "completed"},
 		{mode: "cancel", cancel: true, wantStatus: "aborted", wantError: "cancelled"},
 		{mode: "failed", wantStatus: "failed", wantError: "[review_failed] second turn failed"},
@@ -2049,7 +2078,9 @@ func TestKimiContinuation(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			session, err := backend.Execute(ctx, "Review the results", ExecOptions{Timeout: tc.timeout})
+			session, err := backend.Execute(ctx, "Review the results", ExecOptions{
+				Timeout: tc.timeout, IdleWatchdogTimeout: tc.idleWindow,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2077,6 +2108,9 @@ func TestKimiContinuation(t *testing.T) {
 				wantOutput := tc.wantOutput
 				if wantOutput == "" {
 					wantOutput = "Checking the results..."
+				}
+				if result.Status == "timeout" && (!strings.Contains(result.Error, "last activity") || !strings.Contains(result.Error, "waited")) {
+					t.Errorf("timeout lacks activity diagnostics: %q", result.Error)
 				}
 				if result.Status != tc.wantStatus || result.Output != wantOutput || !strings.Contains(result.Error, tc.wantError) {
 					t.Errorf("result = %+v, want status %q, output %q, error containing %q", result, tc.wantStatus, wantOutput, tc.wantError)
