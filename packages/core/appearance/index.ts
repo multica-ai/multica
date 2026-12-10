@@ -296,6 +296,11 @@ export function appearanceStylesheet(theme: Theme, prefs: AppearancePreferences)
   if (prefs.reduceMotion) {
     parts.push(
       "*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }",
+      // Mermaid measures label geometry synchronously after shrinking a temporary
+      // box. A non-zero transition-duration on SVG makes that write animate, so
+      // getBBox/viewBox is computed from the unsettled size and the diagram is
+      // clipped (#12443). transition: none keeps the measurement immediate.
+      "svg, svg * { transition: none !important; }",
     );
   }
   return parts.filter(Boolean).join("\n");

@@ -165,6 +165,13 @@ describe("appearanceStylesheet", () => {
     expect(activeTheme(prefs).css).toMatch(/^\.theme-light \{/);
   });
 
+  it("stops SVG transitions when Reduce motion is on so Mermaid can measure labels", () => {
+    const prefs = { ...DEFAULT_APPEARANCE, reduceMotion: true };
+    const css = appearanceStylesheet(activeTheme(prefs), prefs);
+    expect(css).toContain("transition-duration: 0.01ms !important");
+    expect(css).toContain("svg, svg * { transition: none !important; }");
+  });
+
   it("names the theme and its options, defaults included", () => {
     const prefs: AppearancePreferences = {
       ...DEFAULT_APPEARANCE,
