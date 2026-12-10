@@ -46,6 +46,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -1878,6 +1879,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/session", h.PinTaskSession)
 	})
 
+	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911).
+	// Accepts only Bearer personal access tokens (mul_) — never cookies or mat_
+	// task tokens — and dispatches solely to the curated internal domain router
+	// below with X-Actor-Source: mcp stamped server-side.
+	mcpService := publicmcp.New(publicmcp.Config{
+		Backend: newPublicMCPBackendRouter(h, queries),
+		AppURL:  appURLFromEnv(),
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.MCPAuth(queries, patCache))
+		r.Use(middleware.MCPRateLimit(rdb, envPositiveInt("RATE_LIMIT_PUBLIC_MCP", 120), time.Minute))
+		r.Handle("/mcp", mcpService)
+		r.Handle("/w/{slug}/mcp", mcpService)
+		r.Handle("/api/mcp", mcpService)
+		r.Handle("/api/w/{slug}/mcp", mcpService)
+	})
+
 	// Public Plugin Action API. This is the stable, globally versioned contract
 	// exposed on the Plugin API origin. It accepts only mpi_/mpc_ bearer tokens;
 	// browser sessions use the bridge group below and cannot cross this trust
@@ -3134,6 +3152,57 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 }
 
 // patResolver implements realtime.PATResolver using database queries.
+// newPublicMCPBackendRouter builds the strictly allowlisted in-process router
+// invoked by the public MCP gateway. Sensitive routes (billing, PAT minting,
+// agent secrets, member admin, destructive deletes) are intentionally absent.
+func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Handler {
+	r := chi.NewRouter()
+	r.Get("/api/workspaces", h.ListWorkspaces)
+
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.RequireWorkspaceMember(queries))
+
+		r.Route("/api/issues", func(r chi.Router) {
+			r.Get("/search", h.SearchIssues)
+			r.Get("/", h.ListIssues)
+			r.Post("/", h.CreateIssue)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetIssue)
+				r.Put("/", h.UpdateIssue)
+				r.Post("/description/edits", h.EditIssueDescription)
+				r.Get("/comments", h.ListComments)
+				r.Get("/pinned-comments", h.ListPinnedComments)
+				r.Post("/comments", h.CreateComment)
+			})
+		})
+
+		r.Route("/api/docs", func(r chi.Router) {
+			r.Use(h.PreferTrigger)
+			r.Get("/", h.ListDocTree)
+			r.Get("/search", h.SearchDocs)
+			r.Post("/", h.CreateDoc)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetDoc)
+				r.Patch("/", h.UpdateDoc)
+				r.Post("/edits", h.EditDoc)
+			})
+		})
+
+		r.Route("/api/projects", func(r chi.Router) {
+			r.Get("/search", h.SearchProjects)
+			r.Get("/", h.ListProjects)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetProject)
+				r.Get("/resources", h.ListProjectResources)
+			})
+		})
+
+		r.Get("/api/agents", h.ListAgents)
+		r.Get("/api/squads", h.ListSquads)
+	})
+	return r
+}
+
 // patCache is shared with the Auth and DaemonAuth middlewares so a token
 // revoke through any path invalidates the cache for all of them. Nil
 // cache is supported and degrades to direct DB lookups.
@@ -3143,10 +3212,20 @@ type patResolver struct {
 }
 
 func (pr *patResolver) ResolveToken(ctx context.Context, token string) (string, bool) {
+	return pr.ResolveTokenForWorkspace(ctx, token, "")
+}
+
+func (pr *patResolver) ResolveTokenForWorkspace(ctx context.Context, token, workspaceID string) (string, bool) {
 	hash := auth.HashToken(token)
 
-	if userID, ok := pr.cache.Get(ctx, hash); ok {
-		return userID, true
+	if entry, ok := pr.cache.GetEntry(ctx, hash); ok {
+		if !auth.PATAllowsREST(entry.Scopes) {
+			return "", false
+		}
+		if entry.WorkspaceID != "" && (workspaceID == "" || entry.WorkspaceID != workspaceID) {
+			return "", false
+		}
+		return entry.UserID, true
 	}
 
 	pat, err := pr.queries.GetPersonalAccessTokenByHash(ctx, hash)
@@ -3155,12 +3234,29 @@ func (pr *patResolver) ResolveToken(ctx context.Context, token string) (string, 
 	}
 
 	userID := util.UUIDToString(pat.UserID)
+	wsID := ""
+	if pat.WorkspaceID.Valid {
+		wsID = util.UUIDToString(pat.WorkspaceID)
+	}
+	entry := auth.CachedPAT{
+		UserID:      userID,
+		TokenPrefix: pat.TokenPrefix,
+		Scopes:      pat.Scopes,
+		WorkspaceID: wsID,
+	}
 
 	var expiresAt time.Time
 	if pat.ExpiresAt.Valid {
 		expiresAt = pat.ExpiresAt.Time
 	}
-	pr.cache.Set(ctx, hash, userID, auth.TTLForExpiry(time.Now(), expiresAt))
+	pr.cache.SetEntry(ctx, hash, entry, auth.TTLForExpiry(time.Now(), expiresAt))
+
+	if !auth.PATAllowsREST(pat.Scopes) {
+		return "", false
+	}
+	if wsID != "" && (workspaceID == "" || wsID != workspaceID) {
+		return "", false
+	}
 
 	// Cache miss = first WS auth in this TTL window. Refresh last_used_at;
 	// subsequent connects within the window skip the write.

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -28,12 +29,16 @@ const PATRenewThreshold = 7 * 24 * time.Hour
 const PATRenewExtension = 90 * 24 * time.Hour
 
 type PersonalAccessTokenResponse struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Prefix     string  `json:"token_prefix"`
-	ExpiresAt  *string `json:"expires_at"`
-	LastUsedAt *string `json:"last_used_at"`
-	CreatedAt  string  `json:"created_at"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Prefix        string   `json:"token_prefix"`
+	Scopes        []string `json:"scopes"`
+	WorkspaceID   *string  `json:"workspace_id"`
+	WorkspaceSlug *string  `json:"workspace_slug,omitempty"`
+	WorkspaceName *string  `json:"workspace_name,omitempty"`
+	ExpiresAt     *string  `json:"expires_at"`
+	LastUsedAt    *string  `json:"last_used_at"`
+	CreatedAt     string   `json:"created_at"`
 }
 
 type CreatePATResponse struct {
@@ -41,20 +46,38 @@ type CreatePATResponse struct {
 	Token string `json:"token"`
 }
 
-func patToResponse(pat db.PersonalAccessToken) PersonalAccessTokenResponse {
-	return PersonalAccessTokenResponse{
-		ID:         uuidToString(pat.ID),
-		Name:       pat.Name,
-		Prefix:     pat.TokenPrefix,
-		ExpiresAt:  timestampToPtr(pat.ExpiresAt),
-		LastUsedAt: timestampToPtr(pat.LastUsedAt),
-		CreatedAt:  timestampToString(pat.CreatedAt),
+type patWorkspaceMeta struct {
+	Slug string
+	Name string
+}
+
+func patToResponse(pat db.PersonalAccessToken, wsByID map[string]patWorkspaceMeta) PersonalAccessTokenResponse {
+	resp := PersonalAccessTokenResponse{
+		ID:          uuidToString(pat.ID),
+		Name:        pat.Name,
+		Prefix:      pat.TokenPrefix,
+		Scopes:      auth.EffectivePATScopes(pat.Scopes),
+		WorkspaceID: uuidToPtr(pat.WorkspaceID),
+		ExpiresAt:   timestampToPtr(pat.ExpiresAt),
+		LastUsedAt:  timestampToPtr(pat.LastUsedAt),
+		CreatedAt:   timestampToString(pat.CreatedAt),
 	}
+	if resp.WorkspaceID != nil {
+		if ws, ok := wsByID[*resp.WorkspaceID]; ok {
+			slug := ws.Slug
+			name := ws.Name
+			resp.WorkspaceSlug = &slug
+			resp.WorkspaceName = &name
+		}
+	}
+	return resp
 }
 
 type CreatePATRequest struct {
-	Name          string `json:"name"`
-	ExpiresInDays *int   `json:"expires_in_days"`
+	Name          string   `json:"name"`
+	ExpiresInDays *int     `json:"expires_in_days"`
+	Scopes        []string `json:"scopes,omitempty"`
+	WorkspaceID   *string  `json:"workspace_id,omitempty"`
 }
 
 // CreatePersonalAccessToken mints a PAT for the caller. Machine credentials
@@ -64,6 +87,10 @@ type CreatePATRequest struct {
 func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
+	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
+		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot create new personal access tokens")
 		return
 	}
 	userID, ok := requireUserID(w, r)
@@ -79,6 +106,36 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 	if req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
+	}
+
+	scopes, err := auth.NormalizePATScopes(req.Scopes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var boundWorkspaceID pgtype.UUID
+	wsByID := map[string]patWorkspaceMeta{}
+	if req.WorkspaceID != nil && strings.TrimSpace(*req.WorkspaceID) != "" {
+		wsUUID, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.WorkspaceID), "workspace_id")
+		if !ok {
+			return
+		}
+		if _, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+			UserID:      parseUUID(userID),
+			WorkspaceID: wsUUID,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusForbidden, "you are not a member of the requested workspace")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to verify workspace membership")
+			return
+		}
+		if ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID); err == nil {
+			wsByID[uuidToString(ws.ID)] = patWorkspaceMeta{Slug: ws.Slug, Name: ws.Name}
+		}
+		boundWorkspaceID = wsUUID
 	}
 
 	rawToken, err := auth.GeneratePATToken()
@@ -106,6 +163,8 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		TokenHash:   auth.HashToken(rawToken),
 		TokenPrefix: prefix,
 		ExpiresAt:   expiresAt,
+		Scopes:      scopes,
+		WorkspaceID: boundWorkspaceID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create token")
@@ -113,7 +172,7 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 	}
 
 	writeJSON(w, http.StatusCreated, CreatePATResponse{
-		PersonalAccessTokenResponse: patToResponse(pat),
+		PersonalAccessTokenResponse: patToResponse(pat, wsByID),
 		Token:                       rawToken,
 	})
 }
@@ -130,9 +189,25 @@ func (h *Handler) ListPersonalAccessTokens(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	wsByID := map[string]patWorkspaceMeta{}
+	hasBoundWS := false
+	for _, pat := range pats {
+		if pat.WorkspaceID.Valid {
+			hasBoundWS = true
+			break
+		}
+	}
+	if hasBoundWS {
+		if workspaces, err := h.Queries.ListWorkspaces(r.Context(), parseUUID(userID)); err == nil {
+			for _, ws := range workspaces {
+				wsByID[uuidToString(ws.ID)] = patWorkspaceMeta{Slug: ws.Slug, Name: ws.Name}
+			}
+		}
+	}
+
 	resp := make([]PersonalAccessTokenResponse, len(pats))
 	for i, pat := range pats {
-		resp[i] = patToResponse(pat)
+		resp[i] = patToResponse(pat, wsByID)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -699,7 +699,8 @@
       "code": "코드",
       "channels": "메신저",
       "workflows": "워크플로",
-      "voice_input": "음성 입력"
+      "voice_input": "음성 입력",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "개인",
@@ -2404,5 +2405,45 @@
     "cancel": "취소",
     "toast_joined": "{{title}}에 참여했습니다",
     "toast_failed": "프로젝트에 참여하지 못했습니다."
+  },
+  "multica_mcp": {
+    "description": "Claude Code, Codex, Cursor 또는 기타 MCP 클라이언트를 이 워크스페이스에 연결합니다.",
+    "connect_title": "연결",
+    "connected_title": "연결된 클라이언트",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "권한",
+    "access": {
+      "rw": "읽기 및 쓰기",
+      "ro": "읽기 전용"
+    },
+    "connect_action": "연결",
+    "copy": "복사",
+    "copy_url": "URL 복사",
+    "copied": "복사됨",
+    "add_to_cursor": "Cursor에 추가",
+    "cli_note": "로컬 multica login 세션을 사용하므로 별도 키가 필요하지 않습니다.",
+    "shown_once_note": "한 번만 표시됩니다 — 지금 복사하거나 언제든 아래에서 연결을 해제하세요.",
+    "empty": "연결된 외부 클라이언트가 아직 없습니다.",
+    "load_failed": "연결된 클라이언트를 불러오지 못했습니다. 페이지를 새로고침해 다시 시도하세요.",
+    "all_workspaces": "모든 워크스페이스",
+    "last_used_with_date": "마지막 사용: {{date}}",
+    "last_used_never": "사용 기록 없음",
+    "disconnect": "연결 해제",
+    "disconnect_dialog": {
+      "title": "클라이언트 연결을 해제할까요?",
+      "description": "{{name}}의 Multica MCP 액세스 권한이 즉시 해제됩니다.",
+      "cancel": "취소",
+      "confirm": "연결 해제"
+    },
+    "toast_load_failed": "연결된 클라이언트를 불러오지 못했습니다",
+    "toast_connect_failed": "클라이언트 연결에 실패했습니다",
+    "toast_disconnected": "연결이 해제되었습니다",
+    "toast_disconnect_failed": "연결 해제에 실패했습니다"
   }
 }

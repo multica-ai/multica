@@ -705,7 +705,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -2426,5 +2427,45 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "multica_mcp": {
+    "description": "Connect Claude Code, Codex, Cursor, or any MCP client to this workspace.",
+    "connect_title": "Connect",
+    "connected_title": "Connected clients",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Read & write",
+      "ro": "Read-only"
+    },
+    "connect_action": "Connect",
+    "copy": "Copy",
+    "copy_url": "Copy URL",
+    "copied": "Copied",
+    "add_to_cursor": "Add to Cursor",
+    "cli_note": "Uses your local multica login session — no key required.",
+    "shown_once_note": "Shown once — copy now, or disconnect below anytime.",
+    "empty": "No external clients connected yet.",
+    "load_failed": "Could not load connected clients. Reload the page to try again.",
+    "all_workspaces": "All workspaces",
+    "last_used_with_date": "Last used {{date}}",
+    "last_used_never": "Never used",
+    "disconnect": "Disconnect",
+    "disconnect_dialog": {
+      "title": "Disconnect client?",
+      "description": "{{name}} will immediately lose access to Multica MCP.",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
+    },
+    "toast_load_failed": "Failed to load connected clients",
+    "toast_connect_failed": "Failed to connect client",
+    "toast_disconnected": "Client disconnected",
+    "toast_disconnect_failed": "Failed to disconnect client"
   }
 }

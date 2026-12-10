@@ -319,6 +319,29 @@ describe("runtimeRewriteDestination", () => {
       }),
     ).toBe("http://backend:8080/collab");
   });
+
+  it("maps public MCP paths to the runtime API origin", () => {
+    expect(
+      runtimeRewriteDestination("/mcp", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBe("http://backend:8080/mcp");
+    expect(
+      runtimeRewriteDestination("/w/acme/mcp", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBe("http://backend:8080/w/acme/mcp");
+    expect(
+      runtimeRewriteDestination("/w/acme/other", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBeUndefined();
+    expect(
+      runtimeRewriteDestination("/w/acme/sub/mcp", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("dev-only fallbacks", () => {

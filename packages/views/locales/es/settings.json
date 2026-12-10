@@ -705,7 +705,8 @@
       "channels": "Mensajería",
       "code": "Código",
       "workflows": "Flujos de trabajo",
-      "voice_input": "Entrada de voz"
+      "voice_input": "Entrada de voz",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -2426,5 +2427,45 @@
     "cancel": "Cancelar",
     "toast_joined": "Te uniste a {{title}}",
     "toast_failed": "No se pudo unir al proyecto."
+  },
+  "multica_mcp": {
+    "description": "Conecta Claude Code, Codex, Cursor o cualquier cliente MCP a este espacio de trabajo.",
+    "connect_title": "Conectar",
+    "connected_title": "Clientes conectados",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permiso",
+    "access": {
+      "rw": "Lectura y escritura",
+      "ro": "Solo lectura"
+    },
+    "connect_action": "Conectar",
+    "copy": "Copiar",
+    "copy_url": "Copiar URL",
+    "copied": "Copiado",
+    "add_to_cursor": "Añadir a Cursor",
+    "cli_note": "Usa tu sesión local de multica login, sin clave adicional.",
+    "shown_once_note": "Se muestra una sola vez — cópialo ahora o desconéctalo abajo cuando quieras.",
+    "empty": "Aún no hay clientes externos conectados.",
+    "load_failed": "No se pudieron cargar los clientes conectados. Recarga la página e inténtalo de nuevo.",
+    "all_workspaces": "Todos los espacios de trabajo",
+    "last_used_with_date": "Último uso el {{date}}",
+    "last_used_never": "Nunca usado",
+    "disconnect": "Desconectar",
+    "disconnect_dialog": {
+      "title": "¿Desconectar cliente?",
+      "description": "{{name}} perderá inmediatamente el acceso a Multica MCP.",
+      "cancel": "Cancelar",
+      "confirm": "Desconectar"
+    },
+    "toast_load_failed": "No se pudieron cargar los clientes conectados",
+    "toast_connect_failed": "No se pudo conectar el cliente",
+    "toast_disconnected": "Cliente desconectado",
+    "toast_disconnect_failed": "No se pudo desconectar el cliente"
   }
 }

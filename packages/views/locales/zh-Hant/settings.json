@@ -699,7 +699,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -2404,5 +2405,45 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "multica_mcp": {
+    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "connect_title": "連線用戶端",
+    "connected_title": "已連線的用戶端",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "權限",
+    "access": {
+      "rw": "讀寫",
+      "ro": "唯讀"
+    },
+    "connect_action": "產生設定",
+    "copy": "複製",
+    "copy_url": "複製 URL",
+    "copied": "已複製",
+    "add_to_cursor": "加入 Cursor",
+    "cli_note": "沿用本機 multica login 登入狀態，無需額外金鑰。",
+    "shown_once_note": "僅顯示一次，請立即複製；隨時可在下方中斷連線。",
+    "empty": "尚未連線外部用戶端。",
+    "load_failed": "無法載入已連線的用戶端，請重新整理頁面再試。",
+    "all_workspaces": "所有工作區",
+    "last_used_with_date": "最後使用於 {{date}}",
+    "last_used_never": "尚未使用",
+    "disconnect": "中斷連線",
+    "disconnect_dialog": {
+      "title": "中斷用戶端連線？",
+      "description": "{{name}} 將立即失去 Multica MCP 存取權限。",
+      "cancel": "取消",
+      "confirm": "中斷連線"
+    },
+    "toast_load_failed": "載入已連線的用戶端失敗",
+    "toast_connect_failed": "產生連線設定失敗",
+    "toast_disconnected": "已中斷連線",
+    "toast_disconnect_failed": "中斷連線失敗"
   }
 }

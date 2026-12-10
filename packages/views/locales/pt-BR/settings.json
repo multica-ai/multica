@@ -705,7 +705,8 @@
       "code": "Código",
       "channels": "Mensageria",
       "workflows": "Fluxos de trabalho",
-      "voice_input": "Entrada de voz"
+      "voice_input": "Entrada de voz",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Pessoal",
@@ -2426,5 +2427,45 @@
     "cancel": "Cancelar",
     "toast_joined": "Você entrou em {{title}}",
     "toast_failed": "Não foi possível entrar no projeto."
+  },
+  "multica_mcp": {
+    "description": "Conecte Claude Code, Codex, Cursor ou qualquer cliente MCP a este workspace.",
+    "connect_title": "Conectar",
+    "connected_title": "Clientes conectados",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permissão",
+    "access": {
+      "rw": "Leitura e escrita",
+      "ro": "Somente leitura"
+    },
+    "connect_action": "Conectar",
+    "copy": "Copiar",
+    "copy_url": "Copiar URL",
+    "copied": "Copiado",
+    "add_to_cursor": "Adicionar ao Cursor",
+    "cli_note": "Usa sua sessão local do multica login — nenhuma chave necessária.",
+    "shown_once_note": "Exibido uma vez — copie agora ou desconecte abaixo quando quiser.",
+    "empty": "Nenhum cliente externo conectado ainda.",
+    "load_failed": "Não foi possível carregar os clientes conectados. Recarregue a página para tentar novamente.",
+    "all_workspaces": "Todos os workspaces",
+    "last_used_with_date": "Último uso em {{date}}",
+    "last_used_never": "Nunca usado",
+    "disconnect": "Desconectar",
+    "disconnect_dialog": {
+      "title": "Desconectar cliente?",
+      "description": "{{name}} perderá imediatamente o acesso ao Multica MCP.",
+      "cancel": "Cancelar",
+      "confirm": "Desconectar"
+    },
+    "toast_load_failed": "Falha ao carregar clientes conectados",
+    "toast_connect_failed": "Falha ao conectar cliente",
+    "toast_disconnected": "Cliente desconectado",
+    "toast_disconnect_failed": "Falha ao desconectar cliente"
   }
 }

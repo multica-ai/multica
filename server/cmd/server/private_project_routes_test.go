@@ -133,6 +133,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"groups/{conversationId}":        {why: "a DingTalk group"},
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
+	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each

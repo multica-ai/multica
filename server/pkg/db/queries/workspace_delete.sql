@@ -867,3 +867,10 @@ deleted_share_links AS (
 )
 DELETE FROM workspace_invitation
 WHERE workspace_invitation.workspace_id = $1;
+
+-- name: DeleteWorkspacePersonalAccessTokens :many
+-- Delete PATs pinned to the deleted workspace (leaving global PATs with
+-- workspace_id IS NULL untouched) and return their hashes for cache eviction.
+DELETE FROM personal_access_token
+WHERE workspace_id = $1
+RETURNING token_hash;

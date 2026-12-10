@@ -717,7 +717,8 @@
       "code": "Код",
       "channels": "Мессенджеры",
       "workflows": "Рабочие процессы",
-      "voice_input": "Голосовой ввод"
+      "voice_input": "Голосовой ввод",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Личное",
@@ -2470,5 +2471,45 @@
     "cancel": "Отмена",
     "toast_joined": "Вы присоединились к {{title}}",
     "toast_failed": "Не удалось присоединиться к проекту."
+  },
+  "multica_mcp": {
+    "description": "Подключите Claude Code, Codex, Cursor или любой MCP-клиент к этому рабочему пространству.",
+    "connect_title": "Подключение",
+    "connected_title": "Подключённые клиенты",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Доступ",
+    "access": {
+      "rw": "Чтение и запись",
+      "ro": "Только чтение"
+    },
+    "connect_action": "Подключить",
+    "copy": "Копировать",
+    "copy_url": "Копировать URL",
+    "copied": "Скопировано",
+    "add_to_cursor": "Добавить в Cursor",
+    "cli_note": "Использует локальную сессию multica login — ключ не требуется.",
+    "shown_once_note": "Показывается один раз — скопируйте сейчас или отключите клиент ниже в любой момент.",
+    "empty": "Внешние клиенты ещё не подключены.",
+    "load_failed": "Не удалось загрузить подключённые клиенты. Обновите страницу и повторите попытку.",
+    "all_workspaces": "Все рабочие пространства",
+    "last_used_with_date": "Последнее использование: {{date}}",
+    "last_used_never": "Не использовался",
+    "disconnect": "Отключить",
+    "disconnect_dialog": {
+      "title": "Отключить клиент?",
+      "description": "{{name}} сразу потеряет доступ к Multica MCP.",
+      "cancel": "Отмена",
+      "confirm": "Отключить"
+    },
+    "toast_load_failed": "Не удалось загрузить подключённые клиенты",
+    "toast_connect_failed": "Не удалось подключить клиент",
+    "toast_disconnected": "Клиент отключён",
+    "toast_disconnect_failed": "Не удалось отключить клиент"
   }
 }

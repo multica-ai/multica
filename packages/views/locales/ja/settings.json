@@ -699,7 +699,8 @@
       "code": "コード",
       "channels": "メッセージング",
       "workflows": "ワークフロー",
-      "voice_input": "音声入力"
+      "voice_input": "音声入力",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -2404,5 +2405,45 @@
     "cancel": "キャンセル",
     "toast_joined": "{{title}} に参加しました",
     "toast_failed": "プロジェクトに参加できませんでした。"
+  },
+  "multica_mcp": {
+    "description": "Claude Code、Codex、Cursor などの MCP クライアントをこのワークスペースに接続します。",
+    "connect_title": "接続",
+    "connected_title": "接続済みクライアント",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "権限",
+    "access": {
+      "rw": "読み書き",
+      "ro": "読み取り専用"
+    },
+    "connect_action": "接続する",
+    "copy": "コピー",
+    "copy_url": "URL をコピー",
+    "copied": "コピーしました",
+    "add_to_cursor": "Cursor に追加",
+    "cli_note": "ローカルの multica login セッションを使用するためキーは不要です。",
+    "shown_once_note": "一度だけ表示されます。今すぐコピーするか、いつでも下で接続解除できます。",
+    "empty": "接続済みの外部クライアントはまだありません。",
+    "load_failed": "接続済みクライアントを読み込めませんでした。ページを再読み込みしてください。",
+    "all_workspaces": "すべてのワークスペース",
+    "last_used_with_date": "最終使用: {{date}}",
+    "last_used_never": "未使用",
+    "disconnect": "接続解除",
+    "disconnect_dialog": {
+      "title": "クライアントの接続を解除しますか？",
+      "description": "{{name}} は Multica MCP へのアクセス権を直ちに失います。",
+      "cancel": "キャンセル",
+      "confirm": "接続解除"
+    },
+    "toast_load_failed": "接続済みクライアントの読み込みに失敗しました",
+    "toast_connect_failed": "クライアントの接続に失敗しました",
+    "toast_disconnected": "接続を解除しました",
+    "toast_disconnect_failed": "接続解除に失敗しました"
   }
 }

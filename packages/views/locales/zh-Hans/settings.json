@@ -699,7 +699,8 @@
       "code": "代码",
       "channels": "消息渠道",
       "workflows": "工作流",
-      "voice_input": "语音输入"
+      "voice_input": "语音输入",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "个人",
@@ -2404,5 +2405,45 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入项目失败。"
+  },
+  "multica_mcp": {
+    "description": "将 Claude Code、Codex、Cursor 或其他 MCP 客户端连接到当前工作区。",
+    "connect_title": "连接客户端",
+    "connected_title": "已连接的客户端",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "权限",
+    "access": {
+      "rw": "读写",
+      "ro": "只读"
+    },
+    "connect_action": "生成配置",
+    "copy": "复制",
+    "copy_url": "复制 URL",
+    "copied": "已复制",
+    "add_to_cursor": "添加到 Cursor",
+    "cli_note": "复用本机 multica login 登录态，无需额外密钥。",
+    "shown_once_note": "仅展示一次，请立即复制；随时可在下方断开连接。",
+    "empty": "尚未连接外部客户端。",
+    "load_failed": "无法加载已连接的客户端，请刷新页面重试。",
+    "all_workspaces": "全部工作区",
+    "last_used_with_date": "最近使用于 {{date}}",
+    "last_used_never": "尚未使用",
+    "disconnect": "断开",
+    "disconnect_dialog": {
+      "title": "断开客户端连接？",
+      "description": "{{name}} 将立即失去 Multica MCP 访问权限。",
+      "cancel": "取消",
+      "confirm": "断开"
+    },
+    "toast_load_failed": "加载已连接的客户端失败",
+    "toast_connect_failed": "生成连接配置失败",
+    "toast_disconnected": "已断开连接",
+    "toast_disconnect_failed": "断开连接失败"
   }
 }

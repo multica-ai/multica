@@ -705,7 +705,8 @@
       "code": "Code",
       "channels": "Messagerie",
       "workflows": "Workflows",
-      "voice_input": "Saisie vocale"
+      "voice_input": "Saisie vocale",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personnel",
@@ -2426,5 +2427,45 @@
     "cancel": "Annuler",
     "toast_joined": "Vous avez rejoint {{title}}",
     "toast_failed": "Impossible de rejoindre le projet."
+  },
+  "multica_mcp": {
+    "description": "Connectez Claude Code, Codex, Cursor ou tout client MCP à cet espace de travail.",
+    "connect_title": "Connecter",
+    "connected_title": "Clients connectés",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Lecture et écriture",
+      "ro": "Lecture seule"
+    },
+    "connect_action": "Connecter",
+    "copy": "Copier",
+    "copy_url": "Copier l’URL",
+    "copied": "Copié",
+    "add_to_cursor": "Ajouter à Cursor",
+    "cli_note": "Utilise votre session locale multica login — aucune clé requise.",
+    "shown_once_note": "Affiché une seule fois — copiez-le maintenant ou déconnectez-le ci-dessous à tout moment.",
+    "empty": "Aucun client externe connecté pour le moment.",
+    "load_failed": "Impossible de charger les clients connectés. Rechargez la page pour réessayer.",
+    "all_workspaces": "Tous les espaces de travail",
+    "last_used_with_date": "Dernière utilisation le {{date}}",
+    "last_used_never": "Jamais utilisé",
+    "disconnect": "Déconnecter",
+    "disconnect_dialog": {
+      "title": "Déconnecter le client ?",
+      "description": "{{name}} perdra immédiatement l’accès à Multica MCP.",
+      "cancel": "Annuler",
+      "confirm": "Déconnecter"
+    },
+    "toast_load_failed": "Impossible de charger les clients connectés",
+    "toast_connect_failed": "Impossible de connecter le client",
+    "toast_disconnected": "Client déconnecté",
+    "toast_disconnect_failed": "Impossible de déconnecter le client"
   }
 }

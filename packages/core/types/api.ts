@@ -675,10 +675,16 @@ export interface UpdateMemberRequest {
 }
 
 // Personal Access Tokens
+export type PersonalAccessTokenScope = "full" | "mcp:read" | "mcp:write";
+
 export interface PersonalAccessToken {
   id: string;
   name: string;
   token_prefix: string;
+  scopes?: PersonalAccessTokenScope[];
+  workspace_id?: string | null;
+  workspace_slug?: string | null;
+  workspace_name?: string | null;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;
@@ -687,6 +693,8 @@ export interface PersonalAccessToken {
 export interface CreatePersonalAccessTokenRequest {
   name: string;
   expires_in_days?: number;
+  scopes?: PersonalAccessTokenScope[];
+  workspace_id?: string | null;
 }
 
 export interface CreatePersonalAccessTokenResponse extends PersonalAccessToken {

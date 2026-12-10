@@ -46,6 +46,11 @@ import { SettingsSection, SettingsTab } from "./settings-layout";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
 
+export function isMcpOnlyToken(token: Pick<PersonalAccessToken, "scopes">): boolean {
+  const scopes = token.scopes;
+  return Array.isArray(scopes) && scopes.length > 0 && !scopes.includes("full");
+}
+
 interface RevealedToken {
   id: string;
   value: string;
@@ -347,7 +352,7 @@ export function TokensTab() {
   const loadTokens = useCallback(async () => {
     try {
       const list = await api.listPersonalAccessTokens();
-      setTokens(list);
+      setTokens(list.filter((item) => !isMcpOnlyToken(item)));
       setTokensLoadFailed(false);
     } catch (e) {
       setTokensLoadFailed(true);
