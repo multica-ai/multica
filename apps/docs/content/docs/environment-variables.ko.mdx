@@ -448,6 +448,7 @@ multica config show
 | `disable_auto_update` | 환경을 따름 | `true`는 자동 업데이트를 끔. `false`는 로컬 덮어쓰기를 지우고 환경 변수 또는 기본값으로 복귀 |
 | `auto_update_check_interval` | `6h` | 업데이트 확인 간격 |
 | `disable_auto_reload` | 환경을 따름 | `true`는 디스크에서 교체된 바이너리 추적을 끔. `false`는 로컬 덮어쓰기를 지움. `disable_auto_update`와 별도로 해석됨 |
+| `disable_tls_mlkem` | `false` | `true`는 TLS 핸드셰이크에서 포스트 양자 키 공유를 뺌. 큰 핸드셰이크를 버리는 네트워크용. [문제 해결](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout) 참고. `tlsmlkem`을 설정한 `GODEBUG`가 우선함 |
 | `daemon_log_max_size_mb` | `20` | `daemon.log`를 순환할 크기(MB). [데몬 로그](#daemon-logs) 참고 |
 | `daemon_log_max_backups` | `5` | 보관할 순환 파일의 최대 개수 |
 | `daemon_log_max_age_days` | `30` | 순환 파일을 보관할 일수 |
