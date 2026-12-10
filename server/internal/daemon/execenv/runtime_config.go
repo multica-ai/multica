@@ -125,15 +125,27 @@ func formatProjectResource(r ProjectResourceForEnv) string {
 	switch r.ResourceType {
 	case "github_repo":
 		var payload struct {
-			URL               string `json:"url"`
-			DefaultBranchHint string `json:"default_branch_hint,omitempty"`
-			Ref               string `json:"ref,omitempty"`
+			URL               string   `json:"url"`
+			DefaultBranchHint string   `json:"default_branch_hint,omitempty"`
+			Ref               string   `json:"ref,omitempty"`
+			SparsePaths       []string `json:"sparse_paths,omitempty"`
 		}
 		_ = json.Unmarshal(r.ResourceRef, &payload)
 		out := fmt.Sprintf("**GitHub repo**: %s", payload.URL)
-		details := make([]string, 0, 2)
+		details := make([]string, 0, 3)
 		if payload.Ref != "" {
 			details = append(details, fmt.Sprintf("checkout ref: `%s`", payload.Ref))
+		}
+		if len(payload.SparsePaths) > 0 {
+			quoted := make([]string, 0, len(payload.SparsePaths))
+			for _, p := range payload.SparsePaths {
+				if p = strings.TrimSpace(p); p != "" {
+					quoted = append(quoted, "`"+p+"`")
+				}
+			}
+			if len(quoted) > 0 {
+				details = append(details, "sparse paths: "+strings.Join(quoted, ", "))
+			}
 		}
 		if payload.DefaultBranchHint != "" {
 			details = append(details, fmt.Sprintf("default branch hint: `%s`", payload.DefaultBranchHint))

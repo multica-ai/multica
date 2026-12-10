@@ -123,9 +123,12 @@ These stay instant:
 
 | Need | Use | Where |
 | --- | --- | --- |
-| Durations and curves | `UI_MOTION_DURATION`, `UI_EASE_OUT`, `UI_EASE_IN`, `UI_INDICATOR_SPRING` (selected-state indicators) | `packages/ui/lib/motion.ts` |
+| Durations and curves | `UI_MOTION_DURATION`, `UI_EASE_OUT`, `UI_EASE_IN`, `UI_INDICATOR_SPRING`, `UI_SPRING_SNAPPY`, `UI_SPRING_PANEL`, `UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
+| Reduced motion inside `@multica/ui` | `ReducedMotionProvider`, `useUIReducedMotion` (wired by `MotionProvider`) | `packages/ui/lib/reduced-motion.tsx` |
 | Overlay enter and exit | The overlay components; Dialog's `--dialog-*` tokens | `packages/ui/components/ui/`, `packages/ui/styles/tokens.css` |
 | Expand and collapse inside a `Collapsible` | `CollapsibleContent` | `packages/ui/components/ui/collapsible.tsx` |
+| Expand and collapse inside an `Accordion` | `AccordionPanel` (`animated={false}` for virtualized lists) | `packages/ui/components/ui/accordion.tsx` |
+| Smooth container height (multi-step dialogs, async banners) | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | Expand and collapse driven by an `open` prop (panel sections, tree rows, object page groups) | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue drag lift and drop settle (board, list, swimlanes) | `ISSUE_DRAG_OVERLAY_CLASS`, `createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
 | motion container that clips only while it resizes, and leaves without taking input | `PanelDisclosure`, `ChatBarChip` | `packages/views/layout/panel-nav.tsx`, `packages/views/chat/components/chat-bar.tsx` |
@@ -139,6 +142,7 @@ These stay instant:
 | Next and previous detail | `.animate-inbox-enter-next`, `-prev`, `-fade` | `packages/ui/styles/base.css` |
 | Live arrivals in virtualized lists | `useNewRunIds`, `useRunCommentMotion`, `useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | Changing numbers | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
+| Circular progress | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | Copy confirmation | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
 | Spinning icon | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | Loading placeholder | `.animate-skeleton` | `packages/ui/styles/base.css` |

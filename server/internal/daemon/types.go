@@ -38,9 +38,10 @@ type Runtime struct {
 
 // RepoData holds repository information from the workspace.
 type RepoData struct {
-	URL         string `json:"url"`
-	Description string `json:"description,omitempty"`
-	Ref         string `json:"ref,omitempty"`
+	URL         string   `json:"url"`
+	Description string   `json:"description,omitempty"`
+	Ref         string   `json:"ref,omitempty"`
+	SparsePaths []string `json:"sparse_paths,omitempty"`
 }
 
 // ProjectResourceData mirrors handler.ProjectResourceData — a single project
@@ -210,6 +211,15 @@ type Task struct {
 	InitiatorID    string `json:"initiator_id,omitempty"`
 	InitiatorName  string `json:"initiator_name,omitempty"`
 	InitiatorEmail string `json:"initiator_email,omitempty"`
+	// Agent Git identity fields (MUL-10855). Omitted by older servers.
+	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
+	AccountableUserID    string `json:"accountable_user_id,omitempty"`
+	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
+	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
+	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`
+	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
+	GitHubBotName        string `json:"github_bot_name,omitempty"`
+	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 	// AuthToken is the task-scoped credential the server mints at claim time.
 	// The daemon injects it into the spawned agent as MULTICA_TOKEN so the
 	// agent never sees the daemon's own (often workspace-owner) credential.

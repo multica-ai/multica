@@ -717,7 +717,8 @@
       "code": "Код",
       "channels": "Мессенджеры",
       "workflows": "Рабочие процессы",
-      "voice_input": "Голосовой ввод"
+      "voice_input": "Голосовой ввод",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Личное",
@@ -1016,6 +1017,38 @@
         "submit": "Удалить аккаунт навсегда",
         "deleting": "Удаление..."
       }
+    },
+    "git_identity": {
+      "section_title": "Идентификация Git",
+      "section_description": "Используется для указания вас соавтором коммитов и ссылки на аккаунт GitHub, когда агенты создают коммиты или PR от вашего имени.",
+      "github_label": "GitHub",
+      "status_connected": "Подключено",
+      "status_not_connected": "Не подключено",
+      "github_connect_hint": "Подключите для автоматической синхронизации логина и noreply-почты GitHub, чтобы коммиты учитывались в вашем вкладе.",
+      "github_connect": "Подключить GitHub",
+      "github_connecting": "Открытие...",
+      "github_sync": "Синхронизировать",
+      "github_disconnect": "Отключить",
+      "github_disconnecting": "Отключение...",
+      "co_author_label": "Подпись соавтора коммита",
+      "customize": "Настроить",
+      "done_customizing": "Готово",
+      "manual_label": "Ручная настройка подписи",
+      "manual_hint": "Используете GitLab, собственный Git или не хотите связывать GitHub? Укажите имя и email вручную.",
+      "manual_action": "Настроить",
+      "git_name_label": "Имя для Git-коммитов",
+      "git_name_hint": "Отображаемое имя в строке Co-authored-by.",
+      "git_name_placeholder": "Ваше имя",
+      "git_email_label": "Email для Git-коммитов",
+      "git_email_hint": "Укажите email, привязанный к вашему Git-хостингу. Email входа в Multica не используется автоматически.",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "Предпросмотр подписи",
+      "toast_connected": "Аккаунт GitHub привязан",
+      "toast_disconnected": "Аккаунт GitHub отвязан",
+      "toast_connect_failed": "Не удалось привязать аккаунт GitHub",
+      "toast_disconnect_failed": "Не удалось отвязать аккаунт GitHub",
+      "toast_not_configured": "Интеграция GitHub не настроена в этом развертывании",
+      "toast_save_failed": "Не удалось сохранить данные Git"
     }
   },
   "notifications": {
@@ -1267,7 +1300,8 @@
       "bad_workspace": "Рабочее пространство для подключения не найдено. Откройте нужное пространство и повторите попытку в Настройки → Код.",
       "verification_failed": "Не удалось проверить ваш доступ к установке GitHub. Повторите попытку; если ошибка повторяется, попросите оператора Multica проверить настройки GitHub App.",
       "persist_failed": "Не удалось сохранить подключение GitHub. Повторите попытку в Настройки → Код; если ошибка повторяется, обратитесь к оператору Multica."
-    }
+    },
+    "feature_co_author_bot_description": "В режиме управляемого бота агент является автором коммита и добавляет инициатора в Co-authored-by (пропускается без привязки и в автономных задачах)."
   },
   "vcs": {
     "section_title": "Git (self-hosted)",
@@ -1597,6 +1631,8 @@
       "auto_start_description": "Автоматически запускать локальный демон при открытии Multica Desktop",
       "auto_stop_title": "Автоостановка при выходе",
       "auto_stop_description": "Останавливать демон при закрытии Desktop.",
+      "show_tray_task_count_title": "Показывать число активных задач в строке меню",
+      "show_tray_task_count_description": "Отображать текущее число локальных задач рядом со значком в строке меню.",
       "cli_status": "Статус CLI",
       "cli_checking": "Проверка…",
       "cli_installed": "CLI multica установлен и доступен в PATH.",
@@ -1682,6 +1718,48 @@
       "reload": "Перезагрузить",
       "close_window": "Закрыть окно",
       "unknown_route_error": "Неизвестная ошибка маршрута"
+    },
+    "storage": {
+      "title": "Хранилище",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "Обновить",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "Все",
+      "filter_cleanable": "Можно очистить",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "Отмена",
+      "confirm_cleanup": "Очистить",
+      "confirm_delete": "Удалить",
+      "confirm_force_delete": "Удалить всё равно",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -1847,7 +1925,22 @@
   "code": {
     "hosting_title": "Хостинг кода",
     "pr_linking_title": "Pull request'ы и задачи",
-    "github_actions": "GitHub Actions"
+    "github_actions": "GitHub Actions",
+    "agent_git_identity": {
+      "section_title": "Идентификация Git для агентов",
+      "section_description": "Выберите, от чьего имени агенты отправляют код и открывают PR. Существующие рабочие пространства сохраняют режим совместимости до переключения.",
+      "bot_label": "Управляемый бот (multica[bot])",
+      "bot_badge": "Рекомендуется",
+      "bot_description": "Подключенные репозитории используют multica[bot] локально и в облаке. Автором коммита является агент, а инициатор добавляется в Co-authored-by.",
+      "host_label": "Локальная конфигурация узла",
+      "host_badge": "Совместимость",
+      "host_description": "Сохраняет прежнее поведение с локальной конфигурацией Git и учетными данными машины. Удобно на время обновления правил CLA или ревью.",
+      "upgrade_title": "Перейти на управляемого бота",
+      "upgrade_description": "Унифицируйте локальную и облачную работу Git через multica[bot], чтобы избежать ошибок авторства на общих узлах. Вернуться можно в любой момент.",
+      "upgrade_action": "Переключить",
+      "toast_updated": "Режим идентификации Git обновлен",
+      "toast_failed": "Не удалось обновить режим идентификации Git"
+    }
   },
   "channels": {
     "breadcrumb": "Хлебные крошки",
@@ -2378,5 +2471,132 @@
     "cancel": "Отмена",
     "toast_joined": "Вы присоединились к {{title}}",
     "toast_failed": "Не удалось присоединиться к проекту."
+  },
+  "multica_mcp": {
+    "description": "Подключите любой MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai или собственный harness) к этому рабочему пространству.",
+    "connect_title": "Подключение",
+    "connected_title": "Подключённые клиенты",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "Общий JSON"
+    },
+    "access_label": "Доступ",
+    "access": {
+      "rw": "Чтение и запись",
+      "ro": "Только чтение"
+    },
+    "connect_action": "Подключить",
+    "copy": "Копировать",
+    "copy_url": "Копировать URL",
+    "copied": "Скопировано",
+    "add_to_cursor": "Добавить в Cursor",
+    "cli_note": "Использует локальную сессию multica login — ключ не требуется.",
+    "shown_once_note": "Показывается один раз — скопируйте сейчас или отключите клиент ниже в любой момент.",
+    "empty": "Внешние клиенты ещё не подключены.",
+    "load_failed": "Не удалось загрузить подключённые клиенты. Обновите страницу и повторите попытку.",
+    "all_workspaces": "Все рабочие пространства",
+    "last_used_with_date": "Последнее использование: {{date}}",
+    "last_used_never": "Не использовался",
+    "disconnect": "Отключить",
+    "disconnect_dialog": {
+      "title": "Отключить клиент?",
+      "description": "{{name}} сразу потеряет доступ к Multica MCP.",
+      "cancel": "Отмена",
+      "confirm": "Отключить"
+    },
+    "toast_load_failed": "Не удалось загрузить подключённые клиенты",
+    "toast_connect_failed": "Не удалось подключить клиент",
+    "toast_disconnected": "Клиент отключён",
+    "toast_disconnect_failed": "Не удалось отключить клиент",
+    "connect_description": "Подключение по стандарту MCP OAuth 2.1 — подтвердите доступ в браузере без статических ключей.",
+    "oauth_badge": "OAuth 2.1 · Без ключа",
+    "oauth_hint": {
+      "claude": "Выполните /mcp после добавления — в браузере откроется страница подтверждения Multica.",
+      "codex": "Вставьте в ~/.codex/config.toml и подтвердите вход в браузере.",
+      "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
+      "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1.",
+      "json": "Подходит для OpenCode, Windsurf, Cline, Cursor, Claude Desktop и любых клиентов со стандартным JSON mcpServers."
+    },
+    "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
+    "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Статический токен"
+    },
+    "views": {
+      "connect": "Подключения",
+      "logs": "Журнал"
+    },
+    "logs": {
+      "filter_label": "Фильтр журнала MCP",
+      "filters": {
+        "all": "Все",
+        "write": "Запись",
+        "failed": "Ошибки"
+      },
+      "client_filter_label": "Фильтр по клиенту",
+      "all_clients": "Все клиенты",
+      "refresh": "Обновить",
+      "retry": "Повторить",
+      "load_more": "Загрузить ещё",
+      "empty": "В этом рабочем пространстве ещё нет вызовов внешнего MCP.",
+      "load_failed": "Не удалось загрузить журнал MCP. Попробуйте снова.",
+      "unknown_client": "Внешний MCP",
+      "focused_comment_notice": "Журнал MCP для комментария #{{id}}",
+      "show_all": "Показать все",
+      "target_comment": "Комментарий",
+      "target_comment_suffix": "· Комментарий",
+      "kind": {
+        "read": "Чтение",
+        "write": "Запись"
+      },
+      "status": {
+        "ok": "Успешно",
+        "error": "Ошибка",
+        "denied": "Отказано"
+      },
+      "detail": {
+        "client": "Клиент и токен",
+        "status": "Статус и длительность",
+        "target": "Объект",
+        "idempotency_key": "Ключ идемпотентности",
+        "error": "Ошибка",
+        "summary": "Сводка",
+        "comment_summary": "Фрагмент комментария",
+        "caller": "Участник"
+      },
+      "tools": {
+        "list_workspaces": "Список пространств",
+        "search": "Поиск",
+        "get_project_context": "Контекст проекта",
+        "list_issues": "Список задач",
+        "get_issue": "Чтение задачи",
+        "list_docs": "Список документов",
+        "get_doc": "Чтение документа",
+        "list_agents_and_squads": "Агенты и команды",
+        "create_issue": "Создание задачи",
+        "update_issue": "Обновление задачи",
+        "add_comment": "Добавление комментария",
+        "create_doc": "Создание документа",
+        "edit_doc": "Редактирование документа",
+        "resources_read": "Чтение ресурса",
+        "resources_list": "Список ресурсов"
+      },
+      "duration_ms": "{{ms}} мс",
+      "scope_label": "Область журнала",
+      "scope_me": "Мои",
+      "scope_workspace": "Всё пространство"
+    },
+    "endpoint_title": "Эндпоинт MCP-сервера",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Без ключа",
+    "endpoint_hint": "Вставьте этот URL в любой стандартный MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline и др.) для авторизации через браузер.",
+    "quick_setup_title": "Быстрая настройка клиента"
   }
 }

@@ -455,6 +455,14 @@ export function MessageComposer({
     }, 80);
   }, [text, attachments.length, mentions.length, onClearReplyTarget]);
 
+  // One-line preview of a draft kept while collapsed (a picked suggestion,
+  // or a stored draft after remount). Whitespace runs, including newlines,
+  // collapse to single spaces so a draft that starts with a blank line
+  // still shows its text.
+  const draftPreview = disabled ? "" : text.trim().replace(/\s+/g, " ");
+  const pillText =
+    disabled && disabledReason ? disabledReason : resolvedPillLabel;
+
   const pillContent = (
     <View
       className="border-t border-border bg-background px-3 pt-2"
@@ -464,7 +472,8 @@ export function MessageComposer({
         onPress={expand}
         disabled={disabled}
         accessibilityRole="button"
-        accessibilityLabel={pillLabel}
+        accessibilityLabel={pillText}
+        accessibilityValue={draftPreview ? { text: draftPreview } : undefined}
         accessibilityState={{ disabled }}
         className="flex-row items-center gap-2 h-11 px-4 rounded-full bg-secondary active:opacity-80"
       >
@@ -473,9 +482,18 @@ export function MessageComposer({
           size={18}
           color={theme.mutedForeground}
         />
-        <Text className="text-base text-muted-foreground">
-          {disabled && disabledReason ? disabledReason : resolvedPillLabel}
-        </Text>
+        {draftPreview ? (
+          <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
+            {draftPreview}
+          </Text>
+        ) : (
+          <Text
+            className="flex-1 text-base text-muted-foreground"
+            numberOfLines={1}
+          >
+            {pillText}
+          </Text>
+        )}
       </Pressable>
     </View>
   );

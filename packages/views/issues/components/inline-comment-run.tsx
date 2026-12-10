@@ -186,22 +186,23 @@ function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: Inl
       </Button>} />
       <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
     </Tooltip>
-    {fullLogOpen && <HeaderTranscriptDialog task={task} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
+    {fullLogOpen && <HeaderTranscriptDialog run={run} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
   </span>;
 }
 
-function HeaderTranscriptDialog({ task, logFromKeyboard, onOpenChange }: {
-  task: AgentTask;
+function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
+  run: CommentRun;
   logFromKeyboard: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  const { task } = run;
   const active = isActiveCommentRun(task);
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   return <AgentTranscriptDialog open onOpenChange={onOpenChange}
-    task={task} items={items} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
+    task={task} items={items} steers={run.steers ?? NO_STEERS} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
     contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
       : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
@@ -277,7 +278,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
   const transcript = fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
-    task={task} items={items} agentName={name} isLive={active} finalFocus={logFromKeyboard}
+    task={task} items={items} steers={steers} agentName={name} isLive={active} finalFocus={logFromKeyboard}
     contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
       : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>

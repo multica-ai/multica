@@ -91,6 +91,39 @@ func TestSend(t *testing.T) {
 	}
 }
 
+func TestSendEphemeral_PostsOnlyToUserInThread(t *testing.T) {
+	var gotPath string
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		gotPath = r.URL.Path
+		gotForm = r.PostForm
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"message_ts":"1700000000.222222"}`))
+	}))
+	defer srv.Close()
+	c := newSlackSender(credentials{TeamID: "T1"}, slack.New("xoxb-test", slack.OptionAPIURL(srv.URL+"/")), nil)
+
+	err := c.SendEphemeral(context.Background(), channel.OutboundMessage{
+		ChatID: "C123", Text: "link: <https://x.example/bind?token=a_b_c|link your account>", ThreadID: "1700000000.000400",
+	}, "UALICE")
+	if err != nil {
+		t.Fatalf("SendEphemeral: %v", err)
+	}
+	if gotPath != "/chat.postEphemeral" {
+		t.Fatalf("path = %q, want /chat.postEphemeral", gotPath)
+	}
+	if gotForm.Get("channel") != "C123" || gotForm.Get("user") != "UALICE" {
+		t.Errorf("channel/user = %q / %q", gotForm.Get("channel"), gotForm.Get("user"))
+	}
+	if gotForm.Get("thread_ts") != "1700000000.000400" {
+		t.Errorf("thread_ts = %q, want the inbound thread", gotForm.Get("thread_ts"))
+	}
+	if !strings.Contains(gotForm.Get("text"), "<https://x.example/bind?token=a_b_c|link your account>") {
+		t.Errorf("text = %q, want the Slack link intact", gotForm.Get("text"))
+	}
+}
+
 // TestSend_AppliesMrkdwn guards the wiring: Send must run the agent's Markdown
 // through formatMrkdwn before posting, so Slack renders it instead of showing
 // literal markup. (The converter itself is covered in mrkdwn_test.go.)

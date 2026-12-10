@@ -296,5 +296,20 @@
   "toggle": {
     "expand": "토글 펼치기",
     "collapse": "토글 접기"
+  },
+  "inline_create_issue": {
+    "trigger": "이슈 만들기",
+    "dialog_label": "이슈 만들기",
+    "title_label": "이슈 제목",
+    "title_placeholder": "이슈 제목...",
+    "full_form": "전체 양식",
+    "cancel": "취소",
+    "submit": "이슈 만들기",
+    "submitting": "생성 중...",
+    "retry": "다시 시도",
+    "long_selection_hint": "긴 선택 영역은 칩으로 대체됩니다. 원문을 설명에 남기려면 전체 양식을 사용하세요.",
+    "created_from_doc": "문서 {{doc}}에서 생성됨.",
+    "create_failed": "이슈를 만들지 못했습니다. 다시 시도해 주세요.",
+    "create_failed_with_reason": "이슈 생성 실패: {{reason}}"
   }
 }

@@ -78,6 +78,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"share-links/{code}":             {why: "a workspace join link"},
 	"share-links/{linkId}":           {why: "a workspace join link"},
 	"tokens/{id}":                    {why: "the caller's own access token"},
+	"grants/{id}":                    {why: "the caller's own MCP OAuth grant"},
 	"checkout-sessions/{sessionId}":  {why: "a billing checkout"},
 	"themes/{themeId}":               {why: "a theme store entry"},
 	"screenshots/{mode}":             {why: "a theme screenshot variant"},
@@ -133,6 +134,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"groups/{conversationId}":        {why: "a DingTalk group"},
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
+	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each

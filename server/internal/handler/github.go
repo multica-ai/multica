@@ -499,6 +499,10 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
 		return
 	}
+	if userID, _, desktop, ok := verifyGitHubUserIdentityState(state); ok {
+		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
+		return
+	}
 	workspaceID, connectionID, ok := verifyGitHubState(state)
 	if !ok {
 		http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
@@ -1539,10 +1543,12 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
-	// authoritative CI + mergeability snapshot for that head. The webhook is
-	// only the doorbell — its own mergeable/checks payload is not used for
-	// display anymore (MUL-5265).
-	h.PRRefresh.Enqueue(p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	// authoritative CI + mergeability snapshot for that head, gated on the PR
+	// having a consumer (an issue link or an active chat checks wakeup) — no
+	// one reads an unconsumed PR's snapshot, so refreshing it is pure
+	// installation quota spend. The webhook is only the doorbell — its own
+	// mergeable/checks payload is not used for display anymore (MUL-5265).
+	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	if p.Action == "closed" && p.PullRequest.Merged {
 		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	}
@@ -1756,7 +1762,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 	}
 	if len(numbers) > 0 {
 		for _, number := range numbers {
-			h.PRRefresh.Enqueue(installationID, owner, repo, number)
+			h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 		}
 		return
 	}
@@ -1775,7 +1781,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 		return
 	}
 	for _, number := range resolved {
-		h.PRRefresh.Enqueue(installationID, owner, repo, number)
+		h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 	}
 }
 

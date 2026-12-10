@@ -186,17 +186,25 @@ func (tx requestCancellationTx) Commit(ctx context.Context) error {
 
 func TestSearchIndexRequestCancellation(t *testing.T) {
 	cursor := searchIndexManifest(t, testWorkspaceID).Cursor
+	// A manifest that times out declines the workspace for a while; forget
+	// that so later tests can read the shared workspace's manifest.
+	t.Cleanup(func() {
+		searchIndexTimedOut.Lock()
+		delete(searchIndexTimedOut.until, parseUUID(testWorkspaceID))
+		searchIndexTimedOut.Unlock()
+	})
 	for _, endpoint := range []struct {
-		name  string
-		query string
-		call  func(*Handler, http.ResponseWriter, *http.Request)
+		name          string
+		query         string
+		call          func(*Handler, http.ResponseWriter, *http.Request)
+		timeoutStatus int
 	}{
-		{"manifest", "GetSearchIndexManifest", (*Handler).GetSearchIndexManifest},
-		{"snapshot", "ListSearchIndexIssuesPage", (*Handler).GetSearchIndexSnapshot},
-		{"changes", "SearchIndexSinceIsPruned", (*Handler).ListSearchIndexChanges},
+		{"manifest", "GetSearchIndexManifest", (*Handler).GetSearchIndexManifest, 404},
+		{"snapshot", "ListSearchIndexIssueSizes", (*Handler).GetSearchIndexSnapshot, 503},
+		{"changes", "SearchIndexSinceIsPruned", (*Handler).ListSearchIndexChanges, 503},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
-			cases := append(requestCancellationCases(500), requestCancellationCase{"live statement timeout", &pgconn.PgError{Code: "57014"}, false, false, 503})
+			cases := append(requestCancellationCases(500), requestCancellationCase{"live statement timeout", &pgconn.PgError{Code: "57014"}, false, false, endpoint.timeoutStatus})
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					ctx, cancel := context.WithCancel(t.Context())

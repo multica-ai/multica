@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Toaster, toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -101,6 +102,7 @@ function mount() {
   );
 }
 beforeEach(() => {
+  toast.dismiss();
   queries = [];
   rowLinks.length = 0;
   rows = ["a", "b"].map((id) => ({
@@ -313,6 +315,36 @@ it("lists the sub-issue system rule with its source and turns it off per issue",
   expect(within(row).queryByRole("checkbox")).toBeNull();
   fireEvent.click(within(row).getByRole("switch"));
   await waitFor(() => expect(updateSystem).toHaveBeenCalledWith("parent", "child_done", { enabled: false }));
+});
+
+it("shows a system rule save failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  updateSystem.mockReset().mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  rows = [systemRow()];
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  const row = await screen.findByRole("row", { name: /Parent issue/ });
+  fireEvent.click(within(row).getByRole("switch"));
+  await waitFor(() => expect(updateSystem).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not save the system rule.")).toBeVisible();
+});
+
+it("shows a disable failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  disable.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  fireEvent.click(await screen.findByRole("switch", { name: "Wakeup for Agent a" }));
+  await waitFor(() => expect(disable).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not turn off wakeup")).toBeVisible();
 });
 
 it("shows who created a rule and how often it ran this week", async () => {

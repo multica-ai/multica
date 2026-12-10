@@ -293,6 +293,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
 function reset() {
   useInboxSelectionStore.setState({
     lastResolvedKeyByWorkspace: {},
+    transitionByWorkspace: {},
     heldRows: {},
     leftRowKeyByWorkspace: {},
     lastClearedByWorkspace: {},
@@ -1400,14 +1401,15 @@ describe("InboxPage", () => {
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
 
-    // J advances to the next row; K moves back to the previous row.
+    // J advances to the next row; K moves back to the previous row — instant,
+    // without queuing directional slide transitions (motion.md).
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-b");
-    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("next");
+    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]).toBeUndefined();
 
     fireEvent.keyDown(document, { key: "k", code: "KeyK" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
-    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("prev");
+    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]).toBeUndefined();
 
     // Clamps at the start of the list.
     replace.mockClear();

@@ -10,7 +10,7 @@ import type { AgentTask } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { renderWithI18n } from "../../test/i18n";
 import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
-import type { CommentRun } from "./comment-runs";
+import type { CommentRun, DeliveredSteer } from "./comment-runs";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -23,7 +23,7 @@ vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActo
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => <span /> }));
 vi.mock("../../editor", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock("../../common/task-transcript/agent-transcript-dialog", () => ({
-  AgentTranscriptDialog: ({ contentState, isLive }: { contentState?: ReactNode; isLive?: boolean }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}</div>,
+  AgentTranscriptDialog: ({ contentState, isLive, steers }: { contentState?: ReactNode; isLive?: boolean; steers?: readonly DeliveredSteer[] }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}{steers?.map((steer) => <div key={steer.id}>{steer.content}</div>)}</div>,
   StepBody: ({ item }: { item: { content?: string; output?: string } }) => <div data-testid="step-body">{item.content ?? item.output}</div>,
 }));
 
@@ -621,4 +621,15 @@ describe("PlacedInlineCommentRun below a published reply", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
+});
+
+
+it.each(["inline", "header"] as const)("passes steering replies to the %s full log", async (presentation) => {
+  vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+  setup(task(), false, presentation, [{
+    id: "reply-1", actorType: "user", actorId: "user-1",
+    content: "Check the boundary case.", deliveredAt: "2026-09-07T00:00:10Z",
+  }]);
+  fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Check the boundary case.");
 });

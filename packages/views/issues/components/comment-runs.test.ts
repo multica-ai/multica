@@ -374,6 +374,15 @@ describe("run steers", () => {
     expect(edited).not.toBe(previous.get(root.id));
     expect(edited?.[0]?.steers?.[0]?.content).toBe("edited");
   });
+
+  it("removes a delivered message when its comment is deleted", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const deleted = { ...first, deleted_at: "2026-09-07T00:02:00Z" };
+    const next = groupCommentRuns([run], [root, deleted], previous).get(root.id);
+    expect(next).not.toBe(previous.get(root.id));
+    expect(next?.[0]?.steers).toBeUndefined();
+  });
 });
 
 describe("commentRunOutput", () => {

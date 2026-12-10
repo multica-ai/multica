@@ -175,6 +175,7 @@ export function DynamicBlock({
   const view = editing?.view ?? ownView;
   const setView = editing?.onViewChange ?? setOwnView;
   const [copied, setCopied] = useState(false);
+  const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   // Overflow state for previews the frame must measure itself (mermaid). A
   // preview that reports its height makes this read obsolete — the collapse
@@ -296,10 +297,16 @@ export function DynamicBlock({
               size="icon-xs"
               className="text-muted-foreground"
               disabled={view !== "preview"}
-              onClick={onReload}
+              onClick={() => {
+                setReloadSpinCount((n) => n + 1);
+                onReload();
+              }}
               label={t(($) => $.attachment.reload)}
             >
-              <RotateCw />
+              <RotateCw
+                style={{ rotate: `${reloadSpinCount * 360}deg` }}
+                className="transition-[rotate] duration-200 ease-ui-out motion-reduce:transition-none"
+              />
             </IconButton>
           )}
           {onFullscreen && (

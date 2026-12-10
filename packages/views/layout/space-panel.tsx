@@ -66,6 +66,7 @@ function SpacePanelPeek({
   return (
     <motion.aside
       data-slot="space-panel-peek"
+      inert={!isPresent}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       initial={reduceMotion ? false : { opacity: 0, x: -8 }}

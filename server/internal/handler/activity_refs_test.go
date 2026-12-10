@@ -43,6 +43,8 @@ func TestActivityIssueRef(t *testing.T) {
 		{"unreadable details", "duplicate_marked", `not json`, true, false},
 		{"no reference left", "duplicate_removed", `{"reason":"x"}`, false, false},
 		{"unrelated action", "status_changed", `{"original_id":"` + id + `"}`, false, false},
+		{"blocker ref", "blocker_added", `{"blocker_id":"` + id + `","blocker_identifier":"MUL-7"}`, true, true},
+		{"parent ref", "parent_changed", `{"to_id":"` + id + `","to_identifier":"MUL-9"}`, true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,6 +53,36 @@ func TestActivityIssueRef(t *testing.T) {
 				t.Errorf("ActivityIssueRef(%s, %s) = valid %v, named %v; want valid %v, named %v", tc.action, tc.details, got.Valid, named, tc.valid, tc.named)
 			}
 		})
+	}
+}
+
+func TestStripActivityMultiAndProjectRefs(t *testing.T) {
+	const secretID = "00000000-0000-0000-0000-000000000001"
+	const publicID = "00000000-0000-0000-0000-000000000002"
+
+	// parent_changed carries both ends: stripping only secretID preserves publicID.
+	parentRaw := `{"from_id":"` + secretID + `","from_identifier":"SEC-1","to_id":"` + publicID + `","to_identifier":"PUB-2"}`
+	gotParent := string(StripActivityIssueRefs("parent_changed", []byte(parentRaw), func(id string) bool { return id == secretID }))
+	wantParent := `{"to_id":"` + publicID + `","to_identifier":"PUB-2"}`
+	if gotParent != wantParent {
+		t.Errorf("StripActivityIssueRefs(parent_changed) = %s, want %s", gotParent, wantParent)
+	}
+
+	// blocker_added strips hidden blocker.
+	blockerRaw := `{"blocker_id":"` + secretID + `","blocker_identifier":"SEC-1"}`
+	if got := string(StripActivityIssueRefs("blocker_added", []byte(blockerRaw), func(id string) bool { return id == secretID })); got != `{}` {
+		t.Errorf("StripActivityIssueRefs(blocker_added) = %s, want {}", got)
+	}
+
+	// project_changed strips only the hidden end while keeping the visible project.
+	projRaw := `{"from_id":"` + secretID + `","from_name":"Secret Proj","to_id":"` + publicID + `","to_name":"Public Proj"}`
+	if ids, named := ActivityProjectRefs("project_changed", []byte(projRaw)); !named || len(ids) != 2 {
+		t.Fatalf("ActivityProjectRefs(project_changed) = (%v, %v), want 2 refs", ids, named)
+	}
+	gotProj := string(StripActivityProjectRefs("project_changed", []byte(projRaw), func(id string) bool { return id == secretID }))
+	wantProj := `{"to_id":"` + publicID + `","to_name":"Public Proj"}`
+	if gotProj != wantProj {
+		t.Errorf("StripActivityProjectRefs(project_changed) = %s, want %s", gotProj, wantProj)
 	}
 }
 

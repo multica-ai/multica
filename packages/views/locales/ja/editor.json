@@ -296,5 +296,20 @@
   "toggle": {
     "expand": "トグルを開く",
     "collapse": "トグルを閉じる"
+  },
+  "inline_create_issue": {
+    "trigger": "タスクを作成",
+    "dialog_label": "タスクを作成",
+    "title_label": "タスクのタイトル",
+    "title_placeholder": "タスクのタイトル...",
+    "full_form": "詳細フォーム",
+    "cancel": "キャンセル",
+    "submit": "タスクを作成",
+    "submitting": "作成中...",
+    "retry": "再試行",
+    "long_selection_hint": "長い選択範囲はチップに置き換わります。全文を説明に残すには「詳細フォーム」を使ってください。",
+    "created_from_doc": "ドキュメント {{doc}} から作成。",
+    "create_failed": "タスクの作成に失敗しました。もう一度お試しください。",
+    "create_failed_with_reason": "タスクの作成に失敗しました: {{reason}}"
   }
 }

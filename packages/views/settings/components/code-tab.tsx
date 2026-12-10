@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { MoreHorizontal, Pause, Play, Unplug } from "@multica/ui/icons";
+import { MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -28,7 +28,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceKeys } from "@multica/core/workspace/queries";
-import { deriveGitHubSettings, githubInstallationsOptions } from "@multica/core/github";
+import { deriveGitHubSettings, githubInstallationsOptions, type AgentGitIdentityMode } from "@multica/core/github";
+import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import type { Workspace } from "@multica/core/types";
 import { useT } from "../../i18n";
@@ -79,7 +80,7 @@ export function CodeTab() {
   const connected = installations.length > 0;
 
   const flags = deriveGitHubSettings(workspace);
-  const [savingKey, setSavingKey] = useState<GitHubSettingsKey | null>(null);
+  const [savingKey, setSavingKey] = useState<GitHubSettingsKey | "agent_git_identity_mode" | null>(null);
   const githubConnection = useConnectGitHub(wsId);
   const { connecting, connect: handleConnect } = githubConnection;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
@@ -101,6 +102,26 @@ export function CodeTab() {
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.github.toast_failed));
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  async function persistAgentGitIdentityMode(mode: AgentGitIdentityMode) {
+    if (!workspace || savingKey || flags.agentGitIdentityMode === mode) return;
+    setSavingKey("agent_git_identity_mode");
+    try {
+      const merged = {
+        ...((workspace.settings as Record<string, unknown>) ?? {}),
+        agent_git_identity_mode: mode,
+      };
+      const updated = await api.updateWorkspace(workspace.id, { settings: merged });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+      toast.success(t(($) => $.code.agent_git_identity.toast_updated));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t(($) => $.code.agent_git_identity.toast_failed));
     } finally {
       setSavingKey(null);
     }
@@ -259,6 +280,114 @@ export function CodeTab() {
         </SettingsCard>
       </SettingsSection>
 
+      <SettingsSection
+        title={t(($) => $.code.agent_git_identity.section_title)}
+        description={t(($) => $.code.agent_git_identity.section_description)}
+        anchor="agent-git-identity"
+      >
+        <SettingsCard>
+          <div
+            role="radiogroup"
+            aria-label={t(($) => $.code.agent_git_identity.section_title)}
+            className="divide-y divide-surface-border"
+          >
+            {(
+              [
+                {
+                  mode: "bot" as const,
+                  label: t(($) => $.code.agent_git_identity.bot_label),
+                  badge: t(($) => $.code.agent_git_identity.bot_badge),
+                  badgeTone: "success" as const,
+                  description: t(($) => $.code.agent_git_identity.bot_description),
+                },
+                {
+                  mode: "host" as const,
+                  label: t(($) => $.code.agent_git_identity.host_label),
+                  badge: t(($) => $.code.agent_git_identity.host_badge),
+                  badgeTone: "muted" as const,
+                  description: t(($) => $.code.agent_git_identity.host_description),
+                },
+              ] as const
+            ).map((option) => {
+              const selected = flags.agentGitIdentityMode === option.mode;
+              const disabled = !isManager || savingKey === "agent_git_identity_mode";
+              return (
+                <button
+                  key={option.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={disabled}
+                  onClick={() => persistAgentGitIdentityMode(option.mode)}
+                  className={cn(
+                    "flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    selected ? "bg-surface-selected/40" : "hover:bg-surface-hover/50",
+                    disabled && "cursor-not-allowed opacity-70",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                      selected
+                        ? "border-primary bg-primary"
+                        : "border-input bg-surface",
+                    )}
+                  >
+                    {selected ? (
+                      <span className="size-1.5 rounded-full bg-primary-foreground" />
+                    ) : null}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2 text-body font-medium text-foreground">
+                      <span>{option.label}</span>
+                      <span
+                        className={cn(
+                          "inline-flex h-5 items-center rounded-full px-2 text-micro font-medium",
+                          option.badgeTone === "success"
+                            ? "bg-success/10 text-success"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {option.badge}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-caption leading-5 text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {connected && flags.agentGitIdentityMode === "host" && isManager ? (
+            <div className="flex flex-col gap-3 bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <Sparkles
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 text-caption leading-5 text-muted-foreground">
+                  <span className="font-medium text-foreground">
+                    {t(($) => $.code.agent_git_identity.upgrade_title)}
+                  </span>{" "}
+                  — {t(($) => $.code.agent_git_identity.upgrade_description)}
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 self-start sm:self-center"
+                disabled={savingKey === "agent_git_identity_mode"}
+                onClick={() => persistAgentGitIdentityMode("bot")}
+              >
+                {t(($) => $.code.agent_git_identity.upgrade_action)}
+              </Button>
+            </div>
+          ) : null}
+        </SettingsCard>
+      </SettingsSection>
+
       <RepositoriesSection connection={githubConnection} />
 
       <SettingsSection
@@ -296,13 +425,17 @@ export function CodeTab() {
             anchor="co-author"
             label={t(($) => $.github.feature_co_author_label)}
             description={
-              <>
-                {t(($) => $.github.feature_co_author_description_prefix)}{" "}
-                <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
-                  {"Co-authored-by: multica-agent <github@multica.ai>"}
-                </code>
-                {t(($) => $.github.feature_co_author_description_suffix)}
-              </>
+              flags.agentGitIdentityMode === "bot" ? (
+                t(($) => $.github.feature_co_author_bot_description)
+              ) : (
+                <>
+                  {t(($) => $.github.feature_co_author_description_prefix)}{" "}
+                  <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
+                    {"Co-authored-by: multica-agent <github@multica.ai>"}
+                  </code>
+                  {t(($) => $.github.feature_co_author_description_suffix)}
+                </>
+              )
             }
           >
             <Switch

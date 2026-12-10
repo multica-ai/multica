@@ -241,7 +241,7 @@ describe("agent messaging channels", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("gives an agent owner Feishu, DingTalk and WeChat, with admin-only platforms labelled", async () => {
+  it("gives an agent owner Feishu, Slack, DingTalk and WeChat, with admin-only platforms labelled", async () => {
     state.role = "member";
     show(<AgentChannelsSection agent={agent} />);
     await waitFor(() =>
@@ -257,14 +257,14 @@ describe("agent messaging channels", () => {
       within(dialog).getByRole("button", { name: /^Feishu$/ }),
     ).toBeEnabled();
     expect(
+      within(dialog).getByRole("button", { name: /^Slack$/ }),
+    ).toBeEnabled();
+    expect(
       within(dialog).getByRole("button", { name: /^DingTalk$/ }),
     ).toBeEnabled();
     expect(
       within(dialog).getByRole("button", { name: /^WeChat$/ }),
     ).toBeEnabled();
-    expect(
-      within(dialog).getByRole("button", { name: /Slack Ask an admin/ }),
-    ).toBeDisabled();
     expect(
       within(dialog).getByRole("button", { name: /Telegram Ask an admin/ }),
     ).toBeDisabled();
@@ -352,7 +352,7 @@ describe("agent messaging channels", () => {
   it.each(["lark", "slack", "dingtalk", "wecom", "telegram", "weixin"] as const)(
     "confirms %s disconnect and preserves the connection on failure",
     async (channel) => {
-      if (channel === "weixin") state.role = "member";
+      if (channel === "weixin" || channel === "slack") state.role = "member";
       const methods = {
         lark: ["listLarkInstallations", "deleteLarkInstallation"],
         slack: ["listSlackInstallations", "deleteSlackInstallation"],
@@ -551,6 +551,7 @@ describe("shared connection dialog", () => {
   ] as const)(
     "submits %s through the existing API and closes after success",
     async (channel, method, labels, payload) => {
+      if (channel === "slack" || channel === "dingtalk") state.role = "member";
       const close = vi.fn();
       vi.mocked(api[method]).mockResolvedValue(active as never);
       show(
