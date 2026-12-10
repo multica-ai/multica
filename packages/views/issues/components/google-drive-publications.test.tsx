@@ -54,7 +54,7 @@ it("distinguishes runs with the same ID prefix and opens, continues, or retries 
   expect(screen.getByRole("link", { name: "report.csv" }).getAttribute("href"))
     .toBe("https://drive.google.com/open?id=report-v1");
   expect(screen.getByText("Publication failed")).toBeTruthy();
-  expect(screen.getByRole("status").textContent).toBe("Preparing Google Drive inputs…");
+  expect(screen.getByRole("status").textContent).toBe("Preparing Google Drive inputs...");
   const readerPublication = screen.getByRole("link", { name: "Run - 2" }).closest("li");
   if (!readerPublication) throw new Error("Missing reader publication row");
   fireEvent.click(within(readerPublication).getByRole("button", { name: "Continue from this run" }));
