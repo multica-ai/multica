@@ -33,8 +33,8 @@ const (
 	delegatedFailureRecoverySweepInterval = 5 * time.Minute
 	// staleThresholdSeconds marks runtimes offline if no heartbeat for this
 	// long. The heartbeat timing derivation lives with the shared service
-	// constant so every task release path uses the same eligibility window.
-	staleThresholdSeconds = service.RuntimeClaimFreshnessSeconds
+	// constant.
+	staleThresholdSeconds = service.RuntimeHeartbeatStaleSeconds
 	// defaultRuntimeReconnectGrace keeps locally-running work alive through a
 	// sustained API/network partition. Runtime state still flips offline after
 	// staleThresholdSeconds so the UI remains truthful; only task termination is
@@ -337,7 +337,6 @@ func sweepExpiredRuntimeReconnectRetries(ctx context.Context, queries *db.Querie
 
 	failedTasks, err := taskSvc.FailExpiredRuntimeReconnectRetries(ctx, db.FailExpiredRuntimeReconnectRetriesParams{
 		ReconnectGraceSecs: reconnectGrace.Seconds(),
-		RuntimeStaleSecs:   staleThresholdSeconds,
 		MaxPerTick:         reconnectRetryExpireBatchSize,
 	})
 	if err != nil {
@@ -604,7 +603,6 @@ func sweepStaleTasks(ctx context.Context, queries *db.Queries, taskSvc *service.
 	undelivered, err := taskSvc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
 		DeliveryWindowSecs:        service.DispatchDeliveryWindow.Seconds(),
 		DispatchTimeoutSecs:       dispatchTimeoutSeconds,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
 	})
 	if err != nil {
@@ -617,7 +615,6 @@ func sweepStaleTasks(ctx context.Context, queries *db.Queries, taskSvc *service.
 		RunningTimeoutSecs:  runningTimeoutSeconds,
 		// Reuse the runtime stale window so the running-task backstop
 		// exactly matches what sweepStaleRuntimes considers "not alive".
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
 	})
 	if err != nil {
