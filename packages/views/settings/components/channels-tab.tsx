@@ -1,17 +1,28 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, useCurrentWorkspace } from "@multica/core/paths";
+import { workspaceKeys } from "@multica/core/workspace/queries";
+import { api } from "@multica/core/api";
+import type { Agent, Workspace } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@multica/ui/components/ui/select";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { ChannelConnectDialog } from "./channel-connect-dialog";
 import { ChannelDisconnectDialog } from "./channel-disconnect-dialog";
 import { IntegrationChannelIcon } from "./integration-channel-icon";
-import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
+import { SettingsCard, SettingsRow, SettingsSection, SettingsTab } from "./settings-layout";
 import {
   CHANNEL_INTEGRATIONS,
   type ChannelIntegration,
@@ -26,6 +37,8 @@ export function ChannelsTab() {
   const { t } = useT("settings");
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
+  const workspace = useCurrentWorkspace();
+  const queryClient = useQueryClient();
   const { wsId, queries, connections, isAdmin, available } =
     useMessagingChannels();
   const agentsQuery = useQuery(agentListOptions(wsId));
@@ -166,6 +179,18 @@ export function ChannelsTab() {
           );
         })}
       </SettingsCard>
+      {workspace && isAdmin ? (
+        <DefaultInboxBotSection
+          workspace={workspace}
+          connections={connections.filter((entry) => entry.channel === "wecom")}
+          agents={agents}
+          onSaved={(updated) => {
+            queryClient.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+              old?.map((entry) => (entry.id === updated.id ? updated : entry)),
+            );
+          }}
+        />
+      ) : null}
       <SettingsSection title={t(($) => $.channels.permissions_title)}>
         <SettingsCard>
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
@@ -209,5 +234,90 @@ export function ChannelsTab() {
         />
       ) : null}
     </SettingsTab>
+  );
+}
+
+const DEFAULT_CHANNEL_INSTALLATION_IDS = "default_channel_installation_ids";
+const MOST_RECENT_BOT = "__most_recent__";
+
+function DefaultInboxBotSection({
+  workspace,
+  connections,
+  agents,
+  onSaved,
+}: {
+  workspace: Workspace;
+  connections: Extract<ChannelConnection, { channel: "wecom" }>[];
+  agents: Agent[];
+  onSaved: (workspace: Workspace) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const settings = (workspace.settings as Record<string, unknown> | undefined) ?? {};
+  const defaults =
+    settings[DEFAULT_CHANNEL_INSTALLATION_IDS] &&
+    typeof settings[DEFAULT_CHANNEL_INSTALLATION_IDS] === "object"
+      ? (settings[DEFAULT_CHANNEL_INSTALLATION_IDS] as Record<string, unknown>)
+      : {};
+  const selected = typeof defaults.wecom === "string" ? defaults.wecom : MOST_RECENT_BOT;
+
+  async function persist(next: string) {
+    if (saving || next === selected) return;
+    setSaving(true);
+    try {
+      const nextDefaults = { ...defaults };
+      if (next !== MOST_RECENT_BOT) nextDefaults.wecom = next;
+      else delete nextDefaults.wecom;
+      const updated = await api.updateWorkspace(workspace.id, {
+        settings: { ...settings, [DEFAULT_CHANNEL_INSTALLATION_IDS]: nextDefaults },
+      });
+      onSaved(updated);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to save the default bot");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsSection title="Inbox notification bot">
+      <SettingsCard>
+        <SettingsRow
+          anchor="inbox-default-bot"
+          label="Default bot for inbox notifications"
+          description="Agent-specific notifications stay with that agent's bot. Other notifications use this bot when you have linked it, and otherwise use your most recently linked bot."
+          size="select"
+        >
+          <Select
+            items={[
+              { value: MOST_RECENT_BOT, label: "Most recently linked bot" },
+              ...connections.map((entry) => ({
+                value: entry.installation.id,
+                label:
+                  entry.installation.bot_name ||
+                  agents.find((agent) => agent.id === entry.installation.agent_id)?.name ||
+                  "WeCom bot",
+              })),
+            ]}
+            value={selected}
+            onValueChange={(next) => next !== undefined && void persist(next)}
+            disabled={saving || connections.length === 0}
+          >
+            <SelectTrigger size="sm" className="w-full" aria-label="Default bot for inbox notifications" aria-busy={saving || undefined}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value={MOST_RECENT_BOT}>Most recently linked bot</SelectItem>
+              {connections.map((entry) => (
+                <SelectItem key={entry.installation.id} value={entry.installation.id}>
+                  {entry.installation.bot_name ||
+                    agents.find((agent) => agent.id === entry.installation.agent_id)?.name ||
+                    "WeCom bot"}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
   );
 }
