@@ -5,7 +5,29 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [
+      externalizeDepsPlugin(),
+      {
+        // src/main/index.ts loads main-app.ts only after taking the
+        // single-instance lock, so a second instance started for a
+        // multica:// link can quit without loading the app. By default
+        // rolldown puts its shared runtime helpers into the main-app chunk,
+        // and index.js then requires that chunk at the top — loading the
+        // whole app before the lock again. Give the helpers their own chunk.
+        // This is a plugin hook rather than `build.rollupOptions.output`
+        // because setting `build.rollupOptions` here drops the externals that
+        // electron-vite and externalizeDepsPlugin configure.
+        name: "multica:split-rolldown-runtime",
+        outputOptions(output) {
+          return {
+            ...output,
+            codeSplitting: {
+              groups: [{ name: "rolldown-runtime", test: /rolldown[\\/]runtime/ }],
+            },
+          };
+        },
+      },
+    ],
   },
   preload: {
     // `@electron-toolkit/preload` must be bundled INTO the preload script:
