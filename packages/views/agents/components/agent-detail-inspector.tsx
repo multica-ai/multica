@@ -211,6 +211,7 @@ export function AgentDetailInspector({
                     variant="agent"
                     value={agent.avatar_url ?? null}
                     name={agent.name}
+                    seed={agent.id}
                     size={56}
                     disabled={!canEdit}
                     onUploaded={(url) => update({ avatar_url: url })}

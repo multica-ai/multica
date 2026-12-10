@@ -108,6 +108,7 @@ function AgentActivityTaskRow({
         initials={getActorInitials("agent", task.agent_id)}
         avatarUrl={getActorAvatarUrl("agent", task.agent_id)}
         isAgent
+        seed={task.agent_id}
         size="sm"
       />
       <span className="flex-1 truncate font-medium">
@@ -175,6 +176,7 @@ export function AgentActivityHoverContent({
                     initials={getActorInitials("squad", group.id)}
                     avatarUrl={getActorAvatarUrl("squad", group.id)}
                     isSquad
+                    seed={group.id}
                     size="xs"
                   />
                   <span className="min-w-0 flex-1 truncate font-medium">

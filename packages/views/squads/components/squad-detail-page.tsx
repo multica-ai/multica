@@ -403,6 +403,7 @@ export function SquadDetailPage() {
                 variant="squad"
                 value={squad.avatar_url ?? null}
                 name={squad.name}
+                seed={squad.id}
                 size={48}
                 onUploaded={(url) => updateSquadMut.mutateAsync({ avatar_url: url })}
               />
@@ -576,6 +577,7 @@ function SquadAvatar({ squad, size }: { squad: Squad; size: "xs" | "identity" })
         initials={initials}
         avatarUrl={squad.avatar_url ? resolvePublicFileUrl(squad.avatar_url) : null}
         isSquad
+        seed={squad.id}
         size={size === "identity" ? "2xl" : "xs"}
       />
     </span>

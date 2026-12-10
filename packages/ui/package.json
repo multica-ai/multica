@@ -23,6 +23,7 @@
     "./lib/utils": "./lib/utils.ts",
     "./lib/avatar-size": "./lib/avatar-size.ts",
     "./lib/avatar-emoji": "./lib/avatar-emoji.ts",
+    "./lib/generated-avatar": "./lib/generated-avatar.ts",
     "./lib/data-table": "./lib/data-table.ts",
     "./lib/code-style": "./lib/code-style.ts",
     "./lib/clipboard": "./lib/clipboard.ts",
@@ -39,6 +40,8 @@
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
+    "@dicebear/core": "catalog:",
+    "@dicebear/shapes": "catalog:",
     "@emoji-mart/data": "^1.2.1",
     "@number-flow/react": "^0.6.1",
     "@tanstack/react-table": "catalog:",

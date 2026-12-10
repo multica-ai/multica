@@ -115,6 +115,32 @@ describe("AvatarUploadControl", () => {
     expect(screen.queryByText("Upload image")).not.toBeInTheDocument();
   });
 
+  // A saved agent or squad without an avatar shows the same generated picture
+  // here as everywhere else; a create form has no id yet and keeps the icon.
+  it("shows the generated picture for a saved agent without an avatar", () => {
+    const { container } = renderWithI18n(
+      <AvatarUploadControl
+        variant="agent"
+        value={null}
+        name="Atlas"
+        seed="0b8f5a52-6f0e-4c2f-9b0c-2f7d7f3c1a01"
+        onUploaded={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector("img")?.getAttribute("src")).toMatch(
+      /^data:image\/svg\+xml/,
+    );
+  });
+
+  it("keeps the agent icon when there is no id to draw from", () => {
+    const { container } = renderWithI18n(
+      <AvatarUploadControl variant="agent" value={null} name="Atlas" onUploaded={vi.fn()} />,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("offers both an image upload and emoji suggestions", async () => {
     renderWithI18n(
       <AvatarUploadControl

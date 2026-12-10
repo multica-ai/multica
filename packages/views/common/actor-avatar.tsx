@@ -119,6 +119,7 @@ export function ActorAvatar({
       isAgent={actorType === "agent"}
       isSystem={actorType === "system"}
       isSquad={actorType === "squad"}
+      seed={actorId}
       size={size}
       className={className}
     />

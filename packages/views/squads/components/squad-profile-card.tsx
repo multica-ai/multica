@@ -70,6 +70,7 @@ export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
           initials={initials}
           avatarUrl={squad.avatar_url}
           isSquad
+          seed={squad.id}
           size="xl"
         />
         <div className="min-w-0 flex-1">
