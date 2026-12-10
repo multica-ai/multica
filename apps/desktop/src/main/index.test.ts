@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The main entry runs in every process the OS starts for a multica:// link.
 // On Windows and Linux that is a brand-new process per link, which only needs
@@ -48,6 +48,10 @@ describe("desktop main entry", () => {
     ctx.gotLock = true;
     ctx.isPackaged = true;
     ctx.mainAppLoaded = false;
+    delete process.env.DESKTOP_APP_SUFFIX;
+  });
+
+  afterEach(() => {
     delete process.env.DESKTOP_APP_SUFFIX;
   });
 

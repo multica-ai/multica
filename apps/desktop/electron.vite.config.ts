@@ -19,12 +19,50 @@ export default defineConfig({
         // electron-vite and externalizeDepsPlugin configure.
         name: "multica:split-rolldown-runtime",
         outputOptions(output) {
+          const existing =
+            typeof output.codeSplitting === "object" ? output.codeSplitting : {};
           return {
             ...output,
             codeSplitting: {
-              groups: [{ name: "rolldown-runtime", test: /rolldown[\\/]runtime/ }],
+              ...existing,
+              groups: [
+                ...(existing.groups ?? []),
+                { name: "rolldown-runtime", test: /rolldown[\\/]runtime/ },
+              ],
             },
           };
+        },
+        // The split above depends on bundler internals (the runtime module id,
+        // chunking rules). Fail the build if a bundler upgrade makes the entry
+        // statically load main-app.ts again, instead of silently shipping the
+        // slow path.
+        generateBundle(_options, bundle) {
+          // This hook also runs for sub-builds such as the voice worker; only
+          // the bundle whose entry is src/main/index.ts is checked.
+          const entry = Object.values(bundle).find(
+            (file) =>
+              file.type === "chunk" &&
+              file.isEntry &&
+              /src[\\/]main[\\/]index\.ts$/.test(file.facadeModuleId ?? ""),
+          );
+          if (!entry || entry.type !== "chunk") return;
+          const seen = new Set<string>();
+          const pending = [...entry.imports];
+          while (pending.length > 0) {
+            const fileName = pending.pop()!;
+            if (seen.has(fileName)) continue;
+            seen.add(fileName);
+            const chunk = bundle[fileName];
+            if (!chunk || chunk.type !== "chunk") continue;
+            if (chunk.moduleIds.some((id) => /src[\\/]main[\\/]main-app\.ts$/.test(id))) {
+              this.error(
+                `multica:split-rolldown-runtime: ${entry.fileName} statically loads ${fileName}, ` +
+                  "which contains src/main/main-app.ts. The main app must load only after " +
+                  "the single-instance lock (see src/main/index.ts).",
+              );
+            }
+            pending.push(...chunk.imports);
+          }
         },
       },
     ],

@@ -43,9 +43,12 @@ if (!app.isPackaged) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  // The import resolves in a microtask, before Electron delivers any app
-  // event, so main-app's pre-`ready` listeners (`open-url`, `second-instance`)
-  // are still registered in time. A load failure is rethrown as an uncaught
+  // The main process is built as CommonJS, so this compiles to
+  // `Promise.resolve().then(() => require(...))`: main-app loads synchronously
+  // in a microtask, before Electron delivers any app event, and its
+  // pre-`ready` listeners (`open-url`, `second-instance`) are still registered
+  // in time. An ESM build would load it asynchronously and lose that
+  // guarantee. A load failure is rethrown as an uncaught
   // exception so it surfaces the same way a throw in this file would.
   import("./main-app").catch((error: unknown) => {
     process.nextTick(() => {
