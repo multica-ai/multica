@@ -1,7 +1,9 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { resolveRedirectedAnchorId } from "@multica/core/issues/delegated-failure";
-import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
+import { commentSupplementReceipts, type DeliveredSteer } from "@multica/core/issues/run-steering";
+
+export type { DeliveredSteer } from "@multica/core/issues/run-steering";
 
 export interface CommentRun {
   task: AgentTask;
@@ -12,15 +14,6 @@ export interface CommentRun {
   hasReply: boolean;
   /** Messages delivered to this run while it worked, in timeline order. */
   steers?: readonly DeliveredSteer[];
-}
-
-/** A message that steered a running turn, placed where the run read it. */
-export interface DeliveredSteer {
-  id: string;
-  actorType: string;
-  actorId: string;
-  content: string;
-  deliveredAt: string;
 }
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
@@ -91,7 +84,7 @@ export function buildCommentRunView(
       const ids = supplementalByTask.get(receipt.task_id) ?? [];
       ids.push(entry.id);
       supplementalByTask.set(receipt.task_id, ids);
-      if (receipt.status !== "delivered" || !receipt.delivered_at) continue;
+      if (receipt.status !== "delivered" || !receipt.delivered_at || isDeletedComment(entry)) continue;
       const steers = steersByTask.get(receipt.task_id) ?? [];
       if (steers.at(-1)?.id === entry.id) continue;
       steers.push({ id: entry.id, actorType: entry.actor_type, actorId: entry.actor_id, content: entry.content ?? "", deliveredAt: receipt.delivered_at });
