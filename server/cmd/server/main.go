@@ -30,7 +30,6 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/processhardening"
 	"github.com/multica-ai/multica/server/internal/profiling"
-	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/scheduler"
 	"github.com/multica-ai/multica/server/internal/selfhosttelemetry"
@@ -708,8 +707,6 @@ func main() {
 	// before the router starts serving, like the access allowlist above.
 	auth.SetAccountStates(auth.NewAccountStates(storeRedis, accountDeletedLookup(queries)))
 
-	mcpAuditWriter := publicmcp.NewAuditWriter(pool, queries)
-
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
@@ -724,7 +721,6 @@ func main() {
 		WecomRelayOutbound:  wecomRelayOutbound,
 		FeatureFlags:        flags,
 		HeartbeatScheduler:  heartbeatScheduler,
-		MCPAuditWriter:      mcpAuditWriter,
 		LLMMaxRetries:       llmMaxRetries,
 		LLMDisableThinking:  llmDisableThinking,
 	})
@@ -806,15 +802,10 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
-	go runIssueNotifySweeper(sweepCtx, pool, queries, bus)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}
 	go heartbeatScheduler.Run(sweepCtx)
-	if mcpAuditWriter != nil {
-		mcpAuditWriter.Start(sweepCtx)
-		go mcpAuditWriter.RunRetentionSweeper(sweepCtx)
-	}
 	go runAutopilotFailureMonitor(autopilotCtx, queries, bus, envFailureMonitorConfig())
 	if autopilotSvc.QuotaEnabled() {
 		go runAutopilotQuotaReconciler(autopilotCtx, autopilotSvc)
@@ -906,6 +897,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.SearchIndexChangePruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register search index change prune job", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
+		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.IssueWakeupJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register issue wakeups", "error", err)
 	}
@@ -930,6 +924,13 @@ func main() {
 		return h.RunAccountDeletionCleanup(ctx, pgtype.UUID{})
 	})); err != nil {
 		slog.Error("scheduler: register account deletion cleanup", "error", err)
+	}
+	// MUL-10967: settles agent turns that ended without a completion event or
+	// passed the max-silence window; one replica per bucket.
+	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
+		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
+	})); err != nil {
+		slog.Error("scheduler: register issue notify sweep", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
@@ -1042,11 +1043,6 @@ func main() {
 		StopOutboundRelay: stopRelay,
 		CancelWorkers:     sweepCancel,
 		StopHeartbeats:    heartbeatScheduler.Stop,
-		JoinMCPAudit: func() {
-			if mcpAuditWriter != nil && !mcpAuditWriter.WaitWithTimeout(5*time.Second) {
-				slog.Warn("mcp audit writer did not exit within shutdown timeout")
-			}
-		},
 		JoinWebhookWorker: func() {
 			if h.WebhookDeliveryWorker != nil && !h.WebhookDeliveryWorker.WaitWithTimeout(5*time.Second) {
 				slog.Warn("webhook delivery worker did not exit within shutdown timeout")

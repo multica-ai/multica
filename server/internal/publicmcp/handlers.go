@@ -27,7 +27,8 @@ type workspaceSummary struct {
 
 func (s *Service) runTool(ctx context.Context, cc *callContext, name string, args map[string]any) (any, workspaceSummary, error) {
 	if name == toolListWorkspaces {
-		return s.handleListWorkspaces(ctx, cc)
+		res, ws, err := s.handleListWorkspaces(ctx, cc)
+		return res, ws, err
 	}
 
 	ws, err := s.resolveWorkspace(ctx, cc, stringArg(args, "workspace"))
@@ -84,6 +85,7 @@ func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, pa
 
 	innerCtx := context.WithValue(ctx, chi.RouteCtxKey, chi.NewRouteContext())
 	innerCtx = middleware.WithPersonalAccessToken(innerCtx, cc.pat)
+	innerCtx = middleware.WithMCPClientLabel(innerCtx, resolveMCPClientLabel(cc))
 	req, err := http.NewRequestWithContext(innerCtx, method, path, bodyReader)
 	if err != nil {
 		return 0, nil, err

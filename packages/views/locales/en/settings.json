@@ -2485,59 +2485,74 @@
       "oauth": "OAuth 2.1",
       "pat": "Static token"
     },
+    "views": {
+      "connect": "Connections",
+      "logs": "Logs"
+    },
+    "logs": {
+      "filter_label": "Filter MCP logs",
+      "filters": {
+        "all": "All",
+        "write": "Writes",
+        "failed": "Failed"
+      },
+      "client_filter_label": "Filter by client",
+      "all_clients": "All clients",
+      "refresh": "Refresh",
+      "retry": "Try again",
+      "load_more": "Load more",
+      "empty": "No external MCP calls recorded in this workspace yet.",
+      "load_failed": "Could not load MCP logs. Try again.",
+      "unknown_client": "External MCP",
+      "focused_comment_notice": "Showing MCP log for comment #{{id}}",
+      "show_all": "Show all",
+      "target_comment": "Comment",
+      "target_comment_suffix": "· Comment",
+      "kind": {
+        "read": "Read",
+        "write": "Write"
+      },
+      "status": {
+        "ok": "Succeeded",
+        "error": "Failed",
+        "denied": "Denied"
+      },
+      "detail": {
+        "client": "Client & credential",
+        "status": "Status & duration",
+        "target": "Target",
+        "idempotency_key": "Idempotency key",
+        "error": "Error",
+        "summary": "Summary",
+        "comment_summary": "Comment excerpt",
+        "caller": "Caller"
+      },
+      "tools": {
+        "list_workspaces": "List workspaces",
+        "search": "Search",
+        "get_project_context": "Get project context",
+        "list_issues": "List issues",
+        "get_issue": "Get issue",
+        "list_docs": "List docs",
+        "get_doc": "Get doc",
+        "list_agents_and_squads": "List agents & squads",
+        "create_issue": "Create issue",
+        "update_issue": "Update issue",
+        "add_comment": "Add comment",
+        "create_doc": "Create doc",
+        "edit_doc": "Edit doc",
+        "resources_read": "Read resource",
+        "resources_list": "List resources"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Log scope",
+      "scope_me": "Mine",
+      "scope_workspace": "Workspace"
+    },
     "endpoint_title": "MCP server endpoint",
     "endpoint_label": "Remote MCP Server URL",
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
     "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
-    "quick_setup_title": "Client quick setup",
-    "view_tabs": {
-      "aria_label": "Multica MCP views",
-      "connect": "Connect",
-      "audit": "Audit log"
-    },
-    "audit": {
-      "title": "Audit log",
-      "description": "Recent external MCP tool calls and resource reads. Payloads and credentials are never stored.",
-      "scope_label": "Audit scope",
-      "scope_me": "Mine",
-      "scope_workspace": "Workspace",
-      "filter_client_all": "All clients",
-      "filter_client_label": "Filter by client",
-      "filter_status_all": "All statuses",
-      "filter_status_label": "Filter by status",
-      "status": {
-        "ok": "Success",
-        "scope_denied": "Scope denied",
-        "error": "Error"
-      },
-      "retention": "Retained for {{days}} days",
-      "refresh": "Refresh",
-      "columns": {
-        "time": "Time",
-        "client": "Client",
-        "action": "Action",
-        "auth": "Auth",
-        "latency": "Latency",
-        "status": "Status"
-      },
-      "detail": {
-        "method": "Method",
-        "target": "Target",
-        "caller": "Caller",
-        "client": "Client",
-        "auth": "Authentication",
-        "timestamp": "Timestamp",
-        "error_code": "Error code",
-        "error_summary": "Diagnostic summary",
-        "no_payload_note": "Request and response payloads are not persisted."
-      },
-      "unknown_client": "Unknown client",
-      "empty": "No MCP invocations recorded yet.",
-      "empty_filtered": "No invocations match the current filters.",
-      "load_failed": "Could not load audit logs. Try refreshing.",
-      "load_more": "Load more",
-      "loading_more": "Loading...",
-      "latency_ms": "{{ms}}ms"
-    }
+    "quick_setup_title": "Client quick setup"
   }
 }

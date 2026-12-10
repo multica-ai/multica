@@ -2463,59 +2463,74 @@
       "oauth": "OAuth 2.1",
       "pat": "정적 토큰"
     },
+    "views": {
+      "connect": "연결",
+      "logs": "호출 로그"
+    },
+    "logs": {
+      "filter_label": "MCP 로그 필터",
+      "filters": {
+        "all": "전체",
+        "write": "쓰기",
+        "failed": "실패"
+      },
+      "client_filter_label": "클라이언트별 필터",
+      "all_clients": "모든 클라이언트",
+      "refresh": "새로고침",
+      "retry": "다시 시도",
+      "load_more": "더 불러오기",
+      "empty": "이 워크스페이스에 기록된 외부 MCP 호출이 아직 없습니다.",
+      "load_failed": "MCP 로그를 불러오지 못했습니다. 다시 시도해 주세요.",
+      "unknown_client": "외부 MCP",
+      "focused_comment_notice": "댓글 #{{id}}의 MCP 로그 표시 중",
+      "show_all": "전체 보기",
+      "target_comment": "댓글",
+      "target_comment_suffix": "· 댓글",
+      "kind": {
+        "read": "읽기",
+        "write": "쓰기"
+      },
+      "status": {
+        "ok": "성공",
+        "error": "실패",
+        "denied": "거부됨"
+      },
+      "detail": {
+        "client": "클라이언트 및 자격 증명",
+        "status": "상태 및 소요 시간",
+        "target": "대상",
+        "idempotency_key": "멱등성 키",
+        "error": "오류",
+        "summary": "요약",
+        "comment_summary": "댓글 요약",
+        "caller": "호출자"
+      },
+      "tools": {
+        "list_workspaces": "워크스페이스 목록",
+        "search": "검색",
+        "get_project_context": "프로젝트 컨텍스트 조회",
+        "list_issues": "이슈 목록",
+        "get_issue": "이슈 조회",
+        "list_docs": "문서 목록",
+        "get_doc": "문서 조회",
+        "list_agents_and_squads": "에이전트 및 스쿼드 목록",
+        "create_issue": "이슈 생성",
+        "update_issue": "이슈 업데이트",
+        "add_comment": "댓글 작성",
+        "create_doc": "문서 생성",
+        "edit_doc": "문서 편집",
+        "resources_read": "리소스 읽기",
+        "resources_list": "리소스 목록"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "조회 범위",
+      "scope_me": "내 기록",
+      "scope_workspace": "워크스페이스 전체"
+    },
     "endpoint_title": "MCP 서버 엔드포인트",
     "endpoint_label": "Remote MCP Server URL",
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · 키 불필요",
     "endpoint_hint": "표준 MCP OAuth 2.1을 지원하는 모든 클라이언트(OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline 등)에 이 URL을 입력하면 브라우저에서 바로 승인할 수 있습니다.",
-    "quick_setup_title": "클라이언트 빠른 설정",
-    "view_tabs": {
-      "aria_label": "Multica MCP 보기",
-      "connect": "연결",
-      "audit": "호출 기록"
-    },
-    "audit": {
-      "title": "호출 기록",
-      "description": "외부 클라이언트의 MCP 도구 호출 및 리소스 조회 기록입니다. 요청 본문과 토큰은 저장되지 않습니다.",
-      "scope_label": "조회 범위",
-      "scope_me": "내 기록",
-      "scope_workspace": "워크스페이스 전체",
-      "filter_client_all": "모든 클라이언트",
-      "filter_client_label": "클라이언트 필터",
-      "filter_status_all": "모든 상태",
-      "filter_status_label": "상태 필터",
-      "status": {
-        "ok": "성공",
-        "scope_denied": "권한 거부",
-        "error": "오류"
-      },
-      "retention": "최근 {{days}}일 보관",
-      "refresh": "새로고침",
-      "columns": {
-        "time": "시간",
-        "client": "클라이언트",
-        "action": "동작 / 대상",
-        "auth": "인증",
-        "latency": "지연 시간",
-        "status": "상태"
-      },
-      "detail": {
-        "method": "메서드",
-        "target": "대상",
-        "caller": "호출자",
-        "client": "클라이언트",
-        "auth": "인증 방식",
-        "timestamp": "타임스탬프",
-        "error_code": "오류 코드",
-        "error_summary": "진단 요약",
-        "no_payload_note": "요청 및 응답 원본 본문은 저장되지 않습니다."
-      },
-      "unknown_client": "알 수 없는 클라이언트",
-      "empty": "아직 기록된 MCP 호출이 없습니다.",
-      "empty_filtered": "현재 필터와 일치하는 호출 기록이 없습니다.",
-      "load_failed": "호출 기록을 불러오지 못했습니다. 새로고침해 주세요.",
-      "load_more": "더 보기",
-      "loading_more": "불러오는 중...",
-      "latency_ms": "{{ms}}ms"
-    }
+    "quick_setup_title": "클라이언트 빠른 설정"
   }
 }

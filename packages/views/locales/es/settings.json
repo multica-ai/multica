@@ -2485,59 +2485,74 @@
       "oauth": "OAuth 2.1",
       "pat": "Token estático"
     },
+    "views": {
+      "connect": "Conexiones",
+      "logs": "Registros"
+    },
+    "logs": {
+      "filter_label": "Filtrar registros MCP",
+      "filters": {
+        "all": "Todos",
+        "write": "Escrituras",
+        "failed": "Fallidos"
+      },
+      "client_filter_label": "Filtrar por cliente",
+      "all_clients": "Todos los clientes",
+      "refresh": "Actualizar",
+      "retry": "Reintentar",
+      "load_more": "Cargar más",
+      "empty": "Aún no se han registrado llamadas MCP externas en este espacio de trabajo.",
+      "load_failed": "No se pudieron cargar los registros MCP. Inténtalo de nuevo.",
+      "unknown_client": "MCP externo",
+      "focused_comment_notice": "Mostrando el registro MCP del comentario #{{id}}",
+      "show_all": "Ver todos",
+      "target_comment": "Comentario",
+      "target_comment_suffix": "· Comentario",
+      "kind": {
+        "read": "Lectura",
+        "write": "Escritura"
+      },
+      "status": {
+        "ok": "Correcto",
+        "error": "Error",
+        "denied": "Denegado"
+      },
+      "detail": {
+        "client": "Cliente y credencial",
+        "status": "Estado y duración",
+        "target": "Destino",
+        "idempotency_key": "Clave de idempotencia",
+        "error": "Error",
+        "summary": "Resumen",
+        "comment_summary": "Extracto del comentario",
+        "caller": "Usuario"
+      },
+      "tools": {
+        "list_workspaces": "Listar espacios",
+        "search": "Buscar",
+        "get_project_context": "Obtener contexto del proyecto",
+        "list_issues": "Listar incidencias",
+        "get_issue": "Obtener incidencia",
+        "list_docs": "Listar documentos",
+        "get_doc": "Obtener documento",
+        "list_agents_and_squads": "Listar agentes y equipos",
+        "create_issue": "Crear incidencia",
+        "update_issue": "Actualizar incidencia",
+        "add_comment": "Añadir comentario",
+        "create_doc": "Crear documento",
+        "edit_doc": "Editar documento",
+        "resources_read": "Leer recurso",
+        "resources_list": "Listar recursos"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Alcance del registro",
+      "scope_me": "Míos",
+      "scope_workspace": "Espacio de trabajo"
+    },
     "endpoint_title": "Endpoint del servidor MCP",
     "endpoint_label": "Remote MCP Server URL",
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sin clave",
     "endpoint_hint": "Pega esta URL en cualquier cliente MCP estándar (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline o harnesses propios) para autorizar desde el navegador.",
-    "quick_setup_title": "Configuración rápida por cliente",
-    "view_tabs": {
-      "aria_label": "Vistas de Multica MCP",
-      "connect": "Conectar",
-      "audit": "Registro de auditoría"
-    },
-    "audit": {
-      "title": "Registro de auditoría",
-      "description": "Llamadas de herramientas y lecturas de recursos MCP recientes. Nunca se guardan contenidos ni credenciales.",
-      "scope_label": "Alcance del registro",
-      "scope_me": "Míos",
-      "scope_workspace": "Espacio de trabajo",
-      "filter_client_all": "Todos los clientes",
-      "filter_client_label": "Filtrar por cliente",
-      "filter_status_all": "Todos los estados",
-      "filter_status_label": "Filtrar por estado",
-      "status": {
-        "ok": "Correcto",
-        "scope_denied": "Permiso denegado",
-        "error": "Error"
-      },
-      "retention": "Retenido {{days}} días",
-      "refresh": "Actualizar",
-      "columns": {
-        "time": "Hora",
-        "client": "Cliente",
-        "action": "Acción",
-        "auth": "Auth",
-        "latency": "Latencia",
-        "status": "Estado"
-      },
-      "detail": {
-        "method": "Método",
-        "target": "Objetivo",
-        "caller": "Usuario",
-        "client": "Cliente",
-        "auth": "Autenticación",
-        "timestamp": "Marca de tiempo",
-        "error_code": "Código de error",
-        "error_summary": "Resumen de diagnóstico",
-        "no_payload_note": "No se almacenan los cuerpos de solicitud ni respuesta."
-      },
-      "unknown_client": "Cliente desconocido",
-      "empty": "Aún no hay llamadas MCP registradas.",
-      "empty_filtered": "Ninguna llamada coincide con los filtros actuales.",
-      "load_failed": "No se pudo cargar el registro de auditoría. Intenta actualizar.",
-      "load_more": "Cargar más",
-      "loading_more": "Cargando...",
-      "latency_ms": "{{ms}} ms"
-    }
+    "quick_setup_title": "Configuración rápida por cliente"
   }
 }

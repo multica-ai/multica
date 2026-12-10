@@ -319,6 +319,16 @@ func (q *Queries) DeleteDrainedCloudAgentConnectionsByOwner(ctx context.Context,
 	return result.RowsAffected(), nil
 }
 
+const deleteMCPCallLogsByUser = `-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteMCPCallLogsByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPCallLogsByUser, userID)
+	return err
+}
+
 const deleteMCPOAuthDataByUser = `-- name: DeleteMCPOAuthDataByUser :exec
 WITH
     deleted_codes AS (
@@ -328,10 +338,6 @@ WITH
     deleted_tokens AS (
         DELETE FROM mcp_oauth_token
         WHERE mcp_oauth_token.user_id = $1
-    ),
-    deleted_audit_logs AS (
-        DELETE FROM mcp_audit_log
-        WHERE mcp_audit_log.user_id = $1
     )
 DELETE FROM mcp_oauth_grant
 WHERE mcp_oauth_grant.user_id = $1

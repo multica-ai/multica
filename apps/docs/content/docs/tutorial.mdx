@@ -324,6 +324,29 @@ Build **Website Team** around the division of labor you already have, plus a lea
 - **Reviewer** (existing): audits every PR before delivery (read-only).
 - **Maya Lin (You)**: final product sign-off.
 
+A new workspace has neither skill yet, so add both before you message Multica helper. Open **Team → Skills** under **Resources**, click **+** in the top right, and choose **Create manually**. Enter the name and description below and click **Create skill**; on the skill page that opens, click **Edit** in the top right of the `SKILL.md` section, paste the content, and click **Save changes**. Go back to **Skills** and repeat for the second skill. (The next section covers the other ways to add a skill.)
+
+**`tdd`** — Description: `Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — Description: `Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 Describe this setup to **Multica helper** in Chat — including two reusable skills (`tdd` for Engineer and `delivery-brief` for Lead, covered next) and the squad's delivery workflow. Multica helper configures the leader, squad, roles, instructions, and skill bindings in a single pass:
 
 ![Multica helper configuring the Website Team squad, Lead, and skills in one pass](/images/docs/tutorial-helper-create-squad.webp)

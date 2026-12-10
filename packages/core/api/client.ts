@@ -117,9 +117,9 @@ import type {
   McpOAuthClientInfo,
   AuthorizeMcpOAuthRequest,
   AuthorizeMcpOAuthResponse,
+  ListMcpCallLogsParams,
+  ListMcpCallLogsResponse,
   McpOAuthGrant,
-  ListMcpAuditLogsParams,
-  McpAuditLogListResponse,
   RuntimeUsage,
   IssueUsageSummary,
   RuntimeUsageByAgent,
@@ -656,7 +656,7 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
-  McpAuditLogListResponseSchema,
+  ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   type IssueView,
   type IssueViewPreference,
@@ -4696,34 +4696,26 @@ export class ApiClient {
     await this.fetch(`/api/oauth/mcp/grants/${id}`, { method: "DELETE" });
   }
 
-  async listMcpAuditLogs(
-    params?: ListMcpAuditLogsParams,
-  ): Promise<McpAuditLogListResponse> {
+  async listMcpCallLogs(
+    params?: ListMcpCallLogsParams,
+  ): Promise<ListMcpCallLogsResponse> {
     const query = new URLSearchParams();
     if (params?.scope) query.set("scope", params.scope);
+    if (params?.action && params.action !== "all") query.set("action", params.action);
+    if (params?.status && params.status !== "all") query.set("status", params.status);
     if (params?.client) query.set("client", params.client);
-    if (params?.status) query.set("status", params.status);
+    if (params?.comment_id) query.set("comment_id", params.comment_id);
+    if (params?.before) query.set("before", params.before);
     if (params?.limit) query.set("limit", String(params.limit));
-    if (params?.before_created_at) query.set("before_created_at", params.before_created_at);
-    if (params?.before_id) query.set("before_id", params.before_id);
     const qs = query.toString();
-    const raw = await this.fetch<unknown>(
-      qs ? `/api/mcp/audit-logs?${qs}` : "/api/mcp/audit-logs",
-    );
+    const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
+    const raw = await this.fetch<unknown>(path);
     return parseWithFallback(
       raw,
-      McpAuditLogListResponseSchema,
-      {
-        items: [],
-        total: 0,
-        has_more: false,
-        next_cursor: null,
-        clients: [],
-        can_view_workspace: false,
-        retention_days: 30,
-      },
-      { endpoint: "GET /api/mcp/audit-logs" },
-    ) as McpAuditLogListResponse;
+      ListMcpCallLogsResponseSchema,
+      { logs: [], clients: [], has_more: false },
+      { endpoint: "GET /api/mcp/logs" },
+    ) as ListMcpCallLogsResponse;
   }
 
   // File Upload & Attachments

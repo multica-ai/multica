@@ -978,6 +978,7 @@
       "next": "다음 단계",
       "assign_title": "첫 작업 할당하기",
       "mention_title": "이슈에서 멘션하기",
+      "chat_title": "채팅하기",
       "squad_title": "스쿼드에 추가",
       "open_squad_title": "{{squad}} 열기",
       "open_agent": "에이전트 열기",

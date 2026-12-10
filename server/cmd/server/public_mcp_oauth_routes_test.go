@@ -15,15 +15,13 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/publicmcp"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
@@ -511,8 +509,8 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		"params": map[string]any{"uri": "multica://w/" + wsSlug + "/issues/" + issueIdentifier},
 	})
 
-	getAudit := func(jwtToken, query string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "/api/mcp/audit-logs"+query, nil)
+	getLogs := func(jwtToken, query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/mcp/logs"+query, nil)
 		req.Header.Set("Authorization", "Bearer "+jwtToken)
 		req.Header.Set("X-Workspace-ID", wsID)
 		rec := httptest.NewRecorder()
@@ -521,64 +519,64 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	}
 
 	// 3. Owner scope=me sees own 2 calls and can_view_workspace=true.
-	meRec := getAudit(ownerJWT, "?scope=me")
+	meRec := getLogs(ownerJWT, "?scope=me")
 	if meRec.Code != http.StatusOK {
 		t.Fatalf("owner scope=me status = %d, body = %s", meRec.Code, meRec.Body.String())
 	}
-	var meResp publicmcp.AuditLogListResponse
+	var meResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(meRec.Body.Bytes(), &meResp)
-	if !meResp.CanViewWorkspace || meResp.Total != 2 || len(meResp.Items) != 2 || meResp.RetentionDays != 30 {
+	if !meResp.CanViewWorkspace || len(meResp.Logs) != 2 {
 		t.Fatalf("unexpected owner scope=me response: %+v", meResp)
 	}
 
-	// 4. Owner scope=workspace sees all 3 calls, supports status filter & cursor pagination.
-	wsRec := getAudit(ownerJWT, "?scope=workspace&limit=2")
+	// 4. Owner scope=workspace sees all 3 calls (including member's resources/read),
+	//    supports status filter & keyset cursor pagination.
+	wsRec := getLogs(ownerJWT, "?scope=workspace&limit=2")
 	if wsRec.Code != http.StatusOK {
 		t.Fatalf("owner scope=workspace status = %d, body = %s", wsRec.Code, wsRec.Body.String())
 	}
-	var wsResp publicmcp.AuditLogListResponse
+	var wsResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(wsRec.Body.Bytes(), &wsResp)
-	if wsResp.Total != 3 || len(wsResp.Items) != 2 || !wsResp.HasMore || wsResp.NextCursor == nil {
+	if len(wsResp.Logs) != 2 || !wsResp.HasMore || wsResp.NextCursor == "" {
 		t.Fatalf("unexpected owner scope=workspace page 1: %+v", wsResp)
 	}
 
-	page2Q := "?scope=workspace&limit=2&before_created_at=" + url.QueryEscape(wsResp.NextCursor.BeforeCreatedAt) + "&before_id=" + url.QueryEscape(wsResp.NextCursor.BeforeID)
-	wsPage2Rec := getAudit(ownerJWT, page2Q)
-	var wsPage2 publicmcp.AuditLogListResponse
+	wsPage2Rec := getLogs(ownerJWT, "?scope=workspace&limit=2&before="+url.QueryEscape(wsResp.NextCursor))
+	var wsPage2 handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(wsPage2Rec.Body.Bytes(), &wsPage2)
-	if len(wsPage2.Items) != 1 || wsPage2.HasMore {
+	if len(wsPage2.Logs) != 1 || wsPage2.HasMore {
 		t.Fatalf("unexpected owner scope=workspace page 2: %+v", wsPage2)
 	}
 
-	deniedRec := getAudit(ownerJWT, "?scope=workspace&status=scope_denied")
-	var deniedResp publicmcp.AuditLogListResponse
+	deniedRec := getLogs(ownerJWT, "?scope=workspace&status=denied")
+	var deniedResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(deniedRec.Body.Bytes(), &deniedResp)
-	if deniedResp.Total != 1 || len(deniedResp.Items) != 1 || deniedResp.Items[0].Target != "create_issue" {
-		t.Fatalf("unexpected status=scope_denied filter: %+v", deniedResp)
+	if len(deniedResp.Logs) != 1 || deniedResp.Logs[0].ToolName != "create_issue" {
+		t.Fatalf("unexpected status=denied filter: %+v", deniedResp)
 	}
 
-	// 5. Regular member can read scope=me (1 item) with can_view_workspace=false,
+	// 5. Regular member can read scope=me (1 item: resources/read) with can_view_workspace=false,
 	//    but scope=workspace MUST return 403.
-	memberMeRec := getAudit(memberJWT, "?scope=me")
+	memberMeRec := getLogs(memberJWT, "?scope=me")
 	if memberMeRec.Code != http.StatusOK {
 		t.Fatalf("member scope=me status = %d, body = %s", memberMeRec.Code, memberMeRec.Body.String())
 	}
-	var memberMeResp publicmcp.AuditLogListResponse
+	var memberMeResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(memberMeRec.Body.Bytes(), &memberMeResp)
-	if memberMeResp.CanViewWorkspace || memberMeResp.Total != 1 {
+	if memberMeResp.CanViewWorkspace || len(memberMeResp.Logs) != 1 || memberMeResp.Logs[0].ToolName != "resources/read" {
 		t.Fatalf("unexpected member scope=me: %+v", memberMeResp)
 	}
-	if rec := getAudit(memberJWT, "?scope=workspace"); rec.Code != http.StatusForbidden {
+	if rec := getLogs(memberJWT, "?scope=workspace"); rec.Code != http.StatusForbidden {
 		t.Fatalf("member scope=workspace status = %d, want 403", rec.Code)
 	}
 
-	// 6. Outsider and MCP-only PAT must be rejected on audit read API, and an
+	// 6. Outsider and MCP-only PAT must be rejected on logs read API, and an
 	//    outsider with an unbound PAT probing /w/{wsSlug}/mcp or /mcp with
-	//    X-Workspace-ID must NOT inject any audit rows into wsID.
-	if rec := getAudit(outsiderJWT, "?scope=me"); rec.Code != http.StatusNotFound {
+	//    X-Workspace-ID must NOT inject any log rows into wsID.
+	if rec := getLogs(outsiderJWT, "?scope=me"); rec.Code != http.StatusNotFound {
 		t.Fatalf("outsider status = %d, want 404", rec.Code)
 	}
-	if rec := getAudit(ownerPAT, "?scope=me"); rec.Code != http.StatusForbidden {
+	if rec := getLogs(ownerPAT, "?scope=me"); rec.Code != http.StatusForbidden {
 		t.Fatalf("mcp-only PAT status = %d, want 403", rec.Code)
 	}
 
@@ -591,7 +589,6 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		"jsonrpc": "2.0", "id": 11, "method": "tools/call",
 		"params": map[string]any{"name": "nonexistent_tool", "arguments": map[string]any{}},
 	})
-	// Also probe root /mcp with X-Workspace-ID targeting wsID directly.
 	rootProbeBody, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 12, "method": "tools/call",
 		"params": map[string]any{"name": "create_issue", "arguments": map[string]any{"workspace": wsID}},
@@ -608,48 +605,10 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	}
 
 	var injectedCount int64
-	if err := testPool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mcp_audit_log WHERE workspace_id = $1 AND user_id = $2`, wsID, outsiderUser).Scan(&injectedCount); err != nil {
-		t.Fatalf("query injected audit count: %v", err)
+	if err := testPool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mcp_call_log WHERE workspace_id = $1 AND user_id = $2`, wsID, outsiderUser).Scan(&injectedCount); err != nil {
+		t.Fatalf("query injected log count: %v", err)
 	}
 	if injectedCount != 0 {
-		t.Fatalf("outsider injected %d audit log rows into victim workspace, want 0", injectedCount)
-	}
-
-	// 7. Async AuditWriter flushes cleanly on cancel and retention pruner removes rows > 30 days.
-	queries := db.New(testPool)
-	writer := publicmcp.NewAuditWriter(testPool, queries)
-	wctx, wcancel := context.WithCancel(context.Background())
-	writer.Start(wctx)
-	writer.Record(publicmcp.AuditEvent{
-		WorkspaceID: wsID,
-		UserID:      fx.UserID,
-		AuthType:    "oauth",
-		ClientName:  "OpenCode",
-		Method:      "tools/call",
-		Target:      "search",
-		Status:      publicmcp.AuditStatusOK,
-		DurationMS:  12,
-		CreatedAt:   time.Now().UTC().Add(-35 * 24 * time.Hour),
-	})
-	wcancel()
-	if !writer.WaitWithTimeout(3 * time.Second) {
-		t.Fatal("AuditWriter did not flush and exit within timeout")
-	}
-
-	var beforePrune int64
-	_ = testPool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mcp_audit_log WHERE workspace_id = $1`, wsID).Scan(&beforePrune)
-	if beforePrune != 4 {
-		t.Fatalf("rows before prune = %d, want 4", beforePrune)
-	}
-
-	pruned, err := queries.PruneOldMCPAuditLogs(context.Background(), db.PruneOldMCPAuditLogsParams{
-		Cutoff:     pgtype.Timestamptz{Time: time.Now().UTC().Add(-30 * 24 * time.Hour), Valid: true},
-		BatchLimit: 100,
-	})
-	if err != nil {
-		t.Fatalf("PruneOldMCPAuditLogs: %v", err)
-	}
-	if pruned < 1 {
-		t.Fatalf("expected >= 1 pruned row, got %d", pruned)
+		t.Fatalf("outsider injected %d mcp_call_log rows into victim workspace, want 0", injectedCount)
 	}
 }

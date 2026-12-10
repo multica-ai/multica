@@ -8,18 +8,31 @@ const apiMocks = vi.hoisted(() => ({
   getBaseUrl: vi.fn(() => "https://api.multica.ai"),
   listMcpOAuthGrants: vi.fn(),
   revokeMcpOAuthGrant: vi.fn(),
+  listMcpCallLogs: vi.fn(),
   listPersonalAccessTokens: vi.fn(),
   createPersonalAccessToken: vi.fn(),
   revokePersonalAccessToken: vi.fn(),
-  listMcpAuditLogs: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
   api: apiMocks,
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+  };
+});
+
+vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+  useOptionalNavigation: () => null,
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -57,6 +70,11 @@ describe("MulticaMcpTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.getBaseUrl.mockReturnValue("https://api.multica.ai");
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [],
+      clients: [],
+      has_more: false,
+    });
     apiMocks.listMcpOAuthGrants.mockResolvedValue([
       {
         id: "grant-cursor",
@@ -91,47 +109,9 @@ describe("MulticaMcpTab", () => {
         created_at: "2026-04-02T00:00:00Z",
       },
     ]);
-    apiMocks.listMcpAuditLogs.mockResolvedValue({
-      items: [
-        {
-          id: "aud-1",
-          workspace_id: "ws-1",
-          user_id: "user-1",
-          user_name: "Alex",
-          auth_type: "oauth",
-          client_name: "OpenCode",
-          method: "tools/call",
-          target: "list_issues",
-          status: "ok",
-          duration_ms: 42,
-          created_at: "2026-04-10T10:00:00Z",
-        },
-        {
-          id: "aud-2",
-          workspace_id: "ws-1",
-          user_id: "user-1",
-          user_name: "Alex",
-          auth_type: "pat",
-          client_name: "CI Script",
-          method: "tools/call",
-          target: "create_issue",
-          status: "scope_denied",
-          error_code: "scope_denied",
-          error_message: 'tool "create_issue" requires mcp:write scope',
-          duration_ms: 3,
-          created_at: "2026-04-10T09:58:00Z",
-        },
-      ],
-      total: 2,
-      has_more: false,
-      next_cursor: null,
-      clients: ["CI Script", "OpenCode"],
-      can_view_workspace: true,
-      retention_days: 30,
-    });
   });
 
-  it("pins universal MCP endpoint URL first, defaults quick setup to Generic JSON, and merges OAuth + MCP PAT connections", async () => {
+  it("pins the universal MCP endpoint URL, defaults quick setup to Generic JSON, and merges OAuth + MCP PAT connections", async () => {
     renderTab();
 
     expect(
@@ -143,6 +123,13 @@ describe("MulticaMcpTab", () => {
     expect(screen.queryByText("Regular CLI PAT")).not.toBeInTheDocument();
     expect(screen.getByText("OAuth 2.1")).toBeInTheDocument();
     expect(screen.getByText("Static token")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    expect(
+      screen.getByText(
+        "claude mcp add --transport http multica https://api.multica.ai/w/acme/mcp",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows zero-secret Cursor JSON snippet and deep-link without generating a PAT", async () => {
@@ -159,7 +146,7 @@ describe("MulticaMcpTab", () => {
     expect(apiMocks.createPersonalAccessToken).not.toHaveBeenCalled();
   });
 
-  it("provisions a static PAT when the headless fallback is expanded on Claude Code", async () => {
+  it("provisions a static PAT when the headless fallback is expanded", async () => {
     apiMocks.createPersonalAccessToken.mockResolvedValueOnce({
       id: "tok-claude",
       name: "Claude Code · Acme",
@@ -253,55 +240,134 @@ describe("MulticaMcpTab", () => {
     });
   });
 
-  it("renders audit log view, expands diagnostic details, and toggles workspace scope for owners/admins", async () => {
-    renderTab();
-    const auditTab = await screen.findByRole("tab", { name: /Audit log/i });
-    expect(auditTab).toHaveTextContent("2");
-
-    fireEvent.click(auditTab);
-
-    expect(await screen.findByText("OpenCode")).toBeInTheDocument();
-    expect(screen.getByText("list_issues")).toBeInTheDocument();
-    expect(screen.getByText("create_issue")).toBeInTheDocument();
-
-    // Expand the scope_denied row
-    fireEvent.click(screen.getByText("create_issue"));
-    expect(
-      screen.getByText('tool "create_issue" requires mcp:write scope'),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Request and response payloads are not persisted."),
-    ).toBeInTheDocument();
-
-    // Toggle to workspace scope
-    fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
-    await waitFor(() => {
-      expect(apiMocks.listMcpAuditLogs).toHaveBeenCalledWith(
-        expect.objectContaining({ scope: "workspace" }),
-      );
+  it("switches to the Logs view, filters writes/failures, and expands comment log details", async () => {
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [
+        {
+          id: "log-1",
+          workspace_id: "ws-1",
+          user_id: "u-1",
+          auth_type: "pat",
+          token_name: "Claude Code · Acme",
+          token_prefix: "mul_9f2a",
+          client_name: "Claude Code",
+          tool_name: "add_comment",
+          action_kind: "write",
+          status: "ok",
+          duration_ms: 42,
+          target_type: "comment",
+          target_id: "comment-uuid-1",
+          issue_id: "issue-uuid-1",
+          issue_identifier: "ACM-42",
+          summary: "Posted from Claude Code via MCP",
+          idempotency_key: "idem-1",
+          created_at: "2026-04-10T10:00:00Z",
+        },
+        {
+          id: "log-2",
+          workspace_id: "ws-1",
+          user_id: "u-1",
+          auth_type: "pat",
+          token_name: "Cursor · Acme",
+          token_prefix: "mul_ro01",
+          client_name: "Cursor",
+          tool_name: "add_comment",
+          action_kind: "write",
+          status: "denied",
+          error_message: 'tool "add_comment" requires mcp:write scope; this token is read-only',
+          duration_ms: 3,
+          target_type: "comment",
+          issue_identifier: "ACM-42",
+          created_at: "2026-04-10T09:50:00Z",
+        },
+      ],
+      clients: ["Claude Code · Acme", "Cursor · Acme"],
+      has_more: false,
     });
+
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+
+    expect(await screen.findByText("Posted from Claude Code via MCP")).toBeInTheDocument();
+    expect(
+      screen.getByText(/requires mcp:write scope; this token is read-only/),
+    ).toBeInTheDocument();
+
+    const targetLinks = screen.getAllByRole("link", { name: /ACM-42/ });
+    expect(targetLinks[0]).toHaveAttribute("href", "/acme/issues/ACM-42#comment-comment-uuid-1");
+
+    // Expand the first log row and verify idempotency key & token prefix details appear.
+    fireEvent.click(screen.getByText("Posted from Claude Code via MCP"));
+    expect(screen.getByText("idem-1")).toBeInTheDocument();
+    expect(screen.getByText("mul_9f2a…")).toBeInTheDocument();
+
+    // Filter by Writes and verify API receives action="write".
+    fireEvent.click(screen.getByRole("button", { name: "Writes" }));
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        action: "write",
+      });
+    });
+
+    // Filter by Failed and verify API receives status="failed".
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        status: "failed",
+      });
+    });
+
+    // Regular member does not see the workspace scope toggle.
+    expect(screen.queryByRole("button", { name: "Workspace" })).not.toBeInTheDocument();
   });
 
-  it("hides workspace scope toggle when user is not an owner or admin", async () => {
-    apiMocks.listMcpAuditLogs.mockResolvedValueOnce({
-      items: [],
-      total: 0,
+  it("shows workspace scope toggle for owners/admins and renders resource reads with caller names", async () => {
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [
+        {
+          id: "log-res-1",
+          workspace_id: "ws-1",
+          user_id: "u-2",
+          user_name: "Alice",
+          auth_type: "oauth",
+          token_name: "",
+          token_prefix: "moa_1234",
+          client_name: "Claude Code",
+          tool_name: "resources/read",
+          action_kind: "read",
+          status: "ok",
+          duration_ms: 12,
+          target_type: "resource",
+          target_id: "multica://issues/ACM-42",
+          created_at: "2026-04-10T10:05:00Z",
+        },
+      ],
+      clients: ["Claude Code"],
       has_more: false,
-      next_cursor: null,
-      clients: [],
-      can_view_workspace: false,
-      retention_days: 30,
+      can_view_workspace: true,
     });
 
     renderTab();
-    const auditTab = await screen.findByRole("tab", { name: /Audit log/i });
-    fireEvent.click(auditTab);
+    await screen.findByText("Cursor");
 
-    expect(
-      await screen.findByText("No MCP invocations recorded yet."),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Workspace" }),
-    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+
+    expect(await screen.findByText("Read resource")).toBeInTheDocument();
+    expect(screen.getByText("multica://issues/ACM-42")).toBeInTheDocument();
+
+    const workspaceBtn = screen.getByRole("button", { name: "Workspace" });
+    fireEvent.click(workspaceBtn);
+
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        scope: "workspace",
+      });
+    });
+    expect(screen.getByText("Alice")).toBeInTheDocument();
   });
 });

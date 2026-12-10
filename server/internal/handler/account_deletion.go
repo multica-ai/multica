@@ -743,6 +743,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	if err := qtx.DeleteMCPOAuthDataByUser(ctx, userID); err != nil {
 		return out, err
 	}
+	if err := qtx.DeleteMCPCallLogsByUser(ctx, userID); err != nil {
+		return out, err
+	}
 	if err := qtx.DeleteTaskTokensByUser(ctx, userID); err != nil {
 		return out, err
 	}

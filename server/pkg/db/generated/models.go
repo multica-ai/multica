@@ -806,6 +806,8 @@ type Comment struct {
 	PinnedAt           pgtype.Timestamptz `json:"pinned_at"`
 	PinnedByType       pgtype.Text        `json:"pinned_by_type"`
 	PinnedByID         pgtype.UUID        `json:"pinned_by_id"`
+	ActorSource        pgtype.Text        `json:"actor_source"`
+	ActorSourceLabel   pgtype.Text        `json:"actor_source_label"`
 }
 
 type CommentIdempotencyReceipt struct {
@@ -1665,20 +1667,28 @@ type MaintenanceJob struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
-type McpAuditLog struct {
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	UserID       pgtype.UUID        `json:"user_id"`
-	AuthType     string             `json:"auth_type"`
-	CredentialID pgtype.UUID        `json:"credential_id"`
-	ClientName   string             `json:"client_name"`
-	Method       string             `json:"method"`
-	Target       string             `json:"target"`
-	Status       string             `json:"status"`
-	ErrorCode    string             `json:"error_code"`
-	ErrorMessage string             `json:"error_message"`
-	DurationMs   int32              `json:"duration_ms"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+type McpCallLog struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	UserID          pgtype.UUID        `json:"user_id"`
+	AuthType        string             `json:"auth_type"`
+	TokenID         pgtype.UUID        `json:"token_id"`
+	GrantID         pgtype.UUID        `json:"grant_id"`
+	TokenName       string             `json:"token_name"`
+	TokenPrefix     string             `json:"token_prefix"`
+	ClientName      string             `json:"client_name"`
+	ToolName        string             `json:"tool_name"`
+	ActionKind      string             `json:"action_kind"`
+	Status          string             `json:"status"`
+	ErrorMessage    string             `json:"error_message"`
+	DurationMs      int32              `json:"duration_ms"`
+	TargetType      string             `json:"target_type"`
+	TargetID        string             `json:"target_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	IssueIdentifier string             `json:"issue_identifier"`
+	Summary         string             `json:"summary"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
 type McpOauthAuthCode struct {

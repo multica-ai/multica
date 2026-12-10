@@ -911,7 +911,14 @@
     },
     "sending": "发送中...",
     "retry_send": "重试",
-    "discard_failed": "放弃"
+    "discard_failed": "放弃",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "通过外部 MCP 写入",
+      "tooltip_client": "客户端：{{client}}",
+      "tooltip_view_log": "查看对应 MCP 日志"
+    }
   },
   "reply": {
     "recipients_changed": "回复目标已变更。重新发送前请先确认接收方。",

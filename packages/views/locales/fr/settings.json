@@ -2485,59 +2485,74 @@
       "oauth": "OAuth 2.1",
       "pat": "Jeton statique"
     },
+    "views": {
+      "connect": "Connexions",
+      "logs": "Journaux"
+    },
+    "logs": {
+      "filter_label": "Filtrer les journaux MCP",
+      "filters": {
+        "all": "Tous",
+        "write": "Écritures",
+        "failed": "Échecs"
+      },
+      "client_filter_label": "Filtrer par client",
+      "all_clients": "Tous les clients",
+      "refresh": "Actualiser",
+      "retry": "Réessayer",
+      "load_more": "Charger plus",
+      "empty": "Aucun appel MCP externe n'a encore été enregistré dans cet espace.",
+      "load_failed": "Impossible de charger les journaux MCP. Veuillez réessayer.",
+      "unknown_client": "MCP externe",
+      "focused_comment_notice": "Affichage du journal MCP pour le commentaire #{{id}}",
+      "show_all": "Tout afficher",
+      "target_comment": "Commentaire",
+      "target_comment_suffix": "· Commentaire",
+      "kind": {
+        "read": "Lecture",
+        "write": "Écriture"
+      },
+      "status": {
+        "ok": "Réussi",
+        "error": "Échoué",
+        "denied": "Refusé"
+      },
+      "detail": {
+        "client": "Client et identifiant",
+        "status": "Statut et durée",
+        "target": "Cible",
+        "idempotency_key": "Clé d'idempotence",
+        "error": "Erreur",
+        "summary": "Résumé",
+        "comment_summary": "Extrait du commentaire",
+        "caller": "Membre"
+      },
+      "tools": {
+        "list_workspaces": "Lister les espaces",
+        "search": "Rechercher",
+        "get_project_context": "Lire le contexte du projet",
+        "list_issues": "Lister les tickets",
+        "get_issue": "Lire le ticket",
+        "list_docs": "Lister les documents",
+        "get_doc": "Lire le document",
+        "list_agents_and_squads": "Lister agents et équipes",
+        "create_issue": "Créer un ticket",
+        "update_issue": "Mettre à jour le ticket",
+        "add_comment": "Ajouter un commentaire",
+        "create_doc": "Créer un document",
+        "edit_doc": "Modifier le document",
+        "resources_read": "Lire la ressource",
+        "resources_list": "Lister les ressources"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Portée du journal",
+      "scope_me": "Mes appels",
+      "scope_workspace": "Espace de travail"
+    },
     "endpoint_title": "Point de terminaison MCP",
     "endpoint_label": "Remote MCP Server URL",
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sans clé",
     "endpoint_hint": "Collez cette URL dans tout client MCP standard (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, etc.) pour autoriser l'accès via votre navigateur.",
-    "quick_setup_title": "Configuration rapide par client",
-    "view_tabs": {
-      "aria_label": "Vues Multica MCP",
-      "connect": "Connexion",
-      "audit": "Journal d'audit"
-    },
-    "audit": {
-      "title": "Journal d'audit",
-      "description": "Appels d'outils et lectures de ressources MCP récents. Les charges utiles et jetons ne sont jamais enregistrés.",
-      "scope_label": "Portée du journal",
-      "scope_me": "Mes appels",
-      "scope_workspace": "Espace de travail",
-      "filter_client_all": "Tous les clients",
-      "filter_client_label": "Filtrer par client",
-      "filter_status_all": "Tous les statuts",
-      "filter_status_label": "Filtrer par statut",
-      "status": {
-        "ok": "Succès",
-        "scope_denied": "Portée refusée",
-        "error": "Erreur"
-      },
-      "retention": "Conservé {{days}} jours",
-      "refresh": "Actualiser",
-      "columns": {
-        "time": "Heure",
-        "client": "Client",
-        "action": "Action",
-        "auth": "Auth",
-        "latency": "Latence",
-        "status": "Statut"
-      },
-      "detail": {
-        "method": "Méthode",
-        "target": "Cible",
-        "caller": "Membre",
-        "client": "Client",
-        "auth": "Authentification",
-        "timestamp": "Horodatage",
-        "error_code": "Code d'erreur",
-        "error_summary": "Résumé de diagnostic",
-        "no_payload_note": "Les contenus des requêtes et réponses ne sont pas enregistrés."
-      },
-      "unknown_client": "Client inconnu",
-      "empty": "Aucun appel MCP enregistré pour le moment.",
-      "empty_filtered": "Aucun appel ne correspond aux filtres sélectionnés.",
-      "load_failed": "Impossible de charger le journal d'audit. Réessayez.",
-      "load_more": "Charger plus",
-      "loading_more": "Chargement...",
-      "latency_ms": "{{ms}} ms"
-    }
+    "quick_setup_title": "Configuration rapide par client"
   }
 }

@@ -739,48 +739,50 @@ export interface McpOAuthGrant {
   created_at: string;
 }
 
-export type McpAuditLogStatus = "ok" | "error" | "scope_denied";
-export type McpAuditLogScope = "me" | "workspace";
+export type McpCallActionKind = "read" | "write";
+export type McpCallStatus = "ok" | "error" | "denied";
 
-export interface McpAuditLogItem {
+export interface McpCallLog {
   id: string;
-  workspace_id: string;
+  workspace_id?: string | null;
   user_id: string;
-  user_name: string;
-  auth_type: "oauth" | "pat";
-  credential_id?: string | null;
+  user_name?: string;
+  auth_type: "pat" | "oauth" | string;
+  token_id?: string | null;
+  grant_id?: string | null;
+  token_name: string;
+  token_prefix: string;
   client_name: string;
-  method: string;
-  target: string;
-  status: McpAuditLogStatus;
-  error_code?: string;
+  tool_name: string;
+  action_kind: McpCallActionKind;
+  status: McpCallStatus;
   error_message?: string;
   duration_ms: number;
+  target_type?: string;
+  target_id?: string;
+  issue_id?: string | null;
+  issue_identifier?: string;
+  summary?: string;
+  idempotency_key?: string;
   created_at: string;
 }
 
-export interface McpAuditLogCursor {
-  before_created_at: string;
-  before_id: string;
-}
-
-export interface McpAuditLogListResponse {
-  items: McpAuditLogItem[];
-  total: number;
-  has_more: boolean;
-  next_cursor?: McpAuditLogCursor | null;
-  clients: string[];
-  can_view_workspace: boolean;
-  retention_days: number;
-}
-
-export interface ListMcpAuditLogsParams {
-  scope?: McpAuditLogScope;
+export interface ListMcpCallLogsParams {
+  scope?: "me" | "workspace";
+  action?: "all" | "read" | "write";
+  status?: "all" | "ok" | "failed" | "error" | "denied";
   client?: string;
-  status?: McpAuditLogStatus;
+  comment_id?: string;
+  before?: string;
   limit?: number;
-  before_created_at?: string;
-  before_id?: string;
+}
+
+export interface ListMcpCallLogsResponse {
+  logs: McpCallLog[];
+  clients: string[];
+  has_more: boolean;
+  next_cursor?: string;
+  can_view_workspace?: boolean;
 }
 
 // Pagination

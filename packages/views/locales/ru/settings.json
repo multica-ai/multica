@@ -2529,59 +2529,74 @@
       "oauth": "OAuth 2.1",
       "pat": "Статический токен"
     },
+    "views": {
+      "connect": "Подключения",
+      "logs": "Журнал"
+    },
+    "logs": {
+      "filter_label": "Фильтр журнала MCP",
+      "filters": {
+        "all": "Все",
+        "write": "Запись",
+        "failed": "Ошибки"
+      },
+      "client_filter_label": "Фильтр по клиенту",
+      "all_clients": "Все клиенты",
+      "refresh": "Обновить",
+      "retry": "Повторить",
+      "load_more": "Загрузить ещё",
+      "empty": "В этом рабочем пространстве ещё нет вызовов внешнего MCP.",
+      "load_failed": "Не удалось загрузить журнал MCP. Попробуйте снова.",
+      "unknown_client": "Внешний MCP",
+      "focused_comment_notice": "Журнал MCP для комментария #{{id}}",
+      "show_all": "Показать все",
+      "target_comment": "Комментарий",
+      "target_comment_suffix": "· Комментарий",
+      "kind": {
+        "read": "Чтение",
+        "write": "Запись"
+      },
+      "status": {
+        "ok": "Успешно",
+        "error": "Ошибка",
+        "denied": "Отказано"
+      },
+      "detail": {
+        "client": "Клиент и токен",
+        "status": "Статус и длительность",
+        "target": "Объект",
+        "idempotency_key": "Ключ идемпотентности",
+        "error": "Ошибка",
+        "summary": "Сводка",
+        "comment_summary": "Фрагмент комментария",
+        "caller": "Участник"
+      },
+      "tools": {
+        "list_workspaces": "Список пространств",
+        "search": "Поиск",
+        "get_project_context": "Контекст проекта",
+        "list_issues": "Список задач",
+        "get_issue": "Чтение задачи",
+        "list_docs": "Список документов",
+        "get_doc": "Чтение документа",
+        "list_agents_and_squads": "Агенты и команды",
+        "create_issue": "Создание задачи",
+        "update_issue": "Обновление задачи",
+        "add_comment": "Добавление комментария",
+        "create_doc": "Создание документа",
+        "edit_doc": "Редактирование документа",
+        "resources_read": "Чтение ресурса",
+        "resources_list": "Список ресурсов"
+      },
+      "duration_ms": "{{ms}} мс",
+      "scope_label": "Область журнала",
+      "scope_me": "Мои",
+      "scope_workspace": "Всё пространство"
+    },
     "endpoint_title": "Эндпоинт MCP-сервера",
     "endpoint_label": "Remote MCP Server URL",
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Без ключа",
     "endpoint_hint": "Вставьте этот URL в любой стандартный MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline и др.) для авторизации через браузер.",
-    "quick_setup_title": "Быстрая настройка клиента",
-    "view_tabs": {
-      "aria_label": "Разделы Multica MCP",
-      "connect": "Подключение",
-      "audit": "Журнал вызовов"
-    },
-    "audit": {
-      "title": "Журнал вызовов",
-      "description": "Недавние вызовы инструментов и чтения ресурсов MCP. Тела запросов и токены не сохраняются.",
-      "scope_label": "Область журнала",
-      "scope_me": "Мои",
-      "scope_workspace": "Всё пространство",
-      "filter_client_all": "Все клиенты",
-      "filter_client_label": "Фильтр по клиенту",
-      "filter_status_all": "Все статусы",
-      "filter_status_label": "Фильтр по статусу",
-      "status": {
-        "ok": "Успешно",
-        "scope_denied": "Нет прав",
-        "error": "Ошибка"
-      },
-      "retention": "Хранится {{days}} дн.",
-      "refresh": "Обновить",
-      "columns": {
-        "time": "Время",
-        "client": "Клиент",
-        "action": "Действие",
-        "auth": "Авторизация",
-        "latency": "Задержка",
-        "status": "Статус"
-      },
-      "detail": {
-        "method": "Метод",
-        "target": "Цель",
-        "caller": "Участник",
-        "client": "Клиент",
-        "auth": "Тип авторизации",
-        "timestamp": "Метка времени",
-        "error_code": "Код ошибки",
-        "error_summary": "Сводка диагностики",
-        "no_payload_note": "Тела запросов и ответов не сохраняются."
-      },
-      "unknown_client": "Неизвестный клиент",
-      "empty": "Вызовов MCP пока нет.",
-      "empty_filtered": "Нет записей, соответствующих фильтрам.",
-      "load_failed": "Не удалось загрузить журнал вызовов. Попробуйте обновить.",
-      "load_more": "Загрузить ещё",
-      "loading_more": "Загрузка...",
-      "latency_ms": "{{ms}} мс"
-    }
+    "quick_setup_title": "Быстрая настройка клиента"
   }
 }

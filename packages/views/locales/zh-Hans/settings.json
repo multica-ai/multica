@@ -2463,59 +2463,74 @@
       "oauth": "OAuth 2.1",
       "pat": "静态密钥"
     },
+    "views": {
+      "connect": "连接",
+      "logs": "调用日志"
+    },
+    "logs": {
+      "filter_label": "筛选 MCP 日志",
+      "filters": {
+        "all": "全部",
+        "write": "仅写入",
+        "failed": "仅失败"
+      },
+      "client_filter_label": "按客户端筛选",
+      "all_clients": "全部客户端",
+      "refresh": "刷新",
+      "retry": "重试",
+      "load_more": "加载更多",
+      "empty": "当前工作区尚未记录到外部 MCP 调用。",
+      "load_failed": "无法加载 MCP 调用日志，请重试。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "正在查看评论 #{{id}} 对应的 MCP 调用日志",
+      "show_all": "查看全部",
+      "target_comment": "评论",
+      "target_comment_suffix": "· 评论",
+      "kind": {
+        "read": "只读",
+        "write": "写入"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失败",
+        "denied": "权限拒绝"
+      },
+      "detail": {
+        "client": "调用客户端与令牌",
+        "status": "执行状态与耗时",
+        "target": "目标对象",
+        "idempotency_key": "幂等键",
+        "error": "错误信息",
+        "summary": "调用摘要",
+        "comment_summary": "评论内容摘要",
+        "caller": "调用成员"
+      },
+      "tools": {
+        "list_workspaces": "列出工作区",
+        "search": "搜索",
+        "get_project_context": "读取项目上下文",
+        "list_issues": "列出任务",
+        "get_issue": "读取任务",
+        "list_docs": "列出文档",
+        "get_doc": "读取文档",
+        "list_agents_and_squads": "列出智能体与小队",
+        "create_issue": "创建任务",
+        "update_issue": "更新任务",
+        "add_comment": "写入评论",
+        "create_doc": "创建文档",
+        "edit_doc": "编辑文档",
+        "resources_read": "读取资源",
+        "resources_list": "列出资源"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "查看范围",
+      "scope_me": "我的",
+      "scope_workspace": "全工作区"
+    },
     "endpoint_title": "通用 MCP 端点",
     "endpoint_label": "Remote MCP Server URL",
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 免密钥",
     "endpoint_hint": "支持任意标准 MCP 客户端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在浏览器完成免密钥授权。",
-    "quick_setup_title": "客户端快捷配置",
-    "view_tabs": {
-      "aria_label": "Multica MCP 视图",
-      "connect": "连接",
-      "audit": "调用记录"
-    },
-    "audit": {
-      "title": "调用记录",
-      "description": "记录外部客户端对本工作区的 MCP 工具调用与资源读取，仅存元数据摘要，不存敏感正文与密钥。",
-      "scope_label": "查看范围",
-      "scope_me": "我的",
-      "scope_workspace": "全工作区",
-      "filter_client_all": "全部客户端",
-      "filter_client_label": "按客户端筛选",
-      "filter_status_all": "全部状态",
-      "filter_status_label": "按状态筛选",
-      "status": {
-        "ok": "成功",
-        "scope_denied": "权限拒绝",
-        "error": "失败"
-      },
-      "retention": "保留最近 {{days}} 天",
-      "refresh": "刷新",
-      "columns": {
-        "time": "时间",
-        "client": "客户端",
-        "action": "动作 / 目标",
-        "auth": "鉴权",
-        "latency": "耗时",
-        "status": "状态"
-      },
-      "detail": {
-        "method": "方法",
-        "target": "目标",
-        "caller": "调用成员",
-        "client": "客户端",
-        "auth": "鉴权方式",
-        "timestamp": "时间戳",
-        "error_code": "错误码",
-        "error_summary": "诊断摘要",
-        "no_payload_note": "出于隐私保护，不会保存请求与响应原始正文。"
-      },
-      "unknown_client": "未知客户端",
-      "empty": "暂无调用记录。",
-      "empty_filtered": "当前筛选条件下没有调用记录。",
-      "load_failed": "加载调用记录失败，请稍后刷新重试。",
-      "load_more": "加载更多",
-      "loading_more": "加载中...",
-      "latency_ms": "{{ms}}ms"
-    }
+    "quick_setup_title": "客户端快捷配置"
   }
 }

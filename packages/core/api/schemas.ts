@@ -1304,6 +1304,8 @@ const TimelineEntrySchema = z.object({
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
+  actor_source: z.string().nullable().optional(),
+  actor_source_label: z.string().nullable().optional(),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -1526,6 +1528,8 @@ export const CommentSchema = z.object({
   updated_at: z.string(),
   revision: z.number().int().positive().optional(),
   source_task_id: z.string().nullable().optional(),
+  actor_source: z.string().nullable().optional(),
+  actor_source_label: z.string().nullable().optional(),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -5506,34 +5510,35 @@ export const McpOAuthGrantSchema = z.object({
 
 export const McpOAuthGrantListSchema = z.array(McpOAuthGrantSchema);
 
-export const McpAuditLogItemSchema = z.object({
+export const McpCallLogSchema = z.object({
   id: z.string(),
-  workspace_id: z.string().default(""),
+  workspace_id: z.string().nullable().optional(),
   user_id: z.string().default(""),
-  user_name: z.string().catch("").default(""),
-  auth_type: z.enum(["oauth", "pat"]).catch("pat").default("pat"),
-  credential_id: z.string().nullable().optional().catch(null).default(null),
-  client_name: z.string().catch("").default(""),
-  method: z.string().catch("").default(""),
-  target: z.string().catch("").default(""),
-  status: z.enum(["ok", "error", "scope_denied"]).catch("error").default("error"),
-  error_code: z.string().optional().catch("").default(""),
-  error_message: z.string().optional().catch("").default(""),
-  duration_ms: z.number().catch(0).default(0),
-  created_at: z.string().catch("").default(""),
+  user_name: z.string().optional().catch("").default(""),
+  auth_type: z.string().default("pat"),
+  token_id: z.string().nullable().optional(),
+  grant_id: z.string().nullable().optional(),
+  token_name: z.string().default(""),
+  token_prefix: z.string().default(""),
+  client_name: z.string().default(""),
+  tool_name: z.string().default(""),
+  action_kind: z.enum(["read", "write"]).catch("read"),
+  status: z.enum(["ok", "error", "denied"]).catch("ok"),
+  error_message: z.string().optional(),
+  duration_ms: z.number().int().catch(0).default(0),
+  target_type: z.string().optional(),
+  target_id: z.string().optional(),
+  issue_id: z.string().nullable().optional(),
+  issue_identifier: z.string().optional(),
+  summary: z.string().optional(),
+  idempotency_key: z.string().optional(),
+  created_at: z.string().default(""),
 }).loose();
 
-export const McpAuditLogCursorSchema = z.object({
-  before_created_at: z.string(),
-  before_id: z.string(),
-}).loose();
-
-export const McpAuditLogListResponseSchema = z.object({
-  items: z.array(McpAuditLogItemSchema).catch([]).default([]),
-  total: z.number().catch(0).default(0),
-  has_more: z.boolean().catch(false).default(false),
-  next_cursor: McpAuditLogCursorSchema.nullable().optional().catch(null).default(null),
+export const ListMcpCallLogsResponseSchema = z.object({
+  logs: z.array(McpCallLogSchema).catch([]).default([]),
   clients: z.array(z.string()).catch([]).default([]),
-  can_view_workspace: z.boolean().catch(false).default(false),
-  retention_days: z.number().catch(30).default(30),
+  has_more: z.boolean().catch(false).default(false),
+  next_cursor: z.string().optional(),
+  can_view_workspace: z.boolean().optional().catch(false).default(false),
 }).loose();
