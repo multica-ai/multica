@@ -739,6 +739,50 @@ export interface McpOAuthGrant {
   created_at: string;
 }
 
+export type McpAuditLogStatus = "ok" | "error" | "scope_denied";
+export type McpAuditLogScope = "me" | "workspace";
+
+export interface McpAuditLogItem {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  user_name: string;
+  auth_type: "oauth" | "pat";
+  credential_id?: string | null;
+  client_name: string;
+  method: string;
+  target: string;
+  status: McpAuditLogStatus;
+  error_code?: string;
+  error_message?: string;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface McpAuditLogCursor {
+  before_created_at: string;
+  before_id: string;
+}
+
+export interface McpAuditLogListResponse {
+  items: McpAuditLogItem[];
+  total: number;
+  has_more: boolean;
+  next_cursor?: McpAuditLogCursor | null;
+  clients: string[];
+  can_view_workspace: boolean;
+  retention_days: number;
+}
+
+export interface ListMcpAuditLogsParams {
+  scope?: McpAuditLogScope;
+  client?: string;
+  status?: McpAuditLogStatus;
+  limit?: number;
+  before_created_at?: string;
+  before_id?: string;
+}
+
 // Pagination
 export interface PaginationParams {
   limit?: number;

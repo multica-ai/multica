@@ -15,6 +15,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const (
@@ -40,12 +42,19 @@ type Config struct {
 	// AppURL is the user-facing web app origin (e.g. https://multica.ai) used
 	// to attach clickable deep links to returned entities. Optional.
 	AppURL string
+	// Queries serves read queries for GET /api/mcp/audit-logs. Optional.
+	Queries *db.Queries
+	// Audit records sanitized external MCP tool calls and resource reads.
+	// Optional; nil disables audit persistence.
+	Audit AuditRecorder
 }
 
 // Service implements Multica's public Streamable HTTP MCP endpoint.
 type Service struct {
 	backend http.Handler
 	appURL  string
+	queries *db.Queries
+	audit   AuditRecorder
 }
 
 // New constructs a public MCP Service.
@@ -53,6 +62,8 @@ func New(cfg Config) *Service {
 	return &Service{
 		backend: cfg.Backend,
 		appURL:  strings.TrimRight(strings.TrimSpace(cfg.AppURL), "/"),
+		queries: cfg.Queries,
+		audit:   cfg.Audit,
 	}
 }
 
@@ -302,7 +313,10 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 			"token_prefix", cc.pat.TokenPrefix,
 			"tool", name,
 		)
-		return toolError(fmt.Sprintf("unknown tool: %s", name))
+		msg := fmt.Sprintf("unknown tool: %s", name)
+		s.recordAudit(ctx, cc, s.bestEffortAuditWorkspaceID(ctx, cc, stringArg(args, "workspace")),
+			"tools/call", name, AuditStatusError, "unknown_tool", msg, time.Since(start))
+		return toolError(msg)
 	}
 
 	if spec.write && !auth.PATAllowsMCPWrite(cc.pat.Scopes) {
@@ -312,33 +326,113 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 			"tool", name,
 			"scopes", cc.pat.Scopes,
 		)
-		return toolError(fmt.Sprintf("tool %q requires mcp:write scope; this token is read-only", name))
+		msg := fmt.Sprintf("tool %q requires mcp:write scope; this token is read-only", name)
+		s.recordAudit(ctx, cc, s.bestEffortAuditWorkspaceID(ctx, cc, stringArg(args, "workspace")),
+			"tools/call", name, AuditStatusScopeDenied, "scope_denied", msg, time.Since(start))
+		return toolError(msg)
 	}
 
-	payload, wsSlug, err := s.runTool(ctx, cc, name, args)
-	durationMS := time.Since(start).Milliseconds()
+	payload, ws, err := s.runTool(ctx, cc, name, args)
+	duration := time.Since(start)
+	durationMS := duration.Milliseconds()
+	auditWorkspaceID := ws.ID
+	if auditWorkspaceID == "" {
+		auditWorkspaceID = s.bestEffortAuditWorkspaceID(ctx, cc, stringArg(args, "workspace"))
+	}
 	if err != nil {
 		slog.InfoContext(ctx, "publicmcp: tool call failed",
 			"user_id", cc.pat.UserID,
 			"token_prefix", cc.pat.TokenPrefix,
-			"workspace", wsSlug,
+			"workspace", ws.Slug,
 			"tool", name,
 			"client", cc.clientName,
 			"duration_ms", durationMS,
 			"error", err.Error(),
 		)
+		s.recordAudit(ctx, cc, auditWorkspaceID,
+			"tools/call", name, AuditStatusError, classifyAuditError(err.Error()), err.Error(), duration)
 		return toolError(err.Error())
 	}
 
 	slog.InfoContext(ctx, "publicmcp: tool call ok",
 		"user_id", cc.pat.UserID,
 		"token_prefix", cc.pat.TokenPrefix,
-		"workspace", wsSlug,
+		"workspace", ws.Slug,
 		"tool", name,
 		"client", cc.clientName,
 		"duration_ms", durationMS,
 	)
+	s.recordAudit(ctx, cc, auditWorkspaceID, "tools/call", name, AuditStatusOK, "", "", duration)
 	return toolJSONResult(payload)
+}
+
+func (s *Service) bestEffortAuditWorkspaceID(ctx context.Context, cc *callContext, argWorkspace string) string {
+	if s.audit == nil {
+		return ""
+	}
+	if cc.pat.WorkspaceID != "" {
+		return cc.pat.WorkspaceID
+	}
+	// Never invoke s.backend for denied/failed calls; resolve slug directly
+	// through queries when available.
+	if s.queries == nil {
+		return ""
+	}
+	for _, candidate := range []string{cc.urlWorkspace, argWorkspace, cc.headerWorkspace} {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		if _, err := util.ParseUUID(candidate); err == nil {
+			return candidate
+		}
+		if ws, err := s.queries.GetWorkspaceBySlug(ctx, candidate); err == nil {
+			return util.UUIDToString(ws.ID)
+		}
+	}
+	return ""
+}
+
+func (s *Service) recordAudit(
+	_ context.Context,
+	cc *callContext,
+	workspaceID string,
+	method string,
+	target string,
+	status string,
+	errorCode string,
+	errorMessage string,
+	duration time.Duration,
+) {
+	if s.audit == nil || workspaceID == "" {
+		return
+	}
+	authType := cc.pat.AuthType
+	if authType == "" {
+		authType = "pat"
+	}
+	credID := cc.pat.TokenID
+	if authType == "oauth" {
+		credID = cc.pat.GrantID
+	}
+	ms := duration.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	s.audit.Record(AuditEvent{
+		WorkspaceID:  workspaceID,
+		UserID:       cc.pat.UserID,
+		AuthType:     authType,
+		CredentialID: credID,
+		ClientName:   cc.clientName,
+		Method:       method,
+		Target:       target,
+		Status:       status,
+		ErrorCode:    errorCode,
+		ErrorMessage: errorMessage,
+		DurationMS:   int32(ms),
+		CreatedAt:    time.Now().UTC(),
+	})
 }
 
 func toolError(msg string) map[string]any {

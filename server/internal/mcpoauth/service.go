@@ -51,15 +51,19 @@ const (
 	maxClientNameLen = 100
 )
 
-var allowedNativeRedirectSchemes = map[string]bool{
-	"cursor":          true,
-	"claude":          true,
-	"vscode":          true,
-	"vscode-insiders": true,
-	"windsurf":        true,
-	"zed":             true,
-	"raycast":         true,
-	"antigravity":     true,
+// deniedRedirectSchemes blocks dangerous or non-callback URI schemes per
+// RFC 8252 §7.1 while allowing any valid native/desktop custom scheme
+// (e.g. cursor://, opencode://, com.example.app:/callback).
+var deniedRedirectSchemes = map[string]bool{
+	"javascript": true,
+	"data":       true,
+	"file":       true,
+	"vbscript":   true,
+	"blob":       true,
+	"about":      true,
+	"ftp":        true,
+	"mailto":     true,
+	"tel":        true,
 }
 
 // Config configures the MCP OAuth 2.1 service.
@@ -1124,11 +1128,41 @@ func validateSingleRedirectURI(raw string) error {
 		}
 		return errors.New("http redirect_uri is only allowed for loopback hosts (localhost, 127.0.0.1, [::1])")
 	default:
-		if allowedNativeRedirectSchemes[scheme] {
-			return nil
+		if err := validateCustomRedirectScheme(u, scheme); err != nil {
+			return err
 		}
+		return nil
+	}
+}
+
+// validateCustomRedirectScheme validates RFC 8252 §7.1 private-use custom URI
+// schemes for native/desktop MCP clients. Schemes must follow RFC 3986 §3.1,
+// be at least 2 characters (excluding single-letter drive prefixes like "c:"),
+// not appear in deniedRedirectSchemes, omit userinfo, and carry a non-empty
+// host, path, or opaque target.
+func validateCustomRedirectScheme(u *url.URL, scheme string) error {
+	if len(scheme) < 2 || len(scheme) > 64 {
 		return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
 	}
+	if deniedRedirectSchemes[scheme] {
+		return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
+	}
+	if !(scheme[0] >= 'a' && scheme[0] <= 'z') {
+		return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
+	}
+	for i := 1; i < len(scheme); i++ {
+		c := scheme[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
+		}
+	}
+	if u.User != nil {
+		return errors.New("redirect_uri must not contain userinfo")
+	}
+	if strings.TrimSpace(u.Host) == "" && strings.TrimSpace(u.Path) == "" && strings.TrimSpace(u.Opaque) == "" {
+		return errors.New("custom scheme redirect_uri must include a host or path")
+	}
+	return nil
 }
 
 func clientAllowsRedirectURI(rawJSON []byte, candidate string) bool {

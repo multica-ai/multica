@@ -2429,16 +2429,17 @@
     "toast_failed": "Impossible de rejoindre le projet."
   },
   "multica_mcp": {
-    "description": "Connectez Claude Code, Codex, Cursor ou tout client MCP à cet espace de travail.",
+    "description": "Connectez n'importe quel client MCP (OpenCode, Claude Code, Codex, Cursor, Claude.ai ou harness personnalisé) à cet espace de travail.",
     "connect_title": "Connecter",
     "connected_title": "Clients connectés",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "JSON générique"
     },
     "access_label": "Permission",
     "access": {
@@ -2475,13 +2476,67 @@
       "codex": "Collez dans ~/.codex/config.toml puis connectez-vous dans le navigateur.",
       "cursor": "Cliquez sur Ajouter à Cursor ou ajoutez-le à mcp.json, puis autorisez dans le navigateur.",
       "claude_ai": "Collez cette URL dans Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1."
+      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1.",
+      "json": "Fonctionne avec OpenCode, Windsurf, Cline, Cursor, Claude Desktop et tout client acceptant le format JSON mcpServers."
     },
     "static_fallback_toggle": "Environnement sans navigateur ? Utiliser un jeton statique",
     "static_fallback_note": "Génère un jeton Bearer statique limité à cet espace pour les scripts.",
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "Jeton statique"
+    },
+    "endpoint_title": "Point de terminaison MCP",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sans clé",
+    "endpoint_hint": "Collez cette URL dans tout client MCP standard (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, etc.) pour autoriser l'accès via votre navigateur.",
+    "quick_setup_title": "Configuration rapide par client",
+    "view_tabs": {
+      "aria_label": "Vues Multica MCP",
+      "connect": "Connexion",
+      "audit": "Journal d'audit"
+    },
+    "audit": {
+      "title": "Journal d'audit",
+      "description": "Appels d'outils et lectures de ressources MCP récents. Les charges utiles et jetons ne sont jamais enregistrés.",
+      "scope_label": "Portée du journal",
+      "scope_me": "Mes appels",
+      "scope_workspace": "Espace de travail",
+      "filter_client_all": "Tous les clients",
+      "filter_client_label": "Filtrer par client",
+      "filter_status_all": "Tous les statuts",
+      "filter_status_label": "Filtrer par statut",
+      "status": {
+        "ok": "Succès",
+        "scope_denied": "Portée refusée",
+        "error": "Erreur"
+      },
+      "retention": "Conservé {{days}} jours",
+      "refresh": "Actualiser",
+      "columns": {
+        "time": "Heure",
+        "client": "Client",
+        "action": "Action",
+        "auth": "Auth",
+        "latency": "Latence",
+        "status": "Statut"
+      },
+      "detail": {
+        "method": "Méthode",
+        "target": "Cible",
+        "caller": "Membre",
+        "client": "Client",
+        "auth": "Authentification",
+        "timestamp": "Horodatage",
+        "error_code": "Code d'erreur",
+        "error_summary": "Résumé de diagnostic",
+        "no_payload_note": "Les contenus des requêtes et réponses ne sont pas enregistrés."
+      },
+      "unknown_client": "Client inconnu",
+      "empty": "Aucun appel MCP enregistré pour le moment.",
+      "empty_filtered": "Aucun appel ne correspond aux filtres sélectionnés.",
+      "load_failed": "Impossible de charger le journal d'audit. Réessayez.",
+      "load_more": "Charger plus",
+      "loading_more": "Chargement..."
     }
   }
 }

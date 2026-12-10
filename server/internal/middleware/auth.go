@@ -280,9 +280,11 @@ func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, pat
 		}
 		return PATAuth{
 			UserID:      entry.UserID,
+			TokenID:     entry.TokenID,
 			TokenPrefix: entry.TokenPrefix,
 			Scopes:      entry.Scopes,
 			WorkspaceID: entry.WorkspaceID,
+			ClientName:  entry.TokenName,
 		}, true
 	}
 
@@ -315,8 +317,11 @@ func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, pat
 	if pat.WorkspaceID.Valid {
 		wsID = uuidToString(pat.WorkspaceID)
 	}
+	tokenID := uuidToString(pat.ID)
 	entry := auth.CachedPAT{
 		UserID:      userID,
+		TokenID:     tokenID,
+		TokenName:   pat.Name,
 		TokenPrefix: pat.TokenPrefix,
 		Scopes:      pat.Scopes,
 		WorkspaceID: wsID,
@@ -334,9 +339,11 @@ func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, pat
 
 	return PATAuth{
 		UserID:      userID,
+		TokenID:     tokenID,
 		TokenPrefix: pat.TokenPrefix,
 		Scopes:      pat.Scopes,
 		WorkspaceID: wsID,
+		ClientName:  pat.Name,
 	}, true
 }
 

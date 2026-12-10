@@ -297,6 +297,11 @@ type RouterOptions struct {
 	// BatchedHeartbeatScheduler here so the caller can also drive Run/Stop;
 	// tests leave this nil and get the legacy synchronous behavior.
 	HeartbeatScheduler handler.HeartbeatScheduler
+	// MCPAuditWriter, when non-nil, records sanitized public MCP tool calls and
+	// resource reads asynchronously in batches. main.go injects it so shutdown
+	// can flush buffered entries; tests leave this nil and get a synchronous
+	// recorder backed by queries.
+	MCPAuditWriter *publicmcp.AuditWriter
 	// LLMMaxRetries carries the parsed MULTICA_LLM_MAX_RETRIES budget. Unlike
 	// its three MULTICA_LLM_* siblings it is injected rather than read here,
 	// because an invalid value must fail the boot and only main() can exit —
@@ -1911,9 +1916,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Options("/oauth/revoke", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	})
 
+	var mcpAudit publicmcp.AuditRecorder
+	if opts.MCPAuditWriter != nil {
+		mcpAudit = opts.MCPAuditWriter
+	} else if queries != nil {
+		mcpAudit = publicmcp.NewSyncAuditRecorder(queries)
+	}
 	mcpService := publicmcp.New(publicmcp.Config{
 		Backend: newPublicMCPBackendRouter(h, queries),
 		AppURL:  appURLFromEnv(),
+		Queries: queries,
+		Audit:   mcpAudit,
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(mcpoauth.PublicCORS)
@@ -2411,6 +2424,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
+
+			// Public MCP audit log viewer (MUL-10948). Human-only: external MCP
+			// credentials and agent task tokens must not inspect audit logs.
+			r.With(handler.RequireHumanActor).Get("/api/mcp/audit-logs", mcpService.HandleListAuditLogs)
 
 			// Local search index sync for Web/Desktop (MUL-7754). Human clients
 			// only: agents search through /api/issues/search.

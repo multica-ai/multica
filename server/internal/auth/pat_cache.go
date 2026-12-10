@@ -35,6 +35,8 @@ const (
 // CachedPAT holds the authorization attributes cached for a Personal Access Token.
 type CachedPAT struct {
 	UserID      string   `json:"u"`
+	TokenID     string   `json:"i,omitempty"`
+	TokenName   string   `json:"n,omitempty"`
 	TokenPrefix string   `json:"p,omitempty"`
 	Scopes      []string `json:"s,omitempty"`
 	WorkspaceID string   `json:"w,omitempty"`

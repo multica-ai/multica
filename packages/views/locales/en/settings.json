@@ -2429,16 +2429,17 @@
     "toast_failed": "Could not join the project."
   },
   "multica_mcp": {
-    "description": "Connect Claude Code, Codex, Cursor, or any MCP client to this workspace.",
+    "description": "Connect any MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, or custom harnesses) to this workspace.",
     "connect_title": "Connect",
     "connected_title": "Connected clients",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "Generic JSON"
     },
     "access_label": "Permission",
     "access": {
@@ -2475,13 +2476,67 @@
       "codex": "Paste into ~/.codex/config.toml and sign in via browser when prompted.",
       "cursor": "Click Add to Cursor or add to mcp.json, then sign in via browser.",
       "claude_ai": "Paste this URL in Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery."
+      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery.",
+      "json": "Works in OpenCode, Windsurf, Cline, Cursor, Claude Desktop, and any client accepting standard mcpServers JSON."
     },
     "static_fallback_toggle": "Headless or script environment? Use a static token",
     "static_fallback_note": "Generates a workspace-scoped static Bearer token for non-interactive clients.",
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "Static token"
+    },
+    "endpoint_title": "MCP server endpoint",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
+    "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
+    "quick_setup_title": "Client quick setup",
+    "view_tabs": {
+      "aria_label": "Multica MCP views",
+      "connect": "Connect",
+      "audit": "Audit log"
+    },
+    "audit": {
+      "title": "Audit log",
+      "description": "Recent external MCP tool calls and resource reads. Payloads and credentials are never stored.",
+      "scope_label": "Audit scope",
+      "scope_me": "Mine",
+      "scope_workspace": "Workspace",
+      "filter_client_all": "All clients",
+      "filter_client_label": "Filter by client",
+      "filter_status_all": "All statuses",
+      "filter_status_label": "Filter by status",
+      "status": {
+        "ok": "Success",
+        "scope_denied": "Scope denied",
+        "error": "Error"
+      },
+      "retention": "Retained for {{days}} days",
+      "refresh": "Refresh",
+      "columns": {
+        "time": "Time",
+        "client": "Client",
+        "action": "Action",
+        "auth": "Auth",
+        "latency": "Latency",
+        "status": "Status"
+      },
+      "detail": {
+        "method": "Method",
+        "target": "Target",
+        "caller": "Caller",
+        "client": "Client",
+        "auth": "Authentication",
+        "timestamp": "Timestamp",
+        "error_code": "Error code",
+        "error_summary": "Diagnostic summary",
+        "no_payload_note": "Request and response payloads are not persisted."
+      },
+      "unknown_client": "Unknown client",
+      "empty": "No MCP invocations recorded yet.",
+      "empty_filtered": "No invocations match the current filters.",
+      "load_failed": "Could not load audit logs. Try refreshing.",
+      "load_more": "Load more",
+      "loading_more": "Loading..."
     }
   }
 }

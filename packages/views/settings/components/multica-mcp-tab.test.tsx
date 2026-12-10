@@ -11,6 +11,7 @@ const apiMocks = vi.hoisted(() => ({
   listPersonalAccessTokens: vi.fn(),
   createPersonalAccessToken: vi.fn(),
   revokePersonalAccessToken: vi.fn(),
+  listMcpAuditLogs: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -90,16 +91,53 @@ describe("MulticaMcpTab", () => {
         created_at: "2026-04-02T00:00:00Z",
       },
     ]);
+    apiMocks.listMcpAuditLogs.mockResolvedValue({
+      items: [
+        {
+          id: "aud-1",
+          workspace_id: "ws-1",
+          user_id: "user-1",
+          user_name: "Alex",
+          auth_type: "oauth",
+          client_name: "OpenCode",
+          method: "tools/call",
+          target: "list_issues",
+          status: "ok",
+          duration_ms: 42,
+          created_at: "2026-04-10T10:00:00Z",
+        },
+        {
+          id: "aud-2",
+          workspace_id: "ws-1",
+          user_id: "user-1",
+          user_name: "Alex",
+          auth_type: "pat",
+          client_name: "CI Script",
+          method: "tools/call",
+          target: "create_issue",
+          status: "scope_denied",
+          error_code: "scope_denied",
+          error_message: 'tool "create_issue" requires mcp:write scope',
+          duration_ms: 3,
+          created_at: "2026-04-10T09:58:00Z",
+        },
+      ],
+      total: 2,
+      has_more: false,
+      next_cursor: null,
+      clients: ["CI Script", "OpenCode"],
+      can_view_workspace: true,
+      retention_days: 30,
+    });
   });
 
-  it("shows zero-secret OAuth 2.1 command by default and merges OAuth + MCP PAT connections", async () => {
+  it("pins universal MCP endpoint URL first, defaults quick setup to Generic JSON, and merges OAuth + MCP PAT connections", async () => {
     renderTab();
 
     expect(
-      screen.getByText(
-        "claude mcp add --transport http multica https://api.multica.ai/w/acme/mcp",
-      ),
+      screen.getByText("https://api.multica.ai/w/acme/mcp"),
     ).toBeInTheDocument();
+    expect(screen.getByText(/"mcpServers"/)).toBeInTheDocument();
     expect(await screen.findByText("Cursor")).toBeInTheDocument();
     expect(screen.getByText("Codex · Acme")).toBeInTheDocument();
     expect(screen.queryByText("Regular CLI PAT")).not.toBeInTheDocument();
@@ -121,7 +159,7 @@ describe("MulticaMcpTab", () => {
     expect(apiMocks.createPersonalAccessToken).not.toHaveBeenCalled();
   });
 
-  it("provisions a static PAT when the headless fallback is expanded", async () => {
+  it("provisions a static PAT when the headless fallback is expanded on Claude Code", async () => {
     apiMocks.createPersonalAccessToken.mockResolvedValueOnce({
       id: "tok-claude",
       name: "Claude Code · Acme",
@@ -137,6 +175,7 @@ describe("MulticaMcpTab", () => {
     renderTab();
     await screen.findByText("Cursor");
 
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
     fireEvent.click(
       screen.getByRole("button", {
         name: /Headless or script environment\? Use a static token/i,
@@ -159,11 +198,11 @@ describe("MulticaMcpTab", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows keyless CLI command directly on the CLI tab", async () => {
+  it("shows keyless CLI command directly on the CLI (stdio) tab", async () => {
     renderTab();
     await screen.findByText("Cursor");
 
-    fireEvent.click(screen.getByRole("tab", { name: "CLI" }));
+    fireEvent.click(screen.getByRole("tab", { name: "CLI (stdio)" }));
 
     expect(screen.getByText("multica mcp --workspace acme")).toBeInTheDocument();
     expect(
@@ -212,5 +251,57 @@ describe("MulticaMcpTab", () => {
         "tok-existing-mcp",
       );
     });
+  });
+
+  it("renders audit log view, expands diagnostic details, and toggles workspace scope for owners/admins", async () => {
+    renderTab();
+    const auditTab = await screen.findByRole("tab", { name: /Audit log/i });
+    expect(auditTab).toHaveTextContent("2");
+
+    fireEvent.click(auditTab);
+
+    expect(await screen.findByText("OpenCode")).toBeInTheDocument();
+    expect(screen.getByText("list_issues")).toBeInTheDocument();
+    expect(screen.getByText("create_issue")).toBeInTheDocument();
+
+    // Expand the scope_denied row
+    fireEvent.click(screen.getByText("create_issue"));
+    expect(
+      screen.getByText('tool "create_issue" requires mcp:write scope'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Request and response payloads are not persisted."),
+    ).toBeInTheDocument();
+
+    // Toggle to workspace scope
+    fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
+    await waitFor(() => {
+      expect(apiMocks.listMcpAuditLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: "workspace" }),
+      );
+    });
+  });
+
+  it("hides workspace scope toggle when user is not an owner or admin", async () => {
+    apiMocks.listMcpAuditLogs.mockResolvedValueOnce({
+      items: [],
+      total: 0,
+      has_more: false,
+      next_cursor: null,
+      clients: [],
+      can_view_workspace: false,
+      retention_days: 30,
+    });
+
+    renderTab();
+    const auditTab = await screen.findByRole("tab", { name: /Audit log/i });
+    fireEvent.click(auditTab);
+
+    expect(
+      await screen.findByText("No MCP invocations recorded yet."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Workspace" }),
+    ).not.toBeInTheDocument();
   });
 });

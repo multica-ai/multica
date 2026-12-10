@@ -118,6 +118,8 @@ import type {
   AuthorizeMcpOAuthRequest,
   AuthorizeMcpOAuthResponse,
   McpOAuthGrant,
+  ListMcpAuditLogsParams,
+  McpAuditLogListResponse,
   RuntimeUsage,
   IssueUsageSummary,
   RuntimeUsageByAgent,
@@ -654,6 +656,7 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  McpAuditLogListResponseSchema,
   McpOAuthGrantListSchema,
   type IssueView,
   type IssueViewPreference,
@@ -4691,6 +4694,36 @@ export class ApiClient {
 
   async revokeMcpOAuthGrant(id: string): Promise<void> {
     await this.fetch(`/api/oauth/mcp/grants/${id}`, { method: "DELETE" });
+  }
+
+  async listMcpAuditLogs(
+    params?: ListMcpAuditLogsParams,
+  ): Promise<McpAuditLogListResponse> {
+    const query = new URLSearchParams();
+    if (params?.scope) query.set("scope", params.scope);
+    if (params?.client) query.set("client", params.client);
+    if (params?.status) query.set("status", params.status);
+    if (params?.limit) query.set("limit", String(params.limit));
+    if (params?.before_created_at) query.set("before_created_at", params.before_created_at);
+    if (params?.before_id) query.set("before_id", params.before_id);
+    const qs = query.toString();
+    const raw = await this.fetch<unknown>(
+      qs ? `/api/mcp/audit-logs?${qs}` : "/api/mcp/audit-logs",
+    );
+    return parseWithFallback(
+      raw,
+      McpAuditLogListResponseSchema,
+      {
+        items: [],
+        total: 0,
+        has_more: false,
+        next_cursor: null,
+        clients: [],
+        can_view_workspace: false,
+        retention_days: 30,
+      },
+      { endpoint: "GET /api/mcp/audit-logs" },
+    ) as McpAuditLogListResponse;
   }
 
   // File Upload & Attachments

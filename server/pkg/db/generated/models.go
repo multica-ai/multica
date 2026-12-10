@@ -1665,6 +1665,22 @@ type MaintenanceJob struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
+type McpAuditLog struct {
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	AuthType     string             `json:"auth_type"`
+	CredentialID pgtype.UUID        `json:"credential_id"`
+	ClientName   string             `json:"client_name"`
+	Method       string             `json:"method"`
+	Target       string             `json:"target"`
+	Status       string             `json:"status"`
+	ErrorCode    string             `json:"error_code"`
+	ErrorMessage string             `json:"error_message"`
+	DurationMs   int32              `json:"duration_ms"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
 type McpOauthAuthCode struct {
 	CodeHash      string             `json:"code_hash"`
 	ClientID      string             `json:"client_id"`

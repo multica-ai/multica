@@ -44,6 +44,9 @@ type shutdownSequence struct {
 	// StopHeartbeats flushes the final batch of queued heartbeat bumps.
 	StopHeartbeats func()
 
+	// JoinMCPAudit drains and flushes buffered public MCP audit log batches.
+	JoinMCPAudit func()
+
 	JoinWebhookWorker func()
 	JoinTelegram      func()
 
@@ -69,6 +72,7 @@ func (s shutdownSequence) run() {
 		s.StopOutboundRelay,
 		s.CancelWorkers,
 		s.StopHeartbeats,
+		s.JoinMCPAudit,
 		s.JoinWebhookWorker,
 		s.JoinTelegram,
 		s.JoinChannelSupervisor,

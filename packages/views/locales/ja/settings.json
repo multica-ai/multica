@@ -2407,16 +2407,17 @@
     "toast_failed": "プロジェクトに参加できませんでした。"
   },
   "multica_mcp": {
-    "description": "Claude Code、Codex、Cursor などの MCP クライアントをこのワークスペースに接続します。",
+    "description": "任意の MCP クライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai など）をこのワークスペースに接続します。",
     "connect_title": "接続",
     "connected_title": "接続済みクライアント",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "汎用 JSON"
     },
     "access_label": "権限",
     "access": {
@@ -2453,13 +2454,67 @@
       "codex": "~/.codex/config.toml に貼り付け、初回接続時にブラウザで認可します。",
       "cursor": "「Cursor に追加」または mcp.json に追加後、ブラウザで認可します。",
       "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector にこの URL を貼り付けます。",
-      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。"
+      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。",
+      "json": "OpenCode、Windsurf、Cline、Cursor、Claude Desktop など、標準の mcpServers JSON に対応するクライアントで使用できます。"
     },
     "static_fallback_toggle": "ブラウザがない環境ですか？静的トークンを使う",
     "static_fallback_note": "スクリプトや非対話クライアント向けにワークスペース限定の静的トークンを発行します。",
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "静的トークン"
+    },
+    "endpoint_title": "MCP サーバーエンドポイント",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · キー不要",
+    "endpoint_hint": "標準の MCP OAuth 2.1 に対応する任意のクライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline など）にこの URL を設定すると、ブラウザで認可できます。",
+    "quick_setup_title": "クライアント別クイック設定",
+    "view_tabs": {
+      "aria_label": "Multica MCP ビュー",
+      "connect": "接続",
+      "audit": "呼び出し履歴"
+    },
+    "audit": {
+      "title": "呼び出し履歴",
+      "description": "外部クライアントによる MCP ツール呼び出しとリソース読み取りの履歴です。ペイロードや認証情報は保存されません。",
+      "scope_label": "表示範囲",
+      "scope_me": "自分",
+      "scope_workspace": "ワークスペース全体",
+      "filter_client_all": "すべてのクライアント",
+      "filter_client_label": "クライアントで絞り込む",
+      "filter_status_all": "すべてのステータス",
+      "filter_status_label": "ステータスで絞り込む",
+      "status": {
+        "ok": "成功",
+        "scope_denied": "権限拒否",
+        "error": "エラー"
+      },
+      "retention": "直近 {{days}} 日間保持",
+      "refresh": "更新",
+      "columns": {
+        "time": "時刻",
+        "client": "クライアント",
+        "action": "操作 / 対象",
+        "auth": "認証",
+        "latency": "応答時間",
+        "status": "ステータス"
+      },
+      "detail": {
+        "method": "メソッド",
+        "target": "対象",
+        "caller": "実行ユーザー",
+        "client": "クライアント",
+        "auth": "認証方式",
+        "timestamp": "タイムスタンプ",
+        "error_code": "エラーコード",
+        "error_summary": "診断概要",
+        "no_payload_note": "リクエストおよびレスポンス本文は保存されません。"
+      },
+      "unknown_client": "不明なクライアント",
+      "empty": "MCP 呼び出し履歴はまだありません。",
+      "empty_filtered": "条件に一致する履歴はありません。",
+      "load_failed": "呼び出し履歴の読み込みに失敗しました。更新してお試しください。",
+      "load_more": "さらに読み込む",
+      "loading_more": "読み込み中..."
     }
   }
 }

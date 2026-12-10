@@ -133,6 +133,10 @@ WITH
     deleted_tokens AS (
         DELETE FROM mcp_oauth_token
         WHERE mcp_oauth_token.user_id = $1
+    ),
+    deleted_audit_logs AS (
+        DELETE FROM mcp_audit_log
+        WHERE mcp_audit_log.user_id = $1
     )
 DELETE FROM mcp_oauth_grant
 WHERE mcp_oauth_grant.user_id = $1;

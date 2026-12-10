@@ -86,6 +86,7 @@ func parseResourceURI(raw string) (parsedResourceURI, error) {
 }
 
 func (s *Service) handleListResources(ctx context.Context, cc *callContext) (map[string]any, *rpcError) {
+	start := time.Now()
 	ws, err := s.resolveWorkspaceForResourceList(ctx, cc)
 	if err != nil {
 		// When the token is unbound and has multiple workspaces, return an empty
@@ -199,6 +200,7 @@ func (s *Service) handleListResources(ctx context.Context, cc *callContext) (map
 	resources = append(resources, issueRes...)
 	resources = append(resources, docRes...)
 	resources = append(resources, projectRes...)
+	s.recordAudit(ctx, cc, ws.ID, "resources/list", "", AuditStatusOK, "", "", time.Since(start))
 	return map[string]any{"resources": resources}, nil
 }
 
@@ -213,6 +215,8 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 	start := time.Now()
 	parsed, err := parseResourceURI(rawURI)
 	if err != nil {
+		s.recordAudit(ctx, cc, s.bestEffortAuditWorkspaceID(ctx, cc, ""),
+			"resources/read", rawURI, AuditStatusError, "invalid_params", err.Error(), time.Since(start))
 		return nil, &rpcError{Code: -32602, Message: err.Error()}
 	}
 
@@ -225,6 +229,8 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 			"client", cc.clientName,
 			"error", err.Error(),
 		)
+		s.recordAudit(ctx, cc, s.bestEffortAuditWorkspaceID(ctx, cc, ""),
+			"resources/read", rawURI, AuditStatusError, classifyAuditError(err.Error()), err.Error(), time.Since(start))
 		return nil, &rpcError{Code: -32002, Message: err.Error()}
 	}
 
@@ -237,7 +243,8 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 	case "projects":
 		markdown, err = s.readProjectResourceMarkdown(ctx, cc, ws, parsed.ref)
 	}
-	durationMS := time.Since(start).Milliseconds()
+	duration := time.Since(start)
+	durationMS := duration.Milliseconds()
 	if err != nil {
 		slog.InfoContext(ctx, "publicmcp: resource read failed",
 			"user_id", cc.pat.UserID,
@@ -248,6 +255,8 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 			"duration_ms", durationMS,
 			"error", err.Error(),
 		)
+		s.recordAudit(ctx, cc, ws.ID,
+			"resources/read", rawURI, AuditStatusError, classifyAuditError(err.Error()), err.Error(), duration)
 		return nil, &rpcError{Code: -32002, Message: err.Error()}
 	}
 
@@ -263,6 +272,7 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 		"client", cc.clientName,
 		"duration_ms", durationMS,
 	)
+	s.recordAudit(ctx, cc, ws.ID, "resources/read", rawURI, AuditStatusOK, "", "", duration)
 
 	return map[string]any{
 		"contents": []map[string]any{

@@ -5505,3 +5505,35 @@ export const McpOAuthGrantSchema = z.object({
 }).loose();
 
 export const McpOAuthGrantListSchema = z.array(McpOAuthGrantSchema);
+
+export const McpAuditLogItemSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  user_id: z.string().default(""),
+  user_name: z.string().catch("").default(""),
+  auth_type: z.enum(["oauth", "pat"]).catch("pat").default("pat"),
+  credential_id: z.string().nullable().optional().catch(null).default(null),
+  client_name: z.string().catch("").default(""),
+  method: z.string().catch("").default(""),
+  target: z.string().catch("").default(""),
+  status: z.enum(["ok", "error", "scope_denied"]).catch("error").default("error"),
+  error_code: z.string().optional().catch("").default(""),
+  error_message: z.string().optional().catch("").default(""),
+  duration_ms: z.number().catch(0).default(0),
+  created_at: z.string().catch("").default(""),
+}).loose();
+
+export const McpAuditLogCursorSchema = z.object({
+  before_created_at: z.string(),
+  before_id: z.string(),
+}).loose();
+
+export const McpAuditLogListResponseSchema = z.object({
+  items: z.array(McpAuditLogItemSchema).catch([]).default([]),
+  total: z.number().catch(0).default(0),
+  has_more: z.boolean().catch(false).default(false),
+  next_cursor: McpAuditLogCursorSchema.nullable().optional().catch(null).default(null),
+  clients: z.array(z.string()).catch([]).default([]),
+  can_view_workspace: z.boolean().catch(false).default(false),
+  retention_days: z.number().catch(30).default(30),
+}).loose();

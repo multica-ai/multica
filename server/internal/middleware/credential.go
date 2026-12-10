@@ -9,6 +9,7 @@ type credentialContextKey struct{}
 // request.
 type PATAuth struct {
 	UserID      string
+	TokenID     string
 	TokenPrefix string
 	Scopes      []string
 	WorkspaceID string

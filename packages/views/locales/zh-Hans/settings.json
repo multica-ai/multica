@@ -2407,16 +2407,17 @@
     "toast_failed": "加入项目失败。"
   },
   "multica_mcp": {
-    "description": "将 Claude Code、Codex、Cursor 或其他 MCP 客户端连接到当前工作区。",
+    "description": "将任意 MCP 客户端（OpenCode、Claude Code、Codex、Cursor、Claude.ai 或自建 harness）连接到当前工作区。",
     "connect_title": "连接客户端",
     "connected_title": "已连接的客户端",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "通用 JSON"
     },
     "access_label": "权限",
     "access": {
@@ -2453,13 +2454,67 @@
       "codex": "粘贴到 ~/.codex/config.toml，首次连接时在浏览器完成授权。",
       "cursor": "点击 \"添加到 Cursor\" 或写入 mcp.json，连接时通过浏览器授权。",
       "claude_ai": "在 Claude.ai → Settings → Connectors → Add custom connector 中填入此 URL。",
-      "http": "适用于任何支持标准 MCP OAuth 2.1 自动发现的客户端。"
+      "http": "适用于任何支持标准 MCP OAuth 2.1 自动发现的客户端。",
+      "json": "适用于 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支持标准 mcpServers JSON 的客户端。"
     },
     "static_fallback_toggle": "无浏览器环境？改用静态密钥",
     "static_fallback_note": "为脚本或无浏览器客户端生成单工作区静态 Bearer 密钥。",
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "静态密钥"
+    },
+    "endpoint_title": "通用 MCP 端点",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 免密钥",
+    "endpoint_hint": "支持任意标准 MCP 客户端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在浏览器完成免密钥授权。",
+    "quick_setup_title": "客户端快捷配置",
+    "view_tabs": {
+      "aria_label": "Multica MCP 视图",
+      "connect": "连接",
+      "audit": "调用记录"
+    },
+    "audit": {
+      "title": "调用记录",
+      "description": "记录外部客户端对本工作区的 MCP 工具调用与资源读取，仅存元数据摘要，不存敏感正文与密钥。",
+      "scope_label": "查看范围",
+      "scope_me": "我的",
+      "scope_workspace": "全工作区",
+      "filter_client_all": "全部客户端",
+      "filter_client_label": "按客户端筛选",
+      "filter_status_all": "全部状态",
+      "filter_status_label": "按状态筛选",
+      "status": {
+        "ok": "成功",
+        "scope_denied": "权限拒绝",
+        "error": "失败"
+      },
+      "retention": "保留最近 {{days}} 天",
+      "refresh": "刷新",
+      "columns": {
+        "time": "时间",
+        "client": "客户端",
+        "action": "动作 / 目标",
+        "auth": "鉴权",
+        "latency": "耗时",
+        "status": "状态"
+      },
+      "detail": {
+        "method": "方法",
+        "target": "目标",
+        "caller": "调用成员",
+        "client": "客户端",
+        "auth": "鉴权方式",
+        "timestamp": "时间戳",
+        "error_code": "错误码",
+        "error_summary": "诊断摘要",
+        "no_payload_note": "出于隐私保护，不会保存请求与响应原始正文。"
+      },
+      "unknown_client": "未知客户端",
+      "empty": "暂无调用记录。",
+      "empty_filtered": "当前筛选条件下没有调用记录。",
+      "load_failed": "加载调用记录失败，请稍后刷新重试。",
+      "load_more": "加载更多",
+      "loading_more": "加载中..."
     }
   }
 }

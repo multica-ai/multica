@@ -2407,16 +2407,17 @@
     "toast_failed": "加入專案失敗。"
   },
   "multica_mcp": {
-    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "description": "將任意 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai 或自建 harness）連接到目前工作區。",
     "connect_title": "連線用戶端",
     "connected_title": "已連線的用戶端",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "通用 JSON"
     },
     "access_label": "權限",
     "access": {
@@ -2453,13 +2454,67 @@
       "codex": "貼上至 ~/.codex/config.toml，首次連線時於瀏覽器完成授權。",
       "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
       "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
-      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。"
+      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。",
+      "json": "適用於 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支援標準 mcpServers JSON 的用戶端。"
     },
     "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
     "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "靜態金鑰"
+    },
+    "endpoint_title": "通用 MCP 端點",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 免金鑰",
+    "endpoint_hint": "支援任意標準 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在瀏覽器完成免金鑰授權。",
+    "quick_setup_title": "用戶端快速設定",
+    "view_tabs": {
+      "aria_label": "Multica MCP 檢視",
+      "connect": "連接",
+      "audit": "呼叫記錄"
+    },
+    "audit": {
+      "title": "呼叫記錄",
+      "description": "記錄外部用戶端對本工作區的 MCP 工具呼叫與資源讀取，僅保留中繼資料摘要，不儲存敏感內容與金鑰。",
+      "scope_label": "檢視範圍",
+      "scope_me": "我的",
+      "scope_workspace": "全工作區",
+      "filter_client_all": "全部用戶端",
+      "filter_client_label": "依用戶端篩選",
+      "filter_status_all": "全部狀態",
+      "filter_status_label": "依狀態篩選",
+      "status": {
+        "ok": "成功",
+        "scope_denied": "權限拒絕",
+        "error": "失敗"
+      },
+      "retention": "保留最近 {{days}} 天",
+      "refresh": "重新整理",
+      "columns": {
+        "time": "時間",
+        "client": "用戶端",
+        "action": "動作 / 目標",
+        "auth": "驗證",
+        "latency": "耗時",
+        "status": "狀態"
+      },
+      "detail": {
+        "method": "方法",
+        "target": "目標",
+        "caller": "呼叫成員",
+        "client": "用戶端",
+        "auth": "驗證方式",
+        "timestamp": "時間戳記",
+        "error_code": "錯誤碼",
+        "error_summary": "診斷摘要",
+        "no_payload_note": "基於隱私考量，不會保存請求與回應的原始內容。"
+      },
+      "unknown_client": "未知用戶端",
+      "empty": "尚無呼叫記錄。",
+      "empty_filtered": "目前篩選條件下沒有呼叫記錄。",
+      "load_failed": "無法載入呼叫記錄，請稍後重新整理。",
+      "load_more": "載入更多",
+      "loading_more": "載入中..."
     }
   }
 }

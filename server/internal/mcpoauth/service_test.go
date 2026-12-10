@@ -95,6 +95,9 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"http://[::1]:4321/cb",
 		"cursor://anysphere.cursor-deeplink/mcp/callback",
 		"vscode://mcp/callback",
+		"opencode://oauth/callback",
+		"com.example.harness:/oauth/callback",
+		"cline+dev://auth/cb",
 	}
 	for _, u := range valid {
 		if _, err := validateRedirectURIs([]string{u}); err != nil {
@@ -105,12 +108,24 @@ func TestValidateRedirectURIs(t *testing.T) {
 	invalid := []string{
 		"",
 		"javascript:alert(1)",
+		"JAVASCRIPT:alert(1)",
 		"data:text/html,hi",
+		"file:///etc/passwd",
+		"vbscript:msgbox(1)",
+		"blob:https://example.com/uuid",
+		"about:blank",
+		"ftp://example.com/cb",
+		"mailto:user@example.com",
+		"tel:+1234567890",
+		"c:/windows/system32",
+		"x://callback",
+		"opencode:",
+		"opencode://user:pass@callback",
+		"opencode://callback#frag",
 		"http://evil.example.com/callback",
 		"https://10.0.0.1/callback",
 		"https://169.254.169.254/latest/meta-data",
 		"https://claude.ai/callback#frag",
-		"custom-unknown://callback",
 	}
 	for _, u := range invalid {
 		if _, err := validateRedirectURIs([]string{u}); err == nil {

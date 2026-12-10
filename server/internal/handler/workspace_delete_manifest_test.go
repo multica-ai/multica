@@ -122,6 +122,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"member_search_access":               workspaceDelete,
 	"member_delegation_day":              workspaceDeleteKeep, // user-scoped telemetry ledger, no workspace_id
 	"agent_mcp_server":                   workspaceDelete,
+	"mcp_audit_log":                      workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
 	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.
 	"mcp_oauth_grant":                    workspaceDelete,
