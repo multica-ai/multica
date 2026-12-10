@@ -112,6 +112,8 @@ func (h *Handler) recordHeartbeatEdge(
 }
 
 func (h *Handler) dropFromAliveSet(ctx context.Context, runtimeID, reason string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RuntimeAliveCompensationTimeout)
+	defer cancel()
 	if err := h.RuntimeAlive.Remove(ctx, runtimeID); err != nil {
 		// Reconciliation drops members the database does not consider
 		// online, so a failed removal only delays the retry.

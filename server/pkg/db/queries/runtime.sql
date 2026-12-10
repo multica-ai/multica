@@ -293,8 +293,15 @@ WHERE id = $1;
 -- still stamped, which is what fences a delayed offline write. Reports whether
 -- the row exists (heartbeat for a deleted runtime), its status before the
 -- write, and whether the write applied.
-WITH prev AS (
+--
+-- prev locks the row so that, when a concurrent offline write or DELETE holds
+-- it, prev waits and reads the committed result instead of the statement
+-- snapshot; otherwise a lost edge would still report the row online and
+-- present. FOR NO KEY UPDATE is the lock the UPDATE takes anyway, so it does
+-- not block the FOR KEY SHARE that task enqueue takes (MUL-9501).
+WITH prev AS MATERIALIZED (
     SELECT p.id, p.status FROM agent_runtime AS p WHERE p.id = @runtime_id::uuid
+    FOR NO KEY UPDATE
 ), upd AS (
     UPDATE agent_runtime AS r
     SET status = 'online', last_seen_at = @seen_at::timestamptz, updated_at = now()

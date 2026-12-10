@@ -173,7 +173,9 @@ func sweepStaleRuntimesFromAliveSet(ctx context.Context, queries *db.Queries, li
 	})
 	if err != nil {
 		slog.Warn("runtime sweeper: offline edge write failed; restoring runtimes to the alive set", "count", len(ids), "error", err)
-		if restoreErr := live.alive.Restore(ctx, sweep.Victims); restoreErr != nil {
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handler.RuntimeAliveCompensationTimeout)
+		defer cancel()
+		if restoreErr := live.alive.Restore(restoreCtx, sweep.Victims); restoreErr != nil {
 			// Reconciliation re-seeds runtimes the database still has online.
 			slog.Warn("runtime sweeper: alive set restore failed", "error", restoreErr)
 		}

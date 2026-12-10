@@ -68,10 +68,31 @@ func RuntimeLivenessModeFromEnv() (RuntimeLivenessMode, error) {
 }
 
 const (
-	runtimeAliveSetKey         = "mul:runtime:alive"
-	runtimeAliveReconcileLock  = "mul:runtime:alive:reconcile_lock"
-	runtimeAliveScoresPageSize = 1000
+	runtimeAliveSetKey        = "mul:runtime:alive"
+	runtimeAliveReconcileLock = "mul:runtime:alive:reconcile_lock"
+	// runtimeAlivePageSize caps the members one Redis command or script
+	// carries. A reconcile after Redis lost its data, or a large legacy sweep,
+	// can pass the whole fleet; one unbounded call would hold the Redis main
+	// thread for over 100ms at 65k runtimes.
+	runtimeAlivePageSize = 1000
 )
+
+// RuntimeAliveCompensationTimeout bounds the Redis write that undoes an alive
+// set change after the matching database write failed. That write most often
+// fails because the caller's context expired, so the compensation runs on a
+// context detached from it.
+const RuntimeAliveCompensationTimeout = 2 * time.Second
+
+// forEachRuntimeAlivePage calls fn on consecutive slices of at most
+// runtimeAlivePageSize IDs and stops at the first error.
+func forEachRuntimeAlivePage(ids []string, fn func(page []string) error) error {
+	for start := 0; start < len(ids); start += runtimeAlivePageSize {
+		if err := fn(ids[start:min(start+runtimeAlivePageSize, len(ids))]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // runtimeAliveBeatScript records a beat and reports whether the runtime was
 // absent before it (newly online, revived after being swept, or Redis lost
@@ -226,14 +247,16 @@ func (s *RuntimeAliveSet) Remove(ctx context.Context, runtimeIDs ...string) erro
 	if !s.Available() || len(runtimeIDs) == 0 {
 		return nil
 	}
-	members := make([]any, len(runtimeIDs))
-	for i, id := range runtimeIDs {
-		members[i] = id
-	}
-	if err := s.rdb.ZRem(ctx, runtimeAliveSetKey, members...).Err(); err != nil {
-		return fmt.Errorf("runtime alive remove: %w", err)
-	}
-	return nil
+	return forEachRuntimeAlivePage(runtimeIDs, func(page []string) error {
+		members := make([]any, len(page))
+		for i, id := range page {
+			members[i] = id
+		}
+		if err := s.rdb.ZRem(ctx, runtimeAliveSetKey, members...).Err(); err != nil {
+			return fmt.Errorf("runtime alive remove: %w", err)
+		}
+		return nil
+	})
 }
 
 // Restore puts swept entries back with their original scores, unless a newer
@@ -259,15 +282,20 @@ func (s *RuntimeAliveSet) Seed(ctx context.Context, runtimeIDs []string) (int, e
 	if !s.Available() || len(runtimeIDs) == 0 {
 		return 0, nil
 	}
-	args := make([]any, len(runtimeIDs))
-	for i, id := range runtimeIDs {
-		args[i] = id
-	}
-	added, err := runtimeAliveSeedScript.Run(ctx, s.rdb, []string{runtimeAliveSetKey}, args...).Int()
-	if err != nil {
-		return 0, fmt.Errorf("runtime alive seed: %w", err)
-	}
-	return added, nil
+	total := 0
+	err := forEachRuntimeAlivePage(runtimeIDs, func(page []string) error {
+		args := make([]any, len(page))
+		for i, id := range page {
+			args[i] = id
+		}
+		added, err := runtimeAliveSeedScript.Run(ctx, s.rdb, []string{runtimeAliveSetKey}, args...).Int()
+		if err != nil {
+			return fmt.Errorf("runtime alive seed: %w", err)
+		}
+		total += added
+		return nil
+	})
+	return total, err
 }
 
 // RuntimeAliveSweepOptions tunes one sweep.
@@ -334,15 +362,14 @@ func (s *RuntimeAliveSet) Scores(ctx context.Context, runtimeIDs []string) (map[
 	if !s.Available() || len(runtimeIDs) == 0 {
 		return out, nil
 	}
-	for start := 0; start < len(runtimeIDs); start += runtimeAliveScoresPageSize {
-		page := runtimeIDs[start:min(start+runtimeAliveScoresPageSize, len(runtimeIDs))]
+	err := forEachRuntimeAlivePage(runtimeIDs, func(page []string) error {
 		pipe := s.rdb.Pipeline()
 		cmds := make([]*redis.FloatCmd, len(page))
 		for i, id := range page {
 			cmds[i] = pipe.ZScore(ctx, runtimeAliveSetKey, id)
 		}
 		if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-			return nil, fmt.Errorf("runtime alive scores: %w", err)
+			return fmt.Errorf("runtime alive scores: %w", err)
 		}
 		for i, cmd := range cmds {
 			score, err := cmd.Result()
@@ -350,10 +377,14 @@ func (s *RuntimeAliveSet) Scores(ctx context.Context, runtimeIDs []string) (map[
 				continue
 			}
 			if err != nil {
-				return nil, fmt.Errorf("runtime alive scores: %w", err)
+				return fmt.Errorf("runtime alive scores: %w", err)
 			}
 			out[page[i]] = time.UnixMicro(int64(score))
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -364,20 +395,26 @@ func (s *RuntimeAliveSet) AliveBatch(ctx context.Context, runtimeIDs []string, t
 	if !s.Available() || len(runtimeIDs) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(runtimeIDs)+1)
-	args = append(args, ttl.Microseconds())
-	for _, id := range runtimeIDs {
-		args = append(args, id)
-	}
-	vals, err := runtimeAliveCheckScript.Run(ctx, s.rdb, []string{runtimeAliveSetKey}, args...).Int64Slice()
+	err := forEachRuntimeAlivePage(runtimeIDs, func(page []string) error {
+		args := make([]any, 0, len(page)+1)
+		args = append(args, ttl.Microseconds())
+		for _, id := range page {
+			args = append(args, id)
+		}
+		vals, err := runtimeAliveCheckScript.Run(ctx, s.rdb, []string{runtimeAliveSetKey}, args...).Int64Slice()
+		if err != nil {
+			return fmt.Errorf("runtime alive check: %w", err)
+		}
+		if len(vals) != len(page) {
+			return fmt.Errorf("runtime alive check: unexpected reply length %d", len(vals))
+		}
+		for i, id := range page {
+			out[id] = vals[i] == 1
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("runtime alive check: %w", err)
-	}
-	if len(vals) != len(runtimeIDs) {
-		return nil, fmt.Errorf("runtime alive check: unexpected reply length %d", len(vals))
-	}
-	for i, id := range runtimeIDs {
-		out[id] = vals[i] == 1
+		return nil, err
 	}
 	return out, nil
 }

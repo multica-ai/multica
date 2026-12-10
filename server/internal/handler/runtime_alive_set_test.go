@@ -10,10 +10,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -216,6 +218,68 @@ func TestRuntimeAliveSet_SeedRestoreScoresAndChecks(t *testing.T) {
 
 // TestHeartbeatRedisPipeline_CarriesAliveBeat: the alive-set write rides the
 // heartbeat's single pipelined round trip.
+// maxArgsHook records the largest argument count of any command the client
+// sends, pipelined or not.
+type maxArgsHook struct{ max int }
+
+func (h *maxArgsHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *maxArgsHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.max = max(h.max, len(cmd.Args()))
+		return next(ctx, cmd)
+	}
+}
+
+func (h *maxArgsHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			h.max = max(h.max, len(cmd.Args()))
+		}
+		return next(ctx, cmds)
+	}
+}
+
+// TestRuntimeAliveSet_PagesLargeMemberLists: reconciliation after Redis lost
+// its data seeds the whole fleet in one call, and a large legacy sweep removes
+// and checks as many. Each Redis command or script must carry at most one page
+// of members so none of them holds the Redis main thread for long, and the
+// paged results must still cover every member.
+func TestRuntimeAliveSet_PagesLargeMemberLists(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	hook := &maxArgsHook{}
+	rdb.AddHook(hook)
+	set := NewRuntimeAliveSet(rdb)
+	ctx := context.Background()
+
+	ids := make([]string, 2*runtimeAlivePageSize+1)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	if added, err := set.Seed(ctx, ids); err != nil || added != len(ids) {
+		t.Fatalf("Seed = %d, %v; want %d", added, err, len(ids))
+	}
+	alive, err := set.AliveBatch(ctx, ids, RuntimeLivenessTTL)
+	if err != nil || len(alive) != len(ids) {
+		t.Fatalf("AliveBatch = %d entries, %v; want %d", len(alive), err, len(ids))
+	}
+	for _, id := range ids {
+		if !alive[id] {
+			t.Fatalf("AliveBatch reported seeded runtime %s not alive", id)
+		}
+	}
+	if err := set.Remove(ctx, ids...); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if n := rdb.ZCard(ctx, runtimeAliveSetKey).Val(); n != 0 {
+		t.Fatalf("alive set holds %d members after removing all, want 0", n)
+	}
+	// EVALSHA sha numkeys key ttl + one page of members is the widest command.
+	if limit := runtimeAlivePageSize + 5; hook.max > limit {
+		t.Fatalf("largest Redis command carried %d args, want at most %d (one page)", hook.max, limit)
+	}
+}
+
 func TestHeartbeatRedisPipeline_CarriesAliveBeat(t *testing.T) {
 	rdb := newRedisTestClient(t)
 	recorder := &redisRoundTripRecorder{}
@@ -337,6 +401,103 @@ func TestRedisLiveness_OnlineEdgeLosesToLaterTransition(t *testing.T) {
 	}
 	if _, ok := aliveScore(t, rdb, runtimeID); ok {
 		t.Fatal("runtime stayed in the alive set although the database is offline")
+	}
+}
+
+// TestRedisLiveness_OnlineEdgeRollbackOutlivesRequestContext: the online edge
+// write most often fails because the request context expired. Undoing the
+// alive-set entry must not reuse that context, or the runtime stays in the set
+// while the database says offline and no later beat retries the edge.
+func TestRedisLiveness_OnlineEdgeRollbackOutlivesRequestContext(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	h := newRedisAuthorityHandler(t, rdb)
+	runtimeID := dbfx.Runtime(t, "redis liveness cancelled edge", testutil.Cols{
+		"status": "offline", "last_seen_at": testutil.Raw("now() - interval '10 minutes'"),
+	})
+	beat := h.RuntimeAlive.Beat(context.Background(), canonicalRuntimeID(runtimeID))
+	if beat.Err != nil || !beat.Added {
+		t.Fatalf("precondition beat = %+v, want a new member", beat)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := h.recordHeartbeatEdge(ctx, parseUUID(runtimeID), runtimeID, heartbeatLivenessState{Status: "offline"}, &beat, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("online edge with a cancelled context: err = %v, want context.Canceled", err)
+	}
+	if _, ok := aliveScore(t, rdb, canonicalRuntimeID(runtimeID)); ok {
+		t.Fatal("runtime stayed in the alive set after its online edge write failed")
+	}
+	if row := readRuntimeLiveness(t, runtimeID); row.status != "offline" {
+		t.Fatalf("runtime status = %q after a failed online edge, want offline", row.status)
+	}
+}
+
+// TestMarkRuntimeOnlineEdge_ReportsConcurrentTransition: when an offline write
+// or a delete holds the row, the online edge waits for it and must report what
+// that transaction committed. Reading prev from the statement snapshot would
+// report the row still online and present, so the heartbeat would neither drop
+// the runtime from the alive set nor report it deleted.
+func TestMarkRuntimeOnlineEdge_ReportsConcurrentTransition(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, tc := range []struct {
+		name       string
+		holderSQL  string
+		wantExists bool
+		wantPrev   string
+	}{
+		{"later_offline", `UPDATE agent_runtime SET status = 'offline', last_seen_at = now() + interval '1 hour' WHERE id = $1`, true, "offline"},
+		{"delete", `DELETE FROM agent_runtime WHERE id = $1`, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			runtimeID := dbfx.Runtime(t, "online edge race "+tc.name, testutil.Cols{
+				"status": "online", "last_seen_at": testutil.Raw("now() - interval '10 minutes'"),
+			})
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin holder: %v", err)
+			}
+			defer tx.Rollback(ctx)
+			holder := holderBackendPID(t, ctx, tx)
+			if _, err := tx.Exec(ctx, tc.holderSQL, runtimeID); err != nil {
+				t.Fatalf("holder write: %v", err)
+			}
+
+			type result struct {
+				row db.MarkRuntimeOnlineEdgeRow
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				row, err := testHandler.Queries.MarkRuntimeOnlineEdge(ctx, db.MarkRuntimeOnlineEdgeParams{
+					RuntimeID: parseUUID(runtimeID),
+					SeenAt:    pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				})
+				done <- result{row, err}
+			}()
+			if !waitForWaiterBlockedBy(t, holder, 5*time.Second) {
+				t.Fatal("online edge did not wait for the concurrent transition")
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatalf("commit holder: %v", err)
+			}
+			var got result
+			select {
+			case got = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("online edge did not finish after the holder committed")
+			}
+			if got.err != nil {
+				t.Fatalf("MarkRuntimeOnlineEdge: %v", got.err)
+			}
+			if got.row.RowExists != tc.wantExists || got.row.PrevStatus != tc.wantPrev || got.row.Applied {
+				t.Fatalf("MarkRuntimeOnlineEdge = %+v, want row_exists=%v prev_status=%q applied=false",
+					got.row, tc.wantExists, tc.wantPrev)
+			}
+		})
 	}
 }
 
