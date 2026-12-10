@@ -1544,11 +1544,11 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
 	// authoritative CI + mergeability snapshot for that head, gated on the PR
-	// being linked to an issue — unlinked PRs never show a snapshot card, so
-	// refreshing them is pure installation quota spend. The webhook is only
-	// the doorbell — its own mergeable/checks payload is not used for display
-	// anymore (MUL-5265).
-	h.enqueuePRSnapshotRefresh(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	// having a consumer (an issue link or an active chat checks wakeup) — no
+	// one reads an unconsumed PR's snapshot, so refreshing it is pure
+	// installation quota spend. The webhook is only the doorbell — its own
+	// mergeable/checks payload is not used for display anymore (MUL-5265).
+	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	if p.Action == "closed" && p.PullRequest.Merged {
 		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	}
@@ -1762,7 +1762,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 	}
 	if len(numbers) > 0 {
 		for _, number := range numbers {
-			h.enqueuePRSnapshotRefresh(ctx, installationID, owner, repo, number)
+			h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 		}
 		return
 	}
@@ -1781,7 +1781,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 		return
 	}
 	for _, number := range resolved {
-		h.enqueuePRSnapshotRefresh(ctx, installationID, owner, repo, number)
+		h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 	}
 }
 

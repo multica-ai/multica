@@ -11,36 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countIssueLinkedGitHubPRs = `-- name: CountIssueLinkedGitHubPRs :one
-SELECT count(*)::bigint AS linked
-FROM github_pull_request pr
-JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
-WHERE installation_id = $1 AND repo_owner = $2 AND repo_name = $3 AND pr_number = $4
-`
-
-type CountIssueLinkedGitHubPRsParams struct {
-	InstallationID int64  `json:"installation_id"`
-	RepoOwner      string `json:"repo_owner"`
-	RepoName       string `json:"repo_name"`
-	PrNumber       int32  `json:"pr_number"`
-}
-
-// Gate for the outbound snapshot pipeline: only PRs linked to at least one
-// issue ever render a snapshot card, so the pipeline refreshes only those.
-// The same address can map to several per-workspace rows; a link in any of
-// them is enough to justify the single address-scoped fetch.
-func (q *Queries) CountIssueLinkedGitHubPRs(ctx context.Context, arg CountIssueLinkedGitHubPRsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countIssueLinkedGitHubPRs,
-		arg.InstallationID,
-		arg.RepoOwner,
-		arg.RepoName,
-		arg.PrNumber,
-	)
-	var linked int64
-	err := row.Scan(&linked)
-	return linked, err
-}
-
 const deleteGitHubPRCheckRuns = `-- name: DeleteGitHubPRCheckRuns :exec
 DELETE FROM github_pull_request_check_run WHERE pr_id = $1
 `
@@ -142,6 +112,66 @@ func (q *Queries) GetGitHubPullRequestByID(ctx context.Context, id pgtype.UUID) 
 		&i.SnapshotFetchedAt,
 	)
 	return i, err
+}
+
+const hasGitHubPRSnapshotConsumer = `-- name: HasGitHubPRSnapshotConsumer :one
+SELECT (
+    EXISTS (
+        SELECT 1
+        FROM github_pull_request AS pr
+        JOIN issue_pull_request AS ipr ON ipr.pull_request_id = pr.id
+        WHERE pr.installation_id = $1
+          AND pr.repo_owner = $2
+          AND pr.repo_name = $3
+          AND pr.pr_number = $4
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM github_pull_request AS pr
+        JOIN chat_wakeup AS cw
+          ON cw.workspace_id = pr.workspace_id
+         AND lower(pr.repo_owner) = lower(split_part(cw.condition->>'repo', '/', 1))
+         AND lower(pr.repo_name) = lower(split_part(cw.condition->>'repo', '/', 2))
+         AND pr.pr_number = CASE
+             WHEN COALESCE(cw.condition->>'number', '') ~ '^[0-9]{1,9}$' THEN (cw.condition->>'number')::INTEGER
+         END
+        WHERE pr.installation_id = $1
+          AND pr.repo_owner = $2
+          AND pr.repo_name = $3
+          AND pr.pr_number = $4
+          AND cw.status = 'active'
+          AND cw.kind = 'condition'
+          AND cw.condition->>'type' = 'pull_request'
+          AND cw.condition->>'event' = 'checks_finished'
+    )
+)::boolean AS has_consumer
+`
+
+type HasGitHubPRSnapshotConsumerParams struct {
+	InstallationID int64  `json:"installation_id"`
+	RepoOwner      string `json:"repo_owner"`
+	RepoName       string `json:"repo_name"`
+	PrNumber       int32  `json:"pr_number"`
+}
+
+// Gate for the event-driven snapshot triggers (pull_request webhook and CI
+// events). A snapshot is only worth an installation API call when something
+// reads it: a PR linked to at least one issue renders a snapshot card, and a
+// PR watched by an active chat "checks finished" wakeup is matched by address
+// without any issue link (same matching as watched_chat_prs in
+// ListStaleChecksWatchedGitHubPRs). The same address can map to several
+// per-workspace rows; a consumer in any of them justifies the single
+// address-scoped fetch.
+func (q *Queries) HasGitHubPRSnapshotConsumer(ctx context.Context, arg HasGitHubPRSnapshotConsumerParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasGitHubPRSnapshotConsumer,
+		arg.InstallationID,
+		arg.RepoOwner,
+		arg.RepoName,
+		arg.PrNumber,
+	)
+	var has_consumer bool
+	err := row.Scan(&has_consumer)
+	return has_consumer, err
 }
 
 const insertGitHubPRCheckRun = `-- name: InsertGitHubPRCheckRun :exec
@@ -596,7 +626,8 @@ type ListStaleUndecidedGitHubPRsRow struct {
 // fetched or head_sha advanced past snapshot_head_sha) or both stale and
 // undecided. A decided snapshot for the current head leaves the periodic
 // refresh set; later webhook, watched-wakeup, or view activity can still
-// refresh it.
+// refresh it. Unlinked PRs watched by an active chat wakeup are swept by
+// ListStaleChecksWatchedGitHubPRs on its tighter TTL instead.
 // The caller advances an address cursor after each bounded batch. Rows after
 // the cursor sort first, followed by a wrap to the start, so even perpetually
 // failing addresses cannot pin the same first LIMIT rows forever.
