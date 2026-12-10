@@ -123,6 +123,12 @@ Each rule supports up to 20 conditions. A field path can contain at most 256 cha
 
 An empty array expanded by `*` satisfies `not_equals`; a missing path still fails. Event/action mismatches are recorded as `event_filtered`; matching events whose payload conditions fail are recorded as `payload_filtered`. Both return HTTP 200 without creating a run or issue. The delivery list shows the reason and first failing field; the detail shows the saved condition and actual value at receipt. Changing the trigger later does not change this snapshot. Previews are limited to 10 values of 256 characters each; open the raw body for the full value.
 
+**Signal-only triggers.** Set `"forward_payload": false` on a rule to start runs without handing the agent the sender's payload. When that rule matches, the run receives the event name with an empty `eventPayload` (`{}`); in create-issue mode the issue shows the event name and that empty payload. Actions and conditions still evaluate against the original payload, and the delivery record keeps the original body for auditing. Use it when a sender's content shouldn't reach the agent's prompt and the event name alone tells the agent what to do. Leaving the field out keeps today's behaviour; when several rules match, the first matching rule's setting applies.
+
+```json
+{ "event": "price-list-published", "forward_payload": false }
+```
+
 You can also configure these filters entirely through the CLI with `--event-filters-file`. Updating without either filter option preserves existing filters; `--clear-event-filters` explicitly removes them and accepts all events. See the [CLI examples](/cli#webhook-event-filters) for the JSON format and commands.
 
 ### Protect the webhook URL

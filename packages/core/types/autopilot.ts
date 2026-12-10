@@ -82,6 +82,8 @@ export interface WebhookEventFilter {
   actions?: string[];
   // Every condition must hold for the filter to match.
   conditions?: WebhookPayloadCondition[];
+  // false makes the rule signal-only: the run gets an empty eventPayload.
+  forward_payload?: boolean;
 }
 
 export interface AutopilotSubscriber {

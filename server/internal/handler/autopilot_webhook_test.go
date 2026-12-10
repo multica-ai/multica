@@ -215,6 +215,36 @@ func TestWebhookEventAllowedByTriggerScope_NoFiltersAllowsAll(t *testing.T) {
 	}
 }
 
+func TestWebhookTriggerScope_ForwardPayload(t *testing.T) {
+	env := WebhookEnvelope{Event: "price-list", EventPayload: json.RawMessage(`{"k":"v"}`)}
+	if d := evaluateWebhookTriggerScope(nil, env); !d.Allowed || !d.ForwardPayload {
+		t.Fatalf("no filters: got %#v, want allowed with payload", d)
+	}
+	if d := evaluateWebhookTriggerScope([]byte(`[{"event":"price-list"}]`), env); !d.Allowed || !d.ForwardPayload {
+		t.Fatalf("absent forward_payload: got %#v, want allowed with payload", d)
+	}
+	if d := evaluateWebhookTriggerScope([]byte(`[{"event":"price-list","forward_payload":false}]`), env); !d.Allowed || d.ForwardPayload {
+		t.Fatalf("forward_payload:false: got %#v, want allowed signal-only", d)
+	}
+	conditional := []byte(`[{"event":"price-list","forward_payload":false,"conditions":[{"path":"k","op":"equals","value":"v"}]}]`)
+	if d := evaluateWebhookTriggerScope(conditional, env); !d.Allowed || d.ForwardPayload {
+		t.Fatalf("conditions evaluate on the original payload: got %#v", d)
+	}
+}
+
+func TestWebhookTriggerScope_ForwardPayloadFromMatchingFilter(t *testing.T) {
+	filters := []byte(`[
+		{"event":"deploy","actions":["started"],"forward_payload":false},
+		{"event":"deploy","actions":["finished"]}
+	]`)
+	if d := evaluateWebhookTriggerScope(filters, WebhookEnvelope{Event: "deploy.finished"}); !d.Allowed || !d.ForwardPayload {
+		t.Fatalf("deploy.finished: got %#v, want the second filter's payload forwarding", d)
+	}
+	if d := evaluateWebhookTriggerScope(filters, WebhookEnvelope{Event: "deploy.started"}); !d.Allowed || d.ForwardPayload {
+		t.Fatalf("deploy.started: got %#v, want the first filter's signal-only flag", d)
+	}
+}
+
 func TestWebhookEventAllowedByTriggerScope_FiltersUndeclaredEvent(t *testing.T) {
 	filters := []byte(`[{"event":"workflow_run","actions":["completed"]}]`)
 	env := WebhookEnvelope{Event: "github.push", EventPayload: json.RawMessage(`{"action":"pushed"}`)}
