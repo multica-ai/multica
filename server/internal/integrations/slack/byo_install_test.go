@@ -459,19 +459,11 @@ func TestRegisterBYO_SwappingAppOrTeamCutsBindingsWhileRotationKeepsThem(t *test
 			if _, err := svc.RegisterBYO(context.Background(), byoParams(wsID, agentID)); err != nil {
 				t.Fatalf("RegisterBYO: %v", err)
 			}
-			if q.deletedBindingsCalled != tc.wantCleared {
-				t.Fatalf("deletedBindingsCalled = %v, want %v", q.deletedBindingsCalled, tc.wantCleared)
+			if q.clearedBotRows != tc.wantCleared {
+				t.Fatalf("clearedBotRows = %v, want %v", q.clearedBotRows, tc.wantCleared)
 			}
-			if tc.wantCleared {
-				if q.deletedBindingsInstID != existing.ID {
-					t.Errorf("deletedBindingsInstID = %v, want %v", q.deletedBindingsInstID, existing.ID)
-				}
-				if q.deletedUserBindingsInstID != existing.ID {
-					t.Errorf("deletedUserBindingsInstID = %v, want %v", q.deletedUserBindingsInstID, existing.ID)
-				}
-				if q.deletedBindingTokensInstID != existing.ID {
-					t.Errorf("deletedBindingTokensInstID = %v, want %v", q.deletedBindingTokensInstID, existing.ID)
-				}
+			if tc.wantCleared && q.clearedBotRowsID != existing.ID {
+				t.Errorf("clearedBotRowsID = %v, want %v", q.clearedBotRowsID, existing.ID)
 			}
 		})
 	}

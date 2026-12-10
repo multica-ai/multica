@@ -67,11 +67,9 @@ type fakeInstallQueries struct {
 	agentMissing  bool
 
 	// Existing workspace installations & swap-cleanup tracking.
-	existingList                 []db.ChannelInstallation
-	deletedBindingsInstID        pgtype.UUID
-	deletedBindingsCalled        bool
-	deletedUserBindingsInstID    pgtype.UUID
-	deletedBindingTokensInstID   pgtype.UUID
+	existingList     []db.ChannelInstallation
+	clearedBotRows   bool
+	clearedBotRowsID pgtype.UUID
 }
 
 // WithTx returns the same fake — the fake tx is a no-op token.
@@ -152,20 +150,10 @@ func (f *fakeInstallQueries) ListChannelInstallationsByWorkspace(_ context.Conte
 	return nil, nil
 }
 
-func (f *fakeInstallQueries) DeleteChannelChatSessionBindingsByInstallation(_ context.Context, arg db.DeleteChannelChatSessionBindingsByInstallationParams) error {
-	f.deletedBindingsCalled = true
-	f.deletedBindingsInstID = arg.InstallationID
-	return nil
-}
-
-func (f *fakeInstallQueries) DeleteChannelUserBindingsByInstallation(_ context.Context, installationID pgtype.UUID) error {
-	f.deletedUserBindingsInstID = installationID
-	return nil
-}
-
-func (f *fakeInstallQueries) DeleteChannelBindingTokensByInstallation(_ context.Context, installationID pgtype.UUID) error {
-	f.deletedBindingTokensInstID = installationID
-	return nil
+func (f *fakeInstallQueries) ClearChannelInstallationBotScopedRows(_ context.Context, installationID pgtype.UUID) (db.ClearChannelInstallationBotScopedRowsRow, error) {
+	f.clearedBotRows = true
+	f.clearedBotRowsID = installationID
+	return db.ClearChannelInstallationBotScopedRowsRow{}, nil
 }
 
 func (f *fakeInstallQueries) GetChannelInstallationInWorkspace(_ context.Context, _ db.GetChannelInstallationInWorkspaceParams) (db.ChannelInstallation, error) {

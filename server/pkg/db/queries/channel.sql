@@ -585,14 +585,6 @@ LIMIT 1;
 DELETE FROM channel_user_binding
 WHERE workspace_id = $1 AND multica_user_id = $2;
 
--- name: DeleteChannelUserBindingsByInstallation :exec
--- Drop every member account link for an installation. Used when an agent's
--- Slack installation is swapped to a different Slack app or Slack workspace:
--- the old Slack user ids do not apply to the new bot, so members re-establish
--- their link on first contact.
-DELETE FROM channel_user_binding
-WHERE installation_id = $1;
-
 -- name: CreateChannelChatSessionBinding :one
 -- channel_chat_id is the session-isolation key (one chat_session per
 -- (installation_id, channel_chat_id)): Feishu passes the chat id; Slack passes
@@ -856,33 +848,6 @@ WITH target AS (
 DELETE FROM channel_chat_context_generation AS generation
 WHERE generation.chat_session_id = sqlc.arg('chat_session_id');
 
--- name: DeleteChannelChatSessionBindingsByInstallation :exec
--- Retire every chat-session binding for an installation, plus its pending
--- task deliveries and outbound replies. Used when an agent's Slack
--- installation is swapped to a different Slack app or Slack workspace: the old
--- conversations belong to the old bot, so replies must not be delivered there
--- with the new bot's credentials. Dropping the bindings forces the next inbound
--- message to create a fresh session. The chat_session rows are preserved for history; only the
--- channel binding is removed. Context generations belong to the preserved Chat,
--- not to the retired binding: in-flight task history snapshots may still read
--- them after this statement commits.
-WITH cleared_deliveries AS (
-    DELETE FROM channel_task_delivery AS delivery
-    WHERE delivery.installation_id = sqlc.arg('installation_id')
-      AND delivery.channel_type = sqlc.arg('channel_type')
-), cleared_outbound AS (
-    DELETE FROM channel_outbound_message AS outbound
-    WHERE outbound.installation_id = sqlc.arg('installation_id')
-      AND outbound.channel_type = sqlc.arg('channel_type')
-), cleared_reply_deliveries AS (
-    DELETE FROM channel_reply_delivery AS reply
-    WHERE reply.installation_id = sqlc.arg('installation_id')
-      AND reply.channel_type = sqlc.arg('channel_type')
-)
-DELETE FROM channel_chat_session_binding AS binding
-WHERE binding.installation_id = sqlc.arg('installation_id')
-  AND binding.channel_type = sqlc.arg('channel_type');
-
 -- name: CreateChannelTaskDeliveryFromSession :one
 -- Freezes one task's outbound delivery, from two different sources on purpose.
 --
@@ -1143,14 +1108,6 @@ WHERE token_hash = $1
   AND consumed_at IS NULL
   AND expires_at > now()
 RETURNING *;
-
--- name: DeleteChannelBindingTokensByInstallation :exec
--- Drop every pending binding token for an installation. Used when an agent's
--- Slack installation is swapped to a different Slack app or Slack workspace: a
--- token stays redeemable for up to 15 min, and an old bind link must not bind
--- a member against the replaced bot.
-DELETE FROM channel_binding_token
-WHERE installation_id = $1;
 
 -- name: RecordChannelMediaPendingObject :one
 -- Records upload intent BEFORE the PUT. A redelivered attempt refreshes the

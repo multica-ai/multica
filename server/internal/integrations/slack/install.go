@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -64,9 +65,7 @@ type installQueries interface {
 	ListChannelInstallationsByWorkspace(ctx context.Context, arg db.ListChannelInstallationsByWorkspaceParams) ([]db.ChannelInstallation, error)
 	GetChannelInstallationInWorkspace(ctx context.Context, arg db.GetChannelInstallationInWorkspaceParams) (db.ChannelInstallation, error)
 	SetChannelInstallationStatus(ctx context.Context, arg db.SetChannelInstallationStatusParams) error
-	DeleteChannelChatSessionBindingsByInstallation(ctx context.Context, arg db.DeleteChannelChatSessionBindingsByInstallationParams) error
-	DeleteChannelUserBindingsByInstallation(ctx context.Context, installationID pgtype.UUID) error
-	DeleteChannelBindingTokensByInstallation(ctx context.Context, installationID pgtype.UUID) error
+	ClearChannelInstallationBotScopedRows(ctx context.Context, installationID pgtype.UUID) (db.ClearChannelInstallationBotScopedRowsRow, error)
 }
 
 // dbInstallQueries adapts *db.Queries to installQueries — the generated WithTx
@@ -162,8 +161,8 @@ const pgUniqueViolation = "23505"
 // and it is NOT this upsert's conflict target, so a unique violation here means
 // the pasted Slack app is already connected to a DIFFERENT agent or Multica
 // workspace — refuse it (ErrTeamOwnedByAnotherWorkspace) rather than steal it.
-// No chat-session retire is needed: a row's agent_id never changes (it is part
-// of the key), so existing sessions stay valid for the same agent.
+// Because the row and its id survive a swap to a different Slack app or Slack
+// workspace, rows scoped to the old bot are cleared first (see below).
 func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (db.ChannelInstallation, error) {
 	tx, err := s.tx.Begin(ctx)
 	if err != nil {
@@ -220,10 +219,12 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 	}
 
 	// If this agent already has a Slack installation and is being swapped to a
-	// different Slack app or Slack workspace, sever old channel bindings,
-	// pending outbound deliveries, and user bindings while preserving Multica
-	// chat_session history. Rotating tokens for the same app and team keeps
-	// existing bindings intact.
+	// different Slack app or Slack workspace, clear the rows scoped to the old
+	// bot (chat-session bindings, queued deliveries, user bindings, binding
+	// tokens, inbound dedup) with the same query WeCom and WeChat use (#6547).
+	// Multica chat_session history is preserved. Rotating tokens for the same
+	// app and team keeps existing bindings intact. Runs before the upsert in
+	// this transaction, so a swap that fails later leaves the old rows intact.
 	existingList, err := qtx.ListChannelInstallationsByWorkspace(ctx, db.ListChannelInstallationsByWorkspaceParams{
 		WorkspaceID: p.wsID,
 		ChannelType: string(TypeSlack),
@@ -238,18 +239,22 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 		var prevCfg installConfig
 		_ = json.Unmarshal(existing.Config, &prevCfg)
 		if prevCfg.AppID != p.appIDKey || prevCfg.TeamID != p.teamID {
-			if err := qtx.DeleteChannelChatSessionBindingsByInstallation(ctx, db.DeleteChannelChatSessionBindingsByInstallationParams{
-				InstallationID: existing.ID,
-				ChannelType:    string(TypeSlack),
-			}); err != nil {
-				return db.ChannelInstallation{}, fmt.Errorf("retire replaced slack bindings: %w", err)
+			cleared, err := qtx.ClearChannelInstallationBotScopedRows(ctx, existing.ID)
+			if err != nil {
+				return db.ChannelInstallation{}, fmt.Errorf("clear previous slack bot's rows: %w", err)
 			}
-			if err := qtx.DeleteChannelUserBindingsByInstallation(ctx, existing.ID); err != nil {
-				return db.ChannelInstallation{}, fmt.Errorf("retire replaced slack user bindings: %w", err)
-			}
-			if err := qtx.DeleteChannelBindingTokensByInstallation(ctx, existing.ID); err != nil {
-				return db.ChannelInstallation{}, fmt.Errorf("retire replaced slack binding tokens: %w", err)
-			}
+			// A queued task delivery is a running task's answer; dropping it
+			// is right (it addresses the old bot's conversation) but leaves no
+			// other trace, so say here where it went.
+			s.logger.InfoContext(ctx, "slack: bot swap cleared the previous bot's rows",
+				"installation_id", util.UUIDToString(existing.ID),
+				"previous_app_id", prevCfg.AppID,
+				"previous_team_id", prevCfg.TeamID,
+				"user_bindings", cleared.UserBindings,
+				"chat_session_bindings", cleared.ChatSessionBindings,
+				"queued_task_deliveries_dropped", cleared.TaskDeliveries,
+				"queued_outbound_messages_dropped", cleared.OutboundMessages,
+			)
 		}
 		break
 	}
