@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -335,7 +336,7 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 
 		// Once the wakeup expires (without firing a task), the sweeper self-heals.
 		_, _ = testPool.Exec(context.Background(), `UPDATE issue_wakeup SET expires_at = now() - interval '1 minute' WHERE id = $1`, wakeupID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), bus, time.Now()); err != nil {
+		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus, time.Now()); err != nil {
 			t.Fatalf("sweeper failed: %v", err)
 		}
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
@@ -380,6 +381,43 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		}
 	})
 
+	t.Run("undispatched delegated recovery signal does not hold settlement", func(t *testing.T) {
+		issueID := fx.f.Issue(t, "stale recovery signal")
+		t.Cleanup(func() {
+			cleanupInboxForIssue(t, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+		})
+		addTestSubscriber(t, issueID, "member", userID, "manual")
+
+		// An earlier worker failure left a recovery signal that was never
+		// dispatched (no recovery task exists), so recovery_settled_at stays
+		// NULL (MUL-10967).
+		failedTask := fx.f.Task(t, fx.workerA, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "failed",
+		})
+		fx.f.Comment(t, issueID, "Delegated task failed; recovering", testutil.Cols{
+			"author_type": "system", "author_id": "00000000-0000-0000-0000-000000000000",
+			"type": "progress_update", "source_task_id": failedTask,
+		})
+
+		taskID := fx.f.Task(t, fx.leaderID, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
+		})
+		commentID := fx.f.Comment(t, issueID, "final report", testutil.Cols{
+			"author_type": "agent", "author_id": fx.leaderID, "source_task_id": taskID,
+		})
+		publishAgentCommentEvent(bus, issueID, commentID, fx.leaderID, "final report", "comment", &taskID)
+		publishTaskCompletedEvent(bus, issueID, fx.leaderID, taskID)
+
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
+			t.Fatalf("undispatched recovery signal must not hold settlement, got %d", got)
+		}
+		if row := issueUnreadRows(t, issueID)[userID]; row != [2]string{"completed", taskID} {
+			t.Fatalf("unread = %v, want [completed %s]", row, taskID)
+		}
+	})
+
 	t.Run("max-silence 60m sweeper force-settles even with active task", func(t *testing.T) {
 		issueID := fx.f.Issue(t, "max silence fallback")
 		t.Cleanup(func() {
@@ -410,7 +448,7 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `
 			UPDATE issue_notify_cursor SET pending_since = now() - interval '61 minutes' WHERE issue_id = $1
 		`, issueID)
-		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), bus, time.Now()); err != nil {
+		if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), dbreader.NewPrimaryOnly(db.New(testPool)), bus, time.Now()); err != nil {
 			t.Fatalf("max-silence sweep failed: %v", err)
 		}
 		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
