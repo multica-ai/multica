@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -23,9 +25,10 @@ import (
 // client makes (a standalone command or a whole pipeline), optionally delays
 // each one, and can fail the SET inside a pipeline.
 type redisRoundTripRecorder struct {
-	mu        sync.Mutex
-	singles   []string
-	pipelines [][]string
+	mu           sync.Mutex
+	singles      []string
+	pipelines    [][]string
+	pipelineKeys [][]string
 
 	delay      time.Duration
 	failSetErr error
@@ -48,11 +51,16 @@ func (r *redisRoundTripRecorder) ProcessHook(next redis.ProcessHook) redis.Proce
 func (r *redisRoundTripRecorder) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return func(ctx context.Context, cmds []redis.Cmder) error {
 		names := make([]string, len(cmds))
+		keys := make([]string, len(cmds))
 		for i, cmd := range cmds {
 			names[i] = cmd.Name()
+			if args := cmd.Args(); len(args) > 1 {
+				keys[i] = fmt.Sprint(args[1])
+			}
 		}
 		r.mu.Lock()
 		r.pipelines = append(r.pipelines, names)
+		r.pipelineKeys = append(r.pipelineKeys, keys)
 		r.mu.Unlock()
 		if r.delay > 0 {
 			time.Sleep(r.delay)
@@ -74,6 +82,13 @@ func (r *redisRoundTripRecorder) reset() {
 	defer r.mu.Unlock()
 	r.singles = nil
 	r.pipelines = nil
+	r.pipelineKeys = nil
+}
+
+func (r *redisRoundTripRecorder) keysSnapshot() [][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][]string(nil), r.pipelineKeys...)
 }
 
 func (r *redisRoundTripRecorder) snapshot() (singles []string, pipelines [][]string) {
@@ -189,6 +204,56 @@ func TestDaemonWSHeartbeat_OneRedisRoundTrip(t *testing.T) {
 	}
 	if ttl <= 0 || ttl > runtimeLivenessTTL {
 		t.Fatalf("liveness TTL = %s, want within (0, %s]", ttl, runtimeLivenessTTL)
+	}
+}
+
+// TestDaemonHTTPHeartbeat_OneRedisRoundTrip covers the HTTP entry, which
+// shares the pipelined round with the WS path. An HTTP heartbeat may name its
+// runtime with a non-canonical UUID spelling: the liveness key must use the
+// canonical ID (what recordHeartbeat touched) and the pending probes the ID as
+// sent (what processHeartbeat probed), as the per-store calls did.
+func TestDaemonHTTPHeartbeat_OneRedisRoundTrip(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	rdb := newRedisTestClient(t)
+	recorder := &redisRoundTripRecorder{}
+	rdb.AddHook(recorder)
+
+	runtimeID := createRuntimeLocalSkillTestRuntime(t, testUserID)
+	sentID := strings.ToUpper(runtimeID)
+
+	h := *testHandler
+	stores := newRedisHeartbeatHandler(rdb, &recordingHeartbeatScheduler{})
+	h.LivenessStore = stores.LivenessStore
+	h.UpdateStore = stores.UpdateStore
+	h.ModelListStore = stores.ModelListStore
+	h.LocalSkillListStore = stores.LocalSkillListStore
+	h.LocalSkillImportStore = stores.LocalSkillImportStore
+	h.HeartbeatScheduler = stores.HeartbeatScheduler
+
+	recorder.reset()
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/heartbeat", map[string]any{
+		"runtime_id": sentID,
+	})
+	testutil.Call(t, h.DaemonHeartbeat, req).Want(http.StatusOK)
+
+	singles, pipelines := recorder.snapshot()
+	if len(singles) != 0 || len(pipelines) != 1 {
+		t.Fatalf("Redis round trips: standalone=%v pipelines=%v, want exactly one pipeline", singles, pipelines)
+	}
+	if got, want := strings.Join(pipelines[0], ","), "set,zcard,zcard,zcard,zcard"; got != want {
+		t.Fatalf("pipelined commands = %s, want %s", got, want)
+	}
+	wantKeys := []string{
+		runtimeLivenessKey(runtimeID),
+		updatePendingKey(sentID),
+		modelListPendingKey(sentID),
+		localSkillListPendingKey(sentID),
+		localSkillImportPendingKey(sentID),
+	}
+	if got, want := strings.Join(recorder.keysSnapshot()[0], " "), strings.Join(wantKeys, " "); got != want {
+		t.Fatalf("pipelined keys = %s, want %s", got, want)
 	}
 }
 

@@ -8,13 +8,23 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// maxQueuedHeartbeatsPerClient bounds the heartbeats one connection may have
-// waiting behind the one being processed. Each runtime beats about every 15s,
-// so the queue only fills when the heartbeat store stalls; past that point a
+// maxQueuedHeartbeatsPerClient is the floor on how many heartbeats one
+// connection may have waiting behind the one being processed. The daemon sends
+// one beat per runtime back to back about every 15s, so the actual limit is
+// raised to the connection's runtime count (see heartbeatQueueLimit): a
+// healthy store must absorb a whole round without dropping the tail runtimes.
+// The queue only stays full when the heartbeat store stalls; past that point a
 // queued beat would be acknowledged too late to matter, and dropping it lets
 // the daemon's own fallback (its next beat, or the HTTP heartbeat once WS acks
 // go quiet) take over instead of piling more work onto the slow store.
 const maxQueuedHeartbeatsPerClient = 32
+
+// heartbeatQueueLimit is how many heartbeats this connection may queue. A
+// connection's runtime set is fixed at connect and only ever shrinks, so the
+// authenticated RuntimeIDs bound one round of beats.
+func (c *client) heartbeatQueueLimit() int {
+	return max(maxQueuedHeartbeatsPerClient, len(c.identity.RuntimeIDs))
+}
 
 // heartbeatQueue runs a connection's heartbeats off the read pump, one at a
 // time and in arrival order, so a slow heartbeat store cannot hold up frame
@@ -35,7 +45,7 @@ type heartbeatQueue struct {
 // the beat is dropped and counted.
 func (c *client) enqueueHeartbeat(payload protocol.DaemonHeartbeatRequestPayload) {
 	c.hbMu.Lock()
-	if len(c.hb.pending) >= maxQueuedHeartbeatsPerClient {
+	if len(c.hb.pending) >= c.heartbeatQueueLimit() {
 		c.hbMu.Unlock()
 		M.HeartbeatDroppedTotal.Add(1)
 		slog.Debug("daemon websocket heartbeat dropped: queue full",

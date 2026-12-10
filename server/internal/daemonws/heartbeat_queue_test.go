@@ -3,6 +3,7 @@ package daemonws
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -212,6 +213,73 @@ func TestHeartbeatQueueDropsWhenFull(t *testing.T) {
 
 	close(release)
 	want := int32(1 + maxQueuedHeartbeatsPerClient)
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < want && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := calls.Load(); got != want {
+		t.Fatalf("heartbeat handler calls = %d, want %d", got, want)
+	}
+}
+
+// TestHeartbeatQueueAbsorbsFullRoundOnManyRuntimeConnection pins that the
+// queue limit scales with the connection's runtime count. The daemon sends one
+// beat per runtime back to back, so while the worker waits on the store for
+// the first beat the rest of the round lands in the queue at once; a fixed
+// limit below the runtime count would drop the same tail runtimes every round
+// even with a healthy store. The limit still bounds the queue past one round.
+func TestHeartbeatQueueAbsorbsFullRoundOnManyRuntimeConnection(t *testing.T) {
+	M.Reset()
+	defer M.Reset()
+
+	hub := NewHub()
+	release := make(chan struct{})
+	entered := make(chan string, 1)
+	var calls atomic.Int32
+	hub.SetHeartbeatHandler(func(_ context.Context, _ ClientIdentity, runtimeID string, _ protocol.DaemonHeartbeatRequestPayload) (*protocol.DaemonHeartbeatAckPayload, error) {
+		if calls.Add(1) == 1 {
+			entered <- runtimeID
+			<-release
+		}
+		return nil, nil
+	})
+	hub.SetRPCHandler(func(context.Context, ClientIdentity, string, json.RawMessage) (int, json.RawMessage, error) {
+		return http.StatusOK, nil, nil
+	})
+	runtimes := make([]string, 2*maxQueuedHeartbeatsPerClient)
+	for i := range runtimes {
+		runtimes[i] = fmt.Sprintf("runtime-%d", i)
+	}
+	conn := dialRPCTestConn(t, hub, ClientIdentity{RuntimeIDs: runtimes})
+
+	// The first beat of the round occupies the worker; the rest queue up.
+	writeHeartbeatFrame(t, conn, runtimes[0])
+	waitForSignal(t, entered, "first heartbeat")
+	for _, runtimeID := range runtimes[1:] {
+		writeHeartbeatFrame(t, conn, runtimeID)
+	}
+	syncReadPump := func(requestID string) {
+		t.Helper()
+		writeRPCFrame(t, conn, protocol.RPCRequestPayload{RequestID: requestID, Method: "noop"})
+		if msg := readDaemonFrame(t, conn, time.Second); msg.Type != protocol.EventDaemonRPCResponse {
+			t.Fatalf("frame = %q, want rpc response", msg.Type)
+		}
+	}
+	syncReadPump("sync-1")
+	if got := M.HeartbeatDroppedTotal.Load(); got != 0 {
+		t.Fatalf("dropped heartbeats = %d after one round of %d runtimes, want 0", got, len(runtimes))
+	}
+
+	// One more beat fills the queue to the runtime count; the next is dropped.
+	writeHeartbeatFrame(t, conn, runtimes[0])
+	writeHeartbeatFrame(t, conn, runtimes[1])
+	syncReadPump("sync-2")
+	if got := M.HeartbeatDroppedTotal.Load(); got != 1 {
+		t.Fatalf("dropped heartbeats = %d past a full queue, want 1", got)
+	}
+
+	close(release)
+	want := int32(len(runtimes) + 1)
 	deadline := time.Now().Add(2 * time.Second)
 	for calls.Load() < want && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
