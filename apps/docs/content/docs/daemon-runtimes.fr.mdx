@@ -217,11 +217,14 @@ Les nouveaux noms de répertoire de cache utilisent jusqu'à 16 caractères ASCI
 
 Un cache n'est supprimé que si les trois conditions sont réunies : aucun espace de travail ni projet ne référence plus le dépôt, aucun worktree ne subsiste, et aucune exécution n'en a fait de checkout depuis 30 jours. Il est recloné au besoin. Les nouveaux caches utilisent par défaut un clone partiel `--filter=blob:none` (`MULTICA_REPO_PARTIAL_CLONE`, avec repli automatique sur un clone complet si non pris en charge), et les mises à jour exécutent `git fetch --prune origin` pour supprimer les références de branches distantes effacées. Après avoir supprimé les branches d'agent périmées, le daemon exécute `git reflog expire --expire=7.days --all` et `git gc --prune=7.days` (configurable via `MULTICA_GC_REPO_PRUNE_AGE`) par dépôt dès que ce dépôt n'a plus de worktree actif ni d'environnement local, avec préemption automatique si une opération de premier plan arrive.
 
+Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés par Git dans `.multica/worktree.toml` (`cow`, `shared` et `copy_budget` en option) ou `.worktreeinclude` afin que les nouveaux worktrees réutilisent les caches volumineux sans tout réinstaller. Les entrées `cow` clonent en copy-on-write (APFS `clonefile` sur macOS, `FICLONE` sur Linux Btrfs/XFS) avec repli sur une copie plafonnée (`2 GiB` / `50 000` entrées par défaut) ; les entrées `shared` créent des liens symboliques (ou jonctions de répertoire sous Windows) déliés en toute sécurité avant la suppression du worktree. Seuls les chemins relatifs au dépôt, ignorés par Git et non suivis sont matérialisés.
+
 ### Sessions, mémoire et répertoires temporaires
 
 | Donnée | Emplacement | Conservation |
 |---|---|---|
 | Historiques de session Codex (un par agent et par tâche) | `multica-sessions/` dans le répertoire Codex (par défaut `~/.codex`) | Supprimés après 14 jours sans usage ; les exécutions suivantes sur cette tâche ne peuvent plus reprendre l'ancienne session Codex |
+| Transcriptions orphelines de projet Claude Code | `projects/` dans le répertoire de configuration Claude (`$CLAUDE_CONFIG_DIR` ou `~/.claude`) | Les entrées correspondant strictement à la racine des espaces de travail de ce daemon dont le répertoire de tâche n'existe plus sont supprimées après 14 jours sans usage (`MULTICA_GC_CLAUDE_SESSION_TTL` ; `0` les conserve) |
 | Historiques de session Hermes | `hermes-sessions/` dans le répertoire de configuration Multica (par défaut `~/.multica` ; `~/.multica/profiles/<name>` pour un profil nommé) | Supprimés après 14 jours sans usage |
 | Mémoire Hermes (une par agent) | `hermes-state/` dans le même répertoire | Supprimée après 90 jours sans usage |
 | Connexions MCP de Cursor (une par agent) | `cursor-mcp-auth/` dans le même répertoire | Conservées |

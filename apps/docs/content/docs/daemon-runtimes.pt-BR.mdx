@@ -217,11 +217,14 @@ Novos nomes de diretório de cache usam até 16 caracteres ASCII do nome do repo
 
 Um cache só é removido quando as três condições se cumprem: nenhum espaço de trabalho ou projeto referencia mais o repositório, nenhum worktree permanece e nenhuma execução fez checkout dele nos últimos 30 dias. Ele é clonado novamente quando necessário. Novos caches usam clone parcial `--filter=blob:none` por padrão (`MULTICA_REPO_PARTIAL_CLONE`, com fallback automático para clone completo quando não suportado), e os fetches executam `git fetch --prune origin` para remover branches remotos excluídos. Após remover branches obsoletos de agentes, o daemon executa `git reflog expire --expire=7.days --all` e `git gc --prune=7.days` (configurável via `MULTICA_GC_REPO_PRUNE_AGE`) por repositório sempre que aquele repositório não tiver worktree ativo nem ambiente local em execução, com preempção automática se chegar trabalho em primeiro plano.
 
+Repositórios também podem declarar diretórios de dependências ignorados pelo Git em `.multica/worktree.toml` (`cow`, `shared` e `copy_budget` opcional) ou `.worktreeinclude` para que novos worktrees reaproveitem caches pesados sem reinstalar do zero. Entradas `cow` clonam via copy-on-write (`clonefile` no APFS do macOS, `FICLONE` em Btrfs/XFS no Linux) com fallback para cópia limitada por orçamento (`2 GiB` / `50.000` entradas por padrão); entradas `shared` criam links simbólicos (ou junções de diretório no Windows) desvinculados com segurança antes da remoção do worktree. Apenas caminhos relativos ao repositório, ignorados pelo Git e não rastreados são materializados.
+
 ### Sessões, memória e diretórios temporários
 
 | Dados | Localização | Retenção |
 |---|---|---|
 | Registros de sessão do Codex (um por agente por tarefa) | `multica-sessions/` no home do Codex (padrão `~/.codex`) | Removidos após 14 dias sem uso; execuções posteriores nessa tarefa não poderão mais retomar a sessão anterior do Codex |
+| Transcrições órfãs de projeto do Claude Code | `projects/` no diretório de configuração do Claude (`$CLAUDE_CONFIG_DIR` ou `~/.claude`) | Entradas que correspondem estritamente à raiz de workspaces deste daemon cujo diretório de tarefa não existe mais são removidas após 14 dias sem uso (`MULTICA_GC_CLAUDE_SESSION_TTL`; `0` as mantém) |
 | Registros de sessão do Hermes | `hermes-sessions/` no diretório de configuração do Multica (padrão `~/.multica`; `~/.multica/profiles/<name>` para um perfil nomeado) | Removidos após 14 dias sem uso |
 | Memória do Hermes (uma por agente) | `hermes-state/` no mesmo diretório | Removida após 90 dias sem uso |
 | Logins MCP do Cursor (um por agente) | `cursor-mcp-auth/` no mesmo diretório | Mantidos |

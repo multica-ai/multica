@@ -217,11 +217,14 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 캐시는 세 가지가 모두 충족될 때만 삭제됩니다. 어떤 워크스페이스나 프로젝트도 이 저장소를 참조하지 않고, 남은 worktree가 없고, 30일 동안 어떤 실행도 이 캐시에서 체크아웃하지 않았을 때입니다. 필요하면 다시 클론됩니다. 새 캐시는 기본적으로 `--filter=blob:none` 부분 클론을 사용하며(`MULTICA_REPO_PARTIAL_CLONE`, 미지원 원격은 전체 클론으로 자동 폴백), 가져올 때 `git fetch --prune origin`으로 삭제된 원격 브랜치를 정리합니다. 오래된 에이전트 브랜치를 지운 뒤에는 해당 저장소에 활성 worktree나 로컬 환경이 없을 때 저장소 단위로 `git reflog expire --expire=7.days --all`과 `git gc --prune=7.days`(`MULTICA_GC_REPO_PRUNE_AGE`로 조정 가능)를 실행하며, 포그라운드 작업이 들어오면 자동으로 선점·중단됩니다.
 
+저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
+
 ### 세션, 메모리, 임시 디렉터리
 
 | 데이터 | 위치 | 보존 |
 |---|---|---|
 | Codex 세션 기록(에이전트와 태스크마다 하나) | Codex 홈(기본값 `~/.codex`)의 `multica-sessions/` | 14일 동안 쓰지 않으면 삭제. 이후 해당 태스크의 실행은 이전 Codex 세션을 이어 가지 못함 |
+| Claude Code 고아 프로젝트 기록 | Claude 설정 디렉터리(`$CLAUDE_CONFIG_DIR` 또는 `~/.claude`)의 `projects/` | 이 데몬의 워크스페이스 루트와 정확히 일치하고 대응하는 작업 디렉터리가 사라진 항목만 14일 미사용 후 삭제(`MULTICA_GC_CLAUDE_SESSION_TTL`, `0`이면 보존) |
 | Hermes 세션 기록 | Multica 설정 디렉터리(기본값 `~/.multica`, 이름 있는 프로필은 `~/.multica/profiles/<name>`)의 `hermes-sessions/` | 14일 동안 쓰지 않으면 삭제 |
 | Hermes 메모리(에이전트마다 하나) | 같은 디렉터리의 `hermes-state/` | 90일 동안 쓰지 않으면 삭제 |
 | Cursor MCP 로그인(에이전트마다 하나) | 같은 디렉터리의 `cursor-mcp-auth/` | 보존 |
