@@ -298,6 +298,7 @@ export function InboxFilterMenu({
       isAgent={option.type === "agent"}
       isSquad={option.type === "squad"}
       isSystem={option.type === "system"}
+      seed={option.id}
     />
   );
   const statusIcon = (key: string) => {

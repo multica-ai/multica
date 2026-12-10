@@ -21,11 +21,14 @@ export function NewChatPreview({
   name,
   description,
   avatarUrl,
+  agentId,
   starters,
 }: {
   name: string;
   description: string;
   avatarUrl: string | null;
+  /** Saved agent id; draws the generated avatar when none is set. */
+  agentId?: string;
   starters: AgentConversationStarter[];
 }) {
   const { t } = useT("agents");
@@ -44,6 +47,7 @@ export function NewChatPreview({
             avatarUrl?.startsWith("/") ? resolvePublicFileUrl(avatarUrl) : avatarUrl
           }
           isAgent
+          seed={agentId}
           size="xl"
           className="ring-1 ring-inset ring-border"
         />

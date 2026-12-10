@@ -385,6 +385,7 @@ export function AgentDetailInspector({
             name={name.trim() || agent.name}
             description={description}
             avatarUrl={agent.avatar_url ?? null}
+            agentId={agent.id}
             starters={showStarters ? starters : []}
           />
         </SettingsSection>

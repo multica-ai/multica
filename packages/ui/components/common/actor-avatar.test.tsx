@@ -86,6 +86,14 @@ describe("ActorAvatar generated fallback", () => {
     expect(container.querySelector("svg")).not.toBeNull();
   });
 
+  it("keeps the Multica mark for the system actor", () => {
+    const { container } = render(
+      <ActorAvatar name="Multica" initials="M" isSystem isAgent seed={AGENT_A} />,
+    );
+
+    expect(avatarImage(container)).toBeNull();
+  });
+
   it("does not generate one for members", () => {
     const { container } = render(<ActorAvatar name="Ada Lovelace" initials="AL" seed={AGENT_A} />);
 
