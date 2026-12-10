@@ -236,6 +236,16 @@ describe("agent messaging channels", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("does not claim no channels are connected while a platform failed to load", async () => {
+    vi.mocked(api.listTelegramInstallations).mockRejectedValue(
+      new Error("offline"),
+    );
+    show(<AgentChannelsSection agent={agent} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Telegram");
+    expect(screen.queryByText("No messaging channels connected")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(1);
+  });
+
   it("does not offer management to someone without workspace membership", async () => {
     state.member = false;
     const { container } = show(<AgentChannelsSection agent={agent} />);
