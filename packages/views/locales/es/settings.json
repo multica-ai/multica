@@ -1901,7 +1901,13 @@
     "disconnect_failed": "No se pudo desconectar el bot.",
     "disconnect_title": "¿Desconectar el canal de mensajería?",
     "disconnect_description": "Este agente dejará de recibir mensajes de {{platform}}.",
-    "agent_unavailable": "Agente no disponible"
+    "agent_unavailable": "Agente no disponible",
+    "default_bot_section_title": "Bot de notificaciones de la bandeja de entrada",
+    "default_bot_label": "Bot predeterminado para las notificaciones de la bandeja de entrada",
+    "default_bot_description": "Las notificaciones específicas de un agente usan el bot de ese agente. Las demás usan este bot si lo has vinculado y, de lo contrario, el bot vinculado más recientemente.",
+    "default_bot_most_recent": "Bot vinculado más recientemente",
+    "default_bot_save_failed": "No se pudo guardar el bot predeterminado",
+    "wecom_bot": "Bot de WeCom"
   },
   "code": {
     "github_actions": "Acciones de GitHub",

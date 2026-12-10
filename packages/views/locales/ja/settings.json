@@ -1926,7 +1926,13 @@
     "disconnect_failed": "ボットの接続を解除できませんでした。",
     "disconnect_title": "メッセージチャネルの接続を解除しますか？",
     "disconnect_description": "このエージェントは {{platform}} からのメッセージを受信しなくなります。",
-    "agent_unavailable": "エージェントを利用できません"
+    "agent_unavailable": "エージェントを利用できません",
+    "default_bot_section_title": "受信トレイ通知ボット",
+    "default_bot_label": "受信トレイ通知のデフォルトボット",
+    "default_bot_description": "エージェント固有の通知はそのエージェントのボットを使います。その他の通知は、このボットを連携していれば使用し、そうでなければ最後に連携したボットを使用します。",
+    "default_bot_most_recent": "最後に連携したボット",
+    "default_bot_save_failed": "デフォルトボットを保存できませんでした",
+    "wecom_bot": "WeCom ボット"
   },
   "mcp_usage": {
     "agent_count_other": "{{count}} 個のエージェントが使用中",

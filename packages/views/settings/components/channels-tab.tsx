@@ -251,6 +251,7 @@ function DefaultInboxBotSection({
   agents: Agent[];
   onSaved: (workspace: Workspace) => void;
 }) {
+  const { t } = useT("settings");
   const [saving, setSaving] = useState(false);
   const settings = (workspace.settings as Record<string, unknown> | undefined) ?? {};
   const defaults =
@@ -272,46 +273,46 @@ function DefaultInboxBotSection({
       });
       onSaved(updated);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to save the default bot");
+      toast.error(error instanceof Error ? error.message : t(($) => $.channels.default_bot_save_failed));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <SettingsSection title="Inbox notification bot">
+    <SettingsSection title={t(($) => $.channels.default_bot_section_title)}>
       <SettingsCard>
         <SettingsRow
           anchor="inbox-default-bot"
-          label="Default bot for inbox notifications"
-          description="Agent-specific notifications stay with that agent's bot. Other notifications use this bot when you have linked it, and otherwise use your most recently linked bot."
+          label={t(($) => $.channels.default_bot_label)}
+          description={t(($) => $.channels.default_bot_description)}
           size="select"
         >
           <Select
             items={[
-              { value: MOST_RECENT_BOT, label: "Most recently linked bot" },
+              { value: MOST_RECENT_BOT, label: t(($) => $.channels.default_bot_most_recent) },
               ...connections.map((entry) => ({
                 value: entry.installation.id,
                 label:
                   entry.installation.bot_name ||
                   agents.find((agent) => agent.id === entry.installation.agent_id)?.name ||
-                  "WeCom bot",
+                  t(($) => $.channels.wecom_bot),
               })),
             ]}
             value={selected}
-            onValueChange={(next) => next !== undefined && void persist(next)}
+            onValueChange={(next) => typeof next === "string" && void persist(next)}
             disabled={saving || connections.length === 0}
           >
-            <SelectTrigger size="sm" className="w-full" aria-label="Default bot for inbox notifications" aria-busy={saving || undefined}>
+            <SelectTrigger size="sm" className="w-full" aria-label={t(($) => $.channels.default_bot_label)} aria-busy={saving || undefined}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end">
-              <SelectItem value={MOST_RECENT_BOT}>Most recently linked bot</SelectItem>
+              <SelectItem value={MOST_RECENT_BOT}>{t(($) => $.channels.default_bot_most_recent)}</SelectItem>
               {connections.map((entry) => (
                 <SelectItem key={entry.installation.id} value={entry.installation.id}>
                   {entry.installation.bot_name ||
                     agents.find((agent) => agent.id === entry.installation.agent_id)?.name ||
-                    "WeCom bot"}
+                    t(($) => $.channels.wecom_bot)}
                 </SelectItem>
               ))}
             </SelectContent>

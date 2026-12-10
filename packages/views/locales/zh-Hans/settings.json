@@ -1926,7 +1926,13 @@
     "disconnect_failed": "无法断开机器人连接。",
     "disconnect_title": "断开消息渠道？",
     "disconnect_description": "此智能体将不再接收来自 {{platform}} 的消息。",
-    "agent_unavailable": "智能体已不可用"
+    "agent_unavailable": "智能体已不可用",
+    "default_bot_section_title": "收件箱通知机器人",
+    "default_bot_label": "收件箱通知默认机器人",
+    "default_bot_description": "带智能体归属的通知继续使用该智能体的机器人。其他通知在你已绑定此机器人时使用它，否则使用最近绑定的机器人。",
+    "default_bot_most_recent": "最近绑定的机器人",
+    "default_bot_save_failed": "保存默认机器人失败",
+    "wecom_bot": "WeCom 机器人"
   },
   "mcp_usage": {
     "agent_count_other": "已分配给 {{count}} 个智能体",

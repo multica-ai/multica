@@ -1926,7 +1926,13 @@
     "disconnect_failed": "봇 연결을 해제할 수 없습니다.",
     "disconnect_title": "메시지 채널 연결을 해제할까요?",
     "disconnect_description": "이 에이전트는 {{platform}}의 메시지를 더 이상 받지 않습니다.",
-    "agent_unavailable": "에이전트를 사용할 수 없음"
+    "agent_unavailable": "에이전트를 사용할 수 없음",
+    "default_bot_section_title": "받은 편지함 알림 봇",
+    "default_bot_label": "받은 편지함 알림 기본 봇",
+    "default_bot_description": "에이전트별 알림은 해당 에이전트의 봇을 사용합니다. 그 외 알림은 이 봇이 연결되어 있으면 사용하고, 그렇지 않으면 가장 최근에 연결한 봇을 사용합니다.",
+    "default_bot_most_recent": "가장 최근에 연결한 봇",
+    "default_bot_save_failed": "기본 봇을 저장하지 못했습니다",
+    "wecom_bot": "WeCom 봇"
   },
   "mcp_usage": {
     "agent_count_other": "에이전트 {{count}}개가 사용 중",
