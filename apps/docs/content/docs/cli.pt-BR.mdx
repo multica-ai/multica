@@ -432,6 +432,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `daemon`, `runtime` | Iniciar e parar o daemon local; visualizar e gerenciar runtimes |
 | `env` | Iniciar, parar e listar os ambientes declarados por um repositório (apenas dentro de execuções de agente) |
 | `attachment` | Enviar ou baixar anexos |
+| `look` | Captura a tela de um simulador, recorta uma região e a compara com uma imagem de referência |
 | `user profile` | Visualizar ou atualizar o perfil do usuário atual |
 | `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
 | `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
@@ -608,6 +609,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | `login` | — | Fazer login pelo navegador e configurar todos os espaços de trabalho automaticamente | `--token` (solicita interativamente no terminal quando passado sem valor) |
 | `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Baixar ou enviar anexos | `download`: `--output-dir`; `upload`: `--task` |
+| `look` | (sem subcomandos) | Captura o simulador iniciado, recorta uma região (`--rect` em frações da tela, `--region` em pixels) e, opcionalmente, coloca uma imagem de referência ao lado; `--appearance`, `--launch` e `--url` levam a tela ao estado desejado antes. Somente macOS com as ferramentas de linha de comando do Xcode | `--simulator`, `--appearance`, `--launch`, `--url`, `--settle`, `--rect`, `--region`, `--ref`, `--width`, `--out`, `--json` |
 | `config` | `show`, `set <key> <value>` | Ver ou editar a configuração local do perfil atual | Precedência: flags de linha de comando > variáveis de ambiente > `config.json` > padrões internos; defina string vazia para limpar um valor |
 | `update` | — | Atualizar a CLI para a versão mais recente | |
 | `version` | — | Imprimir informações de versão | `--output` (`text` ou `json`) |

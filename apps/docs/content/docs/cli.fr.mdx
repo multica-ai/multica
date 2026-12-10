@@ -432,6 +432,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `daemon`, `runtime` | Démarrer et arrêter le daemon local ; consulter et gérer les runtimes |
 | `env` | Démarrer, arrêter et lister les environnements déclarés par un dépôt (pendant l'exécution d'un agent uniquement) |
 | `attachment` | Envoyer ou télécharger des pièces jointes |
+| `look` | Capturer l'écran d'un simulateur, découper une région et la comparer à une image de référence |
 | `user profile` | Consulter ou mettre à jour le profil de l'utilisateur actuel |
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
 | `config` | Consulter ou modifier la configuration locale du profil CLI actuel |
@@ -608,6 +609,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | `login` | — | Se connecter via le navigateur et configurer automatiquement tous les espaces de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) |
 | `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Télécharger ou envoyer des pièces jointes | `download` : `--output-dir` ; `upload` : `--task` |
+| `look` | (aucune sous-commande) | Capture le simulateur démarré, découpe une région (`--rect` en fractions de l'écran, `--region` en pixels) et place éventuellement une image de référence à côté ; `--appearance`, `--launch` et `--url` amènent d'abord l'écran dans l'état voulu. macOS avec les outils de ligne de commande Xcode uniquement | `--simulator`, `--appearance`, `--launch`, `--url`, `--settle`, `--rect`, `--region`, `--ref`, `--width`, `--out`, `--json` |
 | `config` | `show`, `set <key> <value>` | Consulter ou modifier la configuration locale du profil actuel | Priorité : options de ligne de commande > variables d'environnement > `config.json` > valeurs par défaut intégrées ; définissez une chaîne vide pour effacer une valeur |
 | `update` | — | Mettre à jour le CLI vers la dernière version | |
 | `version` | — | Afficher les informations de version | `--output` (`text` ou `json`) |

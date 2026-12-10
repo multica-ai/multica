@@ -432,6 +432,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `daemon`、`runtime` | ローカルデーモンの起動と停止。ランタイムの表示と管理 |
 | `env` | リポジトリが宣言した環境の起動・停止・一覧（エージェントの実行の中でのみ） |
 | `attachment` | 添付ファイルのアップロードとダウンロード |
+| `look` | シミュレータの画面を取得し、領域を切り出して参照画像と並べて比較 |
 | `user profile` | 現在のユーザーのプロフィールを表示・更新 |
 | `auth`、`login`、`setup` | サインイン、認証状態の確認、接続の初期化 |
 | `config` | 現在の CLI プロファイルのローカル設定を表示・編集 |
@@ -600,6 +601,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力） |
 | `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルのダウンロードとアップロード | `download`: `--output-dir`；`upload`: `--task` |
+| `look` | （サブコマンドなし） | 起動中のシミュレータを取得し、指定領域を切り出し（`--rect` は画面比、`--region` はピクセル）、必要なら参照画像を同じ領域で切り出して左に並べます。`--appearance`、`--launch`、`--url` で先に画面を目的の状態にできます。Xcode コマンドラインツールを入れた macOS のみ | `--simulator`、`--appearance`、`--launch`、`--url`、`--settle`、`--rect`、`--region`、`--ref`、`--width`、`--out`、`--json` |
 | `config` | `show`、`set <key> <value>` | 現在のプロファイルのローカル設定を表示・編集 | 優先順位: コマンドラインフラグ > 環境変数 > `config.json` > 組み込みデフォルト。空文字列を設定すると値をクリア |
 | `update` | — | CLI を最新バージョンに更新 | |
 | `version` | — | バージョン情報を表示 | `--output`（`text` または `json`） |

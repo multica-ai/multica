@@ -441,6 +441,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `daemon`, `runtime` | Start and stop the local daemon; view and manage runtimes |
 | `env` | Start, stop, and list the environments a repository declares (inside agent runs only) |
 | `attachment` | Upload or download attachments |
+| `look` | Capture a simulator screen, crop one region, and compare it against a reference image |
 | `user profile` | View or update the current user's profile |
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
 | `config` | View or edit the current CLI profile's local configuration |
@@ -617,6 +618,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value) |
 | `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download or upload attachments | `download`: `--output-dir`; `upload`: `--task` |
+| `look` | (no subcommands) | Capture the booted simulator, crop one region (`--rect` fractions, `--region` pixels), optionally place a reference image beside it; drives the screen with `--appearance`, `--launch`, `--url` first. macOS with Xcode command line tools only | `--simulator`, `--appearance`, `--launch`, `--url`, `--settle`, `--rect`, `--region`, `--ref`, `--width`, `--out`, `--json` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
 | `update` | — | Update the CLI to the latest version | |
 | `version` | — | Print version information | `--output` (`text` or `json`) |
