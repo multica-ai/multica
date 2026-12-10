@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/events"
 	slackintegration "github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -202,5 +203,62 @@ func TestRevokeSlackInstallation_OrphanCleanableByAdminNotMember(t *testing.T) {
 				t.Fatalf("orphan revoke: want %d, got %d", tc.want, code)
 			}
 		})
+	}
+}
+
+func TestSlackBYO_CrossWorkspaceInstallAndRevokeRejectedViaRouter(t *testing.T) {
+	wireSlackInstallService(t)
+	agentID, ownerID, _ := privateAgentTestFixture(t)
+	otherWS := dbfx.Insert(t, "workspace", testutil.Cols{
+		"name": "Slack Other Workspace",
+		"slug": "slack-other-ws",
+	})
+	dbfx.Insert(t, "member", testutil.Cols{
+		"workspace_id": otherWS,
+		"user_id":      ownerID,
+		"role":         "owner",
+	})
+
+	if _, err := testPool.Exec(context.Background(),
+		`DELETE FROM channel_installation WHERE workspace_id = $1 AND agent_id = $2 AND channel_type = 'slack'`,
+		testWorkspaceID, agentID); err != nil {
+		t.Fatalf("clear prior Slack installation: %v", err)
+	}
+	instID := dbfx.Insert(t, "channel_installation", testutil.Cols{
+		"workspace_id":      testWorkspaceID,
+		"agent_id":          agentID,
+		"channel_type":      "slack",
+		"config":            []byte(`{"app_id":"A-CROSS-WS","team_id":"T1","bot_user_id":"U1"}`),
+		"installer_user_id": ownerID,
+		"status":            "active",
+	})
+
+	router := chi.NewRouter()
+	router.Post("/api/workspaces/{id}/slack/install/byo", testHandler.RegisterSlackBYO)
+	router.Delete("/api/workspaces/{id}/slack/installations/{installationId}", testHandler.RevokeSlackInstallation)
+
+	installReq := newRequestAs(ownerID, http.MethodPost,
+		"/api/workspaces/"+otherWS+"/slack/install/byo?agent_id="+agentID, nil)
+	installRec := httptest.NewRecorder()
+	router.ServeHTTP(installRec, installReq)
+	if installRec.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace install status = %d, want 404: %s", installRec.Code, installRec.Body.String())
+	}
+
+	revokeReq := newRequestAs(ownerID, http.MethodDelete,
+		"/api/workspaces/"+otherWS+"/slack/installations/"+instID, nil)
+	revokeRec := httptest.NewRecorder()
+	router.ServeHTTP(revokeRec, revokeReq)
+	if revokeRec.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace revoke status = %d, want 404: %s", revokeRec.Code, revokeRec.Body.String())
+	}
+
+	var status string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT status FROM channel_installation WHERE id = $1`, instID).Scan(&status); err != nil {
+		t.Fatalf("read back original installation: %v", err)
+	}
+	if status != "active" {
+		t.Fatalf("original installation status = %q, want active", status)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -149,6 +150,10 @@ func (h *Handler) RegisterSlackBYO(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, slack.ErrAgentNotFound):
+			writeError(w, http.StatusNotFound, "agent not found in this workspace")
+		case errors.Is(err, slack.ErrPermissionDenied):
+			writeError(w, http.StatusForbidden, "only the agent owner can manage this agent")
 		case errors.Is(err, slack.ErrInvalidBotToken), errors.Is(err, slack.ErrInvalidAppToken), errors.Is(err, slack.ErrTokenAppMismatch):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, slack.ErrTeamOwnedBySameWorkspace):
@@ -221,6 +226,10 @@ func (h *Handler) RevokeSlackInstallation(w http.ResponseWriter, r *http.Request
 		WorkspaceID: wsUUID,
 	})
 	if agentErr != nil {
+		if !errors.Is(agentErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to load agent")
+			return
+		}
 		if _, ok := h.requireWorkspaceRole(w, r, uuidToString(wsUUID), "slack installation not found", "owner", "admin"); !ok {
 			return
 		}

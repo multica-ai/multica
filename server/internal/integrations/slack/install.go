@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -42,6 +43,12 @@ var (
 	// archived (and so still holds the bot, since archiving is reversible). The
 	// user recovers by restoring that agent or disconnecting its bot.
 	ErrTeamOwnedByArchivedAgent = errors.New("slack: this Slack app is connected to an archived agent in this workspace")
+	// ErrAgentNotFound is returned when the target agent or caller membership
+	// is no longer present in the workspace at write time.
+	ErrAgentNotFound = errors.New("slack: agent not found in this workspace")
+	// ErrPermissionDenied is returned when the caller lost permission to
+	// manage the target agent while credentials were being verified.
+	ErrPermissionDenied = errors.New("slack: caller is not authorized to manage this agent")
 )
 
 // installQueries is the slice of generated queries InstallService needs. WithTx
@@ -49,12 +56,17 @@ var (
 // upsert atomically (and so tests can inject a fake without a real DB).
 type installQueries interface {
 	WithTx(tx pgx.Tx) installQueries
+	GetMemberByUserAndWorkspace(ctx context.Context, arg db.GetMemberByUserAndWorkspaceParams) (db.Member, error)
+	GetAgentInWorkspace(ctx context.Context, arg db.GetAgentInWorkspaceParams) (db.Agent, error)
 	UpsertChannelInstallation(ctx context.Context, arg db.UpsertChannelInstallationParams) (db.ChannelInstallation, error)
 	ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg db.ReclaimDeadChannelInstallationByAppIDParams) (pgtype.UUID, error)
 	GetChannelInstallationOwnerByAppID(ctx context.Context, arg db.GetChannelInstallationOwnerByAppIDParams) (db.GetChannelInstallationOwnerByAppIDRow, error)
 	ListChannelInstallationsByWorkspace(ctx context.Context, arg db.ListChannelInstallationsByWorkspaceParams) ([]db.ChannelInstallation, error)
 	GetChannelInstallationInWorkspace(ctx context.Context, arg db.GetChannelInstallationInWorkspaceParams) (db.ChannelInstallation, error)
 	SetChannelInstallationStatus(ctx context.Context, arg db.SetChannelInstallationStatusParams) error
+	DeleteChannelChatSessionBindingsByInstallation(ctx context.Context, arg db.DeleteChannelChatSessionBindingsByInstallationParams) error
+	DeleteChannelUserBindingsByInstallation(ctx context.Context, installationID pgtype.UUID) error
+	DeleteChannelBindingTokensByInstallation(ctx context.Context, installationID pgtype.UUID) error
 }
 
 // dbInstallQueries adapts *db.Queries to installQueries — the generated WithTx
@@ -130,6 +142,9 @@ type installPersist struct {
 	// app_id inside configJSON. It keys the dead-owner reclaim and the live-owner
 	// lookup that drives the accurate conflict message.
 	appIDKey string
+	// teamID is the Slack workspace id returned by auth.test; used to detect
+	// when an agent is swapped to a different Slack workspace.
+	teamID string
 	// configJSON holds the Slack app id (config->>'app_id') used for inbound
 	// routing; the ROW itself is keyed by (workspace, agent) — one bot per agent.
 	configJSON []byte
@@ -157,6 +172,38 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.q.WithTx(tx)
 
+	// Re-check caller membership and agent ownership inside the write
+	// transaction so a permission change during external Slack API calls
+	// cannot bind a bot after access was revoked.
+	member, err := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      p.installerID,
+		WorkspaceID: p.wsID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.ChannelInstallation{}, ErrAgentNotFound
+		}
+		return db.ChannelInstallation{}, fmt.Errorf("load workspace member: %w", err)
+	}
+	if member.Role != "owner" && member.Role != "admin" && member.Role != "member" {
+		return db.ChannelInstallation{}, ErrAgentNotFound
+	}
+	agent, err := qtx.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ID:          p.agentID,
+		WorkspaceID: p.wsID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.ChannelInstallation{}, ErrAgentNotFound
+		}
+		return db.ChannelInstallation{}, fmt.Errorf("load agent: %w", err)
+	}
+	isAdmin := member.Role == "owner" || member.Role == "admin"
+	isOwner := agent.OwnerID.Valid && agent.OwnerID == p.installerID
+	if !isAdmin && !isOwner {
+		return db.ChannelInstallation{}, ErrPermissionDenied
+	}
+
 	// Free the (slack, app_id) routing slot from any DEAD prior owner — a revoked
 	// placeholder, or an orphan whose owning workspace/agent was deleted (#4810) —
 	// before the upsert, so a bot whose old owner is gone can be rebound. A live
@@ -170,6 +217,41 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		// pgx.ErrNoRows just means nothing was dead — a no-op, not a failure.
 		return db.ChannelInstallation{}, fmt.Errorf("reclaim dead slack installation: %w", err)
+	}
+
+	// If this agent already has a Slack installation and is being swapped to a
+	// different Slack app or Slack workspace, sever old channel bindings,
+	// pending outbound deliveries, and user bindings while preserving Multica
+	// chat_session history. Rotating tokens for the same app and team keeps
+	// existing bindings intact.
+	existingList, err := qtx.ListChannelInstallationsByWorkspace(ctx, db.ListChannelInstallationsByWorkspaceParams{
+		WorkspaceID: p.wsID,
+		ChannelType: string(TypeSlack),
+	})
+	if err != nil {
+		return db.ChannelInstallation{}, fmt.Errorf("list slack installations: %w", err)
+	}
+	for _, existing := range existingList {
+		if existing.AgentID != p.agentID {
+			continue
+		}
+		var prevCfg installConfig
+		_ = json.Unmarshal(existing.Config, &prevCfg)
+		if prevCfg.AppID != p.appIDKey || prevCfg.TeamID != p.teamID {
+			if err := qtx.DeleteChannelChatSessionBindingsByInstallation(ctx, db.DeleteChannelChatSessionBindingsByInstallationParams{
+				InstallationID: existing.ID,
+				ChannelType:    string(TypeSlack),
+			}); err != nil {
+				return db.ChannelInstallation{}, fmt.Errorf("retire replaced slack bindings: %w", err)
+			}
+			if err := qtx.DeleteChannelUserBindingsByInstallation(ctx, existing.ID); err != nil {
+				return db.ChannelInstallation{}, fmt.Errorf("retire replaced slack user bindings: %w", err)
+			}
+			if err := qtx.DeleteChannelBindingTokensByInstallation(ctx, existing.ID); err != nil {
+				return db.ChannelInstallation{}, fmt.Errorf("retire replaced slack binding tokens: %w", err)
+			}
+		}
+		break
 	}
 
 	inst, err := qtx.UpsertChannelInstallation(ctx, db.UpsertChannelInstallationParams{
