@@ -179,19 +179,39 @@ func (s *Service) HandleProtectedResourceMetadata(w http.ResponseWriter, r *http
 // /.well-known/oauth-authorization-server.
 func (s *Service) HandleAuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
 	issuer := s.PublicOrigin(r)
-	webOrigin := s.WebAppOrigin(r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                issuer,
-		"authorization_endpoint":                webOrigin + "/oauth/authorize",
-		"token_endpoint":                        issuer + "/oauth/token",
-		"registration_endpoint":                 issuer + "/oauth/register",
-		"revocation_endpoint":                   issuer + "/oauth/revoke",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
-		"scopes_supported":                      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
+		"issuer":                                         issuer,
+		"authorization_endpoint":                         issuer + "/oauth/authorize",
+		"token_endpoint":                                 issuer + "/oauth/token",
+		"registration_endpoint":                          issuer + "/oauth/register",
+		"revocation_endpoint":                            issuer + "/oauth/revoke",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_post", "client_secret_basic"},
+		"scopes_supported":                               []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
+		"authorization_response_iss_parameter_supported": true,
 	})
+}
+
+// HandleAuthorizeRedirect handles GET /oauth/authorize on the API origin and
+// forwards the browser to the web app's /oauth/authorize consent page with all
+// OAuth query parameters intact. Advertising authorization_endpoint on the same
+// origin as issuer keeps split-origin deployments (e.g. api.multica.ai +
+// multica.ai) compatible with strict OAuth 2.1 clients such as Codex.
+func (s *Service) HandleAuthorizeRedirect(w http.ResponseWriter, r *http.Request) {
+	webOrigin := s.WebAppOrigin(r)
+	issuer := s.PublicOrigin(r)
+	if webOrigin == "" || strings.EqualFold(webOrigin, issuer) {
+		writeJSONError(w, http.StatusNotFound, "oauth authorize page is served by the web app")
+		return
+	}
+	target := webOrigin + "/oauth/authorize"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 type dcrRequest struct {
@@ -508,7 +528,7 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirectTo, err := buildCallbackRedirectURL(req.RedirectURI, rawCode, req.State)
+	redirectTo, err := buildCallbackRedirectURL(req.RedirectURI, rawCode, req.State, s.PublicOrigin(r))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid redirect_uri")
 		return
@@ -1259,7 +1279,7 @@ func verifyPKCES256(verifier, challenge string) bool {
 	return subtle.ConstantTimeCompare([]byte(computed), []byte(challenge)) == 1
 }
 
-func buildCallbackRedirectURL(redirectURI, code, state string) (string, error) {
+func buildCallbackRedirectURL(redirectURI, code, state, issuer string) (string, error) {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return "", err
@@ -1268,6 +1288,9 @@ func buildCallbackRedirectURL(redirectURI, code, state string) (string, error) {
 	q.Set("code", code)
 	if state != "" {
 		q.Set("state", state)
+	}
+	if issuer != "" {
+		q.Set("iss", issuer)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil

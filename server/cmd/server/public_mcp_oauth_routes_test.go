@@ -103,8 +103,14 @@ func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
 	asmReq := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
 	asmRec := httptest.NewRecorder()
 	router.ServeHTTP(asmRec, asmReq)
-	if asmRec.Code != http.StatusOK || !strings.Contains(asmRec.Body.String(), `"authorization_endpoint":"https://app.example.test/oauth/authorize"`) {
+	if asmRec.Code != http.StatusOK || !strings.Contains(asmRec.Body.String(), `"authorization_endpoint":"https://api.example.test/oauth/authorize"`) || !strings.Contains(asmRec.Body.String(), `"authorization_response_iss_parameter_supported":true`) {
 		t.Fatalf("unexpected authorization server metadata (%d): %s", asmRec.Code, asmRec.Body.String())
+	}
+	authzRedirReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?client_id=moc_demo&state=s1", nil)
+	authzRedirRec := httptest.NewRecorder()
+	router.ServeHTTP(authzRedirRec, authzRedirReq)
+	if authzRedirRec.Code != http.StatusFound || authzRedirRec.Header().Get("Location") != "https://app.example.test/oauth/authorize?client_id=moc_demo&state=s1" {
+		t.Fatalf("unexpected /oauth/authorize redirect (%d): %q", authzRedirRec.Code, authzRedirRec.Header().Get("Location"))
 	}
 
 	// 3. Dynamic Client Registration (RFC 7591).

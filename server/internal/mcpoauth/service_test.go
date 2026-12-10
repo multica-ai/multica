@@ -57,7 +57,7 @@ func TestDiscoveryMetadataEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("authorization server metadata splits web authorize and API token endpoints", func(t *testing.T) {
+	t.Run("authorization server metadata keeps same-origin authorize endpoint and RFC 9207 iss support", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
 		rec := httptest.NewRecorder()
 		svc.HandleAuthorizationServerMetadata(rec, req)
@@ -72,8 +72,11 @@ func TestDiscoveryMetadataEndpoints(t *testing.T) {
 		if body["issuer"] != "https://api.multica.ai" {
 			t.Errorf("issuer = %v", body["issuer"])
 		}
-		if body["authorization_endpoint"] != "https://multica.ai/oauth/authorize" {
+		if body["authorization_endpoint"] != "https://api.multica.ai/oauth/authorize" {
 			t.Errorf("authorization_endpoint = %v", body["authorization_endpoint"])
+		}
+		if body["authorization_response_iss_parameter_supported"] != true {
+			t.Errorf("authorization_response_iss_parameter_supported = %v", body["authorization_response_iss_parameter_supported"])
 		}
 		if body["token_endpoint"] != "https://api.multica.ai/oauth/token" {
 			t.Errorf("token_endpoint = %v", body["token_endpoint"])
@@ -83,6 +86,17 @@ func TestDiscoveryMetadataEndpoints(t *testing.T) {
 		}
 		if body["revocation_endpoint"] != "https://api.multica.ai/oauth/revoke" {
 			t.Errorf("revocation_endpoint = %v", body["revocation_endpoint"])
+		}
+
+		// GET /oauth/authorize on the API origin redirects to the web app consent page.
+		redirReq := httptest.NewRequest(http.MethodGet, "/oauth/authorize?client_id=moc_123&state=abc", nil)
+		redirRec := httptest.NewRecorder()
+		svc.HandleAuthorizeRedirect(redirRec, redirReq)
+		if redirRec.Code != http.StatusFound {
+			t.Fatalf("authorize redirect status = %d, want 302", redirRec.Code)
+		}
+		if loc := redirRec.Header().Get("Location"); loc != "https://multica.ai/oauth/authorize?client_id=moc_123&state=abc" {
+			t.Errorf("authorize redirect Location = %q", loc)
 		}
 	})
 }
