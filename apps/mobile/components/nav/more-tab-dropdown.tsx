@@ -58,6 +58,7 @@ import { useT } from "@/lib/i18n";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { resolveAttachmentUrl } from "@/lib/attachment-url";
 
 // iOS bottom tab bar default height (above safe-area). React Navigation
 // doesn't expose this as a layout constant, but the value is stable
@@ -190,6 +191,7 @@ function UserCard({
   chevronTint: string;
 }) {
   const initial = (user?.name ?? user?.email ?? "U").charAt(0).toUpperCase();
+  const avatarUrl = resolveAttachmentUrl(user?.avatar_url);
   const { t } = useT("navigation");
   return (
     <DropdownMenuItem
@@ -197,9 +199,9 @@ function UserCard({
       className="h-12 gap-3"
       accessibilityLabel={t("more_menu.account_settings")}
     >
-      {user?.avatar_url ? (
+      {avatarUrl ? (
         <Image
-          source={{ uri: user.avatar_url }}
+          source={{ uri: avatarUrl }}
           className="size-8 rounded-full bg-muted"
         />
       ) : (
