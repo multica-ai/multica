@@ -1,4 +1,4 @@
-import { cloneElement, type ReactNode } from "react";
+import { cloneElement, type ComponentProps, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -93,6 +93,7 @@ function renderList({
   unread = [],
   wakeups = [],
   onCollapse = vi.fn(),
+  viewAll,
 }: {
   total?: number;
   params?: SidebarIssuesRequest | null;
@@ -100,6 +101,7 @@ function renderList({
   unread?: IssueUnread[];
   wakeups?: Partial<IssueWakeupSummaryRow>[];
   onCollapse?: () => void;
+  viewAll?: ComponentProps<typeof SidebarIssueList>["viewAll"];
 } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   const all = issues(total);
@@ -119,6 +121,7 @@ function renderList({
           params={params}
           activeIssueId="issue-2"
           onCollapse={onCollapse}
+          viewAll={viewAll}
         />
       </IssueContextMenuProvider>
     </QueryClientProvider>,
@@ -170,6 +173,20 @@ describe("SidebarIssueList", () => {
   it("shows the empty state when the settings match nothing", () => {
     renderList({ params: null });
     expect(screen.getByText("No issues")).toBeInTheDocument();
+  });
+
+  it.each([
+    { params: PARAMS, tail: "Load more 13" },
+    { params: null, tail: "No issues" },
+  ])("keeps View all after $tail", ({ params, tail }) => {
+    renderList({
+      params,
+      viewAll: { href: "/acme/issues?view=no_project", title: "No project", active: false, onNavigateInPlace: vi.fn() },
+    });
+    const link = screen.getByRole("link", { name: "View all" });
+    const item = link.closest("li");
+    expect(item?.previousElementSibling).toHaveTextContent(tail);
+    expect(item?.nextElementSibling).toBeNull();
   });
 
   it("marks issues an agent is working on or queued for", () => {

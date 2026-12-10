@@ -138,6 +138,7 @@
       "new_issue_in_project": "Nova tarefa em {{name}}",
       "new_issue_no_project": "Nova tarefa sem projeto",
       "no_project": "Sem projeto",
+      "view_all": "Ver tudo",
       "private_project": "Visível apenas para membros do projeto",
       "all_projects_one": "{{count}} projeto",
       "all_projects_other": "Todos os {{count}} projetos",

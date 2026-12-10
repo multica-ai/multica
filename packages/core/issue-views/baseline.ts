@@ -51,6 +51,10 @@ export interface IssueViewBaseline {
   raw: FilterSnapshot;
 }
 
+export function fixesNoProject(baseline?: IssueViewBaseline | null): boolean {
+  return baseline?.includeNoProject === true && baseline.project.size === 0 && !baseline.negated.has("project");
+}
+
 export function actorFilterKey(actor: ActorFilterValue): string {
   return `${actor.type}:${actor.id}`;
 }
