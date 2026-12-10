@@ -1665,6 +1665,58 @@ type MaintenanceJob struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
+type McpOauthAuthCode struct {
+	CodeHash      string             `json:"code_hash"`
+	ClientID      string             `json:"client_id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	Scopes        []string           `json:"scopes"`
+	RedirectUri   string             `json:"redirect_uri"`
+	CodeChallenge string             `json:"code_challenge"`
+	Resource      string             `json:"resource"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt    pgtype.Timestamptz `json:"consumed_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type McpOauthClient struct {
+	ClientID                string             `json:"client_id"`
+	ClientSecretHash        pgtype.Text        `json:"client_secret_hash"`
+	ClientName              string             `json:"client_name"`
+	RedirectUris            []byte             `json:"redirect_uris"`
+	TokenEndpointAuthMethod string             `json:"token_endpoint_auth_method"`
+	ClientUri               string             `json:"client_uri"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	LastUsedAt              pgtype.Timestamptz `json:"last_used_at"`
+}
+
+type McpOauthGrant struct {
+	ID          pgtype.UUID        `json:"id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ClientID    string             `json:"client_id"`
+	ClientName  string             `json:"client_name"`
+	Scopes      []string           `json:"scopes"`
+	Resource    string             `json:"resource"`
+	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type McpOauthToken struct {
+	ID          pgtype.UUID        `json:"id"`
+	GrantID     pgtype.UUID        `json:"grant_id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	TokenHash   string             `json:"token_hash"`
+	TokenPrefix string             `json:"token_prefix"`
+	TokenType   string             `json:"token_type"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	RotatedAt   pgtype.Timestamptz `json:"rotated_at"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type Member struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`

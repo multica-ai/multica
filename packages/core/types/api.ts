@@ -701,6 +701,44 @@ export interface CreatePersonalAccessTokenResponse extends PersonalAccessToken {
   token: string;
 }
 
+// Public MCP OAuth 2.1
+export interface McpOAuthClientInfo {
+  client_id: string;
+  client_name: string;
+  client_uri: string;
+  redirect_uri: string;
+  redirect_host: string;
+  locked_workspace_slug: string;
+  requested_scopes: PersonalAccessTokenScope[];
+}
+
+export interface AuthorizeMcpOAuthRequest {
+  client_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  code_challenge_method: string;
+  state?: string;
+  workspace_id: string;
+  access: "rw" | "ro";
+  resource?: string;
+}
+
+export interface AuthorizeMcpOAuthResponse {
+  redirect_to: string;
+}
+
+export interface McpOAuthGrant {
+  id: string;
+  client_id: string;
+  client_name: string;
+  workspace_id: string;
+  workspace_name: string;
+  workspace_slug: string;
+  scopes: PersonalAccessTokenScope[];
+  last_used_at: string | null;
+  created_at: string;
+}
+
 // Pagination
 export interface PaginationParams {
   limit?: number;

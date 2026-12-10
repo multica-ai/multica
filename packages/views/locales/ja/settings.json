@@ -2415,7 +2415,8 @@
       "codex": "Codex",
       "cursor": "Cursor",
       "cli": "CLI",
-      "http": "HTTP"
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
     },
     "access_label": "権限",
     "access": {
@@ -2444,6 +2445,21 @@
     "toast_load_failed": "接続済みクライアントの読み込みに失敗しました",
     "toast_connect_failed": "クライアントの接続に失敗しました",
     "toast_disconnected": "接続を解除しました",
-    "toast_disconnect_failed": "接続解除に失敗しました"
+    "toast_disconnect_failed": "接続解除に失敗しました",
+    "connect_description": "標準 MCP OAuth 2.1 に対応。初回接続時にブラウザで許可するだけで、静的キーは不要です。",
+    "oauth_badge": "OAuth 2.1・キー不要",
+    "oauth_hint": {
+      "claude": "追加後に /mcp を実行すると、ブラウザで Multica の認可画面が開きます。",
+      "codex": "~/.codex/config.toml に貼り付け、初回接続時にブラウザで認可します。",
+      "cursor": "「Cursor に追加」または mcp.json に追加後、ブラウザで認可します。",
+      "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector にこの URL を貼り付けます。",
+      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。"
+    },
+    "static_fallback_toggle": "ブラウザがない環境ですか？静的トークンを使う",
+    "static_fallback_note": "スクリプトや非対話クライアント向けにワークスペース限定の静的トークンを発行します。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "静的トークン"
+    }
   }
 }

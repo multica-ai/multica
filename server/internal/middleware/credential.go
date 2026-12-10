@@ -5,12 +5,16 @@ import "context"
 type credentialContextKey struct{}
 
 // PATAuth records the verified authorization attributes of a mul_ personal
-// access token authenticated on the current request.
+// access token or moa_ MCP OAuth 2.1 access token authenticated on the current
+// request.
 type PATAuth struct {
 	UserID      string
 	TokenPrefix string
 	Scopes      []string
 	WorkspaceID string
+	AuthType    string // "pat" or "oauth"
+	GrantID     string
+	ClientName  string
 }
 
 // WithPersonalAccessToken marks a request authenticated by a mul_ personal
