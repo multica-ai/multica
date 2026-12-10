@@ -39,6 +39,11 @@ func applyInitiatorAuthorContext(ctx context.Context, checkoutPath string, param
 	configPath := filepath.Join(gitDir, configName)
 	authorPath := filepath.Join(gitDir, "multica-initiator-author.config")
 	name, email := validInitiatorAuthor(params)
+	if params.GitIdentity != nil || managedBotIdentityActive(gitDir) {
+		// Managed Bot mode already names the agent as author and the
+		// triggerer as Co-authored-by; the override is a host-mode setting.
+		name, email = "", ""
+	}
 	if name == "" {
 		contents, err := os.ReadFile(configPath)
 		if err != nil {
@@ -67,6 +72,14 @@ func applyInitiatorAuthorContext(ctx context.Context, checkoutPath string, param
 		original := removeInitiatorAuthorInclude(string(contents))
 		return []byte(original + initiatorAuthorInclude), nil
 	})
+}
+
+// managedBotIdentityActive reports whether the checkout was last prepared with
+// a Managed Bot identity, whose commit trailer file only exists in that mode.
+// The run-start refresh has no per-repository mode, so it relies on this.
+func managedBotIdentityActive(gitDir string) bool {
+	_, err := os.Stat(filepath.Join(gitDir, commitTrailerFileName))
+	return err == nil
 }
 
 // removeInitiatorAuthorInclude drops the managed include entry. Git appends a

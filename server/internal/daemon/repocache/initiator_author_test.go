@@ -1,6 +1,7 @@
 package repocache
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -190,6 +191,54 @@ func TestCheckoutInitiatorAuthorKeepsUnrelatedIncludes(t *testing.T) {
 			}
 			if out, _ := runGitCombinedOutput("-C", result.Path, "config", "author.name"); strings.TrimSpace(string(out)) == "Human" {
 				t.Fatal("override not removed after disabling")
+			}
+		})
+	}
+}
+
+// Managed Bot mode already names the agent as author and the human as
+// Co-authored-by, so the host-mode initiator override must not replace it,
+// neither at checkout nor in the run-start refresh.
+func TestInitiatorAuthorSkippedInManagedBotMode(t *testing.T) {
+	identityTestEnvironment(t)
+	for _, mode := range checkoutModes {
+		t.Run(mode.name, func(t *testing.T) {
+			f := newExistingCheckoutFixture(t, mode.isolated)
+			params := WorktreeParams{WorkspaceID: "ws-1", RepoURL: f.source, WorkDir: f.workDir, AgentName: "Emacs", TaskID: firstTaskID, IsolatedGitMetadata: mode.isolated}
+			params.CommitAuthorIsInitiatorEnabled = true
+			params.InitiatorType = "member"
+			params.InitiatorName = "Human"
+			params.InitiatorEmail = "human@example.com"
+			// A host-mode run installs the override first, so the bot run
+			// below also exercises removing a stale one.
+			result, err := f.cache.CreateWorktree(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params.GitIdentity = &GitIdentityConfig{
+				AuthorName:      "Emacs (Multica)",
+				AuthorEmail:     "1+multica[bot]@users.noreply.github.com",
+				CommitterName:   "multica[bot]",
+				CommitterEmail:  "1+multica[bot]@users.noreply.github.com",
+				DisableSigning:  true,
+				CoAuthorTrailer: "Co-authored-by: Human <human@example.com>",
+			}
+			if _, err := f.cache.CreateWorktree(params); err != nil {
+				t.Fatal(err)
+			}
+			const want = "Emacs (Multica) <1+multica[bot]@users.noreply.github.com>|multica[bot] <1+multica[bot]@users.noreply.github.com>"
+			gitIdentityCommand(t, "-C", result.Path, "commit", "--allow-empty", "-m", "bot checkout")
+			if got := gitIdentityCommand(t, "-C", result.Path, "log", "-1", "--format=%an <%ae>|%cn <%ce>"); got != want {
+				t.Fatalf("checkout identity = %q, want %q", got, want)
+			}
+			refresh := params
+			refresh.GitIdentity = nil
+			if err := f.cache.RefreshInitiatorAuthor(context.Background(), f.workDir, refresh); err != nil {
+				t.Fatal(err)
+			}
+			gitIdentityCommand(t, "-C", result.Path, "commit", "--allow-empty", "-m", "bot refresh")
+			if got := gitIdentityCommand(t, "-C", result.Path, "log", "-1", "--format=%an <%ae>|%cn <%ce>"); got != want {
+				t.Fatalf("refreshed identity = %q, want %q", got, want)
 			}
 		})
 	}

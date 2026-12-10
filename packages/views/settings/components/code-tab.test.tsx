@@ -137,6 +137,17 @@ describe("CodeTab — GitHub", () => {
     });
   });
 
+  it("disables initiator commit attribution in Managed Bot mode", () => {
+    workspaceRef.current = {
+      ...workspaceRef.current,
+      settings: { agent_git_identity_mode: "bot", commit_author_is_initiator_enabled: true },
+    };
+    render(<CodeTab />, { wrapper: Wrapper });
+    expect(
+      screen.getByRole("switch", { name: "Use run initiator as commit author" }),
+    ).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("offers to connect GitHub through the shared connection action", async () => {
     const user = userEvent.setup();
     render(<CodeTab />, { wrapper: Wrapper });

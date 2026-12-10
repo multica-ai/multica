@@ -454,7 +454,10 @@ export function CodeTab() {
           >
             <Switch
               checked={flags.commitAuthorIsInitiator}
-              disabled={featureDisabled("commit_author_is_initiator_enabled")}
+              disabled={
+                featureDisabled("commit_author_is_initiator_enabled") ||
+                flags.agentGitIdentityMode === "bot"
+              }
               onCheckedChange={(v) => persistSetting("commit_author_is_initiator_enabled", v)}
               aria-label={t(($) => $.github.feature_commit_author_label)}
             />
