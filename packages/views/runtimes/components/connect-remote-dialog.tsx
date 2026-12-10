@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { Check, ChevronRight, Terminal } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -18,6 +18,12 @@ import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries"
 import { useDaemonSetupCommands } from "@multica/core/runtimes";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@multica/ui/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -33,6 +39,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import {
   UI_EASE_OUT,
   UI_MOTION_DURATION,
+  UI_SPRING_SNAPPY,
 } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { CliInstallCommand } from "../../common/cli-install-command";
@@ -146,53 +153,66 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="flex max-h-[85%] flex-col gap-0 p-0 sm:max-w-lg">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={step}
-            className="flex min-h-0 flex-1 flex-col"
-            initial={{
-              opacity: 0,
-              transform: shouldReduceMotion
-                ? "translateY(0)"
-                : "translateY(8px)",
-            }}
-            animate={{
-              opacity: 1,
-              transform: "translateY(0)",
-              transition: {
-                duration: shouldReduceMotion
-                  ? UI_MOTION_DURATION.fast
-                  : UI_MOTION_DURATION.standard,
-                ease: UI_EASE_OUT,
-              },
-            }}
-            exit={{
-              opacity: 0,
-              transform: shouldReduceMotion
-                ? "translateY(0)"
-                : "translateY(-8px)",
-              transition: {
-                duration: shouldReduceMotion
-                  ? UI_MOTION_DURATION.fast
-                  : UI_MOTION_DURATION.micro,
-                ease: UI_EASE_OUT,
-              },
-            }}
-          >
-            {step === "instructions" ? (
-              <InstructionsStep onClose={onClose} />
-            ) : (
-              <SuccessStep
-                onGoToAgents={handleGoToAgents}
-                onGoToRuntime={
-                  newRuntimeIdRef.current ? handleGoToRuntime : undefined
-                }
-              />
-            )}
-          </motion.div>
-        </AnimatePresence>
+        <AnimatedHeight
+          className="min-h-0"
+          contentClassName="flex max-h-[calc(85dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col"
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <ConnectStepPane key={step} shouldReduceMotion={shouldReduceMotion}>
+              {step === "instructions" ? (
+                <InstructionsStep onClose={onClose} />
+              ) : (
+                <SuccessStep
+                  shouldReduceMotion={shouldReduceMotion}
+                  onGoToAgents={handleGoToAgents}
+                  onGoToRuntime={
+                    newRuntimeIdRef.current ? handleGoToRuntime : undefined
+                  }
+                />
+              )}
+            </ConnectStepPane>
+          </AnimatePresence>
+        </AnimatedHeight>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ConnectStepPane({
+  shouldReduceMotion,
+  children,
+}: {
+  shouldReduceMotion: boolean;
+  children: ReactNode;
+}) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      inert={!isPresent}
+      className="flex min-h-0 flex-1 flex-col"
+      initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: shouldReduceMotion
+          ? { duration: 0 }
+          : { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+      }}
+      exit={
+        shouldReduceMotion
+          ? { opacity: 0, transition: { duration: 0 } }
+          : {
+              opacity: 0,
+              y: -6,
+              transition: {
+                duration: UI_MOTION_DURATION.micro,
+                ease: UI_EASE_OUT,
+              },
+            }
+      }
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -343,57 +363,59 @@ function InstructionsStep({ onClose }: { onClose: () => void }) {
 function TroubleshootingDetails({ tokenCmd }: { tokenCmd: string }) {
   const { t } = useT("runtimes");
   return (
-    <details className="group rounded-lg border border-dashed">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-caption font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <Collapsible className="rounded-lg border border-dashed">
+      <CollapsibleTrigger className="group/trigger flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-left text-caption font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRight
-          className="h-3 w-3 transition-transform group-open:rotate-90"
+          className="h-3 w-3 transition-transform duration-150 ease-ui-out group-data-[panel-open]/trigger:rotate-90 motion-reduce:transition-none"
           aria-hidden
         />
         {t(($) => $.connect.troubleshooting)}
-      </summary>
-      <div className="space-y-2 border-t px-3 pt-2.5 pb-3 text-micro leading-[1.55] text-muted-foreground">
-        <p>{t(($) => $.connect.trouble_intro)}</p>
-        <CommandStep n={2} label={t(($) => $.connect.step2_label)}>
-          <CommandRow
-            cmd={tokenCmd}
-            copyAria={t(($) => $.connect.copy_aria)}
-          />
-        </CommandStep>
-        <p>
-          {t(($) => $.connect.trouble_token_hint_prefix)}
-          <span className="font-medium text-foreground">
-            {t(($) => $.connect.trouble_token_hint_destination)}
-          </span>
-          {t(($) => $.connect.trouble_token_hint_suffix)}
-        </p>
-        <ul className="space-y-1">
-          <li className="flex items-center gap-1.5">
-            <span>{t(($) => $.connect.trouble_check_status)}</span>
-            {/* CLI command — literal shell string, not i18n content. */}
-            <code
-              className={cn(
-                "rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-foreground",
-                CODE_LIGATURE_CLASS,
-              )}
-            >
-              {"multica daemon status"}
-            </code>
-          </li>
-          <li className="flex items-center gap-1.5">
-            <span>{t(($) => $.connect.trouble_view_logs)}</span>
-            {/* CLI command — literal shell string, not i18n content. */}
-            <code
-              className={cn(
-                "rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-foreground",
-                CODE_LIGATURE_CLASS,
-              )}
-            >
-              {"multica daemon logs -f"}
-            </code>
-          </li>
-        </ul>
-      </div>
-    </details>
+      </CollapsibleTrigger>
+      <CollapsibleContent keepMounted>
+        <div className="space-y-2 border-t px-3 pt-2.5 pb-3 text-micro leading-[1.55] text-muted-foreground">
+          <p>{t(($) => $.connect.trouble_intro)}</p>
+          <CommandStep n={2} label={t(($) => $.connect.step2_label)}>
+            <CommandRow
+              cmd={tokenCmd}
+              copyAria={t(($) => $.connect.copy_aria)}
+            />
+          </CommandStep>
+          <p>
+            {t(($) => $.connect.trouble_token_hint_prefix)}
+            <span className="font-medium text-foreground">
+              {t(($) => $.connect.trouble_token_hint_destination)}
+            </span>
+            {t(($) => $.connect.trouble_token_hint_suffix)}
+          </p>
+          <ul className="space-y-1">
+            <li className="flex items-center gap-1.5">
+              <span>{t(($) => $.connect.trouble_check_status)}</span>
+              {/* CLI command — literal shell string, not i18n content. */}
+              <code
+                className={cn(
+                  "rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-foreground",
+                  CODE_LIGATURE_CLASS,
+                )}
+              >
+                {"multica daemon status"}
+              </code>
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span>{t(($) => $.connect.trouble_view_logs)}</span>
+              {/* CLI command — literal shell string, not i18n content. */}
+              <code
+                className={cn(
+                  "rounded-xs bg-muted px-1.5 py-0.5 font-mono text-micro text-foreground",
+                  CODE_LIGATURE_CLASS,
+                )}
+              >
+                {"multica daemon logs -f"}
+              </code>
+            </li>
+          </ul>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -421,9 +443,11 @@ function LiveListening() {
 // Step 2: Success
 
 function SuccessStep({
+  shouldReduceMotion,
   onGoToAgents,
   onGoToRuntime,
 }: {
+  shouldReduceMotion: boolean;
   onGoToAgents: () => void;
   onGoToRuntime?: () => void;
 }) {
@@ -440,12 +464,15 @@ function SuccessStep({
       </DialogHeader>
 
       <div className="flex flex-col items-center gap-3 px-6 py-8">
-        <div
+        <motion.div
+          initial={shouldReduceMotion ? false : { scale: 0.7, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={shouldReduceMotion ? { duration: 0 } : UI_SPRING_SNAPPY}
           className="flex h-12 w-12 items-center justify-center rounded-full bg-success/10"
           aria-hidden
         >
           <Check className="h-6 w-6 text-success" />
-        </div>
+        </motion.div>
       </div>
 
       <DialogFooter className="m-0 rounded-b-xl border-t bg-muted/30 px-6 py-3">
