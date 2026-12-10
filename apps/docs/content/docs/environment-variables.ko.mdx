@@ -328,6 +328,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | bare 저장소 유지 보수 시 `git reflog expire`와 `git gc --prune`에 적용되는 만료 기간 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 새 bare 저장소 캐시에 `--filter=blob:none` 부분 클론을 사용할지(원격 미지원 시 전체 클론으로 자동 폴백) |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | 사용하지 않은 Codex 세션 기록을 삭제하기까지의 시간. `0`이면 삭제하지 않음 |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 대응하는 Multica 작업 디렉터리가 사라진 Claude Code 고아 프로젝트 기록(`~/.claude/projects/` 또는 `$CLAUDE_CONFIG_DIR/projects/`)을 삭제하기까지의 미사용 시간. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | 사용하지 않은 Hermes 세션 기록을 삭제하기까지의 시간. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 사용하지 않은 Hermes 메모리를 삭제하기까지의 시간. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 이전 버전 데몬이 남긴, 실행 잠금이 없는 임시 디렉터리만 대상. 변경 없이 얼마나 지나면 삭제할지. `0`이면 삭제하지 않음. 실행 잠금이 있는 임시 디렉터리는 실행이 끝나면 삭제되며 이 값의 영향을 받지 않음 |
@@ -447,6 +448,7 @@ multica config show
 | `disable_auto_update` | 환경을 따름 | `true`는 자동 업데이트를 끔. `false`는 로컬 덮어쓰기를 지우고 환경 변수 또는 기본값으로 복귀 |
 | `auto_update_check_interval` | `6h` | 업데이트 확인 간격 |
 | `disable_auto_reload` | 환경을 따름 | `true`는 디스크에서 교체된 바이너리 추적을 끔. `false`는 로컬 덮어쓰기를 지움. `disable_auto_update`와 별도로 해석됨 |
+| `disable_tls_mlkem` | `false` | `true`는 TLS 핸드셰이크에서 포스트 양자 키 공유를 뺌. 큰 핸드셰이크를 버리는 네트워크용. [문제 해결](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout) 참고. `tlsmlkem`을 설정한 `GODEBUG`가 우선함 |
 | `daemon_log_max_size_mb` | `20` | `daemon.log`를 순환할 크기(MB). [데몬 로그](#daemon-logs) 참고 |
 | `daemon_log_max_backups` | `5` | 보관할 순환 파일의 최대 개수 |
 | `daemon_log_max_age_days` | `30` | 순환 파일을 보관할 일수 |

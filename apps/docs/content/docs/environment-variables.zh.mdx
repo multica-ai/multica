@@ -328,6 +328,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸仓库维护执行 `git reflog expire` 和 `git gc --prune` 时使用的过期窗口 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新建裸仓库缓存是否默认使用 `--filter=blob:none` 部分克隆（远端不支持时自动回退完整克隆） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Codex 会话记录多久未使用后删除；`0` 表示不删 |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 对应 Multica 任务目录已删除的 Claude Code 孤立项目记录（`~/.claude/projects/` 或 `$CLAUDE_CONFIG_DIR/projects/`）多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 会话记录多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 记忆多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只针对旧版守护进程留下、没有运行锁的临时目录：多久没有改动后删除。`0` 表示不删。带运行锁的临时目录在运行结束后就会删除，不受它影响 |
@@ -447,6 +448,7 @@ multica config show
 | `disable_auto_update` | 跟随环境 | `true` 关闭自动更新；`false` 清除本地覆盖，回到环境变量或默认 |
 | `auto_update_check_interval` | `6h` | 检查更新的间隔 |
 | `disable_auto_reload` | 跟随环境 | `true` 让守护进程不再跟随磁盘上被替换的二进制；`false` 清除本地覆盖。与 `disable_auto_update` 分开解析 |
+| `disable_tls_mlkem` | `false` | `true` 让 TLS 握手不再携带后量子密钥交换，用于会丢弃较大握手包的网络；参见[故障排查](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout)。设置了 `tlsmlkem` 的 `GODEBUG` 优先于它 |
 | `daemon_log_max_size_mb` | `20` | `daemon.log` 达到多少 MB 时轮转，见[守护进程日志](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | 最多保留几个轮转文件 |
 | `daemon_log_max_age_days` | `30` | 轮转文件保留的天数 |

@@ -701,11 +701,6 @@ html[data-resizing] [data-right-sidebar-panel] {
      * fallbacks and Geist Mono — and there `font-style: italic` has no other
      * visual carrier. Forbidding it would silently flatten every Chinese <em>,
      * every editor italic mark, and every hljs comment to upright. */
-    /* Inter UI legibility alternates: open 4 (cv02), tailed lowercase l (cv05),
-     * and serifed uppercase I (cv08) disambiguate Il1 in identifiers without
-     * switching to single-story a (cv11). Reset on monospace code elements so
-     * code fonts never pick up unrelated cv* slots. */
-    font-feature-settings: "cv02" 1, "cv05" 1, "cv08" 1;
     font-synthesis: style;
   }
   code,

@@ -375,7 +375,7 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 		ID    int64  `json:"id"`
 		Login string `json:"login"`
 	}
-	if err := getGitHubOwnershipJSON(ctx, client, userToken, strings.TrimRight(githubAPIBase, "/")+"/user", &ghUser); err != nil || ghUser.ID <= 0 || strings.TrimSpace(ghUser.Login) == "" {
+	if err := getGitHubOwnershipJSON(ctx, client, "/user", userToken, &ghUser); err != nil || ghUser.ID <= 0 || strings.TrimSpace(ghUser.Login) == "" {
 		slog.WarnContext(r.Context(), "github user identity: fetch /user failed", "error", err)
 		fail("verification_failed")
 		return

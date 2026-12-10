@@ -217,11 +217,14 @@ New cache directory names use up to 16 ASCII characters from the repository name
 
 A cache is removed only when all three hold: no workspace or project references the repository any more, no worktrees remain, and no run has checked out from it for 30 days. It is cloned again when needed. New caches use `--filter=blob:none` partial clones by default (`MULTICA_REPO_PARTIAL_CLONE`, falling back automatically to a full clone when unsupported), and fetches run `git fetch --prune origin` to drop deleted remote branches. After removing stale agent branches, the daemon runs `git reflog expire --expire=7.days --all` and `git gc --prune=7.days` (configurable via `MULTICA_GC_REPO_PRUNE_AGE`) per repository whenever that repository has no active worktree or local environment, preempting automatically if foreground work arrives.
 
+Repositories can also declare gitignored dependency directories in `.multica/worktree.toml` (`cow`, `shared`, and optional `copy_budget`) or `.worktreeinclude` so new worktrees reuse heavy caches without reinstalling from scratch. `cow` entries clone via copy-on-write (APFS `clonefile` on macOS, `FICLONE` on Linux Btrfs/XFS) with a budget-bounded fallback copy (`2 GiB` / `50,000` entries by default); `shared` entries link via symlinks (or Windows directory junctions) that are safely unlinked before worktree cleanup. Only repository-relative, gitignored, untracked paths are materialized.
+
 ### Sessions, memory, and temporary directories
 
 | Data | Location | Retention |
 |---|---|---|
 | Codex session records (one per agent per issue) | `multica-sessions/` in the Codex home (default `~/.codex`) | Removed after 14 days unused; later runs on that issue can no longer resume the earlier Codex session |
+| Claude Code orphan project transcripts | `projects/` in the Claude config directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`) | Entries strictly matching this daemon's workspaces root whose task directory no longer exists are removed after 14 days unused (`MULTICA_GC_CLAUDE_SESSION_TTL`; `0` keeps them) |
 | Hermes session records | `hermes-sessions/` in the Multica config directory (default `~/.multica`; `~/.multica/profiles/<name>` for a named profile) | Removed after 14 days unused |
 | Hermes memory (one per agent) | `hermes-state/` in the same directory | Removed after 90 days unused |
 | Cursor MCP logins (one per agent) | `cursor-mcp-auth/` in the same directory | Kept |

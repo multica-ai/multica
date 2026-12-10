@@ -160,7 +160,7 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 	}
 	var b strings.Builder
 	b.WriteString("## Managed Git Identity\n\n")
-	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically — do not override `user.name` or `user.email`.\n", safeAgent)
+	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
 	var parts []string
 	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
 	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
@@ -327,7 +327,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
 	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
-	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh] [--sparse-paths <dir,...>] [--no-sparse]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
+	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
 	// Squad maintenance is squad-leader surface: an agent that leads no squad
 	// has no squad to change roles in, so this shipped to every run as dead
 	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
@@ -355,7 +355,7 @@ func writeShellSafety(b *strings.Builder, kind taskKind) {
 	if kind == kindQuickCreate {
 		return
 	}
-	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
+	b.WriteString("Commits use the Git identity the checkout is configured with; keep it unless asked. A `## Managed Git Identity` block in the per-turn message overrides this rule. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
 	// refs/stash belongs to the shared repository cache, not to a worktree, so
 	// every agent checkout of one repo pushes and pops the same list (MUL-8989:
 	// a `git stash pop` applied another agent's edits).
@@ -546,7 +546,8 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	}
 	if hasSparse {
 		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
-		b.WriteString("To read or edit other directories on demand, run `git sparse-checkout add <dir>` inside the checkout, or pass `--no-sparse` to `multica repo checkout` for a full checkout.\n")
+		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
+		b.WriteString("`--no-sparse` only applies to a repository's first checkout in this task; re-running `multica repo checkout` on this task's branch keeps the checkout sparse.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull

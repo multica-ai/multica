@@ -108,7 +108,7 @@ multica --debug login
 </Tab>
 </Tabs>
 
-如果这样能成功，请为运行 CLI 和守护进程的用户永久设置 `GODEBUG=tlsmlkem=0`（Windows 上执行 `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` 后重新打开终端），然后重启守护进程或桌面应用。调高 `MULTICA_HTTP_TIMEOUT` 无效，它不控制握手。根本的解决办法在网络侧：升级或重新配置丢弃分包 TLS 握手的设备或软件。
+如果这样能成功，请运行 `multica config set disable_tls_mlkem true`，然后重启守护进程或桌面应用。之后所有 CLI 命令和守护进程（包括开机自启的守护进程）都不再携带后量子密钥交换，守护进程启动的运行也会继承 `GODEBUG=tlsmlkem=0`。该设置只对一个 profile 生效：命名 profile 请加 `--profile <name>`，桌面应用内置的守护进程请加 `--profile desktop-<host>`，与 `~/.multica/profiles/` 下的目录名一致。此后这些进程发起的所有 TLS 连接（不只是连往 Multica 服务器的连接）都只使用传统密钥交换。如果 `GODEBUG` 已经设置了 `tlsmlkem`，以它为准。调高 `MULTICA_HTTP_TIMEOUT` 无效，它不控制握手。根本的解决办法在网络侧：升级或重新配置丢弃分包 TLS 握手的设备或软件。
 
 </Accordion>
 <Accordion title={<>CLI 报告 <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">

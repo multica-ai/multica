@@ -224,7 +224,6 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 		ClaimRecoverySecs:  0,
 		PrepareLeaseSecs:   60,
 		DeliveryWindowSecs: service.DispatchDeliveryWindow.Seconds(),
-		RuntimeStaleSecs:   service.RuntimeClaimFreshnessSeconds,
 	})
 	if err != nil {
 		t.Fatalf("reclaim B dispatch: %v", err)

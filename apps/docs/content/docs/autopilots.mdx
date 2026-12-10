@@ -39,7 +39,7 @@ The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), trig
 | **Create issue** | Each trigger first creates an issue, then assigns it to the assignee; discussion, status, and run records all live on the issue. | Work the team needs to review, confirm, or follow up on. |
 | **Run only** | Creates a run directly with no issue; results are visible only in the autopilot's run history. | Background runs that need no collaboration record. |
 
-**Create issue** mode uses the same run queue as regular issues: when the runtime is offline, the issue is still created, and the run starts once the runtime comes online.
+**Create issue** mode uses the same run queue as regular issues: when the runtime is offline, the issue is still created, and the run starts once the runtime comes online. On the issue page, an autopilot-generated description collapses by default into a single header bar showing the autopilot name, trigger source, timestamp, and approximate length (with a link to the automation and an **Expand** / **Collapse** toggle), keeping the agent's report visible at the top; webhook payloads also fold inside a nested section when expanded, and in-page search (`⌘F` / `Ctrl+F`) reveals matches inside the collapsed description automatically.
 
 **Run only** requires the runtime to be available at trigger time; otherwise the run shows as skipped, and no waiting issue is left behind.
 

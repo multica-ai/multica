@@ -324,6 +324,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸倉庫維護執行 `git reflog expire` 和 `git gc --prune` 時使用的過期視窗 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新建裸倉庫快取是否預設使用 `--filter=blob:none` 部分克隆（遠端不支援時自動回退完整克隆） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Codex 會話記錄多久未使用後刪除；`0` 表示不刪 |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 對應 Multica 任務目錄已刪除的 Claude Code 孤立專案記錄（`~/.claude/projects/` 或 `$CLAUDE_CONFIG_DIR/projects/`）多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 會話記錄多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 記憶多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響 |
@@ -443,6 +444,7 @@ multica config show
 | `disable_auto_update` | 跟隨環境 | `true` 關閉自動更新；`false` 清除本地覆蓋，回到環境變數或預設 |
 | `auto_update_check_interval` | `6h` | 檢查更新的間隔 |
 | `disable_auto_reload` | 跟隨環境 | `true` 讓守護程序不再跟隨磁碟上被替換的二進位制；`false` 清除本地覆蓋。與 `disable_auto_update` 分開解析 |
+| `disable_tls_mlkem` | `false` | `true` 讓 TLS 握手不再攜帶後量子金鑰交換，用於會丟棄較大握手封包的網路；參見[疑難排解](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout)。設定了 `tlsmlkem` 的 `GODEBUG` 優先於它 |
 | `daemon_log_max_size_mb` | `20` | `daemon.log` 達到多少 MB 時輪轉，見[守護程序日誌](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | 最多保留幾個輪轉檔案 |
 | `daemon_log_max_age_days` | `30` | 輪轉檔案保留的天數 |

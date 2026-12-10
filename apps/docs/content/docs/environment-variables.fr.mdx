@@ -325,6 +325,7 @@ Le daemon nettoie régulièrement les répertoires des exécutions, les caches d
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | Fenêtre d'expiration passée à `git reflog expire` et `git gc --prune` lors de la maintenance des dépôts nus |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | Cloner les nouveaux caches de dépôt nus avec `--filter=blob:none` (avec repli automatique sur un clone complet si le serveur distant ne prend pas en charge le filtrage) |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des historiques de session Codex ; `0` les conserve |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des transcriptions orphelines de projet Claude Code sous `~/.claude/projects/` (ou `$CLAUDE_CONFIG_DIR/projects/`) dont le répertoire de tâche Multica n'existe plus ; `0` les conserve |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des historiques de session Hermes ; `0` les conserve |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Durée d'inutilisation avant suppression de la mémoire Hermes ; `0` la conserve |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Uniquement pour les répertoires temporaires laissés par d'anciens daemons, sans verrou d'exécution : durée sans modification avant suppression. `0` les conserve. Les répertoires temporaires avec verrou sont supprimés à la fin de l'exécution et ne sont pas concernés |
@@ -444,6 +445,7 @@ Clés prises en charge :
 | `disable_auto_update` | suit l'environnement | `true` désactive la mise à jour automatique ; `false` efface la surcharge locale et revient à la variable d'environnement ou à la valeur par défaut |
 | `auto_update_check_interval` | `6h` | Intervalle de vérification des mises à jour |
 | `disable_auto_reload` | suit l'environnement | `true` empêche le daemon de suivre un binaire remplacé sur disque ; `false` efface la surcharge locale. Résolu indépendamment de `disable_auto_update` |
+| `disable_tls_mlkem` | `false` | `true` retire le partage de clé post-quantique des poignées de main TLS, pour les réseaux qui abandonnent les grandes poignées de main ; voir [Dépannage](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout). Un `GODEBUG` qui définit `tlsmlkem` est prioritaire |
 | `daemon_log_max_size_mb` | `20` | Taille en Mo à partir de laquelle `daemon.log` tourne ; voir [Journaux du daemon](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | Nombre maximal de fichiers de journaux tournés conservés |
 | `daemon_log_max_age_days` | `30` | Nombre de jours de conservation des fichiers tournés |

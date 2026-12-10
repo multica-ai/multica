@@ -699,7 +699,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -2411,5 +2412,61 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "multica_mcp": {
+    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "connect_title": "連線用戶端",
+    "connected_title": "已連線的用戶端",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "權限",
+    "access": {
+      "rw": "讀寫",
+      "ro": "唯讀"
+    },
+    "connect_action": "產生設定",
+    "copy": "複製",
+    "copy_url": "複製 URL",
+    "copied": "已複製",
+    "add_to_cursor": "加入 Cursor",
+    "cli_note": "沿用本機 multica login 登入狀態，無需額外金鑰。",
+    "shown_once_note": "僅顯示一次，請立即複製；隨時可在下方中斷連線。",
+    "empty": "尚未連線外部用戶端。",
+    "load_failed": "無法載入已連線的用戶端，請重新整理頁面再試。",
+    "all_workspaces": "所有工作區",
+    "last_used_with_date": "最後使用於 {{date}}",
+    "last_used_never": "尚未使用",
+    "disconnect": "中斷連線",
+    "disconnect_dialog": {
+      "title": "中斷用戶端連線？",
+      "description": "{{name}} 將立即失去 Multica MCP 存取權限。",
+      "cancel": "取消",
+      "confirm": "中斷連線"
+    },
+    "toast_load_failed": "載入已連線的用戶端失敗",
+    "toast_connect_failed": "產生連線設定失敗",
+    "toast_disconnected": "已中斷連線",
+    "toast_disconnect_failed": "中斷連線失敗",
+    "connect_description": "支援標準 MCP OAuth 2.1，複製端點後在用戶端登入即可自動授權，無需管理靜態金鑰。",
+    "oauth_badge": "OAuth 2.1 免金鑰",
+    "oauth_hint": {
+      "claude": "在終端機執行後輸入 /mcp，瀏覽器將自動開啟 Multica 授權確認頁。",
+      "codex": "貼上至 ~/.codex/config.toml，首次連線時於瀏覽器完成授權。",
+      "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
+      "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
+      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。"
+    },
+    "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
+    "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "靜態金鑰"
+    }
   }
 }
