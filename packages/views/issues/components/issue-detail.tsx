@@ -12,9 +12,8 @@ import { useStatusLabel } from "../utils/status-label";
 import { activityLabels, latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { UI_INDICATOR_SPRING, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
-import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { AnimatePresence } from "motion/react";
+import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
@@ -1411,7 +1410,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => landingAtMount);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
   const reduceMotion = useReducedMotion();
-  const timelineFilterIndicatorId = useId();
   const pendingInboxTransition = useInboxSelectionStore((s) =>
     wsId ? s.transitionByWorkspace[wsId] : undefined,
   );
@@ -2665,10 +2663,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const childCountKnown = childIssuesLoaded && !childIssuesFetching;
   // Parent's children — used to render the "x/y" progress next to the
   // "Sub-issue of …" breadcrumb under the title.
-  const { data: parentChildIssues = [] } = useQuery({
+  const {
+    data: parentChildIssues = [],
+    isSuccess: parentChildIssuesLoaded,
+    isFetching: parentChildIssuesFetching,
+  } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
   });
+  const parentChildCountKnown = parentChildIssuesLoaded && !parentChildIssuesFetching;
   // Workspace-wide parent→(done/total) map; lets each sub-issue row show its
   // OWN nested progress ring without opening it. Same query the list
   // surfaces use, so it's usually already cached.
@@ -3965,6 +3968,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       onClick={onJumpToLatest}
       label={jumpToLatestLabel}
       count={newComments.ids.length}
+      animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
 
@@ -4280,11 +4284,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 const done = parentChildIssues.filter((c) => issueBehavesAs(c, "done")).length;
                 return (
                   <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 shrink-0">
-                    <ProgressRing done={done} total={parentChildIssues.length} size={11} />
-                    <span className="inline-flex items-baseline tabular-nums text-micro font-medium">
-                      <NumberFlow value={done} format={{ maximumFractionDigits: 0 }} />
-                      <span>/</span>
-                      <NumberFlow value={parentChildIssues.length} format={{ maximumFractionDigits: 0 }} />
+                    <ProgressRing done={done} total={parentChildIssues.length} size={11} animated={parentChildCountKnown} />
+                    <span className="tabular-nums text-micro font-medium">
+                      {done}/{parentChildIssues.length}
                     </span>
                   </span>
                 );
@@ -4502,11 +4504,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     <span>{t(($) => $.detail.sub_issues_label)}</span>
                   </button>
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
-                    <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
-                    <span className="inline-flex items-baseline text-micro text-muted-foreground tabular-nums font-medium">
-                      <NumberFlow value={doneChildCount} format={{ maximumFractionDigits: 0 }} />
-                      <span>/</span>
-                      <NumberFlow value={childIssues.length} format={{ maximumFractionDigits: 0 }} />
+                    <ProgressRing done={doneChildCount} total={childIssues.length} size={11} animated={childCountKnown} />
+                    <span className="text-micro text-muted-foreground tabular-nums font-medium">
+                      {doneChildCount}/{childIssues.length}
                     </span>
                   </div>
                   {/* issue.id, not the route param — the endpoint takes a
@@ -4624,28 +4624,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           aria-selected={active}
                           onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
-                            "relative inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
-                              ? "text-foreground"
+                              ? "bg-surface text-foreground shadow-surface"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          {active && (
-                            <motion.span
-                              layoutId={timelineFilterIndicatorId}
-                              transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
-                              aria-hidden="true"
-                              data-slot="timeline-filter-indicator"
-                              className="pointer-events-none absolute inset-0 rounded-sm bg-surface shadow-surface"
-                            />
-                          )}
-                          <span className="relative z-10">{tab.label}</span>
+                          <span>{tab.label}</span>
                           {tab.count !== null && (
-                            <NumberFlow
-                              value={tab.count}
-                              format={{ maximumFractionDigits: 0 }}
-                              className="relative z-10 text-micro text-muted-foreground"
-                            />
+                            <span className="text-micro tabular-nums text-muted-foreground">
+                              {tab.count}
+                            </span>
                           )}
                         </button>
                       );
