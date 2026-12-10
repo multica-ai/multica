@@ -8,6 +8,7 @@ import {
   FolderGit2,
   Keyboard,
   KeyRound,
+  Link2,
   ListPlus,
   Lock,
   MessagesSquare,
@@ -44,6 +45,7 @@ import { TokensTab } from "./tokens-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
+import { JiraTab } from "./jira-tab";
 import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
@@ -247,6 +249,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
           label: t(($) => $.page.groups.connections),
           entries: [
             entry("code", t(($) => $.page.tabs.code), FolderGit2, <CodeTab />, {
+              adminOnly: true,
+            }),
+            entry("jira", t(($) => $.page.tabs.jira), Link2, <JiraTab />, {
               adminOnly: true,
             }),
             entry(
