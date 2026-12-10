@@ -165,6 +165,18 @@ describe("appearanceStylesheet", () => {
     expect(activeTheme(prefs).css).toMatch(/^\.theme-light \{/);
   });
 
+  // Reduced motion lands the end state in the same frame. A short but non-zero
+  // transition on every element turns each style change into a one-frame
+  // transition, so code that measures right after a change (Mermaid sizing its
+  // diagram) reads the old geometry (#12443).
+  it("turns transitions off under reduced motion instead of shortening them", () => {
+    const prefs = { ...DEFAULT_APPEARANCE, reduceMotion: true };
+    const css = appearanceStylesheet(defaults, prefs);
+    expect(css).toContain("transition-duration: 0s !important;");
+    expect(css).toContain("transition-delay: 0s !important;");
+    expect(css).not.toMatch(/transition-duration: (?!0s)/);
+  });
+
   it("names the theme and its options, defaults included", () => {
     const prefs: AppearancePreferences = {
       ...DEFAULT_APPEARANCE,

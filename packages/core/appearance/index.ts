@@ -294,8 +294,13 @@ export function appearanceStylesheet(theme: Theme, prefs: AppearancePreferences)
     );
   }
   if (prefs.reduceMotion) {
+    // Transitions are switched off, not shortened. Every element's
+    // `transition-property` defaults to `all`, so any non-zero duration here
+    // would make each style change on every element a transition, landing a
+    // frame late: code that measures right after a change reads the old
+    // geometry (Mermaid sized its diagrams from unplaced nodes, #12443).
     parts.push(
-      "*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }",
+      "*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important; }",
     );
   }
   return parts.filter(Boolean).join("\n");
