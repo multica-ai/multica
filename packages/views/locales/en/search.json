@@ -138,7 +138,7 @@
   },
   "delegate": {
     "row": "Hand to agent: “{{prompt}}”",
-    "hint": "Quick create"
+    "hint": "Create with agent"
   },
   "best": {
     "assign": "Assign {{subject}} to {{name}}",
@@ -151,7 +151,10 @@
     "agent": "Agent",
     "autopilot": "Autopilot",
     "squad": "Squad",
-    "member": "Member"
+    "member": "Member",
+    "doc": "Doc",
+    "chat": "Chat",
+    "view": "View"
   },
   "footer": {
     "navigate": "Navigate",

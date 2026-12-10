@@ -7,6 +7,7 @@ import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { FileText, Download } from '@multica/ui/icons'
+import { Checkbox } from '@multica/ui/components/ui/checkbox'
 import { cn } from '@multica/ui/lib/utils'
 import { CODE_LIGATURE_CLASS } from '@multica/ui/lib/code-style'
 import { CodeBlock, InlineCode } from './CodeBlock'
@@ -357,11 +358,12 @@ function createComponents(
     input: ({ type, checked }) => {
       if (type === 'checkbox') {
         return (
-          <input
-            type="checkbox"
-            checked={checked}
+          <Checkbox
+            checked={Boolean(checked)}
             readOnly
-            className="mr-2 rounded-xs border-muted-foreground"
+            tabIndex={-1}
+            aria-hidden
+            className="pointer-events-none mr-2 inline-flex align-text-bottom"
           />
         )
       }

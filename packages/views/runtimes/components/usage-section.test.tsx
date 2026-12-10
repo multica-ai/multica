@@ -205,7 +205,7 @@ describe("UsageSection — period and grain", () => {
   });
 
   const periodGroup = () => screen.getByRole("group", { name: "Period" });
-  const dimGroup = () => screen.queryByRole("group", { name: "Dimension" });
+  const dimGroup = () => screen.queryByRole("group", { name: "Interval" });
 
   it("offers every period up front, so 180d is one click", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
@@ -429,5 +429,22 @@ describe("UsageSection — cost-by-model label truncation", () => {
     expect(label.className.split(/\s+/)).toEqual(
       expect.arrayContaining(["block", "truncate"]),
     );
+  });
+
+  it("expands and collapses the daily breakdown table through Collapsible", () => {
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+
+    const toggle = screen.getByRole("button", {
+      name: enRuntimes.usage.daily_breakdown_toggle,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(enRuntimes.usage.table_date)).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(enRuntimes.usage.table_date)).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });

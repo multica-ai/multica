@@ -20,6 +20,7 @@ vi.mock("../../navigation", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (id: string) => `/acme/issues/${id}` }),
 }));
 
@@ -102,7 +103,7 @@ describe("SourceContextBadge", () => {
     expect(summary).toHaveClass("border-border/60", "bg-muted/30");
     expect(screen.getByRole("link", { name: /MUL-7 Current source title/ })).toHaveAttribute(
       "href",
-      "/acme/issues/source-issue",
+      "/acme/issues/MUL-7",
     );
     expect(screen.getByText("1/3")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Context snapshot" })).toBeInTheDocument();
@@ -118,7 +119,7 @@ describe("SourceContextBadge", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Go to source comment" }));
     await waitFor(() => expect(refetch).toHaveBeenCalledOnce());
-    expect(navigationPush).toHaveBeenCalledWith("/acme/issues/source-issue#comment-selected");
+    expect(navigationPush).toHaveBeenCalledWith("/acme/issues/NEW-7#comment-selected");
   });
 
   it("keeps the snapshot open when live-source revalidation fails", async () => {
@@ -257,7 +258,7 @@ describe("SourceContextBadge", () => {
     expect(within(details).getAllByRole("listitem")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "Hide issue attachment details" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Captured comment").closest("[data-source-context-change-kind='changed']")).toHaveClass(
-      "bg-amber-500/5",
+      "bg-warning/5",
     );
     expect(screen.getByRole("button", { name: "Go to source comment" })).toBeTruthy();
   });
@@ -301,7 +302,7 @@ describe("SourceContextBadge", () => {
       "bg-success/5",
     );
     expect(screen.getByText("Changed comment").closest("[data-source-context-change-kind='changed']")).toHaveClass(
-      "bg-amber-500/5",
+      "bg-warning/5",
     );
     expect(screen.getByText("Removed comment").closest("[data-source-context-change-kind='deleted']")).toHaveClass(
       "bg-destructive/5",
@@ -460,7 +461,7 @@ describe("SourceContextBadge", () => {
       "bg-destructive/5",
     );
     expect(screen.getByText("Earlier changed comment").closest("[data-source-context-change-kind='changed']")).toHaveClass(
-      "bg-amber-500/5",
+      "bg-warning/5",
     );
     expect(screen.queryByRole("button", { name: "Go to source comment" })).toBeNull();
   });

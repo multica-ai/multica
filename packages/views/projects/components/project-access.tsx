@@ -70,7 +70,7 @@ function AccessFields({ visibility, onVisibilityChange, members, selected, leadI
           {canAdd ? (
             <Popover open={adding} onOpenChange={setAdding}>
               <PopoverTrigger render={<Button type="button" variant="outline" disabled={disabled} className="w-full justify-start text-muted-foreground"><UserPlus />{t(($) => $.access.add)}</Button>} />
-              <PopoverContent align="start" className="w-80 p-0">
+              <PopoverContent align="start" className="w-80 overflow-hidden rounded-menu p-0">
                 <Command>
                   <CommandInput placeholder={t(($) => $.access.search)} aria-label={t(($) => $.access.search)} />
                   <CommandList>
@@ -132,7 +132,7 @@ export function ProjectAccessControl({ project }: { project: Project }) {
   const Icon = project.visibility === "private" ? Lock : Globe;
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!changeAccess.isPending) setOpen(value); }}>
-      <DialogTrigger render={<Button type="button" variant="ghost" size="sm" className="h-auto min-h-7 max-w-full justify-start px-0" aria-label={t(($) => $.access.label)}><Icon /><span className="truncate">{project.visibility === "private" ? t(($) => $.access.private) : t(($) => $.access.workspace)}</span></Button>} />
+      <DialogTrigger render={<Button type="button" variant="ghost" size="sm" className="h-auto min-h-7 max-w-full justify-start gap-1.5 px-0 text-caption font-normal hover:bg-transparent dark:hover:bg-transparent" aria-label={t(($) => $.access.label)}><Icon className="size-3.5 text-muted-foreground" /><span className="truncate">{project.visibility === "private" ? t(($) => $.access.private) : t(($) => $.access.workspace)}</span></Button>} />
       <DialogContent className="flex max-h-[90%] flex-col sm:max-w-lg">
         <DialogHeader><DialogTitle>{t(($) => $.access.title, { title: project.title })}</DialogTitle><DialogDescription>{t(($) => $.access.description)}</DialogDescription></DialogHeader>
         {open ? <ProjectAccessEditor project={project} onClose={() => setOpen(false)} changeAccess={changeAccess} /> : null}

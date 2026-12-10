@@ -59,6 +59,15 @@ func runningUnderOwnSystemdUnit(profile string) bool {
 // unit. It is the preferred mechanism: it supervises restarts (bounded — see
 // systemdUnitContent) and is what headless servers actually have, since a
 // desktop autostart entry never fires on a machine nobody logs into.
+// systemctlUser runs `systemctl --user <args>` and returns its combined
+// output. It is a variable so tests never reach the real user manager: over
+// the session bus, `systemctl --user` acts on the manager's own unit paths,
+// not on a test's XDG_CONFIG_HOME, so a test calling the real command would
+// enable or disable the developer's actual multica-daemon unit.
+var systemctlUser = func(args ...string) ([]byte, error) {
+	return exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
+}
+
 func systemdAvailable() bool {
 	_, err := exec.LookPath("systemctl")
 	return err == nil
@@ -144,10 +153,10 @@ func writeSystemdAutostart(profile string, spec autostartSpec) (autostartState, 
 	// link exists. daemon-reload is best-effort: without it systemd still
 	// picks the unit up at the next login, and a user manager that is not
 	// running yet has nothing to reload.
-	if out, err := exec.Command("systemctl", "--user", "enable", systemdUnitName(profile)).CombinedOutput(); err != nil {
+	if out, err := systemctlUser("enable", systemdUnitName(profile)); err != nil {
 		return autostartState{}, false, systemdCommandError("enable", err, out)
 	}
-	_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+	_, _ = systemctlUser("daemon-reload")
 
 	// Removing a stale XDG entry keeps one registration authoritative after
 	// a systemd-capable environment replaced an earlier fallback.
@@ -263,12 +272,12 @@ func platformRemoveAutostart(profile string) (autostartState, bool, error) {
 			// next login — boot autostart is off — while the current
 			// session keeps its restart policy.
 			if systemdUnitLinkedAnywhere(path) {
-				if _, err := exec.Command("systemctl", "--user", "disable", systemdUnitName(profile)).CombinedOutput(); err != nil {
+				if _, err := systemctlUser("disable", systemdUnitName(profile)); err != nil {
 					// A missing user bus must not strand the links: unlink
 					// every wants entry directly.
 					removeSystemdWantsLinks(path)
 				}
-				_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+				_, _ = systemctlUser("daemon-reload")
 				changed = true
 			}
 		} else if !errors.Is(statErr, fs.ErrNotExist) {

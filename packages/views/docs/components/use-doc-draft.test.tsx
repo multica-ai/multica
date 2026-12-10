@@ -40,6 +40,8 @@ const doc: Doc = {
   content: "Original",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "u1",
   updatedByType: "member",
@@ -99,6 +101,28 @@ it("saves after the debounce while the editor stays mounted", async () => {
     await vi.advanceTimersByTimeAsync(1600);
   });
   expect(api.updateDoc).toHaveBeenCalledWith(doc.id, {
+    title: doc.title,
+    content: "Edited",
+    baseRevision: 1,
+  });
+});
+
+it("saves after the last edit even when the editor rerenders", async () => {
+  const view = mount();
+  act(() => view.result.current.change({ content: "Edited" }));
+
+  for (let elapsed = 500; elapsed < 1500; elapsed += 500) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    view.rerender();
+    expect(api.updateDoc).not.toHaveBeenCalled();
+  }
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, {
     title: doc.title,
     content: "Edited",
     baseRevision: 1,
@@ -270,6 +294,70 @@ it("retains the draft if the navigation flush conflicts and preserves it when re
   });
 });
 
+it("stops saving a doc refused as too long until the next edit", async () => {
+  const { ApiError } = await import("@multica/core/api");
+  vi.mocked(api.updateDoc).mockRejectedValueOnce(
+    new ApiError("too long", 413, "Payload Too Large", {
+      code: "field_too_long",
+      field: "content",
+      max_chars: 65536,
+      actual_chars: 65600,
+    }),
+  );
+  const view = mount();
+  act(() => view.result.current.change({ content: "Long" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  expect(view.result.current.status).toBe("too_long");
+  expect(view.result.current.tooLong).toEqual({ max: 65536, actual: 65600 });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(api.updateDoc).toHaveBeenCalledTimes(1);
+
+  act(() => view.result.current.change({ content: "Short" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  expect(api.updateDoc).toHaveBeenCalledTimes(2);
+  expect(view.result.current.status).toBe("saved");
+});
+
+it("saves a draft shortened while a save refused as too long was in flight", async () => {
+  const { ApiError } = await import("@multica/core/api");
+  let refuse!: (error: unknown) => void;
+  vi.mocked(api.updateDoc).mockReturnValueOnce(
+    new Promise<Doc>((_, reject) => {
+      refuse = reject;
+    }),
+  );
+  const view = mount();
+  act(() => view.result.current.change({ content: "Long" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  expect(api.updateDoc).toHaveBeenCalledTimes(1);
+  act(() => view.result.current.change({ content: "Short" }));
+  await act(async () => {
+    refuse(
+      new ApiError("too long", 413, "Payload Too Large", {
+        code: "field_too_long",
+        max_chars: 65536,
+        actual_chars: 65600,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(view.result.current.status).not.toBe("too_long");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  expect(api.updateDoc).toHaveBeenCalledTimes(2);
+  expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, expect.objectContaining({ content: "Short" }));
+  expect(view.result.current.status).toBe("saved");
+});
+
 it("does not flush or resurrect drafts after session cleanup", async () => {
   const view = mount();
   act(() => view.result.current.change({ content: "A's draft" }));
@@ -409,4 +497,43 @@ it("keeps a space typed at the end of the title after the server saves it trimme
     baseRevision: 3,
   });
   expect(view.result.current.draft.title).toBe("Release notes");
+});
+
+it("sends nothing while the doc is edited live, not even on exit", async () => {
+  const client = new QueryClient();
+  setDocDraft("ws-review:doc-review", {
+    title: doc.title,
+    content: "Left over from an earlier solo session",
+    baseTitle: doc.title,
+    baseContent: doc.content,
+    baseRevision: 1,
+  });
+  const view = renderHook(() => useDocDraft(doc, false), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  view.unmount();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(api.updateDoc).not.toHaveBeenCalled();
+});
+
+it("sets unsaved edits aside as a backup instead of saving them", async () => {
+  const view = mount();
+  act(() => view.result.current.change({ content: "Stale edit" }));
+  act(() => view.result.current.setAside());
+  expect(view.result.current.dirty).toBe(false);
+  expect(useDocDraftStore.getState().draft.entries["ws-review:doc-review"]).toMatchObject({
+    content: doc.content,
+    backup: { title: doc.title, content: "Stale edit" },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(api.updateDoc).not.toHaveBeenCalled();
 });

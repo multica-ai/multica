@@ -1039,6 +1039,60 @@ func linkedPRCountForTest(t *testing.T, issueID string) int {
 type issuePullRequestsBodyForTest struct {
 	PullRequests []GitHubPullRequestResponse `json:"pull_requests"`
 	AutoComplete prAutoCompleteResponse      `json:"auto_complete"`
+	AutoLink     *prAutoLinkResponse         `json:"auto_link"`
+}
+
+// TestListPullRequestsForIssueReportsAutoLink pins when the PR list reports
+// auto-link as active. PRs only arrive through a GitHub App installation or a
+// Git host connection, so with neither the list must not read as "waiting for
+// a PR".
+func TestListPullRequestsForIssueReportsAutoLink(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	wantAutoLink := func(t *testing.T, issueID string, want prAutoLinkResponse) {
+		t.Helper()
+		got := listIssuePRsForTest(t, issueID).AutoLink
+		if got == nil || *got != want {
+			t.Fatalf("auto_link = %+v, want %+v", got, want)
+		}
+	}
+	restoreSettings := func(t *testing.T) {
+		t.Helper()
+		var previous []byte
+		dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+		})
+	}
+
+	t.Run("no integration", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: no integration", 0)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonNoIntegration})
+	})
+
+	t.Run("GitHub App installation", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub", 88_120_161)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
+
+	t.Run("GitHub auto-link turned off in settings", func(t *testing.T) {
+		restoreSettings(t)
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub off", 88_120_162)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonDisabled})
+	})
+
+	t.Run("Git host connection links regardless of GitHub settings", func(t *testing.T) {
+		restoreSettings(t)
+		box := withVCSBox(t)
+		seedVCSConnection(t, ctx, box, "gitea", "https://gitea.auto-link-status.test")
+		t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+		issue := prAutoCompleteTestIssue(t, "auto-link status: Git host", 0)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
 }
 
 func listIssuePRsForTest(t *testing.T, issueID string) issuePullRequestsBodyForTest {
@@ -3618,5 +3672,69 @@ func TestWebhook_UninstallDeletesAllBindings(t *testing.T) {
 	}
 	if !seen[testWorkspaceID] || !seen[uuidToString(wsB.ID)] {
 		t.Errorf("deleted broadcasts must cover both workspaces; saw %v", seen)
+	}
+}
+
+func TestParseCIEventTargets(t *testing.T) {
+	base := `"installation":{"id":42},"repository":{"name":"multica","owner":{"login":"multica-ai"}}`
+	for _, tc := range []struct {
+		name        string
+		body        string
+		wantNumbers []int32
+		wantSHA     string
+		wantOK      bool
+	}{
+		{
+			name:    "check_run with head_sha and empty pull_requests",
+			body:    `{` + base + `,"check_run":{"head_sha":"abc123","pull_requests":[]}}`,
+			wantSHA: "abc123",
+			wantOK:  true,
+		},
+		{
+			name:    "check_run falls back to check_suite head_sha",
+			body:    `{` + base + `,"check_run":{"pull_requests":[],"check_suite":{"head_sha":"suite456"}}}`,
+			wantSHA: "suite456",
+			wantOK:  true,
+		},
+		{
+			name:        "workflow_run with pull_requests",
+			body:        `{` + base + `,"workflow_run":{"head_sha":"wf789","pull_requests":[{"number":11563},{"number":11563}]}}`,
+			wantNumbers: []int32{11563},
+			wantSHA:     "wf789",
+			wantOK:      true,
+		},
+		{
+			name:    "workflow_run with empty pull_requests falls back to head_sha",
+			body:    `{` + base + `,"workflow_run":{"head_sha":"wf999","pull_requests":[]}}`,
+			wantSHA: "wf999",
+			wantOK:  true,
+		},
+		{
+			name:    "status event uses top-level sha",
+			body:    `{` + base + `,"sha":"status111"}`,
+			wantSHA: "status111",
+			wantOK:  true,
+		},
+		{
+			name:   "missing installation is ignored",
+			body:   `{"repository":{"name":"multica","owner":{"login":"multica-ai"}},"sha":"abc"}`,
+			wantOK: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instID, owner, repo, numbers, sha, ok := parseCIEventTargets([]byte(tc.body))
+			if ok != tc.wantOK {
+				t.Fatalf("ok=%t, want %t", ok, tc.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if instID != 42 || owner != "multica-ai" || repo != "multica" {
+				t.Fatalf("target=(%d,%s/%s), want (42,multica-ai/multica)", instID, owner, repo)
+			}
+			if !reflect.DeepEqual(numbers, tc.wantNumbers) || sha != tc.wantSHA {
+				t.Fatalf("numbers=%v sha=%q, want numbers=%v sha=%q", numbers, sha, tc.wantNumbers, tc.wantSHA)
+			}
+		})
 	}
 }

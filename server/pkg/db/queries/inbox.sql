@@ -12,7 +12,8 @@ SELECT i.*,
        iss.due_date AS issue_due_date,
        ARRAY(SELECT il.label_id::text FROM issue_to_label il
              WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
-             ORDER BY il.label_id)::text[] AS issue_label_ids
+             ORDER BY il.label_id)::text[] AS issue_label_ids,
+       iss.title AS issue_title
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
@@ -20,7 +21,7 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR iss.project_id IS NULL OR NOT (iss.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 -- Newest first by when the row arrived or came back (returned_at), the order
 -- idx_inbox_active_shown keeps. The
 -- inbox keeps only its newest rows (inbox.ActiveLimit); inbox.Trimmer archives
@@ -61,11 +62,11 @@ WITH eligible_archived AS MATERIALIZED (
       AND i.recipient_id = $3
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM issue hidden_issue
-          WHERE hidden_issue.id = i.issue_id
-            AND hidden_issue.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
-      ))
+      -- A row without an issue counts as outside any project, which a guest's
+      -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
+          (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+          '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
       AND (i.issue_id IS NULL OR NOT EXISTS (
           SELECT 1
           FROM inbox_item active
@@ -110,7 +111,8 @@ SELECT i.*,
        iss.due_date AS issue_due_date,
        ARRAY(SELECT il.label_id::text FROM issue_to_label il
              WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
-             ORDER BY il.label_id)::text[] AS issue_label_ids
+             ORDER BY il.label_id)::text[] AS issue_label_ids,
+       iss.title AS issue_title
 FROM inbox_item i
 JOIN selected_ids selected ON selected.id = i.id
 LEFT JOIN issue iss ON iss.id = i.issue_id
@@ -147,8 +149,11 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
+-- A role this build does not know is no membership (see
+-- GetMemberByUserAndWorkspace), so it is sent nothing.
 WHERE (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
+      AND role IN ('owner', 'admin', 'member', 'guest')
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -266,11 +271,10 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.archived = false
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   -- MUL-8472: private projects the caller cannot see.
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
-      SELECT 1 FROM issue hidden_issue
-      WHERE hidden_issue.id = i.issue_id
-        AND hidden_issue.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
-  ));
+  -- A row without an issue counts as outside any project (see ListInboxItems).
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
+      (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+      '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
 
 -- name: CountUnreadInboxByWorkspace :many
 -- Per-workspace unread inbox counts for a recipient member, matching the
@@ -282,14 +286,15 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
 -- the switcher dot for a workspace whose inbox the user sees as empty
 -- (MUL-3695). Items without an issue group on their own id. The
 -- member join keeps counts scoped to workspaces the user still belongs to,
--- so a stale item left behind in a workspace the user has since left cannot
--- light the dot.
+-- so a stale item left behind in a workspace the user has since left, or holds
+-- a role this build does not know in, cannot light the dot.
 SELECT newest.workspace_id, count(*) AS count
 FROM (
     SELECT DISTINCT ON (i.workspace_id, COALESCE(i.issue_id, i.id))
         i.workspace_id, i.read
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
+        AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE i.recipient_type = 'member'
       AND i.recipient_id = $1
       AND i.archived = false
@@ -307,6 +312,13 @@ FROM (
                 WHERE pm.project_id = private_project.id AND pm.user_id = i.recipient_id
             )
       )
+      -- MUL-9420: a guest counts only issues in its own projects, so nothing
+      -- outside a project and nothing in a project it is not a member of.
+      AND (m.role <> 'guest' OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = i.recipient_id
+          WHERE guest_issue.id = i.issue_id
+      ))
     ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
 ) newest
 WHERE newest.read = false
@@ -440,12 +452,17 @@ RETURNING item.*;
 -- name: ListSnoozedInbox :many
 -- The recipient's snoozed issues, soonest back first (MUL-9333). `updates` is
 -- how many rows arrived while snoozed; `item_id` is the issue's newest row,
--- the one the snooze endpoints take.
+-- the one the snooze endpoints take. `issue_number` builds the identifier the
+-- row links to; `issue_title` and `issue_status` let the row render without
+-- fetching each issue (MUL-10056).
 SELECT g.issue_id::uuid AS issue_id,
        newest.id AS item_id,
        g.snoozed_until::timestamptz AS snoozed_until,
        g.snoozed_at::timestamptz AS snoozed_at,
-       g.updates::bigint AS updates
+       g.updates::bigint AS updates,
+       iss.number AS issue_number,
+       iss.title AS issue_title,
+       iss.status AS issue_status
 FROM (
     SELECT i.issue_id,
            max(i.snoozed_until) AS snoozed_until,
@@ -462,7 +479,7 @@ FROM (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
           SELECT 1 FROM issue hidden_issue
           WHERE hidden_issue.id = i.issue_id
-            AND hidden_issue.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+            AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
       ))
     GROUP BY i.issue_id
 ) g
@@ -477,6 +494,7 @@ JOIN LATERAL (
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT 1
 ) newest ON true
+LEFT JOIN issue iss ON iss.id = g.issue_id
 ORDER BY g.snoozed_until ASC, g.issue_id;
 
 -- name: InboxOverflows :one
@@ -490,8 +508,8 @@ SELECT count(*) > 0 FROM (
     WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3
       AND i.archived = false
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR iss.project_id IS NULL
-           OR NOT (iss.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
     ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
     OFFSET sqlc.arg('keep')::int
     LIMIT 1
@@ -516,8 +534,8 @@ WITH boundary AS MATERIALIZED (
       AND b.recipient_id = sqlc.arg('recipient_id')
       AND b.archived = false
       AND (b.snoozed_until IS NULL OR b.snoozed_until <= now())
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR b_iss.project_id IS NULL
-           OR NOT (b_iss.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(b_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
     ORDER BY GREATEST(b.created_at, b.returned_at) DESC, b.id DESC
     OFFSET sqlc.arg('keep')::int - 1
     LIMIT 1
@@ -529,8 +547,8 @@ WITH boundary AS MATERIALIZED (
       AND o.recipient_id = sqlc.arg('recipient_id')
       AND o.archived = false
       AND (o.snoozed_until IS NULL OR o.snoozed_until <= now())
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR o_iss.project_id IS NULL
-           OR NOT (o_iss.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(o_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
       AND (GREATEST(o.created_at, o.returned_at), o.id) < (boundary.shown_at, boundary.id)
       -- An issue back from a snooze whose newest row does not carry the
       -- return yet (written by an older server, or not normalized) ranks too

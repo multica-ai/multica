@@ -77,6 +77,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
 });
 
 describe("historyIndicesForMenu", () => {
@@ -199,5 +200,50 @@ describe("WindowToolbar history controls", () => {
     act(() => vi.runOnlyPendingTimers());
 
     expect(forward).toHaveFocus();
+  });
+
+  it("collapses the 88px traffic-light clearance when macOS enters fullscreen and restores it on exit", () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "macos" },
+        isFullScreen: () => false,
+        onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+          onFullScreen = cb;
+          return () => {
+            onFullScreen = null;
+          };
+        },
+      },
+    });
+
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+    const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+
+    act(() => onFullScreen?.(true));
+    expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
+
+    act(() => onFullScreen?.(false));
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+  });
+
+  it("omits macOS traffic-light clearance on Windows and Linux", () => {
+    for (const os of ["windows", "linux"] as const) {
+      Object.defineProperty(window, "desktopAPI", {
+        configurable: true,
+        value: {
+          appInfo: { version: "0.14.1", os },
+          isFullScreen: () => false,
+          onFullScreenChanged: () => () => {},
+        },
+      });
+
+      const { unmount } = render(<WindowToolbar />, { wrapper: I18nWrapper });
+      const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+      expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
+      unmount();
+    }
   });
 });

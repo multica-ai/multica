@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -42,6 +43,11 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(scratchHome)
 		os.Exit(1)
 	}
+
+	// Cursor treats the nearest enclosing .git as the project; a stray one
+	// above the temp dir on the machine running the suite must not become the
+	// project of every fixture.
+	execenv.SetCursorProjectRootCeilingForTest(os.TempDir())
 
 	code := m.Run()
 	_ = os.RemoveAll(scratchHome)

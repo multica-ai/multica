@@ -12,6 +12,7 @@ import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { renderWithI18n } from "../../test/i18n";
 import { CommentInput } from "./comment-input";
 import { ReplyInput } from "./reply-input";
+import { replyComposerFocusFor } from "./composer-focus";
 
 /** Shape of ContentEditor's `quickActionMenu` prop, as the composers pass it. */
 type QuickActionMenuProp = {
@@ -30,7 +31,6 @@ vi.mock("@multica/core/auth", () => ({
 const apiUploadFile = vi.hoisted(() => vi.fn());
 const apiListWorkspaces = vi.hoisted(() => vi.fn());
 const apiListQuickActions = vi.hoisted(() => vi.fn());
-const apiRenderQuickAction = vi.hoisted(() => vi.fn());
 const apiGetIssue = vi.hoisted(() => vi.fn());
 const apiListAgents = vi.hoisted(() => vi.fn());
 const apiListSquads = vi.hoisted(() => vi.fn());
@@ -67,13 +67,16 @@ const editorUploadSignal = vi.hoisted(
 // the same or the two records drift apart only in tests.
 let mockUploadIdSeq = 0;
 
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useIsGuest: () => false,
+}));
 vi.mock("@multica/core/api", () => ({
   api: {
     getBaseUrl: () => "https://api.example.test",
     uploadFile: apiUploadFile,
     listWorkspaces: apiListWorkspaces,
     listQuickActions: apiListQuickActions,
-    renderQuickAction: apiRenderQuickAction,
     getIssue: apiGetIssue,
     listAgents: apiListAgents,
     listSquads: apiListSquads,
@@ -315,7 +318,6 @@ beforeEach(() => {
   apiUploadFile.mockReset();
   apiListWorkspaces.mockReset();
   apiListQuickActions.mockReset();
-  apiRenderQuickAction.mockReset();
   apiGetIssue.mockReset().mockResolvedValue({ id: "issue-1", assignee_type: null, assignee_id: null });
   apiListAgents.mockReset().mockResolvedValue([]);
   apiListSquads.mockReset().mockResolvedValue([]);
@@ -468,7 +470,6 @@ describe("quick action `/` menu", () => {
       await waitFor(() => {
         expect(editorQuickActionMenu.last?.getQuickActionContent?.("qa-1")).toBe("Review this issue");
       });
-      expect(apiRenderQuickAction).not.toHaveBeenCalled();
     });
 
     it(`resolves Issue assignee skills in the ${composer.name}`, async () => {
@@ -973,7 +974,7 @@ describe("comment composers", () => {
     });
 
     expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("draft A plus more");
-    // …and the post-send caret policy must stand down with it: the guard left
+    // ...and the post-send caret policy must stand down with it: the guard left
     // the editor holding "draft A plus more", so blurring would yank the caret
     // out of the sentence the user is still writing.
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
@@ -1409,11 +1410,11 @@ describe("comment composers — upload submit gate", () => {
     });
 
     // The LIVE EDITOR received the insert (not just the store — an append the
-    // mounted editor never saw would be erased by its next emit)…
+    // mounted editor never saw would be erased by its next emit)...
     expect(insertMarkdownSpy).toHaveBeenCalledWith(
       expect.stringContaining("https://cdn.example/att-live.png"),
     );
-    // …and the draft body converged through the normal onUpdate pipeline.
+    // ...and the draft body converged through the normal onUpdate pipeline.
     await waitFor(() =>
       expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toContain(
         "https://cdn.example/att-live.png",
@@ -1566,5 +1567,143 @@ describe.each(["reply", "description"])("annotations in %s drafts", (source) => 
     act(() => { useCommentDraftStore.getState().addAnnotation(draftKey, { ...annotation, id: "b", quote: "Another point" }); });
     await act(async () => accept("reply-new"));
     expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(2);
+  });
+});
+
+describe("comment composers — optimistic handoff", () => {
+  it("clears the composer immediately on optimistic submit without waiting for network, while preserving upload gate", async () => {
+    let resolveSubmit!: (id: string) => void;
+    const onSubmit = vi.fn(() => new Promise<string>((resolve) => { resolveSubmit = resolve; }));
+    const onOptimisticSend = vi.fn();
+    const { container } = renderWithProviders(
+      <CommentInput
+        issueId="issue-1"
+        onSubmit={onSubmit}
+        optimistic
+        onOptimisticSend={onOptimisticSend}
+      />,
+    );
+
+    activateComposer("comment-composer-shell");
+    const editor = screen.getByTestId("editor") as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "instant send" } });
+    fireEvent.click(getSubmitButton(container));
+
+    // Clears immediately even while onSubmit promise is still pending
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("instant send", undefined, undefined, undefined));
+    await waitFor(() => expect(editor.value).toBe(""));
+    expect(onOptimisticSend).toHaveBeenCalledTimes(1);
+    expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBeUndefined();
+
+    // Still blocks optimistic submit while an upload is in flight
+    act(() => {
+      useCommentDraftStore.getState().addUpload("new:issue-1", {
+        clientUploadId: "u-gate",
+        status: "uploading",
+        filename: "pending.png",
+        size: 10,
+      });
+    });
+    fireEvent.change(editor, { target: { value: "blocked by upload" } });
+    fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+    await Promise.resolve();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSubmit("comment-1");
+      await Promise.resolve();
+    });
+  });
+
+  it("preserves draft when optimistic CommentInput or ReplyInput onSubmit rejects before enqueueing", async () => {
+    const onSubmitComment = vi.fn().mockResolvedValue(false);
+    const onOptimisticComment = vi.fn();
+    const { container: commentContainer } = renderWithProviders(
+      <CommentInput
+        issueId="issue-1"
+        onSubmit={onSubmitComment}
+        optimistic
+        onOptimisticSend={onOptimisticComment}
+      />,
+    );
+
+    activateComposer("comment-composer-shell");
+    const commentEditor = screen.getByTestId("editor") as HTMLTextAreaElement;
+    fireEvent.change(commentEditor, { target: { value: "keep this comment" } });
+    fireEvent.click(getSubmitButton(commentContainer));
+
+    await waitFor(() => expect(onSubmitComment).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(isSendBlocked(getSubmitButton(commentContainer))).toBe(false));
+    expect(commentEditor.value).toBe("keep this comment");
+    expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("keep this comment");
+    expect(onOptimisticComment).not.toHaveBeenCalled();
+
+    const onSubmitReply = vi.fn().mockResolvedValue(false);
+    const onOptimisticReply = vi.fn();
+    const { container: replyContainer } = renderWithProviders(
+      <ReplyInput
+        issueId="issue-1"
+        parentId="comment-1"
+        draftKey="reply:issue-1:comment-1"
+        avatarType="member"
+        avatarId="user-1"
+        onSubmit={onSubmitReply}
+        optimistic
+        onOptimisticSend={onOptimisticReply}
+      />,
+    );
+
+    const replyShell = replyContainer.querySelector("[data-testid='reply-composer-shell']")!;
+    fireEvent.click(replyShell);
+    const replyEditor = replyContainer.querySelector("[data-testid='editor']") as HTMLTextAreaElement;
+    fireEvent.change(replyEditor, { target: { value: "keep this reply" } });
+    fireEvent.click(getSubmitButton(replyContainer));
+
+    await waitFor(() => expect(onSubmitReply).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(isSendBlocked(getSubmitButton(replyContainer))).toBe(false));
+    expect(replyEditor.value).toBe("keep this reply");
+    expect(useCommentDraftStore.getState().getDraft("reply:issue-1:comment-1")).toBe("keep this reply");
+    expect(onOptimisticReply).not.toHaveBeenCalled();
+  });
+
+  it("restores external failed reply draft into mounted ReplyInput and focuses via replyComposerFocusFor", async () => {
+    let resolveSubmit!: (id: string) => void;
+    const onSubmit = vi.fn(() => new Promise<string>((resolve) => { resolveSubmit = resolve; }));
+    const draftKey = "reply:issue-1:comment-1" as const;
+    const { container } = renderWithProviders(
+      <ReplyInput
+        issueId="issue-1"
+        parentId="comment-1"
+        draftKey={draftKey}
+        avatarType="member"
+        avatarId="user-1"
+        onSubmit={onSubmit}
+        optimistic
+      />,
+    );
+
+    // Send optimistically -> clears editor & draft
+    activateComposer("reply-composer-shell");
+    const editor = screen.getByTestId("editor") as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "failed reply body" } });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(editor.value).toBe(""));
+    expect(useCommentDraftStore.getState().getDraft(draftKey)).toBeUndefined();
+
+    // Simulate clicking "Edit" on the failed pending reply bubble
+    const focusedBefore = focusCalls.focused;
+    act(() => {
+      useCommentDraftStore.getState().setDraft(draftKey, "failed reply body");
+      replyComposerFocusFor(draftKey)?.();
+    });
+
+    await waitFor(() => expect(editor.value).toBe("failed reply body"));
+    expect(isSendBlocked(getSubmitButton(container))).toBe(false);
+    expect(focusCalls.focused).toBeGreaterThan(focusedBefore);
+
+    await act(async () => {
+      resolveSubmit("reply-1");
+      await Promise.resolve();
+    });
   });
 });

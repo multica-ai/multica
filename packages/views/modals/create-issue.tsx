@@ -57,11 +57,11 @@ import { useIssueCreateUploads } from "./use-issue-create-uploads";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, AssigneePicker, StartDatePicker, DueDatePicker, LabelPicker } from "../issues/components";
+import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
-import { useIssueTriggerPreview } from "../issues/hooks/use-issue-trigger-preview";
-import { useActorName } from "@multica/core/workspace/hooks";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { CreateRunHint } from "../issues/components/create-run-hint";
+import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
@@ -100,6 +100,7 @@ import {
 } from "../issues/components/pickers/custom-property-picker";
 import { IssuePickerModal } from "./issue-picker-modal";
 import { useT } from "../i18n";
+import { StorageLimitNotice, storageLimitRefusal, type StorageLimitRefusal } from "../billing/storage-limit-notice";
 import { SourceContextPreviewCard, useSourceContextFailureMessage } from "./source-context-preview";
 import { CopyParentFields } from "./copy-parent-fields";
 
@@ -108,96 +109,6 @@ import { CopyParentFields } from "./copy-parent-fields";
 // CreateIssueDialog so mode switching swaps only the inner panel without
 // remounting the Dialog Root (no overlay flash). `onSwitchMode` flips the
 // shell's local mode state.
-
-// CreateRunHint is the create modal's passive pre-trigger label (MUL-3375 §4):
-// whether saving will start a run, driven by the unified backend predicate
-// (preview, isCreate) — never a frontend guess. No dialog, no blocking.
-//
-// Visually it borrows the comment header's avatar+text line, minus the
-// interactivity — purely a caption, never a link/hover-card. It renders its own
-// reveal band (a grid 0fr→1fr collapse) so it sits on a dedicated row above the
-// property toolbar without reflowing anything: collapsed it is 0px (the flex-1
-// editor absorbs the delta), and it expands only once the predicate resolves,
-// animating straight to the correct copy.
-function CreateRunHint({
-  assigneeType,
-  assigneeId,
-  status,
-}: {
-  assigneeType?: IssueAssigneeType;
-  assigneeId?: string;
-  status: IssueStatus;
-}) {
-  const { t } = useT("modals");
-  const { getActorName } = useActorName();
-  const isAgentLike = assigneeType === "agent" || assigneeType === "squad";
-  const preview = useIssueTriggerPreview({
-    isCreate: true,
-    assigneeType: assigneeType ?? null,
-    assigneeId: assigneeId ?? null,
-    status,
-    enabled: isAgentLike && !!assigneeId,
-  });
-
-  // Reveal only after the predicate resolves so the band animates to the final
-  // copy instead of flashing "parked" before the run preview lands.
-  const ready = isAgentLike && !!assigneeId && !preview.isLoading;
-  const willStart = preview.totalCount > 0;
-  const isSquad = assigneeType === "squad";
-  const triggerAgentId = preview.triggers[0]?.agent_id ?? assigneeId;
-
-  // Avatar + copy mirror the flow. A squad doesn't "work" — its leader
-  // evaluates and delegates — so the squad path keeps the squad as the subject
-  // (avatar + name) and uses the leader-delegates copy. A single agent picks
-  // the issue up directly; a parked issue shows whoever it was assigned to.
-  let avatarType: string;
-  let avatarId: string | undefined;
-  let text: string;
-  if (!willStart) {
-    avatarType = assigneeType ?? "agent";
-    avatarId = assigneeId;
-    text = t(($) => $.run_confirm.create_parked);
-  } else if (isSquad) {
-    avatarType = "squad";
-    avatarId = assigneeId;
-    text = t(($) => $.run_confirm.create_will_start_squad, {
-      name: getActorName("squad", assigneeId ?? ""),
-    });
-  } else {
-    avatarType = "agent";
-    avatarId = triggerAgentId;
-    text = t(($) => $.run_confirm.create_will_start, {
-      name: getActorName("agent", triggerAgentId ?? assigneeId ?? ""),
-    });
-  }
-
-  return (
-    <div
-      className={cn(
-        "grid shrink-0 transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
-        ready ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
-      )}
-      aria-hidden={!ready}
-    >
-      <div className="overflow-hidden">
-        <div
-          aria-live="polite"
-          className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground"
-        >
-          {avatarId && (
-            <ActorAvatar
-              actorType={avatarType}
-              actorId={avatarId}
-              size="sm"
-              profileLink={false}
-            />
-          )}
-          <span className="truncate">{text}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Names who a new issue will be handed to when its project's workflow starts
@@ -212,12 +123,34 @@ function WorkflowHandoffHint({ projectId, status }: { projectId?: string; status
   const handlerLabel = useStepHandlerLabel(project);
   const step = workflowStep(workflow, status);
   const label = handlerLabel(step);
-  if (!label) return null;
   const actor = stepHandlerActor(step, project);
+  const ready = Boolean(label);
+  const [shown, setShown] = useState<{ label: string; actor: ReturnType<typeof stepHandlerActor> } | null>(
+    label ? { label, actor } : null,
+  );
+  if (
+    label &&
+    (shown?.label !== label ||
+      shown.actor?.id !== actor?.id ||
+      shown.actor?.type !== actor?.type)
+  ) {
+    setShown({ label, actor });
+  }
+  if (!shown) return null;
   return (
-    <div aria-live="polite" className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground">
-      {actor && <ActorAvatar actorType={actor.type} actorId={actor.id} size="sm" profileLink={false} />}
-      <span className="truncate">{t(($) => $.workflows.create_handoff_hint, { name: label })}</span>
+    <div
+      className={cn(
+        "grid shrink-0 transition-[grid-template-rows,opacity] duration-200 ease-ui-out motion-reduce:transition-none",
+        ready ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+      )}
+      aria-hidden={!ready}
+    >
+      <div className="overflow-hidden">
+        <div aria-live="polite" className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground">
+          {shown.actor && <ActorAvatar actorType={shown.actor.type} actorId={shown.actor.id} size="sm" profileLink={false} />}
+          <span className="truncate">{t(($) => $.workflows.create_handoff_hint, { name: shown.label })}</span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -258,7 +191,11 @@ export function ManualCreatePanel({
   const onSourceContextExpandedChange = data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined;
   const sourceContextFailureMessage = useSourceContextFailureMessage();
 
-  const draft = useIssueDraftStore((s) => s.draft);
+  // Read once, not subscribed: the draft only seeds this form's local state
+  // and the editors' initial text. A subscription re-rendered the whole form
+  // on every title input event (IME composition updates included), which made
+  // typing lag on slower machines (MUL-10485).
+  const [draft] = useState(() => useIssueDraftStore.getState().draft);
   const setManual = useIssueDraftStore((s) => s.setManual);
   const setShared = useIssueDraftStore((s) => s.setShared);
   const setAgent = useIssueDraftStore((s) => s.setAgent);
@@ -272,7 +209,11 @@ export function ManualCreatePanel({
   const manualFields = useIssueCreateSettingsStore((s) => s.manualCreateFields);
 
   const sendShortcut = useShortcut("send");
-  const [title, setTitle] = useState(draft.manual.title);
+  // The title editor owns its text. The form keeps the latest value in a ref
+  // and re-renders only when the title flips between empty and non-empty.
+  const titleRef = useRef(draft.manual.title);
+  const [hasTitle, setHasTitle] = useState(() => draft.manual.title.trim() !== "");
+  const [titleSeed, setTitleSeed] = useState(draft.manual.title);
   const [formResetKey, setFormResetKey] = useState(0);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
@@ -301,6 +242,9 @@ export function ManualCreatePanel({
     return draft.manual.assigneeId;
   });
   const [assigneeCleared, setAssigneeCleared] = useState(data?.manual_assignee_cleared === true);
+  const recordAssigneePick = useRecordAssigneePick();
+  // The draft's pending hand pick that the request in flight submits.
+  const submittedPickRef = useRef<IssueCreateDraft["manual"]["assigneePick"]>(undefined);
   const [startDate, setStartDate] = useState<string | null>(draft.manual.startDate);
   const [dueDate, setDueDate] = useState<string | null>(
     (data?.due_date as string | undefined) ?? draft.shared.dueDate,
@@ -405,17 +349,30 @@ export function ManualCreatePanel({
     attachments: draftAttachments,
     handleUpload,
     gate,
+    storageRefusal,
+    dismissStorageRefusal,
   } = useIssueCreateUploads("manual", uploadGate, descEditorRef);
+  const [storageCopyRefusal, setStorageCopyRefusal] = useState<StorageLimitRefusal | null>(null);
 
   // Sync field changes to the draft store — manual-only fields to the manual
   // slot, project / priority / due date to the shared slot.
-  const updateTitle = (v: string) => { setTitle(v); setManual({ title: v }); };
+  const updateTitle = (v: string) => {
+    titleRef.current = v;
+    setHasTitle(v.trim() !== "");
+    setManual({ title: v });
+  };
   const updateStatus = (v: IssueStatus) => { setStatus(v); setManual({ status: v }); };
   const updatePriority = (v: IssuePriority) => { setPriority(v); setShared({ priority: v }); };
   const updateAssignee = (type?: IssueAssigneeType, id?: string) => {
+    // Re-picking the current assignee is not a new pick; clearing drops it.
+    const changed = type !== assigneeType || id !== assigneeId;
     setAssigneeType(type); setAssigneeId(id);
     setAssigneeCleared(!id);
-    setManual({ assigneeType: type, assigneeId: id });
+    setManual({
+      assigneeType: type,
+      assigneeId: id,
+      ...(changed ? { assigneePick: type && id ? { type, id } : undefined } : {}),
+    });
   };
   const updateProject = (id?: string) => { setProjectId(id); setShared({ projectId: id }); };
   const updateParent = (id?: string) => {
@@ -463,7 +420,9 @@ export function ManualCreatePanel({
   const updateIssueMutation = useUpdateIssue();
   const attachLabelMutation = useAttachLabelToIssue();
   const resetForNextIssue = () => {
-    setTitle("");
+    titleRef.current = "";
+    setHasTitle(false);
+    setTitleSeed("");
     setStatus(status);
     setPriority("none");
     setStartDate(null);
@@ -534,7 +493,7 @@ export function ManualCreatePanel({
   const composer = useComposerSubmit({
     editorRef: descEditorRef,
     uploadGate: gate,
-    normalize: () => title.trim(),
+    normalize: () => titleRef.current.trim(),
     onSubmit: async (): Promise<boolean> => {
       setUnavailablePropertyRemoved(false);
       // Flush the description editor's pending debounce into the store BEFORE
@@ -543,6 +502,13 @@ export function ManualCreatePanel({
       const pendingDesc = descEditorRef.current?.flushPendingUpdate?.();
       if (pendingDesc != null) setManual({ description: pendingDesc });
       submittedDraftRef.current = useIssueDraftStore.getState().draft;
+      // Only a hand pick of the submitted assignee feeds the picker's
+      // ranking; a prefilled or remembered assignee never matches one.
+      const pendingPick = submittedDraftRef.current.manual.assigneePick;
+      submittedPickRef.current =
+        pendingPick?.type === assigneeType && pendingPick?.id === assigneeId
+          ? pendingPick
+          : undefined;
       try {
       const description = descEditorRef.current?.getMarkdown()?.trim() || undefined;
       const activeAttachmentIds = draftAttachments
@@ -556,7 +522,7 @@ export function ManualCreatePanel({
             mode: "manual",
             capture_token: sourcePreview.capture_token,
             issue: {
-              title: title.trim(),
+              title: titleRef.current.trim(),
               description,
               status,
               priority,
@@ -574,7 +540,7 @@ export function ManualCreatePanel({
         });
       } else {
         issue = await createIssueMutation.mutateAsync({
-          title: title.trim(),
+          title: titleRef.current.trim(),
           description,
           status,
           priority,
@@ -657,14 +623,22 @@ export function ManualCreatePanel({
         }
       }
 
+      // Notify callers that opened the dialog from an inline surface (e.g. a
+      // Doc task item or text selection) so they can write the new issue chip
+      // back to the source location.
+      const onCreated = data?.on_created;
+      if (typeof onCreated === "function") {
+        (onCreated as (created: Issue) => void)(issue);
+      }
+
       // The old post-create "agent paused in Backlog" blocking panel is gone —
       // a passive inline hint now warns before submit (MUL-3375). The draft
       // reset + close/keep-open happens in onAccepted once we report success.
       {
         toast.custom((toastId) => (
-          <div className="bg-popover text-popover-foreground border rounded-lg shadow-lg p-4 w-[360px]">
+          <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
             <div className="flex items-center gap-2 mb-2">
-              <div className="flex items-center justify-center size-5 rounded-full bg-emerald-500/15 text-emerald-500">
+              <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success">
                 <Check className="size-3" />
               </div>
               <span className="text-body font-medium">{t(($) => $.create_issue.toast_created)}</span>
@@ -686,7 +660,7 @@ export function ManualCreatePanel({
               type="button"
               className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
               onClick={() => {
-                router.push(p.issueDetail(issue.id));
+                router.push(p.issueDetail(issueRouteRef(issue)));
                 toast.dismiss(toastId);
               }}
             >
@@ -697,6 +671,13 @@ export function ManualCreatePanel({
       }
       return true;
     } catch (err) {
+      // A sub-issue copies its source attachments; a full workspace refuses
+      // that before creating anything (MUL-9489).
+      const copyRefusal = anchorCommentId ? storageLimitRefusal(err, "") : null;
+      if (copyRefusal) {
+        if (mountedRef.current) setStorageCopyRefusal({ ...copyRefusal, kind: "copy" });
+        return false;
+      }
       const sourceCode = err instanceof ApiError && err.body && typeof err.body === "object"
         ? (err.body as { code?: unknown }).code
         : undefined;
@@ -772,9 +753,9 @@ export function ManualCreatePanel({
         if (dup) {
           toast.custom(
             (toastId) => (
-              <div className="bg-popover text-popover-foreground border rounded-lg shadow-lg p-4 w-[360px]">
+              <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="flex items-center justify-center size-5 rounded-full bg-amber-500/15 text-amber-500">
+                  <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
                     <AlertTriangle className="size-3" />
                   </div>
                   <span className="text-body font-medium">
@@ -790,7 +771,7 @@ export function ManualCreatePanel({
                   type="button"
                   className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
                   onClick={() => {
-                    router.push(p.issueDetail(dup.issue.id));
+                    router.push(p.issueDetail(issueRouteRef(dup.issue)));
                     toast.dismiss(toastId);
                   }}
                 >
@@ -812,6 +793,9 @@ export function ManualCreatePanel({
     }
   },
     onAccepted: () => {
+      const pick = submittedPickRef.current;
+      if (pick) recordAssigneePick(pick.type, pick.id);
+      submittedPickRef.current = undefined;
       // Only the assignee persists across independent create sessions.
       setLastAssignee(assigneeType, assigneeId);
       setLastMode("manual");
@@ -826,6 +810,11 @@ export function ManualCreatePanel({
       const untouched =
         useIssueDraftStore.getState().draft === submittedDraftRef.current;
       if (untouched) clearDraft();
+      // A kept draft must not count the same pick again on its next create;
+      // a newer pick made during the request stays.
+      else if (pick && useIssueDraftStore.getState().draft.manual.assigneePick === pick) {
+        setManual({ assigneePick: undefined });
+      }
       if (!mountedRef.current || !untouched) return;
       if (keepOpen) {
         resetForNextIssue();
@@ -841,7 +830,7 @@ export function ManualCreatePanel({
   // there).
   const handleSubmit = () => {
     if (anchorCommentId && !sourcePreview) return;
-    if (!title.trim()) {
+    if (!titleRef.current.trim()) {
       titleEditorRef.current?.focus();
       return;
     }
@@ -870,14 +859,15 @@ export function ManualCreatePanel({
     // otherwise drop it.
     setShared({ projectId, priority, dueDate });
     setManual({ assigneeType, assigneeId });
-    const existingPrompt = draft.agent.prompt;
+    const agentDraft = useIssueDraftStore.getState().draft.agent;
+    const existingPrompt = agentDraft.prompt;
     if (!existingPrompt.trim()) {
       const desc = descEditorRef.current?.getMarkdown()?.trim() ?? "";
-      const seeded = [title.trim(), desc].filter(Boolean).join("\n\n");
+      const seeded = [titleRef.current.trim(), desc].filter(Boolean).join("\n\n");
       if (seeded) setAgent({ prompt: seeded });
     }
     if (
-      !draft.agent.actorId &&
+      !agentDraft.actorId &&
       assigneeId &&
       (assigneeType === "agent" || assigneeType === "squad")
     ) {
@@ -909,7 +899,7 @@ export function ManualCreatePanel({
         ? "uploading"
         : anchorCommentId && !sourcePreview
           ? "source_unavailable"
-          : !title.trim()
+          : !hasTitle
             ? "missing_title"
             : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
@@ -949,7 +939,6 @@ export function ManualCreatePanel({
               shortcut={sendShortcut}
               decorative
               className="ml-1 max-sm:hidden"
-              keyClassName="border-background/30 bg-background/15 text-primary-foreground shadow-none"
             />
           ) : null}
         </>
@@ -1030,7 +1019,7 @@ export function ManualCreatePanel({
                 key={formResetKey}
                 ref={titleEditorRef}
                 autoFocus
-                defaultValue={draft.manual.title}
+                defaultValue={titleSeed}
                 placeholder={t(($) => $.create_issue.title_placeholder)}
                 className="text-title font-semibold"
                 onChange={(v) => updateTitle(v)}
@@ -1050,6 +1039,8 @@ export function ManualCreatePanel({
                 ref={descEditorRef}
                 defaultValue={draft.manual.description}
                 placeholder={t(($) => $.create_issue.description_placeholder)}
+                enableSlashCommands
+                slashCommandMode="blocks"
                 onUpdate={(md) => setManual({ description: md })}
                 onSubmit={handleSubmit}
                 onUploadFile={handleUpload}
@@ -1059,6 +1050,21 @@ export function ManualCreatePanel({
               />
               {descDragOver && <FileDropOverlay />}
             </div>
+
+            {storageRefusal && (
+              <StorageLimitNotice
+                refusal={storageRefusal}
+                onDismiss={dismissStorageRefusal}
+                className="mx-5 mb-2"
+              />
+            )}
+            {storageCopyRefusal && (
+              <StorageLimitNotice
+                refusal={storageCopyRefusal}
+                onDismiss={() => setStorageCopyRefusal(null)}
+                className="mx-5 mb-2"
+              />
+            )}
 
             {anchorCommentId && (
               <SourceContextPreviewCard
@@ -1120,6 +1126,7 @@ export function ManualCreatePanel({
                     u.assignee_type ?? undefined,
                     u.assignee_id ?? undefined,
                   )}
+                  recordPicks={false}
                   triggerRender={<PillButton />}
                   tooltip={tIssues(($) => $.detail.prop_assignee)}
                   align="start"
@@ -1557,7 +1564,7 @@ export function manualDialogContentClass(isExpanded: boolean) {
   return cn(
     "p-0 gap-0 flex flex-col overflow-hidden",
     "!top-1/2 !left-1/2 !-translate-x-1/2",
-    "!transition-all !duration-300 !ease-out",
+    "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
     // Phone gutter — see the matching note in create-issue-dialog.tsx: the
     // `!important` widths below also override DialogContent's
     // `max-w-[calc(100%-2rem)]`, leaving the card edge to edge on a phone
@@ -1575,15 +1582,17 @@ export function manualDialogContentClass(isExpanded: boolean) {
 // import this module's modal version. Equivalent runtime behavior to the
 // pre-refactor component when used standalone.
 import { Dialog as DialogRoot } from "@multica/ui/components/ui/dialog";
+import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 export function CreateIssueModal(props: {
   onClose: () => void;
   data?: Record<string, unknown> | null;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const finalFocus = useDialogReturnFocus(true);
   return (
     <DialogRoot open onOpenChange={(v) => { if (!v) props.onClose(); }}>
       <DialogContent
-        finalFocus={false}
+        finalFocus={finalFocus}
         showCloseButton={false}
         className={manualDialogContentClass(isExpanded)}
       >

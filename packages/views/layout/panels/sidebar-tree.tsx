@@ -1,14 +1,14 @@
 "use client";
 
-import { forwardRef, memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, memo, useLayoutEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, ChevronUp, Lock } from "@multica/ui/icons";
+import { Bell, ChevronDown, ChevronRight, ChevronUp, Clock3, Lock } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
-import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueStatusCategory } from "@multica/core/issues";
 import { issueDetailOptions, sidebarIssuesOptions } from "@multica/core/issues/queries";
@@ -16,20 +16,21 @@ import { SIDEBAR_FIRST_PAGE, SIDEBAR_PAGE_STEP, type SidebarIssuesRequest } from
 import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { issueUnreadTarget, useIssueUnread } from "@multica/core/issues/unread";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { AgentTask, Issue, IssueUnread } from "@multica/core/types";
-import { AppLink } from "../../navigation";
+import type { Issue, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
+import { AppLink, useWarmRoute } from "../../navigation";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { StatusPicker } from "../../issues/components/pickers/status-picker";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useIssueActions } from "../../issues/actions/use-issue-actions";
-import { selectIssueTasks } from "../../issues/surface/activity";
+import { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup } from "../../issues/surface/use-issue-agent-state";
+import { useWakeupText } from "../../issues/components/wakeup-presentation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { DeferredPopup } from "../../common/deferred-popup";
 import { useT, useTimeAgo } from "../../i18n";
-import { PANEL_ROW_CLASS, panelRowAnchor, panelRowStateClass } from "../panel-nav";
+import { PANEL_ROW_CLASS, panelRowAnchor, panelRowStateClass, usePanelDisclosureSettled } from "../panel-nav";
 
 /** A working agent's issue title: dimmer at rest and a wider highlight than
  *  the default shimmer, so the sweep reads at sidebar size. */
@@ -37,7 +38,7 @@ export const SIDEBAR_SHIMMER_CLASS =
   "[--shimmer-text-base:var(--faint-foreground)] [--shimmer-text-spread:22%]";
 
 export const TREE_ROW_BUTTON_CLASS =
-  "relative z-10 flex size-5 shrink-0 items-center justify-center rounded-md outline-none transition-[color,opacity] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring";
+  "relative z-10 flex size-5 shrink-0 items-center justify-center rounded-md outline-none transition-[color,opacity] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
 
 interface TreeRowProps extends React.ComponentProps<"div"> {
   href: string;
@@ -265,7 +266,7 @@ export function PrivateProjectLock() {
 /** Issues under an expanded row sit flush and a step smaller than the rows
  *  around them, so a group reads as one block. */
 const TREE_CHILD_ROW_CLASS =
-  "flex min-h-[26px] w-full items-center gap-2 rounded-lg px-2 py-[3px] text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-ring";
+  "flex min-h-[26px] w-full items-center gap-2 rounded-lg px-2 py-[3px] text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
 
 /** An issue row whose context menu is open stays lit as if hovered. The
  *  selected row keeps its own fill. */
@@ -343,6 +344,7 @@ export function SidebarIssueList({
     placeholderData: keepPreviousData,
   });
   const listed = params ? (query.data?.issues ?? EMPTY_ISSUES) : EMPTY_ISSUES;
+  useWarmRoute("issue", listed[0] ? p.issueDetail(issueRouteRef(listed[0])) : null);
   const total = params ? (query.data?.total ?? 0) : 0;
   // The list no longer carries a kept issue; the detail cache follows its
   // edits, and dropping it on delete ends the keep.
@@ -362,6 +364,7 @@ export function SidebarIssueList({
   const locating = useSidebarTreeStore(
     (s) => !!activeIssueId && s.locate?.source === source && s.locate.issueId === activeIssueId,
   );
+  const settled = usePanelDisclosureSettled();
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowLeft") return;
@@ -391,10 +394,14 @@ export function SidebarIssueList({
           )}
         </li>
       ) : params === undefined || (params && query.isPending) ? (
-        <li className="flex h-[26px] items-center gap-2 px-2">
-          <div className="size-3 shrink-0 rounded-full bg-muted" />
-          <div className="h-3 w-24 rounded-xs bg-muted" />
-        </li>
+        <>
+          {["w-28", "w-20", "w-24"].map((widthClass, i) => (
+            <li key={i} className="flex h-[26px] items-center gap-2 px-2">
+              <Skeleton className="size-3 shrink-0 rounded-full" />
+              <Skeleton className={cn("h-3", widthClass)} />
+            </li>
+          ))}
+        </>
       ) : query.isError || issues.length === 0 ? (
         <li className="flex h-[26px] items-center px-2 text-caption text-faint-foreground">
           {query.isError
@@ -408,9 +415,9 @@ export function SidebarIssueList({
               <SidebarIssueRow
                 wsId={wsId}
                 issue={issue}
-                href={p.issueDetail(issue.id)}
+                href={p.issueDetail(issueRouteRef(issue))}
                 active={issue.id === activeIssueId}
-                locating={locating && issue.id === activeIssueId}
+                locating={locating && settled && issue.id === activeIssueId}
                 statusColor={statusCatalog.colorOf(issue.status)}
                 statusIcon={statusCatalog.iconOf(issue.status)}
                 statusLabel={statusLabel(issue.status)}
@@ -449,28 +456,44 @@ export function SidebarIssueList({
   );
 }
 
-type IssueAgentState = { running: boolean; agentIds: string[] } | null;
+export { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup };
 
-/** The agents running on an issue, or queued for it when none is running yet. */
-export function useIssueAgentState(wsId: string, issueId: string): IssueAgentState {
-  const select = useCallback(
-    (snapshot: AgentTask[]): IssueAgentState => {
-      const { running, queued } = selectIssueTasks(snapshot, issueId);
-      const tasks = running.length > 0 ? running : queued;
-      if (tasks.length === 0) return null;
-      return { running: running.length > 0, agentIds: [...new Set(tasks.map((task) => task.agent_id))] };
-    },
-    [issueId],
+/** An issue waiting on an active one-shot continuation wakeup (e.g. waiting
+ *  for CI) stays in a quiet working/waiting state instead of lighting the
+ *  unread dot (MUL-10815). */
+export function IssueWaitingBadge({ wsId, wakeup }: { wsId?: string; wakeup: IssueWakeupSummaryRow }) {
+  const text = useWakeupText(wsId);
+  const label = text.waiting(wakeup);
+  const Icon = wakeup.kind === "event" ? Bell : Clock3;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={label}
+            className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+          >
+            <Icon className="size-3" aria-hidden="true" />
+          </span>
+        }
+      />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
-  const { data = null } = useQuery({ ...agentTaskSnapshotOptions(wsId), select });
-  return data;
 }
 
 export function IssueAgentBadge({ agents }: { agents: NonNullable<IssueAgentState> }) {
   const { t } = useT("issues");
   return (
     <>
-      <AgentAvatarStack agentIds={agents.agentIds} size="xs" max={2} opacity={agents.running ? "full" : "half"} />
+      <AgentAvatarStack
+        agentIds={agents.agentIds}
+        actors={agents.actors}
+        size="xs"
+        max={2}
+        opacity={agents.running ? "full" : "half"}
+      />
       <span className="sr-only">
         {agents.running
           ? t(($) => $.agent_activity.status_running)
@@ -517,7 +540,7 @@ export function SidebarIssueStatus({
       aria-label={label}
       // A pinned row is draggable; pressing its icon must not pick it up.
       onPointerDown={(event) => event.stopPropagation()}
-      className="relative z-10 -m-1 flex shrink-0 items-center justify-center rounded-md p-1 outline-none transition-colors hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-ring data-popup-open:bg-surface-selected"
+      className="relative z-10 -m-1 flex shrink-0 items-center justify-center rounded-md p-1 outline-none transition-colors hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-surface-selected"
     />
   );
   return (
@@ -617,7 +640,9 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
   onKeyDown: (event: React.KeyboardEvent) => void;
 }) {
   const agents = useIssueAgentState(wsId, issue.id);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
   const unread = useIssueUnread(wsId, issue.id);
+  const inFlight = Boolean(agents || waitingWakeup);
   const rowRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!locating) return;
@@ -642,17 +667,24 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
         <AppLink
           href={unreadIssueHref(href, unread)}
           newTabTitle={issue.title}
+          data-issue-id={issue.id}
           aria-current={active ? "page" : undefined}
           onKeyDown={onKeyDown}
           className={ISSUE_ROW_LINK_CLASS}
         >
           <ShimmerText
             active={!!agents?.running}
-            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, !agents && unread && "text-foreground")}
+            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, !inFlight && unread && "text-foreground")}
           >
             {issue.title}
           </ShimmerText>
-          {agents ? <IssueAgentBadge agents={agents} /> : unread && <IssueUnreadDot unread={unread} />}
+          {agents ? (
+            <IssueAgentBadge agents={agents} />
+          ) : waitingWakeup ? (
+            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
+          ) : (
+            unread && <IssueUnreadDot unread={unread} />
+          )}
         </AppLink>
       </div>
     </IssueActionsContextMenu>

@@ -1,18 +1,20 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Clock, FileText, Layers, Loader2, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
+import { Clock, FileText, Layers, Loader2, Lock, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
+import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
-import { paths, useWorkspacePaths } from "@multica/core/paths";
+import { paths, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { InboxWorkspaceUnread } from "@multica/core/types";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
+import { useIsGuest } from "@multica/core/permissions";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../common/actor-avatar";
 import { BUILTIN_VIEW_ICON, useBuiltinViewNavigation } from "../issue-views/builtin-views";
@@ -63,6 +65,8 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
   const p = useWorkspacePaths();
   const { data: unreadSummary = EMPTY_UNREAD_SUMMARY } = useQuery(inboxUnreadSummaryOptions());
   const unreadWsIds = unreadWorkspaceIds(unreadSummary);
+  // A guest (MUL-9420) can neither create issues, assign them nor hand work to an agent.
+  const guest = useIsGuest(useWorkspaceId());
   const { server, partitioned, objects, text } = model;
   const query = text;
 
@@ -104,7 +108,10 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
                 data-type="page"
                 key={page.key}
                 value={`page:${page.key}`}
-                onSelect={() => palette.navigate(p[page.key]())}
+                onSelect={() => {
+                  useCommandFrecencyStore.getState().recordUse(`page:${page.key}`);
+                  palette.navigate(p[page.key]());
+                }}
                 className={ROW_CLASS}
               >
                 <PageIcon className={ROW_ICON_CLASS} />
@@ -272,7 +279,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
               issue={issue}
               query={server.results.query}
               disabled={server.stale}
-              onSelect={() => palette.navigate(p.issueDetail(issue.id))}
+              onSelect={() => palette.navigate(p.issueDetail(issueRouteRef(issue)))}
             />
           ))}
         </PaletteGroup>
@@ -350,19 +357,33 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
       score: objects.docs[0]!.score,
       node: (
         <PaletteGroup key="docs" heading={t(($) => $.groups.docs)}>
-          {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => (
-            <ObjectRow
-              key={doc.id}
-              disabled={stale}
-              value={`doc:${doc.id}`}
-              icon={<FileText className={ROW_ICON_CLASS} />}
-              title={doc.title || t(($) => $.untitled_doc)}
-              query={query}
-              // A content hit says why it matched; a title hit says where it lives.
-              detail={snippet ? stripMentionMarkdown(snippet) : (folder ?? undefined)}
-              onSelect={() => palette.navigate(p.docDetail(doc.id))}
-            />
-          ))}
+          {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => {
+            const isPrivate = doc.visibility === "private";
+            const textDetail = snippet ? stripMentionMarkdown(snippet) : (folder ?? undefined);
+            return (
+              <ObjectRow
+                key={doc.id}
+                disabled={stale}
+                value={`doc:${doc.id}`}
+                prefetchDocId={doc.id}
+                icon={<FileText className={ROW_ICON_CLASS} />}
+                title={doc.title || t(($) => $.untitled_doc)}
+                query={query}
+                // A content hit says why it matched; a title hit says where it lives.
+                detail={
+                  isPrivate ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Lock className="size-3 shrink-0 text-faint-foreground" />
+                      {textDetail ? <span className="truncate">{textDetail}</span> : null}
+                    </span>
+                  ) : (
+                    textDetail
+                  )
+                }
+                onSelect={() => palette.navigate(p.docDetail(doc.id))}
+              />
+            );
+          })}
         </PaletteGroup>
       ),
     });
@@ -409,7 +430,14 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
 
   return (
     <>
-      {best && <BestMatchGroups best={best} query={query} target={model.primaryIssueTarget} />}
+      {best && (
+        <BestMatchGroups
+          best={best}
+          query={query}
+          target={guest ? null : model.primaryIssueTarget}
+          canCreateIssue={!guest}
+        />
+      )}
       {groups.map((group) => group.node)}
       {partitioned.hasCancelled && (
         <PaletteGroup heading={t(($) => $.groups.cancelled)}>
@@ -428,7 +456,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
               issue={issue}
               query={server.results.query}
               disabled={server.stale}
-              onSelect={() => palette.navigate(p.issueDetail(issue.id))}
+              onSelect={() => palette.navigate(p.issueDetail(issueRouteRef(issue)))}
             />
           ))}
         </PaletteGroup>
@@ -447,7 +475,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
       {!server.isLoading && nothing && (
         <div className="py-10 text-center text-body text-muted-foreground">{t(($) => $.empty.no_results)}</div>
       )}
-      {model.handToAgent && <HandToAgentRow seed={model.handToAgent} disabled={server.stale} />}
+      {model.handToAgent && !guest && <HandToAgentRow seed={model.handToAgent} disabled={server.stale} />}
     </>
   );
 }
@@ -508,7 +536,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
   const { t } = useT("search");
   const palette = usePalette();
   return (
-    <div className="px-2 py-1">
+    <div className="px-1.5 py-1">
       <CommandPrimitive.Item
         data-mc="palette-item"
         data-type="command"
@@ -523,7 +551,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
         }}
         className={ROW_CLASS}
       >
-        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand")} />
+        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand group-data-selected/row:text-brand")} />
         <span className="min-w-0 flex-1 truncate">{t(($) => $.delegate.row, { prompt: seed.prompt })}</span>
         <RowHint>{t(($) => $.delegate.hint)}</RowHint>
       </CommandPrimitive.Item>
@@ -534,7 +562,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
 function LoadingRow() {
   return (
     <div className="flex items-center justify-center py-10">
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      <Loader2 className="size-5 animate-spin motion-reduce:animate-none text-muted-foreground" />
     </div>
   );
 }
@@ -543,10 +571,12 @@ function BestMatchGroups({
   best,
   query,
   target,
+  canCreateIssue,
 }: {
   best: BestMatch;
   query: string;
   target: IssueTarget | null;
+  canCreateIssue: boolean;
 }) {
   const { t } = useT("search");
   const palette = usePalette();
@@ -603,7 +633,7 @@ function BestMatchGroups({
         trailing={<RowHint>{t(($) => $.types.squad)}</RowHint>}
       />
     );
-    if (best.entry.runnable && target && subject) {
+    if (best.entry.assignable && target && subject) {
       actions.push({
         id: "assign",
         label: t(($) => $.best.assign, { subject, name: squad.name }),
@@ -641,7 +671,7 @@ function BestMatchGroups({
         trailing={<RowHint>{t(($) => $.types.project)}</RowHint>}
       />
     );
-    if (!project.archived_at) {
+    if (!project.archived_at && canCreateIssue) {
       actions.push({
         id: "new-issue",
         label: t(($) => $.best.new_issue_in, { name: project.title }),
@@ -721,7 +751,9 @@ function AssignActionRow({
 function EmptyState({ model }: { model: RootModel }) {
   const { t } = useT("search");
   const palette = usePalette();
+  const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
+  const setActiveView = useActiveIssueViewStore((s) => s.setActive);
 
   if (model.scope !== "all") {
     return (
@@ -750,11 +782,13 @@ function EmptyState({ model }: { model: RootModel }) {
       {model.contextGroups.map((group) => (
         <CommandGroupView key={group.id} group={group} query="" />
       ))}
-      <PaletteGroup heading={t(($) => $.groups.new)}>
-        {model.newCommands.map((command) => (
-          <CommandRow key={command.id} command={command} query="" />
-        ))}
-      </PaletteGroup>
+      {model.newCommands.length > 0 && (
+        <PaletteGroup heading={t(($) => $.groups.new)}>
+          {model.newCommands.map((command) => (
+            <CommandRow key={command.id} command={command} query="" />
+          ))}
+        </PaletteGroup>
+      )}
       {model.recent.length > 0 && (
         <PaletteGroup
           heading={
@@ -772,7 +806,7 @@ function EmptyState({ model }: { model: RootModel }) {
                     key={`issue:${item.id}`}
                     issue={item.issue}
                     query=""
-                    onSelect={() => palette.navigate(p.issueDetail(item.id))}
+                    onSelect={() => palette.navigate(p.issueDetail(issueRouteRef(item.issue)))}
                     trailing={<RowHint>{t(($) => $.types.issue)}</RowHint>}
                   />
                 );
@@ -821,6 +855,47 @@ function EmptyState({ model }: { model: RootModel }) {
                     onSelect={() => palette.navigate(p.autopilotDetail(item.id))}
                   />
                 );
+              case "doc":
+                return (
+                  <ObjectRow
+                    key={`doc:${item.id}`}
+                    value={`recent-doc:${item.id}`}
+                    prefetchDocId={item.id}
+                    icon={<FileText className={ROW_ICON_CLASS} />}
+                    title={item.doc.title || t(($) => $.untitled_doc)}
+                    query=""
+                    typeLabel={t(($) => $.types.doc)}
+                    onSelect={() => palette.navigate(p.docDetail(item.id))}
+                  />
+                );
+              case "chat":
+                return (
+                  <ObjectRow
+                    key={`chat:${item.id}`}
+                    value={`recent-chat:${item.id}`}
+                    icon={<MessageSquare className={ROW_ICON_CLASS} />}
+                    title={item.session.title}
+                    query=""
+                    typeLabel={t(($) => $.types.chat)}
+                    onSelect={() => palette.navigate(p.chatSession(item.id))}
+                  />
+                );
+              case "view": {
+                const target = issueViewTarget(wsId, item.view, p);
+                return (
+                  <ObjectRow
+                    key={`view:${item.id}`}
+                    value={`recent-view:${item.id}`}
+                    icon={<Layers className={ROW_ICON_CLASS} />}
+                    title={item.view.name}
+                    query=""
+                    typeLabel={t(($) => $.types.view)}
+                    onSelect={() =>
+                      palette.navigate(target.href, () => setActiveView(target.containerKey, item.view.id))
+                    }
+                  />
+                );
+              }
             }
           })}
         </PaletteGroup>

@@ -1,0 +1,119 @@
+---
+title: Temas e aparência
+description: Escolha o modo claro ou escuro e um tema, instale temas da comunidade pela loja de temas, mantenha-os atualizados, importe os seus próprios e volte ao padrão caso um tema quebre algo.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+**Configurações → Aparência** controla como o Multica aparece neste dispositivo: modo, tema, texto e layout. Toda alteração é aplicada imediatamente.
+
+<Callout type="info">
+  Temas e a loja de temas estão em beta. Um tema que parece correto hoje pode precisar de uma atualização do autor após um novo lançamento do Multica.
+</Callout>
+
+## Modo e tema
+
+**Modo** pode ser Claro, Escuro ou Sistema (acompanha o sistema operacional). Você também pode digitar "theme" na caixa de busca (`⌘K`) para alterná-lo.
+
+**Tema** define cores, bordas, sombras e cantos em todo o aplicativo. O Multica vem com Default, Pop, GitHub, Blueprint e Notion; escolha um no menu suspenso. **Gerenciar**, ao lado dele, é onde você instala, atualiza e remove outros temas. Um tema suporta modo claro, modo escuro ou ambos, e segue o modo escolhido por você.
+
+Alguns temas vêm com opções, como uma cor de destaque ou largura de página. Elas aparecem em **Opções do tema** enquanto o tema está em uso; **Redefinir opções** volta tudo para os padrões do tema.
+
+O restante da página é independente do tema:
+
+| Grupo | O que configura |
+|---|---|
+| **Texto da interface** | Fonte e tamanho de menus, botões, listas, barra lateral e títulos. |
+| **Texto de conteúdo** | Fonte, tamanho e altura de linha de descrições de tarefas, comentários, chat e documentos, além da fonte de código. |
+| **Layout e acessibilidade** | Densidade das linhas em listas, Reduzir movimento e Aumentar contraste. |
+
+O texto de conteúdo acompanha o tamanho da interface por padrão. Mover o controle deslizante de tamanho da fonte de conteúdo define um tamanho separado; ative **Igualar ao tamanho da interface** para voltar a acompanhar a interface. Esses controles alteram o tamanho do texto, não o espaçamento nem o layout.
+
+Quando você escolhe uma fonte diferente do padrão ou ativa Aumentar contraste, sua escolha prevalece sobre a do tema. Um tema define as cores; para alterar uma cor que ele não oferece como opção, escolha outro tema ou [crie o seu próprio](/developers/themes).
+
+## A loja de temas
+
+**Gerenciar** abre uma janela única com os temas instalados e a loja de temas da comunidade. Os temas integrados não são listados ali; eles estão sempre no menu suspenso. Busque por nome ou autor e ative **Mostrar apenas instalados** para ocultar o que você não tem.
+
+Cada tema da loja possui um cartão com captura de tela (alterne entre a captura clara e a escura no canto), autor, descrição, número de downloads e um link para o repositório no GitHub. Temas que você ainda não instalou aparecem ordenados pelos mais baixados primeiro.
+
+<Steps>
+<Step>
+
+### Instalar
+
+Clique em **Instalar** em um cartão. O tema é baixado, verificado, salvo neste dispositivo e colocado em uso.
+
+</Step>
+<Step>
+
+### Alternar
+
+Clique em **Usar** em um tema instalado ou escolha qualquer tema no menu suspenso. O tema em uso fica marcado como **Em uso**.
+
+</Step>
+<Step>
+
+### Remover
+
+Clique em **Remover** em um tema instalado. Se ele estava em uso, o Multica volta para o Default.
+
+</Step>
+</Steps>
+
+Os temas da loja são escritos pela comunidade e verificados automaticamente antes de serem listados: eles não podem executar código, carregar nada da internet nem usar arquivos fora do tema. Ainda assim, um tema pode reestilizar todas as páginas, incluindo diálogos e avisos.
+
+A contagem de downloads inclui todas as instalações e atualizações de todas as pessoas que usam o mesmo servidor do Multica.
+
+## Atualizações
+
+Depois que você instala um tema da loja, a página Aparência exibe uma linha **Temas da loja**. Clique em **Verificar atualizações** para procurar novas versões e depois em **Atualizar tudo**, ou atualize um tema pelo cartão dele com **Atualizar para …**. Uma atualização preserva os valores das opções do tema e mantém o seu tema atual intacto.
+
+Os temas nunca são atualizados sem que você peça.
+
+## Importar um tema
+
+Um tema recebido como arquivo, ou criado por você, é instalado em **Crie o seu → Importar tema**:
+
+- **Arquivo de tema (.zip)** instala um tema compactado.
+- **Pasta de tema** instala um tema descompactado.
+
+O Multica exibe o nome, o autor e a versão do tema antes de instalá-lo. Instale apenas temas de pessoas em quem você confia. Importar um tema com o mesmo ID de um já instalado substitui o existente.
+
+Para começar a criar um tema próprio, veja [Criar um tema](/developers/themes).
+
+## Peça a um agente para criar um
+
+Qualquer agente pode criar um tema a partir de uma descrição. Peça em um chat, uma tarefa ou um comentário — por exemplo, "crie um tema escuro tranquilo com um céu noturno se movendo lentamente". Os agentes conhecem o formato de temas e precisam passar nas verificações de tema antes de entregar.
+
+- **No aplicativo desktop**, um agente rodando no mesmo computador grava o tema na pasta de temas. Assim que passa nas verificações, ele aparece em **Tema**: selecione-o lá uma vez, e cada alteração que você pedir depois aparece em menos de um segundo.
+- **Na web, ou com um agente em outra máquina**, o agente anexa o tema como um `.zip`. Baixe-o e instale-o em **Crie o seu → Importar tema → Arquivo de tema (.zip)**.
+
+## Quando um tema quebra algo [#when-a-theme-breaks-something]
+
+Um tema pode ocultar ou quebrar parte da interface. Para voltar ao Default, escolha uma das opções:
+
+- abra o Multica com `?theme=default` no final do endereço, ou
+- segure **Shift** por um instante logo após a página carregar. No aplicativo desktop, recarregue com `⌘R` (`Ctrl+R` no Windows e Linux) e então segure **Shift**.
+
+O tema fica pausado até você fechar a janela. A página Aparência mostra um aviso com **Usar meu tema** para reativá-lo; de lá você também pode escolher outro tema ou remover o tema com problema.
+
+## Onde fica armazenado
+
+Modo, tema, opções do tema e temas instalados são salvos neste dispositivo e não são sincronizados com sua conta. Cada navegador e cada aplicativo desktop tem os seus. Eles valem igualmente para todos os espaços de trabalho naquele dispositivo.
+
+## Auto-hospedagem [#self-hosting]
+
+Um servidor auto-hospedado lista o registro oficial, [multica-ai/multica-themes](https://github.com/multica-ai/multica-themes), por padrão. O servidor busca temas e capturas de tela no GitHub e faz cache deles, para que o aplicativo os baixe do seu servidor. As contagens de downloads são mantidas por servidor.
+
+| Variável | Efeito |
+|---|---|
+| `MULTICA_THEME_REGISTRY_URL` | Aponta a loja para o `index.json` de outro registro, por exemplo um fork do oficial. |
+
+Veja [Variáveis de ambiente](/environment-variables) para o restante da configuração do servidor.
+
+## Próximos passos
+
+- [Criar um tema](/developers/themes) — formato de temas, verificações e publicação na loja.
+- [Busca, atalhos e preferências](/shortcuts) — as demais configurações pessoais.

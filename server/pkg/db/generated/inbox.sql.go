@@ -207,8 +207,8 @@ WITH boundary AS MATERIALIZED (
       AND b.recipient_id = $3
       AND b.archived = false
       AND (b.snoozed_until IS NULL OR b.snoozed_until <= now())
-      AND ($4::uuid[] IS NULL OR b_iss.project_id IS NULL
-           OR NOT (b_iss.project_id = ANY($4::uuid[])))
+      AND ($4::uuid[] IS NULL
+           OR NOT (COALESCE(b_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
     ORDER BY GREATEST(b.created_at, b.returned_at) DESC, b.id DESC
     OFFSET $5::int - 1
     LIMIT 1
@@ -220,8 +220,8 @@ WITH boundary AS MATERIALIZED (
       AND o.recipient_id = $3
       AND o.archived = false
       AND (o.snoozed_until IS NULL OR o.snoozed_until <= now())
-      AND ($4::uuid[] IS NULL OR o_iss.project_id IS NULL
-           OR NOT (o_iss.project_id = ANY($4::uuid[])))
+      AND ($4::uuid[] IS NULL
+           OR NOT (COALESCE(o_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
       AND (GREATEST(o.created_at, o.returned_at), o.id) < (boundary.shown_at, boundary.id)
       -- An issue back from a snooze whose newest row does not carry the
       -- return yet (written by an older server, or not normalized) ranks too
@@ -328,11 +328,10 @@ WHERE i.workspace_id = $1
   AND i.archived = false
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   -- MUL-8472: private projects the caller cannot see.
-  AND ($4::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
-      SELECT 1 FROM issue hidden_issue
-      WHERE hidden_issue.id = i.issue_id
-        AND hidden_issue.project_id = ANY($4::uuid[])
-  ))
+  -- A row without an issue counts as outside any project (see ListInboxItems).
+  AND ($4::uuid[] IS NULL OR NOT (COALESCE(
+      (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+      '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
 `
 
 type CountUnreadInboxParams struct {
@@ -361,6 +360,7 @@ FROM (
         i.workspace_id, i.read
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
+        AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE i.recipient_type = 'member'
       AND i.recipient_id = $1
       AND i.archived = false
@@ -378,6 +378,13 @@ FROM (
                 WHERE pm.project_id = private_project.id AND pm.user_id = i.recipient_id
             )
       )
+      -- MUL-9420: a guest counts only issues in its own projects, so nothing
+      -- outside a project and nothing in a project it is not a member of.
+      AND (m.role <> 'guest' OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = i.recipient_id
+          WHERE guest_issue.id = i.issue_id
+      ))
     ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
 ) newest
 WHERE newest.read = false
@@ -398,8 +405,8 @@ type CountUnreadInboxByWorkspaceRow struct {
 // the switcher dot for a workspace whose inbox the user sees as empty
 // (MUL-3695). Items without an issue group on their own id. The
 // member join keeps counts scoped to workspaces the user still belongs to,
-// so a stale item left behind in a workspace the user has since left cannot
-// light the dot.
+// so a stale item left behind in a workspace the user has since left, or holds
+// a role this build does not know in, cannot light the dot.
 func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, recipientID pgtype.UUID) ([]CountUnreadInboxByWorkspaceRow, error) {
 	rows, err := q.db.Query(ctx, countUnreadInboxByWorkspace, recipientID)
 	if err != nil {
@@ -440,6 +447,7 @@ LEFT JOIN LATERAL (
 ) AS snoozed ON true
 WHERE (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
+      AND role IN ('owner', 'admin', 'member', 'guest')
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -480,6 +488,8 @@ type CreateInboxItemParams struct {
 // wakes it. A joining row is the issue's newest, so it carries the issue's
 // return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 // row that held it (HandInboxReturnToRow).
+// A role this build does not know is no membership (see
+// GetMemberByUserAndWorkspace), so it is sent nothing.
 // MUL-8472: a member outside a private project gets no notification about its
 // issues, whatever their workspace role. Only project members do.
 func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams) (InboxItem, error) {
@@ -628,8 +638,8 @@ SELECT count(*) > 0 FROM (
     WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3
       AND i.archived = false
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-      AND ($4::uuid[] IS NULL OR iss.project_id IS NULL
-           OR NOT (iss.project_id = ANY($4::uuid[])))
+      AND ($4::uuid[] IS NULL
+           OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
     ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
     OFFSET $5::int
     LIMIT 1
@@ -716,11 +726,11 @@ WITH eligible_archived AS MATERIALIZED (
       AND i.recipient_id = $3
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
-      AND ($4::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM issue hidden_issue
-          WHERE hidden_issue.id = i.issue_id
-            AND hidden_issue.project_id = ANY($4::uuid[])
-      ))
+      -- A row without an issue counts as outside any project, which a guest's
+      -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
+      AND ($4::uuid[] IS NULL OR NOT (COALESCE(
+          (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+          '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
       AND (i.issue_id IS NULL OR NOT EXISTS (
           SELECT 1
           FROM inbox_item active
@@ -765,7 +775,8 @@ SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severit
        iss.due_date AS issue_due_date,
        ARRAY(SELECT il.label_id::text FROM issue_to_label il
              WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
-             ORDER BY il.label_id)::text[] AS issue_label_ids
+             ORDER BY il.label_id)::text[] AS issue_label_ids,
+       iss.title AS issue_title
 FROM inbox_item i
 JOIN selected_ids selected ON selected.id = i.id
 LEFT JOIN issue iss ON iss.id = i.issue_id
@@ -807,6 +818,7 @@ type ListArchivedInboxItemsRow struct {
 	IssueAssigneeID   pgtype.UUID        `json:"issue_assignee_id"`
 	IssueDueDate      pgtype.Date        `json:"issue_due_date"`
 	IssueLabelIds     []string           `json:"issue_label_ids"`
+	IssueTitle        pgtype.Text        `json:"issue_title"`
 }
 
 // Archived counterpart of ListInboxItems, backing the inbox's "Archived"
@@ -872,6 +884,7 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 			&i.IssueAssigneeID,
 			&i.IssueDueDate,
 			&i.IssueLabelIds,
+			&i.IssueTitle,
 		); err != nil {
 			return nil, err
 		}
@@ -894,7 +907,8 @@ SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severit
        iss.due_date AS issue_due_date,
        ARRAY(SELECT il.label_id::text FROM issue_to_label il
              WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
-             ORDER BY il.label_id)::text[] AS issue_label_ids
+             ORDER BY il.label_id)::text[] AS issue_label_ids,
+       iss.title AS issue_title
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
@@ -902,7 +916,7 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-  AND ($4::uuid[] IS NULL OR iss.project_id IS NULL OR NOT (iss.project_id = ANY($4::uuid[])))
+  AND ($4::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
 ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
 LIMIT $5
 `
@@ -943,6 +957,7 @@ type ListInboxItemsRow struct {
 	IssueAssigneeID   pgtype.UUID        `json:"issue_assignee_id"`
 	IssueDueDate      pgtype.Date        `json:"issue_due_date"`
 	IssueLabelIds     []string           `json:"issue_label_ids"`
+	IssueTitle        pgtype.Text        `json:"issue_title"`
 }
 
 // The issue projections feed the inbox filters. Keep this column list
@@ -995,6 +1010,7 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 			&i.IssueAssigneeID,
 			&i.IssueDueDate,
 			&i.IssueLabelIds,
+			&i.IssueTitle,
 		); err != nil {
 			return nil, err
 		}
@@ -1011,7 +1027,10 @@ SELECT g.issue_id::uuid AS issue_id,
        newest.id AS item_id,
        g.snoozed_until::timestamptz AS snoozed_until,
        g.snoozed_at::timestamptz AS snoozed_at,
-       g.updates::bigint AS updates
+       g.updates::bigint AS updates,
+       iss.number AS issue_number,
+       iss.title AS issue_title,
+       iss.status AS issue_status
 FROM (
     SELECT i.issue_id,
            max(i.snoozed_until) AS snoozed_until,
@@ -1028,7 +1047,7 @@ FROM (
       AND ($3::uuid[] IS NULL OR NOT EXISTS (
           SELECT 1 FROM issue hidden_issue
           WHERE hidden_issue.id = i.issue_id
-            AND hidden_issue.project_id = ANY($3::uuid[])
+            AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])
       ))
     GROUP BY i.issue_id
 ) g
@@ -1043,6 +1062,7 @@ JOIN LATERAL (
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT 1
 ) newest ON true
+LEFT JOIN issue iss ON iss.id = g.issue_id
 ORDER BY g.snoozed_until ASC, g.issue_id
 `
 
@@ -1058,11 +1078,16 @@ type ListSnoozedInboxRow struct {
 	SnoozedUntil pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt    pgtype.Timestamptz `json:"snoozed_at"`
 	Updates      int64              `json:"updates"`
+	IssueNumber  pgtype.Int4        `json:"issue_number"`
+	IssueTitle   pgtype.Text        `json:"issue_title"`
+	IssueStatus  pgtype.Text        `json:"issue_status"`
 }
 
 // The recipient's snoozed issues, soonest back first (MUL-9333). `updates` is
 // how many rows arrived while snoozed; `item_id` is the issue's newest row,
-// the one the snooze endpoints take.
+// the one the snooze endpoints take. `issue_number` builds the identifier the
+// row links to; `issue_title` and `issue_status` let the row render without
+// fetching each issue (MUL-10056).
 func (q *Queries) ListSnoozedInbox(ctx context.Context, arg ListSnoozedInboxParams) ([]ListSnoozedInboxRow, error) {
 	rows, err := q.db.Query(ctx, listSnoozedInbox, arg.WorkspaceID, arg.RecipientID, arg.HiddenProjectIds)
 	if err != nil {
@@ -1078,6 +1103,9 @@ func (q *Queries) ListSnoozedInbox(ctx context.Context, arg ListSnoozedInboxPara
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.Updates,
+			&i.IssueNumber,
+			&i.IssueTitle,
+			&i.IssueStatus,
 		); err != nil {
 			return nil, err
 		}

@@ -109,6 +109,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"project-folders/{id}":           {why: "a workspace folder of projects"},
 	"docs/{id}":                      {why: "a workspace doc"},
 	"doc-folders/{id}":               {why: "a workspace folder of docs"},
+	"comments/{docCommentId}":        {why: "a discussion on a workspace doc"},
 	"versions/{number}":              {why: "a version of a workspace doc; the run that wrote it is recorded by id only"},
 	"metadata/{key}":                 {why: "a metadata key", value: func(*privateRouteFixture) string { return "route-probe" }},
 	"system-wakeups/{rule}":          {why: "a system wakeup rule name", value: func(*privateRouteFixture) string { return "child_done" }},
@@ -127,10 +128,12 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"plugins/{installationId}":       {why: "a plugin installation"},
 	"packages/{packageId}":           {why: "a plugin package"},
 	"mcp/{hookKey}":                  {why: "a plugin MCP hook"},
+	"mcp/{app}":                      {why: "a built-in remote MCP app slug, reached with a task token"},
 	"surfaces/{surfaceKey}":          {why: "a plugin surface"},
 	"groups/{conversationId}":        {why: "a DingTalk group"},
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
+	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each
@@ -167,6 +170,9 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	}},
 	"POST /api/tasks/{taskId}/retry-source-context": {params: map[string]privateRouteResolver{
 		"tasks/{taskId}": func(f *privateRouteFixture, caller string) string { return f.quickCreateRun(caller) },
+	}},
+	"POST /api/tasks/{taskId}/reassign": {body: func(f *privateRouteFixture, _ string) string {
+		return fmt.Sprintf(`{"agent_id":%q}`, f.shared.agentID)
 	}},
 }
 

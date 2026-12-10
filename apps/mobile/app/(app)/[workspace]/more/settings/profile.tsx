@@ -4,7 +4,7 @@
  * Avatar tap opens an iOS native ActionSheet (Take Photo / Choose from Library
  * / Remove). Mirrors the avatar upload flow in
  * packages/views/settings/components/account-tab.tsx but the picker uses
- * native APIs per CLAUDE.md "iOS native > RNR > discuss" waterfall.
+ * native iOS/RN APIs.
  *
  * Save runs PATCH /api/me then writes the returned user back to the auth
  * store via setUser — same source-of-truth pattern as web (server response
@@ -29,6 +29,7 @@ import { useAuthStore } from "@/data/auth-store";
 import { api } from "@/data/api";
 import type { FileAsset } from "@/data/api";
 import { useT } from "@/lib/i18n";
+import { isStorageLimitReached } from "@/lib/upload-error";
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB — matches what's reasonable on cellular.
 
@@ -141,6 +142,13 @@ export default function ProfileSettingsScreen() {
       const updated = await api.updateMe({ avatar_url: attachment.url });
       setUser(updated);
     } catch (err) {
+      if (isStorageLimitReached(err)) {
+        Alert.alert(
+          t("editor:upload.storage_full_title"),
+          t("editor:upload.storage_full_message"),
+        );
+        return;
+      }
       Alert.alert(
         t("avatar.upload_failed"),
         err instanceof Error

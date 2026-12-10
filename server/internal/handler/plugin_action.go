@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,7 +12,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -148,7 +152,24 @@ func (h *Handler) pluginSessionCaller(w http.ResponseWriter, r *http.Request, sc
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "workspace not found")
 		return service.PluginActionCaller{}, pluginActor{}, false
 	}
+	if !refusePluginGuest(w, r, member) {
+		return service.PluginActionCaller{}, pluginActor{}, false
+	}
 	return caller, pluginActor{Type: "member", Member: member}, true
+}
+
+// refusePluginGuest keeps guests (MUL-9420) off the Action API, whichever way
+// the call reached it. A guest is offered no plugin surface or hook, and the
+// API has no notion of its limits: it reads only the projects shared with it
+// and changes no issue field, while plugin endpoints read workspace storage
+// and task transcripts and write issue content. It reports whether the call
+// may proceed.
+func refusePluginGuest(w http.ResponseWriter, r *http.Request, member db.Member) bool {
+	if !projectaccess.IsGuestRole(member.Role) {
+		return true
+	}
+	publicapiv1.WriteProblem(w, r, http.StatusForbidden, "guest_not_allowed", "guests cannot use Plugins")
+	return false
 }
 
 // pluginTokenCaller is the hook path: a plugin's own server calling in.
@@ -202,9 +223,25 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 	// person's membership TODAY. Re-checking here means revoking someone's
 	// access takes effect on a token already in flight.
 	if memberUserID.Valid {
+		// Plugin bearer tokens skip the API auth middleware, so the
+		// ACCESS_ALLOWED_EMAILS gate it applies is repeated here.
+		if err := auth.CheckUserAccess(r.Context(), uuidToString(memberUserID), ""); err != nil {
+			if errors.Is(err, auth.ErrAccessNotAllowed) {
+				publicapiv1.WriteProblem(w, r, http.StatusForbidden, auth.AccessNotAllowedCode, auth.AccessNotAllowedError)
+			} else {
+				slog.Error("plugin callback: access allowlist check failed", "user_id", uuidToString(memberUserID), "error", err)
+				publicapiv1.WriteProblem(w, r, http.StatusServiceUnavailable, "access_check_failed", "failed to verify account access")
+			}
+			return service.PluginActionCaller{}, pluginActor{}, false
+		}
 		member, err := h.getWorkspaceMember(r.Context(), uuidToString(memberUserID), uuidToString(caller.WorkspaceID))
 		if err != nil {
 			publicapiv1.WriteProblem(w, r, http.StatusForbidden, "actor_membership_revoked", "the user this callback acts for is no longer a member")
+			return service.PluginActionCaller{}, pluginActor{}, false
+		}
+		// Checked today, like membership: a member made a guest after the
+		// hook went out loses the callback with the rest of its access.
+		if !refusePluginGuest(w, r, member) {
 			return service.PluginActionCaller{}, pluginActor{}, false
 		}
 		actor = pluginActor{Type: "member", Member: member}
@@ -218,7 +255,7 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 // member of it" is exactly the reach the user already has. An issue outside it
 // is a 404 for the same reason it is on the ordinary endpoint: a plugin must
 // not be able to confirm that an id it cannot read exists.
-func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, caller service.PluginActionCaller, issueID string) (db.Issue, bool) {
+func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, caller service.PluginActionCaller, actor pluginActor, issueID string) (db.Issue, bool) {
 	if issueID == "" {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
 		return db.Issue{}, false
@@ -240,6 +277,20 @@ func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, cal
 	if caller.IssueScope.Valid && uuidToString(issue.ID) != uuidToString(caller.IssueScope) {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
 		return db.Issue{}, false
+	}
+	// A call that acts as a person reaches only the projects that person can
+	// see (MUL-8472): an issue in a private project they are not a member of
+	// is as missing here as on the ordinary endpoint.
+	if actor.isMember() {
+		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+		if err != nil {
+			publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to resolve project access")
+			return db.Issue{}, false
+		}
+		if !hidden.CanSeeProject(issue.ProjectID) {
+			publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
+			return db.Issue{}, false
+		}
 	}
 	return issue, true
 }
@@ -292,7 +343,7 @@ func (h *Handler) GetPluginContext(w http.ResponseWriter, r *http.Request) {
 
 	var issue *db.Issue
 	if issueID := r.URL.Query().Get("issue_id"); issueID != "" {
-		loaded, ok := h.pluginIssueForUser(w, r, caller, issueID)
+		loaded, ok := h.pluginIssueForUser(w, r, caller, actor, issueID)
 		if !ok {
 			return
 		}
@@ -328,11 +379,11 @@ func publicPluginContext(context service.PluginContext) publicapiv1.Context {
 
 // GetPluginIssue — GET /v1/issues/{issue_ref}
 func (h *Handler) GetPluginIssue(w http.ResponseWriter, r *http.Request) {
-	caller, _, ok := h.pluginCaller(w, r, plugincontract.ScopeIssuesRead)
+	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeIssuesRead)
 	if !ok {
 		return
 	}
-	issue, ok := h.pluginIssueForUser(w, r, caller, chi.URLParam(r, "issue_ref"))
+	issue, ok := h.pluginIssueForUser(w, r, caller, actor, chi.URLParam(r, "issue_ref"))
 	if !ok {
 		return
 	}
@@ -349,11 +400,11 @@ func (h *Handler) GetPluginIssue(w http.ResponseWriter, r *http.Request) {
 // drifting copy of them. Widening this set later is additive; getting the side
 // effects wrong now is not.
 func (h *Handler) PatchPluginIssue(w http.ResponseWriter, r *http.Request) {
-	caller, _, ok := h.pluginCaller(w, r, plugincontract.ScopeIssuesWrite)
+	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeIssuesWrite)
 	if !ok {
 		return
 	}
-	issue, ok := h.pluginIssueForUser(w, r, caller, chi.URLParam(r, "issue_ref"))
+	issue, ok := h.pluginIssueForUser(w, r, caller, actor, chi.URLParam(r, "issue_ref"))
 	if !ok {
 		return
 	}
@@ -401,6 +452,11 @@ func (h *Handler) PatchPluginIssue(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, service.ErrIssueRevisionConflict) {
 			writePublicIssueRevisionConflict(w, r)
+			return
+		}
+		var tooLong *fieldlimit.TooLongError
+		if errors.As(err, &tooLong) {
+			publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", tooLong.Error())
 			return
 		}
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to update the issue")
@@ -465,6 +521,22 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
+	// A person reads the transcript of a run only about projects they can
+	// see, as pluginIssueForUser does for issues.
+	if actor.isMember() {
+		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+		if err == nil && !hidden.Empty() {
+			var projects []pgtype.UUID
+			if projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task); err == nil && !hidden.CanSeeProjects(projects) {
+				publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
+				return
+			}
+		}
+		if err != nil {
+			publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to resolve project access")
+			return
+		}
+	}
 
 	var messages []db.TaskMessage
 	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
@@ -478,9 +550,18 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 			Seq:    int32(sinceSeq),
 		})
 	} else {
+		// Stays on primary: a plugin may fetch the transcript once, on
+		// task.completed, and archive whatever it gets.
 		messages, err = h.Queries.ListTaskMessages(r.Context(), parsed)
 	}
 	if err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to list task messages")
+		return
+	}
+	// A plugin is code, not one of the people an agent's tool details are
+	// restricted to, even when it acts for one of them.
+	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+	if err != nil && !isNotFound(err) {
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to list task messages")
 		return
 	}
@@ -495,7 +576,7 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		if !includeThinking && m.Type == "thinking" {
 			continue
 		}
-		resp = append(resp, taskMessageToPayload(m, taskID, issueID))
+		resp = append(resp, audience.payloadFor("", taskMessageToPayload(m, taskID, issueID)))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": resp})
 }
@@ -572,11 +653,11 @@ func (h *Handler) pluginIssuePayload(r *http.Request, caller service.PluginActio
 
 // ListPluginComments — GET /v1/issues/{issue_ref}/comments
 func (h *Handler) ListPluginComments(w http.ResponseWriter, r *http.Request) {
-	caller, _, ok := h.pluginCaller(w, r, plugincontract.ScopeCommentsRead)
+	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeCommentsRead)
 	if !ok {
 		return
 	}
-	issue, ok := h.pluginIssueForUser(w, r, caller, chi.URLParam(r, "issue_ref"))
+	issue, ok := h.pluginIssueForUser(w, r, caller, actor, chi.URLParam(r, "issue_ref"))
 	if !ok {
 		return
 	}
@@ -627,13 +708,18 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	issue, ok := h.pluginIssueForUser(w, r, caller, chi.URLParam(r, "issue_ref"))
+	issue, ok := h.pluginIssueForUser(w, r, caller, actor, chi.URLParam(r, "issue_ref"))
 	if !ok {
 		return
 	}
 
 	var req publicapiv1.CreateCommentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, commentBodyMaxBytes)).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			publicapiv1.WriteProblem(w, r, http.StatusRequestEntityTooLarge, "invalid_request", "request body too large; put long content in an attachment")
+			return
+		}
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
@@ -642,8 +728,8 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "content is required")
 		return
 	}
-	if len(content) > maxCommentContentBytes {
-		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "content is too long")
+	if err := fieldlimit.CheckCommentContent(content, ""); err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 

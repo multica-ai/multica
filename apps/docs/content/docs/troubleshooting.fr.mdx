@@ -45,6 +45,8 @@ multica daemon status --output json
 multica daemon logs --lines 100
 ```
 
+Si la CLI ne peut pas vérifier le jeton, examinez l’erreur signalée avant de vous reconnecter.
+
 Causes fréquentes :
 
 - Le CLI ne s'est pas connecté, ou le jeton stocké sur cette machine a expiré.
@@ -65,6 +67,8 @@ Les déploiements auto-hébergés doivent aussi interroger le `/health` de l'API
 ```bash
 multica config show
 ```
+
+Sous macOS, si les journaux du daemon indiquent `connect: no route to host` alors que `curl -fsS <server-url>/health` réussit dans un terminal sur le même Mac, recueillez les deux résultats au même moment. Précisez comment le daemon a été lancé (Desktop, service de connexion ou terminal) ainsi que les versions de macOS et du daemon. Le résultat du terminal confirme seulement la connectivité du processus shell.
 
 </Accordion>
 <Accordion title={<><code>multica setup</code> signale que le serveur est injoignable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
@@ -104,7 +108,16 @@ multica --debug login
 </Tab>
 </Tabs>
 
-Si cela fonctionne, définissez `GODEBUG=tlsmlkem=0` de façon permanente pour l'utilisateur qui exécute le CLI et le daemon (sous Windows, exécutez `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` et ouvrez un nouveau terminal), puis redémarrez le daemon ou l'application de bureau. Augmenter `MULTICA_HTTP_TIMEOUT` n'aide pas : cette variable ne régit pas la poignée de main. La correction durable se fait côté réseau : mettez à jour ou reconfigurez l'appareil ou le logiciel qui abandonne les poignées de main TLS fragmentées.
+Si cela fonctionne, exécutez `multica config set disable_tls_mlkem true`, puis redémarrez le daemon ou l'application de bureau. Toutes les commandes du CLI et le daemon, y compris un daemon lancé à l'ouverture de session, n'envoient alors plus le partage de clé post-quantique, et les exécutions lancées par le daemon héritent de `GODEBUG=tlsmlkem=0`. Le réglage vaut pour un seul profil : pour un profil nommé, ajoutez `--profile <name>`, et pour le daemon intégré à l'application de bureau, ajoutez `--profile desktop-<host>`, comme le dossier correspondant sous `~/.multica/profiles/`. Toutes les connexions TLS de ces processus, et pas seulement celles vers le serveur Multica, n'utilisent alors que l'échange de clés classique. Un `GODEBUG` qui définit déjà `tlsmlkem` reste prioritaire. Augmenter `MULTICA_HTTP_TIMEOUT` n'aide pas : cette variable ne régit pas la poignée de main. La correction durable se fait côté réseau : mettez à jour ou reconfigurez l'appareil ou le logiciel qui abandonne les poignées de main TLS fragmentées.
+
+</Accordion>
+<Accordion title={<>Le CLI échoue avec <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+Les commandes `multica`, y compris celles que lancent les agents, échouent avec `tls: failed to verify certificate: x509: certificate signed by unknown authority`, alors que curl, git ou un navigateur sur le même ordinateur se connectent sans problème. Un proxy entre l'ordinateur et l'API Multica, comme un proxy d'entreprise ou le proxy local que certains outils de code IA placent devant leurs commandes, re-signe le trafic HTTPS avec sa propre autorité de certification (CA), et le CLI Multica ne fait pas confiance à cette CA.
+
+Sous Windows et macOS, le CLI et le daemon font aussi confiance au fichier CA indiqué par `SSL_CERT_FILE` : les outils qui y publient la CA de leur proxy, comme Antigravity CLI, fonctionnent donc sans configuration supplémentaire. Sinon, définissez `MULTICA_CA_BUNDLE` de façon permanente sur le chemin du fichier PEM de la CA pour l'utilisateur qui exécute le CLI et le daemon (sous Windows, exécutez `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` et ouvrez un nouveau terminal), puis redémarrez le daemon ou l'application de bureau.
+
+Ce fichier est approuvé en plus du magasin de certificats du système, et la vérification des certificats reste active. Le daemon transmet `MULTICA_CA_BUNDLE` aux exécutions, donc le CLI appelé par les agents fait confiance à la même CA. Si le fichier est absent ou ne contient aucun certificat PEM, le CLI affiche un avertissement et utilise uniquement le magasin du système.
 
 </Accordion>
 </Accordions>
@@ -160,6 +173,15 @@ Un daemon en ligne ne signifie pas que l'outil lui-même fonctionne. Ouvrez l'en
 - Si les arguments personnalisés ou les variables d'environnement de l'agent sont valides.
 
 Exécutez d'abord ce même outil directement dans un terminal sur l'ordinateur d'exécution. Si l'outil ne démarre pas seul, corrigez sa connexion ou sa configuration, puis relancez l'exécution depuis le journal d'exécution.
+
+</Accordion>
+<Accordion title="L'outil de codage IA expire derrière un proxy sous macOS" id="ai-coding-tool-times-out-behind-a-macos-proxy" value="ai-coding-tool-times-out-behind-a-macos-proxy">
+
+Si un outil de codage IA comme Grok fonctionne dans un terminal mais expire dans Multica Desktop, vérifiez si le terminal exporte des variables de proxy. Sous macOS, le daemon local et les outils qu’il lance héritent des variables d’environnement du processus qui les lance. Un lancement depuis le Dock ne charge pas les variables exportées par votre shell et ne convertit pas les réglages de proxy réseau de macOS en variables d’environnement.
+
+Pour un seul agent, ajoutez les variables de proxy requises par son outil dans [Variables d’environnement](/agents-create#variables-denvironnement-et-identifiants). Par exemple, pour un proxy HTTP local, utilisez `HTTPS_PROXY=http://127.0.0.1:7897` en remplaçant cette valeur par l’adresse réelle du proxy. Si Multica est hébergé sur votre machine, ajoutez à `NO_PROXY` les hôtes à joindre directement, par exemple `localhost,127.0.0.1,::1`. Lancez une nouvelle exécution pour appliquer les changements.
+
+Ces réglages s’appliquent uniquement au processus de l’outil de cet agent, pas au daemon. Si le daemon a besoin du proxy pour joindre le serveur Multica ou pour récupérer la liste à jour des modèles (il la récupère avec son propre environnement), configurez son environnement de lancement séparément. Pour un daemon lancé à l’ouverture de session, voir [Démarrage à l’ouverture de session](/daemon-runtimes#autostart).
 
 </Accordion>
 <Accordion title="Les exécutions se bloquent sur macOS après une mise à jour du CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">

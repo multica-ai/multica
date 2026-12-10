@@ -6,6 +6,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { getCurrentWsId } from "@multica/core/platform";
 import {
+  docContentTooLong,
   docKeys,
   isDocNotFound,
   isDocRevisionConflict,
@@ -22,14 +23,21 @@ const fromDoc = (doc: Doc): DocDraft => ({
   baseContent: doc.content,
   baseRevision: doc.revision,
 });
-export function useDocDraft(doc: Doc) {
+/**
+ * The doc as edited through the API: a local draft, saved after a pause and
+ * when the page goes away. `enabled` is false while the doc is (or may be)
+ * edited live, when the shared document saves the body: nothing is sent then.
+ */
+export function useDocDraft(doc: Doc, enabled = true) {
   const wsId = useWorkspaceId();
   const key = `${wsId}:${doc.id}`;
   const draft = useDocDraftStore((s) => s.draft.entries[key]);
   const qc = useQueryClient();
   const [status, setStatus] = useState<
-    "saved" | "saving" | "error" | "conflict"
+    "saved" | "saving" | "error" | "conflict" | "too_long"
   >("saved");
+  /** The limit and length the server gave for a save refused as too long. */
+  const [tooLong, setTooLong] = useState<{ max: number; actual?: number } | null>(null);
   const saving = useRef(false);
   const alive = useRef(true);
   const ownerId = useRef(useAuthStore.getState().user?.id).current;
@@ -39,6 +47,8 @@ export function useDocDraft(doc: Doc) {
   // before the parent passes the refreshed `doc`, so falling back to the prop
   // would briefly hand the editor the pre-save content and reset its caret.
   const savedDoc = useRef<Doc | null>(null);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   // The server trims titles. Keep what was typed in the field, so a pause
   // after a space does not join the next word to the previous one.
   const typedTitle = useRef<{ typed: string; saved: string } | null>(null);
@@ -59,7 +69,7 @@ export function useDocDraft(doc: Doc) {
       // Child editor cleanup can still publish its final pending update.
       // StrictMode's effect replay remounts before this microtask runs.
       queueMicrotask(() => {
-        if (!alive.current && statusRef.current === "saved")
+        if (!alive.current && enabledRef.current && statusRef.current === "saved")
           void saveRef.current();
       });
     };
@@ -134,30 +144,47 @@ export function useDocDraft(doc: Doc) {
         updateStatus("saved");
         return;
       }
-      updateStatus(isDocRevisionConflict(error) ? "conflict" : "error");
+      const refused = docContentTooLong(error);
+      // Changed while the save was in flight, perhaps shortened: the refusal
+      // is about text that is gone, so what is there now is saved next.
+      const outdated =
+        refused !== null &&
+        useDocDraftStore.getState().draft.entries[key]?.content !== sent.content;
+      if (refused && !outdated && alive.current) setTooLong(refused);
+      updateStatus(
+        isDocRevisionConflict(error)
+          ? "conflict"
+          : outdated
+            ? "saved"
+            : refused
+              ? "too_long"
+              : "error",
+      );
       // A doc deleted elsewhere answers 404: refetch so the page says so.
       if (isDocRevisionConflict(error) || isDocNotFound(error))
         void qc.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
     } finally {
       saving.current = false;
       // Edits made during the request still need saving after navigation.
-      if (saved && !alive.current) void save();
+      if (saved && !alive.current && enabledRef.current) void save();
     }
   };
   saveRef.current = save;
   useEffect(() => {
-    if (!dirty || status !== "saved") return;
+    if (!enabled || !draft || !dirty || status !== "saved") return;
     const timer = setTimeout(() => {
-      void save();
+      void saveRef.current();
     }, 1500);
     return () => clearTimeout(timer);
-  });
+  }, [enabled, draft, dirty, status]);
   const change = (patch: Partial<Pick<DocDraft, "title" | "content">>) => {
     if (!inScope()) return;
     const current =
       useDocDraftStore.getState().draft.entries[key] ?? fromDoc(latestDoc);
     if (patch.title !== undefined) typedTitle.current = null;
     setDocDraft(key, { ...current, ...patch });
+    // Saving resumes with the next edit, which may have shortened the doc.
+    if (statusRef.current === "too_long") updateStatus("saved");
   };
   const reload = async () => {
     try {
@@ -176,5 +203,16 @@ export function useDocDraft(doc: Doc) {
       if (inScope()) updateStatus("error");
     }
   };
-  return { draft: value, status, dirty, change, retry: save, reload };
+  /** Keeps unsaved edits as a read-only backup instead of saving them: they
+   *  were made against an older copy, and the live document has moved on. */
+  const setAside = () => {
+    const current = useDocDraftStore.getState().draft.entries[key];
+    if (!current || !inScope()) return;
+    if (current.title === current.baseTitle && current.content === current.baseContent) return;
+    setDocDraft(key, {
+      ...fromDoc(latestDoc),
+      backup: { title: current.title, content: current.content },
+    });
+  };
+  return { draft: value, status, tooLong, dirty, change, retry: save, reload, setAside };
 }

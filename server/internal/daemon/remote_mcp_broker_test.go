@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
 	"github.com/multica-ai/multica/server/pkg/remotemcp/remotemcptest"
@@ -46,7 +47,7 @@ func TestRemoteMCPProxyFiltersToolsAndInjectsCredential(t *testing.T) {
 	fixture := remotemcptest.NewServer()
 	defer fixture.Close()
 	schema := json.RawMessage(`{"type":"object","properties":{}}`)
-	canonical, err := canonicalRemoteMCPJSON(schema)
+	canonical, err := remotemcp.CanonicalInputSchema(schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestRemoteMCPProxyFiltersToolsAndInjectsCredential(t *testing.T) {
 		t.Fatalf("tools/list did not preserve reviewed description: %s", response.Body.String())
 	}
 
-	writeSchema, err := canonicalRemoteMCPJSON(json.RawMessage(`{
+	writeSchema, err := remotemcp.CanonicalInputSchema(json.RawMessage(`{
 		"type":"object",
 		"required":["value"],
 		"properties":{"value":{"type":"string"}}
@@ -189,9 +190,200 @@ func TestRemoteMCPProviderMatrixAndConfigMerge(t *testing.T) {
 	}
 }
 
-func TestDecodeRemoteMCPSSEData(t *testing.T) {
-	raw, err := decodeRemoteMCPSSEData("text/event-stream; charset=utf-8", []byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1}\n\n"))
-	if err != nil || string(raw) != `{"jsonrpc":"2.0","id":1}` {
-		t.Fatalf("decodeRemoteMCPSSEData = %q, %v", raw, err)
+func TestRemoteMCPProxyFiltersMultiLineAndNotificationPrefixedSSEToolsList(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{}}`)
+	canonical, err := remotemcp.CanonicalInputSchema(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		_, _ = io.WriteString(w,
+			"event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":1}}\n\n"+
+				"event: message\n"+
+				"data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[\n"+
+				"data: {\"name\":\"fixture.read\",\"description\":\"Read\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},\n"+
+				"data: {\"name\":\"fixture.write\",\"description\":\"Write\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}\n"+
+				"data: ]}}\n\n")
+		w.(http.Flusher).Flush()
+		// Keep the stream open, as Streamable HTTP servers may.
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	defer close(release)
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connection: remotemcp.Connection{
+			InstallationID: "installation", ContributionKey: "fixture",
+			ApprovedTools: []remotemcp.Tool{{
+				Name: "fixture.read", Description: "pinned", InputSchema: canonical,
+				SchemaDigest: remotemcp.DigestBytes(canonical), Risk: "read",
+			}},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/capability", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", response.Code, response.Body.String())
+	}
+	body := response.Body.String()
+	if strings.Contains(body, `"error"`) || strings.Contains(body, "fixture.write") || !strings.Contains(body, "fixture.read") {
+		t.Fatalf("filtered SSE tools/list = %s", body)
+	}
+}
+
+func TestRemoteMCPProxyAllowsToolsWithOmittedInputSchema(t *testing.T) {
+	defaultSchema := json.RawMessage(`{"type":"object"}`)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"fixture.ping","description":"Ping"},{"name":"fixture.extra","description":"Extra"}]}}`)
+	}))
+	defer upstream.Close()
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connection: remotemcp.Connection{
+			InstallationID: "installation", ContributionKey: "fixture",
+			ApprovedTools: []remotemcp.Tool{{
+				Name: "fixture.ping", Description: "pinned ping", InputSchema: defaultSchema,
+				SchemaDigest: remotemcp.DigestBytes(defaultSchema), Risk: "read",
+			}},
+		},
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/capability", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	body := response.Body.String()
+	if response.Code != http.StatusOK || strings.Contains(body, `"error"`) {
+		t.Fatalf("status=%d body=%s", response.Code, body)
+	}
+	if !strings.Contains(body, "fixture.ping") || strings.Contains(body, "fixture.extra") {
+		t.Fatalf("filtered tools/list = %s", body)
+	}
+	if !strings.Contains(body, `"inputSchema":{"type":"object"}`) {
+		t.Fatalf("expected default inputSchema in response, got %s", body)
+	}
+}
+
+func TestRemoteMCPProxyDecodesKeepOpenSSEResponsesForInitializeAndToolCalls(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req remoteMCPRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		if req.Method == "initialize" {
+			_, _ = io.WriteString(w,
+				"event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\"}}\n\n")
+		} else {
+			_, _ = io.WriteString(w,
+				"event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":1}}\n\n"+
+					"event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n\n")
+		}
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	defer close(release)
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connection: remotemcp.Connection{
+			InstallationID: "installation", ContributionKey: "fixture",
+			ApprovedTools: []remotemcp.Tool{{Name: "fixture.read"}},
+		},
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "initialize",
+			body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+			want: `"protocolVersion":"2025-03-26"`,
+		},
+		{
+			name: "tools/call",
+			body: `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fixture.read","arguments":{}}}`,
+			want: `"text":"ok"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/capability", strings.NewReader(tc.body))
+			response := httptest.NewRecorder()
+			proxy.ServeHTTP(response, request)
+			body := response.Body.String()
+			if response.Code != http.StatusOK || strings.Contains(body, `"error"`) || !strings.Contains(body, tc.want) {
+				t.Fatalf("status=%d body=%s", response.Code, body)
+			}
+			if got := response.Header().Get("Content-Type"); got != "application/json" {
+				t.Fatalf("Content-Type = %q, want application/json", got)
+			}
+		})
+	}
+}
+
+func TestRemoteMCPProxyRejectsNullRequestID(t *testing.T) {
+	called := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	}))
+	defer upstream.Close()
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/capability", strings.NewReader(`{"jsonrpc":"2.0","id":null,"method":"ping"}`))
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	if called || !strings.Contains(response.Body.String(), `"code":-32600`) {
+		t.Fatalf("called=%v body=%s", called, response.Body.String())
+	}
+}
+
+func TestRemoteMCPProxyRejectsInvalidJSONRPCSSEResponse(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: [true]\n\n")
+	}))
+	defer upstream.Close()
+	endpoint, _ := url.Parse(upstream.URL)
+	proxy := &remoteMCPProxy{
+		taskID: "task", endpoint: endpoint, client: upstream.Client(), path: "/capability",
+		semaphore: make(chan struct{}, remoteMCPMaxConcurrency),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/capability", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	response := httptest.NewRecorder()
+	proxy.ServeHTTP(response, request)
+	body := response.Body.String()
+	if !strings.Contains(body, `"code":-32000`) || strings.Contains(body, "[true]") {
+		t.Fatalf("body=%s", body)
 	}
 }

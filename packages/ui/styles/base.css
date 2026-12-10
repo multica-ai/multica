@@ -37,6 +37,27 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
+/* Z-index layer tokens from packages/ui/styles/tokens.css. */
+@utility z-sticky {
+  z-index: var(--z-sticky);
+}
+
+@utility z-chrome {
+  z-index: var(--z-chrome);
+}
+
+@utility z-overlay {
+  z-index: var(--z-overlay);
+}
+
+@utility z-popover {
+  z-index: var(--z-popover);
+}
+
+@utility z-devtools {
+  z-index: var(--z-devtools);
+}
+
 /* The 6px ::-webkit-scrollbar below is ignored by Chromium (Chrome 121+, so
  * every Electron build we ship) on any element whose scrollbar-width or
  * scrollbar-color is set, which the base layer does for all elements; with
@@ -137,6 +158,139 @@
 
 .animate-onboarding-enter {
   animation: onboarding-enter 0.4s ease both;
+}
+
+/* Inbox auto-advance / undo detail transition (MUL-9865).
+ * `backwards` fill-mode commits the initial offset pre-paint and releases
+ * `transform` once finished so sticky/fixed descendants inside the reading
+ * column keep their normal containing block. */
+@keyframes inbox-enter-next {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inbox-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inbox-enter-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-inbox-enter-next {
+  animation: inbox-enter-next 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-inbox-enter-prev {
+  animation: inbox-enter-prev 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-inbox-enter-fade {
+  animation: inbox-enter-fade 130ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-inbox-enter-next,
+  .animate-inbox-enter-prev,
+  .animate-inbox-enter-fade {
+    animation: none;
+  }
+}
+
+/* Chat session switch / archive-advance message transition (MUL-9881).
+ * Plays once the virtualized list has landed on its live end (`hasReachedLiveEnd`),
+ * so the reader never sees Virtuoso's unmeasured scroll jump. `backwards`
+ * releases `transform` on finish so sticky/fixed descendants keep their normal
+ * containing block. */
+@keyframes chat-enter-next {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-enter-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-chat-enter-next {
+  animation: chat-enter-next 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-chat-enter-prev {
+  animation: chat-enter-prev 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-chat-enter-fade {
+  animation: chat-enter-fade 130ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-chat-enter-next,
+  .animate-chat-enter-prev,
+  .animate-chat-enter-fade {
+    animation: none;
+  }
+}
+
+/* AI streaming text reveal: newly appended top-level markdown blocks ease in
+ * gently instead of popping in abruptly while a task streams. Existing blocks
+ * keep their DOM identity so text selection is untouched. */
+@keyframes streaming-block-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+  animation: streaming-block-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+    animation: none;
+  }
 }
 
 /* Chat FAB: gentle color + border tint while a chat task is running.
@@ -301,6 +455,37 @@
   animation: border-beam-rotate 3.2s linear infinite;
 }
 
+.border-beam-ring[data-variant="brand"] {
+  background: color-mix(in oklch, var(--brand) 10%, transparent);
+}
+
+.dark .border-beam-ring[data-variant="brand"] {
+  background: color-mix(in oklch, var(--brand) 14%, transparent);
+}
+
+.border-beam-ring[data-variant="brand"] .border-beam-light {
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in oklch, var(--brand) 28%, transparent) 265deg,
+    color-mix(in oklch, var(--brand) 85%, transparent) 305deg,
+    var(--brand) 335deg,
+    transparent 360deg
+  );
+  animation-duration: 4.5s;
+}
+
+.dark .border-beam-ring[data-variant="brand"] .border-beam-light {
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in oklch, var(--brand) 35%, transparent) 265deg,
+    var(--brand) 305deg,
+    color-mix(in oklch, var(--brand) 55%, var(--foreground)) 335deg,
+    transparent 360deg
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .border-beam-ring {
     background: linear-gradient(
@@ -311,6 +496,14 @@
       #a07cfe,
       #5b9dff
     );
+  }
+
+  .border-beam-ring[data-variant="brand"] {
+    background: color-mix(in oklch, var(--brand) 28%, transparent);
+  }
+
+  .dark .border-beam-ring[data-variant="brand"] {
+    background: color-mix(in oklch, var(--brand) 38%, transparent);
   }
 
   .border-beam-light {
@@ -376,7 +569,18 @@ html[data-sidebar-resizing="true"] {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-group]:has(> [data-separator="active"]) > [data-right-sidebar-panel] {
+/* While a panel separator is dragged (ResizableHandle marks <html>), the
+ * resize cursor follows the captured pointer across the panels, and the
+ * right sidebar's flex-grow tracks the pointer without easing. */
+html[data-resizing="col"] * {
+  cursor: col-resize;
+}
+
+html[data-resizing="row"] * {
+  cursor: row-resize;
+}
+
+html[data-resizing] [data-right-sidebar-panel] {
   transition: none;
 }
 
@@ -497,7 +701,18 @@ html[data-sidebar-resizing="true"] {
      * fallbacks and Geist Mono — and there `font-style: italic` has no other
      * visual carrier. Forbidding it would silently flatten every Chinese <em>,
      * every editor italic mark, and every hljs comment to upright. */
+    /* Inter UI legibility alternates: open 4 (cv02), tailed lowercase l (cv05),
+     * and serifed uppercase I (cv08) disambiguate Il1 in identifiers without
+     * switching to single-story a (cv11). Reset on monospace code elements so
+     * code fonts never pick up unrelated cv* slots. */
+    font-feature-settings: "cv02" 1, "cv05" 1, "cv08" 1;
     font-synthesis: style;
+  }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-feature-settings: normal;
   }
 
   @media (max-width: 767px), (pointer: coarse) {
@@ -523,4 +738,16 @@ html[data-sidebar-resizing="true"] {
 ::highlight(multica-find-active) {
   background-color: var(--find-match-active);
   color: var(--find-match-foreground);
+}
+/* Doc discussions (packages/views/docs): the quoted text of each open
+   discussion, and a stronger tint for the one being read. */
+::highlight(doc-comment) {
+  background-color: color-mix(in oklch, var(--warning) 22%, transparent);
+}
+::highlight(doc-comment-active) {
+  background-color: color-mix(in oklch, var(--warning) 42%, transparent);
+}
+/* Persistent selection tint while the inline Create Issue popover owns focus. */
+::highlight(doc-create-issue) {
+  background-color: color-mix(in oklch, var(--brand) 18%, transparent);
 }

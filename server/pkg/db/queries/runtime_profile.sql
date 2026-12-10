@@ -47,13 +47,6 @@ SELECT * FROM runtime_profile
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
--- name: ListEnabledRuntimeProfilesForWorkspace :many
--- Daemon-facing list: only enabled profiles are candidates for a daemon to
--- resolve on PATH and register. Ordered for stable output.
-SELECT * FROM runtime_profile
-WHERE workspace_id = $1 AND enabled = true
-ORDER BY created_at ASC;
-
 -- name: ListEnabledRuntimeProfilesForDaemon :many
 -- Legacy profiles may refresh existing instances, but cannot spread further.
 SELECT p.* FROM runtime_profile p
@@ -152,7 +145,7 @@ RETURNING id, workspace_id, owner_id, daemon_id, provider;
 --
 -- system_key rides along because it, not kind, decides what the user can
 -- actually do about a blocker. Mika is kind='user' with system_key='mika' and
--- can be moved but not archived.
+-- gets its own remedy clause.
 --
 -- Bounded on purpose. The caller only needs to know that blockers exist, name a
 -- few, and report how many there are — it never needs every row. This runs

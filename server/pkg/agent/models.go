@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -127,6 +126,9 @@ type Catalog struct {
 	// enter the server's day-scale model-catalog cache, which would pin one
 	// transient failure as the answer for 24h (MUL-5549).
 	Fallback bool
+	// EffortDiscoveryIncomplete distinguishes live ACP models with partial
+	// effort metadata from a static fallback. Fallback remains true for older servers.
+	EffortDiscoveryIncomplete bool
 	// CLIThinkingLevels is the effort vocabulary the installed binary itself
 	// accepts, read from the binary (claude's `--help`) rather than from any
 	// model list. nil means it is unknown; a non-nil empty slice means the
@@ -161,27 +163,38 @@ func discovered(models []Model, err error) (Catalog, error) {
 	if errors.Is(err, errACPEffortDiscoveryIncomplete) {
 		// The model IDs are real, but missing effort metadata must not be used
 		// to reject saved settings or cached as a complete discovery.
-		return Catalog{Models: models, Fallback: true}, nil
+		return Catalog{Models: models, Fallback: true, EffortDiscoveryIncomplete: true}, nil
 	}
 	return Catalog{Models: models}, err
 }
 
 var errACPEffortDiscoveryIncomplete = errors.New("ACP per-model effort discovery incomplete")
 
-// modelCache memoizes dynamic discovery calls so repeated UI loads
-// don't re-shell the agent CLI. Entries expire after cacheTTL.
+// modelCache memoizes dynamic discovery calls so repeated UI loads and
+// pre-launch task validations don't re-shell the agent CLI.
+//
+// Fresh entries are served immediately until freshUntil (modelCacheTTL).
+// Between freshUntil and staleUntil (modelCacheStaleTTL), cachedDiscovery
+// serves the last verified catalog immediately (stale-while-revalidate) and
+// kicks off at most one background refresh per cache key so task startup
+// latency never stalls on a cold discovery subprocess.
 type modelCacheEntry struct {
 	models      []Model
 	unavailable []UnavailableModel
-	expiresAt   time.Time
+	freshUntil  time.Time
+	staleUntil  time.Time
 }
 
 var (
-	modelCacheMu sync.Mutex
-	modelCache   = map[string]modelCacheEntry{}
+	modelCacheMu       sync.Mutex
+	modelCache         = map[string]modelCacheEntry{}
+	modelCacheInflight = map[string]bool{}
+	modelCacheTTL      = 15 * time.Minute
+	modelCacheStaleTTL = 30 * time.Minute
+	modelCacheNow      = time.Now
 )
 
-const modelCacheTTL = 60 * time.Second
+const modelCacheRefreshTimeout = 30 * time.Second
 
 // ListModels returns the models supported by the given agent provider.
 // For providers with a known static catalog it returns the baked-in
@@ -210,93 +223,93 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 	// degrading to manual entry.
 	if desc, ok := BuiltinRuntimeByID(providerType); ok {
 		if desc.ModelDiscovery != nil {
-			return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-				return discovered(desc.ModelDiscovery(ctx, runtimeCmd))
+			return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+				return discovered(desc.ModelDiscovery(callCtx, runtimeCmd))
 			})
 		}
 		return Catalog{Models: []Model{}}, nil
 	}
 	switch providerType {
 	case "claude":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverClaudeCatalog(ctx, runtimeCmd), nil
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverClaudeCatalog(callCtx, runtimeCmd), nil
 		})
 	case "codex":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverCodexCatalog(ctx, runtimeCmd), nil
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverCodexCatalog(callCtx, runtimeCmd), nil
 		})
 	case "antigravity":
 		// agy 1.0.6 added a `--model` flag plus an `agy models` catalog
 		// command (MUL-3125). Enumerate it on demand like the other
 		// dynamic-discovery backends.
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverAntigravityModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverAntigravityModels(callCtx, runtimeCmd))
 		})
 	case "traecli":
 		// Official TRAE CLI is ACP-native: it returns its model catalog from
 		// session/new. Enumerate it on demand like the other ACP backends
 		// (requires a logged-in traecli; falls back to manual entry on error).
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverTraecliModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverTraecliModels(callCtx, runtimeCmd))
 		})
 	case "cursor":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverCursorModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverCursorModels(callCtx, runtimeCmd)
 		})
 	case "copilot":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverCopilotModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverCopilotModels(callCtx, runtimeCmd)
 		})
 	case "hermes":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverHermesModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverHermesModels(callCtx, runtimeCmd))
 		})
 	case "kimi":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverKimiModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverKimiModels(callCtx, runtimeCmd))
 		})
 	case "reasonix":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverReasonixModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverReasonixModels(callCtx, runtimeCmd))
 		})
 	case "dsh":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverDshModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverDshModels(callCtx, runtimeCmd))
 		})
 	case "kiro":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverKiroModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverKiroModels(callCtx, runtimeCmd))
 		})
 	case "qoder", "qoderclicn":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverQoderModels(ctx, runtimeCmd, qoderDefaultBinary(providerType)))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverQoderModels(callCtx, runtimeCmd, qoderDefaultBinary(providerType)))
 		})
 	case "opencode":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverOpenCodeModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverOpenCodeModels(callCtx, runtimeCmd)
 		})
 	case "codearts":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverCodeArtsModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverCodeArtsModels(callCtx, runtimeCmd))
 		})
 	case "deveco":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverDevecoModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverDevecoModels(callCtx, runtimeCmd))
 		})
 	case "pi":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverPiModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverPiModels(callCtx, runtimeCmd))
 		})
 	case "openclaw":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverOpenclawAgents(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverOpenclawAgents(callCtx, runtimeCmd))
 		})
 	case "codebuddy":
 		// discoverCodebuddyModels owns the thinking annotation too, so the one
 		// `--help` capture feeds both catalogs. Annotating out here would run
 		// the command a second time (MUL-5549).
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverCodebuddyModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverCodebuddyModels(callCtx, runtimeCmd)
 		})
 	case "amp":
 		// Amp selects its own models; manual IDs select native modes.
@@ -315,34 +328,37 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// here modelled on discoverTraecliModels.
 		return Catalog{Models: []Model{}}, nil
 	case "devin":
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discovered(discoverDevinModels(ctx, runtimeCmd))
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverDevinModels(callCtx, runtimeCmd))
 		})
 	case "mcode":
-		// MCode's ACP server does not expose session-scoped model selection or
-		// a model catalog. The configured MCode runtime owns the model choice.
-		return Catalog{Models: []Model{}}, nil
+		// MCode advertises its catalog as the `model` config option in
+		// session/new, which the shared ACP parser reads. A runtime that
+		// advertises none degrades to the empty catalog and manual entry.
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverMcodeModels(callCtx, runtimeCmd))
+		})
 	case "muse":
 		// Meta Muse Code advertises its catalog over MSP model/list, a
 		// session-free query, and applies the pick through session/start
 		// modelId (or session/setModel on a resumed session).
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverMuseModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverMuseModels(callCtx, runtimeCmd)
 		})
 	case "grok":
 		// xAI Grok Build is ACP-native (`grok agent stdio`); model catalog
 		// comes from session/new. Falls back to a small static list so the
 		// UI picker stays usable offline / unauthenticated.
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverGrokModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverGrokModels(callCtx, runtimeCmd)
 		})
 	case "dim":
 		// Dim (dimcode) is ACP-native (`dim acp`); its model catalog is
 		// advertised by session/new under models.availableModels. Enumeration
 		// requires a logged-in dim (OAuth); on any failure fall back to an
 		// empty catalog so the UI keeps manual entry available.
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverDimModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverDimModels(callCtx, runtimeCmd)
 		})
 	case "zeroclaw":
 		// ZeroClaw's ACP server advertises no catalog: session/new answers
@@ -366,8 +382,8 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// discoverTraecliModels); any failure degrades to the empty catalog so
 		// the UI keeps manual entry in the composite `providerId/modelId`
 		// format (see splitZcodeModelSelection).
-		return cachedDiscovery(discoveryCacheKey(providerType, runtimeCmd), func() (Catalog, error) {
-			return discoverZcodeModels(ctx, runtimeCmd)
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverZcodeModels(callCtx, runtimeCmd)
 		})
 	default:
 		return Catalog{}, fmt.Errorf("unknown agent type: %q", providerType)
@@ -477,15 +493,14 @@ func QualifyModelID(catalog Catalog, model string) (string, bool) {
 // in splitZcodeModelSelection.
 func ModelSelectionSupported(providerType string) bool {
 	switch providerType {
-	case "qwenpaw", "mcode", "zeroclaw", "museapp":
+	case "qwenpaw", "zeroclaw", "museapp":
 		// QwenPaw's `session/set_model` persists to agent.json at the agent
 		// scope, not the session scope. Calling it would mutate the user's
 		// shared, persistent agent config. Model override is therefore
 		// unsupported — the runtime uses whatever model is configured in
 		// the agent profile. If QwenPaw makes model selection session-scoped
-		// upstream, this can be reverted to `true`. MCode similarly exposes no
-		// model option through ACP, so its runtime configuration remains the
-		// source of truth. ZeroClaw goes further: `session/set_model` is not in
+		// upstream, this can be reverted to `true`.
+		// ZeroClaw goes further: `session/set_model` is not in
 		// its ACP dispatch table at all (0.8.4 answers -32601) and no handler
 		// reads a model param, so the model comes from the ZeroClaw agent
 		// profile (`agents.<alias>.model_provider`) and nothing Multica sends
@@ -560,20 +575,57 @@ func modelHasKnownPrefix(model string) bool {
 		isOpenAIReasoningSeriesID(model)
 }
 
-// cachedDiscovery invokes fn and caches the result for modelCacheTTL.
-// Callers build the key with discoveryCacheKey so two runtimes of the same
-// protocol family never share one memo entry when they enumerate different
-// binaries.
+// cachedDiscovery preserves the context-free helper signature used by tests
+// while sharing the stale-while-revalidate implementation below.
 func cachedDiscovery(key string, fn func() (Catalog, error)) (Catalog, error) {
+	return cachedDiscoveryWithContext(context.Background(), key, func(context.Context) (Catalog, error) {
+		return fn()
+	})
+}
+
+// cachedDiscoveryWithContext invokes fn and caches verified catalogs for
+// modelCacheTTL, serving stale entries up to modelCacheStaleTTL while
+// refreshing at most once in the background. Callers build the key with
+// discoveryCacheKey so two runtimes of the same protocol family never share
+// one memo entry when they enumerate different binaries.
+func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
+	now := modelCacheNow()
 	modelCacheMu.Lock()
-	if entry, ok := modelCache[key]; ok && time.Now().Before(entry.expiresAt) {
-		out, unavailable := entry.models, entry.unavailable
-		modelCacheMu.Unlock()
-		return Catalog{Models: out, Unavailable: unavailable}, nil
+	if entry, ok := modelCache[key]; ok {
+		if now.Before(entry.freshUntil) {
+			out, unavailable := entry.models, entry.unavailable
+			modelCacheMu.Unlock()
+			return Catalog{Models: out, Unavailable: unavailable}, nil
+		}
+		if now.Before(entry.staleUntil) {
+			out, unavailable := entry.models, entry.unavailable
+			shouldRefresh := !modelCacheInflight[key]
+			if shouldRefresh {
+				modelCacheInflight[key] = true
+			}
+			modelCacheMu.Unlock()
+			if shouldRefresh {
+				go func() {
+					defer func() {
+						modelCacheMu.Lock()
+						delete(modelCacheInflight, key)
+						modelCacheMu.Unlock()
+					}()
+					refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelCacheRefreshTimeout)
+					defer cancel()
+					catalog, err := fn(refreshCtx)
+					if err != nil || len(catalog.Models) == 0 || catalog.Fallback {
+						return
+					}
+					storeModelCacheEntry(key, catalog)
+				}()
+			}
+			return Catalog{Models: out, Unavailable: unavailable}, nil
+		}
 	}
 	modelCacheMu.Unlock()
 
-	catalog, err := fn()
+	catalog, err := fn(ctx)
 	if err != nil {
 		return Catalog{}, err
 	}
@@ -593,14 +645,24 @@ func cachedDiscovery(key string, fn func() (Catalog, error)) (Catalog, error) {
 		return catalog, nil
 	}
 
+	storeModelCacheEntry(key, catalog)
+	return catalog, nil
+}
+
+func storeModelCacheEntry(key string, catalog Catalog) {
+	now := modelCacheNow()
+	staleTTL := modelCacheStaleTTL
+	if staleTTL < modelCacheTTL {
+		staleTTL = modelCacheTTL
+	}
 	modelCacheMu.Lock()
 	modelCache[key] = modelCacheEntry{
 		models:      catalog.Models,
 		unavailable: catalog.Unavailable,
-		expiresAt:   time.Now().Add(modelCacheTTL),
+		freshUntil:  now.Add(modelCacheTTL),
+		staleUntil:  now.Add(staleTTL),
 	}
 	modelCacheMu.Unlock()
-	return catalog, nil
 }
 
 // discoveryCacheKey scopes a discovery memo to the binary it enumerated.
@@ -723,6 +785,29 @@ func discoverTraecliModels(ctx context.Context, runtimeCmd Command) ([]Model, er
 	})
 }
 
+// discoverMcodeModels spins up a throwaway `mcode acp` process and reads the
+// catalog MCode advertises as the `model` config option in session/new. MCode
+// dispatches no session/set_model, so the shared probe switches models through
+// that config option, and a variant MCode refuses is left out of the catalog.
+func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	models, err := discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
+		defaultBin:          "mcode",
+		clientName:          "multica-model-discovery",
+		tmpdirPrefix:        "multica-mcode-discovery-",
+		annotate:            annotateACPThinkingForSessionModel,
+		probeModelEffort:    true,
+		pruneRejectedModels: true,
+		waitForSessionStart: mcodeWaitForSessionStartup,
+	})
+	// MCode ids are composite (`m:<provider>:<model>:v:<variant>`), so the
+	// shared parser's `provider:` prefix read would group every entry under
+	// "m". Leave them ungrouped.
+	for i := range models {
+		models[i].Provider = ""
+	}
+	return models, err
+}
+
 // cursorStaticModels is a minimal fallback used when
 // `cursor-agent --list-models` isn't available (binary missing,
 // offline, etc). The real catalog is fetched dynamically because
@@ -813,56 +898,62 @@ func isOpenAIReasoningSeriesID(id string) bool {
 // discoverOpenCodeModels reads model metadata using the installed CLI's contract:
 // the model API on 2.x, and verbose model rows on 1.x. Plain IDs remain a
 // fallback when metadata discovery fails; no reasoning levels are invented.
-func discoverOpenCodeModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
-	if runtimeCmd.Path == "" {
-		runtimeCmd.Path = "opencode"
-	}
-	if _, err := exec.LookPath(runtimeCmd.Path); err != nil {
-		return []Model{}, nil
-	}
+func discoverOpenCodeModels(ctx context.Context, runtimeCmd Command) (Catalog, error) {
 	// Newer opencode (1.15+) syncs its hosted free-model catalog over the
 	// network on `opencode models`, which can take ~6s; the previous 5s cap
 	// timed out and returned an empty list, so the runtime showed online but
 	// the model picker was empty. See multica-ai/multica#3627.
-	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	version, _ := detectCLIVersion(runCtx, runtimeCmd)
+	return discoverOpenCodeModelsWithin(ctx, runtimeCmd, 15*time.Second)
+}
+
+func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attemptTimeout time.Duration) (Catalog, error) {
+	if runtimeCmd.Path == "" {
+		runtimeCmd.Path = "opencode"
+	}
+	if _, err := exec.LookPath(runtimeCmd.Path); err != nil {
+		return Catalog{Models: []Model{}}, nil
+	}
+	metadataCtx, cancelMetadata := context.WithTimeout(ctx, attemptTimeout)
+	version, _ := detectCLIVersion(metadataCtx, runtimeCmd)
 	parsed, versionErr := parseSemver(version)
+	usesV2 := versionErr == nil && parsed.Major >= 2
 	var models []Model
-	if versionErr == nil && parsed.Major >= 2 {
-		// Use a private server so profile environment and cwd are inherited and
-		// discovery does not start a resident service. An explicitly selected
-		// server in the runtime prefix must still win.
-		if directory, err := os.Getwd(); err == nil {
-			query := url.Values{"location[directory]": {directory}}
-			args := []string{"api", "GET", "/api/model?" + query.Encode()}
-			server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
-			if server == "" && !standalone {
-				args = append(args, "--standalone")
-			}
-			cmd := runtimeCmd.exec(runCtx, args...)
-			hideAgentWindow(cmd)
-			if out, err := outputOwned(cmd, runtimeCmd.logger); err == nil {
-				models = parseOpenCodeV2Models(out)
-			}
-		}
+	var metadataIncomplete bool
+	if usesV2 {
+		models, metadataIncomplete = discoverOpenCodeV2Models(metadataCtx, runtimeCmd)
 	} else {
-		cmd := runtimeCmd.exec(runCtx, "models", "--verbose")
+		cmd := runtimeCmd.exec(metadataCtx, "models", "--verbose")
 		hideAgentWindow(cmd)
 		// A stale config can produce a non-zero exit with a usable catalog.
 		out, _ := outputOwned(cmd, runtimeCmd.logger)
 		models = parseOpenCodeModels(string(out))
 	}
-	if len(models) == 0 {
-		cmd := runtimeCmd.exec(runCtx, "models")
-		hideAgentWindow(cmd)
-		out, _ := outputOwned(cmd, runtimeCmd.logger)
-		models = parseOpenCodeModels(string(out))
+	metadataTimedOut := metadataCtx.Err() == context.DeadlineExceeded
+	cancelMetadata()
+	if len(models) > 0 {
+		return Catalog{Models: models, Fallback: metadataIncomplete}, nil
 	}
-	if len(models) == 0 {
-		return []Model{}, nil
+
+	// A timed-out metadata probe must not expire the plain listing.
+	fallbackCtx, cancelFallback := context.WithTimeout(ctx, attemptTimeout)
+	defer cancelFallback()
+	args := []string{"models"}
+	if usesV2 && !parsed.lessThan(openCodeColdCatalogVersion) {
+		server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
+		if server == "" && !standalone {
+			args = append(args, "--standalone")
+		}
 	}
-	return models, nil
+	cmd := runtimeCmd.exec(fallbackCtx, args...)
+	hideAgentWindow(cmd)
+	out, _ := outputOwned(cmd, runtimeCmd.logger)
+	models = parseOpenCodeModels(string(out))
+	if len(models) == 0 {
+		return Catalog{Models: []Model{}, Fallback: metadataIncomplete}, nil
+	}
+	// V2's plain listing contains IDs only. It can't validate saved variants
+	// or replace an existing complete catalog, even if the API failed quickly.
+	return Catalog{Models: models, Fallback: usesV2 || metadataTimedOut}, nil
 }
 
 // OpenCode 2.x GET /api/model returns Location.response(Model.Info[]): an
@@ -878,10 +969,10 @@ func parseOpenCodeV2Models(output []byte) []Model {
 			} `json:"variants"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(output, &response); err != nil {
+	if err := json.Unmarshal(output, &response); err != nil || response.Data == nil {
 		return nil
 	}
-	var models []Model
+	models := make([]Model, 0, len(response.Data))
 	seen := make(map[string]bool)
 	for _, entry := range response.Data {
 		if entry.ID == "" || entry.ProviderID == "" {
@@ -2103,6 +2194,15 @@ type acpDiscoveryProvider struct {
 	// probeModelEffort switches the throwaway session onto each non-current
 	// model to read that model's own effort catalog; see probeACPModelEffort.
 	probeModelEffort bool
+	// pruneRejectedModels drops the models the runtime refuses to switch to,
+	// so a provider that advertises unusable variants offers only what it
+	// accepts. Off by default: a refusal then only leaves that model's effort
+	// catalog unknown, which is what the incomplete flag is for.
+	pruneRejectedModels bool
+	// waitForSessionStart runs after initialize and before session/new, for a
+	// runtime that is not ready to open a session the moment it has answered
+	// initialize (mcode, #7516).
+	waitForSessionStart func(context.Context) error
 	// timeout bounds the whole handshake — spawn, initialize, session/new.
 	// Zero means acpDiscoveryDefaultTimeout.
 	//
@@ -2311,6 +2411,12 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 		}
 	}
 
+	if p.waitForSessionStart != nil {
+		if err := p.waitForSessionStart(runCtx); err != nil {
+			return fail("session startup wait", err)
+		}
+	}
+
 	sessionResult, err := requestACP("session/new", map[string]any{
 		"cwd":        tmp,
 		"mcpServers": []any{},
@@ -2354,21 +2460,31 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 		}, models, sessionResult)
 	}
 	if p.probeModelEffort {
-		probeIncomplete := false
-		probeACPModelEffort(runCtx, func(_ context.Context, method string, params any) (json.RawMessage, error) {
-			result, err := requestACP(method, params)
-			if err != nil {
-				probeIncomplete = true
-			}
-			return result, err
+		rejected, incomplete := probeACPModelEffort(runCtx, func(_ context.Context, method string, params any) (json.RawMessage, error) {
+			return requestACP(method, params)
 		}, sessionResult, models)
 		if err := ctx.Err(); err != nil {
 			return fail("per-model effort discovery", err)
 		}
+		if p.pruneRejectedModels && len(rejected) > 0 {
+			drop := make(map[string]bool, len(rejected))
+			for _, id := range rejected {
+				drop[id] = true
+			}
+			kept := make([]Model, 0, len(models))
+			for _, model := range models {
+				if !drop[model.ID] {
+					kept = append(kept, model)
+				}
+			}
+			models = kept
+		} else if len(rejected) > 0 {
+			incomplete = true
+		}
 		// Effort metadata is optional: a rejected or slow model switch must
 		// not discard the catalog or claim unknown capabilities are absent.
 		// Unprobed models keep nil Thinking; confirmed metadata survives.
-		if probeIncomplete || runCtx.Err() != nil {
+		if incomplete || runCtx.Err() != nil {
 			return models, errACPEffortDiscoveryIncomplete
 		}
 	}

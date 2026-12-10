@@ -336,7 +336,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		agents["dim"] = e
 	}
 	// MiniMax Code (`mcode`) exposes an ACP v1 server through `mcode acp`.
-	// Model selection is owned by the MCode runtime, so there is no model env.
+	// The agent's model is applied per session, so there is no model env.
 	if e, ok := probe("MULTICA_MCODE_PATH", "mcode", ""); ok {
 		agents["mcode"] = e
 	}
@@ -562,7 +562,13 @@ func probeDshMulticaProfile(ctx context.Context, executablePath string) dshProbe
 	var exitErr *exec.ExitError
 	completed := runErr == nil || (errors.As(runErr, &exitErr) && exitErr.ProcessState.Exited())
 	if ctx.Err() == nil && completed {
-		if summary := dshCoreCompatibilitySummary(stderr.String()); summary != "" {
+		if summary := dshCompatibilitySummary(stderr.String(), dshBridgeCompatibilityRefusal); summary != "" {
+			repairSummary := fmt.Sprintf(
+				"%s; back up and inspect %q, update the Multica bridge to a build compatible with the installed DSH, and rerun dsh --profile multica --probe.",
+				summary, dshMulticaProfileManifestPath())
+			return dshProbeResult{verdict: dshProbeNeedsMigration, repairSummary: repairSummary, detail: repairSummary + " " + detail}
+		}
+		if summary := dshCompatibilitySummary(stderr.String(), dshCoreCompatibilityRefusal); summary != "" {
 			repairSummary := fmt.Sprintf(
 				"%s; back up and inspect %q to align profile-local DSH core dependencies with the application packages, retain required independent plugins, and rerun dsh --profile multica --probe.",
 				summary, dshMulticaProfileManifestPath())

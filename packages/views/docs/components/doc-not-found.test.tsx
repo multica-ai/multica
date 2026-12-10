@@ -2,9 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { docKeys, useDocDraftStore } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Doc } from "@multica/core/types";
 import { DocPage } from "./doc-page";
 import { DocHistoryPage } from "./doc-history-page";
@@ -29,7 +27,7 @@ const { apiMock, ApiError } = vi.hoisted(() => {
     ApiError,
     apiMock: {
       getDoc: vi.fn(), updateDoc: vi.fn(), listDocTree: vi.fn(),
-      listDocVersions: vi.fn(), getDocVersion: vi.fn(),
+      listDocVersions: vi.fn(), getDocVersion: vi.fn(), listDocComments: vi.fn(),
       listMembers: vi.fn(), listAgents: vi.fn(),
     },
   };
@@ -55,7 +53,7 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Reviewer" }),
 }));
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ pathname: "/review/docs/runbook", push: vi.fn(), getShareableUrl: (path: string) => path }),
+  useNavigation: () => ({ pathname: "/review/docs/runbook", push: vi.fn(), getShareableUrl: (path: string) => path, searchParams: new URLSearchParams() }),
   AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => (
     <a href={href} className={className}>{children}</a>
   ),
@@ -66,6 +64,14 @@ vi.mock("../../editor", () => ({
   ),
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
+}));
+vi.mock("./use-doc-collab", () => ({ useDocCollab: () => ({ mode: "solo" }) }));
+vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
+vi.mock("./doc-live-session", () => ({
+  liveEditingOff: new Set(["ws://collab.test/collab"]),
+  peekDocLive: () => undefined,
+  findDocSession: () => undefined,
+  prefetchDocLive: () => Promise.resolve({ enabled: false }),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../layout/breadcrumb-header", () => ({
@@ -80,6 +86,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -91,10 +99,10 @@ const gone = () => new ApiError("doc not found", 404);
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [] });
+  apiMock.listDocComments.mockResolvedValue([]);
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
@@ -112,11 +120,32 @@ it("shows a doc that does not exist as gone, with the way back, not a Retry", as
   expect(screen.getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/review/docs");
 });
 
+it("removes a stale document from the cached tree after a detail 404", async () => {
+  const treeKey = docKeys.tree("review-ws");
+  const sibling = { ...doc, id: "guide", title: "Team guide" };
+  qc.setQueryData(treeKey, { folders: [], docs: [doc, sibling] });
+  apiMock.getDoc.mockRejectedValue(gone());
+  mount(<DocPage docId="runbook" />);
+
+  await screen.findByText("Doc not found");
+  expect(qc.getQueryData(treeKey)).toEqual({ folders: [], docs: [sibling] });
+  expect(qc.getQueryState(treeKey)?.isInvalidated).toBe(true);
+});
+
 it("control: a load that failed for another reason still offers Retry", async () => {
   apiMock.getDoc.mockRejectedValue(new ApiError("boom", 500));
   mount(<DocPage docId="runbook" />);
   expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
   expect(screen.queryByText("Doc not found")).toBeNull();
+});
+
+it("while the doc loads, shows its title from the tree in the page frame instead of a Loading line", async () => {
+  apiMock.getDoc.mockReturnValue(new Promise(() => {}));
+  apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
+  mount(<DocPage docId="runbook" />);
+  expect(await screen.findByText("Release runbook")).toBeTruthy();
+  expect(screen.queryByText("Loading...")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 it("replaces the open editor when the doc is deleted elsewhere and keeps the unsaved text readable", async () => {

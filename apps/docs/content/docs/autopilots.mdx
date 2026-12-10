@@ -16,10 +16,10 @@ An autopilot starts new work from a schedule or webhook, and can create a new is
 
 ## Create an autopilot
 
-Open **Autopilot** in the sidebar, pick a template or start from scratch, then configure:
+Open **Auto** in the app rail, pick a template or start from scratch, then configure:
 
 - **Name**: what this autopilot is responsible for;
-- **Runbook**: the goal, background, constraints, and steps the agent reads on every run;
+- **Runbook**: the goal, background, constraints, and steps the agent reads on every run (up to 65,536 characters);
 - **Assignee**: an agent or a squad;
 - **Project**: optional; puts auto-created issues into a specific project;
 - **Execution mode**: create an issue, or run only;
@@ -28,7 +28,7 @@ Open **Autopilot** in the sidebar, pick a template or start from scratch, then c
 
 An autopilot is enabled by default after saving. **Run now** executes the full flow once at any time, without waiting for the schedule.
 
-Below is an autopilot whose execution mode is Create issue. Click **Run now**, or skip ahead to the next scheduled time, and watch it create an issue, hand it to the agent, and complete the run.
+The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), triggers **Run now**, and follows the created run and linked issue in Run history.
 
 <AutopilotDemo />
 
@@ -39,7 +39,7 @@ Below is an autopilot whose execution mode is Create issue. Click **Run now**, o
 | **Create issue** | Each trigger first creates an issue, then assigns it to the assignee; discussion, status, and run records all live on the issue. | Work the team needs to review, confirm, or follow up on. |
 | **Run only** | Creates a run directly with no issue; results are visible only in the autopilot's run history. | Background runs that need no collaboration record. |
 
-**Create issue** mode uses the same run queue as regular issues: when the runtime is offline, the issue is still created, and the run starts once the runtime comes online.
+**Create issue** mode uses the same run queue as regular issues: when the runtime is offline, the issue is still created, and the run starts once the runtime comes online. On the issue page, an autopilot-generated description collapses by default into a single header bar showing the autopilot name, trigger source, timestamp, and approximate length (with a link to the automation and an **Expand** / **Collapse** toggle), keeping the agent's report visible at the top; webhook payloads also fold inside a nested section when expanded, and in-page search (`⌘F` / `Ctrl+F`) reveals matches inside the collapsed description automatically.
 
 **Run only** requires the runtime to be available at trigger time; otherwise the run shows as skipped, and no waiting issue is left behind.
 
@@ -177,7 +177,7 @@ Pausing manually stops schedules, webhooks, and **Run now**. Deletion is actuall
 
 ## Permissions
 
-- Any workspace member can create autopilots;
+- Members with the `owner`, `admin`, or `member` role can create autopilots.
 - the creator and workspace owners/admins can edit, run, delete, and manage triggers;
 - the creator and owners/admins can add collaborators to management access;
 - collaborators can edit, run, and manage triggers, but can't grant access to others;
@@ -189,6 +189,7 @@ Pausing manually stops schedules, webhooks, and **Run now**. Deletion is actuall
 multica autopilot get <autopilot-id> --output json
 multica autopilot trigger <autopilot-id>
 multica autopilot runs <autopilot-id>
+multica autopilot deliveries <autopilot-id>
 multica autopilot trigger-rotate-url <autopilot-id> <trigger-id>
 ```
 

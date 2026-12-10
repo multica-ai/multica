@@ -138,7 +138,7 @@
   },
   "delegate": {
     "row": "Confier à un agent : « {{prompt}} »",
-    "hint": "Création rapide"
+    "hint": "Créer avec un agent"
   },
   "best": {
     "assign": "Assigner {{subject}} à {{name}}",
@@ -151,7 +151,10 @@
     "agent": "Agent",
     "autopilot": "Automatisation",
     "squad": "Squad",
-    "member": "Membre"
+    "member": "Membre",
+    "doc": "Document",
+    "chat": "Discussion",
+    "view": "Vue"
   },
   "footer": {
     "navigate": "Naviguer",

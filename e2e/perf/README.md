@@ -162,6 +162,51 @@ These are observed local measurements, not latency thresholds. Stop other
 run-owned builds/tests before measuring; the report also records system load.
 Destroy the API environment after the comparison with `make destroy ARGS="--yes"`.
 
+## One huge comment
+
+`huge-comment.spec.ts` covers what the history scenarios above do not: one
+comment body that is large on its own (#11547). Their datasets grow the number
+of comments, and none of their bodies passes ~2,000 characters. Here each
+dataset is an ordinary issue whose first comment is the large one, followed by
+six short replies:
+
+| Dataset | First comment |
+| --- | --- |
+| `control` | a short comment |
+| `prose-30k`, `prose-100k` | a design note: headings, lists, code, tables, links |
+| `log-300k` | a pasted server log, one entry per line |
+| `json-100k`, `json-2mb` | a pasted JSON export on a single line |
+
+The prose and log datasets measure plain size. The JSON ones also exercise a
+superlinear parse: in one long paragraph that opens with an unclosed `[`, GFM's
+autolink-literal extension walks back to that bracket at every word
+(micromark/micromark-extension-gfm-autolink-literal#13), so the cost grows with
+the square of the paragraph's length.
+
+Each sample opens the issue by URL (`direct`) or from its Inbox notification
+(`inbox`) and ends when the large comment is on screen. It reports the time
+until then, long tasks, DOM nodes, heap and the comment's rendered height. A
+page that does not show the comment within `PERF_READY_TIMEOUT_MS` (default
+60 s) and also stops answering is recorded as `frozen`, and the dataset's
+remaining samples for that entry are skipped. A page that still answers fails
+the test instead, because then the scenario, not the page, is broken. The
+deadline is kept outside the page, since Playwright's own timeouts run inside
+it and never fire while its main thread is blocked.
+
+Setup is the same as the issue-history scenario (isolated API, production
+build served with `REMOTE_API_URL`). Then:
+
+```bash
+PERF_SCENARIO=huge-comment PERF_REPEATS=3 \
+  PLAYWRIGHT_BASE_URL=http://localhost:<production-web-port> \
+  PERF_REPORT_PATH=<absolute-report-path> \
+  make env-exec ARGS="-- pnpm exec playwright test --config=playwright.perf.config.ts huge-comment.spec.ts"
+```
+
+`PERF_DATASET` (comma-separated names) and `PERF_ENTRY=direct|inbox` narrow
+the run. A full run takes about four minutes, two of which are the frozen
+`json-2mb` samples waiting out their deadline.
+
 ## Core paths: big issues and Inbox switching
 
 `core-paths.spec.ts` is the benchmark the performance work (MUL-9539) is
@@ -327,6 +372,25 @@ make up C=api,desktop ARGS="--ephemeral --cdp"
 make env-exec ARGS="-- node scripts/perf-desktop.mjs --attach --scenarios desktop-memory --out $PWD/perf/dev"
 ```
 
+## Retained memory while switching Inbox rows
+
+`desktop-memory` says whether the app grows; `inbox-heap.spec.ts` says what
+is kept. It drives the same Work-panel switches on the web build (or the
+Desktop renderer with `PERF_PLATFORM=desktop`) and, at each switch count in
+`PERF_HEAP_CHECKPOINTS` (default `0,40,80,160,320`), forces GC and records
+the JS heap, DOM nodes and event listeners. A count that keeps rising with
+the switches is a leak; caches level off. `PERF_HEAP_SNAPSHOT_DIR` also writes
+a heap snapshot at each checkpoint, to diff two counts in DevTools.
+
+```bash
+PERF_SCENARIO=inbox-heap PLAYWRIGHT_BASE_URL=http://localhost:3000 \
+  make env-exec ARGS="-- pnpm exec playwright test --config=playwright.perf.config.ts inbox-heap.spec.ts"
+```
+
+MUL-9634 found this way that every editor's Markdown tokenizers stayed on the
+global `marked`, with the unmounted issue behind them: ~1,000 DOM nodes per
+switch, until each editor got its own instance.
+
 ## Inbox jump
 
 `inbox-jump.spec.ts` opens a notification about a reply deep in a long issue
@@ -370,6 +434,29 @@ only when set: `PERF_BUDGET_WARM_MS`, `PERF_BUDGET_WARM_LONGEST_TASK_MS`,
 targets are 100, 50, 300 and none. Machine load moves these numbers, and the
 report records it, so compare builds from one alternating run, not across
 runs.
+
+## Navigation timing in a local environment
+
+`scripts/web-nav-timing.mjs` times a hover-then-click navigation under added
+latency, from the click to the target content on screen, with each request
+and each frame's page state relative to the click (MUL-9796). By default it
+opens a doc; `--from`, `--link` and `--until` time any other link.
+`make web-prod` serves the environment's web port from a production build for
+the length of one command, then starts the dev server again:
+
+```bash
+make up ARGS="--ephemeral"
+make env-exec ARGS="-- node scripts/web-nav-timing.mjs --label dev"
+make web-prod ARGS="-- node scripts/web-nav-timing.mjs --label prod"
+make destroy ARGS="--yes"
+```
+
+Judge navigation on the production build. `next dev` does not prefetch routes
+on hover and serves every module unbundled: MUL-9781 measured "open a doc" at
+0.66 s there, and only the production build showed the doc page's JS chunk
+waiting on the route's RSC payload. The build is same-origin and must use the
+environment's own web port, because the API accepts realtime WebSockets only
+from `FRONTEND_ORIGIN`; the header of `scripts/web-prod.mjs` has the rest.
 
 ## When to run the typing scenarios
 

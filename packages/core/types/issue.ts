@@ -183,7 +183,27 @@ export interface IssueDuplicateOf {
   status: IssueStatus;
 }
 
+export interface IssueBlocker extends IssueDuplicateOf {
+ via: "manual" | "stage" | string;
+ closed: boolean;
+}
+
+export type AutopilotTriggerSource = "schedule" | "manual" | "webhook" | "api" | (string & {});
+
+/** Lightweight detail-only origin metadata for issues created by an autopilot. */
+export interface IssueAutopilotOrigin {
+  autopilot_id?: string;
+  autopilot_title?: string;
+  trigger_source?: AutopilotTriggerSource;
+  triggered_at?: string;
+  webhook_event?: string;
+}
+
 export interface Issue {
+ blocked_by?: IssueBlocker[];
+ blocked_count?: number;
+ /** The issues waiting on this one. Only the detail read carries it. */
+ blocking?: IssueBlocker[];
   id: string;
   workspace_id: string;
   number: number;
@@ -240,6 +260,8 @@ export interface Issue {
   updated_at: string;
   /** Monotonic server revision; absent when connected to an older backend. */
   revision?: number;
+  /** Moves only when the description changes; absent on older backends. */
+  description_revision?: number;
   /**
    * Null until the server's historical activity backfill reaches this row.
    * This RFC3339 timestamp may include sub-second precision while legacy
@@ -248,4 +270,6 @@ export interface Issue {
   last_activity_at?: string | null;
   /** Present only on issue detail responses for issues created from a comment. */
   source_context?: IssueSourceContext;
+  /** Present only on issue detail responses for issues created by an autopilot. */
+  autopilot_origin?: IssueAutopilotOrigin;
 }

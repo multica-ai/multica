@@ -1,3 +1,4 @@
+import { TRAY_POPOVER_WINDOW_ARG } from "./daemon-tray";
 import {
   parseWorkspaceSlug,
   readWorkspaceWindowSlug,
@@ -26,7 +27,12 @@ export type IssueWindowContext = IssueWindowRequest & {
  */
 export type MainWindowContext = { kind: "main"; workspaceSlug?: string };
 
-export type DesktopWindowContext = MainWindowContext | IssueWindowContext;
+export type TrayPopoverWindowContext = { kind: "tray-popover" };
+
+export type DesktopWindowContext =
+  | MainWindowContext
+  | IssueWindowContext
+  | TrayPopoverWindowContext;
 
 /**
  * Validate renderer-controlled input before it can become a BrowserWindow
@@ -109,6 +115,9 @@ export function encodeIssueWindowArgument(request: IssueWindowRequest): string {
 export function readDesktopWindowContext(
   argv: readonly string[],
 ): DesktopWindowContext {
+  if (argv.includes(TRAY_POPOVER_WINDOW_ARG)) {
+    return { kind: "tray-popover" };
+  }
   const workspaceSlug = readWorkspaceWindowSlug(argv);
   const main: MainWindowContext = workspaceSlug
     ? { kind: "main", workspaceSlug }

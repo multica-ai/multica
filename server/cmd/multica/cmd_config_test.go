@@ -39,13 +39,16 @@ func TestRunConfigSetPersistsSupportedKeysInProfile(t *testing.T) {
 	if err := runConfigSet(cmd, []string{"workspaces_root", workspacesRoot}); err != nil {
 		t.Fatalf("runConfigSet workspaces_root: %v", err)
 	}
+	if err := runConfigSet(cmd, []string{"log_level", "info"}); err != nil {
+		t.Fatalf("runConfigSet log_level: %v", err)
+	}
 	_ = stderr.read()
 
 	cfg, err := cli.LoadCLIConfigForProfile("dev")
 	if err != nil {
 		t.Fatalf("LoadCLIConfigForProfile: %v", err)
 	}
-	if cfg.ServerURL != "http://127.0.0.1:8080" || cfg.AppURL != "http://127.0.0.1:3000" || cfg.WorkspaceID != "ws-123" || cfg.WorkspacesRoot != workspacesRoot {
+	if cfg.ServerURL != "http://127.0.0.1:8080" || cfg.AppURL != "http://127.0.0.1:3000" || cfg.WorkspaceID != "ws-123" || cfg.WorkspacesRoot != workspacesRoot || cfg.LogLevel != "info" {
 		t.Fatalf("config = %#v, want persisted supported keys", cfg)
 	}
 }
@@ -79,6 +82,7 @@ func TestRunConfigShowIncludesProfileAndDefaults(t *testing.T) {
 		"disable_auto_update:",
 		"auto_update_check_interval:",
 		"disable_auto_reload:",
+		"disable_tls_mlkem:",
 	} {
 		if !strings.Contains(out, key) {
 			t.Fatalf("runConfigShow output missing %q:\n%s", key, out)
@@ -215,6 +219,7 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		{"disable_auto_update", "true"},
 		{"auto_update_check_interval", "12h"},
 		{"disable_auto_reload", "true"},
+		{"disable_tls_mlkem", "true"},
 	}
 	for _, p := range pairs {
 		if err := applyConfigSet(&cfg, p.key, p.val); err != nil {
@@ -232,7 +237,8 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		cfg.CodexHandshakeTimeout != "45s" ||
 		cfg.DisableAutoUpdate != true ||
 		cfg.AutoUpdateCheckInterval != "12h" ||
-		cfg.DisableAutoReload != true {
+		cfg.DisableAutoReload != true ||
+		cfg.DisableTLSMLKEM != true {
 		t.Fatalf("cfg after set = %+v", cfg)
 	}
 }
@@ -377,6 +383,7 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 		{"ws claim poll zero", "ws_claim_poll_interval", "0s", "positive"},
 		{"heartbeat bad duration", "heartbeat_interval", "abc", "duration"},
 		{"heartbeat zero", "heartbeat_interval", "0s", "positive"},
+		{"unknown log level", "log_level", "trace", "debug, info, warn, or error"},
 		{"codex semantic zero", "codex_semantic_inactivity_timeout", "0s", "positive"},
 		{"codex handshake bad", "codex_handshake_timeout", "10", "duration"},
 		{"agent_timeout bad duration", "agent_timeout", "abc", "duration"},
@@ -384,6 +391,7 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 		{"disable_auto_update bad bool", "disable_auto_update", "maybe", "true"},
 		{"auto_update_check_interval zero", "auto_update_check_interval", "0s", "positive"},
 		{"disable_auto_reload bad bool", "disable_auto_reload", "maybe", "true"},
+		{"disable_tls_mlkem bad bool", "disable_tls_mlkem", "maybe", "true"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -398,6 +406,22 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 				t.Fatalf("error = %q; want to contain %q", err.Error(), tc.want)
 			}
 		})
+	}
+}
+
+// TestApplyConfigSetNormalizesLogLevel keeps config set in step with the
+// spellings LOG_LEVEL already accepts.
+func TestApplyConfigSetNormalizesLogLevel(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]string{"INFO": "info", " Debug ": "debug", "warning": "warn", "ERROR": "error", "": ""} {
+		cfg := cli.CLIConfig{LogLevel: "info"}
+		if err := applyConfigSet(&cfg, "log_level", value); err != nil {
+			t.Fatalf("applyConfigSet(log_level, %q): %v", value, err)
+		}
+		if cfg.LogLevel != want {
+			t.Fatalf("applyConfigSet(log_level, %q) stored %q, want %q", value, cfg.LogLevel, want)
+		}
 	}
 }
 

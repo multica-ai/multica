@@ -1,8 +1,13 @@
-export type MemberRole = "owner" | "admin" | "member";
+/**
+ * A guest (MUL-9420) sees only the projects in its `project_ids`, cannot edit
+ * issue properties or run agents, and takes no seat.
+ */
+export type MemberRole = "owner" | "admin" | "member" | "guest";
 
 export interface WorkspaceRepo {
   url: string;
   description?: string;
+  sparse_paths?: string[];
 }
 
 export interface Workspace {
@@ -78,6 +83,14 @@ export interface User {
   profile_description: string;
   /** Pinned IANA tz; null means "use browser-detected tz at render time". */
   timezone: string | null;
+  /** Linked personal GitHub login used for PR attribution (MUL-10855). */
+  github_login?: string | null;
+  /** GitHub noreply commit email derived from linked GitHub user id + login. */
+  github_noreply_email?: string | null;
+  /** Explicit Git co-author display name override. */
+  git_name?: string | null;
+  /** Explicit Git co-author email override (never falls back to login email). */
+  git_email?: string | null;
   /**
    * Newest release whose What's new highlights the user has dismissed.
    * null = never dismissed; undefined = the server predates read tracking,
@@ -104,6 +117,8 @@ export interface MemberWithUser {
   name: string;
   email: string;
   avatar_url: string | null;
+  /** The projects a guest can access. Absent for every other role. */
+  project_ids?: string[];
 }
 
 export interface Invitation {
@@ -120,6 +135,8 @@ export interface Invitation {
   inviter_name?: string;
   inviter_email?: string;
   workspace_name?: string;
+  /** The projects a guest invitation grants. */
+  project_ids?: string[];
 }
 
 export interface ShareLink {

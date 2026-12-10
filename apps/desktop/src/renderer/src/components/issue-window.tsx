@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import {
   createMemoryRouter,
   RouterProvider,
@@ -16,11 +16,16 @@ import { ModalRegistry } from "@multica/views/modals/registry";
 import { WorkspacePresencePrefetch } from "@multica/views/layout";
 import { VoiceWorkspaceWords } from "@multica/views/voice";
 import { DragStrip, WindowTitleBarProvider } from "@multica/views/platform";
+import { useT } from "@multica/views/i18n";
 import type { IssueWindowContext } from "../../../shared/issue-window";
 import { DesktopAuthRecoveryPage } from "../pages/auth-recovery";
-import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
-import { TRAFFIC_LIGHT_CLEARANCE } from "./window-toolbar";
+import { DocumentTitleSync } from "./document-title-sync";
+import { useWindowChrome } from "@/hooks/use-window-chrome";
+
+const IssueDetailPage = lazy(() =>
+  import("../pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })),
+);
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -82,10 +87,13 @@ function IssueWindowRoute() {
   return (
     <WorkspaceSlugProvider slug={workspaceSlug}>
       <IssueWindowNavigationProvider>
+        <DocumentTitleSync />
         <WorkspacePresencePrefetch />
         <VoiceWorkspaceWords />
         <IssueWindowFrame pageOwnsTitleBar>
-          <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
+          <Suspense fallback={null}>
+            <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
+          </Suspense>
         </IssueWindowFrame>
         <ModalRegistry />
       </IssueWindowNavigationProvider>
@@ -93,11 +101,14 @@ function IssueWindowRoute() {
   );
 }
 
-const ISSUE_WINDOW_TITLE_BAR = { leadingInset: TRAFFIC_LIGHT_CLEARANCE };
-
-// The issue page's 48px header is the title bar: trafficLightPosition centres
-// the lights on it, so stacking a separate drag strip above it would leave
-// the lights alone in an empty row. States with no page header keep the strip.
+// On macOS (windowed), the issue page's 48px header doubles as the window's
+// title bar so traffic lights sit cleanly inside the left column's header.
+// On Windows (windowed), `titleBarOverlay` places native caption buttons at
+// the window's top-right corner — directly over the Properties sidebar's
+// settings button if there were no dedicated top band — so keep a full-width
+// 48px `<DragStrip />` matching `titleBarOverlay.height` and let `PageHeader`
+// stay a normal header. In native fullscreen or on Linux (native OS frame),
+// render neither an inset nor an extra drag strip.
 function IssueWindowFrame({
   children,
   pageOwnsTitleBar = false,
@@ -105,13 +116,29 @@ function IssueWindowFrame({
   children: React.ReactNode;
   pageOwnsTitleBar?: boolean;
 }) {
+  const {
+    hasTrafficLights,
+    hasTitleBarOverlay,
+    issueTitleBarLeadingInset,
+  } = useWindowChrome();
+  const titleBarValue = useMemo(
+    () =>
+      pageOwnsTitleBar && issueTitleBarLeadingInset !== null
+        ? { leadingInset: issueTitleBarLeadingInset }
+        : null,
+    [pageOwnsTitleBar, issueTitleBarLeadingInset],
+  );
+  const showDragStrip =
+    hasTitleBarOverlay || (!pageOwnsTitleBar && hasTrafficLights);
+
   return (
     <div
       data-dedicated-issue-window="true"
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className="flex h-screen min-h-0 flex-col bg-page-canvas text-foreground"
     >
-      {!pageOwnsTitleBar && <DragStrip />}
-      <WindowTitleBarProvider value={pageOwnsTitleBar ? ISSUE_WINDOW_TITLE_BAR : null}>
+      {showDragStrip && <DragStrip />}
+      <WindowTitleBarProvider value={titleBarValue}>
         <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
       </WindowTitleBarProvider>
     </div>
@@ -119,6 +146,7 @@ function IssueWindowFrame({
 }
 
 function IssueWindowUnavailable() {
+  const { t } = useT("settings");
   return (
     <IssueWindowFrame>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
@@ -126,13 +154,15 @@ function IssueWindowUnavailable() {
           <AlertTriangle className="size-6" aria-hidden="true" />
         </div>
         <div className="space-y-1">
-          <h1 className="text-title font-semibold">Issue unavailable</h1>
+          <h1 className="text-title font-semibold">
+            {t(($) => $.desktop.errors.issue_unavailable_title)}
+          </h1>
           <p className="text-body text-muted-foreground">
-            This workspace is no longer available in your account.
+            {t(($) => $.desktop.errors.issue_unavailable_description)}
           </p>
         </div>
         <Button variant="outline" onClick={() => window.desktopAPI.closeWindow()}>
-          Close window
+          {t(($) => $.desktop.errors.close_window)}
         </Button>
       </div>
     </IssueWindowFrame>
@@ -140,8 +170,12 @@ function IssueWindowUnavailable() {
 }
 
 function IssueWindowRouteError() {
+  const { t } = useT("settings");
   const error = useRouteError();
-  const message = error instanceof Error ? error.message : "Unknown route error";
+  const message =
+    error instanceof Error
+      ? error.message
+      : t(($) => $.desktop.errors.unknown_route_error);
 
   return (
     <IssueWindowFrame>
@@ -153,7 +187,9 @@ function IssueWindowRouteError() {
           <AlertTriangle className="size-6" aria-hidden="true" />
         </div>
         <div className="space-y-1">
-          <h1 className="text-title font-semibold">Something went wrong</h1>
+          <h1 className="text-title font-semibold">
+            {t(($) => $.desktop.errors.something_went_wrong)}
+          </h1>
           <p className="max-w-lg truncate text-body text-muted-foreground">
             {message}
           </p>
@@ -161,11 +197,11 @@ function IssueWindowRouteError() {
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => window.location.reload()}>
             <RotateCw className="size-4" aria-hidden="true" />
-            Reload
+            {t(($) => $.desktop.errors.reload)}
           </Button>
           <Button variant="outline" onClick={() => window.desktopAPI.closeWindow()}>
             <X className="size-4" aria-hidden="true" />
-            Close window
+            {t(($) => $.desktop.errors.close_window)}
           </Button>
         </div>
       </div>

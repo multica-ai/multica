@@ -10,13 +10,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/spf13/cobra"
 )
 
 func TestMain(m *testing.M) {
-	for _, key := range []string{
+	// A task shell exports the daemon's identity, and a warm pooled session
+	// also exports MULTICA_TASK_ENV_FILE. main() re-applies that file before
+	// every command, so a fixture token set by a test would be replaced by the
+	// live task token. Strip both, plus every key the file can deliver.
+	for _, key := range append([]string{
 		"MULTICA_AGENT_ID",
 		"MULTICA_TASK_ID",
 		"MULTICA_TOKEN",
@@ -26,9 +33,10 @@ func TestMain(m *testing.M) {
 		"MULTICA_TASK_CONFIG_ROOT",
 		"MULTICA_TASK_WORKSPACES_ROOT",
 		"MULTICA_AGENT_NAME",
+		agent.TaskEnvFileEnv,
 		devEnvHomeEnv,
 		devEnvNameEnv,
-	} {
+	}, agent.TaskEnvVolatileKeys...) {
 		os.Unsetenv(key)
 	}
 
@@ -230,6 +238,23 @@ func TestBrowserLoginInstructionsSSHRemoteHint(t *testing.T) {
 	got = browserLoginInstructions(loginURL, "192.168.1.25", 43689, true)
 	if strings.Contains(got, "ssh -L") {
 		t.Fatalf("non-loopback callback should not include SSH tunnel command:\n%s", got)
+	}
+}
+
+func TestBrowserLoginInstructionsLANCallbackHint(t *testing.T) {
+	const loginURL = "https://multica.ai/login"
+
+	got := browserLoginInstructions(loginURL, "192.168.1.25", 43689, false)
+	for _, want := range []string{"192.168.1.25", "ALLOW_PRIVATE_CLI_CALLBACK=true", "multica login --token"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("LAN callback instructions missing %q:\n%s", want, got)
+		}
+	}
+
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		if got := browserLoginInstructions(loginURL, host, 43689, false); strings.Contains(got, "ALLOW_PRIVATE_CLI_CALLBACK") {
+			t.Fatalf("loopback callback %q should not include the LAN hint:\n%s", host, got)
+		}
 	}
 }
 
@@ -441,6 +466,113 @@ func TestRunAuthStatusTaskContextDoesNotPrintCredential(t *testing.T) {
 	}
 }
 
+func TestRunAuthStatusReportsServerVersion(t *testing.T) {
+	previous := cli.ClientVersion
+	cli.ClientVersion = "0.14.1"
+	t.Cleanup(func() { cli.ClientVersion = previous })
+
+	cases := []struct {
+		name          string
+		serverVersion string
+		wantServer    string
+		wantWarning   bool
+	}{
+		{"older server warns", "v0.6.3", "(v0.6.3)", true},
+		{"same version stays quiet", "v0.14.1", "(v0.14.1)", false},
+		{"server without a version stays quiet", "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTestHome(t, t.TempDir())
+			t.Chdir(t.TempDir())
+			clearDaemonTaskEnv(t)
+			t.Setenv("MULTICA_TOKEN", "mul_status_test_token")
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/me":
+					_ = json.NewEncoder(w).Encode(map[string]string{"name": "Human", "email": "human@example.test"})
+				case "/api/config":
+					config := map[string]any{}
+					if tc.serverVersion != "" {
+						config["server_version"] = tc.serverVersion
+					}
+					_ = json.NewEncoder(w).Encode(config)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+			stderr := captureStderr(t)
+			if err := runAuthStatus(testCmd(), nil); err != nil {
+				stderr.restore()
+				t.Fatalf("runAuthStatus: %v", err)
+			}
+			out := stderr.read()
+			if !strings.Contains(out, "Human") {
+				t.Fatalf("auth status lost the user line:\n%s", out)
+			}
+			if tc.wantServer != "" && !strings.Contains(out, "Server:  "+srv.URL+" "+tc.wantServer) {
+				t.Fatalf("auth status should show the server version %s:\n%s", tc.wantServer, out)
+			}
+			if tc.wantServer == "" && !strings.Contains(out, "Server:  "+srv.URL+"\n") {
+				t.Fatalf("auth status should show the bare server URL:\n%s", out)
+			}
+			if got := strings.Contains(out, "Warning:"); got != tc.wantWarning {
+				t.Fatalf("warning shown = %v, want %v:\n%s", got, tc.wantWarning, out)
+			}
+		})
+	}
+}
+
+func TestRunAuthStatusDoesNotWaitOnAHangingVersionLookup(t *testing.T) {
+	previous := authStatusVersionTimeout
+	authStatusVersionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { authStatusVersionTimeout = previous })
+
+	redirectTestHome(t, t.TempDir())
+	t.Chdir(t.TempDir())
+	clearDaemonTaskEnv(t)
+	t.Setenv("MULTICA_TOKEN", "mul_status_test_token")
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/me":
+			_ = json.NewEncoder(w).Encode(map[string]string{"name": "Human", "email": "human@example.test"})
+		case "/api/config":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	stderr := captureStderr(t)
+	done := make(chan error, 1)
+	go func() { done <- runAuthStatus(testCmd(), nil) }()
+	select {
+	case err := <-done:
+		out := stderr.read()
+		if err != nil {
+			t.Fatalf("runAuthStatus: %v", err)
+		}
+		if !strings.Contains(out, "Server:  "+srv.URL+"\nUser:    Human (human@example.test)\n") {
+			t.Fatalf("auth status should fall back to the bare server URL:\n%s", out)
+		}
+	case <-time.After(3 * time.Second):
+		stderr.restore()
+		t.Fatal("auth status waited on the hanging /api/config lookup")
+	}
+}
+
 func TestRunAuthStatusTaskContextRequiresTaskToken(t *testing.T) {
 	ownerHome := t.TempDir()
 	redirectTestHome(t, ownerHome)
@@ -481,6 +613,12 @@ func TestRunAuthStatusTaskContextRequiresTaskToken(t *testing.T) {
 			out := stderr.read()
 			if err == nil || !strings.Contains(err.Error(), "task-scoped mat_ token") {
 				t.Fatalf("runAuthStatus error = %v, want task token requirement", err)
+			}
+			if wantHint := tc.token != ""; strings.Contains(err.Error(), "--preserve-env=MULTICA_TOKEN") != wantHint {
+				t.Fatalf("runAuthStatus error = %v, want secrets manager hint = %v", err, wantHint)
+			}
+			if tc.token != "" && strings.Contains(err.Error(), tc.token) {
+				t.Fatalf("runAuthStatus error leaked the token: %v", err)
 			}
 			if requestCount != 0 {
 				t.Fatalf("auth status made %d request(s) without a task token", requestCount)
@@ -562,11 +700,7 @@ func TestNormalizeAPIBaseURL(t *testing.T) {
 }
 
 // TestValidateLoginTokenPrefix pins the accepted PAT prefix set for
-// `multica login --token`. The original implementation hardcoded `mul_`
-// only, which rejected legitimate Multica Cloud Node PATs (`mcn_`) at
-// the CLI even though the server's middleware would have accepted them.
-// If a future change drops `mcn_` from the list (or accidentally
-// broadens the set to anything-goes), this test fails.
+// `multica login --token`: only user PATs (`mul_`).
 func TestValidateLoginTokenPrefix(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -574,7 +708,7 @@ func TestValidateLoginTokenPrefix(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "mul_ PAT", token: "mul_abc123", wantErr: false},
-		{name: "mcn_ Cloud Node PAT", token: "mcn_abc123", wantErr: false},
+		{name: "retired cloud node prefix mcn_", token: "mcn_abc123", wantErr: true},
 		{name: "empty token", token: "", wantErr: true},
 		{name: "no prefix", token: "abc123", wantErr: true},
 		{name: "wrong prefix mdt_", token: "mdt_abc123", wantErr: true},
@@ -603,9 +737,80 @@ func TestValidateLoginTokenPrefix(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown prefix")
 	}
-	for _, p := range []string{"mul_", "mcn_"} {
+	for _, p := range []string{"mul_"} {
 		if !strings.Contains(err.Error(), p) {
 			t.Errorf("error %q does not mention prefix %q", err.Error(), p)
 		}
+	}
+}
+
+func TestRunAuthStatusDistinguishesVerificationFailure(t *testing.T) {
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("MULTICA_DEBUG", "")
+
+	debugOption := rootCmd.PersistentFlags().Lookup("debug")
+	originalDebug, originalDebugChanged := debugFlag, debugOption.Changed
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		debugFlag, debugOption.Changed = originalDebug, originalDebugChanged
+	})
+
+	for _, tc := range []struct {
+		name    string
+		status  int
+		message string
+		relogin bool
+		task    bool
+		debug   bool
+	}{
+		{"unauthorized", http.StatusUnauthorized, "Token is invalid or expired", true, false, false},
+		{"task unauthorized", http.StatusUnauthorized, "This task token was rejected", false, true, false},
+		{"unavailable", http.StatusServiceUnavailable, "Could not verify the token", false, false, false},
+		{"unavailable with debug", http.StatusServiceUnavailable, "Could not verify the token", false, false, true},
+		{"task unauthorized with debug", http.StatusUnauthorized, "This task token was rejected", false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := "mul_test_auth_status"
+			if tc.task {
+				token = "mat_test_auth_status"
+				t.Setenv("MULTICA_AGENT_ID", "agent-test")
+				t.Setenv("MULTICA_TASK_ID", "task-test")
+				t.Setenv("MULTICA_TASK_CONFIG_ROOT", filepath.Join(t.TempDir(), "task-multica"))
+			}
+			t.Setenv("MULTICA_TOKEN", token)
+			const responseBody = "test verification failure"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/me" {
+					t.Errorf("unexpected request path %q", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, responseBody)
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			stderr := captureStderr(t)
+			defer stderr.restore()
+			args := []string{"auth", "status"}
+			debugFlag = false
+			if tc.debug {
+				args = append(args, "--debug")
+			}
+			rootCmd.SetArgs(args)
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			out := stderr.read()
+			if !strings.Contains(out, tc.message) || strings.Contains(out, "multica login") != tc.relogin || strings.Contains(out, token) {
+				t.Fatalf("unexpected auth status output: %q", out)
+			}
+			if tc.debug {
+				detail := fmt.Sprintf("[debug] http: GET /api/me status=%d body=%s", tc.status, responseBody)
+				if !strings.Contains(out, detail) {
+					t.Fatalf("expected %q in auth status output: %q", detail, out)
+				}
+			} else if strings.Contains(out, "[debug]") || strings.Contains(out, responseBody) {
+				t.Fatalf("unexpected debug details in auth status output: %q", out)
+			}
+		})
 	}
 }

@@ -17,13 +17,16 @@ import type { CommandBarContext } from "@multica/core/command-bar";
 import { useArchiveAllReadInbox, useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { useShortcut } from "@multica/core/shortcuts";
 import { isFloatingChatRouteSuppressed } from "../../chat/floating-chat-visibility";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { usePalette } from "../palette-context";
 import type { PaletteCommand } from "../types";
+
+const MEMBER_ONLY_COMMAND_IDS = new Set(["new-issue", "chat-with-agent", "new-project", "new-autopilot"]);
 
 /**
  * Commands that exist everywhere. `primary` ones form the empty state's New
@@ -39,6 +42,8 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   const toggleChatShortcut = useShortcut("toggleChat");
   const markAllRead = useMarkAllInboxRead();
   const archiveAllRead = useArchiveAllReadInbox();
+  // A guest (MUL-9420) creates nothing and never chats with agents.
+  const guest = useIsGuest(useCurrentWorkspace()?.id);
 
   const projectContext = contexts.find((c) => c.kind === "project");
   const projectId = projectContext?.kind === "project" ? projectContext.project.id : null;
@@ -48,12 +53,12 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
 
   return useMemo<PaletteCommand[]>(() => {
     const chatPath = p.chat();
-    return [
+    const commands: PaletteCommand[] = [
       {
         id: "new-issue",
         label: t(($) => $.commands.new_issue),
         icon: SquarePen,
-        keywords: ["new", "issue", "create", "add", "新建", "任务"],
+        keywords: ["create issue", "new", "issue", "create", "add", "新建", "任务"],
         shortcut: createIssueShortcut,
         run: () => openCreateIssueWithPreference(projectId ? { project_id: projectId } : undefined),
         primary: true,
@@ -80,14 +85,14 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         id: "new-project",
         label: t(($) => $.commands.new_project),
         icon: FolderPlus,
-        keywords: ["new", "project", "create", "add", "新建", "项目"],
+        keywords: ["create project", "new", "project", "create", "add", "新建", "项目"],
         run: () => useModalStore.getState().open("create-project"),
       },
       {
         id: "new-autopilot",
         label: t(($) => $.commands.new_autopilot),
         icon: Zap,
-        keywords: ["new", "autopilot", "automation", "schedule", "create", "新建", "自动化"],
+        keywords: ["create autopilot", "new", "autopilot", "automation", "schedule", "create", "新建", "自动化"],
         run: () => palette.openHostDialog({ type: "new-autopilot" }),
       },
       {
@@ -143,9 +148,11 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         run: () => useModalStore.getState().open("feedback"),
       },
     ];
+    return guest ? commands.filter((command) => !MEMBER_ONLY_COMMAND_IDS.has(command.id)) : commands;
   }, [
     archiveAllRead,
     createIssueShortcut,
+    guest,
     inbox,
     markAllRead,
     navigation,
