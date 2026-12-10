@@ -1871,7 +1871,7 @@
   },
   "channels": {
     "breadcrumb": "Migas de pan",
-    "add": "Añadir canal de mensajería",
+    "empty": "No hay canales de mensajería conectados",
     "connect": "Conectar",
     "disconnect": "Desconectar",
     "open": "Abrir",

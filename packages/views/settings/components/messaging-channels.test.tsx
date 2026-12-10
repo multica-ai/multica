@@ -223,11 +223,24 @@ describe("agent messaging channels", () => {
     expect(screen.queryByRole("button", { name: "Manage Lark" })).toBeNull();
     expect(screen.queryByText("qyapi_chat_manage")).toBeNull();
   });
+  it("offers a single Add action and an empty state when no channel is connected", async () => {
+    show(<AgentChannelsSection agent={agent} />);
+    expect(
+      await screen.findByText("No messaging channels connected"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Add messaging channel" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("does not offer management to someone without workspace membership", async () => {
     state.member = false;
     const { container } = show(<AgentChannelsSection agent={agent} />);
     expect(
-      screen.queryByRole("button", { name: "Add messaging channel" }),
+      screen.queryByRole("button", { name: "Add" }),
     ).toBeNull();
     expect(container).toBeEmptyDOMElement();
     expect(api.listLarkInstallations).not.toHaveBeenCalled();
@@ -244,14 +257,7 @@ describe("agent messaging channels", () => {
   it("gives an agent owner Feishu, Slack, DingTalk and WeChat, with admin-only platforms labelled", async () => {
     state.role = "member";
     show(<AgentChannelsSection agent={agent} />);
-    await waitFor(() =>
-      expect(
-        screen.getAllByRole("button", { name: "Add messaging channel" }).length,
-      ).toBeGreaterThan(0),
-    );
-    fireEvent.click(
-      screen.getAllByRole("button", { name: "Add messaging channel" })[0]!,
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByRole("button", { name: /^Feishu$/ }),
@@ -345,7 +351,7 @@ describe("agent messaging channels", () => {
       ]) as never,
     );
     show(<AgentChannelsSection agent={agent} />);
-    await screen.findAllByRole("button", { name: "Add messaging channel" });
+    await screen.findByText("No messaging channels connected");
     expect(screen.queryByText("Telegram")).toBeNull();
   });
 
