@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -755,4 +756,36 @@ func TestSizeSearchIndexSnapshotUnits(t *testing.T) {
 	if err != nil || len(units) != 10 || fmt.Sprint(requested) != "[16]" {
 		t.Fatalf("got %d units after batches %v (err %v), want the last 10", len(units), requested, err)
 	}
+}
+
+// A workspace whose manifest runs past the statement timeout is declined like
+// a disabled index, and then for a while without reading it again.
+func TestSearchIndexManifestDeclinesAfterTimeout(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	slow := searchIndexWorkspace(t, "SNT")
+	other := searchIndexWorkspace(t, "SNU")
+	t.Cleanup(func() {
+		searchIndexTimedOut.Lock()
+		delete(searchIndexTimedOut.until, parseUUID(slow))
+		searchIndexTimedOut.Unlock()
+	})
+	h := *testHandler
+	h.TxStarter = requestCancellationTxStarter{txStarter: testPool, fault: requestCancellationDB{
+		query: "ListSearchIndexWorkspaceIssueSizes",
+		err:   &pgconn.PgError{Code: "57014"},
+	}}
+	testutil.Call(t, h.GetSearchIndexManifest,
+		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+
+	// The real database would answer now; the decline holds without reading it.
+	testutil.Call(t, testHandler.GetSearchIndexManifest,
+		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+	searchIndexManifest(t, other)
+
+	searchIndexTimedOut.Lock()
+	searchIndexTimedOut.until[parseUUID(slow)] = time.Now().Add(-time.Second)
+	searchIndexTimedOut.Unlock()
+	searchIndexManifest(t, slow)
 }

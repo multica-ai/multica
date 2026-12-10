@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -113,6 +113,37 @@ var searchIndexSlotWait = 2 * time.Second
 var errSearchIndexBusy = errors.New("search index is busy")
 
 var errSearchIndexTooLarge = errors.New("workspace too large for a local search index")
+
+// searchIndexTimeoutDecline is how long a workspace whose manifest ran past
+// the statement timeout is declined without reading it again. Sizing a
+// workspace reads the length of every live comment, so one with that many
+// comments would otherwise spend the whole timeout on the primary at each
+// client's next attempt. Released clients wait as long after a 404.
+var searchIndexTimeoutDecline = time.Hour
+
+// searchIndexTimedOut maps a workspace to the time until which its manifest
+// is declined after timing out.
+var searchIndexTimedOut = struct {
+	sync.Mutex
+	until map[pgtype.UUID]time.Time
+}{until: map[pgtype.UUID]time.Time{}}
+
+func searchIndexDeclinedAfterTimeout(wsUUID pgtype.UUID) bool {
+	searchIndexTimedOut.Lock()
+	defer searchIndexTimedOut.Unlock()
+	until, ok := searchIndexTimedOut.until[wsUUID]
+	if ok && time.Now().After(until) {
+		delete(searchIndexTimedOut.until, wsUUID)
+		return false
+	}
+	return ok
+}
+
+func declineSearchIndexAfterTimeout(wsUUID pgtype.UUID) {
+	searchIndexTimedOut.Lock()
+	defer searchIndexTimedOut.Unlock()
+	searchIndexTimedOut.until[wsUUID] = time.Now().Add(searchIndexTimeoutDecline)
+}
 
 func acquireSearchIndexBootstrapSlot(ctx context.Context) (release func(), ok bool) {
 	return acquireSearchIndexSlot(ctx, searchIndexBootstrapSlots)
@@ -456,14 +487,18 @@ func (h *Handler) writeSearchIndexError(w http.ResponseWriter, r *http.Request, 
 
 // GetSearchIndexManifest returns the snapshot a new local copy starts from and
 // the size of the text it would hold. It answers 404, as for a disabled index,
-// when the workspace holds a unit too large for any snapshot page, so the
-// client searches through the server instead of downloading a copy it could
-// never finish.
+// when the workspace holds a unit too large for any snapshot page, or has too
+// many comments to size within the statement timeout, so the client searches
+// through the server instead of downloading a copy it could never finish.
 func (h *Handler) GetSearchIndexManifest(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
 	ctx := r.Context()
 	wsUUID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace_id")
 	if !ok {
+		return
+	}
+	if searchIndexDeclinedAfterTimeout(wsUUID) {
+		writeError(w, http.StatusNotFound, "workspace is too large for a local search index")
 		return
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
@@ -481,7 +516,7 @@ func (h *Handler) GetSearchIndexManifest(w http.ResponseWriter, r *http.Request)
 	defer release()
 	var (
 		row   db.GetSearchIndexManifestRow
-		units []db.ListSearchIndexIssueSizesRow
+		units []db.ListSearchIndexWorkspaceIssueSizesRow
 	)
 	err := h.runSearchIndexRead(ctx, func(q *db.Queries) error {
 		var err error
@@ -492,13 +527,16 @@ func (h *Handler) GetSearchIndexManifest(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return err
 		}
-		units, err = q.ListSearchIndexIssueSizes(ctx, db.ListSearchIndexIssueSizesParams{
-			WorkspaceID: wsUUID,
-			AfterNumber: 0,
-			PageLimit:   math.MaxInt32,
-		})
+		units, err = q.ListSearchIndexWorkspaceIssueSizes(ctx, wsUUID)
 		return err
 	})
+	if isSearchStatementTimeout(err) && ctx.Err() == nil {
+		declineSearchIndexAfterTimeout(wsUUID)
+		slog.Info("search index declined a workspace it could not size in time",
+			append(logger.RequestAttrs(r), "workspace_id", uuidToString(wsUUID))...)
+		writeError(w, http.StatusNotFound, "workspace is too large for a local search index")
+		return
+	}
 	if err != nil {
 		h.writeSearchIndexError(w, r, "manifest", err)
 		return
@@ -517,7 +555,7 @@ func (h *Handler) GetSearchIndexManifest(w http.ResponseWriter, r *http.Request)
 		resp.IssueCount++
 		resp.CommentCount += u.CommentCount
 		resp.TextBytes += u.TextBytes + u.CommentBytes
-		largest = max(largest, searchIndexUnitBytes(u))
+		largest = max(largest, searchIndexUnitBytes(db.ListSearchIndexIssueSizesRow(u)))
 	}
 	if largest > searchIndexUnitMaxBytes {
 		writeSearchIndexTooLarge(w, r, wsUUID, largest)
