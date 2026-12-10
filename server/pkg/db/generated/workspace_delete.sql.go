@@ -698,6 +698,16 @@ func (q *Queries) DeleteWorkspaceLeafData(ctx context.Context, workspaceID pgtyp
 	return err
 }
 
+const deleteWorkspaceMCPCallLogs = `-- name: DeleteWorkspaceMCPCallLogs :exec
+DELETE FROM mcp_call_log
+WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceMCPCallLogs(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceMCPCallLogs, workspaceID)
+	return err
+}
+
 const deleteWorkspaceMCPOAuthData = `-- name: DeleteWorkspaceMCPOAuthData :exec
 WITH
     deleted_codes AS (

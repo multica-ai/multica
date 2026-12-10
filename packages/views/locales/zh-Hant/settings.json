@@ -2460,6 +2460,64 @@
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "靜態金鑰"
+    },
+    "views": {
+      "connect": "連線",
+      "logs": "呼叫日誌"
+    },
+    "logs": {
+      "filter_label": "篩選 MCP 日誌",
+      "filters": {
+        "all": "全部",
+        "write": "僅寫入",
+        "failed": "僅失敗"
+      },
+      "client_filter_label": "依用戶端篩選",
+      "all_clients": "全部用戶端",
+      "refresh": "重新整理",
+      "retry": "重試",
+      "load_more": "載入更多",
+      "empty": "目前工作區尚未記錄外部 MCP 呼叫。",
+      "load_failed": "無法載入 MCP 呼叫日誌，請重試。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "正在檢視評論 #{{id}} 對應的 MCP 呼叫日誌",
+      "show_all": "顯示全部",
+      "target_comment": "評論",
+      "target_comment_suffix": "· 評論",
+      "kind": {
+        "read": "唯讀",
+        "write": "寫入"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "權限拒絕"
+      },
+      "detail": {
+        "client": "呼叫用戶端與憑證",
+        "status": "執行狀態與耗時",
+        "target": "目標物件",
+        "idempotency_key": "冪等鍵",
+        "error": "錯誤訊息",
+        "summary": "呼叫摘要",
+        "comment_summary": "評論內容摘要"
+      },
+      "tools": {
+        "list_workspaces": "列出工作區",
+        "search": "搜尋",
+        "get_project_context": "讀取專案內容",
+        "list_issues": "列出任務",
+        "get_issue": "讀取任務",
+        "list_docs": "列出文件",
+        "get_doc": "讀取文件",
+        "list_agents_and_squads": "列出智能體與小隊",
+        "create_issue": "建立任務",
+        "update_issue": "更新任務",
+        "add_comment": "寫入評論",
+        "create_doc": "建立文件",
+        "edit_doc": "編輯文件"
+      },
+      "duration_ms": "{{ms}}ms"
     }
   }
 }

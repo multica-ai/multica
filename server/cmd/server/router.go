@@ -1914,6 +1914,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	mcpService := publicmcp.New(publicmcp.Config{
 		Backend: newPublicMCPBackendRouter(h, queries),
 		AppURL:  appURLFromEnv(),
+		Queries: queries,
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(mcpoauth.PublicCORS)
@@ -2411,6 +2412,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
+
+			// External Multica MCP call logs (member's own invocations in this workspace, MUL-10961).
+			r.With(handler.RequireHumanActor).Get("/api/mcp/logs", h.ListMCPCallLogs)
 
 			// Local search index sync for Web/Desktop (MUL-7754). Human clients
 			// only: agents search through /api/issues/search.

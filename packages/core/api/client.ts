@@ -117,6 +117,8 @@ import type {
   McpOAuthClientInfo,
   AuthorizeMcpOAuthRequest,
   AuthorizeMcpOAuthResponse,
+  ListMcpCallLogsParams,
+  ListMcpCallLogsResponse,
   McpOAuthGrant,
   RuntimeUsage,
   IssueUsageSummary,
@@ -654,6 +656,7 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
   type IssueView,
   type IssueViewPreference,
@@ -4691,6 +4694,27 @@ export class ApiClient {
 
   async revokeMcpOAuthGrant(id: string): Promise<void> {
     await this.fetch(`/api/oauth/mcp/grants/${id}`, { method: "DELETE" });
+  }
+
+  async listMcpCallLogs(
+    params?: ListMcpCallLogsParams,
+  ): Promise<ListMcpCallLogsResponse> {
+    const query = new URLSearchParams();
+    if (params?.action && params.action !== "all") query.set("action", params.action);
+    if (params?.status && params.status !== "all") query.set("status", params.status);
+    if (params?.client) query.set("client", params.client);
+    if (params?.comment_id) query.set("comment_id", params.comment_id);
+    if (params?.before) query.set("before", params.before);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
+    const raw = await this.fetch<unknown>(path);
+    return parseWithFallback(
+      raw,
+      ListMcpCallLogsResponseSchema,
+      { logs: [], clients: [], has_more: false },
+      { endpoint: "GET /api/mcp/logs" },
+    ) as ListMcpCallLogsResponse;
   }
 
   // File Upload & Attachments

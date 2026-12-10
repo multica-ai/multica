@@ -2482,6 +2482,64 @@
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "Jeton statique"
+    },
+    "views": {
+      "connect": "Connexions",
+      "logs": "Journaux"
+    },
+    "logs": {
+      "filter_label": "Filtrer les journaux MCP",
+      "filters": {
+        "all": "Tous",
+        "write": "Écritures",
+        "failed": "Échecs"
+      },
+      "client_filter_label": "Filtrer par client",
+      "all_clients": "Tous les clients",
+      "refresh": "Actualiser",
+      "retry": "Réessayer",
+      "load_more": "Charger plus",
+      "empty": "Aucun appel MCP externe n'a encore été enregistré dans cet espace.",
+      "load_failed": "Impossible de charger les journaux MCP. Veuillez réessayer.",
+      "unknown_client": "MCP externe",
+      "focused_comment_notice": "Affichage du journal MCP pour le commentaire #{{id}}",
+      "show_all": "Tout afficher",
+      "target_comment": "Commentaire",
+      "target_comment_suffix": "· Commentaire",
+      "kind": {
+        "read": "Lecture",
+        "write": "Écriture"
+      },
+      "status": {
+        "ok": "Réussi",
+        "error": "Échoué",
+        "denied": "Refusé"
+      },
+      "detail": {
+        "client": "Client et identifiant",
+        "status": "Statut et durée",
+        "target": "Cible",
+        "idempotency_key": "Clé d'idempotence",
+        "error": "Erreur",
+        "summary": "Résumé",
+        "comment_summary": "Extrait du commentaire"
+      },
+      "tools": {
+        "list_workspaces": "Lister les espaces",
+        "search": "Rechercher",
+        "get_project_context": "Lire le contexte du projet",
+        "list_issues": "Lister les tickets",
+        "get_issue": "Lire le ticket",
+        "list_docs": "Lister les documents",
+        "get_doc": "Lire le document",
+        "list_agents_and_squads": "Lister agents et équipes",
+        "create_issue": "Créer un ticket",
+        "update_issue": "Mettre à jour le ticket",
+        "add_comment": "Ajouter un commentaire",
+        "create_doc": "Créer un document",
+        "edit_doc": "Modifier le document"
+      },
+      "duration_ms": "{{ms}}ms"
     }
   }
 }

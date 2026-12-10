@@ -2460,6 +2460,64 @@
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "정적 토큰"
+    },
+    "views": {
+      "connect": "연결",
+      "logs": "호출 로그"
+    },
+    "logs": {
+      "filter_label": "MCP 로그 필터",
+      "filters": {
+        "all": "전체",
+        "write": "쓰기",
+        "failed": "실패"
+      },
+      "client_filter_label": "클라이언트별 필터",
+      "all_clients": "모든 클라이언트",
+      "refresh": "새로고침",
+      "retry": "다시 시도",
+      "load_more": "더 불러오기",
+      "empty": "이 워크스페이스에 기록된 외부 MCP 호출이 아직 없습니다.",
+      "load_failed": "MCP 로그를 불러오지 못했습니다. 다시 시도해 주세요.",
+      "unknown_client": "외부 MCP",
+      "focused_comment_notice": "댓글 #{{id}}의 MCP 로그 표시 중",
+      "show_all": "전체 보기",
+      "target_comment": "댓글",
+      "target_comment_suffix": "· 댓글",
+      "kind": {
+        "read": "읽기",
+        "write": "쓰기"
+      },
+      "status": {
+        "ok": "성공",
+        "error": "실패",
+        "denied": "거부됨"
+      },
+      "detail": {
+        "client": "클라이언트 및 자격 증명",
+        "status": "상태 및 소요 시간",
+        "target": "대상",
+        "idempotency_key": "멱등성 키",
+        "error": "오류",
+        "summary": "요약",
+        "comment_summary": "댓글 요약"
+      },
+      "tools": {
+        "list_workspaces": "워크스페이스 목록",
+        "search": "검색",
+        "get_project_context": "프로젝트 컨텍스트 조회",
+        "list_issues": "이슈 목록",
+        "get_issue": "이슈 조회",
+        "list_docs": "문서 목록",
+        "get_doc": "문서 조회",
+        "list_agents_and_squads": "에이전트 및 스쿼드 목록",
+        "create_issue": "이슈 생성",
+        "update_issue": "이슈 업데이트",
+        "add_comment": "댓글 작성",
+        "create_doc": "문서 생성",
+        "edit_doc": "문서 편집"
+      },
+      "duration_ms": "{{ms}}ms"
     }
   }
 }

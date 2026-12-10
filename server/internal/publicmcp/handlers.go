@@ -25,15 +25,15 @@ type workspaceSummary struct {
 	IssuePrefix string `json:"issue_prefix,omitempty"`
 }
 
-func (s *Service) runTool(ctx context.Context, cc *callContext, name string, args map[string]any) (any, string, error) {
+func (s *Service) runTool(ctx context.Context, cc *callContext, name string, args map[string]any) (any, workspaceSummary, error) {
 	if name == toolListWorkspaces {
-		res, wsSlug, err := s.handleListWorkspaces(ctx, cc)
-		return res, wsSlug, err
+		res, ws, err := s.handleListWorkspaces(ctx, cc)
+		return res, ws, err
 	}
 
 	ws, err := s.resolveWorkspace(ctx, cc, stringArg(args, "workspace"))
 	if err != nil {
-		return nil, "", err
+		return nil, workspaceSummary{}, err
 	}
 
 	var res any
@@ -65,7 +65,7 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 	default:
 		err = fmt.Errorf("unknown tool: %s", name)
 	}
-	return res, ws.Slug, err
+	return res, ws, err
 }
 
 func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string) (int, []byte, error) {
@@ -85,6 +85,7 @@ func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, pa
 
 	innerCtx := context.WithValue(ctx, chi.RouteCtxKey, chi.NewRouteContext())
 	innerCtx = middleware.WithPersonalAccessToken(innerCtx, cc.pat)
+	innerCtx = middleware.WithMCPClientLabel(innerCtx, resolveMCPClientLabel(cc))
 	req, err := http.NewRequestWithContext(innerCtx, method, path, bodyReader)
 	if err != nil {
 		return 0, nil, err
@@ -249,19 +250,19 @@ func (s *Service) projectURL(wsSlug, projectID string) string {
 	return fmt.Sprintf("%s/%s/projects/%s", s.appURL, wsSlug, projectID)
 }
 
-func (s *Service) handleListWorkspaces(ctx context.Context, cc *callContext) (any, string, error) {
+func (s *Service) handleListWorkspaces(ctx context.Context, cc *callContext) (any, workspaceSummary, error) {
 	list, err := s.listAccessibleWorkspaces(ctx, cc)
 	if err != nil {
-		return nil, "", err
+		return nil, workspaceSummary{}, err
 	}
-	wsSlug := ""
+	var ws workspaceSummary
 	if len(list) == 1 {
-		wsSlug = list[0].Slug
+		ws = list[0]
 	}
 	return map[string]any{
 		"workspaces":       list,
 		"locked_workspace": cc.urlWorkspace != "" || cc.pat.WorkspaceID != "",
-	}, wsSlug, nil
+	}, ws, nil
 }
 
 func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {

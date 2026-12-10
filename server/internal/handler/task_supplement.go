@@ -403,7 +403,8 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		ResolvedByType: created.ResolvedByType, ResolvedByID: created.ResolvedByID,
 		PinnedAt: created.PinnedAt, PinnedByType: created.PinnedByType, PinnedByID: created.PinnedByID,
 		SourceTaskID: created.SourceTaskID, QuickActionID: created.QuickActionID,
-		ViaPluginID: created.ViaPluginID, Revision: created.Revision,
+		ViaPluginID: created.ViaPluginID, ActorSource: created.ActorSource,
+		ActorSourceLabel: created.ActorSourceLabel, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
 	}
 	resp := commentToResponse(comment, nil, nil)

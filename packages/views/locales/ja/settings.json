@@ -2460,6 +2460,64 @@
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "静的トークン"
+    },
+    "views": {
+      "connect": "接続",
+      "logs": "ログ"
+    },
+    "logs": {
+      "filter_label": "MCP ログを絞り込む",
+      "filters": {
+        "all": "すべて",
+        "write": "書き込み",
+        "failed": "失敗"
+      },
+      "client_filter_label": "クライアントで絞り込む",
+      "all_clients": "すべてのクライアント",
+      "refresh": "更新",
+      "retry": "再試行",
+      "load_more": "さらに読み込む",
+      "empty": "このワークスペースでは外部 MCP の呼び出しがまだ記録されていません。",
+      "load_failed": "MCP ログを読み込めませんでした。もう一度お試しください。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "コメント #{{id}} に対応する MCP ログを表示中",
+      "show_all": "すべて表示",
+      "target_comment": "コメント",
+      "target_comment_suffix": "· コメント",
+      "kind": {
+        "read": "読取",
+        "write": "書込"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "拒否"
+      },
+      "detail": {
+        "client": "クライアントと認証情報",
+        "status": "ステータスと所要時間",
+        "target": "対象",
+        "idempotency_key": "冪等キー",
+        "error": "エラー",
+        "summary": "概要",
+        "comment_summary": "コメント抜粋"
+      },
+      "tools": {
+        "list_workspaces": "ワークスペース一覧",
+        "search": "検索",
+        "get_project_context": "プロジェクト情報を取得",
+        "list_issues": "イシュー一覧",
+        "get_issue": "イシューを取得",
+        "list_docs": "ドキュメント一覧",
+        "get_doc": "ドキュメントを取得",
+        "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "create_issue": "イシューを作成",
+        "update_issue": "イシューを更新",
+        "add_comment": "コメントを追加",
+        "create_doc": "ドキュメントを作成",
+        "edit_doc": "ドキュメントを編集"
+      },
+      "duration_ms": "{{ms}}ms"
     }
   }
 }

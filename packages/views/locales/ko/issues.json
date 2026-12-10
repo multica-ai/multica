@@ -911,7 +911,14 @@
     },
     "sending": "전송 중...",
     "retry_send": "다시 시도",
-    "discard_failed": "삭제"
+    "discard_failed": "삭제",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "외부 MCP를 통해 작성됨",
+      "tooltip_client": "클라이언트: {{client}}",
+      "tooltip_view_log": "MCP 로그 보기"
+    }
   },
   "reply": {
     "recipients_changed": "답글 대상이 변경되었습니다. 받는 사람을 확인한 뒤 다시 보내 주세요.",
