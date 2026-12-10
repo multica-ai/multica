@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "일치하는 결과 없음",
       "with_query": "\"{{query}}\"와 일치하는 런타임이 없습니다{{filterSuffix}}.",
-      "with_query_filter_suffix": " (이 필터 기준)",
-      "no_query": "이 필터와 일치하는 런타임이 없습니다.",
-      "try_widening": " 범위를 넓히거나 필터를 지워보세요."
+      "with_query_filter_suffix": " (이 필터 기준)"
     },
     "bootstrapping": {
       "title": "로컬 런타임 시작 중...",
@@ -56,6 +54,7 @@
       "view_commands": "명령 보기",
       "owner_you": "나",
       "connect": "연결",
+      "runtime_settings": "런타임 설정",
       "not_connected": "연결 안 됨",
       "provided_by": "{{vendor}} 제공",
       "no_matches": "일치하는 머신 또는 클라우드 서비스가 없습니다"

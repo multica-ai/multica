@@ -12,6 +12,7 @@
     "workspaces",
     "workspace-docs",
     "members-roles",
+    "delete-account",
     "team-agent-pool",
     "analytics",
     "---태스크와 프로젝트---",

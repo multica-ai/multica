@@ -39,7 +39,7 @@ func (h *Handler) AppsOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	result, err := h.ConnectedApps.CompleteRemoteConnect(r.Context(), q.Get("state"), q.Get("code"), q.Get("error"))
-	redirect := composio.CallbackResult{ToolkitSlug: result.Slug, ReturnTo: result.ReturnTo}
+	redirect := composio.CallbackResult{ToolkitSlug: result.Slug, ReturnTo: result.ReturnTo, Desktop: result.Desktop}
 	if result.Scope == connectedapps.ScopeTeam {
 		redirect.WorkspaceID = uuidToString(result.Owner)
 	} else if result.Owner.Valid {

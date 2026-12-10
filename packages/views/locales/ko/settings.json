@@ -175,7 +175,16 @@
       "full": "원본 크기",
       "hint": "썸네일로 보면 긴 스레드도 짧게 유지됩니다. 이미지를 클릭하면 원본 크기로 볼 수 있습니다."
     },
+    "auto_fold_comments": {
+      "title": "긴 댓글 자동 접기",
+      "hint": "오래된 긴 댓글을 접어 타임라인을 간결하게 유지합니다. 최신, 고정, 링크로 이동한 댓글은 펼쳐진 상태로 유지됩니다."
+    },
     "comments_title": "댓글 및 채팅",
+    "inbox_title": "인박스",
+    "inbox_bar": {
+      "title": "작업 표시줄",
+      "hint": "인박스에서 연 태스크 하단에 상태, 담당자, 다시 알림, 보관을 표시합니다. 끄면 상태와 담당자가 헤더로 이동하고 단축키는 그대로 작동합니다."
+    },
     "region_title": "언어 및 지역",
     "issue_fields_title": "태스크 생성 시 표시할 필드",
     "issue_fields": {
@@ -487,6 +496,14 @@
         "label": "답글",
         "description": "열린 태스크의 댓글 입력란에 포커스합니다."
       },
+      "copyIssueLink": {
+        "label": "태스크 링크 복사",
+        "description": "태스크의 공유 링크를 복사합니다."
+      },
+      "copyIssueId": {
+        "label": "태스크 ID 복사",
+        "description": "태스크 식별자(예: MUL-123)를 복사합니다."
+      },
       "showShortcuts": {
         "label": "키보드 단축키 보기",
         "description": "단축키 목록을 엽니다. 현재 페이지의 단축키가 먼저 나옵니다."
@@ -593,6 +610,13 @@
         "list_clear": "선택 해제",
         "editor_leave": "입력란에서 나가기"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "아래로 이동(목록)",
+      "listMoveUp": "위로 이동(목록)",
+      "listSelect": "선택(목록)",
+      "listPeek": "미리보기(목록)",
+      "collectionSearch": "목록 필터"
     }
   },
   "chat": {
@@ -909,7 +933,92 @@
     "save": "프로필 업데이트",
     "saving": "업데이트 중...",
     "toast_avatar_failed": "아바타를 업로드하지 못했습니다",
-    "toast_profile_failed": "프로필을 업데이트하지 못했습니다"
+    "toast_profile_failed": "프로필을 업데이트하지 못했습니다",
+    "delete": {
+      "title": "계정 삭제",
+      "description": "계정과 개인 데이터를 영구 삭제합니다.",
+      "button": "계정 삭제",
+      "toast_deleted": "계정이 삭제되었습니다",
+      "dialog": {
+        "title": "계정 삭제",
+        "description": "삭제는 즉시 적용되며 되돌릴 수 없습니다.",
+        "loading": "계정을 확인하는 중...",
+        "load_failed": "계정을 삭제할 수 있는지 확인하지 못했습니다.",
+        "retry": "다시 시도",
+        "list_changed": "계정과 함께 삭제될 워크스페이스가 바뀌었습니다. 다시 확인한 뒤 계속하세요.",
+        "blockers_title": "아직 계정을 삭제할 수 없습니다",
+        "blocker": {
+          "sole_owner": "{{workspace}}의 유일한 소유자이며 다른 멤버가 있습니다. 다른 멤버를 소유자로 지정하거나 워크스페이스를 삭제하세요.",
+          "billing_payer": "{{workspace}} 구독의 결제자이며 구독이 아직 자동 갱신됩니다. 먼저 구독을 취소하세요.",
+          "billing_payer_unavailable": "더 이상 열 수 없는 워크스페이스의 구독을 결제하고 있습니다. 워크스페이스 ID를 support@multica.ai로 보내 구독 취소를 요청하세요.",
+          "workspace_id": "워크스페이스 ID",
+          "subscription_active": "{{workspace}}은(는) 계정과 함께 삭제되지만 구독이 계속 갱신됩니다. 먼저 구독을 취소하세요.",
+          "billing_check_failed": "워크스페이스 구독이 아직 자동 갱신되는지 확인하지 못했습니다. 자동 갱신되는 구독이 있으면 계정을 삭제할 수 없습니다. 있다면 해당 워크스페이스의 '설정 → 결제 및 요금제'에서 취소한 뒤(이미 취소 예약된 구독은 그대로 두어도 됩니다) '다시 확인'을 누르세요. 확인이 계속 실패하면 support@multica.ai로 이메일을 보내세요.",
+          "check_again": "다시 확인",
+          "unknown": "다른 이유로 삭제할 수 없습니다. 잠시 후 다시 시도하세요.",
+          "open_members": "멤버",
+          "open_delete_workspace": "워크스페이스 삭제",
+          "open_billing": "결제 및 요금제"
+        },
+        "to_delete_title": "계정과 함께 삭제",
+        "to_delete_hint": "멤버가 나뿐인 워크스페이스입니다.",
+        "to_leave_title": "나가게 되는 워크스페이스",
+        "to_leave_hint": "그곳에 작성한 내용은 남지만 작성자로 더 이상 이름이 표시되지 않습니다.",
+        "private_data": "비공개 채팅, 개인 인증, 토큰이 삭제됩니다.",
+        "sign_out": "모든 기기에서 로그아웃됩니다.",
+        "continue": "계속",
+        "cancel": "취소",
+        "back": "뒤로",
+        "email_label_prefix": "확인을 위해",
+        "email_label_suffix": "을(를) 입력하세요",
+        "email_mismatch": "계정 이메일과 일치하지 않습니다.",
+        "code_label": "인증 코드",
+        "send_code": "코드 보내기",
+        "resend_code": "코드 다시 보내기",
+        "resend_in": "{{seconds}}초 후 다시 보내기",
+        "code_sent": "{{email}}로 코드를 보냈습니다.",
+        "code_invalid": "코드가 올바르지 않거나 만료되었습니다.",
+        "send_rate_limited": "1분 이내에 이미 코드를 보냈습니다. 잠시 후 다시 요청하세요.",
+        "too_many_attempts": "잘못된 코드를 너무 많이 입력했습니다. 잠시 후 다시 시도하세요.",
+        "too_many_attempts_until": "잘못된 코드를 너무 많이 입력했습니다. {{time}} 이후에 다시 시도하세요.",
+        "send_failed": "코드를 보내지 못했습니다.",
+        "delete_failed": "계정을 삭제하지 못했습니다.",
+        "submit": "계정 영구 삭제",
+        "deleting": "삭제 중..."
+      }
+    },
+    "git_identity": {
+      "section_title": "Git 신원",
+      "section_description": "에이전트가 대신 코드를 커밋하고 PR을 생성할 때 공동 작성자로 표시하고 GitHub 계정을 연결하는 데 사용됩니다.",
+      "github_label": "GitHub",
+      "status_connected": "연결됨",
+      "status_not_connected": "연결 안 됨",
+      "github_connect_hint": "연결하면 GitHub 사용자명과 noreply 이메일이 자동 동기화되어 기여 기록에 반영됩니다.",
+      "github_connect": "GitHub 연결",
+      "github_connecting": "여는 중...",
+      "github_sync": "동기화",
+      "github_disconnect": "연결 해제",
+      "github_disconnecting": "해제 중...",
+      "co_author_label": "커밋 공동 작성자 서명",
+      "customize": "사용자 지정",
+      "done_customizing": "완료",
+      "manual_label": "수동 커밋 서명 설정",
+      "manual_hint": "GitLab, 자체 호스팅 Git을 사용하거나 GitHub를 연결하지 않으려면 이름과 이메일을 직접 입력하세요.",
+      "manual_action": "설정",
+      "git_name_label": "Git 커밋 이름",
+      "git_name_hint": "Co-authored-by에 기록되는 표시 이름입니다.",
+      "git_name_placeholder": "이름",
+      "git_email_label": "Git 커밋 이메일",
+      "git_email_hint": "Git 호스트에 연결된 이메일을 입력하세요. Multica 로그인 이메일은 자동으로 사용되지 않습니다.",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "서명 미리보기",
+      "toast_connected": "GitHub 신원이 연결되었습니다",
+      "toast_disconnected": "GitHub 신원 연결이 해제되었습니다",
+      "toast_connect_failed": "GitHub 신원 연결에 실패했습니다",
+      "toast_disconnect_failed": "GitHub 신원 연결 해제에 실패했습니다",
+      "toast_not_configured": "이 배포에는 GitHub 연동이 구성되어 있지 않습니다",
+      "toast_save_failed": "Git 신원 저장에 실패했습니다"
+    }
   },
   "notifications": {
     "title": "인박스",
@@ -1093,6 +1202,7 @@
     "delete_button": "워크스페이스 삭제",
     "deleting": "삭제하는 중...",
     "toast_delete_failed": "워크스페이스를 삭제하지 못했습니다",
+    "toast_delete_subscription_active": "워크스페이스를 삭제하기 전에 결제 및 요금제에서 구독을 취소하세요",
     "confirm_cancel": "취소",
     "confirm_action": "워크스페이스 나가기",
     "context_hint": "이 워크스페이스의 에이전트에게 실행할 때마다 전달됩니다.",
@@ -1159,7 +1269,8 @@
       "bad_workspace": "연결할 워크스페이스를 찾을 수 없습니다. 대상 워크스페이스를 열고 설정 → 코드에서 다시 시도하세요.",
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
       "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
-    }
+    },
+    "feature_co_author_bot_description": "관리형 Bot 모드에서는 에이전트가 주 작성자가 되며 트리거한 사용자를 Co-authored-by로 추가합니다(미연결 또는 자동 실행 시 생략)."
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",
@@ -1319,6 +1430,8 @@
       "auto_start_description": "Multica Desktop을 실행할 때 로컬 데몬을 자동으로 시작합니다",
       "auto_stop_title": "앱 종료 시 자동 중지",
       "auto_stop_description": "데스크톱 앱을 닫으면 데몬을 중지합니다.",
+      "show_tray_task_count_title": "메뉴 막대에 실행 중인 작업 수 표시",
+      "show_tray_task_count_description": "켜면 로컬 작업이 실행 중일 때 메뉴 막대 아이콘 옆에 실시간 개수를 표시합니다.",
       "cli_status": "CLI 상태",
       "cli_checking": "확인 중...",
       "cli_installed": "multica CLI가 설치되어 PATH에서 사용할 수 있습니다.",
@@ -1392,6 +1505,48 @@
       "reload": "다시 불러오기",
       "close_window": "창 닫기",
       "unknown_route_error": "알 수 없는 라우트 오류"
+    },
+    "storage": {
+      "title": "저장 공간",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "새로고침",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "전체",
+      "filter_cleanable": "정리 가능",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "취소",
+      "confirm_cleanup": "정리",
+      "confirm_delete": "삭제",
+      "confirm_force_delete": "계속 삭제",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -1421,6 +1576,7 @@
     "toast_member_remove_failed": "멤버를 제거하지 못했습니다",
     "remove_member_title": "{{name}} 님을 제거할까요?",
     "remove_member_description": "{{workspace}}에서 {{name}}님을 제거할까요? 이 워크스페이스에 접근할 수 없게 됩니다.",
+    "remove_member_seat_note": "유료 좌석은 {{date}}까지 다른 사람이 사용할 수 있으며, 그 이후에는 청구되지 않습니다.",
     "confirm_cancel": "취소",
     "confirm_action": "확인",
     "change_role": "역할 변경",
@@ -1493,6 +1649,7 @@
     "member_limit_full_description_billing": "워크스페이스 구독에 조치가 필요합니다. 결제 및 요금제에서 구독을 복구하면 멤버를 추가할 수 있습니다. 먼저 멤버를 제거할 수도 있습니다.",
     "open_billing": "결제 및 요금제 열기",
     "guest_free_tag": "무료 · 좌석 없음",
+    "guest_paid_tag": "Pro 및 Business",
     "guest_projects_label": "접근할 수 있는 프로젝트",
     "guest_projects_add": "프로젝트 추가…",
     "guest_projects_remove": "{{project}} 제거",
@@ -1607,7 +1764,6 @@
     "deleted_agent": "삭제된 에이전트",
     "loading": "불러오는 중…",
     "empty_title": "아직 연결된 봇이 없어요",
-    "identity_label": "연결된 Staff ID: {{identity}}",
     "disconnect": "연결 해제",
     "disconnecting": "연결 해제 중…",
     "disconnect_confirm_title": "이 DingTalk 봇을 연결 해제할까요?",
@@ -1720,7 +1876,22 @@
   "code": {
     "hosting_title": "코드 호스팅",
     "pr_linking_title": "풀 리퀘스트와 태스크",
-    "github_actions": "GitHub 작업"
+    "github_actions": "GitHub 작업",
+    "agent_git_identity": {
+      "section_title": "에이전트 Git 신원",
+      "section_description": "에이전트가 코드를 푸시하고 PR을 생성할 때 사용할 신원을 선택합니다. 기존 워크스페이스는 호환 모드를 유지합니다.",
+      "bot_label": "관리형 Bot 신원 (multica[bot])",
+      "bot_badge": "권장",
+      "bot_description": "연결된 저장소에서 로컬과 클라우드 모두 multica[bot]으로 푸시하고 PR을 생성하며, 커밋 작성자는 에이전트, 트리거한 사용자는 Co-authored-by로 기록됩니다.",
+      "host_label": "런타임 호스트 Git 신원 유지",
+      "host_badge": "호환 모드",
+      "host_description": "실행 머신의 로컬 Git 설정과 자격 증명을 사용하는 기존 동작을 유지합니다. CLA 또는 리뷰 규칙을 조정하는 동안 유용합니다.",
+      "upgrade_title": "관리형 Bot 신원으로 전환",
+      "upgrade_description": "로컬과 클라우드 Git 신원을 multica[bot]으로 통일해 공유 런타임에서 귀속 오류를 방지합니다. 언제든 되돌릴 수 있습니다.",
+      "upgrade_action": "지금 전환",
+      "toast_updated": "에이전트 Git 신원 모드가 업데이트되었습니다",
+      "toast_failed": "에이전트 Git 신원 모드 업데이트에 실패했습니다"
+    }
   },
   "channels": {
     "breadcrumb": "탐색 경로",

@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { focusManager, infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
 import type {
   WorkspaceWorkingAgentMineRelation,
@@ -35,10 +35,43 @@ export const agentActivityKeys = {
   last30d: (wsId: string) => [...agentActivityKeys.all(wsId), "30d"] as const,
 };
 
+export const agentEnvBatchPreviewKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "agent-env-batch-preview"] as const,
+  preview: (wsId: string, agentIds: string[], setKeys: string[], unsetKeys: string[]) =>
+    [...agentEnvBatchPreviewKeys.all(wsId), { agentIds, setKeys, unsetKeys }] as const,
+};
+
 export const agentRunCountsKeys = {
   all: (wsId: string) => ["workspaces", wsId, "agent-run-counts"] as const,
   last30d: (wsId: string) => [...agentRunCountsKeys.all(wsId), "30d"] as const,
 };
+
+// Dry run of a bulk env change, for the dialog's preview. Only key names are
+// sent: what happens to each agent depends on which keys it already has, never
+// on the values, so no secret enters the request or this cache.
+export function agentEnvBatchPreviewOptions(
+  wsId: string,
+  agentIds: string[],
+  setKeys: string[],
+  unsetKeys: string[],
+) {
+  return queryOptions({
+    queryKey: agentEnvBatchPreviewKeys.preview(wsId, agentIds, setKeys, unsetKeys),
+    queryFn: () =>
+      api.batchUpdateAgentEnv({
+        agent_ids: agentIds,
+        ...(setKeys.length > 0 ? { set: Object.fromEntries(setKeys.map((key) => [key, ""])) } : {}),
+        ...(unsetKeys.length > 0 ? { unset: unsetKeys } : {}),
+        dry_run: true,
+      }),
+    staleTime: 0,
+    // A dry run describes env as it was when asked. Keep none once the dialog
+    // that asked is gone, so reopening it after an apply never shows a stale
+    // preview while the new one loads.
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
 
 // Workspace-scoped agent task snapshot — every active task plus each agent's
 // most recent terminal task. This is the single shared source of truth that
@@ -61,7 +94,15 @@ export function agentTaskSnapshotOptions(wsId: string) {
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
+    refetchOnReconnect: refetchOnReconnectWhileShown,
   });
+}
+
+// The presence projections stay mounted for the whole workspace session, so
+// every open tab answers a browser `online` event. A hidden tab skips it and
+// catches up through `refetchOnWindowFocus` when it is shown.
+function refetchOnReconnectWhileShown(): boolean {
+  return focusManager.isFocused();
 }
 
 // Working-agent summaries, optionally narrowed to a My Issues relation or to
@@ -86,6 +127,7 @@ export function workspaceWorkingAgentsOptions(
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: true,
+    refetchOnReconnect: refetchOnReconnectWhileShown,
   });
 }
 

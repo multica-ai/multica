@@ -146,7 +146,23 @@ export function ErrorsTab({
             is counting. */}
         <KpiCard
           label={t(($) => $.errors.kpi_rate_label, { days })}
-          value={formatRate(totals.failed, totals.total)}
+          value={
+            totals.total > 0 ? (() => {
+              const pct = (totals.failed / totals.total) * 100;
+              const digits = pct > 0 && pct < 10 ? 1 : 0;
+              return (
+                <NumberFlow
+                  value={pct}
+                  locales={locales}
+                  suffix="%"
+                  format={{ minimumFractionDigits: digits, maximumFractionDigits: digits }}
+                  aria-label={formatRate(totals.failed, totals.total)}
+                />
+              );
+            })() : (
+              formatRate(totals.failed, totals.total)
+            )
+          }
           hint={t(($) => $.errors.summary, {
             failed: totals.failed,
             total: totals.total,

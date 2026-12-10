@@ -67,8 +67,9 @@ function formatDate(value: number, locale: string): string {
 export function WorkspaceTrialNotices() {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const enabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
-  const trial = useWorkspaceTrial(wsId, enabled);
   const { role, isLoading } = useCurrentMember(wsId);
+  // Guests have no Billing and the server refuses them the summary.
+  const trial = useWorkspaceTrial(wsId, enabled && role !== null && role !== "guest");
   // Who sees what depends on the role, and the notices are recorded as seen
   // per device: wait until the role is known rather than guess "member".
   if (!wsId || isLoading || role === null) return null;
@@ -181,7 +182,7 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
       aria-live="polite"
       data-slot="trial-welcome"
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-floating ring-1 ring-floating-border",
         "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}

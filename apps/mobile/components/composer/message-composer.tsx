@@ -1,44 +1,11 @@
 /**
- * Shared message composer used by both the issue-comment thread and the
- * chat tab. Two visual states:
+ * Shared message composer for issue comments and chat.
  *
- *   collapsed → pill button (configurable label / icon). Minimal vertical
- *               footprint so the list above gets the full screen.
- *   expanded  → optional reply chip → chip row (@ + image + file) →
- *               plain TextInput → toolbar (`@ 📷 📎 ──── [➤ or Stop]`).
- *
- * Mentions / images / files all live in the chip row OUTSIDE the text
- * input. The input itself is a plain RN `<TextInput multiline>` — no
- * controlled selection, no inline overlays. On submit the composer
- * prepends mention markdown links to the typed text and attaches
- * `attachmentIds`. Server-side mention regex
- * (`server/internal/util/mention.go:16`) parses them as if they were
- * inline.
- *
- * Mention picker is a formSheet route, pushed via `mentionPickerPath`.
- * That route writes selections into `useMentionDraftStore`; this composer
- * reads from the same store.
- *
- * Why a shared component:
- *   - Comment and chat composers want byte-identical UI / interaction.
- *   - Chat-specific differences are slim: controlled draft text (parent
- *     owns the value for cross-session persistence), Stop button during
- *     agent execution. Both addressed via optional props.
- *
- * What this component does NOT own:
- *   - The submit action — `onSubmit` is the caller's escape hatch (it
- *     wires `useCreateComment` on the comment side, the chat send burst
- *     on the chat side).
- *   - Reply target lifecycle — comment passes in `replyTarget` +
- *     `onClearReplyTarget` from its store; chat doesn't.
- *   - Stop visual / animation — chat passes a `renderStop()` slot when
- *     `isSending` is true.
- *   - What a send during a run means — chat opts in with
- *     `allowSubmitWhileSending` and adds a `queueAction`; the composer only
- *     reports which action submitted.
- *
- * Cleanup: mention draft store cleared on unmount so navigating away
- * from comment-A's draft doesn't leak `@张三` into comment-B's composer.
+ * Mentions, images, and files live in a chip row outside the plain multiline
+ * `<TextInput>` (no inline overlays); on submit, mention markdown links are
+ * prepended so the server mention parser (`server/internal/util/mention.go`)
+ * handles them uniformly. Clears `useMentionDraftStore` on unmount so drafts
+ * do not leak across screens.
  */
 import {
   useCallback,

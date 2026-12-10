@@ -72,7 +72,7 @@ export function RegionToggle({
           className={cn(
             "truncate rounded-md px-2 py-1.5 text-caption text-muted-foreground transition-colors",
             "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            value === region && "bg-background font-medium text-foreground shadow-sm",
+            value === region && "bg-background font-medium text-foreground shadow-surface",
           )}
         >
           {region === "global"
@@ -259,7 +259,7 @@ export function QoderConnectForm({
             role="status"
             className="flex h-9 items-center gap-2 rounded-lg border bg-muted/30 px-3 text-caption text-muted-foreground"
           >
-            <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+            <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
             {t(($) => $.qoder.connect.verifying)}
           </div>
         ) : environments.isSuccess && environments.data.length > 1 ? (
@@ -435,7 +435,7 @@ export function QoderConnectForm({
       <div className="mt-auto space-y-2">
         <Button type="submit" className="w-full" disabled={!canSubmit}>
           {save.isPending ? (
-            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           ) : (
             <Plug aria-hidden="true" className="size-4" />
           )}

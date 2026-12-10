@@ -138,6 +138,8 @@ Não use senhas de administrador de banco de dados de produção nem outras cred
 
 Variáveis críticas do runtime como `PATH`, `HOME` e `MULTICA_*` não podem ser sobrescritas aqui.
 
+Para alterar vários agentes de uma vez, por exemplo para trocar uma chave de API que eles compartilham, selecione-os na lista de agentes e escolha **Variáveis de ambiente**. Você pode definir ou remover as mesmas variáveis em todos; as que você não listar continuam como estão. Antes de aplicar, uma prévia mostra para cada agente quais variáveis serão adicionadas, sobrescritas ou removidas, e quais agentes serão ignorados por você não poder editá-los. Os valores nunca são exibidos, e a alteração de cada agente fica registrada na auditoria como uma edição individual. Execuções já em andamento continuam com os valores antigos.
+
 ## Argumentos personalizados e MCP
 
 Os argumentos personalizados são passados à ferramenta de código com IA como um array, item por item, sem expansão de shell. A validade de cada argumento depende da ferramenta; configurações de modelo que já possuem campo dedicado não precisam ser repetidas aqui.

@@ -148,7 +148,10 @@
     "agent": "智能体",
     "autopilot": "自动化",
     "squad": "小队",
-    "member": "成员"
+    "member": "成员",
+    "doc": "文档",
+    "chat": "对话",
+    "view": "视图"
   },
   "footer": {
     "navigate": "选择",

@@ -863,3 +863,51 @@ describe("ReadonlyContent bare URL autolinking (MUL-4242)", () => {
     expect(anchor?.textContent).toBe("看");
   });
 });
+
+describe("ReadonlyContent task prefix issue chip", () => {
+  it("marks task items with a leading issue chip followed by text, but not chip-only rows", () => {
+    const { container } = render(
+      <ReadonlyContent
+        content={[
+          "- [ ] [MUL-101](mention://issue/id-1) - Draft onboarding checklist",
+          "- [ ] [MUL-102](mention://issue/id-2)",
+          "- [ ] Plain task with [MUL-103](mention://issue/id-3) in the middle",
+        ].join("\n")}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll("li.task-list-item"));
+    expect(items).toHaveLength(3);
+    expect(items[0]?.getAttribute("data-task-prefix-chip")).toBe("true");
+    expect(items[1]?.getAttribute("data-task-prefix-chip")).toBeNull();
+    expect(items[2]?.getAttribute("data-task-prefix-chip")).toBeNull();
+  });
+
+  it("scopes key-only collapsing to the leading chip, leaving same-line and nested chips untouched", () => {
+    const { container } = render(
+      <ReadonlyContent
+        content={[
+          "- [ ] [MUL-1](mention://issue/id-1) - depends on [MUL-2](mention://issue/id-2)",
+          "  - [ ] [MUL-3](mention://issue/id-3)",
+        ].join("\n")}
+      />,
+    );
+
+    const items = Array.from(container.querySelectorAll("li.task-list-item"));
+    expect(items).toHaveLength(2);
+    expect(items[0]?.getAttribute("data-task-prefix-chip")).toBe("true");
+    expect(items[1]?.getAttribute("data-task-prefix-chip")).toBeNull();
+
+    // Mirror the exact prose.css selectors: only the leading chip (MUL-1) is
+    // matched; MUL-2 on the same line and MUL-3 in the nested list stay full.
+    const collapsed = container.querySelectorAll(
+      [
+        '.rich-text-editor span[data-task-prefix-chip="true"] [data-testid="issue-mention-card"]',
+        '.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type [data-testid="issue-mention-card"]',
+        '.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type [data-testid="issue-mention-card"]',
+      ].join(", "),
+    );
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0]?.textContent).toBe("MUL-1");
+  });
+});

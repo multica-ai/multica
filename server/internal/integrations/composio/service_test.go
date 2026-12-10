@@ -308,6 +308,44 @@ func TestBeginConnect_MappingAndState(t *testing.T) {
 	if claims.AuthConfigID != "ac_notion" {
 		t.Errorf("state auth config = %q, want ac_notion", claims.AuthConfigID)
 	}
+	if claims.Desktop {
+		t.Error("expected legacy BeginConnect state Desktop = false")
+	}
+}
+
+func TestBeginConnectReturning_DesktopRoundTrip(t *testing.T) {
+	t.Parallel()
+	userID := mintUUID(8)
+	wsID := mintUUID(9)
+	sdkFake := &fakeSDK{acctUserID: util.UUIDToString(userID), acctAuthConfigID: "ac_notion"}
+	store := newFakeStore()
+	svc := newTestService(t, sdkFake, store)
+
+	if _, err := svc.BeginConnectReturning(context.Background(), userID, wsID, "notion", "/acme/apps", true); err != nil {
+		t.Fatalf("BeginConnectReturning: %v", err)
+	}
+	u, _ := url.Parse(sdkFake.lastCreateLink.CallbackURL)
+	state := u.Query().Get("state")
+
+	res, err := svc.CompleteCallback(context.Background(), state, "success", "ca_desktop")
+	if err != nil {
+		t.Fatalf("CompleteCallback: %v", err)
+	}
+	if !res.Desktop || res.ReturnTo != "/acme/apps" {
+		t.Fatalf("CallbackResult = %+v, want Desktop=true ReturnTo=/acme/apps", res)
+	}
+	if got := svc.CallbackRedirect(res, true); got != "https://multica.ai/apps/return?app_connected=notion&return_to=%2Facme%2Fapps" {
+		t.Errorf("desktop callback redirect = %q", got)
+	}
+
+	// Non-success callback still preserves Desktop so the browser returns to Desktop.
+	failedRes, err := svc.CompleteCallback(context.Background(), state, "failed", "")
+	if !errors.Is(err, ErrConnectNotSuccessful) {
+		t.Fatalf("expected ErrConnectNotSuccessful, got %v", err)
+	}
+	if got := svc.CallbackRedirect(failedRes, false); got != "https://multica.ai/apps/return?app_connect_error=notion&return_to=%2Facme%2Fapps" {
+		t.Errorf("desktop failed callback redirect = %q", got)
+	}
 }
 
 func TestBeginConnect_UnsupportedToolkit(t *testing.T) {
@@ -781,6 +819,20 @@ func TestCallbackRedirect(t *testing.T) {
 	}
 	if got := svc.CallbackRedirectFailure(CallbackResult{ToolkitSlug: "notion", ReturnTo: "/acme/issues/MUL-1"}, CallbackFeatureLockedReason); got != "https://multica.ai/acme/issues/MUL-1?app_connect_error=notion&app_connect_error_reason=feature_locked" {
 		t.Errorf("refused return redirect = %q", got)
+	}
+	// Desktop flows always land on the public `/apps/return` handoff route so
+	// the browser returns to the Desktop app instead of navigating into Web.
+	if got := svc.CallbackRedirect(CallbackResult{ToolkitSlug: "notion", ReturnTo: "/acme/apps", Desktop: true}, true); got != "https://multica.ai/apps/return?app_connected=notion&return_to=%2Facme%2Fapps" {
+		t.Errorf("desktop success redirect = %q", got)
+	}
+	if got := svc.CallbackRedirect(CallbackResult{ToolkitSlug: "notion", ReturnTo: "//evil.example/x", Desktop: true}, true); got != "https://multica.ai/apps/return?app_connected=notion" {
+		t.Errorf("desktop unsafe return redirect = %q", got)
+	}
+	if got := svc.CallbackRedirect(CallbackResult{ToolkitSlug: "notion", ReturnTo: "/acme/apps", Desktop: true}, false); got != "https://multica.ai/apps/return?app_connect_error=notion&return_to=%2Facme%2Fapps" {
+		t.Errorf("desktop failure redirect = %q", got)
+	}
+	if got := svc.CallbackRedirectFailure(CallbackResult{ToolkitSlug: "notion", WorkspaceID: "w", ReturnTo: "/acme/apps", Desktop: true}, CallbackFeatureLockedReason); got != "https://multica.ai/apps/return?app_connect_error=notion&app_connect_error_reason=feature_locked&return_to=%2Facme%2Fapps" {
+		t.Errorf("desktop feature locked redirect = %q", got)
 	}
 }
 

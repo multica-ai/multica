@@ -431,6 +431,9 @@ export interface TaskRunningPayload {
 
 export interface TaskUsageUpdatedPayload {
   task_id: string;
+  issue_id?: string;
+  chat_session_id?: string;
+  doc_id?: string;
 }
 
 // task:waiting_local_directory fires when the daemon dequeues a task but

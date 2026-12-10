@@ -7,8 +7,7 @@
  *   - pendingTask(sessionId)→ ChatPendingTask, populated when an agent task is
  *                             in flight; refreshed on terminal task events
  *
- * Same shape as web's `chatKeys` in packages/core/chat/queries.ts (mobile
- * owns its own copy per the "mirror, don't import" rule in apps/mobile/CLAUDE.md).
+ * Same shape as web's `chatKeys` in packages/core/chat/queries.ts (mobile-owned copy).
  *
  * Base caches use `staleTime: Infinity` and WS updates. The run detail
  * overrides freshness to backfill whenever its selected task becomes active.

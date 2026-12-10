@@ -26,6 +26,8 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 const createProjectMock = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "p1" }));
+const setProjectDraftMock = vi.hoisted(() => vi.fn());
+const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
 
 // The access picker needs the signed-in creator when deriving draft members.
 vi.mock("@multica/core/auth", () => ({
@@ -37,22 +39,27 @@ vi.mock("@multica/core/projects/mutations", () => ({
   useCreateProject: () => ({ mutateAsync: createProjectMock }),
 }));
 
-vi.mock("@multica/core/projects", () => ({
-  useProjectDraftStore: (selector: (state: unknown) => unknown) =>
-    selector({
-      draft: {
-        title: "",
-        description: "",
-        status: "planned",
-        priority: "medium",
-        leadType: undefined,
-        leadId: undefined,
-        icon: undefined,
-      },
-      setDraft: vi.fn(),
-      clearDraft: vi.fn(),
-    }),
-}));
+vi.mock("@multica/core/projects", () => {
+  const state = {
+    draft: {
+      title: "",
+      description: "",
+      status: "planned",
+      priority: "medium",
+      leadType: undefined,
+      leadId: undefined,
+      icon: undefined,
+    },
+    setDraft: setProjectDraftMock,
+    clearDraft: vi.fn(),
+  };
+  return {
+    useProjectDraftStore: Object.assign(
+      (selector: (s: typeof state) => unknown) => selector(state),
+      { getState: () => state },
+    ),
+  };
+});
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "workspace-1",
@@ -105,6 +112,7 @@ vi.mock("../editor", () => {
     { getMarkdown: () => string },
     { placeholder?: string }
   >(({ placeholder }, ref) => {
+    contentEditorRenders.count += 1;
     const inner = React.useRef<HTMLTextAreaElement>(null);
     React.useImperativeHandle(ref, () => ({
       getMarkdown: () => inner.current?.value ?? "",
@@ -367,6 +375,24 @@ describe("CreateProjectModal", () => {
     expect(create.disabled).toBe(true);
     await user.click(create);
     expect(createProjectMock).not.toHaveBeenCalled();
+  });
+
+  // MUL-10485: every title input event (IME composition updates included)
+  // used to re-render the whole form, which made typing lag on slower
+  // machines. Only the empty/non-empty flip may re-render it.
+  it("does not re-render the form on each title keystroke", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    const title = screen.getByPlaceholderText(/project title/i);
+
+    await user.type(title, "G");
+    const afterFirstKey = contentEditorRenders.count;
+    await user.type(title, "ame Client");
+
+    expect(contentEditorRenders.count).toBe(afterFirstKey);
+    expect(setProjectDraftMock).toHaveBeenLastCalledWith({ title: "Game Client" });
+    const create = screen.getByRole("button", { name: /^create project$/i }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
   });
 
   // The same gate has to hold for the keyboard path — TitleEditor's onSubmit

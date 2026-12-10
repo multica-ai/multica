@@ -1,7 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import type { CommandBarContext } from "@multica/core/command-bar";
+import {
+  computeFrecencyBonus,
+  selectCommandFrecencyEntries,
+  useCommandFrecencyStore,
+  type CommandBarContext,
+} from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -154,6 +159,17 @@ function maxScore(entries: readonly { score: number }[]) {
   return entries.reduce((max, entry) => Math.max(max, entry.score), 0);
 }
 
+/**
+ * Add a frecency bonus without letting a row cross into a stronger match tier
+ * (fuzzy < 25 < keyword prefix < 30 < pinyin < 40 < substring < 60 < word-prefix < 80 < prefix < 100).
+ */
+function withTierFrecency(base: number, bonus: number): number {
+  if (base <= 0 || bonus <= 0) return base;
+  if (base < 25) return Math.min(24.9, base + bonus);
+  if (base < 30) return Math.min(29.9, base + bonus * 0.5);
+  return base + bonus;
+}
+
 export function useRootModel(
   rawQuery: string,
   registeredContexts: readonly CommandBarContext[],
@@ -199,6 +215,7 @@ export function useRootModel(
   const docSearch = useDocSearch(searching, scope === "all" && !guest);
   const objects = useObjectSearch(scope === "issues" || scope === "commands" ? "" : q, active);
   const recent = useRecentItems(active && !rawQuery.trim());
+  const frecency = useCommandFrecencyStore(selectCommandFrecencyEntries);
 
   const appsAvailable = useComposioAvailable();
   const navPages = useMemo<NavPage[]>(
@@ -226,6 +243,8 @@ export function useRootModel(
       .filter((group, index, all): group is PaletteCommandGroup => !!group && all.indexOf(group) === index);
 
     const commandsAllowed = scope === "all" || scope === "commands";
+    const now = Date.now();
+    const frecencyOf = (id: string) => computeFrecencyBonus(frecency[id], now);
     let contextGroups: RootModel["contextGroups"] = [];
     let commands: Scored<PaletteCommand>[] = [];
     let pages: Scored<NavPage>[] = [];
@@ -235,13 +254,22 @@ export function useRootModel(
           .map((group) => ({ ...group, commands: group.commands.filter((c) => c.primary), score: 0 }))
           .filter((group) => group.commands.length > 0);
       } else if (scope === "commands") {
-        contextGroups = orderedGroups.map((group) => ({ ...group, score: 0 }));
-        commands = globalCommands.map((command) => ({ item: command, score: 0 }));
+        contextGroups = orderedGroups.map((group) => ({
+          ...group,
+          commands: [...group.commands].sort((a, b) => frecencyOf(b.id) - frecencyOf(a.id)),
+          score: 0,
+        }));
+        commands = globalCommands
+          .map((command) => ({ item: command, score: frecencyOf(command.id) }))
+          .sort((a, b) => b.score - a.score);
       }
     } else if (commandsAllowed) {
       const rank = (list: PaletteCommand[]) =>
         list
-          .map((command) => ({ item: command, score: scoreRow(command.label, command.keywords ?? [], q) }))
+          .map((command) => {
+            const base = scoreRow(command.label, command.keywords ?? [], q);
+            return { item: command, score: withTierFrecency(base, frecencyOf(command.id)) };
+          })
           .filter((entry) => entry.score > 0)
           .sort((a, b) => b.score - a.score);
       contextGroups = orderedGroups
@@ -252,7 +280,10 @@ export function useRootModel(
         .filter((group) => group.commands.length > 0);
       commands = rank(globalCommands);
       pages = navPages
-        .map((page) => ({ item: page, score: scoreRow(page.label, page.keywords, q) }))
+        .map((page) => {
+          const base = scoreRow(page.label, page.keywords, q);
+          return { item: page, score: withTierFrecency(base, frecencyOf(`page:${page.key}`)) };
+        })
         .filter((entry) => entry.score > 0)
         .sort((a, b) => b.score - a.score);
     }
@@ -375,6 +406,7 @@ export function useRootModel(
     chatGroup,
     contexts,
     docSearch,
+    frecency,
     globalCommands,
     inboxGroup,
     issueContext,

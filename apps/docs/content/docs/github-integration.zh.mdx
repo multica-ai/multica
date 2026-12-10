@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 连接 GitHub 后，Multica 根据任务编号自动关联 pull request。任务详情中可直接查看 PR 状态、改动规模、CI 结果和合并冲突。
 
-GitHub 集成只读取安装时授权的仓库，不会提交代码、评论或 status check。
+在**沿用运行节点本机身份**（兼容）模式下，GitHub 集成仅读取安装时授权的仓库；启用**托管 Bot 身份**后，GitHub App 还会签发单仓短效凭证，用于以 Multica Bot 身份推送分支并创建 pull request。
 
 自部署的 Multica 还可以并行连接自托管的 Forgejo、Gitea 或 GitLab 实例，获得同样的 PR 自动关联、合并后改状态和 CI 展示，入口在 **设置 → 代码**，详见[自托管 Git 代码托管](/vcs-integration)。Multica Cloud 不提供该入口。
 
@@ -51,7 +51,8 @@ GitHub 集成只读取安装时授权的仓库，不会提交代码、评论或 
 | 设置 | 作用 |
 |---|---|
 | PR 侧栏 | 在任务详情中显示关联的 pull request。 |
-| Co-authored-by | 在智能体创建的 commit 中加入 `Co-authored-by: multica-agent <github@multica.ai>`。 |
+| 智能体 Git 身份 | 选择 **托管 Bot 身份（`multica[bot]`）**（新工作区默认：已连接仓库在本机与云端统一由 GitHub App 推送和创建 PR，智能体作为主作者并通过 `Co-authored-by` 归因触发者）或 **沿用运行节点本机身份**（存量工作区默认兼容模式）。 |
+| Co-authored-by | 托管 Bot 模式下自动追加触发者在 **设置 → 个人资料** 中配置的 Git 身份（未绑定或无人值守任务省略）；本机兼容模式下加入 `Co-authored-by: multica-agent <github@multica.ai>`。 |
 | 自动关联 PR | 分支名或标题含任务编号、或正文中关闭语句后写了任务编号的 PR，会关联到对应任务。 |
 | PR 合并后，任务状态改为 | 任务关联的 PR 全部合并后，把任务改成某个状态（默认 `Done`），或者不改。见[PR 合并后怎样改状态](#pr-合并后怎样改状态)。 |
 | PR 卡片 → CI 与可合并性 | 对每个关联的 PR，Multica 以 App 身份从 GitHub API 拉取快照，把 CI 状态和可合并性显示在卡片上，见[在任务中查看 PR](#在任务中查看-pr)。 |

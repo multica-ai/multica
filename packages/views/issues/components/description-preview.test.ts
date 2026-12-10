@@ -89,4 +89,12 @@ describe("descriptionPreview", () => {
   it("leaves a description at the boundary untouched", () => {
     expect(descriptionPreview("a".repeat(300))).toBe("a".repeat(300));
   });
+
+  it("strips html details and summary tags while keeping readable text", () => {
+    expect(
+      descriptionPreview(
+        'Check PR risk\n\n<details>\n<summary>Webhook event: `github.push`</summary>\n\n```json\n{"ref":"main"}\n```\n\n</details>',
+      ),
+    ).toBe('Check PR risk Webhook event: github.push json {"ref":"main"}');
+  });
 });

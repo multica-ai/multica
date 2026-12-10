@@ -77,6 +77,8 @@ var modelPrices = map[string]ModelPrice{
 	// costs half as much; reseller prices can also differ. Cache writes bill
 	// as ordinary input. Mirror packages/views/runtimes/utils.ts.
 	"deepseek:v4.1-flash": {Provider: "deepseek", Model: "v4.1-flash", InputPerM: 0.30, CacheReadPerM: 0.006, CacheWritePerM: 0.30, OutputPerM: 1.20},
+	// MiniMax-M4 flat list rate (https://platform.minimax.io/docs/pricing/overview).
+	"minimax:m4": {Provider: "minimax", Model: "m4", InputPerM: 0.80, CacheReadPerM: 0.05, CacheWritePerM: 0.80, OutputPerM: 3.10},
 	// MiniMax-M3 standard-tier estimate (https://platform.minimax.io/docs/pricing/overview).
 	// Usage aggregates multiple requests, so it cannot identify individual >512K
 	// inputs. As with xAI below, use the standard tier; long requests may be
@@ -262,6 +264,7 @@ var modelAliasRules = []struct {
 	// and the 1017 snapshot resolve, matching the frontend's exact keys.
 	{regexp.MustCompile(`(^|/|:)deepseek-(?:flash|v4-flash(?:-vision-exp)?|v4\.1-flash(?:-1017)?|chat|reasoner)$`), "deepseek:v4.1-flash"},
 	{regexp.MustCompile(`deepseek-v4-pro`), "deepseek:v4-pro"},
+	{regexp.MustCompile(`(^|/|:)minimax-m4$`), "minimax:m4"},
 	{regexp.MustCompile(`(^|/|:)minimax-m3\.1-flash$`), "minimax:m3.1-flash"},
 	{regexp.MustCompile(`(^|/|:)minimax-m3$`), "minimax:m3"},
 	{regexp.MustCompile(`minimax-m2[.]7.*highspeed|highspeed.*minimax-m2[.]7`), "minimax:m2.7-highspeed"},

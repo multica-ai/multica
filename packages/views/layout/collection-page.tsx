@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   ChevronDown,
@@ -203,7 +204,7 @@ export function CollectionFilterButton({
       <Filter className="size-4" />
       {count > 0 ? (
         <span className="rounded-sm bg-brand/10 px-1 text-caption font-medium tabular-nums text-brand">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       ) : null}
     </IconButton>

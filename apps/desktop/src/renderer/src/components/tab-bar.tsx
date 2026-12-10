@@ -337,7 +337,7 @@ function SortableTabItem({
           button before mouseup, and the click lands on the tab instead. */}
       <span
         className={cn(
-          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5 rounded-r-lg pl-3 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none group-hover:opacity-100 group-active:opacity-100",
+          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5 rounded-r-lg pl-3 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover:opacity-100 group-active:opacity-100",
           isActive
             ? "bg-gradient-to-l from-page-canvas via-page-canvas/95 to-transparent"
             : "bg-gradient-to-l from-page-canvas/90 via-page-canvas/80 to-transparent",
@@ -349,7 +349,7 @@ function SortableTabItem({
           role="button"
           aria-label={pinLabel}
           title={pinLabel}
-          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
+          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
         >
           {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
         </span>
@@ -359,7 +359,7 @@ function SortableTabItem({
             onPointerDown={stopDragOnAction}
             role="button"
             aria-label={closeLabel}
-            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
+            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
           >
             <X className="size-2.5" />
           </span>
@@ -409,9 +409,9 @@ function SortableTabItem({
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,box-shadow,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,box-shadow,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
             isActive
-              ? "bg-page-canvas shadow-[var(--surface-shadow)] ring-1 ring-surface-border"
+              ? "bg-page-canvas shadow-surface ring-1 ring-surface-border"
               : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
             isDragging && "opacity-60",
           )}

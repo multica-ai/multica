@@ -175,7 +175,16 @@
       "full": "元のサイズ",
       "hint": "サムネイルにすると長いスレッドも短く収まります。画像をクリックすると元のサイズで表示します。"
     },
+    "auto_fold_comments": {
+      "title": "長いコメントを自動で折りたたむ",
+      "hint": "過去の長いコメントを折りたたんでタイムラインを見やすく保ちます。最新・ピン留め・リンク先のコメントは展開したままになります。"
+    },
     "comments_title": "コメントとチャット",
+    "inbox_title": "インボックス",
+    "inbox_bar": {
+      "title": "アクションバー",
+      "hint": "インボックスで開いたタスクの下部に、ステータス、担当者、スヌーズ、アーカイブを表示します。オフにすると、ステータスと担当者はヘッダーに移り、ショートカットはそのまま使えます。"
+    },
     "region_title": "言語と地域",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {
@@ -487,6 +496,14 @@
         "label": "返信",
         "description": "開いているタスクのコメント欄にフォーカスします。"
       },
+      "copyIssueLink": {
+        "label": "タスクのリンクをコピー",
+        "description": "タスクの共有リンクをコピーします。"
+      },
+      "copyIssueId": {
+        "label": "タスク ID をコピー",
+        "description": "タスクの識別子（例: MUL-123）をコピーします。"
+      },
       "showShortcuts": {
         "label": "キーボードショートカットを表示",
         "description": "ショートカットの一覧を開きます。今のページのものが先頭です。"
@@ -593,6 +610,13 @@
         "list_clear": "選択を解除",
         "editor_leave": "入力欄から出る"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "下へ移動（リスト）",
+      "listMoveUp": "上へ移動（リスト）",
+      "listSelect": "選択（リスト）",
+      "listPeek": "プレビュー（リスト）",
+      "collectionSearch": "リストを絞り込む"
     }
   },
   "chat": {
@@ -909,7 +933,92 @@
     "save": "プロフィールを更新",
     "saving": "更新中...",
     "toast_avatar_failed": "アバターをアップロードできませんでした",
-    "toast_profile_failed": "プロフィールを更新できませんでした"
+    "toast_profile_failed": "プロフィールを更新できませんでした",
+    "delete": {
+      "title": "アカウントを削除",
+      "description": "アカウントと個人データを完全に削除します。",
+      "button": "アカウントを削除",
+      "toast_deleted": "アカウントを削除しました",
+      "dialog": {
+        "title": "アカウントを削除",
+        "description": "削除はすぐに反映され、元に戻せません。",
+        "loading": "アカウントを確認しています...",
+        "load_failed": "アカウントを削除できるか確認できませんでした。",
+        "retry": "再試行",
+        "list_changed": "アカウントと一緒に削除されるワークスペースが変わりました。内容を確認して、もう一度続行してください。",
+        "blockers_title": "まだアカウントを削除できません",
+        "blocker": {
+          "sole_owner": "あなたは {{workspace}} の唯一のオーナーで、ほかにもメンバーがいます。ほかのメンバーをオーナーにするか、ワークスペースを削除してください。",
+          "billing_payer": "あなたは {{workspace}} のサブスクリプションの支払者で、まだ自動更新されます。先にサブスクリプションを解約してください。",
+          "billing_payer_unavailable": "開けなくなったワークスペースのサブスクリプションをまだ支払っています。ワークスペース ID を support@multica.ai に送って、解約を依頼してください。",
+          "workspace_id": "ワークスペース ID",
+          "subscription_active": "{{workspace}} はアカウントと一緒に削除されますが、サブスクリプションが自動更新されるままです。先にサブスクリプションを解約してください。",
+          "billing_check_failed": "ワークスペースのサブスクリプションがまだ自動更新されるかどうかを確認できませんでした。自動更新されるサブスクリプションがあると、アカウントは削除できません。ある場合は、そのワークスペースの「設定 → 請求とプラン」で解約してから（解約予定のものはそのままで構いません）、「再確認」を押してください。確認に失敗し続ける場合は、support@multica.ai にメールしてください。",
+          "check_again": "再確認",
+          "unknown": "ほかの理由で削除できません。しばらくしてから再試行してください。",
+          "open_members": "メンバー",
+          "open_delete_workspace": "ワークスペースを削除",
+          "open_billing": "請求とプラン"
+        },
+        "to_delete_title": "アカウントと一緒に削除",
+        "to_delete_hint": "メンバーがあなただけのワークスペースです。",
+        "to_leave_title": "退出するワークスペース",
+        "to_leave_hint": "そこに書いた内容は残りますが、作成者としてあなたの名前は表示されなくなります。",
+        "private_data": "プライベートなチャット、個人の認可、トークンは削除されます。",
+        "sign_out": "すべてのデバイスからログアウトされます。",
+        "continue": "続行",
+        "cancel": "キャンセル",
+        "back": "戻る",
+        "email_label_prefix": "確認のため",
+        "email_label_suffix": "を入力してください",
+        "email_mismatch": "アカウントのメールアドレスと一致しません。",
+        "code_label": "確認コード",
+        "send_code": "コードを送信",
+        "resend_code": "コードを再送信",
+        "resend_in": "{{seconds}}秒後に再送信",
+        "code_sent": "{{email}}にコードを送信しました。",
+        "code_invalid": "コードが正しくないか、有効期限が切れています。",
+        "send_rate_limited": "1 分以内にコードを送信済みです。しばらく待ってから再度リクエストしてください。",
+        "too_many_attempts": "コードの入力ミスが多すぎます。しばらくしてから再試行してください。",
+        "too_many_attempts_until": "コードの入力ミスが多すぎます。{{time}} 以降に再試行してください。",
+        "send_failed": "コードを送信できませんでした。",
+        "delete_failed": "アカウントを削除できませんでした。",
+        "submit": "アカウントを完全に削除",
+        "deleting": "削除中..."
+      }
+    },
+    "git_identity": {
+      "section_title": "Git ID",
+      "section_description": "エージェントが代わりにコミットや PR を作成する際、共同作成者としてあなたを記載し GitHub アカウントを紐づけるために使用します。",
+      "github_label": "GitHub",
+      "status_connected": "連携済み",
+      "status_not_connected": "未連携",
+      "github_connect_hint": "連携すると GitHub ユーザー名と noreply メールを自動同期し、コントリビューションに反映されます。",
+      "github_connect": "GitHub を連携",
+      "github_connecting": "開いています...",
+      "github_sync": "同期",
+      "github_disconnect": "連携解除",
+      "github_disconnecting": "解除中...",
+      "co_author_label": "Co-authored-by 署名",
+      "customize": "カスタマイズ",
+      "done_customizing": "完了",
+      "manual_label": "手動でコミット署名を設定",
+      "manual_hint": "GitLab やセルフホスト Git を利用する場合、名前とメールアドレスを手動で設定できます。",
+      "manual_action": "設定",
+      "git_name_label": "Git コミット名",
+      "git_name_hint": "Co-authored-by に記載される表示名です。",
+      "git_name_placeholder": "氏名",
+      "git_email_label": "Git コミットメール",
+      "git_email_hint": "Git ホストに登録されたメールアドレスを入力してください（Multica のログインメールは自動使用されません）。",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "署名プレビュー",
+      "toast_connected": "GitHub ID を連携しました",
+      "toast_disconnected": "GitHub ID の連携を解除しました",
+      "toast_connect_failed": "GitHub ID の連携に失敗しました",
+      "toast_disconnect_failed": "GitHub ID の解除に失敗しました",
+      "toast_not_configured": "この環境では GitHub 連携が設定されていません",
+      "toast_save_failed": "Git ID の保存に失敗しました"
+    }
   },
   "notifications": {
     "title": "インボックス",
@@ -1090,6 +1199,7 @@
     "delete_button": "ワークスペースを削除",
     "deleting": "削除中...",
     "toast_delete_failed": "ワークスペースを削除できませんでした",
+    "toast_delete_subscription_active": "ワークスペースを削除する前に、請求とプランでサブスクリプションをキャンセルしてください",
     "confirm_cancel": "キャンセル",
     "confirm_action": "ワークスペースを退出",
     "change_logo_aria": "ワークスペースのロゴを変更",
@@ -1159,7 +1269,8 @@
       "bad_workspace": "接続先のワークスペースが見つかりません。対象のワークスペースを開き、設定 → コードから再試行してください。",
       "verification_failed": "GitHub インストールへの管理権限を確認できませんでした。再接続し、繰り返す場合は Multica の運用担当者に GitHub App の設定確認を依頼してください。",
       "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。"
-    }
+    },
+    "feature_co_author_bot_description": "マネージド Bot モードではエージェントが主作成者となり、トリガーした人を Co-authored-by に追記します（未連携や自動実行時は省略）。"
   },
   "vcs": {
     "section_title": "セルフホスト Git",
@@ -1286,7 +1397,6 @@
     "deleted_agent": "削除済みのエージェント",
     "loading": "読み込み中…",
     "empty_title": "まだボットが接続されていません",
-    "identity_label": "連携済みの Staff ID：{{identity}}",
     "disconnect": "切断",
     "disconnecting": "切断中…",
     "disconnect_confirm_title": "この DingTalk ボットを切断しますか？",
@@ -1484,6 +1594,8 @@
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
       "auto_stop_description": "デスクトップ版を閉じるとデーモンを停止します。",
+      "show_tray_task_count_title": "メニューバーに実行中タスク数を表示",
+      "show_tray_task_count_description": "有効にすると、ローカルタスクの実行中にメニューバーアイコンの横に件数を表示します。",
       "cli_status": "CLI の状態",
       "cli_checking": "確認中…",
       "cli_installed": "multica CLI はインストール済みで PATH から利用できます。",
@@ -1557,6 +1669,48 @@
       "reload": "再読み込み",
       "close_window": "ウィンドウを閉じる",
       "unknown_route_error": "不明なルートエラー"
+    },
+    "storage": {
+      "title": "ストレージ",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "更新",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "すべて",
+      "filter_cleanable": "削除可能",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "キャンセル",
+      "confirm_cleanup": "削除を実行",
+      "confirm_delete": "削除",
+      "confirm_force_delete": "強制削除",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -1586,6 +1740,7 @@
     "toast_member_remove_failed": "メンバーを削除できませんでした",
     "remove_member_title": "{{name}} を削除しますか？",
     "remove_member_description": "{{workspace}} から {{name}} を削除しますか？このワークスペースへのアクセスを失います。",
+    "remove_member_seat_note": "有料の席は {{date}} まで他のメンバーが使えます。それ以降は請求されません。",
     "confirm_cancel": "キャンセル",
     "confirm_action": "確認",
     "change_role": "ロールを変更",
@@ -1658,6 +1813,7 @@
     "member_limit_full_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。先にメンバーを削除することもできます。",
     "open_billing": "請求とプランを開く",
     "guest_free_tag": "無料・席を使わない",
+    "guest_paid_tag": "Pro と Business",
     "guest_projects_label": "アクセスできるプロジェクト",
     "guest_projects_add": "プロジェクトを追加…",
     "guest_projects_remove": "{{project}} を外す",
@@ -1720,7 +1876,22 @@
   "code": {
     "hosting_title": "コードホスティング",
     "pr_linking_title": "プルリクエストとタスク",
-    "github_actions": "GitHub の操作"
+    "github_actions": "GitHub の操作",
+    "agent_git_identity": {
+      "section_title": "エージェントの Git ID",
+      "section_description": "エージェントがコードのプッシュや PR 作成に使用する ID を選択します。既存ワークスペースは互換モードを維持します。",
+      "bot_label": "マネージド Bot ID（multica[bot]）",
+      "bot_badge": "推奨",
+      "bot_description": "接続済みリポジトリではローカル・クラウド共通で multica[bot] を使用し、コミット作成者をエージェント、トリガーした人を Co-authored-by に記録します。",
+      "host_label": "ランタイムホストの Git ID を使用",
+      "host_badge": "互換モード",
+      "host_description": "従来の動作を維持し、実行マシンのローカル Git 設定と認証情報を使用します。CLA やレビュー規則の移行期間に適しています。",
+      "upgrade_title": "マネージド Bot ID に切り替え",
+      "upgrade_description": "ローカルとクラウドの Git ID を multica[bot] に統一し、共有ランタイムでの帰属ずれを防ぎます。いつでも戻せます。",
+      "upgrade_action": "今すぐ切り替え",
+      "toast_updated": "エージェントの Git ID モードを更新しました",
+      "toast_failed": "エージェントの Git ID モードの更新に失敗しました"
+    }
   },
   "channels": {
     "breadcrumb": "パンくずリスト",

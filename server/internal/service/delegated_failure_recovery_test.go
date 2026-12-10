@@ -472,8 +472,16 @@ func TestFailTaskFinalDelegatedFailureWakesCoordinatorOnce(t *testing.T) {
 	if parentID != f.sourceTrigger {
 		t.Fatalf("recovery comment parent_id = %q, want source trigger %s", parentID, f.sourceTrigger)
 	}
-	if strings.Contains(content, secret) || !strings.Contains(content, "[REDACTED API KEY]") {
-		t.Fatalf("recovery comment did not redact error: %q", content)
+	if strings.Contains(content, secret) || strings.Contains(content, util.UUIDToString(failedID)) || strings.Contains(content, "Untrusted error summary") {
+		t.Fatalf("recovery comment leaked internal diagnostic or secret into comment.content: %q", content)
+	}
+	sourceTask, err := svc.Queries.GetAgentTask(ctx, util.MustParseUUID(f.sourceTask))
+	if err != nil {
+		t.Fatalf("load source task: %v", err)
+	}
+	promptContent := DelegatedFailureRecoveryPromptContent(*failed, sourceTask)
+	if strings.Contains(promptContent, secret) || !strings.Contains(promptContent, "[REDACTED API KEY]") {
+		t.Fatalf("dynamic recovery prompt did not redact error: %q", promptContent)
 	}
 	var failedIssueComments int
 	if err := f.pool.QueryRow(ctx, `

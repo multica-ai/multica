@@ -111,6 +111,15 @@ multica --debug login
 If that succeeds, set `GODEBUG=tlsmlkem=0` permanently for the user that runs the CLI and the daemon — on Windows, run `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` and open a new terminal — then restart the daemon or the desktop app. Raising `MULTICA_HTTP_TIMEOUT` does not help: it does not govern the handshake. The permanent fix is on the network side: update or reconfigure the device or software that drops split TLS handshakes.
 
 </Accordion>
+<Accordion title={<>CLI fails with <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+`multica` commands, including the ones agents run, fail with `tls: failed to verify certificate: x509: certificate signed by unknown authority`, while curl, git, or a browser on the same computer connect fine. A proxy between the computer and the Multica API, such as a corporate proxy or the local proxy some AI coding tools put in front of their commands, re-signs HTTPS traffic with its own certificate authority (CA), and the Multica CLI does not trust that CA.
+
+On Windows and macOS, the CLI and daemon also trust the CA file named in `SSL_CERT_FILE`, so tools that publish their proxy CA there, such as Antigravity CLI, work without extra setup. Otherwise, set `MULTICA_CA_BUNDLE` permanently to the path of the CA's PEM file for the user that runs the CLI and the daemon (on Windows, run `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` and open a new terminal), then restart the daemon or the desktop app.
+
+The file is trusted in addition to the system certificate store, and certificate verification stays on. The daemon passes `MULTICA_CA_BUNDLE` into runs, so the CLI that agents call trusts the same CA. If the file is missing or contains no PEM certificate, the CLI prints a warning and uses only the system store.
+
+</Accordion>
 </Accordions>
 
 ## Runs and AI coding tools

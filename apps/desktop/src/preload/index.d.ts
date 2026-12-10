@@ -4,6 +4,7 @@ import type { NavigationGesture } from "../shared/navigation-gestures";
 import type { ContextMenuCommand, ContextMenuRequest } from "../shared/context-menu";
 import type { RendererRouteContextInput } from "../shared/renderer-route-context";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
+import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
 import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
@@ -18,6 +19,9 @@ import type {
   DaemonStatus,
   DaemonPrefs,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResult,
+  StorageFetchResult,
 } from "../shared/daemon-types";
 import type { TabSelectionShortcutKey } from "../shared/main-renderer-messages";
 import type {
@@ -29,6 +33,14 @@ import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
+import type { AppMenuCommand } from "../shared/app-menu";
+import type {
+  TrayActiveTaskSummary,
+  TrayCancelTaskPayload,
+  TrayPopoverAction,
+  TrayPopoverState,
+} from "../shared/daemon-tray";
+import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
@@ -76,6 +88,10 @@ interface DesktopAPI {
   onInviteOpen: (callback: (invitationId: string) => void) => () => void;
   /** Listen for issue links from the web once authentication is ready. */
   onIssueOpen: (callback: (url: string) => void) => () => void;
+  /** Listen for Connect App OAuth callbacks delivered via deep link. */
+  onAppConnectCallback?: (
+    callback: (payload: AppConnectDeepLink) => void,
+  ) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
   /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
@@ -98,6 +114,12 @@ interface DesktopAPI {
   }) => void;
   getWindowForeground: () => Promise<boolean>;
   onWindowForegroundChanged: (callback: (foreground: boolean) => void) => () => void;
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen?: () => boolean;
+  /** Subscribe to native fullscreen enter/leave events for this window. */
+  onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
+  /** Sync the active theme mode ("light" | "dark" | "system") to main. */
+  setThemeMode?: (mode: ThemeMode) => void;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */
@@ -219,6 +241,14 @@ interface DesktopAPI {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. Returns an
    *  unsubscribe function. */
   onNewWindowShortcut: (callback: () => void) => () => void;
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand?: (callback: (command: AppMenuCommand) => void) => () => void;
+  /** Report live local-daemon tasks for this window's workspace to the system tray. */
+  reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
+  /** Listen for task stop requests triggered from the tray popover. */
+  onTrayCancelTask?: (callback: (payload: TrayCancelTaskPayload) => void) => () => void;
+  /** Report completion status for a tray-initiated task cancellation. */
+  reportTrayCancelTaskResult?: (requestId: string, ok: boolean) => void;
   /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
   getDevToolbarVisible: () => boolean;
   /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */
@@ -260,6 +290,9 @@ interface DaemonAPI {
   stopLogStream: () => void;
   onLogLine: (callback: (line: string) => void) => () => void;
   openLogFile: () => Promise<{ success: boolean; error?: string }>;
+  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }) => Promise<StorageFetchResult>;
+  cleanStorage: (req: StorageCleanRequest) => Promise<StorageCleanResult>;
+  revealStoragePath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 interface UpdaterAPI {
@@ -277,12 +310,21 @@ interface UpdaterAPI {
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
 }
 
+interface TrayPopoverAPI {
+  getState: () => Promise<TrayPopoverState>;
+  onStateChange: (callback: (state: TrayPopoverState) => void) => () => void;
+  dispatch: (action: TrayPopoverAction) => Promise<boolean | void>;
+  resize: (height: number) => void;
+  hide: () => void;
+}
+
 declare global {
   interface Window {
     electron: ElectronAPI;
     desktopAPI: DesktopAPI;
     daemonAPI: DaemonAPI;
     updater: UpdaterAPI;
+    trayPopoverAPI?: TrayPopoverAPI;
   }
 }
 

@@ -63,8 +63,9 @@ func (c *slackSender) SendMarkdownWithMetadata(ctx context.Context, out channel.
 		return channel.SendResult{}, errors.New("slack: api client not configured")
 	}
 	threadTS := outboundThreadTS(out)
+	normalized := normalizeSlackMarkdownLinks(out.Text)
 	var messageIDs []string
-	for _, chunk := range chunkMarkdown(out.Text, maxMarkdownBlockRunes) {
+	for _, chunk := range chunkMarkdown(normalized, maxMarkdownBlockRunes) {
 		ids, err := c.postMarkdownChunk(ctx, out.ChatID, threadTS, chunk, maxMarkdownBlockRunes, metadata)
 		if err != nil {
 			return channel.SendResult{}, err
