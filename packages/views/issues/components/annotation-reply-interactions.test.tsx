@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
@@ -91,6 +91,11 @@ beforeEach(() => {
   Range.prototype.getClientRects = function () { return [this.getBoundingClientRect()] as unknown as DOMRectList; };
 });
 afterEach(() => { vi.restoreAllMocks(); useShortcutStore.getState().resetAll(); configureShortcutPlatform(null); });
+// @tiptap/react defers editor.destroy() behind a 1 ms setTimeout on unmount
+// (EditorInstanceManager.scheduleDestroy). Drain it before jsdom tears down
+// `window`, otherwise Editor.destroy() throws an unhandled ReferenceError after
+// the last test passes.
+afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 
 describe("annotation draft submission through the real composer", () => {
   it.each([false, true])("sends all saved annotations and body through the existing composer (description: %s)", async (description) => {

@@ -102,11 +102,33 @@ func TestManagerDisabledNoOps(t *testing.T) {
 	}
 	m.Enqueue(1, "o", "r", 2)
 	m.MaybeEnqueueOnView(1, "o", "r", 2, time.Time{}, false)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 2)
 	if len(m.queue) != 0 {
 		t.Fatalf("disabled manager enqueued %d items, want 0", len(m.queue))
 	}
 	// Start must be a safe no-op (no workers, no panic).
 	m.Start(context.Background())
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+type failingQueryRowDB struct{ queryCountingDB }
+
+func (*failingQueryRowDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return errRow{err: errors.New("database unavailable")}
+}
+
+// TestEnqueueIfConsumedDropsOnGateError: a failed gate lookup drops the
+// refresh instead of enqueueing it, so a database hiccup cannot release every
+// unconsumed PR onto the GitHub API. The sweeps re-arm consumed PRs later.
+func TestEnqueueIfConsumedDropsOnGateError(t *testing.T) {
+	m := NewManager(enabledClient(t), db.New(&failingQueryRowDB{}), nil, nil)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 7)
+	if len(m.queue) != 0 {
+		t.Fatalf("gate error enqueued %d items, want 0", len(m.queue))
+	}
 }
 
 // TestEnqueueCoalesces proves the dedup / single-in-flight key (acceptance

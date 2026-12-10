@@ -83,24 +83,28 @@ func TestPinComment_PinsListsAndUnpins(t *testing.T) {
 	}
 }
 
-func TestPinComment_LimitPerIssue(t *testing.T) {
+func TestPinComment_AllowsMoreThanThreePinsPerIssue(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	fx := newResolveTestFixture(t)
 
-	for _, id := range []string{fx.Root1, fx.A1, fx.B1} {
+	all := []string{fx.Root1, fx.A1, fx.B1, fx.Root2, fx.A2}
+	for _, id := range all {
 		pinCommentCall(t, testHandler, http.MethodPost, id).Want(http.StatusOK)
 	}
-	resp := pinCommentCall(t, testHandler, http.MethodPost, fx.Root2).Want(http.StatusConflict).Map()
-	if resp["code"] != pinnedCommentLimitCode {
-		t.Fatalf("fourth pin = %v, want code %q", resp, pinnedCommentLimitCode)
-	}
-	// Re-pinning one that is already pinned is not a fourth pin.
+	// Re-pinning an already-pinned comment stays idempotent.
 	pinCommentCall(t, testHandler, http.MethodPost, fx.A1).Want(http.StatusOK)
 
-	pinCommentCall(t, testHandler, http.MethodDelete, fx.B1).Want(http.StatusOK)
-	pinCommentCall(t, testHandler, http.MethodPost, fx.Root2).Want(http.StatusOK)
+	got := pinnedIDs(listPinnedComments(t, fx.IssueID))
+	if len(got) != len(all) {
+		t.Fatalf("pinned list = %v, want %d comments (%v)", got, len(all), all)
+	}
+	for i, want := range all {
+		if got[i] != want {
+			t.Fatalf("pinned list = %v, want %v", got, all)
+		}
+	}
 }
 
 func TestPinComment_DeletedCommentLeavesPinnedList(t *testing.T) {

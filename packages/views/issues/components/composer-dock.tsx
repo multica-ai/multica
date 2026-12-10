@@ -36,21 +36,26 @@ export function JumpToLatestButton({
   onClick,
   label,
   count = 0,
+  animateEnter = true,
 }: {
   onClick: () => void;
   label: string;
   /** Comments that arrived while the reader was away; `label` counts them too. */
   count?: number;
+  /** Skip entrance slide/fade when appearing from initial mount layout measurement. */
+  animateEnter?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
+  const skipEnter = reduceMotion || !animateEnter;
   return (
     <motion.div
-      initial={reduceMotion ? false : { opacity: 0, y: 8, scale: 0.96 }}
+      data-jump-animate-enter={animateEnter ? "true" : "false"}
+      initial={skipEnter ? false : { opacity: 0, y: 8, scale: 0.96 }}
       animate={{
         opacity: 1,
         y: 0,
         scale: 1,
-        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+        transition: { duration: skipEnter ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
       }}
       exit={
         reduceMotion
@@ -72,7 +77,7 @@ export function JumpToLatestButton({
           aria-label={label}
           onClick={onClick}
           // eslint-disable-next-line no-restricted-syntax -- jump to latest, round beside the chat launcher's column
-          className="relative size-10 rounded-full bg-background shadow-lg dark:bg-background dark:hover:bg-muted"
+          className="relative size-10 rounded-full bg-background shadow-floating dark:bg-background dark:hover:bg-muted"
         >
           <ArrowDown />
           {count > 0 && (

@@ -10,7 +10,7 @@
 
 **让人和 AI 智能体作为一支团队共同交付。**
 
-**[English](VISION.md) | 简体中文**
+**[English](VISION.md) | 简体中文 | [Português (Brasil)](VISION.pt-BR.md)**
 
 
 

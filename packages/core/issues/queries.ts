@@ -650,7 +650,7 @@ export function childrenByParentsOptions(
 export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
-    queryFn: () => api.listTimeline(issueId),
+    queryFn: ({ signal }) => api.listTimeline(issueId, { signal }),
     // Keep focus freshness aligned with issueTasksOptions so returning to a
     // window after sleep or a missed WS event never shows a newly completed
     // task card without its conclusion comment and activities.
@@ -696,6 +696,7 @@ export async function prefetchIssuePage(
     qc.prefetchQuery(issueTimelineOptions(issueId)),
     runs && qc.prefetchQuery(issueTasksOptions(issueId)),
     qc.prefetchQuery(childIssuesOptions(wsId, issueId)),
+    qc.prefetchQuery(issueAttachmentsOptions(issueId)),
   ]);
 }
 

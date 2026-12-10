@@ -112,7 +112,8 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
-	if _, _, err = lockManagedWakeup(ctx, tx, q, issueID, id, member); err != nil {
+	_, w, err := lockManagedWakeup(ctx, tx, q, issueID, id, member)
+	if err != nil {
 		return err
 	}
 	tasks, err := q.CancelUnstartedWakeupTasks(ctx, util.UUIDToString(id))
@@ -125,9 +126,14 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	if err = q.DeleteIssueWakeup(ctx, db.DeleteIssueWakeupParams{ID: id, IssueID: issueID}); err != nil {
 		return err
 	}
+	deletedAct, err := recordWakeupActivity(ctx, q, w, wakeupActivityDeleted, "member", member, nil)
+	if err != nil {
+		return err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.publishWakeupActivities(deletedAct)
 	for _, task := range tasks {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}

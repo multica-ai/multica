@@ -208,6 +208,11 @@ type client struct {
 
 	// rpcSem bounds concurrent RPC handlers for this connection.
 	rpcSem chan struct{}
+
+	// hb holds heartbeats waiting for the connection's heartbeat worker;
+	// guarded by hbMu. See heartbeat_queue.go.
+	hbMu sync.Mutex
+	hb   heartbeatQueue
 }
 
 // trySend delivers frame to the write pump without blocking and without ever
@@ -319,7 +324,9 @@ func (h *Hub) forgetRuntimeGoneSeen(eventID string) {
 // HeartbeatHandler processes a daemon:heartbeat frame. It must verify that
 // runtimeID is one of identity.RuntimeIDs (the connection's authenticated
 // scope) and return the ack payload to send back. Returning an error skips
-// the ack and is logged at debug level.
+// the ack and is logged at debug level. The hub calls it from the
+// connection's heartbeat worker, one beat at a time per connection, never
+// from the read pump.
 type HeartbeatHandler func(ctx context.Context, identity ClientIdentity, runtimeID string, req protocol.DaemonHeartbeatRequestPayload) (*protocol.DaemonHeartbeatAckPayload, error)
 
 // RPCHandler processes a generic daemon:rpc_request (MUL-4257). It dispatches
@@ -1110,11 +1117,12 @@ func (c *client) sendRPCResponse(requestID string, status int, body json.RawMess
 	}
 }
 
-// handleHeartbeatFrame processes an inbound daemon:heartbeat from the daemon,
-// invokes the hub's handler, and writes back a daemon:heartbeat_ack.
+// handleHeartbeatFrame validates an inbound daemon:heartbeat and hands it to
+// the connection's heartbeat worker. The read pump never waits on the
+// heartbeat handler: its store round trips would otherwise hold up every
+// later frame on this connection, including tasks.claim RPCs.
 func (c *client) handleHeartbeatFrame(raw json.RawMessage) {
-	handler := c.hub.heartbeatHandler()
-	if handler == nil {
+	if c.hub.heartbeatHandler() == nil {
 		// Server doesn't have a heartbeat handler wired — daemon will time
 		// out waiting for an ack and fall back to HTTP heartbeat.
 		return
@@ -1137,39 +1145,7 @@ func (c *client) handleHeartbeatFrame(raw json.RawMessage) {
 			"runtime_id", payload.RuntimeID)
 		return
 	}
-
-	// Intentionally do NOT wrap this ctx with WithTimeout. The handler
-	// reaches LocalSkill{List,Import}Store.PopPending, whose Redis Lua
-	// claim script has side effects (ZREM + SET-running) that cannot be
-	// safely un-run if the client cancels mid-script — the same invariant
-	// that keeps the HTTP heartbeat from putting a per-call timeout on
-	// PopPending. The natural bound is the read pump's lifetime (the conn
-	// closes if the daemon goes away) plus Redis's own server-side limits.
-	ack, err := handler(context.Background(), c.identity, payload.RuntimeID, payload)
-	if err != nil {
-		slog.Warn("daemon websocket heartbeat handler failed",
-			"error", err,
-			"daemon_id", c.identity.DaemonID,
-			"runtime_id", payload.RuntimeID)
-		return
-	}
-	if ack == nil {
-		return
-	}
-	frame, err := json.Marshal(protocol.Message{
-		Type:    protocol.EventDaemonHeartbeatAck,
-		Payload: mustMarshalRaw(ack),
-	})
-	if err != nil {
-		slog.Debug("daemon websocket heartbeat ack marshal failed", "error", err)
-		return
-	}
-	if !c.trySend(frame) {
-		// Send buffer full or connection closing — drop; HTTP heartbeat resumes.
-		slog.Debug("daemon websocket heartbeat ack dropped",
-			"daemon_id", c.identity.DaemonID,
-			"runtime_id", payload.RuntimeID)
-	}
+	c.enqueueHeartbeat(payload)
 }
 
 func (c *client) writePump() {

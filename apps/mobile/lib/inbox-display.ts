@@ -1,8 +1,7 @@
 /**
  * Inbox title display helpers.
  *
- * Mirrors packages/views/inbox/components/inbox-display.ts. Keeping behavior
- * identical is required by apps/mobile/CLAUDE.md "Behavioral parity":
+ * Mirrors packages/views/inbox/components/inbox-display.ts for web/mobile parity:
  * the title a user sees in the mobile inbox MUST match what they see on
  * web for the same item. When the web version changes, sync this file.
  */

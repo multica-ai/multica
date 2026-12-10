@@ -4,9 +4,8 @@
  * and `use-project-realtime.ts` translate WS events into calls into this module.
  *
  * Why mobile-owned (and not importing from packages/core/projects):
- *   - Web doesn't have project ws-updaters yet — it invalidates via the
- *     query cache mutation surface. Mobile must patch (cellular-data rule
- *     in apps/mobile/CLAUDE.md realtime § "Patch over invalidate").
+ *   - Web invalidates via the query cache mutation surface; mobile patches
+ *     directly when payload is complete to avoid redundant cellular refetches.
  *   - Even when web adds them, mobile keys come from its own
  *     `data/queries/projects.ts` factory; binding to a foreign factory
  *     would silently drift on key-shape changes.

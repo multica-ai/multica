@@ -799,7 +799,8 @@ export function InboxPage() {
       writeViewState(issueHighlightMementoKey(target.issueId), undefined);
       useInboxSelectionStore.getState().requestLanding(target.issueId);
     }
-    recordTransition(wsId, target.key, direction);
+    // J/K rapid keyboard stepping stays instant (motion.md); reserve directional
+    // enter transitions for auto-advance after archive/snooze and undo.
     setSelectedKey(target.key);
   };
 
@@ -1175,8 +1176,15 @@ export function InboxPage() {
     </ErrorBoundary>
   ) : detailItem ? (
     <>
+    {!isCompact && (
+      <PageHeader>
+        <h1 className="min-w-0 truncate text-body font-semibold">
+          {typeLabels[detailItem.type]}
+        </h1>
+      </PageHeader>
+    )}
     {keptNotice}
-    <div key={detailItem.id} className="animate-inbox-enter-fade p-6">
+    <div key={detailItem.id} className="animate-inbox-enter-fade min-h-0 flex-1 overflow-y-auto p-6">
       <h2 className="text-title font-semibold">
         {isQuotaNotice(detailItem.type)
           ? typeLabels[detailItem.type]
@@ -1458,9 +1466,17 @@ export function InboxPage() {
 
   if (viewLoading) {
     return (
-      <div className="min-w-0 flex-1 p-6">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="mt-4 h-4 w-32" />
+      <div
+        data-slot="inbox-detail-skeleton"
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <PageHeader>
+          <Skeleton className="h-4 w-24" />
+        </PageHeader>
+        <div className="min-w-0 flex-1 p-6">
+          <Skeleton className="h-6 w-48" />
+          <Skeleton className="mt-4 h-4 w-32" />
+        </div>
       </div>
     );
   }

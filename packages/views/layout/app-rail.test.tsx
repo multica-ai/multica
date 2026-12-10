@@ -476,6 +476,16 @@ describe("AppRail panel peek", () => {
   });
 });
 
+describe("AppRail footerSlot", () => {
+  it("renders footerSlot before settings in the bottom utility stack", () => {
+    renderRail(null, <AppRail footerSlot={<button type="button" data-testid="rail-footer-slot">Update</button>} />);
+    const slot = screen.getByTestId("rail-footer-slot");
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(slot.parentElement).toBe(settings.parentElement);
+    expect(slot.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 function PeekReader({ onPeek }: { onPeek: (space: string | null) => void }) {
   onPeek(useAppShell()?.peekSpace ?? null);
   return null;

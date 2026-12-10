@@ -223,6 +223,10 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 					return
 				}
 			}
+			if pat, ok := PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" && workspaceID != pat.WorkspaceID {
+				writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+				return
+			}
 
 			userID := r.Header.Get("X-User-ID")
 			if userID == "" {

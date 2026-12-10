@@ -413,6 +413,10 @@ type appSlugRequest struct {
 	ToolkitSlug string `json:"toolkit_slug"`
 	// ReturnTo is the app path to come back to after the hosted flow.
 	ReturnTo string `json:"return_to"`
+	// Desktop is true when the flow started from the Desktop app and opened
+	// in the system browser, so the callback returns to Desktop instead of
+	// redirecting into the web app.
+	Desktop bool `json:"desktop,omitempty"`
 }
 
 func (h *Handler) decodeAppSlug(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID) (appSlugRequest, bool) {
@@ -481,9 +485,9 @@ func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	var url string
 	var err error
 	if _, remote := h.ConnectedApps.RemoteApp(req.ToolkitSlug); remote {
-		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopeTeam, workspaceID, workspaceID, member.UserID, req.ReturnTo)
+		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopeTeam, workspaceID, workspaceID, member.UserID, req.ReturnTo, req.Desktop)
 	} else {
-		url, err = h.Composio.BeginTeamConnect(r.Context(), workspaceID, member.UserID, req.ToolkitSlug, req.ReturnTo)
+		url, err = h.Composio.BeginTeamConnect(r.Context(), workspaceID, member.UserID, req.ToolkitSlug, req.ReturnTo, req.Desktop)
 	}
 	if err != nil {
 		writeConnectError(w, r, err)
@@ -509,9 +513,9 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 	var url string
 	var err error
 	if _, remote := h.ConnectedApps.RemoteApp(req.ToolkitSlug); remote {
-		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopePersonal, workspaceID, member.UserID, member.UserID, req.ReturnTo)
+		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopePersonal, workspaceID, member.UserID, member.UserID, req.ReturnTo, req.Desktop)
 	} else {
-		url, err = h.Composio.BeginConnectReturning(r.Context(), member.UserID, workspaceID, req.ToolkitSlug, req.ReturnTo)
+		url, err = h.Composio.BeginConnectReturning(r.Context(), member.UserID, workspaceID, req.ToolkitSlug, req.ReturnTo, req.Desktop)
 	}
 	if err != nil {
 		writeConnectError(w, r, err)

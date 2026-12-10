@@ -36,7 +36,9 @@
       "add_seats": "席を追加",
       "cancel": "キャンセル",
       "continue_to_stripe": "Stripe に進む",
-      "check_status": "状態を確認"
+      "check_status": "状態を確認",
+      "billing_and_invoices": "請求と領収書",
+      "compare_plans": "プランを比較"
     },
     "errors": {
       "action_title": "請求操作に失敗しました",
@@ -93,7 +95,11 @@
       "plan_change_confirming": "{{plan}} に切り替えています。Stripe の確認を待っています。確認されるまで席数とプランは変更できません。",
       "plan_change_unresolved": "{{plan}} への切り替えを確認できませんでした。サポートにお問い合わせください。解決するまで席数とプランは変更できません。",
       "plan_change_state_confirming": "確認中",
-      "plan_change_state_unresolved": "サポートが必要"
+      "plan_change_state_unresolved": "サポートが必要",
+      "title_with_seats": "サブスクリプションと席数",
+      "renews_on": "{{date}} に更新",
+      "ends_on": "{{date}} に終了",
+      "dashboard_history_meta": "分析履歴 {{days}} 日間"
     },
     "upgrade": {
       "title": "アップグレード",
@@ -111,19 +117,24 @@
       "recommended": "おすすめ",
       "features": {
         "pro_members": "メンバー数無制限",
+        "pro_guests": "メンバー 1 人あたり最大 5 人のゲスト",
         "pro_autopilots": "メンバー 1 人あたり毎月 1,000 回の自動化実行",
+        "pro_app_calls": "メンバー 1 人あたり毎月 500 回のアプリ呼び出し",
         "pro_storage": "メンバー 1 人あたり 10 GB の添付ファイル容量",
         "pro_dashboard": "90 日間の分析履歴",
         "business_everything": "Pro のすべての機能",
         "business_access": "非公開プロジェクトとメンバー単位のアクセス設定",
         "business_apps": "チームのアプリアカウント",
-        "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行"
+        "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行",
+        "business_app_calls": "メンバー 1 人あたり毎月 1,500 回のアプリ呼び出し",
+        "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
+        "business_dashboard": "365 日間の分析履歴"
       }
     },
     "management": {
       "title": "サブスクリプション管理",
       "description": "支払い方法、請求書、解約。",
-      "portal": "Stripe Billing Portal",
+      "portal": "請求と領収書",
       "portal_unavailable": "このワークスペースで利用できる Stripe Billing Portal はありません。"
     },
     "limits": {
@@ -159,7 +170,10 @@
       "addon_buy": "追加購入 · {{price}} / {{runs}} 回",
       "addon_buy_fallback": "実行回数を追加購入",
       "dashboard_history": "分析の表示期間",
-      "dashboard_history_days": "直近 {{days}} 日"
+      "dashboard_history_days": "直近 {{days}} 日",
+      "app_calls_by_member_toggle": "メンバー別 ({{count}})",
+      "app_calls_total": "合計 {{total}} 回",
+      "addon_buy_compact": "追加購入 · {{price}}"
     },
     "seats": {
       "title": "席数",
@@ -184,7 +198,11 @@
       "members_over_capacity_description": "このワークスペースには {{actual}} 人のメンバーがいますが、購入済みの席は {{purchased}} 席です。さらに招待する前に席を追加するか、メンバーを削除してください。",
       "occupancy_over_capacity_description": "このワークスペースは購入済み {{purchased}} 席に対して {{occupied}} 席を占有しています（メンバー {{members}} 人、保留中の招待 {{reserved}} 件）。さらに招待する前に席を追加する、メンバーを削除する、または保留中の招待を取り消してください。",
       "updated": "席数の購入を送信しました",
-      "available_help": "利用可能なシート数の計算方法"
+      "available_help": "利用可能なシート数の計算方法",
+      "agents_free": "エージェントは席を消費しません。",
+      "occupied_summary": "{{occupied}} / {{purchased}} 使用中",
+      "pending_short": "保留中の招待 {{count}}",
+      "available_short": "空き {{count}}"
     },
     "seat_purchase": {
       "title": "席を追加",
@@ -256,6 +274,12 @@
       "role_member": "メンバー",
       "send": "招待を送信",
       "discard": "破棄"
+    },
+    "compare": {
+      "title": "プランを比較",
+      "description": "すべてのプランでエージェントとランタイムは無制限で、席を消費しません。",
+      "current_badge": "現在のプラン",
+      "active_plan": "利用中"
     }
   },
   "return_page": {
@@ -349,23 +373,23 @@
       "guests": {
         "name": "ゲスト",
         "after": "終了後も既存のゲストはアクセスを保持します。新しいゲストの招待には Pro または Business が必要です。"
-      }
+      },
+      "toggle": "トライアル終了後の扱い"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "メンバー単位の料金で、エージェントとランタイムは無制限",
-    "intro": "Multica Cloud に Free、Pro、Business の 3 つのプランが登場しました。エージェント、ランタイム、手動で開始した実行はどのプランでも無制限です。",
-    "trial_title_other": "{{workspace}} は Business を {{count}} 日間無料でお試しいただけます",
-    "trial_title_without_name_other": "このワークスペースは Business を {{count}} 日間無料でお試しいただけます",
-    "trial_body": "カード登録は不要です。プライベートプロジェクト、メンバー単位のアクセス、チームのアプリアカウントをすぐに使えます。",
-    "unchanged_title": "今は何も変わりません",
-    "unchanged_body": "現在、上限は集計するだけで制限はしません。",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Multica に料金プランが登場",
+    "subtitle": "このワークスペースは Free プランです。エージェントとランタイムは引き続き無制限です。",
+    "trial_title_other": "Business を {{count}} 日間無料でお試し",
+    "trial_body": "カード登録は不要です。プライベートプロジェクトとメンバー単位のアクセスを利用できます。",
+    "unchanged_title": "上限はまだ適用されていません",
+    "unchanged_body": "このワークスペースはこれまでどおり使えます。",
     "enforced_title": "Free の上限が適用されます",
-    "enforced_body": "適用中の Free の上限を超えると、ワークスペースをアップグレードするまでそれ以上追加できません。",
-    "discount_title_first_year": "公開記念：初年度 {{percent}}% オフ",
-    "discount_title_yearly": "公開記念：{{percent}}% オフ",
-    "discount_body": "{{date}}より前に Pro または Business を年払いでお申し込みください。",
+    "enforced_body": "上限を超えたら、アップグレードすると追加できます。",
+    "discount_title_first_year": "初年度 {{percent}}% オフ",
+    "discount_title_yearly": "{{percent}}% オフ",
+    "discount_body": "年払いプラン、{{date}}より前のお申し込みが対象です。",
     "view_plans": "プランを見る",
     "later": "あとで",
     "start": "Business を試す",

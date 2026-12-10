@@ -50,18 +50,6 @@ WHERE id = $1 AND workspace_id = $2;
 UPDATE user_composio_connection SET last_used_at = now()
 WHERE id = $1 AND user_id = $2;
 
--- name: SetComposioConnectionStatusByAccount :exec
--- Webhook path: Composio names only the connected account. Applies to either
--- kind of row; revoked rows stay revoked.
-WITH personal AS (
-    UPDATE user_composio_connection
-    SET status = sqlc.arg('status')::text, updated_at = now()
-    WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked'
-)
-UPDATE workspace_composio_connection
-SET status = sqlc.arg('status')::text, updated_at = now()
-WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked';
-
 -- name: ListUserComposioConnectionsAnyStatus :many
 -- A member's personal accounts in one workspace for the app list: active and
 -- expired.

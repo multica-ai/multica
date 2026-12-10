@@ -519,7 +519,7 @@ function TimezoneRow() {
           </span>
           <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 p-0">
+        <PopoverContent align="end" className="w-80 overflow-hidden rounded-menu p-0">
           {/* Plain substring matching: fuzzy ranking puts "Antarctica/Vostok"
               next to "Asia/Tokyo" for "tok", which reads as a wrong result. */}
           <Command

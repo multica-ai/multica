@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -395,5 +396,51 @@ func TestValidateTokenUnauthorized(t *testing.T) {
 	_, err := p.ValidateToken(context.Background(), srv.URL, "bad")
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("err = %v, want ErrUnauthorized", err)
+	}
+}
+
+func TestGitlabPullRequestStats(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query     string            `json:"query"`
+			Variables map[string]string `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.URL.Path != "/api/graphql" || r.Header.Get("Authorization") != "Bearer tok" ||
+			body.Variables["path"] != "group/sub/repo" || body.Variables["iid"] != "7" {
+			t.Errorf("unexpected request: %s auth=%q vars=%v", r.URL.Path, r.Header.Get("Authorization"), body.Variables)
+		}
+		_, _ = w.Write([]byte(`{"data":{"project":{"mergeRequest":{"diffStatsSummary":{"additions":26,"deletions":2,"fileCount":3}}}}}`))
+	}))
+	defer srv.Close()
+	got, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group/sub", "repo", 7, "tok")
+	if err != nil || got != (PullRequestStats{Additions: 26, Deletions: 2, ChangedFiles: 3}) {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+
+// GraphQL error messages can quote private project content; they must not
+// reach the returned error (which the webhook logs).
+func TestGitlabPullRequestStatsErrorsOmitResponseContent(t *testing.T) {
+	const secret = "private-project-detail-7f3a"
+	for _, respond := range []func(w http.ResponseWriter){
+		func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"data":{"project":null},"errors":[{"message":"` + secret + `"}]}`))
+		},
+		func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(secret))
+		},
+		func(w http.ResponseWriter) { _, _ = w.Write([]byte(secret)) },
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { respond(w) }))
+		_, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group", "repo", 7, "tok")
+		srv.Close()
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("error leaks response content: %v", err)
+		}
 	}
 }

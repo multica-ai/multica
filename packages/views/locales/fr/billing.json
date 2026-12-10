@@ -36,7 +36,9 @@
       "add_seats": "Ajouter des sièges",
       "cancel": "Annuler",
       "continue_to_stripe": "Continuer vers Stripe",
-      "check_status": "Vérifier l'état"
+      "check_status": "Vérifier l'état",
+      "billing_and_invoices": "Facturation et factures",
+      "compare_plans": "Comparer les forfaits"
     },
     "errors": {
       "action_title": "Échec de l'action de facturation",
@@ -94,7 +96,11 @@
       "plan_change_confirming": "Passage à {{plan}} en cours. En attente de la confirmation de Stripe ; les sièges et le forfait ne peuvent pas être modifiés d'ici là.",
       "plan_change_unresolved": "Le passage à {{plan}} n'a pas pu être confirmé. Contactez l'assistance pour le régler ; les sièges et le forfait ne peuvent pas être modifiés d'ici là.",
       "plan_change_state_confirming": "Confirmation en cours",
-      "plan_change_state_unresolved": "Assistance requise"
+      "plan_change_state_unresolved": "Assistance requise",
+      "title_with_seats": "Abonnement et sièges",
+      "renews_on": "Renouvellement le {{date}}",
+      "ends_on": "Fin le {{date}}",
+      "dashboard_history_meta": "Historique d'analyses : {{days}} jours"
     },
     "upgrade": {
       "title": "Mettre à niveau",
@@ -112,19 +118,24 @@
       "recommended": "Recommandé",
       "features": {
         "pro_members": "Membres illimités",
+        "pro_guests": "Jusqu'à 5 invités par membre",
         "pro_autopilots": "1 000 exécutions d'automatisation par membre et par mois",
+        "pro_app_calls": "500 appels d'apps par membre et par mois",
         "pro_storage": "10 Go de stockage de pièces jointes par membre",
         "pro_dashboard": "90 jours d'historique d'analyses",
         "business_everything": "Tout ce qui est inclus dans Pro",
         "business_access": "Projets privés et accès par membre",
         "business_apps": "Comptes d'applications d'équipe",
-        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois"
+        "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois",
+        "business_app_calls": "1 500 appels d'apps par membre et par mois",
+        "business_storage": "100 Go de stockage de pièces jointes par membre",
+        "business_dashboard": "365 jours d'historique d'analyses"
       }
     },
     "management": {
       "title": "Gestion de l'abonnement",
       "description": "Moyens de paiement, factures et résiliation.",
-      "portal": "Portail de facturation Stripe",
+      "portal": "Facturation et factures",
       "portal_unavailable": "Aucun portail de facturation Stripe n'est disponible pour cet espace de travail."
     },
     "limits": {
@@ -160,7 +171,10 @@
       "addon_buy": "Acheter · {{price}} / {{runs}} exécutions",
       "addon_buy_fallback": "Acheter des exécutions",
       "dashboard_history": "Historique des statistiques",
-      "dashboard_history_days": "{{days}} derniers jours"
+      "dashboard_history_days": "{{days}} derniers jours",
+      "app_calls_by_member_toggle": "Par membre ({{count}})",
+      "app_calls_total": "{{total}} au total",
+      "addon_buy_compact": "Acheter · {{price}}"
     },
     "seats": {
       "title": "Sièges",
@@ -187,7 +201,11 @@
       "members_over_capacity_description": "Cet espace de travail compte {{actual}} membres mais seulement {{purchased}} sièges achetés. Ajoutez suffisamment de sièges ou retirez des membres avant d'envoyer de nouvelles invitations.",
       "occupancy_over_capacity_description": "Cet espace de travail occupe {{occupied}} des {{purchased}} sièges achetés ({{members}} membres et {{reserved}} invitations en attente). Ajoutez des sièges, retirez un membre ou révoquez une invitation en attente avant d'inviter quelqu'un d'autre.",
       "updated": "Achat de sièges soumis",
-      "available_help": "Calcul des sièges disponibles"
+      "available_help": "Calcul des sièges disponibles",
+      "agents_free": "Les agents n'occupent aucun siège.",
+      "occupied_summary": "{{occupied}} / {{purchased}} utilisés",
+      "pending_short": "{{count}} en attente",
+      "available_short": "{{count}} disponibles"
     },
     "seat_purchase": {
       "title": "Ajouter des sièges",
@@ -262,6 +280,12 @@
       "role_member": "membre",
       "send": "Envoyer l'invitation",
       "discard": "Abandonner"
+    },
+    "compare": {
+      "title": "Comparer les forfaits",
+      "description": "Les agents et environnements d'exécution sont illimités sur tous les forfaits et n'occupent aucun siège.",
+      "current_badge": "Forfait actuel",
+      "active_plan": "Forfait actuel"
     }
   },
   "return_page": {
@@ -361,25 +385,24 @@
       "guests": {
         "name": "Invités",
         "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Pro ou Business."
-      }
+      },
+      "toggle": "Que se passe-t-il après l'essai ?"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "Un prix par membre. Agents et runtimes illimités.",
-    "intro": "Multica Cloud propose désormais trois offres : Free, Pro et Business. Les agents, les runtimes et les exécutions que vous lancez vous-même sont illimités dans toutes les offres.",
-    "trial_title_one": "{{workspace}} peut essayer Business gratuitement pendant {{count}} jour",
-    "trial_title_other": "{{workspace}} peut essayer Business gratuitement pendant {{count}} jours",
-    "trial_title_without_name_one": "Cet espace de travail peut essayer Business gratuitement pendant {{count}} jour",
-    "trial_title_without_name_other": "Cet espace de travail peut essayer Business gratuitement pendant {{count}} jours",
-    "trial_body": "Aucune carte requise. Projets privés, accès par membre et comptes d’applications d’équipe sont disponibles dès le premier jour.",
-    "unchanged_title": "Rien ne change aujourd’hui",
-    "unchanged_body": "Pour l’instant, les limites sont seulement comptées, jamais appliquées.",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Découvrez les offres Multica",
+    "subtitle": "Votre espace de travail est sur Free ; les agents et les runtimes restent illimités.",
+    "trial_title_one": "Essayez Business gratuitement pendant {{count}} jour",
+    "trial_title_other": "Essayez Business gratuitement pendant {{count}} jours",
+    "trial_body": "Aucune carte requise. Inclut les projets privés et l’accès par membre.",
+    "unchanged_title": "Aucune limite appliquée pour l’instant",
+    "unchanged_body": "Cet espace de travail fonctionne comme avant.",
     "enforced_title": "Les limites de Free s’appliquent",
-    "enforced_body": "Au-delà d’une limite de Free appliquée, plus rien ne peut être ajouté jusqu’à la mise à niveau de l’espace de travail.",
-    "discount_title_first_year": "Offre de lancement : -{{percent}} % la première année",
-    "discount_title_yearly": "Offre de lancement : -{{percent}} %",
-    "discount_body": "Souscrivez Pro ou Business en annuel avant le {{date}}.",
+    "enforced_body": "Au-delà d’une limite, passez à une offre supérieure pour ajouter plus.",
+    "discount_title_first_year": "-{{percent}} % la première année",
+    "discount_title_yearly": "-{{percent}} %",
+    "discount_body": "Sur les offres annuelles, avant le {{date}}.",
     "view_plans": "Voir les offres",
     "later": "Plus tard",
     "start": "Essayer Business",

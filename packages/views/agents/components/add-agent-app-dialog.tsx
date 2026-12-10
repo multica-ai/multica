@@ -174,7 +174,7 @@ export function AddAgentAppDialog({
                     aria-label={t(($) => $.add_app_dialog.add_aria, { app: app.name || app.slug })}
                     onClick={() => add(app)}
                   >
-                    {adding === app.slug ? <Loader2 className="animate-spin" /> : <Plus />}
+                    {adding === app.slug ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Plus />}
                     {t(($) => $.add_app_dialog.add)}
                   </Button>
                 </li>

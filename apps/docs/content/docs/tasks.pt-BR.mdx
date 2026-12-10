@@ -68,6 +68,7 @@ No registro de execução você pode:
 
 - Clicar em **Ver transcrição** em uma linha para ver as mensagens do agente, chamadas de ferramentas e saídas de erro. Em uma execução ainda em andamento, a transcrição continua sendo transmitida ao vivo enquanto o diálogo estiver aberto, e o botão **Mais recentes primeiro** inverte a ordem dos eventos.
 - Interromper execuções que estejam na fila, iniciando, aguardando diretório local ou trabalhando.
+- Clicar em **Trocar agente** em uma execução de tarefa no estado `queued` (também disponível na linha de execução dentro do comentário e no indicador ao vivo do cabeçalho da tarefa) para transferi-la a outro agente elegível sem cancelar e publicar uma nova `@menção`. Os agentes são agrupados em **Disponível agora**, **Ocupado (continuará na fila)** e **Offline**. Em execuções disparadas por comentário, o comentário e o responsável pela tarefa permanecem inalterados; ao trocar uma execução de atribuição direta, o responsável pela tarefa também é atualizado. Se a execução já tiver começado, a troca é recusada sem interrompê-la.
 - Tentar novamente uma execução que falhou ou foi cancelada.
 
 O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma execução, incluindo o caminho de nova tentativa após falha e o cancelamento enquanto está na fila ou em andamento. Selecione qualquer estado para inspecionar suas transições.
