@@ -1104,6 +1104,32 @@ describe("estimateCost", () => {
     expect(isModelPriced("us.amazon.nova-pro-v1:0", "amazon")).toBe(false);
   });
 
+  it("prices the Bedrock US Sonnet 5.5 profile at its AWS list rate", () => {
+    const inOut = { input_tokens: 1_000_000, output_tokens: 1_000_000 };
+    for (const model of [
+      "us.anthropic.claude-sonnet-5-5",
+      "custom:bedrock/us.anthropic.claude-sonnet-5-5",
+    ]) {
+      expect(estimateCost({ ...zeroUsage, provider: "claude", model, ...inOut }), model).toBeCloseTo(13.2, 5);
+    }
+    // Direct, Global and EU ids keep the direct Anthropic rate.
+    for (const model of [
+      "claude-sonnet-5-5",
+      "global.anthropic.claude-sonnet-5-5",
+      "eu.anthropic.claude-sonnet-5-5",
+    ]) {
+      expect(estimateCost({ ...zeroUsage, provider: "claude", model, ...inOut }), model).toBeCloseTo(12, 5);
+    }
+    expect(
+      estimateCost({
+        ...zeroUsage,
+        model: "us.anthropic.claude-sonnet-5-5",
+        cache_read_tokens: 1_000_000,
+        cache_write_tokens: 1_000_000,
+      }),
+    ).toBeCloseTo(0.11 + 2.75, 5);
+  });
+
   it("only strips Bedrock versions from recognized Anthropic model ids", () => {
     for (const model of [
       "us.anthropic.claude-sonnet-6",

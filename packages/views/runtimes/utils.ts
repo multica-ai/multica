@@ -199,6 +199,13 @@ const MODEL_PRICING: Record<
   "claude-sonnet-5":     { input: 2,    output: 10,   cacheRead: 0.20, cacheWrite: 2.50 },
   // Sonnet 5.5 keeps the 2/10 tier but halves the cache-read rate.
   "claude-sonnet-5-5":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
+  // Bedrock's US cross-region profile lists Sonnet 5.5 above the direct rate
+  // (AWS Price List AmazonBedrockFoundationModels us-east-1, version
+  // 20261208131252, Standard tier). Matched as an exact key before the
+  // Bedrock prefix strip folds it into the direct row; Global and EU profiles
+  // keep the direct rate. Mirrors bedrockProfilePrices in
+  // server/internal/metrics/pricing.go.
+  "us.anthropic.claude-sonnet-5-5": { input: 2.20, output: 11, cacheRead: 0.11, cacheWrite: 2.75 },
   // Haiku 5.5 uses the <=100K prompt tier. Above 100K (including cache
   // reads/writes), all four rates are 5x higher. Rollups lack per-request
   // prompt sizes, so long requests are underestimated. Mirror the backend

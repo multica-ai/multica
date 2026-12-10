@@ -1,6 +1,9 @@
 package metrics
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestPriceForModelAliasAnthropicCurrentGeneration(t *testing.T) {
 	cases := []struct {
@@ -847,6 +850,44 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 	} {
 		if got, ok := PriceForModelAlias(model); ok {
 			t.Errorf("PriceForModelAlias(%q) resolved to %+v; want unmapped", model, got)
+		}
+	}
+}
+
+// TestPriceForModelAliasBedrockUSSonnet55Profile pins the US cross-region
+// profile to its AWS list rate while the direct, Global and EU ids keep the
+// direct Anthropic row.
+func TestPriceForModelAliasBedrockUSSonnet55Profile(t *testing.T) {
+	cost := func(model string) float64 {
+		t.Helper()
+		price, ok := PriceForModelAlias(model)
+		if !ok {
+			t.Fatalf("PriceForModelAlias(%q) did not resolve", model)
+		}
+		return tokenCostUSD(1_000_000, price.InputPerM) + tokenCostUSD(1_000_000, price.OutputPerM)
+	}
+	for _, tc := range []struct {
+		model string
+		want  float64
+	}{
+		{"us.anthropic.claude-sonnet-5-5", 13.20},
+		{"custom:bedrock/us.anthropic.claude-sonnet-5-5", 13.20},
+		{"claude-sonnet-5-5", 12},
+		{"global.anthropic.claude-sonnet-5-5", 12},
+		{"eu.anthropic.claude-sonnet-5-5", 12},
+	} {
+		if got := cost(tc.model); math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("1M in + 1M out for %q = %v, want %v", tc.model, got, tc.want)
+		}
+	}
+	us, _ := PriceForModelAlias("us.anthropic.claude-sonnet-5-5")
+	if us.CacheReadPerM != 0.11 || us.CacheWritePerM != 2.75 {
+		t.Errorf("US profile cache rates = %v / %v, want 0.11 / 2.75", us.CacheReadPerM, us.CacheWritePerM)
+	}
+	direct, _ := PriceForModelAlias("claude-sonnet-5-5")
+	for _, model := range []string{"global.anthropic.claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"} {
+		if got, _ := PriceForModelAlias(model); got != direct {
+			t.Errorf("PriceForModelAlias(%q) = %+v, want the direct row %+v", model, got, direct)
 		}
 	}
 }
