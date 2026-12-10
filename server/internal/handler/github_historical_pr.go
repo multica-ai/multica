@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,6 +25,20 @@ type githubHistoricalPRAddress struct {
 	Owner  string
 	Repo   string
 	Number int32
+}
+
+type githubHistoricalPRHTTPError struct {
+	operation string
+	status    int
+}
+
+func (e *githubHistoricalPRHTTPError) Error() string {
+	return fmt.Sprintf("%s: github status %d", e.operation, e.status)
+}
+
+func isGitHubHistoricalPRUnavailable(err error) bool {
+	var httpErr *githubHistoricalPRHTTPError
+	return errors.As(err, &httpErr) && (httpErr.status == http.StatusForbidden || httpErr.status == http.StatusNotFound)
 }
 
 func parseGitHubHistoricalPRURL(raw string) (githubHistoricalPRAddress, bool) {
@@ -128,7 +143,7 @@ func createGitHubHistoricalPRToken(ctx context.Context, client *http.Client, ins
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, githubAPIResponseLimit))
-		return "", fmt.Errorf("github installation token: status %d", resp.StatusCode)
+		return "", &githubHistoricalPRHTTPError{operation: "github installation token", status: resp.StatusCode}
 	}
 	var payload struct {
 		Token string `json:"token"`
@@ -162,7 +177,7 @@ func fetchGitHubHistoricalPR(ctx context.Context, addr githubHistoricalPRAddress
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, githubAPIResponseLimit))
-		return ghPullRequestPayload{}, fmt.Errorf("github pull request lookup: status %d", resp.StatusCode)
+		return ghPullRequestPayload{}, &githubHistoricalPRHTTPError{operation: "github pull request lookup", status: resp.StatusCode}
 	}
 	var body githubHistoricalPRResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, githubAPIResponseLimit)).Decode(&body); err != nil {
@@ -183,16 +198,25 @@ func (h *Handler) hydrateGitHubHistoricalPR(ctx context.Context, workspaceID pgt
 	if !ok {
 		return nil
 	}
-	installations, err := h.Queries.ListGitHubInstallationsByWorkspace(ctx, workspaceID)
+	hydrateCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	installations, err := h.Queries.ListGitHubInstallationsByWorkspace(hydrateCtx, workspaceID)
 	if err != nil {
 		return err
 	}
 	for _, installation := range installations {
-		p, err := fetchGitHubHistoricalPR(ctx, addr, installation.InstallationID)
+		p, err := fetchGitHubHistoricalPR(hydrateCtx, addr, installation.InstallationID)
 		if err != nil {
+			if !isGitHubHistoricalPRUnavailable(err) {
+				slog.Warn("github: historical pull request hydration failed",
+					"error", err, "installation_id", installation.InstallationID,
+					"repo", addr.Owner+"/"+addr.Repo, "pr_number", addr.Number)
+				return err
+			}
 			continue
 		}
-		h.mirrorPullRequestForWorkspace(ctx, workspaceID, installation.InstallationID, &p, prLinkPolicy{unrestricted: true})
+		policy := h.resolvePRLinkPolicy(hydrateCtx, installations, &p)
+		h.mirrorPullRequestForWorkspaceWithOptions(hydrateCtx, workspaceID, installation.InstallationID, &p, policy, false)
 		if h.PRRefresh != nil && h.PRRefresh.Enabled() {
 			h.PRRefresh.Enqueue(installation.InstallationID, addr.Owner, addr.Repo, addr.Number)
 		}

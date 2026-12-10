@@ -1801,6 +1801,14 @@ func firstNonEmpty(values ...string) string {
 // linkPolicy is the delivery-wide verdict on which identifiers this workspace
 // may link; this function only ever narrows it.
 func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy) {
+	h.mirrorPullRequestForWorkspaceWithOptions(ctx, wsID, installationID, p, linkPolicy, true)
+}
+
+// mirrorPullRequestForWorkspaceWithOptions mirrors the row and optionally
+// replays webhook side effects. Historical URL hydration uses the row-only
+// mode because a member's later manual link is the only issue relationship it
+// is authorized to create for that request.
+func (h *Handler) mirrorPullRequestForWorkspaceWithOptions(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy, replayLinks bool) {
 	state := derivePRState(p.PullRequest.State, p.PullRequest.Draft, p.PullRequest.Merged)
 	mergeable, clearMergeable := derivePRMergeableState(p.Action, p.PullRequest.MergeableState, baseRefChanged(p.Changes))
 	// The stored state before this event, so a merge is acted on once — when it
@@ -1857,7 +1865,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	// GitHub features restores history without backfill), but links and status
 	// changes are side-effects gated by the master `github_enabled` switch.
 	ws, err := h.Queries.GetWorkspace(ctx, wsID)
-	if err == nil && githubFeaturesEnabled(ws) && !linkPolicy.indeterminate {
+	if replayLinks && err == nil && githubFeaturesEnabled(ws) && !linkPolicy.indeterminate {
 		touched := map[pgtype.UUID]struct{}{}
 		idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
