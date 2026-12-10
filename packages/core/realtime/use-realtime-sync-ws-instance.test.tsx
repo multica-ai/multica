@@ -1,11 +1,15 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider, QueryObserver, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, useQuery, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { WSClient } from "../api/ws-client";
+import { replayRealtimeEvent } from "../api/realtime-observer";
+import { projectResourceKeys, projectResourcesOptions } from "../projects/resource-queries";
+import type { ProjectResource } from "../types/project";
+import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
@@ -232,7 +236,67 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(projectsKey)?.isInvalidated).toBe(false);
   });
 
-  it.each(["project:created", "project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
+  it("shows resources added by another client while the project stays open", async () => {
+    const ws = createMockWs();
+    const rows: ProjectResource[] = [];
+    const listProjectResources = vi.fn(async () => ({ resources: [...rows], total: rows.length }));
+    setApiInstance({ listProjectResources } as unknown as ApiClient);
+    const otherProject = projectResourceKeys.list("ws-1", "other-project");
+    qc.setQueryData(otherProject, { resources: [], total: 0 });
+
+    const { result } = renderHook(() => {
+      useRealtimeSync(ws, stores);
+      return useQuery({ ...projectResourcesOptions("ws-1", "project-1"), staleTime: Infinity });
+    }, { wrapper: createWrapper(qc) });
+    await waitFor(() => expect(result.current.data).toEqual([]));
+
+    act(() => {
+      for (const id of ["repo-a", "repo-b", "repo-c"]) {
+        const resource: ProjectResource = {
+          id, label: id, project_id: "project-1", workspace_id: "ws-1",
+          resource_type: "github_repo", resource_ref: { url: `https://example.org/org/${id}.git` },
+          position: rows.length, created_at: "2026-01-01T00:00:00Z", created_by: null,
+        };
+        rows.push(resource);
+        replayRealtimeEvent({
+          type: "project_resource:created",
+          actor_id: "u1", actor_type: "member",
+          payload: { project_id: resource.project_id, resource },
+        });
+      }
+    });
+
+    await waitFor(() => expect(result.current.data).toEqual(rows), { timeout: 3_000 });
+    expect(listProjectResources.mock.calls).toHaveLength(2);
+    expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    { type: "project_resource:updated", payload: { project_id: "project-1", resource: { id: "repo-a" } } },
+    { type: "project_resource:deleted", payload: { project_id: "project-1", resource_id: "repo-a" } },
+  ] as const)("refreshes only that project's resources after $type from another client", async ({ type, payload }) => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      const project = projectResourceKeys.list("ws-1", "project-1");
+      const otherProject = projectResourceKeys.list("ws-1", "other-project");
+      qc.setQueryData(project, { resources: [], total: 0 });
+      qc.setQueryData(otherProject, { resources: [], total: 0 });
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const handler = vi.mocked(ws.on).mock.calls.find(([name]) => name === type)?.[1];
+      expect(handler).toBeDefined();
+
+      handler!(payload);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+      expect(qc.getQueryState(project)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["project:created","project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
     vi.useFakeTimers();
     try {
       const ws = createMockWs();
