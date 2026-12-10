@@ -135,20 +135,22 @@ export function IssueSurface({
     ? `view:${activeView.id}`
     : (surfaceKey ?? issueScopeKey(scope));
   const seedDefinition = activeView
-    ? { ...activeView.query, ...activeView.display }
+    ? {
+        ...activeView.query,
+        ...activeView.display,
+        ...(scope.type === "workspace" || scope.type === "project"
+          ? { assigneeTypeFilter: actorKindForViewVariant(activeView.scope_variant) }
+          : {}),
+      }
     : null;
-  // While a view is open, the scope axis the view captured belongs to the
-  // VIEW, not to whichever tab the user stood on: workspace/project views
-  // carry an assignee-type variant, my views a relation variant. The user's
-  // own tab state is never touched — it is exactly where they left it when
-  // the view closes (or vanishes). A variant-free view resolves to the
-  // unrestricted axis value.
+  // While a view is open, my views carry a relation variant that belongs to
+  // the VIEW rather than the user's own tab state. Workspace/project views
+  // carry their assignee-type variant in `assigneeTypeFilter` inside the view's
+  // own `view:<id>` store, so changing it never swaps stores or remounts.
   const effectiveScope: IssueScope =
-    activeView && (scope.type === "workspace" || scope.type === "project")
-      ? { ...scope, actorKind: actorKindForViewVariant(activeView.scope_variant) }
-      : activeView && scope.type === "my"
-        ? { ...scope, relation: myRelationForViewVariant(activeView.scope_variant) }
-        : scope;
+    activeView && scope.type === "my"
+      ? { ...scope, relation: myRelationForViewVariant(activeView.scope_variant) }
+      : scope;
   const viewBaseline = filteredBuiltinBaseline(activeView);
   const store = useMemo(() => {
     // First-open seeding happens HERE, at store-creation time for this key:
@@ -525,7 +527,11 @@ function FilteredEmptyState() {
   );
   // Only the view's own conditions are on, so there is nothing to clear.
   const atBaseline = useViewStore(
-    (s) => !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
+    (s) =>
+      !!baseline &&
+      !!baselineQuery &&
+      s.assigneeTypeFilter === baseline.raw.assigneeTypeFilter &&
+      sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
   );
 
   return (
