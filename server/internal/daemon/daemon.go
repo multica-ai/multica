@@ -10053,6 +10053,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{Status: "completed", Comment: "", WorkDir: env.WorkDir, EnvRoot: env.RootDir}, nil
 	}
 
+	d.refreshInitiatorAuthor(ctx, task, env, taskLog)
+
 	// Authenticate the localhost repo-checkout endpoint with the same
 	// task-scoped token the child receives. The endpoint derives identity and
 	// branch ownership from this in-memory record instead of trusting request
@@ -10067,8 +10069,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WorkDir:              env.WorkDir,
 		RuntimeOwnerID:       task.RuntimeOwnerID,
 		AccountableUserID:    task.AccountableUserID,
+		InitiatorType:        task.InitiatorType,
 		InitiatorID:          task.InitiatorID,
 		InitiatorName:        task.InitiatorName,
+		InitiatorEmail:       task.InitiatorEmail,
 		InitiatorGitHubLogin: task.InitiatorGitHubLogin,
 		InitiatorGitName:     task.InitiatorGitName,
 		InitiatorGitEmail:    task.InitiatorGitEmail,

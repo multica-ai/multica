@@ -330,8 +330,10 @@ type activeRepoCheckoutTask struct {
 	WorkDir              string
 	RuntimeOwnerID       string
 	AccountableUserID    string
+	InitiatorType        string
 	InitiatorID          string
 	InitiatorName        string
+	InitiatorEmail       string
 	InitiatorGitHubLogin string
 	InitiatorGitName     string
 	InitiatorGitEmail    string
@@ -929,18 +931,22 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 
 		params := repocache.WorktreeParams{
-			WorkspaceID:         req.WorkspaceID,
-			RepoURL:             req.URL,
-			WorkDir:             req.WorkDir,
-			Ref:                 checkoutRef,
-			AgentName:           req.AgentName,
-			TaskID:              req.TaskID,
-			CoAuthoredByEnabled: d.workspaceCoAuthoredByEnabled(req.WorkspaceID),
-			IsolatedGitMetadata: req.CheckoutMode == repoCheckoutModeIsolated,
-			Fresh:               req.Fresh,
-			WorkspacesRoot:      d.cfg.WorkspacesRoot,
-			SparsePaths:         sparsePaths,
-			GitIdentity:         gitIdentity,
+			WorkspaceID:                    req.WorkspaceID,
+			RepoURL:                        req.URL,
+			WorkDir:                        req.WorkDir,
+			Ref:                            checkoutRef,
+			AgentName:                      req.AgentName,
+			TaskID:                         req.TaskID,
+			CoAuthoredByEnabled:            d.workspaceCoAuthoredByEnabled(req.WorkspaceID),
+			CommitAuthorIsInitiatorEnabled: d.workspaceCommitAuthorIsInitiatorEnabled(req.WorkspaceID),
+			InitiatorType:                  activeTask.InitiatorType,
+			InitiatorName:                  activeTask.InitiatorName,
+			InitiatorEmail:                 activeTask.InitiatorEmail,
+			IsolatedGitMetadata:            req.CheckoutMode == repoCheckoutModeIsolated,
+			Fresh:                          req.Fresh,
+			WorkspacesRoot:                 d.cfg.WorkspacesRoot,
+			SparsePaths:                    sparsePaths,
+			GitIdentity:                    gitIdentity,
 		}
 		if req.RetryBusy {
 			params.LockWaitTimeout = repoCheckoutLockWaitTimeout
