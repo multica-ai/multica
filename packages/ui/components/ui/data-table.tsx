@@ -424,8 +424,10 @@ export function DataTable<TData>({
         {...scrollContainerAttributes}
         className="flex min-h-0 flex-1 flex-col overflow-auto bg-background"
       >
+        {/* Collapsed borders scroll with the table and leave gaps between
+            sticky header cells. Let the cells paint their row's divider. */}
         <table
-          className="w-full table-fixed caption-bottom text-body"
+          className="w-full table-fixed border-separate border-spacing-0 caption-bottom text-body [&>*>tr>*]:[border-bottom:inherit]"
           style={{
             minWidth: `${table.getTotalSize()}px`,
             ...columnSizeVars,
