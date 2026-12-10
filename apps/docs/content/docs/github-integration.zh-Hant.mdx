@@ -60,7 +60,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 **PR 合併後，任務狀態改為** 對所有程式碼託管平臺生效，包括[自託管 Git 程式碼託管](/vcs-integration)。
 
-Commit 作者歸屬由工作區設定 `commit_author_is_initiator_enabled` 控制，在 daemon 準備或重用檢出目錄時生效，不追溯修改正在執行的 AI 代理或已有 commit。AI 代理發起的執行，以及缺少有效使用者姓名和電子郵件的執行，沿用正常的 Git 身分。重用目錄時，如果設定不再適用，會移除上次執行留下的託管作者覆寫，並保留原有作者設定。Linked worktree 使用獨立的 worktree 設定，不修改共用快取的設定。明確的 Git 環境變數和 `git commit --author` 仍具有更高優先順序。Co-authored-by trailer 與此設定獨立；兩項設定都不會改變推送憑證或 commit 簽章。此設定只在「執行環境 Git 身分」模式下生效：「託管 Bot 身分」模式下 AI 代理仍是作者、發起人寫在 `Co-authored-by` 中，因此不會寫入作者覆寫，既有的舊覆寫也會被移除。
+Commit 作者歸屬由工作區設定 `commit_author_is_initiator_enabled` 控制，在 daemon 準備或重用檢出目錄時生效，不追溯修改正在執行的 AI 代理或已有 commit。AI 代理發起的執行，以及缺少有效使用者姓名和電子郵件的執行，沿用正常的 Git 身分。重用目錄時，如果設定不再適用，會移除上次執行留下的託管作者覆寫，並保留原有作者設定。Linked worktree 使用獨立的 worktree 設定，不修改共用快取的設定。明確的 Git 環境變數和 `git commit --author` 仍具有更高優先順序。Co-authored-by trailer 與此設定獨立；兩項設定都不會改變推送憑證或 commit 簽章。此設定只在「執行環境 Git 身分」模式下生效：「託管 Bot 身分」模式下 AI 代理仍是作者、發起人綁定了 Git 身分時寫在 `Co-authored-by` 中，因此不會寫入作者覆寫，既有的舊覆寫也會被移除。
 
 ## 讓 PR 關聯到任務
 
