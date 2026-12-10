@@ -91,6 +91,8 @@ When one source sends several event types, add event filters to the trigger. Cli
 
 For example, with `workflow_run` as the event name and `completed, failed` as the actions, only those two kinds of `workflow_run` results are accepted. Multica recognizes the event and action from common request headers and payload fields, including GitHub's `X-GitHub-Event` and the `action` field in the body.
 
+A dot separates the event from its action: a filter on `deploy` with no actions also admits `deploy.anything`. Use `actions` to narrow it, and avoid dots in custom event names. Events that start with a known provider (`github.`, `gitlab.`, `bitbucket.`, `gitea.`) skip that first segment, so `github.workflow_run.completed` is event `workflow_run` with action `completed`.
+
 For GitLab, the event name is the `X-Gitlab-Event` header value exactly as GitLab sends it, such as `Merge Request Hook`, `Issue Hook`, or `Note Hook`, including spaces and capitals; the payload's `object_kind` (`merge_request`) doesn't match. Each listed action is compared with both `object_attributes.action` and `object_attributes.state`, and the rule matches if either value is listed. This rule accepts new, updated, and reopened merge requests and ignores merges and closes:
 
 ```json
