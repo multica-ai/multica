@@ -1127,6 +1127,13 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 	for _, fn := range afterCommit {
 		fn()
 	}
+	registeredOnline := make([]string, 0, len(resp))
+	for _, rt := range resp {
+		if rt.Status == "online" {
+			registeredOnline = append(registeredOnline, rt.ID)
+		}
+	}
+	h.markRuntimesAlive(r.Context(), registeredOnline)
 
 	slog.Info("daemon registered", "workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID, "runtimes_count", len(resp))
 
@@ -1459,6 +1466,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("deregister: failed to set offline", "runtime_id", rid, "error", err)
 			continue
 		}
+		h.forgetRuntimeLiveness(r.Context(), []string{uuidToString(rt.ID)})
 		obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.RuntimeOffline(
 			uuidToString(rt.OwnerID),
 			wsID,
@@ -1523,6 +1531,10 @@ const maxLocalSkillImportBatch = 10
 // "alive" past the DB stale window, masking a truly dead runtime when the
 // sweeper consults Redis as the source of truth) — that cannot happen here.
 const runtimeLivenessTTL = 90 * time.Second
+
+// RuntimeLivenessTTL exports runtimeLivenessTTL for the sweeper: an alive-set
+// member whose last beat is older than this is offline (MUL-10946).
+const RuntimeLivenessTTL = runtimeLivenessTTL
 
 // runtimeHeartbeatDBFlushInterval is the maximum staleness we tolerate on
 // agent_runtime.last_seen_at while Redis is the active liveness source. When
@@ -1822,6 +1834,16 @@ func (h *Handler) recordHeartbeatState(
 	markDBWriteScheduled func(time.Time),
 	redisRound *heartbeatRedisRound,
 ) error {
+	beat := h.runtimeAliveBeat(ctx, runtimeID, redisRound)
+	if h.redisLivenessAuthority() {
+		return h.recordHeartbeatEdge(ctx, runtimeUUID, runtimeID, state, beat, markDBWriteScheduled)
+	}
+	if beat != nil && beat.Err != nil {
+		// Legacy mode only keeps the alive set warm; the database path below
+		// stays authoritative.
+		slog.Debug("runtime alive beat failed", "runtime_id", runtimeID, "error", beat.Err)
+	}
+
 	now := time.Now()
 
 	// Decide whether the DB row needs a write *before* touching Redis, so a
@@ -1858,22 +1880,7 @@ func (h *Handler) recordHeartbeatState(
 	// dependent work that expects an online row. The steady-state online bump
 	// is ID-only and may be coalesced by the production scheduler.
 	if state.Status != "online" || !state.LastSeenAtValid {
-		// The conditional update reports whether this beat performed the
-		// offline → online flip. Only an actual flip publishes the lifecycle
-		// refresh; a beat that lost the race (or a never-seen row already
-		// online) stays silent and keeps the unconditional update below so
-		// last_seen_at is bumped and pgx.ErrNoRows is preserved for deletions.
-		flipped, err := h.Queries.MarkAgentRuntimeOnlineIfOffline(ctx, runtimeUUID)
-		if err != nil {
-			return err
-		}
-		if flipped > 0 {
-			// Reuse daemon:register so web and mobile invalidate both runtime and
-			// agent projections. Ordinary online heartbeats stay silent.
-			if state.WorkspaceID.Valid {
-				h.PublishRuntimeRefresh(uuidToString(state.WorkspaceID), "system", "", "heartbeat_recovery")
-			}
-		} else if _, err := h.Queries.MarkAgentRuntimeOnline(ctx, runtimeUUID); err != nil {
+		if err := h.markRuntimeOnlineFromHeartbeat(ctx, runtimeUUID, state); err != nil {
 			return err
 		}
 		if markDBWriteScheduled != nil {

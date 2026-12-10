@@ -128,7 +128,7 @@ func TestTelemetryMigrationsUpAndDown(t *testing.T) {
 	pool := telemetryTestPool(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `
-		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz);
+		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz, status text);
 		CREATE TABLE agent_task_queue (started_at timestamptz)`); err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestSQLCollectorUsesOneBoundaryAndWindowIndexes(t *testing.T) {
 		CREATE TABLE workspace (id uuid PRIMARY KEY);
 		CREATE TABLE member (user_id uuid NOT NULL);
 		CREATE TABLE agent (archived_at timestamptz);
-		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz);
+		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz, status text);
 		CREATE TABLE agent_task_queue (status text, started_at timestamptz, completed_at timestamptz);
 		CREATE TABLE client_usage_daily (user_id uuid NOT NULL, activity_date date NOT NULL);
 		CREATE TABLE member_delegation_day (user_id uuid NOT NULL, activity_date date NOT NULL);
@@ -329,6 +329,15 @@ func TestSQLCollectorUsesOneBoundaryAndWindowIndexes(t *testing.T) {
 			('daemon-a', $1::timestamptz), ('daemon-a', $1::timestamptz + interval '1 hour'),
 			('daemon-b', $2::timestamptz - interval '1 second'), ('daemon-old', $1::timestamptz - interval '1 second'),
 			(NULL, $1::timestamptz + interval '2 hours')`, from, at); err != nil {
+		t.Fatal(err)
+	}
+	// Online since before the window: last_seen_at may only record the online
+	// edge (MUL-10946), so it still counts as active. An online row first seen
+	// after the window end does not.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO agent_runtime (daemon_id, last_seen_at, status) VALUES
+			('daemon-online', $1::timestamptz - interval '3 days', 'online'),
+			('daemon-later', $2::timestamptz + interval '1 hour', 'online')`, from, at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
@@ -375,7 +384,7 @@ func TestSQLCollectorUsesOneBoundaryAndWindowIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := (Counts{
-		Workspaces: 3, HumanMembers: 2, Agents: 2, ActiveDaemons: 2,
+		Workspaces: 3, HumanMembers: 2, Agents: 2, ActiveDaemons: 3,
 		TasksStarted: 3, TasksCompleted: 1, TasksFailed: 1, TasksCancelled: 1,
 	})
 	if counts != want {
@@ -425,7 +434,7 @@ func TestSQLCollectorCountsMemberActivityByCompleteUTCDays(t *testing.T) {
 		CREATE TABLE workspace (id uuid PRIMARY KEY);
 		CREATE TABLE member (user_id uuid NOT NULL);
 		CREATE TABLE agent (archived_at timestamptz);
-		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz);
+		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz, status text);
 		CREATE TABLE agent_task_queue (status text, started_at timestamptz, completed_at timestamptz);
 		CREATE TABLE client_usage_daily (
 			user_id uuid NOT NULL, client_type text NOT NULL, install_id uuid NOT NULL,
@@ -500,7 +509,7 @@ func TestSQLCollectorFailsWhenActivityCannotBeRead(t *testing.T) {
 		CREATE TABLE workspace (id uuid PRIMARY KEY);
 		CREATE TABLE member (user_id uuid NOT NULL);
 		CREATE TABLE agent (archived_at timestamptz);
-		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz);
+		CREATE TABLE agent_runtime (daemon_id text, last_seen_at timestamptz, status text);
 		CREATE TABLE agent_task_queue (status text, started_at timestamptz, completed_at timestamptz);
 		CREATE TABLE client_usage_daily (user_id uuid NOT NULL, activity_date date NOT NULL)`); err != nil {
 		t.Fatal(err)

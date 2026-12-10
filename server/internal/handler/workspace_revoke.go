@@ -490,6 +490,11 @@ func (h *Handler) publishRevocation(ctx context.Context, result revocationResult
 	for _, rt := range result.Runtimes {
 		h.NotifyRuntimeGone(uuidToString(rt.ID))
 	}
+	offlineIDs := make([]string, len(result.OfflineRuntimeIDs))
+	for i, rt := range result.OfflineRuntimeIDs {
+		offlineIDs[i] = uuidToString(rt.ID)
+	}
+	h.forgetRuntimeLiveness(ctx, offlineIDs)
 
 	h.PublishRuntimeTeardown(ctx, result.SharedTeardown, workspaceIDStr, actorType, actorIDStr, "revoke", false)
 	if h.TaskService != nil {

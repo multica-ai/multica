@@ -23,6 +23,11 @@ const (
 	RuntimeSweepStageDelegatedFailureRecovery = "delegated_failure_recovery"
 	RuntimeSweepStageDeferredChatFinalization = "deferred_chat_finalize"
 	RuntimeSweepStageGC                       = "runtime_gc"
+	// Redis-authoritative runtime liveness (MUL-10946).
+	RuntimeSweepStageLivenessBreaker          = "runtime_liveness_breaker"
+	RuntimeSweepStageLivenessReconcile        = "runtime_liveness_reconcile"
+	RuntimeSweepStageLivenessShadowLegacyOnly = "runtime_liveness_shadow_legacy_only"
+	RuntimeSweepStageLivenessShadowRedisOnly  = "runtime_liveness_shadow_redis_only"
 
 	RuntimeGCSkipEligibilityChanged = "eligibility_changed"
 	RuntimeGCSkipNonTerminalTask    = "non_terminal_task"
@@ -587,7 +592,11 @@ func normalizeRuntimeSweepStage(stage string) string {
 		RuntimeSweepStageQueuedExpiry,
 		RuntimeSweepStageDelegatedFailureRecovery,
 		RuntimeSweepStageDeferredChatFinalization,
-		RuntimeSweepStageGC:
+		RuntimeSweepStageGC,
+		RuntimeSweepStageLivenessBreaker,
+		RuntimeSweepStageLivenessReconcile,
+		RuntimeSweepStageLivenessShadowLegacyOnly,
+		RuntimeSweepStageLivenessShadowRedisOnly:
 		return stage
 	default:
 		return "other"

@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -150,17 +149,18 @@ func runPeriodicSweep(ctx context.Context, interval time.Duration, sweep func())
 // This handles cases where the daemon crashes, is killed without calling
 // the deregister endpoint, or leaves tasks in a non-terminal state.
 //
-// liveness is consulted before flipping any candidate to offline: when the
-// LivenessStore is available and reports the runtime as alive, we skip the
-// row even though its DB last_seen_at is old (Redis is the authority on the
-// hot heartbeat path; the DB is allowed to lag up to runtimeHeartbeatDBFlushInterval).
-// When liveness is unavailable or errors, we fall back to trusting the DB
-// stale window — that is the original behavior.
-func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handler.LivenessStore, taskSvc *service.TaskService, bus *events.Bus, reconnectGrace time.Duration) {
+// With RUNTIME_LIVENESS_MODE=redis the Redis alive set decides which runtimes
+// went offline (MUL-10946). Otherwise the legacy liveness store is consulted
+// before flipping any candidate to offline: when it reports the runtime as
+// alive, we skip the row even though its DB last_seen_at is old (the DB is
+// allowed to lag up to runtimeHeartbeatDBFlushInterval). When it is
+// unavailable or errors, we fall back to trusting the DB stale window — that
+// is the original behavior.
+func runRuntimeSweeper(ctx context.Context, queries *db.Queries, live runtimeLivenessSweep, taskSvc *service.TaskService, bus *events.Bus, reconnectGrace time.Duration) {
 	runPeriodicSweep(ctx, sweepInterval, func() {
 		// These stages retain their existing cadence and ordering. Runtime GC and
 		// delegated-failure recovery run in independent lower-frequency loops.
-		sweepStaleRuntimes(ctx, queries, liveness, taskSvc, bus)
+		sweepStaleRuntimes(ctx, queries, live, taskSvc, bus)
 		sweepOfflineRuntimeTasks(ctx, queries, taskSvc, reconnectGrace)
 		sweepExpiredRuntimeReconnectRetries(ctx, queries, taskSvc, reconnectGrace)
 		sweepStaleTasks(ctx, queries, taskSvc, bus, reconnectGrace)
@@ -214,11 +214,23 @@ func sweepPendingDelegatedFailureRecoveries(ctx context.Context, taskSvc *servic
 // sweepStaleRuntimes marks runtimes offline if they haven't heartbeated. Task
 // termination is a separate every-tick stage so reconnect grace is measured
 // independently of the one tick where the runtime first flips offline.
-func sweepStaleRuntimes(ctx context.Context, queries *db.Queries, liveness handler.LivenessStore, taskSvc *service.TaskService, bus *events.Bus) (stats runtimeSweepStageStats) {
+//
+// With RUNTIME_LIVENESS_MODE=redis the Redis alive set decides (see
+// sweepStaleRuntimesFromAliveSet); otherwise the database stale window does,
+// filtered by the legacy liveness store.
+func sweepStaleRuntimes(ctx context.Context, queries *db.Queries, live runtimeLivenessSweep, taskSvc *service.TaskService, bus *events.Bus) (stats runtimeSweepStageStats) {
+	if live.redisAuthority() {
+		return sweepStaleRuntimesFromAliveSet(ctx, queries, live, taskSvc, bus)
+	}
+	return sweepStaleRuntimesLegacy(ctx, queries, live, taskSvc, bus)
+}
+
+func sweepStaleRuntimesLegacy(ctx context.Context, queries *db.Queries, live runtimeLivenessSweep, taskSvc *service.TaskService, bus *events.Bus) (stats runtimeSweepStageStats) {
 	startedAt := time.Now()
 	defer func() {
 		observeRuntimeSweepStage(taskServiceMetrics(taskSvc), obsmetrics.RuntimeSweepStageLiveness, startedAt, stats)
 	}()
+	liveness := live.legacy
 
 	candidates, err := queries.SelectStaleOnlineRuntimes(ctx, staleThresholdSeconds)
 	if err != nil {
@@ -227,11 +239,13 @@ func sweepStaleRuntimes(ctx context.Context, queries *db.Queries, liveness handl
 	}
 	stats.candidates = len(candidates)
 	if len(candidates) == 0 {
+		shadowCompareAliveSet(ctx, queries, live, taskSvc, nil)
 		return
 	}
 
 	toOffline := filterStaleRuntimesByLiveness(ctx, candidates, liveness)
 	if len(toOffline) == 0 {
+		shadowCompareAliveSet(ctx, queries, live, taskSvc, nil)
 		return
 	}
 
@@ -247,49 +261,21 @@ func sweepStaleRuntimes(ctx context.Context, queries *db.Queries, liveness handl
 	if len(staleRows) == 0 {
 		// All filtered candidates raced into a non-online state between the
 		// SELECT and the UPDATE. Nothing to broadcast.
+		shadowCompareAliveSet(ctx, queries, live, taskSvc, nil)
 		return
 	}
-	if taskSvc != nil && taskSvc.Analytics != nil {
-		for _, row := range staleRows {
-			obsmetrics.RecordEvent(taskSvc.Analytics, taskSvc.Metrics, analytics.RuntimeOffline(
-				util.UUIDToString(row.OwnerID),
-				util.UUIDToString(row.WorkspaceID),
-				util.UUIDToString(row.ID),
-				row.DaemonID.String,
-				row.Provider,
-			))
-		}
+	transitions := make([]runtimeOfflineTransition, len(staleRows))
+	for i, row := range staleRows {
+		transitions[i] = runtimeOfflineTransition{ID: row.ID, WorkspaceID: row.WorkspaceID, OwnerID: row.OwnerID, DaemonID: row.DaemonID, Provider: row.Provider}
 	}
-
-	// Collect unique workspace IDs to notify.
-	workspaces := make(map[string]bool)
-	for _, row := range staleRows {
-		wsID := util.UUIDToString(row.WorkspaceID)
-		workspaces[wsID] = true
-	}
+	shadowCompareAliveSet(ctx, queries, live, taskSvc, transitions)
 
 	// Drop liveness records for confirmed-offline runtimes so a future
-	// MGET sweep doesn't see a stray key keep them "alive". TTLs would
-	// reap these eventually, but explicit cleanup is cheap and clearer.
-	if liveness.Available() {
-		for _, row := range staleRows {
-			liveness.Forget(ctx, util.UUIDToString(row.ID))
-		}
-	}
-
-	slog.Info("runtime sweeper: marked stale runtimes offline", "count", len(staleRows), "workspaces", len(workspaces))
-
-	// Notify frontend clients so they re-fetch runtime list.
-	for wsID := range workspaces {
-		bus.Publish(events.Event{
-			Type:        protocol.EventDaemonRegister,
-			WorkspaceID: wsID,
-			ActorType:   "system",
-			Payload: map[string]any{
-				"action": "stale_sweep",
-			},
-		})
-	}
+	// sweep doesn't see a stray record keep them "alive". TTLs would reap the
+	// legacy keys eventually, but explicit cleanup is cheap and clearer; the
+	// alive set has no TTL, so it must be pruned here.
+	forgetSweptRuntimes(ctx, live, transitions)
+	publishRuntimesWentOffline(taskSvc, bus, transitions)
 	return
 }
 

@@ -773,6 +773,9 @@ func main() {
 	if storeRedis != nil {
 		liveness = handler.NewRedisLivenessStore(storeRedis)
 	}
+	livenessMode := runtimeLivenessModeFromEnv(h.RuntimeAlive)
+	h.RuntimeLivenessMode = livenessMode
+	runtimeLiveness := runtimeLivenessSweep{legacy: liveness, alive: h.RuntimeAlive, mode: livenessMode}
 
 	// Start background sweeper to mark stale runtimes as offline.
 	runtimeReconnectGrace := envDuration("MULTICA_RUNTIME_RECONNECT_GRACE", defaultRuntimeReconnectGrace)
@@ -787,7 +790,10 @@ func main() {
 	// work, so there is no separate queue TTL to tune: a busy runtime keeps its
 	// backlog, and a departed one retires everything it owned at once.
 	go h.RunQoderConnections(sweepCtx, pool, "http://localhost:"+port)
-	go runRuntimeSweeper(sweepCtx, queries, liveness, taskSvc, bus, runtimeReconnectGrace)
+	go runRuntimeSweeper(sweepCtx, queries, runtimeLiveness, taskSvc, bus, runtimeReconnectGrace)
+	if runtimeLiveness.redisAuthority() {
+		go runRuntimeLivenessReconciler(sweepCtx, queries, h.RuntimeAlive, taskSvc.Metrics)
+	}
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
