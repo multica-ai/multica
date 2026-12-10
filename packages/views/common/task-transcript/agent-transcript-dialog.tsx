@@ -998,7 +998,7 @@ export function AgentTranscriptDialog({
   useCustomPricingStore((s) => s.pricings);
   const { data: fetchedUsage } = useQuery({
     ...taskUsageOptions(wsId, task.id),
-    enabled: open && !!wsId && task.usage === undefined,
+    enabled: open && !!wsId && !!task.id && task.usage === undefined,
   });
   const usage = summarizeTaskUsage(task.usage ?? fetchedUsage);
   // Two separate things, deliberately not one string (#7411):
