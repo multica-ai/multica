@@ -135,7 +135,6 @@
     "reacted_to_comment": "用 {{emoji}} 回應了你的評論",
     "commented": "評論了",
     "created_with_agent": "透過 AI 代理建立：{{identifier}}",
-    "failed_with_detail": "失敗：{{detail}}",
     "autopilot_quota_blocked": "執行已被阻止：額度已用完",
     "app_tool_calls_quota_blocked": "本月 AI 代理無法再呼叫應用工具",
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"

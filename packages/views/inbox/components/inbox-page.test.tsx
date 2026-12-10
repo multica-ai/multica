@@ -1000,7 +1000,7 @@ describe("InboxPage", () => {
         id: "plain-failure",
         issue_id: null,
         type: "quick_create_failed",
-        body: "codex app-server no progress timeout [31mERROR[0m",
+        body: "codex app-server no progress timeout after 1m0s; codex stderr:\nERROR codex_app_server: boom",
         details: { task_id: "task-1", agent_id: "agent-1", original_prompt: prompt, source_context_id: "" },
       }),
     ];
@@ -1016,6 +1016,7 @@ describe("InboxPage", () => {
 
     fireEvent.click(screen.getByTestId("quick-create-resubmit"));
     expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
       prompt,
       agent_id: "agent-1",
     });

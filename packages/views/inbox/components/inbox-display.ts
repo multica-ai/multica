@@ -69,25 +69,24 @@ function truncateTitle(value: string): string {
   return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
 }
 
-/**
- * Removes terminal colour codes from a runtime error before it is shown.
- * Codex writes ANSI SGR sequences to stderr; by the time the error reaches the
- * inbox the ESC byte is often already gone, leaving bare `[2m` / `[31m` /
- * `[0m` fragments, so both forms are stripped.
- */
-export function stripAnsi(value: string): string {
-  return value
-    // eslint-disable-next-line no-control-regex
-    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
-    // eslint-disable-next-line no-control-regex
-    .replace(/\u001b/g, "")
-    .replace(/\[[0-9;]*m/g, "");
-}
-
-/** The raw runtime error of a failed quick-create, cleaned for display. */
+/** The raw runtime error of a failed quick-create. */
 export function getQuickCreateFailureTechnicalDetail(item: InboxItem): string {
   const details = item.details ?? {};
-  return stripAnsi(details.error || item.body || "").trim();
+  return (details.error || item.body || "").trim();
+}
+
+/** Longest failure reason shown inline instead of under "Technical details". */
+export const QUICK_CREATE_REASON_MAX = 160;
+
+/**
+ * The failure reason when it is one short line a person can read, such as
+ * "an active issue already exists: JKY-30". Multi-line or long output (stderr
+ * tails, stack traces) returns "" and stays folded under "Technical details".
+ */
+export function getQuickCreateFailureReason(item: InboxItem): string {
+  const detail = getQuickCreateFailureTechnicalDetail(item);
+  if (!detail || /[\r\n]/.test(detail)) return "";
+  return Array.from(detail).length <= QUICK_CREATE_REASON_MAX ? detail : "";
 }
 
 /**

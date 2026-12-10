@@ -4,6 +4,7 @@ import { paths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import {
   getInboxDisplayTitle,
+  getQuickCreateFailureReason,
   getQuickCreateFailureTechnicalDetail,
   getQuickCreateOutcomeDetail,
   inboxRowHref,
@@ -11,8 +12,8 @@ import {
   isQuickCreateOutcome,
   isQuotaNotice,
   resolveDetailItem,
+  QUICK_CREATE_REASON_MAX,
   QUICK_CREATE_TITLE_MAX,
-  stripAnsi,
   stripQuickCreatePrefix,
 } from "./inbox-display";
 
@@ -182,21 +183,28 @@ describe("quick-create failure display", () => {
     ).toBe("Fix login");
   });
 
-  it("strips colour codes with and without the ESC byte", () => {
-    expect(stripAnsi("\u001b[2mtime\u001b[0m [31mERROR[0m `[features].x`")).toBe(
-      "time ERROR `[features].x`",
-    );
-  });
-
   it("reads the technical detail from details.error, then the body", () => {
     expect(
       getQuickCreateFailureTechnicalDetail(
-        item({ type: "quick_create_failed", body: "body", details: { error: " [31mboom[0m " } }),
+        item({ type: "quick_create_failed", body: "body", details: { error: " boom " } }),
       ),
     ).toBe("boom");
     expect(
       getQuickCreateFailureTechnicalDetail(item({ type: "quick_create_failed", body: "agent offline" })),
     ).toBe("agent offline");
+  });
+
+  it("treats only one short line as a readable reason", () => {
+    const failed = (error: string) => item({ type: "quick_create_failed", details: { error } });
+    expect(getQuickCreateFailureReason(failed("an active issue already exists: JKY-30"))).toBe(
+      "an active issue already exists: JKY-30",
+    );
+    expect(getQuickCreateFailureReason(failed("timeout; stderr: line one\nline two"))).toBe("");
+    expect(getQuickCreateFailureReason(failed("x".repeat(QUICK_CREATE_REASON_MAX)))).toBe(
+      "x".repeat(QUICK_CREATE_REASON_MAX),
+    );
+    expect(getQuickCreateFailureReason(failed("x".repeat(QUICK_CREATE_REASON_MAX + 1)))).toBe("");
+    expect(getQuickCreateFailureReason(item({ type: "quick_create_failed", body: null }))).toBe("");
   });
 });
 

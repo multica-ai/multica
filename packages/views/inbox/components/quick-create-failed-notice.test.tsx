@@ -17,10 +17,11 @@ vi.mock("../../i18n", () => ({
 
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 
-// The shape the server writes today: the ESC byte is already gone, leaving
-// bare SGR fragments around Codex's stderr lines.
+// A runtime failure with its stderr tail: multi-line output that belongs
+// under "Technical details", not in the body.
 const rawError =
-  "codex app-server no progress timeout after 1m0s; codex stderr: [2m2026-12-10T02:03:22Z[0m [31mERROR[0m [2mcodex_app_server[0m[2m:[0m `[features].multi_agent` is deprecated.";
+  "codex app-server no progress timeout after 1m0s; codex stderr: 2026-12-10T02:03:22Z ERROR codex_app_server:\n" +
+  "`[features].multi_agent` is deprecated.";
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
   return {
@@ -69,25 +70,29 @@ describe("QuickCreateFailedNotice", () => {
     expect(screen.getByText(/no progress timeout/)).toBeTruthy();
   });
 
-  it("strips terminal colour codes from the error, with or without the ESC byte", () => {
-    const withEsc = "\u001b[31mERROR\u001b[0m boom";
+  it("shows a short one-line reason directly, with no technical section", () => {
     render(
       <QuickCreateFailedNotice
-        item={item({ details: { error: `${rawError}\n${withEsc}` } })}
+        item={item({ details: { error: "an active issue already exists: JKY-30" } })}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: en.detail.technical_details }));
-    const pre = screen.getByText(/no progress timeout/);
-    expect(pre.textContent).not.toMatch(/\[[0-9;]*m/);
-    expect(pre.textContent).not.toContain("\u001b");
-    expect(pre.textContent).toContain("2026-12-10T02:03:22Z ERROR codex_app_server: `[features].multi_agent`");
-    expect(pre.textContent).toContain("ERROR boom");
+    expect(screen.getByTestId("quick-create-failed-reason").textContent).toBe(
+      "an active issue already exists: JKY-30",
+    );
+    expect(screen.queryByRole("button", { name: en.detail.technical_details })).toBeNull();
   });
 
   it("falls back to the body when details carry no error", () => {
     render(<QuickCreateFailedNotice item={item({ details: {}, body: "agent is offline" })} />);
+    expect(screen.getByTestId("quick-create-failed-reason").textContent).toBe("agent is offline");
+  });
+
+  it("folds a long single-line error instead of showing it as the reason", () => {
+    const long = `codex failed: ${"x".repeat(200)}`;
+    render(<QuickCreateFailedNotice item={item({ details: { error: long } })} />);
+    expect(screen.queryByTestId("quick-create-failed-reason")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: en.detail.technical_details }));
-    expect(screen.getByText("agent is offline")).toBeTruthy();
+    expect(screen.getByText(long)).toBeTruthy();
   });
 
   it("shows no technical section when there is nothing to show", () => {
@@ -99,11 +104,12 @@ describe("QuickCreateFailedNotice", () => {
 describe("QuickCreateResubmitButton", () => {
   beforeEach(() => modalOpen.mockReset());
 
-  it("opens the agent create dialog with the original text and agent, without sending", () => {
+  it("opens an isolated agent create dialog with the original text and agent, without sending", () => {
     render(<QuickCreateResubmitButton item={item()} />);
     fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
 
     expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
       prompt: "Login page shows a blank screen\non Safari 18",
       agent_id: "agent-1",
     });
@@ -115,6 +121,9 @@ describe("QuickCreateResubmitButton", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
 
-    expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", { prompt: "Fix the build" });
+    expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
+      prompt: "Fix the build",
+    });
   });
 });

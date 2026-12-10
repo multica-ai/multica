@@ -137,7 +137,6 @@
     "reacted_to_comment": "Reaccionó {{emoji}} a tu comentario",
     "commented": "Comentó",
     "created_with_agent": "Creada con agente: {{identifier}}",
-    "failed_with_detail": "Falló: {{detail}}",
     "autopilot_quota_blocked": "Ejecución bloqueada porque se alcanzó el límite",
     "app_tool_calls_quota_blocked": "Los agentes ya no pueden usar herramientas de aplicaciones este mes",
     "children_done_stage": "Sub-tareas de la etapa {{stage}} finalizadas"

@@ -146,8 +146,8 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
     case "quick_create_failed":
       return <span>{typeLabels[item.type]}</span>;
     case "quick_create_unconfirmed": {
-      // Deliberately NOT the failed_with_detail label: the outcome is unknown,
-      // so the detail is shown as-is with no "Failed:" framing.
+      // Deliberately no "Failed:" framing: the outcome is unknown, so the
+      // detail is shown as-is.
       const detail = getQuickCreateOutcomeDetail(item);
       if (detail) return <span>{detail}</span>;
       return <span>{typeLabels[item.type]}</span>;

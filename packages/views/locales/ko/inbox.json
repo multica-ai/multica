@@ -135,7 +135,6 @@
     "reacted_to_comment": "내 댓글에 {{emoji}} 반응을 남겼습니다",
     "commented": "댓글을 남겼습니다",
     "created_with_agent": "에이전트가 생성: {{identifier}}",
-    "failed_with_detail": "실패: {{detail}}",
     "autopilot_quota_blocked": "한도에 도달하여 실행이 차단됨",
     "app_tool_calls_quota_blocked": "이번 달에는 에이전트가 앱 도구를 더 이상 실행할 수 없습니다",
     "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다"

@@ -3446,6 +3446,15 @@ func TestSanitizeCodexDiagnosticRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestSanitizeCodexDiagnosticStripsANSISequences(t *testing.T) {
+	got := sanitizeCodexDiagnostic("\x1b[2m2026-12-10T02:03:22Z\x1b[0m \x1b[31mERROR\x1b[0m " +
+		"`[features].multi_agent` is deprecated; retry in [5m]\n\x1b]8;;https://example.com\x07link\x1b]8;;\x07")
+	want := "2026-12-10T02:03:22Z ERROR `[features].multi_agent` is deprecated; retry in [5m]\nlink"
+	if got != want {
+		t.Fatalf("sanitizeCodexDiagnostic() = %q, want %q", got, want)
+	}
+}
+
 func TestClassifyCodexStartupStderr(t *testing.T) {
 	tests := []struct {
 		name   string
