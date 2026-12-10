@@ -4,6 +4,9 @@ import (
 	"context"
 	"sort"
 	"testing"
+
+	"github.com/google/uuid"
+	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 )
 
 type workspaceDeleteAction string
@@ -83,6 +86,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_pull_request":                workspaceDelete,
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,
+	"google_drive_object":                workspaceDelete,
+	"google_drive_project_request":       workspaceDelete,
+	"google_drive_run_publication":       workspaceDelete,
 	"inbox_item":                         workspaceDelete,
 	"instance_telemetry_state":           workspaceDeleteKeep,
 	"issue":                              workspaceDelete,
@@ -192,6 +198,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"workspace_app_setting":              workspaceDelete,
 	"app_tool_class_override":            workspaceDelete,
 	"workspace":                          workspaceDelete,
+	"workspace_google_drive_connection": workspaceDelete,
 	"workspace_invitation":               workspaceDelete,
 	"workspace_share_link":               workspaceDelete,
 }
@@ -276,5 +283,48 @@ WHERE table_schema = 'public'
 				t.Errorf("%s table %s lost workspace_id; update its teardown selector", action, table)
 			}
 		}
+	}
+}
+
+func TestWorkspaceDeletionClearsOnlyItsGoogleDriveData(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+
+	createWorkspace := func() string {
+		wsID := createDeleteLockTestWorkspace(t, "delete-drive-"+uuid.NewString())
+		fx := dbfx.New(testPool, wsID, testUserID)
+		projectID, issueID, runID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		fx.InsertNoID(t, "workspace_google_drive_connection", dbfx.Cols{"workspace_id": wsID, "root_folder_id": "root-folder"}, "workspace_id = $1", wsID)
+		fx.InsertNoID(t, "google_drive_project_request", dbfx.Cols{
+			"workspace_id": wsID, "request_id": uuid.NewString(), "actor_id": testUserID,
+			"root_folder_id": "root-folder", "folder_id": "project-folder", "folder_name": "Project", "project_id": projectID,
+		}, "workspace_id = $1", wsID)
+		fx.InsertNoID(t, "google_drive_object", dbfx.Cols{
+			"workspace_id": wsID, "scope": "project", "owner_id": projectID,
+			"relative_path": "folder", "parent_id": "root-folder", "drive_id": "project-folder",
+		}, "workspace_id = $1", wsID)
+		fx.InsertNoID(t, "google_drive_run_publication", dbfx.Cols{
+			"workspace_id": wsID, "run_id": runID, "project_id": projectID, "issue_id": issueID,
+			"issue_folder_id": "issue-folder", "run_folder_id": "run-folder", "state": "published", "attempt_id": uuid.NewString(),
+		}, "workspace_id = $1", wsID)
+		return wsID
+	}
+	deletedID, retainedID := createWorkspace(), createWorkspace()
+	if err := testHandler.deleteWorkspaceData(context.Background(), parseUUID(deletedID), testUserID); err != nil {
+		t.Fatalf("delete workspace: %v", err)
+	}
+	countDriveRows := func(wsID string) int {
+		return bulkDeleteCount(t, `
+SELECT (SELECT count(*) FROM workspace_google_drive_connection WHERE workspace_id = $1)
+     + (SELECT count(*) FROM google_drive_project_request WHERE workspace_id = $1)
+     + (SELECT count(*) FROM google_drive_object WHERE workspace_id = $1)
+     + (SELECT count(*) FROM google_drive_run_publication WHERE workspace_id = $1)`, wsID)
+	}
+	if count := countDriveRows(deletedID); count != 0 {
+		t.Errorf("deleted workspace still has %d Google Drive rows", count)
+	}
+	if count := countDriveRows(retainedID); count != 4 {
+		t.Errorf("unrelated workspace has %d Google Drive rows, want 4", count)
 	}
 }

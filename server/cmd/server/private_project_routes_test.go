@@ -16,11 +16,13 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/googledrive"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -48,6 +50,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
+	"publications/{runId}":             func(f *privateRouteFixture, _ string) string { return f.googleDrivePublication() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -219,6 +222,21 @@ func (f *privateRouteFixture) issueRun() string {
 			"issue_id": f.issue(), "runtime_id": f.shared.runtimeID, "status": "failed",
 			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
 		})
+	})
+}
+
+func (f *privateRouteFixture) googleDrivePublication() string {
+	return f.once("googleDrivePublication", func() string {
+		issueID := f.issue()
+		runID := f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
+			"issue_id": issueID, "runtime_id": f.shared.runtimeID, "status": "completed",
+			"completed_at": dbfx.Raw("now()"), "work_dir": "drive-publication-probe",
+		})
+		f.fx.InsertNoID(f.t, "google_drive_run_publication", dbfx.Cols{
+			"run_id": runID, "workspace_id": f.fx.WorkspaceID, "project_id": f.projectID, "issue_id": issueID,
+			"issue_folder_id": "", "run_folder_id": "", "state": "failed", "attempt_id": uuid.NewString(),
+		}, "run_id = $1", runID)
+		return runID
 	})
 }
 
@@ -494,7 +512,16 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	// Retry updates the local publication row without contacting Google.
+	driveBox, err := secretbox.New(make([]byte, 32))
+	if err != nil {
+		t.Fatalf("create Google Drive test box: %v", err)
+	}
+	h.GoogleDrive, err = googledrive.NewWorkspaceService(testPool, driveBox, "test-client", "test-secret", "http://localhost/oauth/drive", nil)
+	if err != nil {
+		t.Fatalf("create Google Drive test service: %v", err)
+	}
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
 		switch method {
@@ -572,7 +599,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	usedParams := map[string]bool{}
 	usedPrefixes := map[string]bool{}
 	walked := map[string]bool{}
-	err := chi.Walk(router, func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+	err = chi.Walk(router, func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		key := method + " " + pattern
 		walked[key] = true
 		for prefix := range routePrefixesNotProbed {
