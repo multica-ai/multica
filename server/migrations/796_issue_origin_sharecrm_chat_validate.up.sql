@@ -1,4 +1,4 @@
--- Validate the check migration 791 left behind.
+-- Validate the check migration 795 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -15,8 +15,9 @@
 -- 779_issue_origin_sharecrm_chat,
 -- 781_issue_origin_sharecrm_chat,
 -- 782_issue_origin_sharecrm_chat,
--- 783_issue_origin_sharecrm_chat, or
--- 786_issue_origin_sharecrm_chat)
+-- 783_issue_origin_sharecrm_chat,
+-- 786_issue_origin_sharecrm_chat, or
+-- 791_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -30,13 +31,14 @@
 -- 780_issue_origin_sharecrm_chat_validate,
 -- 782_issue_origin_sharecrm_chat_validate,
 -- 783_issue_origin_sharecrm_chat_validate,
--- 784_issue_origin_sharecrm_chat_validate, or
--- 787_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 791 did not invalidate it and this statement
+-- 784_issue_origin_sharecrm_chat_validate,
+-- 787_issue_origin_sharecrm_chat_validate, or
+-- 792_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 795 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 791 still NOT VALID (upstream 667/668 never
+-- A database that reaches 795 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 791's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 795's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -57,8 +59,10 @@
 -- 785_project_folder_drop_workspace_name_idx, 786_issue_notify_cursor,
 -- 787_issue_notify_cursor_pending_idx,
 -- 788_issue_notify_cursor_workspace_idx,
--- 789_agent_task_queue_agent_active_index, and
--- 790_agent_task_queue_status_statistics are unrelated upstream files.
+-- 789_agent_task_queue_agent_active_index,
+-- 790_agent_task_queue_status_statistics, 791_doc_visibility,
+-- 792_doc_owner_idx, 793_doc_folder_owner_idx, and
+-- 794_user_git_identity are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

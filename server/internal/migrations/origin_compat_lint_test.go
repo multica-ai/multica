@@ -9,7 +9,7 @@ import (
 
 // historicalShareCRMOriginVersions are ledger keys already applied by older
 // ShareCRM releases. The runner stores the full filename, so these strings
-// are not 791/792. The files must not return: a database that never recorded
+// are not 795/796. The files must not return: a database that never recorded
 // that exact key would execute them again, and those numbers now belong to
 // other migrations. 681/682 are upstream's project_folder migrations.
 // 683/684 are upstream's entitlement_feature_attempt migrations.
@@ -55,10 +55,15 @@ import (
 // idx_agent_task_queue_agent_active
 // (789_agent_task_queue_agent_active_index). 790 raises the ANALYZE
 // sample on agent_task_queue.status
-// (790_agent_task_queue_status_statistics). 685/686, 695/696, 697/698,
+// (790_agent_task_queue_status_statistics). 791 adds doc and doc_folder
+// visibility and owner_id (791_doc_visibility). 792 builds
+// doc_owner_private_idx (792_doc_owner_idx). 793 builds
+// doc_folder_owner_private_idx (793_doc_folder_owner_idx). 794 records
+// user github_user_id, github_login, git_name, and git_email
+// (794_user_git_identity). 685/686, 695/696, 697/698,
 // 703/704, 711/712, 732/733, 735/736, 743/744, 754/755, 756/757, 757/758,
-// 762/763, 763/764, 764/765, 779/780, 781/782, 782/783, 783/784, and
-// 786/787 below are previous fork ShareCRM origin filenames.
+// 762/763, 763/764, 764/765, 779/780, 781/782, 782/783, 783/784, 786/787,
+// and 791/792 below are previous fork ShareCRM origin filenames.
 var historicalShareCRMOriginVersions = []string{
 	"649_issue_origin_sharecrm_chat",
 	"650_issue_origin_sharecrm_chat_validate",
@@ -112,11 +117,13 @@ var historicalShareCRMOriginVersions = []string{
 	"784_issue_origin_sharecrm_chat_validate",
 	"786_issue_origin_sharecrm_chat",
 	"787_issue_origin_sharecrm_chat_validate",
+	"791_issue_origin_sharecrm_chat",
+	"792_issue_origin_sharecrm_chat_validate",
 }
 
 func TestHistoricalShareCRMOriginFilesStayRetired(t *testing.T) {
 	dir := realMigrationsDir(t)
-	recorded := readMigrationFile(t, "791_issue_origin_sharecrm_chat.up.sql")
+	recorded := readMigrationFile(t, "795_issue_origin_sharecrm_chat.up.sql")
 	for _, version := range historicalShareCRMOriginVersions {
 		for _, suffix := range []string{".up.sql", ".down.sql"} {
 			path := filepath.Join(dir, version+suffix)
@@ -125,14 +132,14 @@ func TestHistoricalShareCRMOriginFilesStayRetired(t *testing.T) {
 			}
 		}
 		if !strings.Contains(recorded, version) {
-			t.Errorf("791 up migration must name retired ledger key %s", version)
+			t.Errorf("795 up migration must name retired ledger key %s", version)
 		}
 	}
 }
 
 func TestIssueOriginRepairDoesNotValidateInsideTheExclusiveSwap(t *testing.T) {
 	up667 := readMigrationFile(t, "667_issue_origin_weixin_chat.up.sql")
-	up703 := readMigrationFile(t, "791_issue_origin_sharecrm_chat.up.sql")
+	up703 := readMigrationFile(t, "795_issue_origin_sharecrm_chat.up.sql")
 	up668 := readMigrationFile(t, "668_issue_origin_weixin_chat_validate.up.sql")
 	for _, sql := range []string{up667, up703} {
 		if strings.Contains(sql, "VALIDATE CONSTRAINT") || strings.Contains(sql, "COMMIT") {
@@ -149,7 +156,7 @@ func TestIssueOriginRepairDoesNotValidateInsideTheExclusiveSwap(t *testing.T) {
 	}
 	for _, name := range []string{
 		"667_issue_origin_weixin_chat.down.sql",
-		"791_issue_origin_sharecrm_chat.down.sql",
+		"795_issue_origin_sharecrm_chat.down.sql",
 	} {
 		sql := readMigrationFile(t, name)
 		if strings.Contains(sql, "COMMIT") {
