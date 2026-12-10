@@ -1084,6 +1084,20 @@ func (q *Queries) CreateChannelUserBinding(ctx context.Context, arg CreateChanne
 	return i, err
 }
 
+const deleteChannelBindingTokensByInstallation = `-- name: DeleteChannelBindingTokensByInstallation :exec
+DELETE FROM channel_binding_token
+WHERE installation_id = $1
+`
+
+// Drop every pending binding token for an installation. Used when an agent's
+// Slack installation is swapped to a different Slack app or Slack workspace: a
+// token stays redeemable for up to 15 min, and an old bind link must not bind
+// a member against the replaced bot.
+func (q *Queries) DeleteChannelBindingTokensByInstallation(ctx context.Context, installationID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChannelBindingTokensByInstallation, installationID)
+	return err
+}
+
 const deleteChannelChatSessionBindingBySession = `-- name: DeleteChannelChatSessionBindingBySession :exec
 WITH target AS (
     SELECT binding.id FROM channel_chat_session_binding AS binding
@@ -1106,6 +1120,44 @@ WHERE generation.chat_session_id = $1
 // and the Chat's context generations.
 func (q *Queries) DeleteChannelChatSessionBindingBySession(ctx context.Context, chatSessionID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteChannelChatSessionBindingBySession, chatSessionID)
+	return err
+}
+
+const deleteChannelChatSessionBindingsByInstallation = `-- name: DeleteChannelChatSessionBindingsByInstallation :exec
+WITH cleared_deliveries AS (
+    DELETE FROM channel_task_delivery AS delivery
+    WHERE delivery.installation_id = $1
+      AND delivery.channel_type = $2
+), cleared_outbound AS (
+    DELETE FROM channel_outbound_message AS outbound
+    WHERE outbound.installation_id = $1
+      AND outbound.channel_type = $2
+), cleared_reply_deliveries AS (
+    DELETE FROM channel_reply_delivery AS reply
+    WHERE reply.installation_id = $1
+      AND reply.channel_type = $2
+)
+DELETE FROM channel_chat_session_binding AS binding
+WHERE binding.installation_id = $1
+  AND binding.channel_type = $2
+`
+
+type DeleteChannelChatSessionBindingsByInstallationParams struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	ChannelType    string      `json:"channel_type"`
+}
+
+// Retire every chat-session binding for an installation, plus its pending
+// task deliveries and outbound replies. Used when an agent's Slack
+// installation is swapped to a different Slack app or Slack workspace: the old
+// conversations belong to the old bot, so replies must not be delivered there
+// with the new bot's credentials. Dropping the bindings forces the next inbound
+// message to create a fresh session. The chat_session rows are preserved for history; only the
+// channel binding is removed. Context generations belong to the preserved Chat,
+// not to the retired binding: in-flight task history snapshots may still read
+// them after this statement commits.
+func (q *Queries) DeleteChannelChatSessionBindingsByInstallation(ctx context.Context, arg DeleteChannelChatSessionBindingsByInstallationParams) error {
+	_, err := q.db.Exec(ctx, deleteChannelChatSessionBindingsByInstallation, arg.InstallationID, arg.ChannelType)
 	return err
 }
 
@@ -1227,6 +1279,20 @@ WHERE chat_session_id = $1
 // paths). A card that survived its session could only mis-route a later patch.
 func (q *Queries) DeleteChannelOutboundCardMessagesBySession(ctx context.Context, chatSessionID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteChannelOutboundCardMessagesBySession, chatSessionID)
+	return err
+}
+
+const deleteChannelUserBindingsByInstallation = `-- name: DeleteChannelUserBindingsByInstallation :exec
+DELETE FROM channel_user_binding
+WHERE installation_id = $1
+`
+
+// Drop every member account link for an installation. Used when an agent's
+// Slack installation is swapped to a different Slack app or Slack workspace:
+// the old Slack user ids do not apply to the new bot, so members re-establish
+// their link on first contact.
+func (q *Queries) DeleteChannelUserBindingsByInstallation(ctx context.Context, installationID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChannelUserBindingsByInstallation, installationID)
 	return err
 }
 
