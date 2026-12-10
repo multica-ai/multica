@@ -237,4 +237,39 @@ describe("EditorBubbleMenu accessibility", () => {
       screen.getByLabelText("Close link editor", { selector: "button" }),
     ).toBeInTheDocument();
   });
+
+  it("renders Create issue button alongside comment action and hides it inside code blocks", () => {
+    const onCreateIssue = vi.fn();
+    const editor = createEditor();
+    Object.defineProperty(editor, "isInitialized", { value: true });
+    const { rerender } = render(
+      <EditorBubbleMenu
+        editor={editor}
+        selectionAction={{ label: "Comment", onSelect: vi.fn() }}
+        onCreateIssueFromSelection={onCreateIssue}
+      />,
+    );
+    const tx = vi.mocked(editor.on).mock.calls.find(([e]) => e === "transaction")?.[1] as () => void;
+    act(() => tx());
+
+    const createBtn = screen.getByLabelText("Create issue", { selector: "button" });
+    expect(createBtn).toBeInTheDocument();
+    expect(screen.getByLabelText("Comment", { selector: "button" })).toBeInTheDocument();
+
+    fireEvent.click(createBtn);
+    expect(onCreateIssue).toHaveBeenCalledTimes(1);
+    expect(editor.commands.setTextSelection).toHaveBeenCalledWith(2);
+
+    // Code block hides Create issue while keeping Comment
+    formatState.codeBlock = true;
+    rerender(
+      <EditorBubbleMenu
+        editor={createEditor(true)}
+        selectionAction={{ label: "Comment", onSelect: vi.fn() }}
+        onCreateIssueFromSelection={onCreateIssue}
+      />,
+    );
+    expect(screen.queryByLabelText("Create issue", { selector: "button" })).toBeNull();
+    expect(screen.getByLabelText("Comment", { selector: "button" })).toBeInTheDocument();
+  });
 });

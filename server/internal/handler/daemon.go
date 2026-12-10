@@ -387,7 +387,11 @@ func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
 			continue
 		}
 		seen[url] = struct{}{}
-		normalized = append(normalized, RepoData{URL: url, Description: repo.Description})
+		normalized = append(normalized, RepoData{
+			URL:         url,
+			Description: repo.Description,
+			SparsePaths: repo.SparsePaths,
+		})
 	}
 	return normalized
 }
@@ -2686,6 +2690,7 @@ func (h *Handler) finalizeClaimDelivery(
 			// can never leak stale user context to the daemon.
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
+			response.RuntimeOwnerID = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -2712,6 +2717,9 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
+		}
+		if response != nil {
+			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
@@ -4539,6 +4547,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if ws.Context.Valid {
 			resp.WorkspaceContext = ws.Context.String
 		}
+		resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
+		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
+			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
@@ -4660,12 +4672,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// installed daemons as well as current ones. Direct trigger authors remain
 	// available separately through trigger_author_*.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	if resp.Attribution != nil && resp.Attribution.Initiator != nil {
+		resp.AccountableUserID = resp.Attribution.Initiator.ID
+	}
 	if resp.Attribution != nil && resp.Attribution.Originator != nil {
 		originator := resp.Attribution.Originator
 		resp.InitiatorType = "member"
 		resp.InitiatorID = originator.ID
 		resp.InitiatorName = originator.Name
 		resp.InitiatorEmail = originator.Email
+		resp.InitiatorGitHubLogin = originator.GitHubLogin
+		resp.InitiatorGitName = originator.GitName
+		resp.InitiatorGitEmail = originator.GitEmail
 	}
 
 	return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, nil
@@ -6373,6 +6391,15 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if task.ChatSessionID.Valid {
 			chatSessionID = uuidToString(task.ChatSessionID)
 		}
+		memberPrivateUserID := ""
+		if scope.DocPrivate {
+			if scope.DocOwnerID == "" {
+				slog.Warn("dropping private doc task messages without resolved owner", "task_id", taskID)
+				writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+				return
+			}
+			memberPrivateUserID = scope.DocOwnerID
+		}
 		// One indexed read per batch. A failed read restricts the batch to
 		// nobody rather than guessing the agent allows everyone.
 		audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
@@ -6391,6 +6418,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				TaskID:                taskID,
 				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
+				MemberPrivateUserID:   memberPrivateUserID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
@@ -6725,6 +6753,12 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
+	if task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(task.ID),
+			"agent_id": uuidToString(task.AgentID),
+		})
+	}
 	resp := taskToResponse(*task, workspaceID)
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.
@@ -7147,10 +7181,14 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 	if !h.requireTaskVisible(w, r, wsID, task, http.StatusNotFound, "task not found") {
 		return db.AgentTaskQueue{}, false
 	}
-	// A doc discussion run has no project to gate it, and every doc reader
-	// sees its status. Its transcript follows the agent's own visibility, as
-	// the discussion's run list does (MUL-9933).
+	// A doc discussion run has no project to gate it. If the doc is private
+	// (or deleted), its transcript belongs solely to its owner/originator;
+	// otherwise it follows the agent's own visibility (MUL-9933).
 	if task.DocID.Valid {
+		if scope.DocPrivate && !h.requestIsUser(r, parseUUIDOrInvalid(scope.DocOwnerID)) {
+			writeError(w, http.StatusNotFound, "task not found")
+			return db.AgentTaskQueue{}, false
+		}
 		agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: parseUUID(wsID)})
 		actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
 		if err != nil || !h.canAccessPrivateAgent(r.Context(), agent, actorType, actorID, wsID) {

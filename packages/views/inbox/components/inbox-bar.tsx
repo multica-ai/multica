@@ -6,7 +6,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { Archive, ArchiveRestore } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT, UI_MOTION_DURATION, UI_SPRING_GENTLE } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import type { ShortcutActionId } from "@multica/core/shortcuts";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -32,13 +32,20 @@ export function InboxBar({ settled = false, children }: { settled?: boolean; chi
     <motion.div
       role={settled ? "status" : "toolbar"}
       data-inbox-bar={settled ? "settled" : "open"}
+      layoutId={reduceMotion ? undefined : "inbox-bar-pill"}
+      layout={reduceMotion ? false : "size"}
       initial={reduceMotion ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+      transition={{
+        duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
+        ease: UI_EASE_OUT,
+        layout: reduceMotion ? { duration: 0 } : UI_SPRING_GENTLE,
+      }}
       className="pointer-events-auto flex min-w-0 max-w-full items-center rounded-lg border bg-background px-2 py-1.5 shadow-floating"
     >
       <motion.div
         key={settled ? "settled" : "open"}
+        layout={reduceMotion ? false : "position"}
         initial={reduceMotion ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}

@@ -9,11 +9,12 @@ import {
 import { IssueFlowCard } from "../../workflows/issue-flow-card";
 import { IssueAppRequests } from "../../common/app-requests";
 import { useStatusLabel } from "../utils/status-label";
-import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
+import { activityLabels, latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
-import { AnimatePresence } from "motion/react";
-import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { AnimatePresence, motion } from "motion/react";
+import { UI_INDICATOR_SPRING, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
@@ -1410,6 +1411,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => landingAtMount);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
   const reduceMotion = useReducedMotion();
+  const timelineFilterIndicatorId = useId();
   const pendingInboxTransition = useInboxSelectionStore((s) =>
     wsId ? s.transitionByWorkspace[wsId] : undefined,
   );
@@ -1856,11 +1858,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
     const COALESCE_MS = 2 * 60 * 1000;
     const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed", "wakeup_checkin"]);
-    // Duplicate marks name a different issue on every row.
+    // Actions that name a distinct target or audit trail item must not overwrite each other.
     const NEVER_COALESCE_ACTIONS = new Set([
       "squad_leader_evaluated",
       "squad_handoff",
       "wakeup_created",
+      "wakeup_enabled",
+      "wakeup_disabled",
+      "wakeup_deleted",
       "wakeup_triggered",
       "wakeup_timed_out",
       "wakeup_paused",
@@ -1868,6 +1873,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       "duplicate_unmarked",
       "duplicate_added",
       "duplicate_removed",
+      "project_changed",
+      "parent_changed",
+      "stage_changed",
+      "blocker_added",
+      "blocker_removed",
+      "pr_linked",
+      "pr_unlinked",
+      "property_changed",
+      "task_cancelled",
+      "task_rerun",
+      "task_reassigned",
     ]);
     // Unanchored runs keep their enqueue-time slot while working, then use
     // the published reply's time or the run's end time.
@@ -1890,6 +1906,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
             Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
         ) {
+          if (entry.action === "label_added" || entry.action === "label_removed") {
+            const merged = [...activityLabels(prev)];
+            for (const item of activityLabels(entry)) {
+              const dup = merged.some((m) => (item.id && m.id ? m.id === item.id : m.name === item.name));
+              if (!dup) merged.push(item);
+            }
+            coalesced[coalesced.length - 1] = {
+              ...entry,
+              details: { ...(entry.details ?? {}), labels: merged },
+              coalesced_count: merged.length,
+            };
+            continue;
+          }
           coalesced[coalesced.length - 1] = { ...entry, coalesced_count: (prev.coalesced_count ?? 1) + 1 };
           continue;
         }
@@ -1918,6 +1947,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => flattenGroups(timelineView.groups, expandedResolved),
     [timelineView.groups, expandedResolved],
   );
+  const activityCommentEntries = useMemo(
+    () =>
+      displayTimeline.filter(
+        (entry) => entry.type === "comment" && !isDeletedComment(entry) && entry.comment_type !== "system",
+      ),
+    [displayTimeline],
+  );
   const { discussionCount, processEventCount } = useMemo(() => {
     let discussion = 0;
     let processEvents = 0;
@@ -1935,8 +1971,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     for (const item of allItems) {
       if (item.kind === "activity-group") events.push(...item.events);
     }
-    return buildActivityOnlyStream(events);
-  }, [allItems]);
+    return buildActivityOnlyStream(events, activityCommentEntries);
+  }, [allItems, activityCommentEntries]);
+  const activityTabCount = processEventCount + activityCommentEntries.length;
   const items = useMemo<TimelineItem[]>(() => {
     if (effectiveTimelineFilter === "all") return allItems;
     if (effectiveTimelineFilter === "comments") {
@@ -2590,7 +2627,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // calling `/api/attachments/{id}`.
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
-  const { data: issueAttachments } = useQuery(issueAttachmentsOptions(id));
+  const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -3842,6 +3879,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onShowOlder={() => setShowOlderActivityStream(true)}
           expandedQuietStretches={expandedActivityIds}
           onToggleQuietStretch={toggleActivityBlock}
+          onJumpToComment={jumpToPinnedComment}
           highlightedId={highlightedId}
           getActorName={getActorName}
           resolveStatusLabel={resolveStatusLabel}
@@ -4243,8 +4281,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 return (
                   <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 shrink-0">
                     <ProgressRing done={done} total={parentChildIssues.length} size={11} />
-                    <span className="tabular-nums text-micro font-medium">
-                      {done}/{parentChildIssues.length}
+                    <span className="inline-flex items-baseline tabular-nums text-micro font-medium">
+                      <NumberFlow value={done} format={{ maximumFractionDigits: 0 }} />
+                      <span>/</span>
+                      <NumberFlow value={parentChildIssues.length} format={{ maximumFractionDigits: 0 }} />
                     </span>
                   </span>
                 );
@@ -4303,7 +4343,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 {descriptionAnnotations.popup}
                 <div ref={descContentRef} data-comment-content={descriptionSourceId}>
                   {guest ? (
-                    <ReadonlyContent content={issue.description ?? ""} attachments={descEditorAttachments} />
+                    <ReadonlyContent
+                      content={issue.description ?? ""}
+                      attachments={descEditorAttachments}
+                      attachmentsLoading={issueAttachmentsLoading}
+                    />
                   ) : (
                   <>
                   {descLive?.ready && (
@@ -4321,6 +4365,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                         currentIssueId={id}
                         selectionAction={descriptionSelectionAction}
                         attachments={descEditorAttachments}
+                        attachmentsLoading={issueAttachmentsLoading}
                       />
                     </div>
                   )}
@@ -4369,6 +4414,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     currentIssueId={id}
                     selectionAction={descriptionSelectionAction}
                     attachments={descEditorAttachments}
+                    attachmentsLoading={issueAttachmentsLoading}
                   />
                   )}
                   </>
@@ -4457,8 +4503,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </button>
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
                     <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
-                    <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                      {doneChildCount}/{childIssues.length}
+                    <span className="inline-flex items-baseline text-micro text-muted-foreground tabular-nums font-medium">
+                      <NumberFlow value={doneChildCount} format={{ maximumFractionDigits: 0 }} />
+                      <span>/</span>
+                      <NumberFlow value={childIssues.length} format={{ maximumFractionDigits: 0 }} />
                     </span>
                   </div>
                   {/* issue.id, not the route param — the endpoint takes a
@@ -4564,7 +4612,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       [
                         { value: "all" as const, label: t(($) => $.timeline.filter_all), count: null },
                         { value: "comments" as const, label: t(($) => $.timeline.filter_comments), count: discussionCount },
-                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: processEventCount },
+                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: activityTabCount },
                       ] as const
                     ).map((tab) => {
                       const active = effectiveTimelineFilter === tab.value;
@@ -4576,15 +4624,28 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                           aria-selected={active}
                           onClick={() => handleTimelineFilterChange(tab.value)}
                           className={cn(
-                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "relative inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             active
-                              ? "bg-surface text-foreground shadow-surface"
+                              ? "text-foreground"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <span>{tab.label}</span>
+                          {active && (
+                            <motion.span
+                              layoutId={timelineFilterIndicatorId}
+                              transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                              aria-hidden="true"
+                              data-slot="timeline-filter-indicator"
+                              className="pointer-events-none absolute inset-0 rounded-sm bg-surface shadow-surface"
+                            />
+                          )}
+                          <span className="relative z-10">{tab.label}</span>
                           {tab.count !== null && (
-                            <span className="text-micro tabular-nums text-muted-foreground">{tab.count}</span>
+                            <NumberFlow
+                              value={tab.count}
+                              format={{ maximumFractionDigits: 0 }}
+                              className="relative z-10 text-micro text-muted-foreground"
+                            />
                           )}
                         </button>
                       );

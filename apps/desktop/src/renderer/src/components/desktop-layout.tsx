@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
 import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
@@ -55,7 +56,9 @@ import {
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
+import type { DaemonStatus } from "../../../shared/daemon-types";
 import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
+import { DaemonPanel } from "./daemon-panel";
 import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
@@ -286,7 +289,13 @@ function DesktopGuestRoleSync({
 }
 
 /** Routes native OS application menu commands into the active desktop shell. */
-function DesktopAppMenuBridge({ slug }: { slug: string }) {
+function DesktopAppMenuBridge({
+  slug,
+  onOpenDaemonLogs,
+}: {
+  slug: string;
+  onOpenDaemonLogs: () => void;
+}) {
   const { toggleSidebar } = useSidebar();
   const shell = useAppShell();
   const toggleNav = shell?.toggleNav ?? toggleSidebar;
@@ -296,8 +305,8 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
   if (!workspace?.id) guestRef.current = false;
   const workspacePaths = useMemo(() => paths.workspace(slug), [slug]);
 
-  const depsRef = useRef({ navigation, toggleNav, workspacePaths });
-  depsRef.current = { navigation, toggleNav, workspacePaths };
+  const depsRef = useRef({ navigation, toggleNav, workspacePaths, onOpenDaemonLogs });
+  depsRef.current = { navigation, toggleNav, workspacePaths, onOpenDaemonLogs };
 
   useEffect(() => {
     return window.desktopAPI.onAppMenuCommand?.((command: AppMenuCommand) => {
@@ -306,6 +315,7 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
         navigation: nav,
         toggleNav: toggle,
         workspacePaths: p,
+        onOpenDaemonLogs: openLogs,
       } = depsRef.current;
       const canUseFloatingChat = () => {
         if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
@@ -381,6 +391,9 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
         case "open-daemon-panel":
           nav.push(`${p.settings()}?tab=daemon`);
           return;
+        case "open-daemon-logs":
+          openLogs();
+          return;
         case "open-updates-settings":
           nav.push(`${p.settings()}?tab=updates`);
           return;
@@ -399,8 +412,12 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
  * lets users inspect running tasks and jump straight to the corresponding tab.
  */
 function DesktopTrayTasksBridge({ slug }: { slug: string }) {
+  const queryClient = useQueryClient();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
+  const { data: workspaces = [] } = useQuery(workspaceListOptions());
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
   const [localDaemonId, setLocalDaemonId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -416,6 +433,37 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
       unsubscribe?.();
     };
   }, []);
+
+  useEffect(() => {
+    return window.desktopAPI.onTrayCancelTask?.(({ requestId, taskId, workspaceSlug }) => {
+      let targetWorkspaceId: string | undefined;
+      if (workspaceSlug) {
+        const matched = workspacesRef.current.find((w) => w.slug === workspaceSlug);
+        if (!matched) {
+          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
+          return;
+        }
+        targetWorkspaceId = matched.id;
+      }
+      void api
+        .cancelTaskById(
+          taskId,
+          targetWorkspaceId ? { workspace: { workspaceId: targetWorkspaceId } } : undefined,
+        )
+        .then(() => {
+          const invalidateWsId = targetWorkspaceId || wsId;
+          if (invalidateWsId) {
+            void queryClient.invalidateQueries({
+              queryKey: agentTaskSnapshotOptions(invalidateWsId).queryKey,
+            });
+          }
+          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, true);
+        })
+        .catch(() => {
+          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
+        });
+    });
+  }, [queryClient, wsId]);
 
   const { data: snapshot = [] } = useQuery({
     ...agentTaskSnapshotOptions(wsId),
@@ -462,10 +510,44 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
   return null;
 }
 
+function DesktopDaemonLogsDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
+
+  useEffect(() => {
+    if (!open) return;
+    let mounted = true;
+    void window.daemonAPI?.getStatus?.().then((s) => {
+      if (mounted) setStatus(s);
+    });
+    const unsub = window.daemonAPI?.onStatusChange?.((s) => setStatus(s));
+    return () => {
+      mounted = false;
+      unsub?.();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <DaemonPanel
+      open={open}
+      onOpenChange={onOpenChange}
+      status={status}
+      runtimeCount={status.agents?.length ?? 0}
+    />
+  );
+}
+
 export function DesktopShell() {
   useInternalLinkHandler();
   useNativeNavigationGestures();
   useNavigationInputBindings();
+  const [daemonLogsOpen, setDaemonLogsOpen] = useState(false);
 
   // Reactive read of current workspace slug from the platform singleton.
   // On first mount, it is null until WorkspaceRouteLayout (inside the tab
@@ -533,7 +615,12 @@ export function DesktopShell() {
             <AppShellProvider renderedPathname={renderedPathname}>
               <ShellRouteDataPrefetch>
                 {slug && <GlobalShortcuts />}
-                {slug && <DesktopAppMenuBridge slug={slug} />}
+                {slug && (
+                  <DesktopAppMenuBridge
+                    slug={slug}
+                    onOpenDaemonLogs={() => setDaemonLogsOpen(true)}
+                  />
+                )}
                 {slug && <DesktopTrayTasksBridge slug={slug} />}
                 {slug && <WindowToolbar />}
                 {slug && (
@@ -571,6 +658,10 @@ export function DesktopShell() {
         </div>
         {slug && <ModalRegistry />}
         {slug && <SearchCommand />}
+        <DesktopDaemonLogsDialog
+          open={daemonLogsOpen}
+          onOpenChange={setDaemonLogsOpen}
+        />
         <WindowOverlay />
       </WorkspaceSlugProvider>
     </DesktopNavigationProvider>

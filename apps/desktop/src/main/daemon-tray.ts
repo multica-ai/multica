@@ -3,12 +3,16 @@ import {
   nativeImage,
   Tray,
   type MenuItemConstructorOptions,
+  type Rectangle,
 } from "electron";
 import { join } from "path";
 import type { DaemonStatus } from "../shared/daemon-types";
 import {
+  daemonTaskToTraySummary,
   MAX_TRAY_ACTIVE_TASKS,
+  mergeDaemonAndRendererTasks,
   type TrayActiveTaskSummary,
+  type TrayPopoverState,
 } from "../shared/daemon-tray";
 import type { UpdaterDownloadState } from "../shared/updater-types";
 import { resolveDialogLocale, type DialogLocale } from "./dialog-locale";
@@ -351,6 +355,7 @@ export function resolveTrayVisualState(
   activeTasks: readonly TrayActiveTaskSummary[],
   platform: NodeJS.Platform,
   isDark: boolean,
+  showTaskCount = false,
 ): TrayVisualState {
   const activeCount = resolveEffectiveActiveCount(status, activeTasks);
   const isMac = platform === "darwin";
@@ -376,7 +381,7 @@ export function resolveTrayVisualState(
           ? "trayDark.png"
           : "trayTemplate.png",
       isTemplate: isMac,
-      title: isMac && activeCount > 0 ? String(activeCount) : "",
+      title: isMac && showTaskCount && activeCount > 0 ? String(activeCount) : "",
       activeCount,
     };
   }
@@ -565,6 +570,10 @@ export interface DaemonTrayController {
   setUpdateState: (state: UpdaterDownloadState) => void;
   setLocale: (locale: string) => void;
   setDark: (isDark: boolean) => void;
+  setShowTaskCount: (show: boolean) => void;
+  setUnreadInboxCount: (count: number) => void;
+  setCanStopTask: (canStop: boolean) => void;
+  getPopoverState: () => TrayPopoverState;
   destroy: () => void;
 }
 
@@ -578,6 +587,7 @@ export function setupDaemonTray(options: {
   appName: string;
   initialLocale: string;
   initialIsDark: boolean;
+  initialShowTaskCount?: boolean;
   onFocusApp: () => void;
   onOpenTask: (task: TrayActiveTaskSummary) => void;
   onOpenDaemonMonitor: () => void;
@@ -588,10 +598,16 @@ export function setupDaemonTray(options: {
   onCheckForUpdates: () => void;
   onInstallUpdate: () => void;
   onQuit: () => void;
+  onTogglePopover?: (trayBounds: Rectangle) => void;
+  onHidePopover?: () => void;
+  onStateChange?: (state: TrayPopoverState) => void;
 }): DaemonTrayController {
   const platform = options.platform ?? process.platform;
   let locale = options.initialLocale;
   let isDark = options.initialIsDark;
+  let showTaskCount = options.initialShowTaskCount ?? false;
+  let unreadInboxCount = 0;
+  let canStopTask = false;
   let status: DaemonStatus = { state: "installing_cli" };
   let updateState: UpdaterDownloadState = { status: "idle" };
   const tasksByWindow = new Map<number, TrayActiveTaskSummary[]>();
@@ -613,7 +629,7 @@ export function setupDaemonTray(options: {
     return img;
   };
 
-  const mergedTasks = (): TrayActiveTaskSummary[] => {
+  const mergedRendererTasks = (): TrayActiveTaskSummary[] => {
     const seen = new Set<string>();
     const out: TrayActiveTaskSummary[] = [];
     for (const list of tasksByWindow.values()) {
@@ -626,35 +642,39 @@ export function setupDaemonTray(options: {
     return out;
   };
 
-  const initialVisual = resolveTrayVisualState(status, [], platform, isDark);
-  const tray = new Tray(loadIcon(initialVisual.iconFile, initialVisual.isTemplate));
+  const resolvedActiveTasks = (): TrayActiveTaskSummary[] => {
+    if (status.state !== "running") return [];
+    const merged = mergeDaemonAndRendererTasks(
+      status.activeTasks,
+      mergedRendererTasks(),
+    );
+    const effectiveCount = resolveEffectiveActiveCount(status, merged);
+    if (effectiveCount === 0) return [];
+    return merged;
+  };
 
-  // On Windows/Linux, clicking the tray icon focuses the main window (standard OS convention);
-  // right-click opens the context menu automatically via setContextMenu.
-  if (platform !== "darwin") {
-    tray.on("click", () => options.onFocusApp());
-  }
+  const resolvedRecentTasks = (): TrayActiveTaskSummary[] =>
+    (status.recentTasks ?? []).map(daemonTaskToTraySummary);
 
-  let lastIconKey = `${initialVisual.iconFile}:${initialVisual.isTemplate}`;
-  let lastTitle = "";
+  const buildPopoverState = (): TrayPopoverState => {
+    const activeTasks = resolvedActiveTasks();
+    const activeCount = resolveEffectiveActiveCount(status, activeTasks);
+    return {
+      appName: options.appName,
+      locale,
+      isDark,
+      status,
+      activeCount,
+      activeTasks,
+      recentTasks: resolvedRecentTasks(),
+      unreadInboxCount,
+      updateState,
+      canStopTask,
+    };
+  };
 
-  const refresh = () => {
-    if (destroyed || tray.isDestroyed()) return;
-    const tasks = mergedTasks();
-    const visual = resolveTrayVisualState(status, tasks, platform, isDark);
-    const iconKey = `${visual.iconFile}:${visual.isTemplate}`;
-    if (iconKey !== lastIconKey) {
-      lastIconKey = iconKey;
-      tray.setImage(loadIcon(visual.iconFile, visual.isTemplate));
-    }
-    if (platform === "darwin" && visual.title !== lastTitle) {
-      lastTitle = visual.title;
-      tray.setTitle(visual.title, { fontType: "monospacedDigit" });
-    }
-    const copy = getDaemonTrayCopy(locale);
-    const statusLine = formatDaemonStatusLine(status, visual.activeCount, copy);
-    tray.setToolTip(copy.tooltip(options.appName, statusLine));
-    const menu = Menu.buildFromTemplate(
+  const buildContextMenu = (tasks: TrayActiveTaskSummary[]) =>
+    Menu.buildFromTemplate(
       buildDaemonTrayMenuTemplate({
         appName: options.appName,
         locale,
@@ -673,7 +693,60 @@ export function setupDaemonTray(options: {
         onQuit: options.onQuit,
       }),
     );
-    tray.setContextMenu(menu);
+
+  const initialVisual = resolveTrayVisualState(
+    status,
+    [],
+    platform,
+    isDark,
+    showTaskCount,
+  );
+  const tray = new Tray(loadIcon(initialVisual.iconFile, initialVisual.isTemplate));
+
+  const usePopover = Boolean(options.onTogglePopover);
+  if (usePopover) {
+    tray.on("click", (_event, bounds) => {
+      options.onTogglePopover?.(bounds);
+    });
+    tray.on("right-click", () => {
+      options.onHidePopover?.();
+      tray.popUpContextMenu(buildContextMenu(resolvedActiveTasks()));
+    });
+  } else if (platform !== "darwin") {
+    // Fallback mode (no popover): Windows/Linux left-click focuses main window,
+    // right-click opens context menu automatically via setContextMenu.
+    tray.on("click", () => options.onFocusApp());
+  }
+
+  let lastIconKey = `${initialVisual.iconFile}:${initialVisual.isTemplate}`;
+  let lastTitle = "";
+
+  const refresh = () => {
+    if (destroyed || tray.isDestroyed()) return;
+    const tasks = resolvedActiveTasks();
+    const visual = resolveTrayVisualState(
+      status,
+      tasks,
+      platform,
+      isDark,
+      showTaskCount,
+    );
+    const iconKey = `${visual.iconFile}:${visual.isTemplate}`;
+    if (iconKey !== lastIconKey) {
+      lastIconKey = iconKey;
+      tray.setImage(loadIcon(visual.iconFile, visual.isTemplate));
+    }
+    if (platform === "darwin" && visual.title !== lastTitle) {
+      lastTitle = visual.title;
+      tray.setTitle(visual.title, { fontType: "monospacedDigit" });
+    }
+    const copy = getDaemonTrayCopy(locale);
+    const statusLine = formatDaemonStatusLine(status, visual.activeCount, copy);
+    tray.setToolTip(copy.tooltip(options.appName, statusLine));
+    if (!usePopover) {
+      tray.setContextMenu(buildContextMenu(tasks));
+    }
+    options.onStateChange?.(buildPopoverState());
   };
 
   refresh();
@@ -710,6 +783,26 @@ export function setupDaemonTray(options: {
       isDark = nextIsDark;
       refresh();
     },
+    setShowTaskCount(nextShow: boolean) {
+      if (nextShow === showTaskCount) return;
+      showTaskCount = nextShow;
+      refresh();
+    },
+    setUnreadInboxCount(nextCount: number) {
+      const normalized =
+        typeof nextCount === "number" && Number.isFinite(nextCount)
+          ? Math.max(0, Math.floor(nextCount))
+          : 0;
+      if (normalized === unreadInboxCount) return;
+      unreadInboxCount = normalized;
+      options.onStateChange?.(buildPopoverState());
+    },
+    setCanStopTask(nextCanStop: boolean) {
+      if (nextCanStop === canStopTask) return;
+      canStopTask = nextCanStop;
+      options.onStateChange?.(buildPopoverState());
+    },
+    getPopoverState: buildPopoverState,
     destroy() {
       if (destroyed) return;
       destroyed = true;

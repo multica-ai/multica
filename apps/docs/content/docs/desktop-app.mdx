@@ -88,7 +88,7 @@ It never reads or overwrites the default profile you use in the terminal. If you
 
 You can check runtime status and logs in Desktop's settings. If a tool isn't detected, first confirm it runs in a regular terminal and is logged in, then restart Desktop's daemon.
 
-Desktop also shows a local daemon icon in the macOS menu bar (with the active local run count beside it while runs are in progress) and in the Windows and Linux system tray. From its menu you can inspect and jump directly to active local runs, open the **Local Daemon Monitor**, start, restart, or stop the local daemon (when not externally managed, such as under WSL2), open a new workspace window, check for or install updates, and quit the app. On Windows and Linux, clicking the tray icon brings Multica forward and right-clicking opens the menu.
+Desktop also shows a local daemon icon in the macOS menu bar and in the Windows and Linux system tray. On macOS, the active local run count beside the icon is off by default and can be enabled in **Settings → Daemon**; clicking the menu bar icon opens a compact popover with live active task details (title, agent, provider, elapsed time, click-to-open, and inline stop), recent local runs when idle, unread Inbox and update banners, direct access to live daemon logs, and start/restart/stop controls (with inline confirmation while runs are active, and right-click for the quick menu). On Windows and Linux, clicking the tray icon brings Multica forward and right-clicking opens the tray menu with active local runs and daemon controls (respecting externally managed daemons such as WSL2).
 
 ## Updating Desktop
 
