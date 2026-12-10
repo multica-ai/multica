@@ -106,6 +106,8 @@ interface ActiveProfile {
 
 let statusPollTimer: ReturnType<typeof setInterval> | null = null;
 let logTailWatcher: { path: string; listener: StatsListener } | null = null;
+let logTailRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let logTailGeneration = 0;
 let logTailOwner: Electron.WebContents | null = null;
 let currentState: DaemonStatus["state"] = "installing_cli";
 let getMainWindow: () => BrowserWindow | null = () => null;
@@ -1598,47 +1600,56 @@ function sendLines(win: BrowserWindow, text: string): void {
 // poll its stat with fs.watchFile and forward any new bytes since the last
 // known offset. watchFile works on macOS, Linux, and Windows; spawn("tail")
 // would silently fail on Windows.
-function startLogTail(win: BrowserWindow, retryCount = 0): void {
+function startLogTail(win: BrowserWindow): void {
   stopLogTail();
+  void attachLogTail(win, logTailGeneration);
+}
 
-  void ensureActiveProfile().then(async (active) => {
+async function attachLogTail(
+  win: BrowserWindow,
+  generation: number,
+  retryCount = 0,
+): Promise<void> {
+  const isCurrent = () => generation === logTailGeneration && !win.isDestroyed();
+  try {
+    const active = await ensureActiveProfile();
+    if (!isCurrent()) return;
     // Before the renderer reports its apiUrl there is no Desktop-owned profile
     // yet, and therefore no log file of ours to tail. Retry rather than reach
     // for the default profile's log.
     const logPath = active ? profileLogPath(active.name) : null;
     if (!logPath || !existsSync(logPath)) {
       if (retryCount < LOG_TAIL_MAX_RETRIES) {
-        setTimeout(() => startLogTail(win, retryCount + 1), LOG_TAIL_RETRY_MS);
+        logTailRetryTimer = setTimeout(() => {
+          logTailRetryTimer = undefined;
+          if (isCurrent()) void attachLogTail(win, generation, retryCount + 1);
+        }, LOG_TAIL_RETRY_MS);
       }
       return;
     }
 
-    let position = 0;
-    try {
-      const initialStats = await stat(logPath);
-      const windowBytes = Math.min(
-        initialStats.size,
-        LOG_TAIL_INITIAL_WINDOW_BYTES,
-      );
-      const startAt = initialStats.size - windowBytes;
-      if (windowBytes > 0) {
-        const text = await readLogRange(logPath, startAt, windowBytes);
-        if (win.isDestroyed()) return;
-        const lines = text
-          .split("\n")
-          .filter((line) => line.length > 0)
-          .slice(-LOG_TAIL_INITIAL_LINES);
-        for (const line of lines) {
-          win.webContents.send("daemon:log-line", line);
-        }
+    const initialStats = await stat(logPath);
+    if (!isCurrent()) return;
+    let position = initialStats.size;
+    const windowBytes = Math.min(
+      initialStats.size,
+      LOG_TAIL_INITIAL_WINDOW_BYTES,
+    );
+    const startAt = initialStats.size - windowBytes;
+    if (windowBytes > 0) {
+      const text = await readLogRange(logPath, startAt, windowBytes);
+      if (!isCurrent()) return;
+      const lines = text
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .slice(-LOG_TAIL_INITIAL_LINES);
+      for (const line of lines) {
+        win.webContents.send("daemon:log-line", line);
       }
-      position = initialStats.size;
-    } catch (err) {
-      console.warn("[daemon] log tail initial read failed:", err);
-      return;
     }
 
     const listener: StatsListener = (curr) => {
+      if (generation !== logTailGeneration) return;
       if (win.isDestroyed()) {
         stopLogTail();
         return;
@@ -1650,7 +1661,9 @@ function startLogTail(win: BrowserWindow, retryCount = 0): void {
       const length = curr.size - from;
       position = curr.size;
       readLogRange(logPath, from, length)
-        .then((text) => sendLines(win, text))
+        .then((text) => {
+          if (isCurrent()) sendLines(win, text);
+        })
         .catch((err) => {
           console.warn("[daemon] log tail read failed:", err);
         });
@@ -1658,10 +1671,15 @@ function startLogTail(win: BrowserWindow, retryCount = 0): void {
 
     watchFile(logPath, { interval: LOG_TAIL_POLL_MS }, listener);
     logTailWatcher = { path: logPath, listener };
-  });
+  } catch (err) {
+    if (isCurrent()) console.warn("[daemon] log tail initial read failed:", err);
+  }
 }
 
 function stopLogTail(): void {
+  logTailGeneration++;
+  clearTimeout(logTailRetryTimer);
+  logTailRetryTimer = undefined;
   if (logTailWatcher) {
     unwatchFile(logTailWatcher.path, logTailWatcher.listener);
     logTailWatcher = null;
