@@ -243,7 +243,7 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// command (MUL-3125). Enumerate it on demand like the other
 		// dynamic-discovery backends.
 		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
-			return discovered(discoverAntigravityModels(callCtx, runtimeCmd))
+			return discoverAntigravityCatalog(callCtx, runtimeCmd)
 		})
 	case "traecli":
 		// Official TRAE CLI is ACP-native: it returns its model catalog from
@@ -2714,6 +2714,16 @@ func acpModelLabel(name, modelID string) string {
 		return modelID
 	}
 	return label
+}
+
+func discoverAntigravityCatalog(ctx context.Context, runtimeCmd Command) (Catalog, error) {
+	models, err := discoverAntigravityModels(ctx, runtimeCmd)
+	if err != nil || len(models) == 0 {
+		return Catalog{}, err
+	}
+	help := loadAntigravityEffortHelp(ctx, runtimeCmd)
+	annotateAntigravityThinking(models, help)
+	return Catalog{Models: models, CLIThinkingLevels: help.flag}, nil
 }
 
 // discoverAntigravityModels runs `agy models` and returns the catalog the

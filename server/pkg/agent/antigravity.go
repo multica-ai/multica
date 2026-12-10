@@ -181,6 +181,7 @@ type antigravityStreamResult struct {
 	Status         string                  `json:"status"`
 	Response       string                  `json:"response"`
 	Error          string                  `json:"error"`
+	FinishedReason string                  `json:"finished_reason"`
 	Usage          *antigravityStreamUsage `json:"usage"`
 }
 
@@ -500,6 +501,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamSessionID string
 		var streamResultStatus string
 		var streamResultError string
+		var streamResultFinishedReason string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
 		streamStepUsage := make(map[int]TokenUsage)
@@ -590,6 +592,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 					streamResultStatus = event.Result.Status
 					streamResultError = event.Result.Error
+					streamResultFinishedReason = event.Result.FinishedReason
 					streamResponse = event.Result.Response
 					if event.Result.Usage != nil && event.Result.Usage.hasTokens() {
 						streamResultUsage = event.Result.Usage
@@ -646,6 +649,15 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			}
 			if recovered {
 				b.cfg.Logger.Warn("agy reported an error after a completed response", "err", streamResultError)
+			} else if strings.EqualFold(strings.TrimSpace(streamResultFinishedReason), "print_timeout") {
+				finalStatus = "timeout"
+				finalError = streamResultError
+				if finalError == "" {
+					finalError = fmt.Sprintf(
+						"agy --print-timeout elapsed after %s waiting for the agent response; a long-running command likely outlived the print timeout",
+						antigravityPrintTimeout(timeout),
+					)
+				}
 			} else {
 				// Prefer the provider's structured error even when agy also exits
 				// non-zero; the process status alone discards the actionable cause.
@@ -658,7 +670,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		} else if waitErr != nil && finalStatus == "completed" {
 			finalStatus = "failed"
 			finalError = fmt.Sprintf("agy exited with error: %v", waitErr)
-		} else if finalStatus == "completed" && antigravityPrintTimedOut(logPath) {
+		} else if finalStatus == "completed" && (strings.EqualFold(strings.TrimSpace(streamResultFinishedReason), "print_timeout") || antigravityPrintTimedOut(logPath)) {
 			// agy hit its own --print-timeout: it printed "Error: timed out
 			// waiting for response" to stdout and EXITED 0, so runCtx never
 			// tripped and waitErr is nil — the checks above leave the turn as
@@ -1084,7 +1096,9 @@ var antigravityBlockedArgs = map[string]blockedArgMode{
 	"--continue":                     blockedStandalone,
 	"--conversation":                 blockedWithValue, // managed via ExecOptions.ResumeSessionID
 	"--model":                        blockedWithValue, // managed via ExecOptions.Model / agent.model
+	"--effort":                       blockedWithValue, // managed via ExecOptions.ThinkingLevel
 	"--output-format":                blockedWithValue, // stream-json is required for token accounting
+	"--input-format":                 blockedWithValue, // print mode reads -p, not stdin stream-json
 	"--print-timeout":                blockedWithValue,
 	"--dangerously-skip-permissions": blockedStandalone, // always-on in daemon mode
 	"--log-file":                     blockedWithValue,  // daemon needs it for session capture
@@ -1131,6 +1145,9 @@ func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts Ex
 	}
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
+	}
+	if opts.ThinkingLevel != "" {
+		args = append(args, "--effort", opts.ThinkingLevel)
 	}
 	// agy's --print-timeout has NO "disabled" value and DEFAULTS TO 5m when the
 	// flag is omitted, so "no cap" cannot be expressed by dropping it — that

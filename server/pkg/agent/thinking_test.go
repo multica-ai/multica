@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -1584,5 +1585,94 @@ func TestValidateThinkingLevel_ClaudeFallbackPassesSavedLevelThrough(t *testing.
 		if ok || err != nil {
 			t.Errorf("model %q, level outside --help: got (%v, %v), want (false, nil)", model, ok, err)
 		}
+	}
+}
+
+func TestAntigravityEffortDiscoveryAndValidation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	resetThinkingCacheForTests()
+	defer resetThinkingCacheForTests()
+
+	const agy1527Help = `Usage of agy:
+  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)
+  --model                         Model for the current CLI session
+`
+	if got := parseAntigravityEffortHelp(agy1527Help); !slices.Equal(got, []string{"none", "low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("parseAntigravityEffortHelp = %v, want [none low medium high xhigh max]", got)
+	}
+	if got := antigravityEffortHelpFromText("Usage of agy:\n  --model  Model\n"); got.flag == nil || len(got.flag) != 0 {
+		t.Fatalf("pre-effort help flag = %#v, want non-nil empty slice", got.flag)
+	}
+	if got := antigravityEffortHelpFromText("Usage of agy:\n  --effort  Reasoning effort\n"); got.flag != nil || len(got.picker) == 0 {
+		t.Fatalf("drifted --effort help = %+v, want nil flag and fallback picker", got)
+	}
+
+	fakeAgy := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakeAgy, []byte(`#!/bin/sh
+case "$1" in
+  --version)
+    echo "1.5.27"
+    ;;
+  --help)
+    cat <<'EOF'
+Usage of agy:
+  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)
+EOF
+    ;;
+  models)
+    printf 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n'
+    printf 'gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n'
+    ;;
+esac
+`))
+
+	ctx := context.Background()
+	catalog, err := discoverAntigravityCatalog(ctx, Command{Path: fakeAgy})
+	if err != nil {
+		t.Fatalf("discoverAntigravityCatalog: %v", err)
+	}
+	if !slices.Equal(catalog.CLIThinkingLevels, []string{"none", "low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("CLIThinkingLevels = %v", catalog.CLIThinkingLevels)
+	}
+	if len(catalog.Models) != 2 {
+		t.Fatalf("len(Models) = %d, want 2", len(catalog.Models))
+	}
+
+	load := func() (Catalog, error) { return catalog, nil }
+	for _, tc := range []struct {
+		model, level string
+		want         bool
+	}{
+		{"gemini-4-hydrogen-medium", "medium", true},
+		{"gemini-4-hydrogen-medium", "high", false},
+		{"gemini-pro-orchestrator-neon", "xhigh", true},
+		{"gemini-pro-orchestrator-neon", "ultra", false},
+		{"", "high", true},
+		{"", "ultra", false},
+	} {
+		got, err := ValidateThinkingLevelWith(load, "antigravity", tc.model, tc.level)
+		if err != nil || got != tc.want {
+			t.Errorf("ValidateThinkingLevelWith(antigravity, %q, %q) = (%v, %v), want (%v, nil)", tc.model, tc.level, got, err, tc.want)
+		}
+	}
+
+	// Pre-effort CLI must reject any non-empty thinking level.
+	oldAgy := filepath.Join(t.TempDir(), "agy-old")
+	writeTestExecutable(t, oldAgy, []byte(`#!/bin/sh
+case "$1" in
+  --version) echo "1.0.6" ;;
+  --help) echo "Usage of agy:" ;;
+  models) printf 'gemini-pro\tGemini Pro\n' ;;
+esac
+`))
+	oldCatalog, err := discoverAntigravityCatalog(ctx, Command{Path: oldAgy})
+	if err != nil {
+		t.Fatalf("discoverAntigravityCatalog(old): %v", err)
+	}
+	got, err := ValidateThinkingLevelWith(func() (Catalog, error) { return oldCatalog, nil }, "antigravity", "gemini-pro", "high")
+	if err != nil || got {
+		t.Errorf("old agy should reject thinking level without error, got (%v, %v)", got, err)
 	}
 }

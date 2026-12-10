@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1713,5 +1714,69 @@ exec sleep 30
 	}
 	if result.ResumeRejected {
 		t.Fatalf("a timed-out run must not set ResumeRejected: %+v", result)
+	}
+}
+
+func TestBuildAntigravityArgsThinkingLevel(t *testing.T) {
+	t.Parallel()
+
+	args := buildAntigravityArgs(
+		"hello",
+		"/tmp/agy.log",
+		20*time.Minute,
+		ExecOptions{
+			Cwd:           "/work",
+			Model:         "gemini-4-hydrogen-medium",
+			ThinkingLevel: "medium",
+			CustomArgs:    []string{"--effort", "high", "--input-format", "stream-json"},
+		},
+		false, quietAntigravityLogger(),
+	)
+
+	want := []string{
+		"-p", "hello",
+		"--dangerously-skip-permissions",
+		"--output-format", "stream-json",
+		"--model", "gemini-4-hydrogen-medium",
+		"--effort", "medium",
+		"--print-timeout", "20m0s",
+		"--log-file", "/tmp/agy.log",
+		"--add-dir", "/work",
+	}
+	if !slices.Equal(args, want) {
+		t.Fatalf("buildAntigravityArgs with ThinkingLevel mismatch\n got: %v\nwant: %v", args, want)
+	}
+}
+
+func TestAntigravityStreamResultPrintTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	t.Parallel()
+
+	for _, status := range []string{"ERROR", "SUCCESS"} {
+		t.Run(status, func(t *testing.T) {
+			fakePath := filepath.Join(t.TempDir(), "agy")
+			writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","init":{"cwd":"/work"}}
+{"event":"result","result":{"conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","status":%q,"response":"partial","error":"print timeout after 5s","finished_reason":"print_timeout"}}
+JSONL
+`, status)))
+			backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(context.Background(), "hi", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != "timeout" {
+				t.Fatalf("status = %q, want timeout; result = %+v", result.Status, result)
+			}
+		})
 	}
 }

@@ -230,6 +230,113 @@ func claudeThinkingLevels(values []string) []ThinkingLevel {
 	return out
 }
 
+// ── Antigravity ──────────────────────────────────────────────────────
+//
+// `agy --help` advertises `--effort ... (none|low|medium|high|xhigh|max)`.
+// Models in `agy models` that already encode an effort suffix (e.g.
+// `gemini-4-hydrogen-medium`) reject any other `--effort` with
+// `conflicts with --effort=...`, so those entries advertise only their
+// pinned level while unsuffixed models offer the full `--effort` set.
+
+var antigravityEffortRe = regexp.MustCompile(`--effort\s+(?:<[^>]+>\s*)?(?:Reasoning effort[^(]*)?\(([^)]+)\)`)
+
+var antigravityStaticEffortSuperset = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+func loadAntigravityEffortHelp(ctx context.Context, cmd Command) claudeEffortHelp {
+	if cmd.Path == "" {
+		cmd.Path = "agy"
+	}
+	version, _ := DetectVersion(ctx, cmd)
+	key := thinkingCacheKey{provider: "antigravity", command: cmd.cacheKey(), cliVersion: version}
+	if cached, ok := thinkingCacheGet(key); ok {
+		return cached
+	}
+	help := readAntigravityEffortHelp(ctx, cmd)
+	thinkingCachePut(key, help)
+	return help
+}
+
+func readAntigravityEffortHelp(ctx context.Context, runtimeCmd Command) claudeEffortHelp {
+	cmd := runtimeCmd.exec(ctx, "--help")
+	hideAgentWindow(cmd)
+	out, err := combinedOutputOwned(cmd, runtimeCmd.logger)
+	if err != nil {
+		return claudeEffortHelp{}
+	}
+	return antigravityEffortHelpFromText(string(out))
+}
+
+func antigravityEffortHelpFromText(helpText string) claudeEffortHelp {
+	if parsed := parseAntigravityEffortHelp(helpText); len(parsed) > 0 {
+		return claudeEffortHelp{flag: parsed, picker: parsed}
+	}
+	if strings.Contains(helpText, "--effort") {
+		return claudeEffortHelp{picker: append([]string(nil), antigravityStaticEffortSuperset...)}
+	}
+	return claudeEffortHelp{flag: []string{}}
+}
+
+func parseAntigravityEffortHelp(helpText string) []string {
+	match := antigravityEffortRe.FindStringSubmatch(helpText)
+	if len(match) < 2 {
+		return nil
+	}
+	var out []string
+	for _, raw := range strings.FieldsFunc(match[1], func(r rune) bool { return r == '|' || r == ',' }) {
+		token := strings.TrimSpace(raw)
+		if token == "" {
+			continue
+		}
+		out = append(out, token)
+	}
+	return out
+}
+
+func antigravityThinkingLevels(values []string) []ThinkingLevel {
+	out := make([]ThinkingLevel, 0, len(values))
+	for _, value := range values {
+		label, ok := codexEffortLabel[value]
+		if !ok {
+			label = strings.Title(value) //nolint:staticcheck
+		}
+		out = append(out, ThinkingLevel{Value: value, Label: label})
+	}
+	return out
+}
+
+func antigravityPinnedEffortSuffix(modelID string, levels []string) (string, bool) {
+	for _, level := range levels {
+		if strings.HasSuffix(modelID, "-"+level) {
+			return level, true
+		}
+	}
+	return "", false
+}
+
+func annotateAntigravityThinking(models []Model, help claudeEffortHelp) {
+	if len(help.picker) == 0 {
+		return
+	}
+	allLevels := antigravityThinkingLevels(help.picker)
+	defaultLevel := help.picker[0]
+	if slices.Contains(help.picker, "medium") {
+		defaultLevel = "medium"
+	}
+	for i := range models {
+		if pinned, ok := antigravityPinnedEffortSuffix(models[i].ID, help.picker); ok {
+			models[i].Thinking = &ModelThinking{
+				SupportedLevels: antigravityThinkingLevels([]string{pinned}),
+				DefaultLevel:    pinned,
+			}
+			continue
+		}
+		models[i].Thinking = &ModelThinking{
+			SupportedLevels: append([]ThinkingLevel(nil), allLevels...),
+			DefaultLevel:    defaultLevel,
+		}
+	}
+}
+
 // ── Codex ────────────────────────────────────────────────────────────
 //
 // `codex debug models` is the structured discovery hook for the live visible
@@ -760,6 +867,11 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 					return ThinkingLevelCheck{Valid: true}, nil
 				}
 				return ThinkingLevelCheck{Reason: "no discovered model supports this thinking level"}, nil
+			}
+			if providerType == "antigravity" {
+				if len(catalog.CLIThinkingLevels) > 0 || anyModelSupportsThinkingValue(models, value) {
+					return ThinkingLevelCheck{Valid: true}, nil
+				}
 			}
 			return ThinkingLevelCheck{Reason: "the runtime's default model could not be resolved"}, nil
 		}
