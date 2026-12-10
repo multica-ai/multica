@@ -13,6 +13,7 @@ import {
   loadThemeMode,
   resolveWindowBackgroundColor,
   resolveWindowIsDark,
+  resolveWindowsTitleBarOverlay,
   saveThemeMode,
   themePreferencesPath,
   type FullScreenEventWindow,
@@ -116,6 +117,17 @@ describe("createWindowChromeOptions", () => {
         height: 48,
       },
     });
+  });
+
+  it("draws light caption glyphs over an immersive overlay in either theme", () => {
+    // Full-window overlays (attachment viewer, deliverables overview) are
+    // always dark, so dark glyphs from the light theme would vanish on them.
+    expect(resolveWindowsTitleBarOverlay("main", false, { immersive: true })).toEqual({
+      color: "#00000000",
+      symbolColor: "#fafafa",
+      height: 40,
+    });
+    expect(resolveWindowsTitleBarOverlay("issue", false).symbolColor).toBe("#09090b");
   });
 
   it("omits custom title bar overrides on Linux so native WM decorations stay intact", () => {
