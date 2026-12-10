@@ -402,6 +402,7 @@
       "next": "Что дальше",
       "assign_title": "Назначить первую задачу",
       "mention_title": "Упомянуть в задаче",
+      "chat_title": "Написать в чат",
       "squad_title": "Добавить в команду",
       "open_squad_title": "Открыть {{squad}}",
       "open_agent": "Открыть агента",
