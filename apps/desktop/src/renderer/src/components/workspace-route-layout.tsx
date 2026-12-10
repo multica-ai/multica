@@ -15,6 +15,7 @@ import { VoiceWorkspaceWords } from "@multica/views/voice";
 import { SourceBackfillModal } from "@multica/views/onboarding";
 import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
+import { WarmCommonPages } from "../pages/page-loaders";
 import { DocumentTitleSync } from "./document-title-sync";
 
 /**
@@ -180,6 +181,7 @@ export function WorkspaceRouteLayout() {
       <DocumentTitleSync />
       <WorkspacePresencePrefetch />
       <VoiceWorkspaceWords />
+      <WarmCommonPages />
       <Suspense fallback={null}>
         <Outlet />
       </Suspense>
