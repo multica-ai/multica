@@ -63,7 +63,11 @@ func newClaudeOwnershipBudget(now time.Time) *claudeOwnershipBudget {
 }
 
 func (b *claudeOwnershipBudget) exhausted() bool {
-	return b.bytes <= 0 || b.dirs <= 0 || !time.Now().Before(b.deadline)
+	return b.dirs <= 0 || b.readExhausted()
+}
+
+func (b *claudeOwnershipBudget) readExhausted() bool {
+	return b.bytes <= 0 || !time.Now().Before(b.deadline)
 }
 
 var errClaudeOwnershipBudgetExhausted = errors.New("claude ownership sweep budget exhausted")
@@ -237,6 +241,7 @@ func claudeOrphanCandidates(
 
 	budget := newClaudeOwnershipBudget(time.Now())
 	var orphans []string
+	inspected := 0
 	start := sort.Search(len(entries), func(i int) bool { return entries[i].Name() > after })
 	for offset := 0; offset < len(entries); offset++ {
 		entry := entries[(start+offset)%len(entries)]
@@ -268,9 +273,19 @@ func claudeOrphanCandidates(
 		if budget.exhausted() {
 			break
 		}
-		after = name
 		owned, err := claudeTranscriptDirectoryIsOwnedOrphan(ctx, fullPath, workspacesRoot, budget)
-		if errors.Is(err, errClaudeOwnershipBudgetExhausted) {
+		// A spent budget can cut a read short and leave a truncated line that
+		// looks malformed. Retry such a directory first next sweep with a fresh
+		// budget; only the first directory of a sweep is passed over, since the
+		// full budget already failed to finish it.
+		incomplete := errors.Is(err, errClaudeOwnershipBudgetExhausted) ||
+			(!owned && (ctx.Err() != nil || budget.readExhausted()))
+		if incomplete && inspected > 0 {
+			break
+		}
+		inspected++
+		after = name
+		if incomplete {
 			break
 		}
 		if !owned {

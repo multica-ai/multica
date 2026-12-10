@@ -289,3 +289,57 @@ func TestClaudeOwnershipBudgetMakesProgressPastRetainedHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeOwnershipBudgetRetriesHistoryCutShort(t *testing.T) {
+	oldBytes := claudeOwnershipMaxBytesPerSweep
+	claudeOwnershipMaxBytesPerSweep = 1024
+	t.Cleanup(func() { claudeOwnershipMaxBytesPerSweep = oldBytes })
+	base := t.TempDir()
+	root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	aged := now.Add(-20 * 24 * time.Hour)
+	padding := []byte("{\"padding\":\"" + strings.Repeat("x", 600) + "\"}\n")
+	var ownedDir, retainedDir string
+	for _, task := range []string{"a-retained", "b-owned"} {
+		cwd := filepath.Join(root, "ws", task, "workdir")
+		dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		// The retained history fits the budget; the owned one is then cut
+		// short mid-line by what is left.
+		data := padding
+		if task == "a-retained" {
+			retainedDir = dir
+		} else {
+			data = append(append([]byte{}, padding...), transcriptOwnershipLine(t, cwd)...)
+			ownedDir = dir
+		}
+		file := filepath.Join(dir, "session.jsonl")
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{file, dir} {
+			if err := os.Chtimes(path, aged, aged); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	removed := 0
+	for pass := 0; pass < 4; pass++ {
+		n, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+		removed += n
+	}
+	if removed != 1 {
+		t.Fatalf("four bounded sweeps removed %d, want history cut short reclaimed once", removed)
+	}
+	if _, err := os.Stat(ownedDir); !os.IsNotExist(err) {
+		t.Fatalf("owned history remains: %v", err)
+	}
+	if _, err := os.Stat(retainedDir); err != nil {
+		t.Fatalf("retained history lost: %v", err)
+	}
+}
