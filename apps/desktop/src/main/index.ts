@@ -52,24 +52,17 @@ import { APP_MENU_COMMAND_CHANNEL, type AppMenuCommand } from "../shared/app-men
 import {
   sanitizeTrayActiveTasks,
   TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
-  TRAY_CANCEL_TASK_CHANNEL,
-  TRAY_CANCEL_TASK_RESULT_CHANNEL,
-  TRAY_POPOVER_ACTION_CHANNEL,
-  TRAY_POPOVER_GET_STATE_CHANNEL,
-  TRAY_POPOVER_HIDE_CHANNEL,
-  TRAY_POPOVER_RESIZE_CHANNEL,
   type TrayActiveTaskSummary,
-  type TrayPopoverAction,
 } from "../shared/daemon-tray";
 import {
   setupApplicationMenu,
   type ApplicationMenuController,
 } from "./app-menu";
-import { setupDaemonTray, type DaemonTrayController } from "./daemon-tray";
 import {
-  createTrayPopoverWindowController,
-  type TrayPopoverWindowController,
-} from "./tray-popover-window";
+  setupDaemonTray,
+  stopDaemonConfirmationOptions,
+  type DaemonTrayController,
+} from "./daemon-tray";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
@@ -236,7 +229,6 @@ let authSessionGeneration = 0;
 let currentThemeMode: ThemeMode = "system";
 let appMenuController: ApplicationMenuController | null = null;
 let daemonTrayController: DaemonTrayController | null = null;
-let trayPopoverController: TrayPopoverWindowController | null = null;
 
 function themePreferencesFile(): string {
   return themePreferencesPath(app.getPath("userData"));
@@ -634,7 +626,6 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
     ),
   });
   mainWindows.add(window, workspaceSlug);
-  daemonTrayController?.setCanStopTask(mainWindows.size > 0);
   authSessionCoordinator.registerMainWindow(window);
 
   // Persist bounds on resize/move (debounced) so the next launch restores
@@ -653,7 +644,6 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
   window.on("closed", () => {
     daemonTrayController?.clearWindowTasks(windowId);
     mainWindows.remove(window);
-    daemonTrayController?.setCanStopTask(mainWindows.size > 0);
     authSessionCoordinator.unregisterMainWindow(window);
     mainRendererMessages.release(window, mainWindows.mostRecent());
     if (unreadBadgeCounts.delete(window)) applyUnreadBadge();
@@ -1439,152 +1429,31 @@ if (!gotTheLock) {
       dispatchToMainRenderer(APP_MENU_COMMAND_CHANNEL, command, win);
     };
 
-    let trayCancelRequestSeq = 0;
-    const pendingTrayCancels = new Map<
-      string,
-      { resolve: (ok: boolean) => void; timer: ReturnType<typeof setTimeout> }
-    >();
-    const settleTrayCancel = (requestId: string, ok: boolean) => {
-      const entry = pendingTrayCancels.get(requestId);
-      if (!entry) return;
-      pendingTrayCancels.delete(requestId);
-      clearTimeout(entry.timer);
-      entry.resolve(ok);
-      if (ok) {
-        void daemonController.getStatus().then((status) => {
-          daemonTrayController?.setStatus(status);
-        });
-      }
-    };
-
-    ipcMain.on(TRAY_CANCEL_TASK_RESULT_CHANNEL, (_event, raw: unknown) => {
-      if (!raw || typeof raw !== "object") return;
-      const obj = raw as Record<string, unknown>;
-      if (typeof obj.requestId !== "string") return;
-      settleTrayCancel(obj.requestId, obj.ok === true);
-    });
-
-    const stopTaskFromTray = (
-      taskId: string,
-      workspaceSlug?: string,
-    ): Promise<boolean> => {
-      const target =
-        (workspaceSlug ? mainWindows.findByWorkspace(workspaceSlug) : null) ??
-        mainWindows.mostRecent();
-      if (!target || target.isDestroyed()) return Promise.resolve(false);
-      const requestId = `tray-cancel-${++trayCancelRequestSeq}`;
-      return new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => settleTrayCancel(requestId, false), 10_000);
-        pendingTrayCancels.set(requestId, { resolve, timer });
-        mainRendererMessages.enqueue(target, TRAY_CANCEL_TASK_CHANNEL, {
-          requestId,
-          taskId,
-          ...(workspaceSlug ? { workspaceSlug } : {}),
-        });
-      });
-    };
-
-    // Custom menu bar Popover is macOS-only: Linux AppIndicator requires a
-    // native `setContextMenu` (click/right-click events are unsupported), and
-    // Windows/Linux keep their native focus-on-click + clean window-all-closed
-    // quit lifecycle without a hidden popover window holding the process alive.
-    const enableTrayPopover = process.platform === "darwin";
-
-    if (enableTrayPopover) {
-      trayPopoverController = createTrayPopoverWindowController({
-        preloadPath: join(__dirname, "../preload/index.js"),
-        getSystemLocale,
-        getState: () =>
-          daemonTrayController?.getPopoverState() ?? {
-            appName: app.getName(),
-            locale: getEffectiveLocale(),
-            isDark: isSystemTrayDark(),
-            status: { state: "installing_cli" },
-            activeCount: 0,
-            activeTasks: [],
-            recentTasks: [],
-            unreadInboxCount: 0,
-            updateState: { status: "idle" },
-            canStopTask: mainWindows.size > 0,
-          },
-        loadContent: (win) => loadRenderer(win),
-      });
-
-      ipcMain.handle(TRAY_POPOVER_GET_STATE_CHANNEL, () =>
-        daemonTrayController?.getPopoverState(),
-      );
-      ipcMain.on(TRAY_POPOVER_RESIZE_CHANNEL, (_event, height: unknown) => {
-        if (typeof height === "number") {
-          trayPopoverController?.resize(height);
+    const stopDaemonFromTray = async (reportedActiveCount: number) => {
+      // Refresh live count when possible so we don't prompt on a stale count
+      // or miss newly started runs.
+      let activeCount = reportedActiveCount;
+      try {
+        const liveStatus = await daemonController.getStatus();
+        if (
+          liveStatus.state === "running" &&
+          typeof liveStatus.activeTaskCount === "number" &&
+          Number.isFinite(liveStatus.activeTaskCount) &&
+          liveStatus.activeTaskCount >= 0
+        ) {
+          activeCount = Math.floor(liveStatus.activeTaskCount);
         }
-      });
-      ipcMain.on(TRAY_POPOVER_HIDE_CHANNEL, () => {
-        trayPopoverController?.hide();
-      });
-      ipcMain.handle(
-        TRAY_POPOVER_ACTION_CHANNEL,
-        async (_event, rawAction: unknown): Promise<boolean | void> => {
-          if (!rawAction || typeof rawAction !== "object") return;
-          const action = rawAction as TrayPopoverAction;
-          switch (action.type) {
-            case "focus-app":
-              trayPopoverController?.hide();
-              focusOrCreateMainWindow();
-              return;
-            case "open-task":
-              trayPopoverController?.hide();
-              if (action.task) openTaskFromTray(action.task);
-              return;
-            case "stop-task":
-              if (typeof action.taskId === "string" && action.taskId.trim()) {
-                return stopTaskFromTray(action.taskId.trim(), action.workspaceSlug);
-              }
-              return false;
-            case "new-issue":
-              trayPopoverController?.hide();
-              focusAndDispatchAppMenuCommand("new-issue");
-              return;
-            case "open-inbox":
-              trayPopoverController?.hide();
-              focusAndDispatchAppMenuCommand("go-inbox");
-              return;
-            case "open-daemon-settings":
-              trayPopoverController?.hide();
-              focusAndDispatchAppMenuCommand("open-daemon-panel");
-              return;
-            case "open-daemon-logs":
-              trayPopoverController?.hide();
-              focusAndDispatchAppMenuCommand("open-daemon-logs");
-              return;
-            case "new-workspace-window":
-              trayPopoverController?.hide();
-              openNewWorkspaceWindow(null);
-              return;
-            case "start-daemon":
-              void daemonController.start();
-              return;
-            case "restart-daemon":
-              void daemonController.restart();
-              return;
-            case "stop-daemon":
-              void daemonController.stop();
-              return;
-            case "check-for-updates":
-              trayPopoverController?.hide();
-              handleCheckForUpdates();
-              return;
-            case "install-update":
-              trayPopoverController?.hide();
-              handleInstallUpdate();
-              return;
-            case "quit":
-              trayPopoverController?.hide();
-              app.quit();
-              return;
-          }
-        },
-      );
-    }
+      } catch {
+        // Fall back to the tray's latest known active count.
+      }
+      if (activeCount > 0) {
+        const { response } = await dialog.showMessageBox(
+          stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount),
+        );
+        if (response !== 1) return;
+      }
+      void daemonController.stop();
+    };
 
     daemonTrayController = setupDaemonTray({
       appName: app.getName(),
@@ -1592,8 +1461,11 @@ if (!gotTheLock) {
       initialIsDark: isSystemTrayDark(),
       initialShowTaskCount: false,
       onFocusApp: focusOrCreateMainWindow,
+      onNewIssue: () => focusAndDispatchAppMenuCommand("new-issue"),
+      onOpenInbox: () => focusAndDispatchAppMenuCommand("go-inbox"),
       onOpenTask: openTaskFromTray,
-      onOpenDaemonMonitor: () => focusAndDispatchAppMenuCommand("open-daemon-logs"),
+      onOpenDaemonLogs: () => focusAndDispatchAppMenuCommand("open-daemon-logs"),
+      onOpenDaemonSettings: () => focusAndDispatchAppMenuCommand("open-daemon-panel"),
       onNewWorkspaceWindow: () => openNewWorkspaceWindow(null),
       onStartDaemon: () => {
         void daemonController.start();
@@ -1601,21 +1473,13 @@ if (!gotTheLock) {
       onRestartDaemon: () => {
         void daemonController.restart();
       },
-      onStopDaemon: () => {
-        void daemonController.stop();
+      onStopDaemon: (activeCount) => {
+        void stopDaemonFromTray(activeCount);
       },
       onCheckForUpdates: handleCheckForUpdates,
       onInstallUpdate: handleInstallUpdate,
       onQuit: () => app.quit(),
-      ...(enableTrayPopover
-        ? {
-            onTogglePopover: (bounds) => trayPopoverController?.toggle(bounds),
-            onHidePopover: () => trayPopoverController?.hide(),
-            onStateChange: (state) => trayPopoverController?.pushState(state),
-          }
-        : {}),
     });
-    daemonTrayController.setCanStopTask(mainWindows.size > 0);
     applyUnreadBadge();
     void daemonController.getPrefs().then((prefs) => {
       daemonTrayController?.setShowTaskCount(Boolean(prefs.showTrayTaskCount));
@@ -1636,11 +1500,6 @@ if (!gotTheLock) {
       freezeWindowSession();
     });
     app.on("will-quit", () => {
-      for (const [reqId] of pendingTrayCancels) {
-        settleTrayCancel(reqId, false);
-      }
-      trayPopoverController?.destroy();
-      trayPopoverController = null;
       daemonTrayController?.destroy();
       daemonTrayController = null;
     });
