@@ -4,12 +4,15 @@ import { paths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import {
   getInboxDisplayTitle,
+  getQuickCreateFailureTechnicalDetail,
   getQuickCreateOutcomeDetail,
   inboxRowHref,
   isAutopilotQuotaNotice,
   isQuickCreateOutcome,
   isQuotaNotice,
   resolveDetailItem,
+  QUICK_CREATE_TITLE_MAX,
+  stripAnsi,
   stripQuickCreatePrefix,
 } from "./inbox-display";
 
@@ -158,6 +161,42 @@ describe("inbox display helpers", () => {
     expect(isQuotaNotice("autopilot_quota_exceeded")).toBe(true);
     expect(isQuotaNotice("app_tool_calls_quota_exceeded")).toBe(true);
     expect(isQuotaNotice("autopilot_paused")).toBe(false);
+  });
+});
+
+describe("quick-create failure display", () => {
+  it("caps a long prompt used as a title", () => {
+    const prompt = "字".repeat(QUICK_CREATE_TITLE_MAX + 40);
+    const title = getInboxDisplayTitle(
+      item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: prompt } }),
+    );
+    expect(Array.from(title)).toHaveLength(QUICK_CREATE_TITLE_MAX + 1);
+    expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("leaves a short prompt title whole", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({ type: "quick_create_unconfirmed", issue_id: null, details: { original_prompt: "Fix login" } }),
+      ),
+    ).toBe("Fix login");
+  });
+
+  it("strips colour codes with and without the ESC byte", () => {
+    expect(stripAnsi("\u001b[2mtime\u001b[0m [31mERROR[0m `[features].x`")).toBe(
+      "time ERROR `[features].x`",
+    );
+  });
+
+  it("reads the technical detail from details.error, then the body", () => {
+    expect(
+      getQuickCreateFailureTechnicalDetail(
+        item({ type: "quick_create_failed", body: "body", details: { error: " [31mboom[0m " } }),
+      ),
+    ).toBe("boom");
+    expect(
+      getQuickCreateFailureTechnicalDetail(item({ type: "quick_create_failed", body: "agent offline" })),
+    ).toBe("agent offline");
   });
 });
 

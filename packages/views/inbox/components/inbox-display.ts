@@ -50,11 +50,44 @@ export function getInboxDisplayTitle(item: InboxItem): string {
   }
 
   if (isQuickCreateOutcome(item.type)) {
-    const prompt = singleLine(details.original_prompt);
+    // The whole prompt can run to a thousand characters; a title
+    // (tab name, delete dialog, kept-row toast) only needs enough to tell
+    // which request it was. CSS truncation alone did not cover those surfaces.
+    const prompt = truncateTitle(singleLine(details.original_prompt));
     if (prompt) return prompt;
   }
 
   return currentTitle(item);
+}
+
+/** Longest quick-create prompt shown as a notification title. */
+export const QUICK_CREATE_TITLE_MAX = 80;
+
+function truncateTitle(value: string): string {
+  const chars = Array.from(value);
+  if (chars.length <= QUICK_CREATE_TITLE_MAX) return value;
+  return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
+}
+
+/**
+ * Removes terminal colour codes from a runtime error before it is shown.
+ * Codex writes ANSI SGR sequences to stderr; by the time the error reaches the
+ * inbox the ESC byte is often already gone, leaving bare `[2m` / `[31m` /
+ * `[0m` fragments, so both forms are stripped.
+ */
+export function stripAnsi(value: string): string {
+  return value
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b/g, "")
+    .replace(/\[[0-9;]*m/g, "");
+}
+
+/** The raw runtime error of a failed quick-create, cleaned for display. */
+export function getQuickCreateFailureTechnicalDetail(item: InboxItem): string {
+  const details = item.details ?? {};
+  return stripAnsi(details.error || item.body || "").trim();
 }
 
 /**
