@@ -59,6 +59,8 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 **PR 合并后，任务状态改为** 对所有代码托管平台生效，包括[自托管 Git 代码托管](/vcs-integration)。
 
+在 **托管 Bot 身份** 模式下，每位成员可在 **设置 → 个人资料** 的 **Git 身份** 中配置个人署名：点击 **关联 GitHub** 自动同步 GitHub 用户名与 noreply 邮箱（使智能体提交计入个人贡献），或点击 **填写** 手动设置提交姓名与邮箱（适用于 GitLab、自托管 Git 或不关联 GitHub 的场景）。Multica 不会自动使用你的 Multica 登录邮箱。
+
 ## 让 PR 关联到任务
 
 最简单的做法，是把任务编号写进分支名或 PR 标题。例如任务为 `MUL-123`：
