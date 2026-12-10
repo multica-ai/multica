@@ -1,7 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useId, type ReactNode } from "react";
+import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ArrowDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -19,6 +19,28 @@ const JUMP_COUNT_CAP = 9;
  * on one line. Neither takes layout. The row is the `@container/inbox-bar`
  * the group's labels give way to, so they collapse before the two can meet.
  */
+function ComposerDockInboxSlot({ children }: { children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      inert={!isPresent || undefined}
+      exit={
+        reduceMotion
+          ? { opacity: 0, transition: { duration: 0 } }
+          : {
+              opacity: 0,
+              y: 6,
+              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }
+      }
+      className="flex min-w-0 max-w-[calc(100%-6rem)] justify-center"
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 export function ComposerDock({
   inboxBar,
   jump,
@@ -29,6 +51,7 @@ export function ComposerDock({
   /** Where the row sits: over the sticky composer, or pinned to the viewport bottom. */
   className: string;
 }) {
+  const dockLayoutId = useId();
   return (
     <div
       data-composer-dock=""
@@ -37,7 +60,11 @@ export function ComposerDock({
         className,
       )}
     >
-      {inboxBar && <div className="flex min-w-0 max-w-[calc(100%-6rem)] justify-center">{inboxBar}</div>}
+      <LayoutGroup id={dockLayoutId}>
+        <AnimatePresence initial={false}>
+          {inboxBar && <ComposerDockInboxSlot key="inbox-bar">{inboxBar}</ComposerDockInboxSlot>}
+        </AnimatePresence>
+      </LayoutGroup>
       <AnimatePresence initial={false}>{jump}</AnimatePresence>
     </div>
   );

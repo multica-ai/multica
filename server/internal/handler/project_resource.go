@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/googledrive"
+	"github.com/multica-ai/multica/server/internal/util"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -88,9 +89,10 @@ func validateAndNormalizeResourceRef(resourceType string, ref json.RawMessage) (
 }
 
 type githubRepoRef struct {
-	URL               string `json:"url"`
-	DefaultBranchHint string `json:"default_branch_hint,omitempty"`
-	Ref               string `json:"ref,omitempty"`
+	URL               string   `json:"url"`
+	DefaultBranchHint string   `json:"default_branch_hint,omitempty"`
+	Ref               string   `json:"ref,omitempty"`
+	SparsePaths       []string `json:"sparse_paths,omitempty"`
 }
 
 func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
@@ -110,6 +112,11 @@ func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
 	if err := validateGitRef(payload.Ref); err != nil {
 		return nil, fmt.Errorf("github_repo: %w", err)
 	}
+	sparsePaths, err := util.NormalizeSparsePaths(payload.SparsePaths)
+	if err != nil {
+		return nil, fmt.Errorf("github_repo: %w", err)
+	}
+	payload.SparsePaths = sparsePaths
 	out, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -1099,11 +1106,17 @@ func projectResourcesForClaim(rows []db.ProjectResource) ([]ProjectResourceData,
 		})
 		if row.ResourceType == "github_repo" {
 			var payload struct {
-				URL string `json:"url"`
-				Ref string `json:"ref,omitempty"`
+				URL         string   `json:"url"`
+				Ref         string   `json:"ref,omitempty"`
+				SparsePaths []string `json:"sparse_paths,omitempty"`
 			}
 			if json.Unmarshal(row.ResourceRef, &payload) == nil && payload.URL != "" {
-				repos = append(repos, RepoData{URL: payload.URL, Ref: strings.TrimSpace(payload.Ref)})
+				sparsePaths, _ := util.NormalizeSparsePaths(payload.SparsePaths)
+				repos = append(repos, RepoData{
+					URL:         payload.URL,
+					Ref:         strings.TrimSpace(payload.Ref),
+					SparsePaths: sparsePaths,
+				})
 			}
 		}
 	}

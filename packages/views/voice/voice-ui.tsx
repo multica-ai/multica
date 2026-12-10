@@ -327,7 +327,9 @@ export function VoiceHud({ voice }: { voice: ComposerVoice }) {
           >
             <motion.div
               key={isRecording ? "recording" : phase ?? "idle"}
-              layout={false}
+              // The pill resizes with a scale transform; as a layout child the
+              // content is scale-corrected instead of stretched with it.
+              layout={reduceMotion ? false : "position"}
               initial={reduceMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}

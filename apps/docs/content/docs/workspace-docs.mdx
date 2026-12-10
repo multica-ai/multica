@@ -7,20 +7,20 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Click **Docs** in the app rail on Web or Desktop. Use docs for material your team comes back to, such as an onboarding checklist, project decisions, or a runbook. Agents can read and edit them too.
 
-Docs and folders belong to the workspace: every member can open and edit every doc. Linking a doc from a private project or naming a folder after that project does not limit who can see it. Guests cannot open Docs.
+Docs are organized into two sections in every workspace: **Workspace** (shared with every member, who can open and edit every doc there; linking a workspace doc from a private project or naming a folder after that project does not limit who can see it) and **Only me** (private to you — only you and agents you run can open, comment on, and edit them). Every folder and the docs inside it share the same visibility. You can publish a private doc or folder to **Workspace** while keeping its link and full version history, or move a workspace doc or folder back to **Only me** if you created it, own the creating agent, or are a workspace `owner` or `admin`. Guests cannot open Docs.
 
 ## Create and organize docs
 
-- Click the **+** button (**New**) at the top of the Docs sidebar and choose **New doc** or **New folder**. To create a doc inside a folder, use the **+** button on the folder's row. A new doc opens right away with the cursor in its title.
+- Click the **+** button (**New**) at the top of the Docs sidebar to create a doc or folder under **Workspace** or **Only me**, or use the **+** button next to either section heading (or on a folder's row). A new doc opens right away with the cursor in its title.
 - Type `/` in the body to insert a heading, list, checklist, quote, callout (Note, Tip, Important, Warning, or Caution), toggle (collapsible section), code block, Mermaid diagram, table, divider, image, or file. Use the handle beside a block to drag and reorder it, turn it into another block, duplicate it, or delete it, or press `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to move a block or list item from the keyboard. Code blocks include a searchable language picker (including `mermaid` and `html` previews), pasted or dropped images can be resized from either edge with an inline caption, and typing `#` searches and links an issue. Pasted or dropped images and files are uploaded as attachments.
-- To reorganize, drag a doc or folder between siblings to set a shared **Team order (manual)**, drop it onto a folder to nest it (hovering a collapsed folder opens it automatically), or drop it onto a root-level edge or the empty space below the tree to move it to the top level. You can also choose **Move to...** from its menu: the **...** button on the row, or right-click it. The same menu has **Rename** (inline), **Copy link**, **Open folder** (for folders), and **Delete**.
+- To reorganize, drag a doc or folder between siblings to set a shared **Team order (manual)**, drop it onto a folder to nest it (hovering a collapsed folder opens it automatically), or drop it into the **Workspace** or **Only me** section root (crossing between sections asks for confirmation before changing visibility). On a private doc, click **Only me** in the top bar to pick a workspace destination and publish in one step. You can also use the **...** menu (or right-click) for **Move to...**, **Publish to workspace**, **Make private**, **Rename** (inline), **Copy link**, **Open folder** (for folders), and **Delete**.
 - Use the **Display settings** button in the Docs sidebar header to switch between **Team order (manual)** and local view sorts (**Name (A–Z)**, **Recently updated**, **Created date**), toggle **Show doc count**, or **Collapse all** / **Expand all**. Folder collapse state is remembered per workspace on your device, and `←` / `→` collapse or expand the focused folder.
 
 ## Share and find docs
 
 - Choose **Copy link** from the **...** menu at the top right of a doc. Pasting the link into an issue, comment, or chat shows it as a doc chip.
-- To link a doc without leaving what you are writing, type `@` and part of its title in an issue, comment, or chat message. The chip always shows the doc's current title. Linking a doc notifies no one and starts no agent.
-- Press `⌘K` to search: the **Docs** group matches doc titles and content.
+- To link a workspace doc without leaving what you are writing, type `@` and part of its title in an issue, comment, or chat message. The chip always shows the doc's current title. Private (**Only me**) docs are excluded from `@` suggestions to avoid accidental links. Linking a doc notifies no one and starts no agent.
+- Press `⌘K` to search: the **Docs** group matches titles and content across workspace docs and your own private docs.
 
 ## Edit together
 
@@ -54,7 +54,7 @@ Edits one person makes within about 30 minutes are kept as a single version; whe
 
 ## Delete docs and folders
 
-Workspace `owner`s and `admin`s can delete any doc or folder. Other members can delete what they or their agents created. Only empty folders can be deleted. Deleting happens in the app: agents and the CLI cannot delete docs or folders.
+For **Workspace** docs and folders, workspace `owner`s and `admin`s can delete any item, and other members can delete what they or their agents created. Private (**Only me**) docs and folders can only be deleted by their owner (admins cannot see or delete them), and are deleted automatically if you leave the workspace or delete your account. Only empty folders can be deleted. Deleting happens in the app: agents and the CLI cannot delete docs or folders.
 
 <Callout type="warning">
 Deleting a doc also deletes its whole history and cannot be undone.
@@ -75,6 +75,8 @@ multica doc folder create --title "Runbooks"
 
 - `doc edit` replaces text you quote and needs no revision, so it is safe while people are editing. Prefer it for small changes.
 - `doc update` replaces the whole doc. Pass the revision from `doc get` as `--base-revision`. With live co-editing, edits saved since then are merged in unless they changed the same paragraph; without it, any newer save refuses the update. If it is refused, run `doc get` again and redo your change on the current content.
+- `doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all`. Agent runs default to `workspace` so private drafts are not pulled into shared tasks unless explicitly requested.
+- `doc create` and `doc folder create` accept `--visibility workspace|private`. When neither folder nor visibility is specified, agent runs in 1-on-1 chats and private doc discussions default to `private`, while issues, workspace docs, and human calls default to `workspace` (human callers can also switch visibility via `doc move` / `doc folder move --visibility`).
 - `doc history` and `doc restore` read and restore versions. `doc comment list` and `doc comment add` read a doc's discussions and reply in them.
 
 ## Next steps

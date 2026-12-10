@@ -174,3 +174,10 @@ it("reopens a resolved discussion from its header", async () => {
   await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: false }));
   await waitFor(() => expect(onActivate).toHaveBeenCalledWith("c1"));
 });
+
+it("does not clip thread card shadows or focus rings with overflow: hidden at rest", () => {
+  mount({ activeId: "c1" });
+  const thread = screen.getByRole("group", { name: QUOTE });
+  const presenceSlot = thread.parentElement as HTMLElement;
+  expect(presenceSlot.style.overflow).not.toBe("hidden");
+});

@@ -28,11 +28,17 @@ import {
 } from "../utils/comment-body-metrics";
 import { useCommentBodyFoldStore, useCommentComposerStore } from "@multica/core/issues/stores";
 
+type CommentMotionState =
+  | { phase: "expanding"; height: number }
+  | { phase: "collapsing-measure"; height: number }
+  | { phase: "collapsing"; height: number };
+
 /**
- * Smooth max-height expand animation matching `DynamicBlock` (dynamic-block.tsx).
+ * Bidirectional smooth max-height animation matching `DynamicBlock`.
  * Clamps at `clampPx` while collapsed, eases to measured `scrollHeight` on
- * expand, then clears `maxHeight` and `overflow: hidden` once settled so focus
- * rings and floating content are never clipped at rest.
+ * expand (then clears `maxHeight` and `overflow: hidden` at rest so focus rings
+ * and popovers are never clipped), and eases back down from `scrollHeight` to
+ * `clampPx` on collapse.
  */
 function useCommentExpandStyle(
   collapsed: boolean,
@@ -45,32 +51,63 @@ function useCommentExpandStyle(
   onTransitionEnd: (event: TransitionEvent<HTMLDivElement>) => void;
 } {
   const prevCollapsed = useRef(collapsed);
-  const [targetHeight, setTargetHeight] = useState<number | null>(null);
+  const [motionState, setMotionState] = useState<CommentMotionState | null>(null);
 
   useLayoutEffect(() => {
     const wasCollapsed = prevCollapsed.current;
     prevCollapsed.current = collapsed;
-    if (wasCollapsed && !collapsed && !instant && !prefersReducedMotion()) {
-      const fullHeight = innerRef.current?.scrollHeight;
-      if (fullHeight && fullHeight > clampPx) {
-        setTargetHeight(fullHeight);
-        return;
-      }
+    if (instant || prefersReducedMotion() || wasCollapsed === collapsed) {
+      setMotionState(null);
+      return;
     }
-    setTargetHeight(null);
+    const fullHeight = innerRef.current?.scrollHeight;
+    if (!fullHeight || fullHeight <= clampPx) {
+      setMotionState(null);
+      return;
+    }
+    if (wasCollapsed && !collapsed) {
+      setMotionState({ phase: "expanding", height: fullHeight });
+    } else if (!wasCollapsed && collapsed) {
+      setMotionState({ phase: "collapsing-measure", height: fullHeight });
+    }
   }, [collapsed, instant, clampPx, innerRef]);
+
+  useEffect(() => {
+    if (motionState?.phase !== "collapsing-measure") return;
+    // Flush layout so the `collapsing-measure` max-height (`transition: none`)
+    // commits before transitioning to `clampPx`.
+    void innerRef.current?.offsetHeight;
+    const raf = requestAnimationFrame(() => {
+      setMotionState({ phase: "collapsing", height: clampPx });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [motionState?.phase, clampPx, innerRef]);
 
   const onTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && event.propertyName === "max-height") {
-      setTargetHeight(null);
+      setMotionState(null);
     }
   };
 
+  if (motionState?.phase === "collapsing-measure") {
+    return {
+      style: { maxHeight: motionState.height, transition: "none" },
+      animating: true,
+      onTransitionEnd,
+    };
+  }
+  if (motionState?.phase === "collapsing") {
+    return {
+      style: { maxHeight: motionState.height },
+      animating: true,
+      onTransitionEnd,
+    };
+  }
   if (collapsed) {
     return { style: { maxHeight: clampPx }, animating: false, onTransitionEnd };
   }
-  if (targetHeight !== null) {
-    return { style: { maxHeight: targetHeight }, animating: true, onTransitionEnd };
+  if (motionState?.phase === "expanding") {
+    return { style: { maxHeight: motionState.height }, animating: true, onTransitionEnd };
   }
   return { style: undefined, animating: false, onTransitionEnd };
 }

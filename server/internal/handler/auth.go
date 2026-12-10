@@ -86,6 +86,10 @@ type UserResponse struct {
 	OnboardedAt             *string         `json:"onboarded_at"`
 	OnboardingQuestionnaire json.RawMessage `json:"onboarding_questionnaire"`
 	ProfileDescription      string          `json:"profile_description"`
+	GitHubLogin             *string         `json:"github_login"`
+	GitHubNoreplyEmail      *string         `json:"github_noreply_email"`
+	GitName                 *string         `json:"git_name"`
+	GitEmail                *string         `json:"git_email"`
 	// Always serialized (null when unset): clients treat a missing key as
 	// "server cannot track What's new" and suppress the auto-opening card.
 	WhatsNewSeenVersion *string `json:"whats_new_seen_version"`
@@ -122,6 +126,10 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		OnboardedAt:             timestampToPtr(u.OnboardedAt),
 		OnboardingQuestionnaire: json.RawMessage(q),
 		ProfileDescription:      u.ProfileDescription,
+		GitHubLogin:             textToPtr(u.GithubLogin),
+		GitHubNoreplyEmail:      githubNoreplyEmail(u.GithubUserID, u.GithubLogin),
+		GitName:                 textToPtr(u.GitName),
+		GitEmail:                textToPtr(u.GitEmail),
 		WhatsNewSeenVersion:     textToPtr(u.WhatsNewSeenVersion),
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),
@@ -631,6 +639,9 @@ type UpdateMeRequest struct {
 	ProfileDescription *string `json:"profile_description"`
 	// IANA tz to pin; "" clears back to NULL; nil leaves untouched.
 	Timezone *string `json:"timezone"`
+	// Optional Git co-author identity overrides; "" clears back to NULL; nil leaves untouched.
+	GitName  *string `json:"git_name"`
+	GitEmail *string `json:"git_email"`
 }
 
 type GoogleLoginRequest struct {
@@ -989,6 +1000,22 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		params.Timezone = pgtype.Text{String: tz, Valid: true}
+	}
+	if req.GitName != nil {
+		gitName, err := validateGitIdentityName(*req.GitName)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.GitName = pgtype.Text{String: gitName, Valid: true}
+	}
+	if req.GitEmail != nil {
+		gitEmail, err := validateGitIdentityEmail(*req.GitEmail)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.GitEmail = pgtype.Text{String: gitEmail, Valid: true}
 	}
 
 	updatedUser, err := h.Queries.UpdateUser(r.Context(), params)
