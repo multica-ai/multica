@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
@@ -374,9 +376,209 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 	if uid, ok := pr.ResolveTokenForWorkspace(context.Background(), wsALockedFull, wsA); !ok || uid != fx.UserID {
 		t.Fatalf("ResolveTokenForWorkspace(wsA) = (%q, %v), want (%q, true)", uid, ok, fx.UserID)
 	}
+
+	// 10. External MCP comment provenance + persisted MCP call logs (MUL-10961).
+	signTestJWT := func(uid, email string) string {
+		tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"sub":   uid,
+			"email": email,
+			"exp":   time.Now().Add(time.Hour).Unix(),
+		}).SignedString(auth.JWTSecret())
+		if err != nil {
+			t.Fatalf("sign jwt: %v", err)
+		}
+		return tok
+	}
+	ownerJWT := signTestJWT(fx.UserID, "owner@example.test")
+	memberJWT := signTestJWT(memberUser, "member@example.test")
+	createdIssueID := createdIssue["issue"].(map[string]any)["id"].(string)
+
+	namedMCPToken := mintNamedScopedPATDirect(t, fx.UserID, "Claude Code · Alpha", []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, wsA)
+	_, mcpCommentRes, mcpCommentErr := callMCP(namedMCPToken, "/w/"+wsASlug+"/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      20,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "add_comment",
+			"arguments": map[string]any{
+				"issue":           issueIdent,
+				"content":         "External MCP review note",
+				"idempotency_key": "idem-mul-10961",
+			},
+		},
+	})
+	if mcpCommentErr {
+		t.Fatalf("named add_comment failed: %v", mcpCommentRes)
+	}
+	mcpComment := mcpCommentRes["comment"].(map[string]any)
+	mcpCommentID := mcpComment["id"].(string)
+	if mcpComment["actor_source"] != "mcp" || mcpComment["actor_source_label"] != "Claude Code" {
+		t.Fatalf("MCP comment response provenance = (%v, %v), want (mcp, Claude Code)", mcpComment["actor_source"], mcpComment["actor_source_label"])
+	}
+
+	// Trigger an explicit read-only add_comment denial so we can assert it in ?status=failed.
+	_, _, roCommentErr := callMCP(ownerROToken, "/w/"+wsASlug+"/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      21,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "add_comment",
+			"arguments": map[string]any{
+				"issue":   issueIdent,
+				"content": "Should be denied",
+			},
+		},
+	})
+	if !roCommentErr {
+		t.Fatal("expected read-only add_comment to be denied")
+	}
+
+	// Direct REST comment must NEVER accept a client-forged X-Actor-Source: mcp header.
+	restCommentReq := httptest.NewRequest(http.MethodPost, "/api/issues/"+createdIssueID+"/comments", strings.NewReader(`{"content":"Human direct comment"}`))
+	restCommentReq.Header.Set("Authorization", "Bearer "+ownerJWT)
+	restCommentReq.Header.Set("X-Workspace-ID", wsA)
+	restCommentReq.Header.Set("X-Actor-Source", "mcp")
+	restCommentReq.Header.Set("Content-Type", "application/json")
+	restCommentRec := httptest.NewRecorder()
+	router.ServeHTTP(restCommentRec, restCommentReq)
+	if restCommentRec.Code != http.StatusCreated {
+		t.Fatalf("direct REST comment status = %d, want 201 (body: %s)", restCommentRec.Code, restCommentRec.Body.String())
+	}
+	var restComment map[string]any
+	_ = json.Unmarshal(restCommentRec.Body.Bytes(), &restComment)
+	if restComment["actor_source"] != nil || restComment["actor_source_label"] != nil {
+		t.Fatalf("forged REST comment must have nil provenance, got (%v, %v)", restComment["actor_source"], restComment["actor_source_label"])
+	}
+
+	// Timeline endpoint must expose actor_source/actor_source_label on the MCP comment only.
+	tlReq := httptest.NewRequest(http.MethodGet, "/api/issues/"+createdIssueID+"/timeline", nil)
+	tlReq.Header.Set("Authorization", "Bearer "+ownerJWT)
+	tlReq.Header.Set("X-Workspace-ID", wsA)
+	tlRec := httptest.NewRecorder()
+	router.ServeHTTP(tlRec, tlReq)
+	if tlRec.Code != http.StatusOK {
+		t.Fatalf("timeline status = %d, want 200", tlRec.Code)
+	}
+	var tlEntries []map[string]any
+	_ = json.Unmarshal(tlRec.Body.Bytes(), &tlEntries)
+	foundMCPInTimeline := false
+	for _, entry := range tlEntries {
+		if entry["id"] == mcpCommentID {
+			foundMCPInTimeline = true
+			if entry["actor_source"] != "mcp" || entry["actor_source_label"] != "Claude Code" {
+				t.Fatalf("timeline MCP comment provenance = (%v, %v), want (mcp, Claude Code)", entry["actor_source"], entry["actor_source_label"])
+			}
+		}
+		if entry["id"] == restComment["id"] && entry["actor_source"] != nil {
+			t.Fatalf("timeline REST comment unexpectedly had actor_source=%v", entry["actor_source"])
+		}
+	}
+	if !foundMCPInTimeline {
+		t.Fatalf("MCP comment %s missing from timeline", mcpCommentID)
+	}
+
+	// GET /api/mcp/logs returns persisted comment log + denied log for owner, filtered cleanly.
+	logsReq := httptest.NewRequest(http.MethodGet, "/api/mcp/logs?comment_id="+mcpCommentID, nil)
+	logsReq.Header.Set("Authorization", "Bearer "+ownerJWT)
+	logsReq.Header.Set("X-Workspace-ID", wsA)
+	logsRec := httptest.NewRecorder()
+	router.ServeHTTP(logsRec, logsReq)
+	if logsRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/mcp/logs status = %d, want 200 (body: %s)", logsRec.Code, logsRec.Body.String())
+	}
+	var logsResp struct {
+		Logs    []map[string]any `json:"logs"`
+		Clients []string         `json:"clients"`
+	}
+	if err := json.Unmarshal(logsRec.Body.Bytes(), &logsResp); err != nil {
+		t.Fatalf("decode mcp logs: %v", err)
+	}
+	if len(logsResp.Logs) != 1 {
+		t.Fatalf("expected 1 log for comment_id=%s, got %d (%v)", mcpCommentID, len(logsResp.Logs), logsResp.Logs)
+	}
+	logRow := logsResp.Logs[0]
+	if logRow["tool_name"] != "add_comment" || logRow["target_type"] != "comment" || logRow["target_id"] != mcpCommentID || logRow["issue_identifier"] != issueIdent || logRow["status"] != "ok" || logRow["client_name"] != "Claude Code" || logRow["idempotency_key"] != "idem-mul-10961" {
+		t.Fatalf("unexpected mcp_call_log row: %+v", logRow)
+	}
+
+	// Denied write call must appear under ?status=failed.
+	failedLogsReq := httptest.NewRequest(http.MethodGet, "/api/mcp/logs?status=failed", nil)
+	failedLogsReq.Header.Set("Authorization", "Bearer "+ownerJWT)
+	failedLogsReq.Header.Set("X-Workspace-ID", wsA)
+	failedLogsRec := httptest.NewRecorder()
+	router.ServeHTTP(failedLogsRec, failedLogsReq)
+	if failedLogsRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/mcp/logs?status=failed status = %d, want 200", failedLogsRec.Code)
+	}
+	var failedResp struct {
+		Logs []map[string]any `json:"logs"`
+	}
+	_ = json.Unmarshal(failedLogsRec.Body.Bytes(), &failedResp)
+	foundDenied := false
+	for _, row := range failedResp.Logs {
+		if row["status"] == "denied" && row["tool_name"] == "add_comment" {
+			foundDenied = true
+			break
+		}
+	}
+	if !foundDenied {
+		t.Fatalf("expected denied add_comment log in ?status=failed, got %v", failedResp.Logs)
+	}
+
+	// User isolation: another member in wsA sees only their own MCP calls and NEVER owner's logs.
+	otherLogsReq := httptest.NewRequest(http.MethodGet, "/api/mcp/logs", nil)
+	otherLogsReq.Header.Set("Authorization", "Bearer "+memberJWT)
+	otherLogsReq.Header.Set("X-Workspace-ID", wsA)
+	otherLogsRec := httptest.NewRecorder()
+	router.ServeHTTP(otherLogsRec, otherLogsReq)
+	if otherLogsRec.Code != http.StatusOK {
+		t.Fatalf("member GET /api/mcp/logs status = %d, want 200", otherLogsRec.Code)
+	}
+	var otherLogsResp struct {
+		Logs []map[string]any `json:"logs"`
+	}
+	_ = json.Unmarshal(otherLogsRec.Body.Bytes(), &otherLogsResp)
+	for _, row := range otherLogsResp.Logs {
+		if row["user_id"] != memberUser {
+			t.Fatalf("member saw log belonging to user %v, want only %s", row["user_id"], memberUser)
+		}
+		if row["target_id"] == mcpCommentID {
+			t.Fatalf("member saw owner's add_comment log %s", mcpCommentID)
+		}
+	}
+
+	otherCommentLogReq := httptest.NewRequest(http.MethodGet, "/api/mcp/logs?comment_id="+mcpCommentID, nil)
+	otherCommentLogReq.Header.Set("Authorization", "Bearer "+memberJWT)
+	otherCommentLogReq.Header.Set("X-Workspace-ID", wsA)
+	otherCommentLogRec := httptest.NewRecorder()
+	router.ServeHTTP(otherCommentLogRec, otherCommentLogReq)
+	if otherCommentLogRec.Code != http.StatusOK {
+		t.Fatalf("member GET /api/mcp/logs?comment_id status = %d, want 200", otherCommentLogRec.Code)
+	}
+	var otherCommentLogs struct {
+		Logs []map[string]any `json:"logs"`
+	}
+	_ = json.Unmarshal(otherCommentLogRec.Body.Bytes(), &otherCommentLogs)
+	if len(otherCommentLogs.Logs) != 0 {
+		t.Fatalf("member saw %d logs for owner's comment_id, want 0", len(otherCommentLogs.Logs))
+	}
+
+	// MCP-scoped PAT must be rejected (403) on GET /api/mcp/logs.
+	patLogsReq := httptest.NewRequest(http.MethodGet, "/api/mcp/logs", nil)
+	patLogsReq.Header.Set("Authorization", "Bearer "+namedMCPToken)
+	patLogsReq.Header.Set("X-Workspace-ID", wsA)
+	patLogsRec := httptest.NewRecorder()
+	router.ServeHTTP(patLogsRec, patLogsReq)
+	if patLogsRec.Code != http.StatusForbidden {
+		t.Fatalf("MCP-scoped PAT on GET /api/mcp/logs status = %d, want 403", patLogsRec.Code)
+	}
 }
 
 func mintScopedPATDirect(t *testing.T, userID string, scopes []string, workspaceID string) string {
+	return mintNamedScopedPATDirect(t, userID, "mcp-test-"+uuid.NewString()[:8], scopes, workspaceID)
+}
+
+func mintNamedScopedPATDirect(t *testing.T, userID string, name string, scopes []string, workspaceID string) string {
 	t.Helper()
 	raw, err := auth.GeneratePATToken()
 	if err != nil {
@@ -388,7 +590,7 @@ func mintScopedPATDirect(t *testing.T, userID string, scopes []string, workspace
 	}
 	params := db.CreatePersonalAccessTokenParams{
 		UserID:      parseUUID(userID),
-		Name:        "mcp-test-" + uuid.NewString()[:8],
+		Name:        name,
 		TokenHash:   auth.HashToken(raw),
 		TokenPrefix: prefix,
 		Scopes:      scopes,

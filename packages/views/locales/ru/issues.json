@@ -994,7 +994,14 @@
     },
     "sending": "Отправка...",
     "retry_send": "Повторить",
-    "discard_failed": "Удалить"
+    "discard_failed": "Удалить",
+    "mcp_source": {
+      "badge": "через MCP",
+      "badge_with_client": "через MCP · {{client}}",
+      "tooltip_title": "Опубликовано через внешний MCP",
+      "tooltip_client": "Клиент: {{client}}",
+      "tooltip_view_log": "Открыть журнал MCP"
+    }
   },
   "reply": {
     "recipients_changed": "Адресат ответа изменился. Проверьте получателей перед повторной отправкой.",

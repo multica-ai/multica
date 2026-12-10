@@ -35,8 +35,17 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
-import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
+import { useOptionalNavigation } from "../../navigation";
+import {
+  SettingsCard,
+  SettingsSection,
+  SettingsTab,
+  SettingsViewTabs,
+} from "./settings-layout";
+import { MulticaMcpLogs } from "./multica-mcp-logs";
 import { isMcpOnlyToken } from "./tokens-tab";
+
+type McpSettingsView = "connect" | "logs";
 
 type ClientTab = "claude" | "codex" | "cursor" | "claude_ai" | "cli" | "http";
 type McpAccess = "rw" | "ro";
@@ -220,7 +229,47 @@ export function MulticaMcpTab() {
   const { t } = useT("settings");
   const locale = useLocale();
   const workspace = useCurrentWorkspace();
+  const navigation = useOptionalNavigation();
   const { data: workspaces = [] } = useQuery(workspaceListOptions());
+
+  const urlView: McpSettingsView =
+    navigation?.searchParams.get("view") === "logs" ? "logs" : "connect";
+  const urlFocusedComment = navigation?.searchParams.get("comment") ?? null;
+  const [localView, setLocalView] = useState<McpSettingsView>(urlView);
+  const [localFocusedComment, setLocalFocusedComment] = useState<string | null>(
+    urlFocusedComment,
+  );
+  const activeView: McpSettingsView = navigation ? urlView : localView;
+  const focusedCommentId: string | null = navigation
+    ? urlFocusedComment
+    : localFocusedComment;
+
+  const setActiveView = useCallback(
+    (next: McpSettingsView) => {
+      setLocalView(next);
+      if (next !== "logs") setLocalFocusedComment(null);
+      if (!navigation) return;
+      const params = new URLSearchParams(navigation.searchParams);
+      if (next === "logs") {
+        params.set("view", "logs");
+      } else {
+        params.delete("view");
+        params.delete("comment");
+      }
+      const qs = params.toString();
+      navigation.replace(qs ? `${navigation.pathname}?${qs}` : navigation.pathname);
+    },
+    [navigation],
+  );
+
+  const clearFocusedComment = useCallback(() => {
+    setLocalFocusedComment(null);
+    if (!navigation) return;
+    const params = new URLSearchParams(navigation.searchParams);
+    params.delete("comment");
+    const qs = params.toString();
+    navigation.replace(qs ? `${navigation.pathname}?${qs}` : navigation.pathname);
+  }, [navigation]);
 
   const [client, setClient] = useState<ClientTab>("claude");
   const [showStaticFallback, setShowStaticFallback] = useState(false);
@@ -411,6 +460,32 @@ export function MulticaMcpTab() {
       description={t(($) => $.multica_mcp.description)}
       scope={workspace ? "workspace-only" : "account"}
     >
+      {workspace ? (
+        <SettingsViewTabs
+          label={t(($) => $.page.tabs.multica_mcp)}
+          items={[
+            {
+              value: "connect",
+              label: t(($) => $.multica_mcp.views.connect),
+              count: loading ? undefined : connections.length,
+            },
+            {
+              value: "logs",
+              label: t(($) => $.multica_mcp.views.logs),
+            },
+          ]}
+          value={activeView}
+          onChange={setActiveView}
+        />
+      ) : null}
+
+      {activeView === "logs" && workspace ? (
+        <MulticaMcpLogs
+          focusedCommentId={focusedCommentId}
+          onClearFocusedComment={clearFocusedComment}
+        />
+      ) : (
+        <>
       <SettingsSection
         title={t(($) => $.multica_mcp.connect_title)}
         description={t(($) => $.multica_mcp.connect_description)}
@@ -716,6 +791,8 @@ export function MulticaMcpTab() {
           )}
         </SettingsCard>
       </SettingsSection>
+        </>
+      )}
 
       <AlertDialog
         open={confirmDisconnect !== null}

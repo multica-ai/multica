@@ -46,8 +46,11 @@ type TimelineEntry struct {
 	CommentType *string `json:"comment_type,omitempty"`
 	// Set only on comments produced by a quick action run. Unforgeable: there
 	// is no request field for it on the generic comment endpoint.
-	QuickActionID  *string              `json:"quick_action_id,omitempty"`
-	Reactions      []ReactionResponse   `json:"reactions,omitempty"`
+	QuickActionID *string `json:"quick_action_id,omitempty"`
+	// Server-stamped external write source (e.g. "mcp") and client label snapshot.
+	ActorSource      *string              `json:"actor_source,omitempty"`
+	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
+	Reactions        []ReactionResponse   `json:"reactions,omitempty"`
 	Attachments    []AttachmentResponse `json:"attachments,omitempty"`
 	ResolvedAt     *string              `json:"resolved_at,omitempty"`
 	ResolvedByType *string              `json:"resolved_by_type,omitempty"`
@@ -333,9 +336,11 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			ActorType:      c.AuthorType,
 			ActorID:        uuidToString(c.AuthorID),
 			Content:        &content,
-			CommentType:    &commentType,
-			QuickActionID:  uuidToPtr(c.QuickActionID),
-			ParentID:       uuidToPtr(c.ParentID),
+			CommentType:      &commentType,
+			QuickActionID:    uuidToPtr(c.QuickActionID),
+			ActorSource:      textToPtr(c.ActorSource),
+			ActorSourceLabel: textToPtr(c.ActorSourceLabel),
+			ParentID:         uuidToPtr(c.ParentID),
 			CreatedAt:      timestampToString(c.CreatedAt),
 			UpdatedAt:      &updatedAt,
 			Revision:       c.Revision,

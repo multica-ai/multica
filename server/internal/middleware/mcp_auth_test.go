@@ -17,7 +17,7 @@ func TestAuth_RejectsMCPScopedPATOnRESTAPI(t *testing.T) {
 
 	rdb, mock := redismock.NewClientMock()
 	cache := auth.NewPATCache(rdb)
-	mock.ExpectGet("mul:auth:pat:v3:" + hash).SetVal(`{"u":"user-1","p":"mul_mcp_only","s":["mcp:read"]}`)
+	mock.ExpectGet("mul:auth:pat:v4:" + hash).SetVal(`{"u":"user-1","p":"mul_mcp_only","s":["mcp:read"]}`)
 
 	called := false
 	h := Auth(nil, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +44,7 @@ func TestDaemonAuth_RejectsMCPScopedPAT(t *testing.T) {
 
 	rdb, mock := redismock.NewClientMock()
 	cache := auth.NewPATCache(rdb)
-	mock.ExpectGet("mul:auth:pat:v3:" + hash).SetVal(`{"u":"user-1","p":"mul_mcp_only","s":["mcp:read","mcp:write"]}`)
+	mock.ExpectGet("mul:auth:pat:v4:" + hash).SetVal(`{"u":"user-1","p":"mul_mcp_only","s":["mcp:read","mcp:write"]}`)
 
 	called := false
 	h := DaemonAuth(nil, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +71,7 @@ func TestDaemonAuth_AttachesWorkspaceBoundPATContext(t *testing.T) {
 
 	rdb, mock := redismock.NewClientMock()
 	cache := auth.NewPATCache(rdb)
-	mock.ExpectGet("mul:auth:pat:v3:" + hash).SetVal(`{"u":"user-1","p":"mul_full_ws_","s":["full"],"w":"ws-locked"}`)
+	mock.ExpectGet("mul:auth:pat:v4:" + hash).SetVal(`{"u":"user-1","p":"mul_full_ws_","s":["full"],"w":"ws-locked"}`)
 
 	var gotPAT PATAuth
 	var hasPAT bool
@@ -132,7 +132,7 @@ func TestMCPAuth_EnforcesPATOnlyAndStampsMCPActorSource(t *testing.T) {
 		hash := auth.HashToken(rawToken)
 		rdb, mock := redismock.NewClientMock()
 		cache := auth.NewPATCache(rdb)
-		mock.ExpectGet("mul:auth:pat:v3:" + hash).SetVal(`{"u":"user-42","p":"mul_valid_mc","s":["mcp:read"],"w":"ws-9"}`)
+		mock.ExpectGet("mul:auth:pat:v4:" + hash).SetVal(`{"u":"user-42","p":"mul_valid_mc","s":["mcp:read"],"w":"ws-9"}`)
 
 		var gotActorSource, gotUserID, gotAgentID string
 		var gotPAT PATAuth

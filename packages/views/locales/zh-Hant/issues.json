@@ -911,7 +911,14 @@
     },
     "sending": "傳送中...",
     "retry_send": "重試",
-    "discard_failed": "捨棄"
+    "discard_failed": "捨棄",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "透過外部 MCP 寫入",
+      "tooltip_client": "用戶端：{{client}}",
+      "tooltip_view_log": "檢視對應 MCP 日誌"
+    }
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",

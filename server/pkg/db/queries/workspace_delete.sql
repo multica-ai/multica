@@ -888,3 +888,7 @@ WITH
     )
 DELETE FROM mcp_oauth_grant
 WHERE mcp_oauth_grant.workspace_id = $1;
+
+-- name: DeleteWorkspaceMCPCallLogs :exec
+DELETE FROM mcp_call_log
+WHERE workspace_id = $1;

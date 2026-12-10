@@ -939,7 +939,14 @@
     },
     "sending": "Enviando...",
     "retry_send": "Tentar novamente",
-    "discard_failed": "Descartar"
+    "discard_failed": "Descartar",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "Publicado via MCP externo",
+      "tooltip_client": "Cliente: {{client}}",
+      "tooltip_view_log": "Ver log MCP"
+    }
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",

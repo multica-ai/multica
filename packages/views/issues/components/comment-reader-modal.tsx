@@ -37,6 +37,7 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { estimateCommentMetrics } from "../utils/comment-body-metrics";
 import { FindBar } from "./find-bar";
+import { CommentMcpBadge } from "./comment-mcp-badge";
 import type { AnnotationComposerSlot } from "./annotation-composer";
 import { useCommentAnnotations } from "./use-comment-annotations";
 
@@ -339,6 +340,7 @@ export function CommentReaderModal({
                 size="sm"
               />
               <span className="shrink-0 text-body font-medium">{actorName}</span>
+              <CommentMcpBadge entry={activeEntry} currentUserId={currentUserId} />
               {metaSummary && (
                 <span className="min-w-0 truncate text-caption text-muted-foreground max-sm:hidden">
                   {metaSummary}

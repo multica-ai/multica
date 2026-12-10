@@ -2482,6 +2482,64 @@
     "auth_type": {
       "oauth": "OAuth 2.1",
       "pat": "Token estático"
+    },
+    "views": {
+      "connect": "Conexões",
+      "logs": "Logs"
+    },
+    "logs": {
+      "filter_label": "Filtrar logs MCP",
+      "filters": {
+        "all": "Todos",
+        "write": "Escritas",
+        "failed": "Falhas"
+      },
+      "client_filter_label": "Filtrar por cliente",
+      "all_clients": "Todos os clientes",
+      "refresh": "Atualizar",
+      "retry": "Tentar novamente",
+      "load_more": "Carregar mais",
+      "empty": "Nenhuma chamada MCP externa registrada neste workspace ainda.",
+      "load_failed": "Não foi possível carregar os logs MCP. Tente novamente.",
+      "unknown_client": "MCP externo",
+      "focused_comment_notice": "Exibindo log MCP do comentário #{{id}}",
+      "show_all": "Mostrar todos",
+      "target_comment": "Comentário",
+      "target_comment_suffix": "· Comentário",
+      "kind": {
+        "read": "Leitura",
+        "write": "Escrita"
+      },
+      "status": {
+        "ok": "Sucesso",
+        "error": "Falha",
+        "denied": "Negado"
+      },
+      "detail": {
+        "client": "Cliente e credencial",
+        "status": "Status e duração",
+        "target": "Destino",
+        "idempotency_key": "Chave de idempotência",
+        "error": "Erro",
+        "summary": "Resumo",
+        "comment_summary": "Trecho do comentário"
+      },
+      "tools": {
+        "list_workspaces": "Listar workspaces",
+        "search": "Pesquisar",
+        "get_project_context": "Obter contexto do projeto",
+        "list_issues": "Listar tarefas",
+        "get_issue": "Obter tarefa",
+        "list_docs": "Listar documentos",
+        "get_doc": "Obter documento",
+        "list_agents_and_squads": "Listar agentes e squads",
+        "create_issue": "Criar tarefa",
+        "update_issue": "Atualizar tarefa",
+        "add_comment": "Adicionar comentário",
+        "create_doc": "Criar documento",
+        "edit_doc": "Editar documento"
+      },
+      "duration_ms": "{{ms}}ms"
     }
   }
 }

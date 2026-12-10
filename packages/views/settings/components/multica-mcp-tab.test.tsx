@@ -8,6 +8,7 @@ const apiMocks = vi.hoisted(() => ({
   getBaseUrl: vi.fn(() => "https://api.multica.ai"),
   listMcpOAuthGrants: vi.fn(),
   revokeMcpOAuthGrant: vi.fn(),
+  listMcpCallLogs: vi.fn(),
   listPersonalAccessTokens: vi.fn(),
   createPersonalAccessToken: vi.fn(),
   revokePersonalAccessToken: vi.fn(),
@@ -17,8 +18,21 @@ vi.mock("@multica/core/api", () => ({
   api: apiMocks,
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+  };
+});
+
+vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+  useOptionalNavigation: () => null,
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -56,6 +70,11 @@ describe("MulticaMcpTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.getBaseUrl.mockReturnValue("https://api.multica.ai");
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [],
+      clients: [],
+      has_more: false,
+    });
     apiMocks.listMcpOAuthGrants.mockResolvedValue([
       {
         id: "grant-cursor",
@@ -211,6 +230,88 @@ describe("MulticaMcpTab", () => {
       expect(apiMocks.revokePersonalAccessToken).toHaveBeenCalledWith(
         "tok-existing-mcp",
       );
+    });
+  });
+
+  it("switches to the Logs view, filters writes/failures, and expands comment log details", async () => {
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [
+        {
+          id: "log-1",
+          workspace_id: "ws-1",
+          user_id: "u-1",
+          auth_type: "pat",
+          token_name: "Claude Code · Acme",
+          token_prefix: "mul_9f2a",
+          client_name: "Claude Code",
+          tool_name: "add_comment",
+          action_kind: "write",
+          status: "ok",
+          duration_ms: 42,
+          target_type: "comment",
+          target_id: "comment-uuid-1",
+          issue_id: "issue-uuid-1",
+          issue_identifier: "ACM-42",
+          summary: "Posted from Claude Code via MCP",
+          idempotency_key: "idem-1",
+          created_at: "2026-04-10T10:00:00Z",
+        },
+        {
+          id: "log-2",
+          workspace_id: "ws-1",
+          user_id: "u-1",
+          auth_type: "pat",
+          token_name: "Cursor · Acme",
+          token_prefix: "mul_ro01",
+          client_name: "Cursor",
+          tool_name: "add_comment",
+          action_kind: "write",
+          status: "denied",
+          error_message: 'tool "add_comment" requires mcp:write scope; this token is read-only',
+          duration_ms: 3,
+          target_type: "comment",
+          issue_identifier: "ACM-42",
+          created_at: "2026-04-10T09:50:00Z",
+        },
+      ],
+      clients: ["Claude Code · Acme", "Cursor · Acme"],
+      has_more: false,
+    });
+
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+
+    expect(await screen.findByText("Posted from Claude Code via MCP")).toBeInTheDocument();
+    expect(
+      screen.getByText(/requires mcp:write scope; this token is read-only/),
+    ).toBeInTheDocument();
+
+    const targetLinks = screen.getAllByRole("link", { name: /ACM-42/ });
+    expect(targetLinks[0]).toHaveAttribute("href", "/acme/issues/ACM-42#comment-comment-uuid-1");
+
+    // Expand the first log row and verify idempotency key & token prefix details appear.
+    fireEvent.click(screen.getByText("Posted from Claude Code via MCP"));
+    expect(screen.getByText("idem-1")).toBeInTheDocument();
+    expect(screen.getByText("mul_9f2a…")).toBeInTheDocument();
+
+    // Filter by Writes and verify API receives action="write".
+    fireEvent.click(screen.getByRole("button", { name: "Writes" }));
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        action: "write",
+      });
+    });
+
+    // Filter by Failed and verify API receives status="failed".
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        status: "failed",
+      });
     });
   });
 });
