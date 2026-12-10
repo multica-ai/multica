@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794/795/796/797/798/799/800/801/802/803/804/805/806
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -32,6 +32,7 @@
 --   783_issue_origin_sharecrm_chat / 784_issue_origin_sharecrm_chat_validate
 --   786_issue_origin_sharecrm_chat / 787_issue_origin_sharecrm_chat_validate
 --   791_issue_origin_sharecrm_chat / 792_issue_origin_sharecrm_chat_validate
+--   795_issue_origin_sharecrm_chat / 796_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -113,9 +114,11 @@
 -- 783_issue_origin_sharecrm_chat /
 -- 784_issue_origin_sharecrm_chat_validate,
 -- 786_issue_origin_sharecrm_chat /
--- 787_issue_origin_sharecrm_chat_validate, or
+-- 787_issue_origin_sharecrm_chat_validate,
 -- 791_issue_origin_sharecrm_chat /
--- 792_issue_origin_sharecrm_chat_validate.
+-- 792_issue_origin_sharecrm_chat_validate, or
+-- 795_issue_origin_sharecrm_chat /
+-- 796_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
 -- this file, and it still runs 732-778 plus 779_comment_pinned_at,
 -- 780_comment_issue_pinned_idx, 781_comment_pinned_at_validate,
@@ -126,10 +129,16 @@
 -- 788_issue_notify_cursor_workspace_idx,
 -- 789_agent_task_queue_agent_active_index,
 -- 790_agent_task_queue_status_statistics, 791_doc_visibility,
--- 792_doc_owner_idx, 793_doc_folder_owner_idx, and
--- 794_user_git_identity: the ledger key is the whole
+-- 792_doc_owner_idx, 793_doc_folder_owner_idx,
+-- 794_user_git_identity, 795_personal_access_token_scopes,
+-- 796_mcp_oauth_tables, 797_mcp_oauth_token_hash_idx,
+-- 798_mcp_oauth_token_grant_idx, 799_mcp_oauth_grant_user_idx,
+-- 800_mcp_oauth_grant_workspace_idx, 801_mcp_oauth_token_workspace_idx,
+-- 802_mcp_oauth_auth_code_expires_idx, 803_comment_actor_source,
+-- 804_mcp_call_log, 805_mcp_call_log_ws_user_created_idx, and
+-- 806_mcp_call_log_created_at_idx: the ledger key is the whole
 -- filename, not the numeric prefix. The retired 779/780, 781/782, 782/783,
--- 783/784, 786/787, and 791/792 ShareCRM files are not on disk, so they do not run
+-- 783/784, 786/787, 791/792, and 795/796 ShareCRM files are not on disk, so they do not run
 -- again.
 -- 782_doc_position adds doc.position and doc_folder.position.
 -- 783_project_folder_parent adds project_folder.parent_id.
@@ -143,14 +152,22 @@
 -- agent_task_queue. 791_doc_visibility adds doc and doc_folder visibility
 -- and owner_id. 792 builds doc_owner_private_idx. 793 builds
 -- doc_folder_owner_private_idx. 794 records user GitHub and git identity
--- columns. Those filenames are not this pair, and they are not
+-- columns. 795_personal_access_token_scopes adds optional token scopes and
+-- workspace_id. 796_mcp_oauth_tables creates the MCP OAuth client, code,
+-- grant, and token tables. 797-802 build their token, grant, and auth-code
+-- indexes. 803_comment_actor_source adds comment.actor_source and
+-- actor_source_label. 804_mcp_call_log records MCP tool calls. 805 builds
+-- idx_mcp_call_log_ws_user_created. 806 builds idx_mcp_call_log_created_at.
+-- Those filenames are not this pair, and they are not
 -- 786_issue_origin_sharecrm_chat /
--- 787_issue_origin_sharecrm_chat_validate or
+-- 787_issue_origin_sharecrm_chat_validate,
 -- 791_issue_origin_sharecrm_chat /
--- 792_issue_origin_sharecrm_chat_validate.
+-- 792_issue_origin_sharecrm_chat_validate, or
+-- 795_issue_origin_sharecrm_chat /
+-- 796_issue_origin_sharecrm_chat_validate.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 796 validates.
+-- catalog swap. Migration 808 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the
