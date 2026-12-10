@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
@@ -418,6 +421,55 @@ func TestTurnSettlement_ActiveWorkGating(t *testing.T) {
 		}
 	})
 
+	t.Run("sweeper confirms an idle replica answer on primary and waits on check errors", func(t *testing.T) {
+		issueID := fx.f.Issue(t, "lagging replica")
+		t.Cleanup(func() {
+			cleanupInboxForIssue(t, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+		})
+		addTestSubscriber(t, issueID, "member", userID, "manual")
+
+		running := fx.f.Task(t, fx.workerB, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running",
+		})
+		taskA := fx.f.Task(t, fx.workerA, testutil.Cols{
+			"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "completed",
+		})
+		commentA := fx.f.Comment(t, issueID, "handing off", testutil.Cols{
+			"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskA,
+		})
+		publishAgentCommentEvent(bus, issueID, commentA, fx.workerA, "handing off", "comment", &taskA)
+		publishTaskCompletedEvent(bus, issueID, fx.workerA, taskA)
+
+		sweep := func(replica fakeReplica) {
+			t.Helper()
+			reads := dbreader.New(db.New(testPool), replica, nil)
+			if _, err := sweepPendingIssueNotifications(context.Background(), testPool, db.New(testPool), reads, bus, time.Now()); err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+		}
+
+		// The replica has not seen the running task yet; primary has.
+		sweep(fakeReplica{})
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
+			t.Fatalf("a lagging replica must not settle a busy issue, got %d", got)
+		}
+
+		// The work is done, but the check fails on the replica without a
+		// primary fallback (statement timeout): wait for the next sweep.
+		_, _ = testPool.Exec(context.Background(), `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, running)
+		sweep(fakeReplica{err: &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"}})
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
+			t.Fatalf("a failed active-work check must not settle, got %d", got)
+		}
+
+		sweep(fakeReplica{})
+		if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
+			t.Fatalf("idle on replica and primary must settle once, got %d", got)
+		}
+	})
+
 	t.Run("max-silence 60m sweeper force-settles even with active task", func(t *testing.T) {
 		issueID := fx.f.Issue(t, "max silence fallback")
 		t.Cleanup(func() {
@@ -738,4 +790,36 @@ func TestTurnSettlement_CursorDoesNotFallBackOrRegress(t *testing.T) {
 			t.Fatalf("stale C1 must not be delivered after newer C2 settled, got %d", got)
 		}
 	})
+}
+
+// fakeReplica stands in for a read replica: every query answers with one fixed
+// IssueHasActiveWork result (false by default, like a replica that has not yet
+// seen new work) or with err.
+type fakeReplica struct {
+	active bool
+	err    error
+}
+
+func (r fakeReplica) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("fakeReplica: unexpected Exec")
+}
+
+func (r fakeReplica) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("fakeReplica: unexpected Query")
+}
+
+func (r fakeReplica) QueryRow(context.Context, string, ...any) pgx.Row { return fakeReplicaRow(r) }
+
+func (r fakeReplica) Begin(context.Context) (pgx.Tx, error) {
+	return nil, errors.New("fakeReplica: unexpected Begin")
+}
+
+type fakeReplicaRow fakeReplica
+
+func (r fakeReplicaRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	*dest[0].(*bool) = r.active
+	return nil
 }

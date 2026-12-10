@@ -147,16 +147,19 @@ func settleCompletedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Qu
 		IssueID:       issueUUID,
 		ExcludeTaskID: taskUUID,
 	})
-	if err != nil {
-		slog.Warn("turn settlement: active-work check failed; settling",
+	switch {
+	case err != nil:
+		// Settling blind could deliver a handoff as the final report; leave
+		// the turn pending for the sweeper. The unread dot stays fail-open.
+		slog.Warn("turn settlement: active-work check failed; leaving turn pending",
 			"issue_id", issueID, "error", err)
-	} else if active {
+	case active:
 		return
-	}
-
-	if _, err := trySettleIssueTurn(ctx, pool, queries, bus, e.WorkspaceID, issueUUID, completedTask); err != nil {
-		slog.Warn("turn settlement: settle completed task failed",
-			"issue_id", issueID, "error", err)
+	default:
+		if _, err := trySettleIssueTurn(ctx, pool, queries, bus, e.WorkspaceID, issueUUID, completedTask); err != nil {
+			slog.Warn("turn settlement: settle completed task failed",
+				"issue_id", issueID, "error", err)
+		}
 	}
 	markIssueUnreadForCompletedRun(ctx, bus, queries, e, issueUUID, completedTask, taskUUID)
 }

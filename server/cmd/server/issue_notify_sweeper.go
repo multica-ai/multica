@@ -22,8 +22,7 @@ const (
 // autonomous work has ended without a completion event (for example an expired
 // or disabled wakeup) or whose turn has stayed quiet past turnSilenceMaxAge
 // (60m max-silence guarantee, MUL-10815). It runs as the issue_notify_sweep
-// scheduler job. The active-work check reads the replica: a stale answer only
-// moves a settlement to the next sweep (MUL-10967).
+// scheduler job (MUL-10967).
 func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, reads *dbreader.Selector, bus *events.Bus, now time.Time) (int, error) {
 	cutoff := now.Add(-turnSilenceMaxAge)
 	settledCount := 0
@@ -52,17 +51,8 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 			afterIssueID = row.IssueID
 
 			overdue := row.PendingSince.Valid && !row.PendingSince.Time.After(cutoff)
-			if !overdue {
-				active, err := dbreader.Read(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency,
-					func(ctx context.Context, q *db.Queries) (bool, error) {
-						return q.IssueHasActiveWork(ctx, db.IssueHasActiveWorkParams{IssueID: row.IssueID})
-					})
-				if err != nil {
-					slog.Warn("issue notify sweep: active-work check failed; settling",
-						"issue_id", util.UUIDToString(row.IssueID), "error", err)
-				} else if active {
-					continue
-				}
+			if !overdue && issueMayHaveActiveWork(ctx, queries, reads, row.IssueID) {
+				continue
 			}
 
 			wsID := util.UUIDToString(row.WorkspaceID)
@@ -82,4 +72,27 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 		}
 	}
 	return settledCount, nil
+}
+
+// issueMayHaveActiveWork reports whether a pending turn must keep waiting. The
+// replica screens out the issues that are still busy; an issue it reports idle
+// is confirmed on primary before settling, because a lagging replica can miss
+// work queued moments ago and a settled report cannot be taken back. A failed
+// check also keeps the turn waiting: the next sweep retries it, and the
+// max-silence fallback still delivers it.
+func issueMayHaveActiveWork(ctx context.Context, primary *db.Queries, reads *dbreader.Selector, issueID pgtype.UUID) bool {
+	params := db.IssueHasActiveWorkParams{IssueID: issueID}
+	active, err := dbreader.Read(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) (bool, error) {
+			return q.IssueHasActiveWork(ctx, params)
+		})
+	if err == nil && !active {
+		active, err = primary.IssueHasActiveWork(ctx, params)
+	}
+	if err != nil {
+		slog.Warn("issue notify sweep: active-work check failed; retrying next sweep",
+			"issue_id", util.UUIDToString(issueID), "error", err)
+		return true
+	}
+	return active
 }
