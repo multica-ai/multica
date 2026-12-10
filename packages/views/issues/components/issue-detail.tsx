@@ -1817,11 +1817,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment, scrollContainerEl],
   );
+  // The page stays mounted when the Inbox switches issues; an anchor from
+  // the previous issue must not carry over.
+  useLayoutEffect(() => { pendingResolveAnchorRef.current = null; }, [id]);
   useLayoutEffect(() => {
     const pending = pendingResolveAnchorRef.current;
     if (!pending || !scrollContainerEl) return;
-    // A failed mutation rolls back and never renders the new state; drop the
-    // anchor rather than jump on some later, unrelated resolve change.
+    // The optimistic update normally renders the new state within a frame or
+    // two. If it never lands (the comment was deleted meanwhile, say), drop
+    // the anchor rather than jump on some later, unrelated resolve change.
     if (Date.now() - pending.at > RESOLVE_ANCHOR_TTL_MS) { pendingResolveAnchorRef.current = null; return; }
     const entry = displayTimeline.find((e) => e.id === pending.commentId);
     if (!entry || !!entry.resolved_at !== pending.resolved) return;
