@@ -264,6 +264,15 @@ describe("SettingsPage scroll restoration", () => {
     expect(labels.getAttribute("data-tab-scroll-root")).toBe("settings:labels:");
     expect(labels.scrollTop).toBe(0);
   });
+
+  it("reserves symmetrical scrollbar gutters so switching between long and short tab views does not jump page width", () => {
+    renderWithI18n(<SettingsPage />);
+
+    const scrollRoot = screen
+      .getByText("AccountTab")
+      .closest<HTMLElement>("[data-tab-scroll-root]")!;
+    expect(scrollRoot.className).toContain("[scrollbar-gutter:stable_both-edges]");
+  });
 });
 
 describe("SettingsPage Plugin feature flag", () => {
