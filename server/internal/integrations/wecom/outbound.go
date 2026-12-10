@@ -1103,6 +1103,10 @@ func (o *Outbound) memberBindingFor(ctx context.Context, item map[string]any, wo
 func (o *Outbound) defaultChannelBinding(ctx context.Context, workspaceID, recipientID pgtype.UUID) (db.ChannelUserBinding, bool) {
 	workspace, err := o.q.GetWorkspace(ctx, workspaceID)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			o.logger.WarnContext(ctx, "wecom outbound: default bot workspace lookup failed",
+				"error", err, "workspace_id", uuidStringPub(workspaceID))
+		}
 		return db.ChannelUserBinding{}, false
 	}
 	installationID, ok := defaultChannelInstallationID(workspace.Settings, channelTypeWecom)
@@ -1113,7 +1117,15 @@ func (o *Outbound) defaultChannelBinding(ctx context.Context, workspaceID, recip
 		ID:          installationID,
 		ChannelType: channelTypeWecom,
 	})
-	if err != nil || installation.Status != string(InstallationActive) || installation.WorkspaceID != workspaceID {
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			o.logger.WarnContext(ctx, "wecom outbound: default bot installation lookup failed",
+				"error", err, "workspace_id", uuidStringPub(workspaceID),
+				"installation_id", uuidStringPub(installationID))
+		}
+		return db.ChannelUserBinding{}, false
+	}
+	if installation.Status != string(InstallationActive) || installation.WorkspaceID != workspaceID {
 		return db.ChannelUserBinding{}, false
 	}
 	binding, err := o.q.FindChannelBindingForMemberOnAgentInstallation(ctx, db.FindChannelBindingForMemberOnAgentInstallationParams{
@@ -1123,19 +1135,26 @@ func (o *Outbound) defaultChannelBinding(ctx context.Context, workspaceID, recip
 		AgentID:       installation.AgentID,
 	})
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			o.logger.WarnContext(ctx, "wecom outbound: default bot member binding lookup failed",
+				"error", err, "workspace_id", uuidStringPub(workspaceID),
+				"installation_id", uuidStringPub(installationID))
+		}
 		return db.ChannelUserBinding{}, false
 	}
 	return binding, true
 }
 
 func defaultChannelInstallationID(settings []byte, channelType string) (pgtype.UUID, bool) {
-	var stored struct {
-		Installations map[string]string `json:"default_channel_installation_ids"`
-	}
+	var stored map[string]json.RawMessage
 	if len(settings) == 0 || json.Unmarshal(settings, &stored) != nil {
 		return pgtype.UUID{}, false
 	}
-	raw := strings.TrimSpace(stored.Installations[channelType])
+	var installations map[string]string
+	if json.Unmarshal(stored[defaultChannelInstallationIDsSetting], &installations) != nil {
+		return pgtype.UUID{}, false
+	}
+	raw := strings.TrimSpace(installations[channelType])
 	if raw == "" {
 		return pgtype.UUID{}, false
 	}
