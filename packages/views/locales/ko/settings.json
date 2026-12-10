@@ -2407,16 +2407,17 @@
     "toast_failed": "프로젝트에 참여하지 못했습니다."
   },
   "multica_mcp": {
-    "description": "Claude Code, Codex, Cursor 또는 기타 MCP 클라이언트를 이 워크스페이스에 연결합니다.",
+    "description": "모든 MCP 클라이언트(OpenCode, Claude Code, Codex, Cursor, Claude.ai 등)를 이 워크스페이스에 연결합니다.",
     "connect_title": "연결",
     "connected_title": "연결된 클라이언트",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "일반 JSON"
     },
     "access_label": "권한",
     "access": {
@@ -2453,7 +2454,8 @@
       "codex": "~/.codex/config.toml에 붙여넣고 연결 시 브라우저에서 승인하세요.",
       "cursor": "Cursor에 추가하거나 mcp.json에 넣은 뒤 브라우저에서 승인하세요.",
       "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector에 이 URL을 붙여넣으세요.",
-      "http": "MCP OAuth 2.1 자동 탐색을 지원하는 모든 클라이언트에서 사용할 수 있습니다."
+      "http": "MCP OAuth 2.1 자동 탐색을 지원하는 모든 클라이언트에서 사용할 수 있습니다.",
+      "json": "OpenCode, Windsurf, Cline, Cursor, Claude Desktop 등 표준 mcpServers JSON을 지원하는 클라이언트에서 사용할 수 있습니다."
     },
     "static_fallback_toggle": "브라우저가 없는 환경인가요? 정적 토큰 사용",
     "static_fallback_note": "스크립트 또는 비대화형 클라이언트를 위해 워크스페이스 한정 정적 Bearer 토큰을 생성합니다.",
@@ -2500,7 +2502,8 @@
         "idempotency_key": "멱등성 키",
         "error": "오류",
         "summary": "요약",
-        "comment_summary": "댓글 요약"
+        "comment_summary": "댓글 요약",
+        "caller": "호출자"
       },
       "tools": {
         "list_workspaces": "워크스페이스 목록",
@@ -2515,9 +2518,19 @@
         "update_issue": "이슈 업데이트",
         "add_comment": "댓글 작성",
         "create_doc": "문서 생성",
-        "edit_doc": "문서 편집"
+        "edit_doc": "문서 편집",
+        "resources_read": "리소스 읽기",
+        "resources_list": "리소스 목록"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "조회 범위",
+      "scope_me": "내 기록",
+      "scope_workspace": "워크스페이스 전체"
+    },
+    "endpoint_title": "MCP 서버 엔드포인트",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · 키 불필요",
+    "endpoint_hint": "표준 MCP OAuth 2.1을 지원하는 모든 클라이언트(OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline 등)에 이 URL을 입력하면 브라우저에서 바로 승인할 수 있습니다.",
+    "quick_setup_title": "클라이언트 빠른 설정"
   }
 }

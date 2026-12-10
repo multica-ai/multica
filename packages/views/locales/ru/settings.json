@@ -2473,16 +2473,17 @@
     "toast_failed": "Не удалось присоединиться к проекту."
   },
   "multica_mcp": {
-    "description": "Подключите Claude Code, Codex, Cursor или любой MCP-клиент к этому рабочему пространству.",
+    "description": "Подключите любой MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai или собственный harness) к этому рабочему пространству.",
     "connect_title": "Подключение",
     "connected_title": "Подключённые клиенты",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "Общий JSON"
     },
     "access_label": "Доступ",
     "access": {
@@ -2519,7 +2520,8 @@
       "codex": "Вставьте в ~/.codex/config.toml и подтвердите вход в браузере.",
       "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
       "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1."
+      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1.",
+      "json": "Подходит для OpenCode, Windsurf, Cline, Cursor, Claude Desktop и любых клиентов со стандартным JSON mcpServers."
     },
     "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
     "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",
@@ -2566,7 +2568,8 @@
         "idempotency_key": "Ключ идемпотентности",
         "error": "Ошибка",
         "summary": "Сводка",
-        "comment_summary": "Фрагмент комментария"
+        "comment_summary": "Фрагмент комментария",
+        "caller": "Участник"
       },
       "tools": {
         "list_workspaces": "Список пространств",
@@ -2581,9 +2584,19 @@
         "update_issue": "Обновление задачи",
         "add_comment": "Добавление комментария",
         "create_doc": "Создание документа",
-        "edit_doc": "Редактирование документа"
+        "edit_doc": "Редактирование документа",
+        "resources_read": "Чтение ресурса",
+        "resources_list": "Список ресурсов"
       },
-      "duration_ms": "{{ms}} мс"
-    }
+      "duration_ms": "{{ms}} мс",
+      "scope_label": "Область журнала",
+      "scope_me": "Мои",
+      "scope_workspace": "Всё пространство"
+    },
+    "endpoint_title": "Эндпоинт MCP-сервера",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Без ключа",
+    "endpoint_hint": "Вставьте этот URL в любой стандартный MCP-клиент (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline и др.) для авторизации через браузер.",
+    "quick_setup_title": "Быстрая настройка клиента"
   }
 }

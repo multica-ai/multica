@@ -2429,16 +2429,17 @@
     "toast_failed": "Could not join the project."
   },
   "multica_mcp": {
-    "description": "Connect Claude Code, Codex, Cursor, or any MCP client to this workspace.",
+    "description": "Connect any MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, or custom harnesses) to this workspace.",
     "connect_title": "Connect",
     "connected_title": "Connected clients",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "Generic JSON"
     },
     "access_label": "Permission",
     "access": {
@@ -2475,7 +2476,8 @@
       "codex": "Paste into ~/.codex/config.toml and sign in via browser when prompted.",
       "cursor": "Click Add to Cursor or add to mcp.json, then sign in via browser.",
       "claude_ai": "Paste this URL in Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery."
+      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery.",
+      "json": "Works in OpenCode, Windsurf, Cline, Cursor, Claude Desktop, and any client accepting standard mcpServers JSON."
     },
     "static_fallback_toggle": "Headless or script environment? Use a static token",
     "static_fallback_note": "Generates a workspace-scoped static Bearer token for non-interactive clients.",
@@ -2522,7 +2524,8 @@
         "idempotency_key": "Idempotency key",
         "error": "Error",
         "summary": "Summary",
-        "comment_summary": "Comment excerpt"
+        "comment_summary": "Comment excerpt",
+        "caller": "Caller"
       },
       "tools": {
         "list_workspaces": "List workspaces",
@@ -2537,9 +2540,19 @@
         "update_issue": "Update issue",
         "add_comment": "Add comment",
         "create_doc": "Create doc",
-        "edit_doc": "Edit doc"
+        "edit_doc": "Edit doc",
+        "resources_read": "Read resource",
+        "resources_list": "List resources"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Log scope",
+      "scope_me": "Mine",
+      "scope_workspace": "Workspace"
+    },
+    "endpoint_title": "MCP server endpoint",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
+    "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
+    "quick_setup_title": "Client quick setup"
   }
 }

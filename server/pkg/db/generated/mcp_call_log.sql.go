@@ -119,7 +119,7 @@ const listMCPCallLogClientsForUserInWorkspace = `-- name: ListMCPCallLogClientsF
 SELECT DISTINCT COALESCE(NULLIF(token_name, ''), NULLIF(client_name, ''))::text AS label
 FROM mcp_call_log
 WHERE workspace_id = $1
-  AND user_id = $2
+  AND ($2::uuid IS NULL OR user_id = $2::uuid)
   AND COALESCE(NULLIF(token_name, ''), NULLIF(client_name, '')) IS NOT NULL
 ORDER BY label ASC
 LIMIT 50
@@ -151,22 +151,46 @@ func (q *Queries) ListMCPCallLogClientsForUserInWorkspace(ctx context.Context, a
 }
 
 const listMCPCallLogsForUserInWorkspace = `-- name: ListMCPCallLogsForUserInWorkspace :many
-SELECT id, workspace_id, user_id, auth_type, token_id, grant_id, token_name, token_prefix, client_name, tool_name, action_kind, status, error_message, duration_ms, target_type, target_id, issue_id, issue_identifier, summary, idempotency_key, created_at FROM mcp_call_log
-WHERE workspace_id = $1
-  AND user_id = $2
-  AND ($3::text = '' OR action_kind = $3)
+SELECT
+    l.id,
+    l.workspace_id,
+    l.user_id,
+    COALESCE(u.name, '')::text AS user_name,
+    l.auth_type,
+    l.token_id,
+    l.grant_id,
+    l.token_name,
+    l.token_prefix,
+    l.client_name,
+    l.tool_name,
+    l.action_kind,
+    l.status,
+    l.error_message,
+    l.duration_ms,
+    l.target_type,
+    l.target_id,
+    l.issue_id,
+    l.issue_identifier,
+    l.summary,
+    l.idempotency_key,
+    l.created_at
+FROM mcp_call_log l
+LEFT JOIN "user" u ON u.id = l.user_id
+WHERE l.workspace_id = $1
+  AND ($2::uuid IS NULL OR l.user_id = $2::uuid)
+  AND ($3::text = '' OR l.action_kind = $3)
   AND (
     $4::text = ''
-    OR ($4::text = 'failed' AND status IN ('error', 'denied'))
-    OR status = $4
+    OR ($4::text = 'failed' AND l.status IN ('error', 'denied'))
+    OR l.status = $4
   )
-  AND ($5::text = '' OR client_name = $5 OR token_name = $5)
-  AND ($6::text = '' OR (target_type = 'comment' AND target_id = $6))
+  AND ($5::text = '' OR l.client_name = $5 OR l.token_name = $5)
+  AND ($6::text = '' OR (l.target_type = 'comment' AND l.target_id = $6))
   AND (
     $7::boolean = FALSE
-    OR (created_at, id) < ($8::timestamptz, $9::uuid)
+    OR (l.created_at, l.id) < ($8::timestamptz, $9::uuid)
   )
-ORDER BY created_at DESC, id DESC
+ORDER BY l.created_at DESC, l.id DESC
 LIMIT $10
 `
 
@@ -183,7 +207,32 @@ type ListMCPCallLogsForUserInWorkspaceParams struct {
 	RowLimit     int32              `json:"row_limit"`
 }
 
-func (q *Queries) ListMCPCallLogsForUserInWorkspace(ctx context.Context, arg ListMCPCallLogsForUserInWorkspaceParams) ([]McpCallLog, error) {
+type ListMCPCallLogsForUserInWorkspaceRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	UserID          pgtype.UUID        `json:"user_id"`
+	UserName        string             `json:"user_name"`
+	AuthType        string             `json:"auth_type"`
+	TokenID         pgtype.UUID        `json:"token_id"`
+	GrantID         pgtype.UUID        `json:"grant_id"`
+	TokenName       string             `json:"token_name"`
+	TokenPrefix     string             `json:"token_prefix"`
+	ClientName      string             `json:"client_name"`
+	ToolName        string             `json:"tool_name"`
+	ActionKind      string             `json:"action_kind"`
+	Status          string             `json:"status"`
+	ErrorMessage    string             `json:"error_message"`
+	DurationMs      int32              `json:"duration_ms"`
+	TargetType      string             `json:"target_type"`
+	TargetID        string             `json:"target_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	IssueIdentifier string             `json:"issue_identifier"`
+	Summary         string             `json:"summary"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListMCPCallLogsForUserInWorkspace(ctx context.Context, arg ListMCPCallLogsForUserInWorkspaceParams) ([]ListMCPCallLogsForUserInWorkspaceRow, error) {
 	rows, err := q.db.Query(ctx, listMCPCallLogsForUserInWorkspace,
 		arg.WorkspaceID,
 		arg.UserID,
@@ -200,13 +249,14 @@ func (q *Queries) ListMCPCallLogsForUserInWorkspace(ctx context.Context, arg Lis
 		return nil, err
 	}
 	defer rows.Close()
-	items := []McpCallLog{}
+	items := []ListMCPCallLogsForUserInWorkspaceRow{}
 	for rows.Next() {
-		var i McpCallLog
+		var i ListMCPCallLogsForUserInWorkspaceRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
 			&i.UserID,
+			&i.UserName,
 			&i.AuthType,
 			&i.TokenID,
 			&i.GrantID,

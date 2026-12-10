@@ -29,29 +29,53 @@ INSERT INTO mcp_call_log (
 RETURNING *;
 
 -- name: ListMCPCallLogsForUserInWorkspace :many
-SELECT * FROM mcp_call_log
-WHERE workspace_id = sqlc.arg(workspace_id)
-  AND user_id = sqlc.arg(user_id)
-  AND (sqlc.arg(action_kind)::text = '' OR action_kind = sqlc.arg(action_kind))
+SELECT
+    l.id,
+    l.workspace_id,
+    l.user_id,
+    COALESCE(u.name, '')::text AS user_name,
+    l.auth_type,
+    l.token_id,
+    l.grant_id,
+    l.token_name,
+    l.token_prefix,
+    l.client_name,
+    l.tool_name,
+    l.action_kind,
+    l.status,
+    l.error_message,
+    l.duration_ms,
+    l.target_type,
+    l.target_id,
+    l.issue_id,
+    l.issue_identifier,
+    l.summary,
+    l.idempotency_key,
+    l.created_at
+FROM mcp_call_log l
+LEFT JOIN "user" u ON u.id = l.user_id
+WHERE l.workspace_id = sqlc.arg(workspace_id)
+  AND (sqlc.narg(user_id)::uuid IS NULL OR l.user_id = sqlc.narg(user_id)::uuid)
+  AND (sqlc.arg(action_kind)::text = '' OR l.action_kind = sqlc.arg(action_kind))
   AND (
     sqlc.arg(status_filter)::text = ''
-    OR (sqlc.arg(status_filter)::text = 'failed' AND status IN ('error', 'denied'))
-    OR status = sqlc.arg(status_filter)
+    OR (sqlc.arg(status_filter)::text = 'failed' AND l.status IN ('error', 'denied'))
+    OR l.status = sqlc.arg(status_filter)
   )
-  AND (sqlc.arg(client_filter)::text = '' OR client_name = sqlc.arg(client_filter) OR token_name = sqlc.arg(client_filter))
-  AND (sqlc.arg(comment_id)::text = '' OR (target_type = 'comment' AND target_id = sqlc.arg(comment_id)))
+  AND (sqlc.arg(client_filter)::text = '' OR l.client_name = sqlc.arg(client_filter) OR l.token_name = sqlc.arg(client_filter))
+  AND (sqlc.arg(comment_id)::text = '' OR (l.target_type = 'comment' AND l.target_id = sqlc.arg(comment_id)))
   AND (
     sqlc.arg(has_cursor)::boolean = FALSE
-    OR (created_at, id) < (sqlc.arg(before_at)::timestamptz, sqlc.arg(before_id)::uuid)
+    OR (l.created_at, l.id) < (sqlc.arg(before_at)::timestamptz, sqlc.arg(before_id)::uuid)
   )
-ORDER BY created_at DESC, id DESC
+ORDER BY l.created_at DESC, l.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: ListMCPCallLogClientsForUserInWorkspace :many
 SELECT DISTINCT COALESCE(NULLIF(token_name, ''), NULLIF(client_name, ''))::text AS label
 FROM mcp_call_log
 WHERE workspace_id = sqlc.arg(workspace_id)
-  AND user_id = sqlc.arg(user_id)
+  AND (sqlc.narg(user_id)::uuid IS NULL OR user_id = sqlc.narg(user_id)::uuid)
   AND COALESCE(NULLIF(token_name, ''), NULLIF(client_name, '')) IS NOT NULL
 ORDER BY label ASC
 LIMIT 50;

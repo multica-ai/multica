@@ -111,19 +111,25 @@ describe("MulticaMcpTab", () => {
     ]);
   });
 
-  it("shows zero-secret OAuth 2.1 command by default and merges OAuth + MCP PAT connections", async () => {
+  it("pins the universal MCP endpoint URL, defaults quick setup to Generic JSON, and merges OAuth + MCP PAT connections", async () => {
     renderTab();
 
     expect(
-      screen.getByText(
-        "claude mcp add --transport http multica https://api.multica.ai/w/acme/mcp",
-      ),
+      screen.getByText("https://api.multica.ai/w/acme/mcp"),
     ).toBeInTheDocument();
+    expect(screen.getByText(/"mcpServers"/)).toBeInTheDocument();
     expect(await screen.findByText("Cursor")).toBeInTheDocument();
     expect(screen.getByText("Codex · Acme")).toBeInTheDocument();
     expect(screen.queryByText("Regular CLI PAT")).not.toBeInTheDocument();
     expect(screen.getByText("OAuth 2.1")).toBeInTheDocument();
     expect(screen.getByText("Static token")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    expect(
+      screen.getByText(
+        "claude mcp add --transport http multica https://api.multica.ai/w/acme/mcp",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows zero-secret Cursor JSON snippet and deep-link without generating a PAT", async () => {
@@ -156,6 +162,7 @@ describe("MulticaMcpTab", () => {
     renderTab();
     await screen.findByText("Cursor");
 
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
     fireEvent.click(
       screen.getByRole("button", {
         name: /Headless or script environment\? Use a static token/i,
@@ -178,11 +185,11 @@ describe("MulticaMcpTab", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows keyless CLI command directly on the CLI tab", async () => {
+  it("shows keyless CLI command directly on the CLI (stdio) tab", async () => {
     renderTab();
     await screen.findByText("Cursor");
 
-    fireEvent.click(screen.getByRole("tab", { name: "CLI" }));
+    fireEvent.click(screen.getByRole("tab", { name: "CLI (stdio)" }));
 
     expect(screen.getByText("multica mcp --workspace acme")).toBeInTheDocument();
     expect(
@@ -313,5 +320,54 @@ describe("MulticaMcpTab", () => {
         status: "failed",
       });
     });
+
+    // Regular member does not see the workspace scope toggle.
+    expect(screen.queryByRole("button", { name: "Workspace" })).not.toBeInTheDocument();
+  });
+
+  it("shows workspace scope toggle for owners/admins and renders resource reads with caller names", async () => {
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [
+        {
+          id: "log-res-1",
+          workspace_id: "ws-1",
+          user_id: "u-2",
+          user_name: "Alice",
+          auth_type: "oauth",
+          token_name: "",
+          token_prefix: "moa_1234",
+          client_name: "Claude Code",
+          tool_name: "resources/read",
+          action_kind: "read",
+          status: "ok",
+          duration_ms: 12,
+          target_type: "resource",
+          target_id: "multica://issues/ACM-42",
+          created_at: "2026-04-10T10:05:00Z",
+        },
+      ],
+      clients: ["Claude Code"],
+      has_more: false,
+      can_view_workspace: true,
+    });
+
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+
+    expect(await screen.findByText("Read resource")).toBeInTheDocument();
+    expect(screen.getByText("multica://issues/ACM-42")).toBeInTheDocument();
+
+    const workspaceBtn = screen.getByRole("button", { name: "Workspace" });
+    fireEvent.click(workspaceBtn);
+
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        scope: "workspace",
+      });
+    });
+    expect(screen.getByText("Alice")).toBeInTheDocument();
   });
 });

@@ -2407,16 +2407,17 @@
     "toast_failed": "加入專案失敗。"
   },
   "multica_mcp": {
-    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "description": "將任意 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai 或自建 harness）連接到目前工作區。",
     "connect_title": "連線用戶端",
     "connected_title": "已連線的用戶端",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "通用 JSON"
     },
     "access_label": "權限",
     "access": {
@@ -2453,7 +2454,8 @@
       "codex": "貼上至 ~/.codex/config.toml，首次連線時於瀏覽器完成授權。",
       "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
       "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
-      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。"
+      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。",
+      "json": "適用於 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支援標準 mcpServers JSON 的用戶端。"
     },
     "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
     "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",
@@ -2500,7 +2502,8 @@
         "idempotency_key": "冪等鍵",
         "error": "錯誤訊息",
         "summary": "呼叫摘要",
-        "comment_summary": "評論內容摘要"
+        "comment_summary": "評論內容摘要",
+        "caller": "呼叫成員"
       },
       "tools": {
         "list_workspaces": "列出工作區",
@@ -2515,9 +2518,19 @@
         "update_issue": "更新任務",
         "add_comment": "寫入評論",
         "create_doc": "建立文件",
-        "edit_doc": "編輯文件"
+        "edit_doc": "編輯文件",
+        "resources_read": "讀取資源",
+        "resources_list": "列出資源"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "檢視範圍",
+      "scope_me": "我的",
+      "scope_workspace": "全工作區"
+    },
+    "endpoint_title": "通用 MCP 端點",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 免金鑰",
+    "endpoint_hint": "支援任意標準 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在瀏覽器完成免金鑰授權。",
+    "quick_setup_title": "用戶端快速設定"
   }
 }

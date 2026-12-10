@@ -746,6 +746,7 @@ export interface McpCallLog {
   id: string;
   workspace_id?: string | null;
   user_id: string;
+  user_name?: string;
   auth_type: "pat" | "oauth" | string;
   token_id?: string | null;
   grant_id?: string | null;
@@ -767,6 +768,7 @@ export interface McpCallLog {
 }
 
 export interface ListMcpCallLogsParams {
+  scope?: "me" | "workspace";
   action?: "all" | "read" | "write";
   status?: "all" | "ok" | "failed" | "error" | "denied";
   client?: string;
@@ -780,6 +782,7 @@ export interface ListMcpCallLogsResponse {
   clients: string[];
   has_more: boolean;
   next_cursor?: string;
+  can_view_workspace?: boolean;
 }
 
 // Pagination

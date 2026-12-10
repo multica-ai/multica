@@ -2407,16 +2407,17 @@
     "toast_failed": "加入项目失败。"
   },
   "multica_mcp": {
-    "description": "将 Claude Code、Codex、Cursor 或其他 MCP 客户端连接到当前工作区。",
+    "description": "将任意 MCP 客户端（OpenCode、Claude Code、Codex、Cursor、Claude.ai 或自建 harness）连接到当前工作区。",
     "connect_title": "连接客户端",
     "connected_title": "已连接的客户端",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "通用 JSON"
     },
     "access_label": "权限",
     "access": {
@@ -2453,7 +2454,8 @@
       "codex": "粘贴到 ~/.codex/config.toml，首次连接时在浏览器完成授权。",
       "cursor": "点击 \"添加到 Cursor\" 或写入 mcp.json，连接时通过浏览器授权。",
       "claude_ai": "在 Claude.ai → Settings → Connectors → Add custom connector 中填入此 URL。",
-      "http": "适用于任何支持标准 MCP OAuth 2.1 自动发现的客户端。"
+      "http": "适用于任何支持标准 MCP OAuth 2.1 自动发现的客户端。",
+      "json": "适用于 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支持标准 mcpServers JSON 的客户端。"
     },
     "static_fallback_toggle": "无浏览器环境？改用静态密钥",
     "static_fallback_note": "为脚本或无浏览器客户端生成单工作区静态 Bearer 密钥。",
@@ -2500,7 +2502,8 @@
         "idempotency_key": "幂等键",
         "error": "错误信息",
         "summary": "调用摘要",
-        "comment_summary": "评论内容摘要"
+        "comment_summary": "评论内容摘要",
+        "caller": "调用成员"
       },
       "tools": {
         "list_workspaces": "列出工作区",
@@ -2515,9 +2518,19 @@
         "update_issue": "更新任务",
         "add_comment": "写入评论",
         "create_doc": "创建文档",
-        "edit_doc": "编辑文档"
+        "edit_doc": "编辑文档",
+        "resources_read": "读取资源",
+        "resources_list": "列出资源"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "查看范围",
+      "scope_me": "我的",
+      "scope_workspace": "全工作区"
+    },
+    "endpoint_title": "通用 MCP 端点",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 免密钥",
+    "endpoint_hint": "支持任意标准 MCP 客户端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在浏览器完成免密钥授权。",
+    "quick_setup_title": "客户端快捷配置"
   }
 }

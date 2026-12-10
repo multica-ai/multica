@@ -2429,16 +2429,17 @@
     "toast_failed": "Não foi possível entrar no projeto."
   },
   "multica_mcp": {
-    "description": "Conecte Claude Code, Codex, Cursor ou qualquer cliente MCP a este workspace.",
+    "description": "Conecte qualquer cliente MCP (OpenCode, Claude Code, Codex, Cursor, Claude.ai ou harnesses personalizados) a este workspace.",
     "connect_title": "Conectar",
     "connected_title": "Clientes conectados",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "JSON genérico"
     },
     "access_label": "Permissão",
     "access": {
@@ -2475,7 +2476,8 @@
       "codex": "Cole em ~/.codex/config.toml e autorize no navegador quando solicitado.",
       "cursor": "Clique em Adicionar ao Cursor ou cole em mcp.json e autorize no navegador.",
       "claude_ai": "Cole esta URL em Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Use esta URL em qualquer cliente MCP com descoberta OAuth 2.1."
+      "http": "Use esta URL em qualquer cliente MCP com descoberta OAuth 2.1.",
+      "json": "Funciona no OpenCode, Windsurf, Cline, Cursor, Claude Desktop e em qualquer cliente que aceite mcpServers JSON."
     },
     "static_fallback_toggle": "Ambiente sem navegador? Usar um token estático",
     "static_fallback_note": "Gera um token Bearer estático limitado ao workspace para scripts.",
@@ -2522,7 +2524,8 @@
         "idempotency_key": "Chave de idempotência",
         "error": "Erro",
         "summary": "Resumo",
-        "comment_summary": "Trecho do comentário"
+        "comment_summary": "Trecho do comentário",
+        "caller": "Membro"
       },
       "tools": {
         "list_workspaces": "Listar workspaces",
@@ -2537,9 +2540,19 @@
         "update_issue": "Atualizar tarefa",
         "add_comment": "Adicionar comentário",
         "create_doc": "Criar documento",
-        "edit_doc": "Editar documento"
+        "edit_doc": "Editar documento",
+        "resources_read": "Ler recurso",
+        "resources_list": "Listar recursos"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Escopo do registro",
+      "scope_me": "Meus",
+      "scope_workspace": "Workspace"
+    },
+    "endpoint_title": "Endpoint do servidor MCP",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sem chave",
+    "endpoint_hint": "Cole esta URL em qualquer cliente MCP padrão (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline ou harnesses próprios) para autorizar no navegador.",
+    "quick_setup_title": "Configuração rápida por cliente"
   }
 }

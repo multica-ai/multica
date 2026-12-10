@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -23,6 +24,7 @@ type MCPCallLogResponse struct {
 	ID              string  `json:"id"`
 	WorkspaceID     *string `json:"workspace_id,omitempty"`
 	UserID          string  `json:"user_id"`
+	UserName        string  `json:"user_name,omitempty"`
 	AuthType        string  `json:"auth_type"`
 	TokenID         *string `json:"token_id,omitempty"`
 	GrantID         *string `json:"grant_id,omitempty"`
@@ -44,17 +46,19 @@ type MCPCallLogResponse struct {
 }
 
 type ListMCPCallLogsResponse struct {
-	Logs       []MCPCallLogResponse `json:"logs"`
-	Clients    []string             `json:"clients"`
-	HasMore    bool                 `json:"has_more"`
-	NextCursor string               `json:"next_cursor,omitempty"`
+	Logs             []MCPCallLogResponse `json:"logs"`
+	Clients          []string             `json:"clients"`
+	HasMore          bool                 `json:"has_more"`
+	NextCursor       string               `json:"next_cursor,omitempty"`
+	CanViewWorkspace bool                 `json:"can_view_workspace"`
 }
 
-func mcpCallLogToResponse(row db.McpCallLog) MCPCallLogResponse {
+func mcpCallLogToResponse(row db.ListMCPCallLogsForUserInWorkspaceRow) MCPCallLogResponse {
 	return MCPCallLogResponse{
 		ID:              uuidToString(row.ID),
 		WorkspaceID:     uuidToPtr(row.WorkspaceID),
 		UserID:          uuidToString(row.UserID),
+		UserName:        row.UserName,
 		AuthType:        row.AuthType,
 		TokenID:         uuidToPtr(row.TokenID),
 		GrantID:         uuidToPtr(row.GrantID),
@@ -76,7 +80,7 @@ func mcpCallLogToResponse(row db.McpCallLog) MCPCallLogResponse {
 	}
 }
 
-func encodeMCPCallLogCursor(row db.McpCallLog) string {
+func encodeMCPCallLogCursor(row db.ListMCPCallLogsForUserInWorkspaceRow) string {
 	return row.CreatedAt.Time.UTC().Format(time.RFC3339Nano) + "|" + uuidToString(row.ID)
 }
 
@@ -110,6 +114,21 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := r.URL.Query()
+	member, hasMember := middleware.MemberFromContext(r.Context())
+	canViewWorkspace := hasMember && (member.Role == "owner" || member.Role == "admin")
+	scope := strings.TrimSpace(q.Get("scope"))
+	if scope == "" {
+		scope = "me"
+	}
+	if scope != "me" && scope != "workspace" {
+		writeError(w, http.StatusBadRequest, "invalid scope filter (expected me or workspace)")
+		return
+	}
+	if scope == "workspace" && !canViewWorkspace {
+		writeError(w, http.StatusForbidden, "only workspace owners and admins can view workspace-wide MCP logs")
+		return
+	}
+
 	actionKind := strings.TrimSpace(q.Get("action"))
 	switch actionKind {
 	case "", "all":
@@ -169,11 +188,14 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wsUUID := parseUUID(wsID)
-	userUUID := parseUUID(userID)
+	var filterUserUUID pgtype.UUID
+	if scope == "me" {
+		filterUserUUID = parseUUID(userID)
+	}
 
 	rows, err := h.Queries.ListMCPCallLogsForUserInWorkspace(r.Context(), db.ListMCPCallLogsForUserInWorkspaceParams{
 		WorkspaceID:  wsUUID,
-		UserID:       userUUID,
+		UserID:       filterUserUUID,
 		ActionKind:   actionKind,
 		StatusFilter: statusFilter,
 		ClientFilter: clientFilter,
@@ -206,7 +228,7 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 
 	clients, err := h.Queries.ListMCPCallLogClientsForUserInWorkspace(r.Context(), db.ListMCPCallLogClientsForUserInWorkspaceParams{
 		WorkspaceID: wsUUID,
-		UserID:      userUUID,
+		UserID:      filterUserUUID,
 	})
 	if err != nil {
 		slog.Warn("list mcp call log clients failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -217,9 +239,10 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, ListMCPCallLogsResponse{
-		Logs:       logs,
-		Clients:    clients,
-		HasMore:    hasMore,
-		NextCursor: nextCursor,
+		Logs:             logs,
+		Clients:          clients,
+		HasMore:          hasMore,
+		NextCursor:       nextCursor,
+		CanViewWorkspace: canViewWorkspace,
 	})
 }

@@ -4700,6 +4700,7 @@ export class ApiClient {
     params?: ListMcpCallLogsParams,
   ): Promise<ListMcpCallLogsResponse> {
     const query = new URLSearchParams();
+    if (params?.scope) query.set("scope", params.scope);
     if (params?.action && params.action !== "all") query.set("action", params.action);
     if (params?.status && params.status !== "all") query.set("status", params.status);
     if (params?.client) query.set("client", params.client);

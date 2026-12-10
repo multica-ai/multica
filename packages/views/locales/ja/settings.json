@@ -2407,16 +2407,17 @@
     "toast_failed": "プロジェクトに参加できませんでした。"
   },
   "multica_mcp": {
-    "description": "Claude Code、Codex、Cursor などの MCP クライアントをこのワークスペースに接続します。",
+    "description": "任意の MCP クライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai など）をこのワークスペースに接続します。",
     "connect_title": "接続",
     "connected_title": "接続済みクライアント",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "汎用 JSON"
     },
     "access_label": "権限",
     "access": {
@@ -2453,7 +2454,8 @@
       "codex": "~/.codex/config.toml に貼り付け、初回接続時にブラウザで認可します。",
       "cursor": "「Cursor に追加」または mcp.json に追加後、ブラウザで認可します。",
       "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector にこの URL を貼り付けます。",
-      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。"
+      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。",
+      "json": "OpenCode、Windsurf、Cline、Cursor、Claude Desktop など、標準の mcpServers JSON に対応するクライアントで使用できます。"
     },
     "static_fallback_toggle": "ブラウザがない環境ですか？静的トークンを使う",
     "static_fallback_note": "スクリプトや非対話クライアント向けにワークスペース限定の静的トークンを発行します。",
@@ -2500,7 +2502,8 @@
         "idempotency_key": "冪等キー",
         "error": "エラー",
         "summary": "概要",
-        "comment_summary": "コメント抜粋"
+        "comment_summary": "コメント抜粋",
+        "caller": "実行ユーザー"
       },
       "tools": {
         "list_workspaces": "ワークスペース一覧",
@@ -2515,9 +2518,19 @@
         "update_issue": "イシューを更新",
         "add_comment": "コメントを追加",
         "create_doc": "ドキュメントを作成",
-        "edit_doc": "ドキュメントを編集"
+        "edit_doc": "ドキュメントを編集",
+        "resources_read": "リソース読み取り",
+        "resources_list": "リソース一覧"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "表示範囲",
+      "scope_me": "自分",
+      "scope_workspace": "ワークスペース全体"
+    },
+    "endpoint_title": "MCP サーバーエンドポイント",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · キー不要",
+    "endpoint_hint": "標準の MCP OAuth 2.1 に対応する任意のクライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline など）にこの URL を設定すると、ブラウザで認可できます。",
+    "quick_setup_title": "クライアント別クイック設定"
   }
 }

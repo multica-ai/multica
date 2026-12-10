@@ -5514,6 +5514,7 @@ export const McpCallLogSchema = z.object({
   id: z.string(),
   workspace_id: z.string().nullable().optional(),
   user_id: z.string().default(""),
+  user_name: z.string().optional().catch("").default(""),
   auth_type: z.string().default("pat"),
   token_id: z.string().nullable().optional(),
   grant_id: z.string().nullable().optional(),
@@ -5539,4 +5540,5 @@ export const ListMcpCallLogsResponseSchema = z.object({
   clients: z.array(z.string()).catch([]).default([]),
   has_more: z.boolean().catch(false).default(false),
   next_cursor: z.string().optional(),
+  can_view_workspace: z.boolean().optional().catch(false).default(false),
 }).loose();

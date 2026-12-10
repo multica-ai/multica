@@ -2429,16 +2429,17 @@
     "toast_failed": "Impossible de rejoindre le projet."
   },
   "multica_mcp": {
-    "description": "Connectez Claude Code, Codex, Cursor ou tout client MCP à cet espace de travail.",
+    "description": "Connectez n'importe quel client MCP (OpenCode, Claude Code, Codex, Cursor, Claude.ai ou harness personnalisé) à cet espace de travail.",
     "connect_title": "Connecter",
     "connected_title": "Clients connectés",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
+      "cli": "CLI (stdio)",
       "http": "HTTP",
-      "claude_ai": "Claude.ai"
+      "claude_ai": "Claude.ai",
+      "json": "JSON générique"
     },
     "access_label": "Permission",
     "access": {
@@ -2475,7 +2476,8 @@
       "codex": "Collez dans ~/.codex/config.toml puis connectez-vous dans le navigateur.",
       "cursor": "Cliquez sur Ajouter à Cursor ou ajoutez-le à mcp.json, puis autorisez dans le navigateur.",
       "claude_ai": "Collez cette URL dans Claude.ai → Settings → Connectors → Add custom connector.",
-      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1."
+      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1.",
+      "json": "Fonctionne avec OpenCode, Windsurf, Cline, Cursor, Claude Desktop et tout client acceptant le format JSON mcpServers."
     },
     "static_fallback_toggle": "Environnement sans navigateur ? Utiliser un jeton statique",
     "static_fallback_note": "Génère un jeton Bearer statique limité à cet espace pour les scripts.",
@@ -2522,7 +2524,8 @@
         "idempotency_key": "Clé d'idempotence",
         "error": "Erreur",
         "summary": "Résumé",
-        "comment_summary": "Extrait du commentaire"
+        "comment_summary": "Extrait du commentaire",
+        "caller": "Membre"
       },
       "tools": {
         "list_workspaces": "Lister les espaces",
@@ -2537,9 +2540,19 @@
         "update_issue": "Mettre à jour le ticket",
         "add_comment": "Ajouter un commentaire",
         "create_doc": "Créer un document",
-        "edit_doc": "Modifier le document"
+        "edit_doc": "Modifier le document",
+        "resources_read": "Lire la ressource",
+        "resources_list": "Lister les ressources"
       },
-      "duration_ms": "{{ms}}ms"
-    }
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Portée du journal",
+      "scope_me": "Mes appels",
+      "scope_workspace": "Espace de travail"
+    },
+    "endpoint_title": "Point de terminaison MCP",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sans clé",
+    "endpoint_hint": "Collez cette URL dans tout client MCP standard (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, etc.) pour autoriser l'accès via votre navigateur.",
+    "quick_setup_title": "Configuration rapide par client"
   }
 }
