@@ -458,7 +458,7 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
         }
       >
         {nested ? (
-          <div className="rounded-board-card border-[0.5px] border-board-card-border bg-board-card shadow-[var(--board-card-shadow,var(--surface-shadow))]">
+          <div className="rounded-board-card border-[0.5px] border-board-card-border bg-board-card shadow-board-card">
             {/* Hover and peek styling stay on this card's own section, so
                 hovering a nested sub-issue does not light up the parent. */}
             <div
