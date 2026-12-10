@@ -181,6 +181,7 @@ type antigravityStreamResult struct {
 	Status         string                  `json:"status"`
 	Response       string                  `json:"response"`
 	Error          string                  `json:"error"`
+	FinishedReason string                  `json:"finished_reason"`
 	Usage          *antigravityStreamUsage `json:"usage"`
 }
 
@@ -205,16 +206,30 @@ type antigravityTurn struct {
 	// guidance was in flight; checkTranscript is set until the transcript
 	// shows which guidance they carried, and rescanTranscript until the next
 	// check has read it from the start.
-	injected         map[int]bool
-	checkTranscript  bool
-	rescanTranscript bool
-	steps            map[int]antigravityStepSummary
-	stepText         map[int]*strings.Builder
-	invalid          bool
+	injected           map[int]bool
+	checkTranscript    bool
+	rescanTranscript   bool
+	steps              map[int]antigravityStepSummary
+	stepText           map[int]*strings.Builder
+	droppedRetryNotice bool
+	invalid            bool
+}
+
+// antigravityRetryNotice is the warning line agy 1.5+ emits on empty-output
+// retries before producing a valid answer. It belongs in the live transcript
+// but must never leak into the final deliverable output.
+const antigravityRetryNotice = "⚠ Model produced invalid output."
+
+func isAntigravityRetryNotice(text string) bool {
+	return strings.TrimSpace(text) == antigravityRetryNotice
 }
 
 func (t *antigravityTurn) observeAgentText(index int, delta string) {
 	if delta == "" {
+		return
+	}
+	if isAntigravityRetryNotice(delta) {
+		t.droppedRetryNotice = true
 		return
 	}
 	if t.stepText == nil {
@@ -231,10 +246,12 @@ func (t *antigravityTurn) observeAgentText(index int, delta string) {
 // finalDeliverable selects only the final user-facing agent_response step's
 // text after the latest tool, subagent, system_message, user_input, or
 // error_message boundary (#6006). droppedEarlier reports whether any earlier
-// non-empty agent_response step was excluded (pre-tool narration, background
-// wait messages, or superseded partial attempts), which tells the caller not
-// to adopt agy's concatenated result.response verbatim on completed turns.
+// non-empty agent_response step or retry notice was excluded (pre-tool
+// narration, background wait messages, empty-output retry notices, or
+// superseded partial attempts), which tells the caller not to adopt agy's
+// concatenated result.response verbatim on completed turns.
 func (t *antigravityTurn) finalDeliverable() (text string, droppedEarlier bool) {
+	droppedEarlier = t.droppedRetryNotice
 	lastBoundary := -1
 	for index, step := range t.steps {
 		switch step.kind {
@@ -248,6 +265,10 @@ func (t *antigravityTurn) finalDeliverable() (text string, droppedEarlier bool) 
 	nonEmptyCount := 0
 	for index, buf := range t.stepText {
 		if buf == nil || strings.TrimSpace(buf.String()) == "" {
+			continue
+		}
+		if isAntigravityRetryNotice(buf.String()) {
+			droppedEarlier = true
 			continue
 		}
 		nonEmptyCount++
@@ -554,6 +575,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamSessionID string
 		var streamResultStatus string
 		var streamResultError string
+		var streamResultFinishedReason string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
 		streamStepUsage := make(map[int]TokenUsage)
@@ -650,6 +672,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 					streamResultStatus = event.Result.Status
 					streamResultError = event.Result.Error
+					streamResultFinishedReason = event.Result.FinishedReason
 					streamResponse = event.Result.Response
 					if event.Result.Usage != nil && event.Result.Usage.hasTokens() {
 						streamResultUsage = event.Result.Usage
@@ -699,6 +722,18 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		} else if runCtx.Err() == context.Canceled {
 			finalStatus = "aborted"
 			finalError = "execution cancelled"
+		} else if strings.EqualFold(strings.TrimSpace(streamResultFinishedReason), "print_timeout") {
+			// agy 1.4.11+ marks print-mode timeouts explicitly in result.finished_reason.
+			// Handle it before result.status recovery so a partial response is never
+			// promoted to completed or misclassified as a generic failure.
+			finalStatus = "timeout"
+			finalError = streamResultError
+			if finalError == "" {
+				finalError = fmt.Sprintf(
+					"agy --print-timeout elapsed after %s waiting for the agent response; a long-running command likely outlived the print timeout",
+					antigravityPrintTimeout(timeout),
+				)
+			}
 		} else if status := antigravityResultStatus(streamResultStatus); finalStatus == "completed" && status != "completed" {
 			recovered := strings.EqualFold(strings.TrimSpace(streamResultStatus), "ERROR") && waitErr == nil && turn.completed(streamResponse)
 			if latest := turn.settledResponse(); turn.start == nil && latest >= 0 {
@@ -1035,7 +1070,7 @@ func readAntigravityTranscriptOutput(logPath, conversationID string) string {
 		if err := json.Unmarshal(rec.Content, &text); err != nil {
 			continue
 		}
-		if strings.TrimSpace(text) != "" {
+		if strings.TrimSpace(text) != "" && !isAntigravityRetryNotice(text) {
 			finalAnswer = text
 		}
 	}

@@ -1070,6 +1070,64 @@ JSONL
 			t.Fatalf("finalDeliverable() = (%q, %v), want (\"\", true)", got, dropped)
 		}
 	})
+
+	t.Run("agy 1.5+ empty-output retry notice excluded from final output", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			script string
+		}{
+			{
+				name: "separate step indices",
+				script: `#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"retry-step-1","init":{}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n⚠ Model produced invalid output.\n"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"Final answer."}}
+{"event":"result","result":{"conversation_id":"retry-step-1","status":"SUCCESS","response":"\n⚠ Model produced invalid output.\nFinal answer."}}
+JSONL
+`,
+			},
+			{
+				name: "same step index",
+				script: `#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"retry-step-2","init":{}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"\n⚠ Model produced invalid output.\n"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Final answer."}}
+{"event":"result","result":{"conversation_id":"retry-step-2","status":"SUCCESS","response":"\n⚠ Model produced invalid output.\nFinal answer."}}
+JSONL
+`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fakePath := filepath.Join(t.TempDir(), "agy")
+				writeTestExecutable(t, fakePath, []byte(tc.script))
+				backend := &antigravityBackend{cfg: Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()}}
+				session, err := backend.Execute(context.Background(), "prompt", ExecOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var streamed strings.Builder
+				for msg := range session.Messages {
+					if msg.Type == MessageText {
+						streamed.WriteString(msg.Content)
+					}
+				}
+				result := <-session.Result
+				if result.Status != "completed" {
+					t.Fatalf("status = %q, want completed; result = %+v", result.Status, result)
+				}
+				if result.Output != "Final answer." {
+					t.Fatalf("output = %q, want %q", result.Output, "Final answer.")
+				}
+				if !strings.Contains(streamed.String(), antigravityRetryNotice) {
+					t.Fatalf("live transcript should still preserve retry notice; got %q", streamed.String())
+				}
+			})
+		}
+	})
 }
 
 func TestAntigravityBackendStreamJSONCapturesUsage(t *testing.T) {
@@ -1849,5 +1907,58 @@ exec sleep 30
 	}
 	if result.ResumeRejected {
 		t.Fatalf("a timed-out run must not set ResumeRejected: %+v", result)
+	}
+}
+
+func TestAntigravityStreamResultPrintTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		status   string
+		errText  string
+		wantText string
+	}{
+		{
+			name:     "ERROR status with finished_reason print_timeout",
+			status:   "ERROR",
+			errText:  "print timeout after 5s with the turn still in progress; the response is partial",
+			wantText: "print timeout after 5s",
+		},
+		{
+			name:     "SUCCESS status with finished_reason print_timeout",
+			status:   "SUCCESS",
+			errText:  "",
+			wantText: "agy --print-timeout elapsed after 5s",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := filepath.Join(t.TempDir(), "agy")
+			writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","init":{"cwd":"/work"}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Partial answer."}}
+{"event":"result","result":{"conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","status":%q,"response":"Partial answer.","error":%q,"finished_reason":"print_timeout"}}
+JSONL
+`, tc.status, tc.errText)))
+			backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(context.Background(), "hi", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != "timeout" {
+				t.Fatalf("status = %q, want timeout; result = %+v", result.Status, result)
+			}
+			if !strings.Contains(result.Error, tc.wantText) {
+				t.Fatalf("error = %q, want substring %q", result.Error, tc.wantText)
+			}
+		})
 	}
 }
