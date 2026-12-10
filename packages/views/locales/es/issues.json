@@ -502,6 +502,10 @@
     "section_properties": "Propiedades",
     "section_parent_issue": "Tarea principal",
     "section_pull_requests": "Pull requests",
+    "section_branches": "Ramas",
+    "branches_agent_instruction": "Fusiona la rama `{{branch}}` en la rama en la que está esta carpeta y resuelve los conflictos por tu cuenta. Haz el commit de la fusión y responde explicando cómo los resolviste y qué descartaste. No hagas push.",
+    "branches_agent_asked": "Fusión entregada a {{name}}; el resultado aparecerá en la actividad de esta tarea.",
+    "branches_agent_ask_failed": "No se pudo entregar la fusión al agente.",
     "section_metadata": "Metadatos",
     "sidebar_settings": {
       "open": "Personalizar barra lateral",

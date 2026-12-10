@@ -237,6 +237,7 @@ import type {
   IssueEnvironmentCommand,
   StartIssueEnvironmentRequest,
   IssuePullRequestSummariesResponse,
+  MergedPullRequestBranchesResponse,
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
   GitHubConnectResponse,
@@ -592,6 +593,8 @@ import {
   IssueEnvironmentCommandSchema,
   EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
   IssuePullRequestSummariesResponseSchema,
+  EMPTY_MERGED_PULL_REQUEST_BRANCHES_RESPONSE,
+  MergedPullRequestBranchesResponseSchema,
   ResourceLabelsResponseSchema,
   EMPTY_LABEL,
   EMPTY_LIST_LABELS_RESPONSE,
@@ -6218,6 +6221,26 @@ export class ApiClient {
       IssuePullRequestSummariesResponseSchema,
       EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
       { endpoint: "GET /api/issues/pull-requests" },
+    );
+  }
+
+  /**
+   * The merged PR that carried each of these branch names, if any. Branch names
+   * come from a folder on this machine, so the server can only match on the name;
+   * callers keep the first row per branch because several PRs can share one.
+   */
+  async listMergedPullRequestBranches(
+    branches: readonly string[],
+  ): Promise<MergedPullRequestBranchesResponse> {
+    if (branches.length === 0) return EMPTY_MERGED_PULL_REQUEST_BRANCHES_RESPONSE;
+    const params = new URLSearchParams();
+    for (const branch of branches) params.append("branch", branch);
+    const raw = await this.fetch<unknown>(`/api/pull-requests/merged?${params.toString()}`);
+    return parseWithFallback(
+      raw,
+      MergedPullRequestBranchesResponseSchema,
+      EMPTY_MERGED_PULL_REQUEST_BRANCHES_RESPONSE,
+      { endpoint: "GET /api/pull-requests/merged" },
     );
   }
 

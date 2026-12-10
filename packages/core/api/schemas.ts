@@ -79,6 +79,7 @@ import type {
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
   IssuePullRequestSummariesResponse,
+  MergedPullRequestBranchesResponse,
   InboxItem,
   SnoozedInboxIssue,
   InboxWorkspaceUnread,
@@ -622,6 +623,29 @@ export const IssuePullRequestSummariesResponseSchema = z.object({
 
 export const EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE: IssuePullRequestSummariesResponse = {
   pull_requests: [],
+};
+
+// A merged PR whose branch a local folder asked about. Rows are informational —
+// a label on a branch the folder still has unmerged — so a malformed row is
+// dropped instead of blanking the whole answer, and every field the label can do
+// without is defaulted.
+const MergedPullRequestBranchSchema = z.object({
+  branch: z.string(),
+  provider: z.string().optional().default("github"),
+  repo_owner: z.string().optional().default(""),
+  repo_name: z.string().optional().default(""),
+  number: z.number().optional().default(0),
+  title: z.string().optional().default(""),
+  html_url: z.string().optional().default(""),
+  merged_at: z.string().nullish().transform((value) => value ?? null),
+}).loose();
+
+export const MergedPullRequestBranchesResponseSchema = z.object({
+  branches: lenientArray(MergedPullRequestBranchSchema),
+}).loose();
+
+export const EMPTY_MERGED_PULL_REQUEST_BRANCHES_RESPONSE: MergedPullRequestBranchesResponse = {
+  branches: [],
 };
 
 // Label responses are consumed by settings tables and resource pickers. Keep

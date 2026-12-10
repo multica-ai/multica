@@ -269,6 +269,8 @@ export type {
   IssuePullRequestsResponse,
   IssuePullRequestSummary,
   IssuePullRequestSummariesResponse,
+  MergedPullRequestBranch,
+  MergedPullRequestBranchesResponse,
   PRAutoComplete,
   PRAutoCompleteState,
   PRAutoLink,

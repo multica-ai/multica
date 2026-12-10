@@ -526,6 +526,10 @@
     "section_properties": "プロパティ",
     "section_parent_issue": "親タスク",
     "section_pull_requests": "Pull requests",
+    "section_branches": "ブランチ",
+    "branches_agent_instruction": "ブランチ `{{branch}}` をこのフォルダーがチェックアウトしているブランチへマージし、衝突は自分で分析して解決してください。マージをコミットしたうえで、どう解決したか・何を諦めたかを返信してください。push はしないでください。",
+    "branches_agent_asked": "{{name}} に渡しました。実行結果はこのタスクのアクティビティに表示されます。",
+    "branches_agent_ask_failed": "マージをエージェントに渡せませんでした。",
     "section_metadata": "メタデータ",
     "sidebar_settings": {
       "open": "サイドバーをカスタマイズ",

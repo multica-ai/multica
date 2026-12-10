@@ -429,6 +429,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `autopilot` | 管理自动化、触发器和运行历史 |
 | `workspace` | 创建、查看、切换工作区和邀请成员 |
 | `repo` | 管理工作区仓库，并把仓库检出到本机 |
+| `branch` | 查看某个文件夹收到的分支，并把其中一条合并进它当前所在的分支 |
 | `daemon`、`runtime` | 启停本机守护进程，查看和管理运行时 |
 | `env` | 启动、停止和列出仓库声明的环境（只能在智能体的运行中使用） |
 | `attachment` | 上传或下载附件 |
@@ -609,6 +610,17 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 如果你的工作大多发生在 Codex、Claude Code 或 Cursor 里，可以直接在那里操作 Multica，不必切回终端。[Multica CLI skill](https://github.com/multica-ai/multica-cli) 会教这些智能体安全地使用本页的命令：读任务和评论线程时少耗 token、通过文件写评论，以及正确处理 mention、状态变更和指派带来的副作用。
 
 它完全通过你已认证的 CLI 运行，本身不授予任何权限，权限仍然只来自你的登录、所选 profile 和工作区。要求 CLI 版本不低于 v0.4.26。该仓库的 README 说明了 Claude Code 插件市场、Codex skill 安装器、Cursor 以及其他任何加载 Markdown 指令的工具的安装方式。
+
+### 本地分支
+
+`multica branch` 直接读写那个文件夹，两个子命令都不需要登录，也不需要服务端。桌面端在展开文件夹的「未合入」角标时，用的就是这两个命令。
+
+```bash
+multica branch list --path ~/Projects/site
+multica branch merge --path ~/Projects/site --branch agent/eng-21/fix-pricing
+```
+
+`list` 会为每条分支给出 `merged`、`pending`、`missing` 或「已应用」，比较对象是文件夹当前所在的分支和远端默认分支；用 squash 或 rebase 合并过的会显示为已应用，而不是停留在未合入。 `list` 还会列出每条分支会带进哪些文件（按它要落到的分支比较）。`merge` 会用 git 的 autostash 把你未提交的改动带到合并之后，只有未跟踪文件挡路、或文件夹不在某个分支上时才会拒绝；能快进就快进、否则生成一个合并提交；合并失败会把文件夹退回它开始时的那个提交。分支要写入、而文件夹里已有同名未跟踪文件时，内容完全相同会被清掉（合并本来也会重建它），只有内容不同的才挡住合并。全程不 push。
 
 ## 接下来
 

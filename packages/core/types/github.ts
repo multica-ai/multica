@@ -190,6 +190,29 @@ export interface IssuePullRequestSummariesResponse {
   pull_requests: IssuePullRequestSummary[];
 }
 
+/**
+ * One merged pull request that carried a branch name the caller asked about.
+ *
+ * Questions about branches come from a folder on the member's machine, which the
+ * server never sees, so the answer is matched by name. Several rows can share a
+ * branch; callers keep the first (newest merge) per name.
+ */
+export interface MergedPullRequestBranch {
+  branch: string;
+  provider: string;
+  repo_owner: string;
+  repo_name: string;
+  number: number;
+  title: string;
+  html_url: string;
+  merged_at: string | null;
+}
+
+export interface MergedPullRequestBranchesResponse {
+  /** Newest merge first. */
+  branches: MergedPullRequestBranch[];
+}
+
 export interface ListGitHubInstallationsResponse {
   installations: GitHubInstallation[];
   /** Whether the deployment has GitHub App credentials configured. When false, the Connect button is hidden / disabled. */

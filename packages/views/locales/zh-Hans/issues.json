@@ -526,6 +526,10 @@
     "section_properties": "属性",
     "section_parent_issue": "父任务",
     "section_pull_requests": "Pull Request",
+    "section_branches": "分支",
+    "branches_agent_instruction": "把分支 `{{branch}}` 合并进这个文件夹当前所在的分支，遇到冲突请你自行分析和解决。合并完成后提交，并在评论里说明你是怎么解的、放弃了什么。不要 push。",
+    "branches_agent_asked": "已交给 {{name}}，运行结果会出现在这条任务的动态里。",
+    "branches_agent_ask_failed": "没能把这次合并交给 Agent。",
     "section_metadata": "元数据",
     "sidebar_settings": {
       "open": "自定义侧边栏",

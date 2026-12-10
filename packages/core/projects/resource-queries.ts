@@ -107,3 +107,4 @@ export function useDeleteProjectResource(wsId: string, projectId: string) {
     },
   });
 }
+

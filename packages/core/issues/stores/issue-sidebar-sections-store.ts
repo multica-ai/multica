@@ -13,6 +13,7 @@ export const ISSUE_SIDEBAR_SECTIONS = [
   "parent",
   "relations",
   "pull_requests",
+  "branches",
   "environments",
   "deliverables",
   "apps",

@@ -429,6 +429,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `autopilot` | 자동화, 트리거, 실행 기록 관리 |
 | `workspace` | 워크스페이스 생성, 확인, 전환 및 멤버 초대 |
 | `repo` | 워크스페이스 저장소 관리 및 로컬 checkout |
+| `branch` | 폴더가 받은 브랜치를 확인하고, 그중 하나를 폴더의 현재 브랜치로 병합합니다 |
 | `daemon`, `runtime` | 로컬 데몬 시작 및 중지, 런타임 확인 및 관리 |
 | `env` | 저장소가 선언한 환경 시작, 중지, 나열(에이전트의 실행 안에서만) |
 | `attachment` | 첨부 파일 업로드 또는 다운로드 |
@@ -609,6 +610,17 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 작업 대부분이 Codex, Claude Code, Cursor 안에서 이루어진다면 터미널로 전환하지 않고 그곳에서 바로 Multica를 조작할 수 있습니다. [Multica CLI skill](https://github.com/multica-ai/multica-cli)은 이 페이지의 명령을 안전하게 다루는 방법을 해당 에이전트에게 가르칩니다. 토큰을 낭비하지 않고 태스크와 댓글 스레드를 읽고, 댓글은 파일을 통해 작성하며, 멘션·상태 변경·할당이 유발하는 부수 효과를 올바르게 처리합니다.
 
 인증된 CLI를 통해서만 동작하며 그 자체로는 어떤 접근 권한도 부여하지 않습니다. 권한은 여전히 로그인, 선택한 profile, workspace에서 나옵니다. CLI v0.4.26 이상이 필요합니다. Claude Code 플러그인 마켓플레이스, Codex skill 설치 도구, Cursor를 비롯해 Markdown 지침을 읽어들이는 다른 도구의 설치 방법은 저장소 README를 참고하세요.
+
+### 로컬 브랜치
+
+`multica branch`는 폴더를 직접 읽고 쓰므로 두 하위 명령 모두 로그인과 서버가 필요 없습니다. 데스크톱 앱도 폴더의 「병합 안 됨」 배지를 열 때 같은 명령을 사용합니다.
+
+```bash
+multica branch list --path ~/Projects/site
+multica branch merge --path ~/Projects/site --branch agent/eng-21/fix-pricing
+```
+
+`list`는 각 브랜치를 `merged`, `pending`, `missing` 또는 이미 적용됨으로 알려 주며, 폴더가 체크아웃한 브랜치와 원격 기본 브랜치를 기준으로 비교합니다. squash나 rebase로 병합한 브랜치는 미병합이 아니라 이미 적용됨으로 표시됩니다. `list`는 각 브랜치가 어떤 파일을 가져오는지도 (도착할 브랜치와 비교해) 보여 줍니다. `merge`는 git autostash로 커밋하지 않은 변경을 병합 너머로 옮기고, 추적하지 않는 파일이 막거나 폴더가 브랜치 위에 있지 않을 때만 중단합니다. 가능하면 fast-forward, 아니면 병합 커밋을 만듭니다. 실패하면 시작한 커밋으로 되돌립니다. 브랜치가 쓰려는 파일이 추적하지 않는 상태로 이미 있고 내용이 같다면 지웁니다(병합이 어차피 같은 내용을 다시 만들기 때문). 내용이 다른 파일만 병합을 막습니다. push는 하지 않습니다.
 
 ## 다음 단계
 

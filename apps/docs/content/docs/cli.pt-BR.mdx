@@ -429,6 +429,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `autopilot` | Gerenciar automações, gatilhos e histórico de execuções |
 | `workspace` | Criar, visualizar e alternar espaços de trabalho, e convidar membros |
 | `repo` | Gerenciar repositórios do espaço de trabalho e fazer checkout localmente |
+| `branch` | Listar as branches que uma pasta recebeu e mesclar uma na branch em que ela está |
 | `daemon`, `runtime` | Iniciar e parar o daemon local; visualizar e gerenciar runtimes |
 | `env` | Iniciar, parar e listar os ambientes declarados por um repositório (apenas dentro de execuções de agente) |
 | `attachment` | Enviar ou baixar anexos |
@@ -617,6 +618,17 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 Se a maior parte do seu trabalho já acontece dentro do Codex, Claude Code ou Cursor, você pode operar o Multica de lá em vez de trocar para um terminal. A [skill da CLI do Multica](https://github.com/multica-ai/multica-cli) ensina esses agentes a conduzir os comandos desta página com segurança: lendo tarefas e tópicos de comentários sem desperdiçar tokens, escrevendo comentários por meio de arquivo e lidando com os efeitos colaterais de menções, mudanças de status e atribuições.
 
 Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso próprio — as permissões continuam vindo do seu login, do perfil selecionado e do espaço de trabalho. Exige a CLI v0.4.26 ou mais recente. O README do repositório cobre a instalação para o marketplace de plugins do Claude Code, o instalador de skills do Codex, o Cursor e qualquer outra ferramenta que carregue instruções em Markdown.
+
+### Branches locais
+
+O `multica branch` lê e escreve na própria pasta, então nenhum dos dois subcomandos precisa de login ou servidor. O app de desktop usa os mesmos comandos quando você abre o selo de branches não mescladas de uma pasta.
+
+```bash
+multica branch list --path ~/Projects/site
+multica branch merge --path ~/Projects/site --branch agent/eng-21/fix-pricing
+```
+
+`list` informa para cada branch `merged`, `pending`, `missing` ou já aplicada, comparando com a branch em que a pasta está e com a branch padrão do remoto; uma mesclagem por squash ou rebase aparece como já aplicada em vez de não mesclada. `list` também mostra o que cada branch traria, arquivo por arquivo, em relação à branch onde ela cairia. `merge` leva suas alterações não commitadas para depois da mesclagem com o autostash do git e só recusa quando um arquivo não rastreado atrapalha ou a pasta não está em uma branch, faz fast-forward quando o histórico permite e um commit de mesclagem caso contrário, e devolve a pasta ao commit inicial se a mesclagem falhar. Um arquivo não rastreado que a branch também grava é removido quando o conteúdo é idêntico byte a byte — a mesclagem o recriaria de qualquer forma; só um arquivo diferente a bloqueia. Nada é enviado para o remoto.
 
 ## Próximos passos
 

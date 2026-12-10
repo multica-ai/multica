@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Copy,
   FolderGit,
@@ -24,7 +24,13 @@ import {
   useDeleteProjectResource,
   useUpdateProjectResource,
 } from "@multica/core/projects";
-import { splitGithubUrlRef } from "@multica/core/github";
+import {
+  MERGED_BRANCH_LOOKUP_MAX,
+  mergedPullRequestBranchesOptions,
+  splitGithubUrlRef,
+} from "@multica/core/github";
+import { canInspectLocalBranches, listLocalBranches } from "../../platform/local-branches";
+import { LocalBranchRow } from "../../common/local-branch-row";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type {
@@ -777,11 +783,20 @@ function LocalFolderRow({
         </Tooltip>
       }
       chip={
-        <ExecutionModeChip
-          resource={resource}
-          serverValidatesWorktree={serverValidatesWorktree}
-          readOnly={readOnly}
-        />
+        <>
+          <ExecutionModeChip
+            resource={resource}
+            serverValidatesWorktree={serverValidatesWorktree}
+            readOnly={readOnly}
+          />
+          {/* Only this computer's folder can be inspected: the branches are in
+              its repository, and no other machine's answer means anything here.
+              Web has neither, so it renders nothing rather than a count nobody
+              could act on. */}
+          {current && canInspectLocalBranches() && (
+            <BranchStatusChip path={path} folderName={display} />
+          )}
+        </>
       }
       aside={
         <>
@@ -1239,6 +1254,108 @@ function ExecutionModeChip({
           unavailableReason={worktreeUnavailableReason(undefined, serverValidatesWorktree)}
         />
         {error && <InlineError message={error} />}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** More than this and the popover becomes a scrollable wall; the rest is a count. */
+const BRANCH_CHIP_MAX_ROWS = 12;
+
+/**
+ * "Some runs delivered branches and nobody merged them" — shown on the folder
+ * row, where the member already is when they think about that folder.
+ *
+ * Both halves are local: which branches a folder received and whether each one
+ * is merged are facts the repository holds, so they come from the bundled CLI via
+ * the main process. The server is not involved and web has no answer at all,
+ * which is why nothing renders there.
+ */
+function BranchStatusChip({
+  path,
+  folderName,
+}: {
+  path: string;
+  folderName: string;
+}) {
+  const { t } = useT("projects");
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const { data: branches = [] } = useQuery({
+    queryKey: ["local-branches", path],
+    queryFn: () => listLocalBranches(path),
+    enabled: canInspectLocalBranches(),
+    select: (result) => (result.ok ? result.branches : []),
+    // The answer only changes when a run delivers or the member merges, and both
+    // are one click away from this row; refetching constantly would spawn a git
+    // process per poll.
+    staleTime: 30_000,
+  });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["local-branches", path] });
+
+  const unmerged = branches.filter((b) => b.state === "pending");
+  const wsId = useWorkspaceId();
+  // Work that already landed upstream still sits unmerged in this folder until
+  // someone pulls, and nothing about the repository says so: the merged PR does.
+  // Asking is a name lookup against what the workspace already mirrors, so the
+  // label costs no new state and no push.
+  const { data: upstreamMerged } = useQuery(
+    mergedPullRequestBranchesOptions(
+      wsId,
+      unmerged.slice(0, MERGED_BRANCH_LOOKUP_MAX).map((b) => b.branch),
+    ),
+  );
+  // Not outstanding, but not provably merged either: a squash merge, or a branch
+  // this folder no longer has. They ride along only when the popover is already
+  // open for a real one.
+  const unclear = branches.filter((b) => b.state === "unknown" || b.state === "missing");
+  const listed = [...unmerged, ...unclear];
+  if (listed.length === 0) return null;
+
+  const visible = listed.slice(0, BRANCH_CHIP_MAX_ROWS);
+  const hidden = listed.length - visible.length;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <TooltipHint label={t(($) => $.resources.branches_tooltip, { name: folderName })}>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              className={cn(
+                chipClassName,
+                unmerged.length > 0 ? "text-warning" : "text-muted-foreground",
+              )}
+            >
+              <GitBranch className="size-3 shrink-0" />
+              {unmerged.length > 0
+                ? t(($) => $.resources.branches_badge_unmerged, { count: unmerged.length })
+                : t(($) => $.resources.branches_badge_unclear, { count: listed.length })}
+            </button>
+          }
+        />
+      </TooltipHint>
+      <PopoverContent align="start" className="w-96 gap-2 p-2">
+        <p className="px-1 text-caption text-muted-foreground">
+          {t(($) => $.resources.branches_hint)}
+        </p>
+        <ul className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
+          {visible.map((branch) => (
+            <li key={branch.branch}>
+              <LocalBranchRow
+                path={path}
+                branch={branch}
+                upstream={upstreamMerged?.[branch.branch]}
+                onMerged={refresh}
+              />
+            </li>
+          ))}
+        </ul>
+        {hidden > 0 && (
+          <p className="px-1 text-caption text-muted-foreground">
+            {t(($) => $.resources.branches_more, { count: hidden })}
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );

@@ -546,6 +546,10 @@
     "section_properties": "Свойства",
     "section_parent_issue": "Родительская задача",
     "section_pull_requests": "Pull request'ы",
+    "section_branches": "Ветки",
+    "branches_agent_instruction": "Слей ветку `{{branch}}` в ветку, на которой находится эта папка, и разреши конфликты самостоятельно. Закоммить слияние и ответь, как ты их разрешил и от чего отказался. Не делай push.",
+    "branches_agent_asked": "Слияние передано {{name}}; результат появится в активности этой задачи.",
+    "branches_agent_ask_failed": "Не удалось передать слияние агенту.",
     "section_metadata": "Метаданные",
     "sidebar_settings": {
       "open": "Настроить боковую панель",

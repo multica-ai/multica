@@ -526,6 +526,10 @@
     "section_properties": "속성",
     "section_parent_issue": "상위 태스크",
     "section_pull_requests": "Pull requests",
+    "section_branches": "브랜치",
+    "branches_agent_instruction": "브랜치 `{{branch}}`를 이 폴더가 체크아웃한 브랜치로 병합하고, 충돌은 직접 분석해 해결하세요. 병합을 커밋한 뒤 어떻게 해결했고 무엇을 포기했는지 답글로 알려 주세요. push는 하지 마세요.",
+    "branches_agent_asked": "{{name}}에게 넘겼습니다. 실행 결과는 이 작업의 활동에 표시됩니다.",
+    "branches_agent_ask_failed": "병합을 에이전트에게 넘기지 못했습니다.",
     "section_metadata": "메타데이터",
     "sidebar_settings": {
       "open": "사이드바 사용자 지정",

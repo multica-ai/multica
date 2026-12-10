@@ -65,6 +65,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
     return { data: [] };
   },
   queryOptions: (options: unknown) => options,
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
 vi.mock("@multica/core/projects", () => ({
