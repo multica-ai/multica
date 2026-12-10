@@ -192,14 +192,16 @@ func truncateFallbackCommentBody(body string, maxRunes int) string {
 
 const (
 	taskAnalyticsContextCacheMax = 4096
-	// RuntimeClaimFreshnessSeconds is the maximum DB heartbeat age accepted by
-	// every task release path (deferred promotion, stale-dispatch reclaim, and
-	// fresh claim). It must exceed the 60s DB heartbeat flush interval, one ~15s
-	// daemon heartbeat, and the ~30s batch scheduler tick. 150s leaves a 45s
-	// buffer above that 105s worst-case age. Keep the runtime sweeper threshold
-	// aligned: a runtime must not start work after it is stale enough to be
-	// marked offline.
-	RuntimeClaimFreshnessSeconds = 150.0
+	// RuntimeHeartbeatStaleSeconds is the DB heartbeat age after which the
+	// runtime sweeper may flip an online row offline (when the liveness store
+	// does not vouch for it). It must exceed the 60s DB heartbeat flush
+	// interval, one ~15s daemon heartbeat, and the ~30s batch scheduler tick.
+	// 150s leaves a 45s buffer above that 105s worst-case age.
+	//
+	// Task release paths (claim, deferred promotion, stale-dispatch reclaim)
+	// do not read heartbeat age: they trust agent_runtime.status, which the
+	// sweeper keeps truthful (MUL-10946).
+	RuntimeHeartbeatStaleSeconds = 150.0
 	// claimResponseRecoveryWindow must exceed daemon client.Timeout for
 	// /tasks/claim (30s) plus /tasks/{id}/start (30s) plus scheduling slack.
 	// Longer pre-start work is protected by prepareLeaseDuration instead of
@@ -4004,7 +4006,6 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			AgentID:          agentID,
 			RuntimeID:        claimRuntimeID,
 			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -4123,7 +4124,6 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 		})
 		if err == nil {
 			s.ReclaimCheck.MarkChecked(
@@ -4533,10 +4533,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	// promoted task would sit unclaimed until the empty key's TTL. Also emits
 	// the deferred→queued UI event and the enqueue analytics sample.
 	s.cancelSupersededDeferredRetries(ctx, uniqueIDs)
-	promoted, err := s.Queries.PromoteDueDeferredTasksForRuntimes(ctx, db.PromoteDueDeferredTasksForRuntimesParams{
-		RuntimeIds:       uniqueIDs,
-		RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
-	})
+	promoted, err := s.Queries.PromoteDueDeferredTasksForRuntimes(ctx, uniqueIDs)
 	if isDuplicatePendingTaskErr(err) {
 		// Same tolerance as the single-runtime path, and it matters more here:
 		// one contended row would otherwise fail the claim for EVERY runtime in
@@ -4575,7 +4572,6 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			HeldTaskIds:        recovery.HeldTaskIDs,
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			MaxTasks:           int32(maxTasks),
 		})
 		if err != nil {
@@ -4620,7 +4616,6 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			MaxTasks:           int32(maxTasks - len(claimed)),
 		})
 		if err != nil {
@@ -4834,10 +4829,7 @@ func (s *TaskService) cancelSupersededDeferredRetries(ctx context.Context, runti
 
 func (s *TaskService) PromoteDueDeferredTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
 	s.cancelSupersededDeferredRetries(ctx, []pgtype.UUID{runtimeID})
-	tasks, err := s.Queries.PromoteDueDeferredTasksForRuntime(ctx, db.PromoteDueDeferredTasksForRuntimeParams{
-		RuntimeID:        runtimeID,
-		RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
-	})
+	tasks, err := s.Queries.PromoteDueDeferredTasksForRuntime(ctx, runtimeID)
 	if isDuplicatePendingTaskErr(err) {
 		// The NOT EXISTS fence inside the query cannot see an enqueue that has
 		// not committed yet, so a rerun landing in the same instant still
