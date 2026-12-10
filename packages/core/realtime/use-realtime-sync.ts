@@ -1,6 +1,6 @@
 "use client";
 import { docKeys } from "../docs/queries";
-import { applyDocUpdated } from "../docs/realtime";
+import { applyDocFolderUpdated, applyDocUpdated } from "../docs/realtime";
 
 import { weixinKeys } from "../weixin/queries";
 
@@ -1241,16 +1241,18 @@ export function useRealtimeSync(
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task" && msg.type !== "task:progress") {
-        const payload = msg.payload as { issue_id?: unknown; doc_id?: unknown };
+        const payload = msg.payload as { issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown };
         const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
         const docId = typeof payload?.doc_id === "string" && payload.doc_id ? payload.doc_id : null;
+        const chatSessionId = typeof payload?.chat_session_id === "string" && payload.chat_session_id ? payload.chat_session_id : null;
         const wsId = getCurrentWsId();
         // A doc discussion run only changes that doc's run status.
         if (docId) {
           if (wsId) debouncedRefresh(`doc-task:${docId}`, () => {
             qc.invalidateQueries({ queryKey: docKeys.tasks(wsId, docId) });
           });
-        } else {
+        } else if (issueId || !chatSessionId) {
+          // A chat run belongs to no issue; only an unscoped event refreshes them all.
           const isTerminalTaskEvent =
             msg.type === "task:completed" ||
             msg.type === "task:failed" ||
@@ -1493,10 +1495,14 @@ export function useRealtimeSync(
     // Only the tree lists docs and folders; an open doc's body and comments
     // are not touched by these.
     const docUnsubs = ([
-      "doc:created", "doc_folder:created", "doc_folder:updated", "doc_folder:deleted",
+      "doc:created", "doc_folder:created", "doc_folder:deleted",
     ] as const).map((event) => ws.on(event, () => {
       const wsId = getCurrentWsId();
       if (wsId) void qc.invalidateQueries({ queryKey: docKeys.tree(wsId) });
+    }));
+    docUnsubs.push(ws.on("doc_folder:updated", (p) => {
+      const wsId = getCurrentWsId();
+      if (wsId) applyDocFolderUpdated(qc, wsId, p);
     }));
     docUnsubs.push(ws.on("doc:updated", (p) => {
       const wsId = getCurrentWsId();

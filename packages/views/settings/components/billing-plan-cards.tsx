@@ -1,5 +1,9 @@
 "use client";
 
+import { useId } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import {
   ArrowDown,
   ArrowUpCircle,
@@ -26,8 +30,10 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
 import { formatStripeMinorAmount } from "./billing-format";
+import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
 import { yearlyPriceMonthlyEquivalent } from "./billing-state";
 
 const PAID_PLANS = ["pro", "business"] as const;
@@ -42,39 +48,58 @@ export function BillingIntervalToggle({
   launchDiscount: WorkspaceLaunchDiscount | null;
 }) {
   const { t } = useT("billing");
+  const indicatorId = useId();
+  const reduceMotion = useReducedMotion();
   return (
     <div
       className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
       role="group"
       aria-label={t(($) => $.workspace.upgrade.interval_label)}
     >
-      {(["month", "year"] as const).map((value) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={interval === value}
-          className="inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-surface dark:aria-pressed:bg-input/60 sm:flex-none"
-          onClick={() => onChange(value)}
-        >
-          {value === "month" ? (
-            t(($) => $.workspace.upgrade.monthly)
-          ) : (
-            <span className="inline-flex items-center justify-center gap-1.5">
-              {t(($) => $.workspace.upgrade.yearly)}
-              {launchDiscount ? (
-                <Badge
-                  variant="secondary"
-                  className="bg-brand/10 text-brand tabular-nums"
-                >
-                  {t(($) => $.workspace.upgrade.launch_discount_badge, {
-                    percent: launchDiscount.percentOff,
-                  })}
-                </Badge>
-              ) : null}
+      {(["month", "year"] as const).map((value) => {
+        const active = interval === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={active}
+            className={cn(
+              "relative inline-flex h-7 flex-1 items-center justify-center rounded-md px-3 text-label font-medium whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:flex-none",
+              active ? "text-foreground" : "text-muted-foreground",
+            )}
+            onClick={() => onChange(value)}
+          >
+            {active && (
+              <motion.span
+                layoutId={indicatorId}
+                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                aria-hidden="true"
+                data-slot="billing-interval-indicator"
+                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface dark:bg-input/60"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
+              {value === "month" ? (
+                t(($) => $.workspace.upgrade.monthly)
+              ) : (
+                <>
+                  {t(($) => $.workspace.upgrade.yearly)}
+                  {launchDiscount ? (
+                    <Badge
+                      variant="secondary"
+                      className="bg-brand/10 text-brand tabular-nums"
+                    >
+                      {t(($) => $.workspace.upgrade.launch_discount_badge, {
+                        percent: launchDiscount.percentOff,
+                      })}
+                    </Badge>
+                  ) : null}
+                </>
+              )}
             </span>
-          )}
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -131,6 +156,7 @@ export function BillingPlanCards({
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
     const price = prices?.[plan][interval] ?? null;
     if (!price || price.intervalCount !== 1) return null;
+    const pricePlaceholder = flowToken("price");
     if (price.interval === "year") {
       const monthly = yearlyPriceMonthlyEquivalent(price);
       if (monthly !== null) {
@@ -140,9 +166,13 @@ export function BillingPlanCards({
           locale,
         );
         if (formatted !== null) {
-          return t(($) => $.workspace.upgrade.unit_price_year_monthly, {
-            price: formatted,
-          });
+          return {
+            amount: monthly,
+            currency: price.currency,
+            template: t(($) => $.workspace.upgrade.unit_price_year_monthly, {
+              price: pricePlaceholder,
+            }),
+          };
         }
       }
       const formatted = formatStripeMinorAmount(
@@ -152,7 +182,13 @@ export function BillingPlanCards({
       );
       return formatted === null
         ? null
-        : t(($) => $.workspace.upgrade.unit_price_year, { price: formatted });
+        : {
+            amount: price.unitAmount,
+            currency: price.currency,
+            template: t(($) => $.workspace.upgrade.unit_price_year, {
+              price: pricePlaceholder,
+            }),
+          };
     }
     const formatted = formatStripeMinorAmount(
       price.unitAmount,
@@ -161,7 +197,13 @@ export function BillingPlanCards({
     );
     return formatted === null
       ? null
-      : t(($) => $.workspace.upgrade.unit_price_month, { price: formatted });
+      : {
+          amount: price.unitAmount,
+          currency: price.currency,
+          template: t(($) => $.workspace.upgrade.unit_price_month, {
+            price: pricePlaceholder,
+          }),
+        };
   };
 
   const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
@@ -226,20 +268,37 @@ export function BillingPlanCards({
                   />
                 ) : unitPrice ? (
                   <p className="text-body font-semibold tabular-nums">
-                    {unitPrice}
+                    <LocalizedFlowText
+                      text={unitPrice.template}
+                      slots={{
+                        price: (
+                          <StripeAmountFlow
+                            amount={unitPrice.amount}
+                            currency={unitPrice.currency}
+                            locale={locale}
+                          />
+                        ),
+                      }}
+                    />
                   </p>
                 ) : null}
-                {mode === "checkout" &&
-                interval === "year" &&
-                unitPrice &&
-                launchDiscountNote ? (
-                  <p
-                    className="text-label text-brand"
-                    data-slot="launch-discount"
-                  >
-                    {launchDiscountNote}
-                  </p>
-                ) : null}
+                <PanelDisclosure
+                  open={Boolean(
+                    mode === "checkout" &&
+                      interval === "year" &&
+                      unitPrice &&
+                      launchDiscountNote,
+                  )}
+                >
+                  {launchDiscountNote ? (
+                    <p
+                      className="text-label text-brand"
+                      data-slot="launch-discount"
+                    >
+                      {launchDiscountNote}
+                    </p>
+                  ) : null}
+                </PanelDisclosure>
               </div>
               <ul className="flex-1 space-y-2">
                 {planFeatures[plan].map((feature) => (

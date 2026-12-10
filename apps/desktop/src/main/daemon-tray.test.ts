@@ -9,14 +9,15 @@ const electronMock = vi.hoisted(() => {
     tooltip: string;
     menu: unknown;
     destroyed: boolean;
-    listeners: Map<string, () => void>;
+    listeners: Map<string, (...args: unknown[]) => void>;
     setImage: ReturnType<typeof vi.fn>;
     setTitle: ReturnType<typeof vi.fn>;
     setToolTip: ReturnType<typeof vi.fn>;
     setContextMenu: ReturnType<typeof vi.fn>;
+    popUpContextMenu: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
     isDestroyed: () => boolean;
-    on: (event: string, listener: () => void) => void;
+    on: (event: string, listener: (...args: unknown[]) => void) => void;
   }> = [];
 
   class FakeTray {
@@ -25,7 +26,7 @@ const electronMock = vi.hoisted(() => {
     tooltip = "";
     menu: unknown = null;
     destroyed = false;
-    listeners = new Map<string, () => void>();
+    listeners = new Map<string, (...args: unknown[]) => void>();
     setImage = vi.fn((img: unknown) => {
       this.image = img;
     });
@@ -38,11 +39,14 @@ const electronMock = vi.hoisted(() => {
     setContextMenu = vi.fn((menu: unknown) => {
       this.menu = menu;
     });
+    popUpContextMenu = vi.fn((menu: unknown) => {
+      this.menu = menu;
+    });
     destroy = vi.fn(() => {
       this.destroyed = true;
     });
     isDestroyed = () => this.destroyed;
-    on = (event: string, listener: () => void) => {
+    on = (event: string, listener: (...args: unknown[]) => void) => {
       this.listeners.set(event, listener);
     };
 
@@ -78,7 +82,12 @@ vi.mock("electron", () => ({
   },
 }));
 
-import { sanitizeTrayActiveTasks, type TrayActiveTaskSummary } from "../shared/daemon-tray";
+import {
+  calculateTrayPopoverBounds,
+  mergeDaemonAndRendererTasks,
+  sanitizeTrayActiveTasks,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
 import {
   buildDaemonTrayMenuTemplate,
   resolveTrayVisualState,
@@ -139,7 +148,7 @@ describe("sanitizeTrayActiveTasks", () => {
 });
 
 describe("resolveTrayVisualState", () => {
-  it("uses macOS template icon with monospaced active count when running", () => {
+  it("hides macOS active count by default and shows it only when showTaskCount is enabled", () => {
     expect(
       resolveTrayVisualState(
         { state: "running", activeTaskCount: 0 },
@@ -154,20 +163,7 @@ describe("resolveTrayVisualState", () => {
       activeCount: 0,
     });
 
-    expect(
-      resolveTrayVisualState(
-        { state: "running", activeTaskCount: 0 },
-        [SAMPLE_TASK],
-        "darwin",
-        false,
-      ),
-    ).toEqual({
-      iconFile: "trayTemplate.png",
-      isTemplate: true,
-      title: "",
-      activeCount: 0,
-    });
-
+    // Default (showTaskCount = false): active count is tracked, but menu bar title stays empty.
     expect(
       resolveTrayVisualState(
         { state: "running", activeTaskCount: 2 },
@@ -178,8 +174,40 @@ describe("resolveTrayVisualState", () => {
     ).toEqual({
       iconFile: "trayTemplate.png",
       isTemplate: true,
+      title: "",
+      activeCount: 2,
+    });
+
+    // Opted in (showTaskCount = true): displays monospaced active count beside the icon.
+    expect(
+      resolveTrayVisualState(
+        { state: "running", activeTaskCount: 2 },
+        [SAMPLE_TASK],
+        "darwin",
+        true,
+        true,
+      ),
+    ).toEqual({
+      iconFile: "trayTemplate.png",
+      isTemplate: true,
       title: "2",
       activeCount: 2,
+    });
+
+    // Authoritative `/health` 0 overrides lagging renderer snapshot even with showTaskCount = true.
+    expect(
+      resolveTrayVisualState(
+        { state: "running", activeTaskCount: 0 },
+        [SAMPLE_TASK],
+        "darwin",
+        false,
+        true,
+      ),
+    ).toEqual({
+      iconFile: "trayTemplate.png",
+      isTemplate: true,
+      title: "",
+      activeCount: 0,
     });
   });
 
@@ -350,6 +378,11 @@ describe("setupDaemonTray", () => {
     expect(tray).toBeDefined();
 
     controller.setStatus({ state: "running", activeTaskCount: 1, agents: ["claude"] });
+    // Default showTaskCount is false: title stays empty.
+    expect(tray.setTitle).not.toHaveBeenCalled();
+
+    // Turning showTaskCount on immediately shows the count; turning off clears it.
+    controller.setShowTaskCount(true);
     expect(tray.setTitle).toHaveBeenCalledWith("1", { fontType: "monospacedDigit" });
 
     controller.setActiveTasksForWindow(101, [SAMPLE_TASK]);
@@ -360,5 +393,177 @@ describe("setupDaemonTray", () => {
     controller.destroy();
     controller.destroy(); // idempotent
     expect(tray.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires left-click popover toggle, right-click quick menu, and merges daemon tasks", () => {
+    const onTogglePopover = vi.fn();
+    const onHidePopover = vi.fn();
+    const onStateChange = vi.fn();
+
+    const controller = setupDaemonTray({
+      platform: "darwin",
+      appName: "Multica",
+      initialLocale: "zh-Hans",
+      initialIsDark: true,
+      onFocusApp: vi.fn(),
+      onOpenTask: vi.fn(),
+      onOpenDaemonMonitor: vi.fn(),
+      onNewWorkspaceWindow: vi.fn(),
+      onStartDaemon: vi.fn(),
+      onRestartDaemon: vi.fn(),
+      onStopDaemon: vi.fn(),
+      onCheckForUpdates: vi.fn(),
+      onInstallUpdate: vi.fn(),
+      onQuit: vi.fn(),
+      onTogglePopover,
+      onHidePopover,
+      onStateChange,
+    });
+
+    const tray = electronMock.instances[0]!;
+    // In popover mode, setContextMenu must NOT be attached so left-click triggers popover.
+    expect(tray.setContextMenu).not.toHaveBeenCalled();
+
+    controller.setStatus({
+      state: "running",
+      deviceName: "MacBook Pro",
+      agents: ["claude", "codex"],
+      activeTaskCount: 1,
+      activeTasks: [
+        {
+          taskId: "t-daemon-1",
+          agentName: "Lambda",
+          provider: "claude",
+          kind: "issue",
+          title: "Optimize menu bar",
+          issueId: "issue-uuid",
+          issueIdentifier: "MUL-10894",
+          workspaceSlug: "multica-ai",
+          phase: "running",
+          startedAt: "2026-12-09T14:00:00Z",
+        },
+      ],
+      recentTasks: [
+        {
+          taskId: "t-recent-1",
+          agentName: "Emacs",
+          provider: "codex",
+          kind: "issue",
+          title: "Fix sidebar scroll",
+          issueId: "issue-uuid-2",
+          issueIdentifier: "MUL-10887",
+          workspaceSlug: "multica-ai",
+          phase: "completed",
+          startedAt: "2026-12-09T13:50:00Z",
+          completedAt: "2026-12-09T13:52:00Z",
+          durationMs: 120_000,
+        },
+      ],
+    });
+    controller.setUnreadInboxCount(3);
+    controller.setCanStopTask(true);
+
+    const state = controller.getPopoverState();
+    expect(state.activeCount).toBe(1);
+    expect(state.activeTasks[0]).toMatchObject({
+      taskId: "t-daemon-1",
+      identifier: "MUL-10894",
+      title: "Optimize menu bar",
+      path: "/multica-ai/issues/MUL-10894",
+      provider: "claude",
+    });
+    expect(state.recentTasks[0]).toMatchObject({
+      taskId: "t-recent-1",
+      identifier: "MUL-10887",
+      phase: "completed",
+    });
+    expect(state.unreadInboxCount).toBe(3);
+    expect(state.canStopTask).toBe(true);
+
+    const clickBounds = { x: 800, y: 0, width: 28, height: 24 };
+    tray.listeners.get("click")?.({}, clickBounds);
+    expect(onTogglePopover).toHaveBeenCalledWith(clickBounds);
+
+    tray.listeners.get("right-click")?.();
+    expect(onHidePopover).toHaveBeenCalledTimes(1);
+    expect(tray.popUpContextMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps native context menu and focus-on-click on Linux/Windows when popover is disabled", () => {
+    const onFocusApp = vi.fn();
+    setupDaemonTray({
+      platform: "linux",
+      appName: "Multica",
+      initialLocale: "en",
+      initialIsDark: false,
+      onFocusApp,
+      onOpenTask: vi.fn(),
+      onOpenDaemonMonitor: vi.fn(),
+      onNewWorkspaceWindow: vi.fn(),
+      onStartDaemon: vi.fn(),
+      onRestartDaemon: vi.fn(),
+      onStopDaemon: vi.fn(),
+      onCheckForUpdates: vi.fn(),
+      onInstallUpdate: vi.fn(),
+      onQuit: vi.fn(),
+    });
+
+    const tray = electronMock.instances[0]!;
+    expect(tray.setContextMenu).toHaveBeenCalled();
+    tray.listeners.get("click")?.();
+    expect(onFocusApp).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mergeDaemonAndRendererTasks & calculateTrayPopoverBounds", () => {
+  it("prefers daemon tasks and falls back to renderer tasks when daemon tasks are absent", () => {
+    expect(mergeDaemonAndRendererTasks(undefined, [SAMPLE_TASK])).toEqual([SAMPLE_TASK]);
+
+    const merged = mergeDaemonAndRendererTasks(
+      [
+        {
+          taskId: "task-1",
+          agentName: "Lambda",
+          provider: "claude",
+          kind: "issue",
+          title: "",
+          issueId: "id-1",
+          workspaceSlug: "acme",
+          phase: "running",
+          startedAt: "2026-12-09T14:00:00Z",
+        },
+      ],
+      [SAMPLE_TASK],
+    );
+    expect(merged[0]).toMatchObject({
+      taskId: "task-1",
+      title: "Desktop native menu & tray",
+      identifier: "MUL-10800",
+      provider: "claude",
+    });
+  });
+
+  it("anchors below menu bar on macOS, above taskbar on Windows, and clamps inside workArea", () => {
+    // macOS top right corner — clamped to right margin.
+    expect(
+      calculateTrayPopoverBounds({
+        trayBounds: { x: 1410, y: 0, width: 24, height: 24 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+        width: 356,
+        height: 320,
+        platform: "darwin",
+      }),
+    ).toEqual({ x: 1076, y: 33 });
+
+    // Windows bottom taskbar — placed above tray bounds.
+    expect(
+      calculateTrayPopoverBounds({
+        trayBounds: { x: 1200, y: 860, width: 24, height: 40 },
+        workArea: { x: 0, y: 0, width: 1440, height: 860 },
+        width: 356,
+        height: 300,
+        platform: "win32",
+      }),
+    ).toEqual({ x: 1034, y: 552 });
   });
 });

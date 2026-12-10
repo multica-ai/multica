@@ -593,7 +593,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 	}
 	var activities []wakeupActivity
-	if !existingID.Valid {
+	if !existingID.Valid || enable != nil {
 		actorType, actorID := "member", member
 		if source.Valid {
 			var agentID pgtype.UUID
@@ -601,11 +601,15 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 				actorType, actorID = "agent", agentID
 			}
 		}
-		created, e := recordWakeupActivity(ctx, q, out, wakeupActivityCreated, actorType, actorID, nil)
+		action := wakeupActivityCreated
+		if enable != nil {
+			action = wakeupActivityEnabled
+		}
+		act, e := recordWakeupActivity(ctx, q, out, action, actorType, actorID, nil)
 		if e != nil {
 			return out, e
 		}
-		activities = append(activities, created)
+		activities = append(activities, act)
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.
@@ -1483,6 +1487,7 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if out.SystemRule.Valid || (out.CreatedBy != member && membership.Role != "owner" && membership.Role != "admin") {
 		return db.IssueWakeup{}, ErrWakeupForbidden
 	}
+	wasEnabled := out.Enabled
 	_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),updated_at=now() WHERE id=$1", id)
 	if err != nil {
 		return out, err
@@ -1498,9 +1503,17 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if err != nil {
 		return out, err
 	}
+	var disabledAct wakeupActivity
+	if wasEnabled {
+		disabledAct, err = recordWakeupActivity(ctx, q, out, wakeupActivityDisabled, "member", member, nil)
+		if err != nil {
+			return out, err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
+	s.publishWakeupActivities(disabledAct)
 	for _, task := range tasks {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}

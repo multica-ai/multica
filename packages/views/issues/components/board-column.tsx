@@ -32,6 +32,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -664,7 +665,7 @@ function BoardGroupHeading({
           </span>
         </TruncatedTooltip>
         <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       </div>
     );
@@ -686,7 +687,7 @@ function BoardGroupHeading({
           </span>
         </TruncatedTooltip>
         <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       </div>
     );
@@ -715,7 +716,7 @@ function BoardGroupHeading({
         </span>
       </TruncatedTooltip>
       <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-        {count}
+        <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
       </span>
     </div>
   );

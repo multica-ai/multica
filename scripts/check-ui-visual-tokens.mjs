@@ -59,6 +59,12 @@ const tokenizedVarShadowRe =
   /^shadow-\[var\(--(?:surface-shadow|menu-shadow|floating-shadow|tooltip-shadow|page-shadow|board-card-shadow)(?:,[^\]]+)?\)\]$/;
 const cubicBezierRe = /^ease-\[cubic-bezier\([^\]]+\)\]$/;
 const arbitraryZRe = /^z-\[[^\]]+\]$/;
+// Role-named typography scale (`--text-micro`, `--text-caption`, `--text-label`,
+// `--text-body`, `--text-title-*`, `--text-display*`) replaces Tailwind's default
+// UI size ramp (`text-xs`, `text-sm`, `text-lg`, `text-xl`, `text-3xl`).
+// `text-base` (16px mobile input zoom floor), `text-2xl` (emoji containers), and
+// `text-4xl+` (editorial hero display headlines) are intentionally left outside.
+const rawTextSizeRe = /^text-(?:xs|sm|lg|xl|3xl)(?:\/[^\s]+)?$/;
 
 function utilityName(token) {
   const withoutVariant = token.slice(token.lastIndexOf(":") + 1);
@@ -82,6 +88,9 @@ function classify(token) {
   if (arbitraryZRe.test(utility)) {
     return "arbitrary-z";
   }
+  if (rawTextSizeRe.test(utility)) {
+    return "raw-text-size";
+  }
   return null;
 }
 
@@ -91,6 +100,7 @@ const HINTS = {
   "var-shadow": "use the @theme shadow alias (shadow-surface, shadow-menu, shadow-floating, shadow-page, shadow-board-card)",
   "cubic-bezier": "use ease-ui-out or ease-ui-in from packages/ui/styles/tokens.css",
   "arbitrary-z": "use a z-layer token (z-sticky, z-chrome, z-overlay, z-popover, z-devtools) or numeric z-*",
+  "raw-text-size": "use the role-named typography scale in packages/ui/styles/tokens.css (text-micro, text-caption, text-label, text-body, text-title-sm, text-title, text-title-lg, text-display-sm, text-display)",
 };
 
 export function visualTokenViolations(sourceText, filePath) {

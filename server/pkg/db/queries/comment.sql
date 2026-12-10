@@ -838,17 +838,8 @@ UPDATE comment SET
 WHERE id = $1
 RETURNING *;
 
--- name: CountOtherPinnedCommentsForIssue :one
--- Pins on the issue besides @comment_id, so re-pinning a pinned comment is
--- never refused by the limit.
-SELECT count(*)::int FROM comment
-WHERE issue_id = @issue_id AND workspace_id = @workspace_id
-  AND id <> @comment_id
-  AND pinned_at IS NOT NULL AND deleted_at IS NULL;
-
 -- name: PinComment :one
--- Idempotent: re-pinning keeps the original pinned_at + pinner. The handler
--- holds the issue lock and checks the per-issue limit in the same transaction.
+-- Idempotent: re-pinning keeps the original pinned_at + pinner.
 UPDATE comment SET
     pinned_at = COALESCE(pinned_at, now()),
     pinned_by_type = COALESCE(pinned_by_type, @pinned_by_type),

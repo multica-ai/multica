@@ -54,7 +54,7 @@ function makeActivity(
   };
 }
 
-function makeComment(id: string): TimelineEntry {
+function makeComment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEntry {
   return {
     id,
     type: "comment",
@@ -62,6 +62,7 @@ function makeComment(id: string): TimelineEntry {
     actor_id: "user-1",
     content: "Hello",
     created_at: "2026-12-02T01:00:00Z",
+    ...overrides,
   };
 }
 
@@ -355,6 +356,28 @@ describe("buildActivityOnlyStream", () => {
     expect(rows.map((r) => ({ kind: r.kind, id: r.id }))).toEqual([
       { kind: "event", id: "a1" },
       { kind: "quiet-stretch", id: "run-fold:r1" },
+    ]);
+  });
+
+  it("interleaves projected comments chronologically and splits quiet-run stretches around comments", () => {
+    const c1 = makeComment("c1", { created_at: "2026-01-17T00:05:00Z" });
+    const c2 = makeComment("c2", { parent_id: "c1", created_at: "2026-01-17T00:15:00Z" });
+    const rows = buildActivityOnlyStream(
+      [
+        actEvent("a1", { created_at: "2026-01-17T00:00:00Z" }),
+        quietEvent("r1", { completed_at: "2026-01-17T00:10:00Z", created_at: "2026-01-17T00:10:00Z" }),
+        quietEvent("r2", { completed_at: "2026-01-17T00:20:00Z", created_at: "2026-01-17T00:20:00Z" }),
+        quietEvent("r3", { completed_at: "2026-01-17T00:25:00Z", created_at: "2026-01-17T00:25:00Z" }),
+      ],
+      [c2, c1],
+    );
+
+    expect(rows.map((r) => ({ kind: r.kind, id: r.id }))).toEqual([
+      { kind: "event", id: "a1" },
+      { kind: "comment", id: "c1" },
+      { kind: "event", id: "run-fold:r1" },
+      { kind: "comment", id: "c2" },
+      { kind: "quiet-stretch", id: "run-fold:r2" },
     ]);
   });
 });

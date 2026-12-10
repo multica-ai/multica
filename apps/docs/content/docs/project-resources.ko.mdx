@@ -42,6 +42,8 @@ GitHub 브랜치 URL(`https://github.com/owner/repo/tree/branch`)을 붙여 넣�
 
 체크아웃 대상 하위 디렉터리에 다른 저장소나 남은 파일이 있어 경로 충돌이 발생하면, 같은 작업 디렉터리 안의 다른 디렉터리에서 `multica repo checkout`을 실행하세요. 필요한 작업 내용이 남아 있는지 확인할 때까지 원래 디렉터리를 보관하세요.
 
+대규모 모노레포에서는 선택적으로 Git cone 모드 스파스 체크아웃(`sparse_paths`)을 설정해 지정한 저장소 상대 디렉터리(및 루트 파일)만 worktree에 펼칠 수 있습니다. 워크스페이스 기본값은 `multica repo add <url> --sparse-paths <dir1,dir2>`(`--clear-sparse-paths`로 해제), 프로젝트 단위 재정의는 `multica project resource add/update --sparse-paths <dir1,dir2>`(`update --clear-sparse-paths`로 해제), 단일 체크아웃 재정의는 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 또는 `--no-sparse`로 지정합니다. 우선순위는 `--no-sparse` > CLI `--sparse-paths` > 프로젝트 `github_repo.sparse_paths` > 워크스페이스 `repos[].sparse_paths` > 전체 체크아웃입니다. 유지된 기존 체크아웃은 현재 스파스 구성을 그대로 보존하며, 에이전트는 필요할 때 `git -C <path> sparse-checkout add <dir>`로 디렉터리를 추가할 수 있습니다.
+
 ## 로컬 디렉터리 추가
 
 브라우저는 컴퓨터의 폴더를 선택할 수 없으므로 로컬 디렉터리 추가 화면은 Desktop에서만 제공됩니다.

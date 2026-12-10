@@ -39,6 +39,12 @@ type PATResolver interface {
 	ResolveToken(ctx context.Context, token string) (userID string, ok bool)
 }
 
+// WorkspaceScopedPATResolver optionally enforces workspace binding on Personal
+// Access Tokens when opening a workspace-scoped WebSocket connection.
+type WorkspaceScopedPATResolver interface {
+	ResolveTokenForWorkspace(ctx context.Context, token, workspaceID string) (userID string, ok bool)
+}
+
 // ScopeAuthorizer decides whether a connection (identified by userID +
 // workspaceID) is allowed to subscribe to a given scope. Implementations
 // typically perform a DB lookup on the underlying resource (task / chat
@@ -704,12 +710,18 @@ func (h *Hub) Snapshot() map[string]any {
 }
 
 // authenticateToken validates a JWT or PAT string and returns the user ID.
-func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (string, string) {
+func authenticateToken(tokenStr, workspaceID string, pr PATResolver, ctx context.Context) (string, string) {
 	if strings.HasPrefix(tokenStr, "mul_") {
 		if pr == nil {
 			return "", `{"error":"invalid token"}`
 		}
-		uid, ok := pr.ResolveToken(ctx, tokenStr)
+		var uid string
+		var ok bool
+		if wsPR, hasWS := pr.(WorkspaceScopedPATResolver); hasWS {
+			uid, ok = wsPR.ResolveTokenForWorkspace(ctx, tokenStr, workspaceID)
+		} else {
+			uid, ok = pr.ResolveToken(ctx, tokenStr)
+		}
 		if !ok {
 			return "", `{"error":"invalid token"}`
 		}
@@ -878,7 +890,7 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 
 	var userID string
 	if cookie, err := r.Cookie(auth.AuthCookieName); err == nil && cookie.Value != "" {
-		uid, errMsg := authenticateToken(cookie.Value, pr, r.Context())
+		uid, errMsg := authenticateToken(cookie.Value, workspaceID, pr, r.Context())
 		if errMsg != "" {
 			http.Error(w, errMsg, handshakeAuthStatus(errMsg))
 			return
@@ -915,7 +927,7 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 			writeWSAuthErrorAndClose(conn, []byte(errMsg), "workspace_id", workspaceID)
 			return
 		}
-		uid, errMsg := authenticateToken(tokenStr, pr, r.Context())
+		uid, errMsg := authenticateToken(tokenStr, workspaceID, pr, r.Context())
 		if errMsg != "" {
 			writeWSAuthErrorAndClose(conn, []byte(errMsg), "workspace_id", workspaceID)
 			return

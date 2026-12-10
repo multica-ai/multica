@@ -5,8 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
+  Globe,
   History,
   Link as LinkIcon,
+  Lock,
   MessageSquare,
   MoreHorizontal,
   FolderInput,
@@ -68,8 +70,13 @@ import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
 import { captureDocAnchor, type DocAnchor } from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
 import { MoveDialog } from "./move-dialog";
+import {
+  ConfirmVisibilityChangeDialog,
+  DocVisibilityPopover,
+  type VisibilityChangeTarget,
+} from "./doc-visibility-controls";
 import { DeleteDocDialog } from "./doc-tree";
-import { useCanDeleteDoc } from "./use-can-delete-doc";
+import { useCanDeleteDoc, useCanReclaimDoc } from "./use-can-delete-doc";
 import { DocNotFound } from "./doc-not-found";
 
 /** How long the page waits for the doc's live session info before showing
@@ -230,11 +237,22 @@ function DocPageSkeleton({
   const { data: tree } = useQuery(docTreeOptions(wsId));
   const summary = tree?.docs.find((d) => d.id === docId);
   const ancestors = folderAncestry(tree?.folders ?? [], summary?.folderId ?? null);
+  const isPrivate = summary?.visibility === "private";
   return (
     <div className="flex h-full min-h-0 flex-col">
       <BreadcrumbHeader
         segments={[
-          { href: p.docs(), label: t(($) => $.kb) },
+          {
+            href: p.docs(),
+            label: isPrivate ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="size-3.5 text-faint-foreground" />
+                <span>{t(($) => $.visibility.private)}</span>
+              </span>
+            ) : (
+              t(($) => $.kb)
+            ),
+          },
           ...ancestors.map((f) => ({
             href: p.docFolder(f.id),
             label: f.title,
@@ -328,7 +346,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [visibilityTarget, setVisibilityTarget] =
+    useState<VisibilityChangeTarget | null>(null);
   const canDelete = useCanDeleteDoc()(doc);
+  const canReclaim = useCanReclaimDoc()(doc);
+  const isPrivate = doc.visibility === "private";
   const ancestors = folderAncestry(tree?.folders ?? [], doc.folderId);
   const author = getActorName(doc.updatedByType, doc.updatedById);
   const { getShareableUrl, searchParams } = useNavigation();
@@ -416,11 +438,25 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   };
   const titleValue = solo ? draft.title : liveTitle.value;
   const headerTitle = titleValue.trim() || t(($) => $.untitled);
+  const docIssueCreate = useMemo(
+    () => ({ docId: doc.id, docTitle: headerTitle }),
+    [doc.id, headerTitle],
+  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <BreadcrumbHeader
         segments={[
-          { href: p.docs(), label: t(($) => $.kb) },
+          {
+            href: p.docs(),
+            label: isPrivate ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="size-3.5 text-faint-foreground" />
+                <span>{t(($) => $.visibility.private)}</span>
+              </span>
+            ) : (
+              t(($) => $.kb)
+            ),
+          },
           ...ancestors.map((f) => ({
             href: p.docFolder(f.id),
             label: f.title,
@@ -456,6 +492,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               ) : null}
             </span>
             )}
+            {isPrivate && <DocVisibilityPopover docId={doc.id} />}
             <TooltipHint label={t(($) => $.comments.title)} side="bottom">
               <Button
                 size={openThreads.length > 0 ? "sm" : "icon-sm"}
@@ -501,6 +538,37 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                   <FolderInput />
                   {t(($) => $.actions.move)}
                 </DropdownMenuItem>
+                {isPrivate ? (
+                  <DropdownMenuItem
+                    onClick={() =>
+                      setVisibilityTarget({
+                        kind: "doc",
+                        id: doc.id,
+                        title: headerTitle,
+                        targetFolderId: null,
+                        targetVisibility: "workspace",
+                      })
+                    }
+                  >
+                    <Globe />
+                    {t(($) => $.visibility.publish_to_workspace)}
+                  </DropdownMenuItem>
+                ) : canReclaim ? (
+                  <DropdownMenuItem
+                    onClick={() =>
+                      setVisibilityTarget({
+                        kind: "doc",
+                        id: doc.id,
+                        title: headerTitle,
+                        targetFolderId: null,
+                        targetVisibility: "private",
+                      })
+                    }
+                  >
+                    <Lock />
+                    {t(($) => $.visibility.make_private)}
+                  </DropdownMenuItem>
+                ) : null}
                 {canDelete && (
                   <DropdownMenuItem
                     variant="destructive"
@@ -630,6 +698,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
                           selectionAction={commentAction}
+                          docIssueCreate={docIssueCreate}
                           placeholder={t(($) => $.editor.placeholder)}
                           enableSlashCommands
                           slashCommandMode="blocks"
@@ -644,6 +713,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 <ContentEditor
                   ref={soloEditor}
                   selectionAction={commentAction}
+                  docIssueCreate={docIssueCreate}
                   value={draft.content}
                   onUpdate={(content) => change({ content })}
                   flushPendingOnUnmount
@@ -697,6 +767,12 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       <MoveDialog
         target={moving ? { kind: "doc", id: doc.id, title: doc.title } : null}
         onOpenChange={setMoving}
+      />
+      <ConfirmVisibilityChangeDialog
+        target={visibilityTarget}
+        onOpenChange={(open) => {
+          if (!open) setVisibilityTarget(null);
+        }}
       />
       <DeleteDocDialog
         target={deleting ? { kind: "doc", item: doc } : null}

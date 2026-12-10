@@ -139,11 +139,18 @@ export function runtimeRewriteDestination(
   if (pathname === "/health") {
     return appendPath(remoteApiUrl, "/health");
   }
+  if (pathname === "/mcp" || isWorkspaceMcpPath(pathname)) {
+    return appendPath(remoteApiUrl, pathname);
+  }
   if (isBackendAuthPath(pathname)) {
     return appendPath(remoteApiUrl, pathname);
   }
 
   return undefined;
+}
+
+function isWorkspaceMcpPath(pathname: string): boolean {
+  return /^\/w\/[^/]+\/mcp$/.test(pathname);
 }
 
 function isBackendAuthPath(pathname: string): boolean {

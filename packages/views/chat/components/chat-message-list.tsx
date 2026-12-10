@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
@@ -30,9 +30,15 @@ import {
   AlertTriangle,
   ArrowUp,
   ArrowUpRight,
+  FileText,
   Pencil,
   RotateCw,
+  Search,
+  Terminal,
+  Wrench,
 } from "@multica/ui/icons";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
@@ -187,6 +193,41 @@ function ChatListHeader({ context }: { context?: ChatListContext }) {
   );
 }
 
+function AnimatedStatusPillSlot({
+  pendingTask,
+  taskMessages,
+  availability,
+}: {
+  pendingTask: ChatPendingTask;
+  taskMessages: readonly TaskMessagePayload[];
+  availability: AgentAvailability | undefined;
+}) {
+  const isPresent = useIsPresent();
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        y: reduceMotion ? 0 : 4,
+        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+      }}
+    >
+      <TaskStatusPill
+        pendingTask={pendingTask}
+        taskMessages={taskMessages}
+        availability={availability}
+      />
+    </motion.div>
+  );
+}
+
 // The Footer now carries only the status pill — task chrome, not content. The
 // live timeline moved into a real row so it can keep its identity when the
 // task completes (see ChatRenderItem).
@@ -197,13 +238,16 @@ function ChatListHeader({ context }: { context?: ChatListContext }) {
 function ChatListFooter({ context }: { context?: ChatListContext }) {
   return (
     <div className={cn(CHAT_COLUMN, "pb-4 space-y-4")}>
-      {context?.showStatusPill && context.pendingTask ? (
-        <TaskStatusPill
-          pendingTask={context.pendingTask}
-          taskMessages={context.liveTaskMessages ?? []}
-          availability={context.availability}
-        />
-      ) : null}
+      <AnimatePresence initial={false}>
+        {context?.showStatusPill && context.pendingTask ? (
+          <AnimatedStatusPillSlot
+            key={context.pendingTask.task_id ?? "status-pill"}
+            pendingTask={context.pendingTask}
+            taskMessages={context.liveTaskMessages ?? []}
+            availability={context.availability}
+          />
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 }
@@ -1388,6 +1432,39 @@ function TimelineView({
   );
 }
 
+type ProcessBadgeKind = "thinking" | "terminal" | "search" | "file" | "tool";
+
+function classifyProcessKind(item: ChatTimelineItem): ProcessBadgeKind | null {
+  if (item.type === "thinking") return "thinking";
+  if (item.type !== "tool_use") return null;
+  const name = (item.tool ?? "").toLowerCase();
+  if (/bash|shell|exec|terminal|cmd|run_command/.test(name)) return "terminal";
+  if (/search|grep|find|glob|web|fetch|browse/.test(name)) return "search";
+  if (/read|write|edit|file|patch|view|list_dir/.test(name)) return "file";
+  return "tool";
+}
+
+const PROCESS_BADGE_ICONS: Record<ProcessBadgeKind, typeof Brain> = {
+  thinking: Brain,
+  terminal: Terminal,
+  search: Search,
+  file: FileText,
+  tool: Wrench,
+};
+
+function renderAnimatedStepLabel(text: string, count: number) {
+  const token = String(count);
+  const idx = text.indexOf(token);
+  if (idx === -1) return text;
+  return (
+    <span className="inline-flex items-baseline whitespace-pre">
+      {text.slice(0, idx)}
+      <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
+      {text.slice(idx + token.length)}
+    </span>
+  );
+}
+
 function OuterProcessFold({
   items,
   isStreaming,
@@ -1414,32 +1491,70 @@ function OuterProcessFold({
     wasStreaming.current = !!isStreaming;
   }, [isStreaming]);
   const displayedStepCount = stepCount ?? items.length;
+  const badgeKinds = useMemo(() => {
+    const seen: ProcessBadgeKind[] = [];
+    for (const item of items) {
+      const kind = classifyProcessKind(item);
+      if (kind && !seen.includes(kind)) {
+        seen.push(kind);
+        if (seen.length === 3) break;
+      }
+    }
+    return seen;
+  }, [items]);
+  const stepLabel = t(($) => $.message_list.process_steps, { count: displayedStepCount });
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground transition-colors">
+      <CollapsibleTrigger className="flex items-center gap-1.5 text-caption text-muted-foreground hover:text-foreground transition-colors">
         <ChevronRight
           className={cn(
-            "size-3 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+            "size-3 shrink-0 transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
             open && "rotate-90",
           )}
         />
-        <span>{t(($) => $.message_list.process_steps, { count: displayedStepCount })}</span>
+        {badgeKinds.length > 0 && (
+          <span
+            aria-hidden="true"
+            data-slot="process-badges"
+            className="inline-flex items-center -space-x-1"
+          >
+            {badgeKinds.map((kind) => {
+              const Icon = PROCESS_BADGE_ICONS[kind];
+              return (
+                <span
+                  key={kind}
+                  className="inline-flex size-4 items-center justify-center rounded-full bg-surface text-muted-foreground ring-1 ring-surface-border animate-in fade-in-0 zoom-in-75 duration-150 ease-ui-out motion-reduce:animate-none"
+                >
+                  <Icon className="size-2.5" />
+                </span>
+              );
+            })}
+          </span>
+        )}
+        <span className="sr-only">{stepLabel}</span>
+        <span aria-hidden="true">{renderAnimatedStepLabel(stepLabel, displayedStepCount)}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="mt-1 rounded-lg border bg-muted/20 p-2 space-y-0.5">
-          {items.map((item) =>
-            item.type === "text" ? (
-              <MiddleTextRow
-                key={item.seq}
-                item={item}
-                attachments={attachments}
-                phase={phase}
-              />
-            ) : (
-              <ItemRow key={item.seq} item={item} />
-            ),
-          )}
+          {items.map((item) => (
+            <div
+              key={item.seq}
+              className={cn(
+                isStreaming && "animate-in fade-in-0 duration-150 ease-ui-out motion-reduce:animate-none",
+              )}
+            >
+              {item.type === "text" ? (
+                <MiddleTextRow
+                  item={item}
+                  attachments={attachments}
+                  phase={phase}
+                />
+              ) : (
+                <ItemRow item={item} />
+              )}
+            </div>
+          ))}
         </div>
       </CollapsibleContent>
     </Collapsible>

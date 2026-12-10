@@ -140,7 +140,7 @@ describe("issue-undo", () => {
       controller.actions.updateIssue(issue.id, { status: "in_progress" });
     });
 
-    // Unmount caller BEFORE the forward write settles (AGENTS.md State Rules)
+    // Unmount caller BEFORE the forward write settles.
     await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
     view.unmount();
 

@@ -209,6 +209,8 @@ export const config = {
     "/docs/:path*",
     "/ws",
     "/collab",
+    "/mcp",
+    "/w/:slug/mcp",
     "/llms.txt",
     "/robots.txt",
     "/((?!api|v1|_next/static|_next/image|favicon.ico|.*\\.).*)",

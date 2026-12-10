@@ -927,6 +927,7 @@
     "kind_tool": "Outil",
     "kind_thinking": "Réflexion",
     "kind_error": "Erreur",
+    "kind_steer": "Message ajouté",
     "group_calls_one": "{{count}} appel",
     "group_calls_other": "{{count}} appels",
     "step_running": "Toujours en cours",

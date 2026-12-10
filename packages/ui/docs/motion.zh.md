@@ -26,7 +26,7 @@
 Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、HoverCard、Tooltip。
 
 - 进场：淡入，并朝触发元素从 95% 缩放到 100%（Sheet 从所在边滑入），100–150ms，`UI_EASE_OUT`。退场反向，时长不超过进场。
-- 直接使用 `packages/ui/components/ui/` 中的组件。Dialog 的时长和曲线在 `--dialog-*` token 中（见 `dialog.md`）；不要在调用处覆盖浮层动画。
+- 直接使用 `packages/ui/components/ui/` 中的组件。Dialog 的时长和曲线在 `--dialog-*` token 中（见 `packages/ui/styles/tokens.css`）；不要在调用处覆盖浮层动画。
 - 退场结束前保持内容挂载。不要用 `{open && …}` 包住弹层内容，也不要在关闭时卸载根组件；Base UI 的 Portal 会在退场后卸载。一次只渲染一个弹窗的宿主，要保留上一个弹窗及其数据，直到 `onOpenChangeComplete(false)`。
 - 退场期间，内容和数据也要保持不变。`open` 在退场第一帧就变为 false：不要把它传给数据 hook、查询的 `enabled` 或会重置状态的 effect，否则列表会被清空，面板在淡出过程中变矮。`open` 只用来停掉输入，比如键盘监听。`packages/views/search/search-command.tsx` 中的命令面板调用 `useRootModel(…, { active: true })`，由 Portal 在退场后卸载它。
 - 指针扫过工具栏时立即打开的 Tooltip 把动画时长归零来跳过动画（`data-[instant]:animation-duration-0`）。不要在退场动画播放中移除它（在可能于退场中途生效的状态上用 `animate-none`）：Base UI 会因此永远不卸载弹层，弹层一直留在屏幕上。
@@ -123,9 +123,12 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 
 | 需求 | 使用 | 位置 |
 | --- | --- | --- |
-| 时长和曲线 | `UI_MOTION_DURATION`、`UI_EASE_OUT`、`UI_EASE_IN`、`UI_INDICATOR_SPRING`（选中态指示器） | `packages/ui/lib/motion.ts` |
+| 时长和曲线 | `UI_MOTION_DURATION`、`UI_EASE_OUT`、`UI_EASE_IN`、`UI_INDICATOR_SPRING`、`UI_SPRING_SNAPPY`、`UI_SPRING_PANEL`、`UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
+| `@multica/ui` 内的减少动态效果 | `ReducedMotionProvider`、`useUIReducedMotion`（由 `MotionProvider` 注入） | `packages/ui/lib/reduced-motion.tsx` |
 | 浮层进退场 | 浮层组件；Dialog 的 `--dialog-*` token | `packages/ui/components/ui/`、`packages/ui/styles/tokens.css` |
 | `Collapsible` 中的展开折叠 | `CollapsibleContent` | `packages/ui/components/ui/collapsible.tsx` |
+| `Accordion` 中的展开折叠 | `AccordionPanel`（虚拟列表传 `animated={false}`） | `packages/ui/components/ui/accordion.tsx` |
+| 平滑容器高度（多步弹窗、异步提示条） | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | 由 `open` prop 控制的展开折叠（面板区块、树节点、对象页分组） | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue 拖拽抬起和放下落位（看板、列表、泳道） | `ISSUE_DRAG_OVERLAY_CLASS`、`createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
 | 只在尺寸变化期间裁切、退场时不接受输入的 motion 容器 | `PanelDisclosure`、`ChatBarChip` | `packages/views/layout/panel-nav.tsx`、`packages/views/chat/components/chat-bar.tsx` |
@@ -139,6 +142,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 详情的上一项和下一项 | `.animate-inbox-enter-next`、`-prev`、`-fade` | `packages/ui/styles/base.css` |
 | 虚拟列表中的实时到达 | `useNewRunIds`、`useRunCommentMotion`、`useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | 变化的数字 | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
+| 环形进度 | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | 复制确认 | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
 | 转圈图标 | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | 加载占位 | `.animate-skeleton` | `packages/ui/styles/base.css` |

@@ -344,6 +344,47 @@
   color: var(--foreground);
 }
 
+/* Leading issue chip in a task item followed by text: collapse to key-only
+   (status icon + identifier) so the task text is not repeated inside the chip.
+   When the chip is the only content of the task item, the full title stays.
+   Scope the first selector to `span[data-task-prefix-chip]` (the editor's
+   mention node decoration) so it never leaks to `li.task-list-item`'s
+   remaining sibling chips or nested sublists in ReadonlyContent. */
+.rich-text-editor span[data-task-prefix-chip="true"] span.issue-mention > :nth-child(3),
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type span.issue-mention > :nth-child(3),
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type span.issue-mention > :nth-child(3) {
+  display: none;
+}
+
+.rich-text-editor span[data-task-prefix-chip="true"] span.issue-mention,
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type span.issue-mention,
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type span.issue-mention {
+  margin-inline-start: 0;
+  padding-inline: 0.4375rem;
+}
+
+/* Freshly created issue chip tint (2.5s fade managed by flashFreshIssueChip). */
+.rich-text-editor [data-issue-id] span.issue-mention {
+  transition: background-color 400ms ease, border-color 400ms ease;
+}
+
+.rich-text-editor [data-fresh-issue="true"] span.issue-mention {
+  border-color: color-mix(in oklch, var(--brand) 48%, transparent);
+  background-color: color-mix(in oklch, var(--brand) 10%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rich-text-editor [data-issue-id] span.issue-mention {
+    transition: none;
+  }
+}
+
+/* Right-edge task-item "+ Create issue" overlay fade mask (zero line re-wrap). */
+.task-issue-overlay-fade {
+  padding-inline-start: 1.5rem;
+  background: linear-gradient(90deg, transparent 0%, var(--page-canvas) 1.25rem);
+}
+
 /* Tables */
 .rich-text-editor .tableWrapper {
   overflow-x: auto;
@@ -924,8 +965,31 @@
   margin-bottom: 0;
 }
 
+@keyframes rte-toggle-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.rich-text-editor .toggle-node[data-open="true"] > .toggle-inner > [data-type="toggle-content"],
+.rich-text-editor .toggle-node[data-open="true"] > .toggle-inner > [data-node-view-content-react] > [data-type="toggle-content"],
+.rich-text-editor details.toggle-readonly[open] > .toggle-readonly-body {
+  animation: rte-toggle-enter 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rich-text-editor .toggle-chevron {
     transition: none;
+  }
+
+  .rich-text-editor .toggle-node[data-open="true"] > .toggle-inner > [data-type="toggle-content"],
+  .rich-text-editor .toggle-node[data-open="true"] > .toggle-inner > [data-node-view-content-react] > [data-type="toggle-content"],
+  .rich-text-editor details.toggle-readonly[open] > .toggle-readonly-body {
+    animation: none;
   }
 }
