@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
@@ -11,6 +11,9 @@ import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
+import type { DeliveredSteer } from "@multica/core/issues/run-steering";
+import { issueKeys } from "@multica/core/issues/queries";
+import type { TimelineEntry } from "@multica/core/types";
 import type { TimelineItem } from "./build-timeline";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
@@ -26,6 +29,7 @@ vi.mock("@multica/core/api", () => ({
     getAgent: vi.fn().mockResolvedValue(null),
     listRuntimes: vi.fn().mockResolvedValue([]),
     purgeTaskTranscript: vi.fn(),
+    listTimeline: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -233,7 +237,7 @@ const items: TimelineItem[] = [
 ];
 
 function renderWithClient(ui: ReactElement, options: { locale?: SupportedLocale } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   return renderWithI18n(<QueryClientProvider client={client}>{ui}</QueryClientProvider>, options);
 }
 
@@ -244,6 +248,7 @@ function renderDialog(
     isLive?: boolean;
     locale?: SupportedLocale;
     onTranscriptPurged?: () => void;
+    steers?: readonly DeliveredSteer[];
   } = {},
 ) {
   return renderWithClient(
@@ -252,6 +257,7 @@ function renderDialog(
       onOpenChange={vi.fn()}
       task={options.task ?? baseTask}
       items={dialogItems}
+      steers={options.steers ?? []}
       agentName="Codex"
       isLive={options.isLive}
       onTranscriptPurged={options.onTranscriptPurged}
@@ -265,6 +271,7 @@ beforeEach(() => {
   copyTextMock.mockClear();
   memberRole.current = "member";
   vi.mocked(api.listRuntimes).mockResolvedValue([]);
+  vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.purgeTaskTranscript).mockReset();
   useTranscriptViewStore.setState({
     sortDirection: "chronological",
@@ -1431,5 +1438,76 @@ describe("clearing a run's log", () => {
     expect(screen.getByText(/Run log cleared by Ada/)).toBeInTheDocument();
     expect(screen.queryByTestId("rich-content")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Clear run log" })).not.toBeInTheDocument();
+  });
+});
+
+
+describe("steering replies in the full log", () => {
+  const steer: DeliveredSteer = {
+    id: "reply-1", actorType: "user", actorId: "user-1",
+    content: "Check the boundary case.\nPreserve the original test.",
+    deliveredAt: "2026-06-08T08:00:20Z",
+  };
+  const orderedItems: TimelineItem[] = [
+    { seq: 1, type: "text", content: "Before delivery", created_at: "2026-06-08T08:00:10Z" },
+    { seq: 2, type: "text", content: "After delivery", created_at: "2026-06-08T08:00:30Z" },
+  ];
+
+  it("shows the full reply, actual author and delivery timestamp between agent steps", () => {
+    renderDialog(orderedItems, { steers: [steer] });
+    const row = screen.getByText("Message added by Ada").closest("[data-steer-comment]")!;
+    expect(row).toHaveTextContent("Check the boundary case. Preserve the original test.");
+    expect(row.querySelector("time")).toHaveAttribute("dateTime", steer.deliveredAt);
+    const contents = screen.getAllByTestId("rich-content");
+    expect(contents.map((node) => node.textContent)).toEqual(["Before delivery", steer.content, "After delivery"]);
+  });
+
+  it("searches reply bodies and authors, and offers a separate message facet", () => {
+    renderDialog(orderedItems, { steers: [steer] });
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Added message" }));
+    expect(screen.getAllByTestId("rich-content")).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Search this run..."), { target: { value: "Ada" } });
+    expect(screen.getByText("Message added by Ada")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search this run..."), { target: { value: "boundary case" } });
+    expect(screen.getByText("Message added by Ada")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search this run..."), { target: { value: "absent word" } });
+    expect(screen.queryByText("Message added by Ada")).not.toBeInTheDocument();
+  });
+
+  it("copies replies in the chosen order with timestamps, authors and secret redaction", async () => {
+    useTranscriptViewStore.setState({ sortDirection: "newest_first" });
+    renderDialog(orderedItems, { steers: [{ ...steer, content: `${steer.content}\napi_key=sk-secret-value` }] });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy all" })); });
+    const copied = copyTextMock.mock.calls[0]![0] as string;
+    expect(copied.indexOf("After delivery")).toBeLessThan(copied.indexOf("Message added by Ada"));
+    expect(copied.indexOf("Message added by Ada")).toBeLessThan(copied.indexOf("Before delivery"));
+    expect(copied).toContain("[2026-06-08T08:00:20.000Z] [Message added by Ada]");
+    expect(copied).toContain("Preserve the original test.");
+    expect(copied).not.toContain("sk-secret-value");
+    expect(screen.queryByText(/sk-secret-value/)).not.toBeInTheDocument();
+  });
+
+  it("loads receipts for other entry points and updates an already open log on delivery", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    renderWithI18n(<QueryClientProvider client={client}>
+      <AgentTranscriptDialog open onOpenChange={vi.fn()} task={liveTask} items={orderedItems} agentName="Codex" isLive />
+    </QueryClientProvider>);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(api.listTimeline).toHaveBeenCalledWith(baseTask.issue_id, expect.anything());
+    const reply: TimelineEntry = {
+      type: "comment", id: steer.id, actor_type: steer.actorType, actor_id: steer.actorId,
+      content: steer.content, created_at: "2026-06-08T08:00:15Z",
+      supplements: [{ task_id: baseTask.id, status: "pending" }],
+    };
+    act(() => client.setQueryData(issueKeys.timeline(baseTask.issue_id), [reply]));
+    expect(screen.queryByText("Message added by Ada")).not.toBeInTheDocument();
+    await act(async () => {
+      client.setQueryData(issueKeys.timeline(baseTask.issue_id), [{
+        ...reply, supplements: [{ task_id: baseTask.id, status: "delivered", delivered_at: steer.deliveredAt }],
+      }]);
+    });
+    await waitFor(() => expect(screen.getByText("Message added by Ada")).toBeInTheDocument());
+    expect(screen.getAllByTestId("rich-content")).toHaveLength(3);
+    client.clear();
   });
 });

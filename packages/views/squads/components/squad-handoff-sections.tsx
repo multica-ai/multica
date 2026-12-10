@@ -177,7 +177,7 @@ export function SquadBriefsSection({
                   className={cn(
                     "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-label transition-colors",
                     active
-                      ? "bg-background font-medium text-foreground shadow-xs"
+                      ? "bg-background font-medium text-foreground shadow-surface"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >

@@ -111,6 +111,8 @@ export function useIssueCommandGroup(
   const dueDateShortcut = useShortcut("setIssueDueDate");
   const projectShortcut = useShortcut("moveIssueToProject");
   const quickActionShortcut = useShortcut("runIssueQuickAction");
+  const copyLinkShortcut = useShortcut("copyIssueLink");
+  const copyIdShortcut = useShortcut("copyIssueId");
 
   return useMemo(() => {
     if (!target) return null;
@@ -171,6 +173,7 @@ export function useIssueCommandGroup(
         label: t(($) => $.commands.copy_issue_link),
         icon: Link2,
         keywords: ["copy", "link", "share", "url", single.identifier.toLowerCase()],
+        shortcut: copyLinkShortcut,
         run: () => void actions.copyLink(),
         primary: true,
       });
@@ -299,6 +302,7 @@ export function useIssueCommandGroup(
           label: t(($) => $.commands.copy_identifier, { identifier: single.identifier }),
           icon: Copy,
           keywords: ["copy", "id", "identifier", single.identifier.toLowerCase()],
+          shortcut: copyIdShortcut,
           run: () => {
             void copyText(single.identifier).then((ok) => {
               if (ok) {
@@ -400,6 +404,8 @@ export function useIssueCommandGroup(
     actions,
     activeQuickActions.length,
     assigneeShortcut,
+    copyIdShortcut,
+    copyLinkShortcut,
     deletable,
     dueDateShortcut,
     labelsShortcut,

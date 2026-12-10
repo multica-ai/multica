@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -21,6 +21,7 @@ export function ChatWindowMessages({
   pendingTaskLoading,
   availability,
   onQuickAction,
+  onEditQuickAction,
   quickActionsDisabled,
   quickActionsPendingMessageId,
   onReady,
@@ -32,6 +33,7 @@ export function ChatWindowMessages({
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
+  onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   quickActionsPendingMessageId: string | null;
   /** This area has something to show — the window can fade in around it. */
@@ -41,6 +43,13 @@ export function ChatWindowMessages({
 }) {
   const isPresent = useIsPresent();
   const prefersReducedMotion = useReducedMotion();
+  const [sessionReveal, setSessionReveal] = useState({ sessionId, isSwitch: false });
+  if (sessionReveal.sessionId !== sessionId) {
+    setSessionReveal({
+      sessionId,
+      isSwitch: sessionReveal.sessionId !== null && sessionId !== null,
+    });
+  }
   const wakeups = useChatWakeups(sessionId);
   const regenerateQuickActions = useRegenerateChatQuickActions();
   const {
@@ -84,6 +93,7 @@ export function ChatWindowMessages({
           key={sessionId}
           active={isPresent}
           revealKey={sessionId}
+          enterTransition={sessionReveal.isSwitch ? "fade" : null}
           onRevealed={onReady}
           messages={messages}
           pendingTask={pendingTask}
@@ -95,6 +105,7 @@ export function ChatWindowMessages({
           isFetchingOlderMessages={isFetchingNextPage}
           onLoadOlderMessages={() => void fetchNextPage()}
           onQuickAction={onQuickAction}
+          onEditQuickAction={onEditQuickAction}
           quickActionsDisabled={quickActionsDisabled}
           onRegenerateQuickActions={(message) => sessionId
             ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })

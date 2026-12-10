@@ -220,6 +220,11 @@ func TestConnectedApps_TeamConnectRequestRecipients(t *testing.T) {
 	f := newAppsFixture(t)
 	other := createTestUserAndMember(t, "admin")
 	plain := createTestUserAndMember(t, "member")
+	// ask hands the agent to these users; give it back before their cleanup
+	// runs, or agent.owner_id blocks the user delete and the row leaks.
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE agent SET owner_id = $1 WHERE id = $2`, testUserID, f.agentID)
+	})
 	team := []map[string]string{}
 	for _, slug := range []string{"notion", "slack", "linear"} {
 		team = append(team, map[string]string{"toolkit_slug": slug, "account_scope": "team", "level": "write"})

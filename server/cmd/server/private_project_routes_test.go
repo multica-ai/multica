@@ -133,6 +133,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"groups/{conversationId}":        {why: "a DingTalk group"},
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
+	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each
@@ -169,6 +170,9 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	}},
 	"POST /api/tasks/{taskId}/retry-source-context": {params: map[string]privateRouteResolver{
 		"tasks/{taskId}": func(f *privateRouteFixture, caller string) string { return f.quickCreateRun(caller) },
+	}},
+	"POST /api/tasks/{taskId}/reassign": {body: func(f *privateRouteFixture, _ string) string {
+		return fmt.Sprintf(`{"agent_id":%q}`, f.shared.agentID)
 	}},
 }
 

@@ -1,0 +1,480 @@
+---
+title: Início rápido de auto-hospedagem
+description: Inicie o Multica com Docker Compose, faça login e conecte seu primeiro computador.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+
+Auto-hospedar o Multica envolve duas partes:
+
+| Parte | O que executa | Onde roda |
+|---|---|---|
+| **Serviço do Multica** | Web, API e PostgreSQL | Uma máquina com Docker instalado |
+| **Computador** | O daemon do Multica e as ferramentas de código com IA | O computador onde os desenvolvedores realmente trabalham |
+
+Elas podem ficar na mesma máquina ou em máquinas separadas. A auto-hospedagem substitui apenas a parte do Multica Cloud.
+
+Este guia usa Docker Compose. Para implantações em Kubernetes, consulte o [Guia de auto-hospedagem](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md#kubernetes-deployment-alternative) no repositório.
+
+## Antes de começar
+
+A máquina que executará o serviço do Multica precisa de:
+
+- Docker Engine ou Docker Desktop, com `docker compose` funcionando
+- Git, Make, curl e OpenSSL
+- Portas `3000` e `8080` livres na máquina
+
+Confirme primeiro se Docker e Compose estão disponíveis:
+
+```bash
+docker info
+docker compose version
+```
+
+O Multica usa o Compose v2, invocado como `docker compose`. O antigo `docker-compose` v1 não é suportado.
+
+O computador também precisa de pelo menos uma [ferramenta de código com IA](/providers) instalada e conectada, como Claude Code, Codex ou Cursor. A CLI do Multica será instalada na etapa 5.
+
+<Steps>
+<Step>
+
+## Inicie o Multica [#1-start-multica]
+
+Na máquina que vai rodar o serviço:
+
+```bash
+git clone --depth 1 https://github.com/multica-ai/multica.git
+cd multica
+make selfhost
+```
+
+Executar `make selfhost` novamente reutiliza o `.env` e os volumes existentes; os segredos não são regenerados.
+
+<Accordions>
+<Accordion title="O que make selfhost faz na primeira execução" id="what-make-selfhost-does">
+
+1. Cria `.env` a partir de `.env.example`
+2. Gera aleatoriamente `JWT_SECRET`, a senha do PostgreSQL e `MULTICA_VCS_SECRET_KEY` (a chave de criptografia para integrações Git auto-hospedadas)
+3. Baixa as imagens do PostgreSQL, do backend do Multica e do frontend do Multica
+4. Cria volumes persistentes e inicia os três contêineres
+5. Aguarda até o backend começar a responder às verificações de integridade
+
+</Accordion>
+</Accordions>
+
+<Callout type="info">
+`make selfhost` baixa as imagens publicadas e não compila o código do seu clone local. Para testar o código-fonte local, use `make selfhost-build`.
+
+As imagens publicadas acompanham a **tag de release** mais recente, enquanto um `git clone` simples baixa `main`, que geralmente está à frente. Se você compilar qualquer coisa a partir deste clone — a CLI ou imagens via `make selfhost-build` — faça checkout da tag de release correspondente primeiro, para que os binários compilados e os contêineres em execução fiquem na mesma versão:
+
+```bash
+git fetch --tags --depth 1
+git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
+```
+</Callout>
+
+</Step>
+<Step>
+
+## Confirme se os serviços estão prontos [#2-confirm-the-services-are-ready]
+
+Verifique o status dos contêineres:
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+```
+
+`postgres` deve aparecer como `healthy`, e `backend` e `frontend` devem estar em execução. Em seguida, verifique o backend, o banco de dados e as migrações:
+
+```bash
+curl -fsS http://localhost:8080/readyz
+```
+
+A resposta esperada é:
+
+```json
+{"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+```
+
+O contêiner do backend executa as migrações de banco de dados em toda inicialização antes de atender requisições; não há comando manual de migração para executar.
+
+</Step>
+<Step>
+
+## Escolha como acessar [#3-choose-how-to-access]
+
+<Tabs items={["Acesso local", "Acesso remoto"]}>
+<Tab value="Acesso local">
+
+Abra [http://localhost:3000](http://localhost:3000) diretamente. Você também não precisará informar nenhuma URL ao executar `multica setup self-host` mais adiante.
+
+</Tab>
+<Tab value="Acesso remoto" id="remote-access">
+
+O Docker Compose vincula as portas `3000` e `8080` apenas a `127.0.0.1`. Não altere isso para `0.0.0.0` para expor as portas à internet pública; em vez disso, use um proxy reverso com HTTPS.
+
+O exemplo abaixo usa dois domínios:
+
+- `app.example.com`: o aplicativo web do Multica
+- `api.example.com`: a API, verificações de integridade e conexões de daemons
+
+Primeiro, defina as URLs públicas no `.env`:
+
+```bash
+FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://api.example.com
+```
+
+Com essa configuração, todo o tráfego do navegador permanece no domínio do aplicativo, portanto os cookies nunca cruzam domínios e `COOKIE_DOMAIN` não é necessário. Se o navegador se comunicar diretamente com o domínio da API, será obrigatório defini-la — consulte [Variáveis de ambiente](/environment-variables).
+
+Em seguida, configure o DNS e faça proxy das portas locais com o Caddy. O Caddy obtém os certificados TLS e encaminha WebSockets.
+
+<Tabs items={["Dois domínios", "Origem única"]}>
+<Tab value="Dois domínios">
+
+```text
+app.example.com {
+    # Encaminha WebSockets do navegador direto para o backend
+    @ws path /ws /ws/*
+    handle @ws {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
+    # Todo o restante vai para o frontend, que encaminha requisições de API e login
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}
+
+api.example.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+</Tab>
+<Tab value="Origem única">
+
+```text
+multica.example.com {
+    # Sonda de conectividade da CLI: `multica setup` faz GET em <server-url>/health e
+    # precisa de 200 — versões web antigas não encaminham essa rota, então roteie direto
+    handle /health {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # WebSocket em tempo real do navegador — a imagem web não faz proxy de upgrades WS
+    handle /ws {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
+    # WebSocket de conexão persistente do daemon: daemons discam {server-url}/api/daemon/ws
+    # (não /ws). Sem essa rota, o handshake falha e o daemon recorre silenciosamente
+    # ao polling
+    handle /api/daemon/ws {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
+    # Todo o restante vai para o frontend, que encaminha requisições de API e login
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}
+```
+
+</Tab>
+</Tabs>
+
+A **Origem única** (um único domínio, ou um host com uma única porta — comum em servidores pequenos) roteia explicitamente os caminhos críticos do daemon para o backend e deixa o restante com o frontend. Aponte ambas as URLs para ele: `FRONTEND_ORIGIN` e `MULTICA_APP_URL` no `.env`, e depois `--server-url` e `--app-url` em `multica setup self-host`.
+
+Depois de editar o `.env`, recrie os contêineres com `up -d` para que a nova configuração entre em vigor:
+
+```bash
+docker compose -f docker-compose.selfhost.yml up -d
+curl -fsS https://api.example.com/readyz
+curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
+```
+
+O último comando imprime `daemon_server_url`, a URL que os daemons usam para alcançar a API. Se ele imprimir um endereço `localhost`, o `.env` ainda contém padrões locais: defina `FRONTEND_ORIGIN` e `MULTICA_APP_URL` explicitamente com as URLs públicas em vez de depender das referências `${FRONTEND_PORT}` copiadas de `.env.example`, e recrie os contêineres.
+
+<Accordions>
+<Accordion title="Como daemon_server_url é resolvido" id="how-daemon-server-url-is-resolved">
+
+`MULTICA_DAEMON_SERVER_URL` quando definido, depois `MULTICA_PUBLIC_URL` e, caso contrário, a URL do app — `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN`. Quando nem `MULTICA_APP_URL` nem `FRONTEND_ORIGIN` estão definidos, o campo é totalmente omitido da resposta (então o grep não imprime nada), mesmo que `MULTICA_DAEMON_SERVER_URL` ou `MULTICA_PUBLIC_URL` estejam definidos.
+
+</Accordion>
+</Accordions>
+
+<Callout type="warning">
+`docker compose restart` apenas reinicia contêineres existentes e não relê o `.env`. Após alterar a configuração, execute `docker compose -f docker-compose.selfhost.yml up -d` para reler o `.env`.
+</Callout>
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+## Faça login e crie um espaço de trabalho [#4-log-in-and-create-a-workspace]
+
+Abra `http://localhost:3000` localmente, ou o endereço `https://app.example.com` que você acabou de configurar, e informe seu e-mail para solicitar um código de verificação.
+
+Nenhum serviço de e-mail vem configurado por padrão. Depois de solicitar um código, leia-o nos logs do backend:
+
+```bash
+docker compose -f docker-compose.selfhost.yml logs backend \
+  | grep "Verification code"
+```
+
+Os logs contêm uma linha semelhante a:
+
+```text
+[DEV] Verification code for you@example.com: 123456
+```
+
+Digite o código e crie seu primeiro espaço de trabalho. Depois que o Resend ou SMTP estiver configurado, os códigos passam a ser enviados por e-mail e os membros não precisam mais ler os logs do contêiner — consulte [Configuração de autenticação](/auth-setup).
+
+<Callout type="warning">
+Implantações auto-hospedadas usam `APP_ENV=production` por padrão, o que desativa códigos de verificação fixos. Não defina `MULTICA_DEV_VERIFICATION_CODE` em uma instância pública.
+</Callout>
+
+</Step>
+<Step>
+
+## Conecte um computador [#5-connect-a-computer]
+
+Execute os comandos abaixo no **computador que roda suas ferramentas de código com IA**, que não é necessariamente o servidor onde o Docker está rodando.
+
+<Callout type="warning">
+As execuções rodam com todas as permissões do usuário que executa o daemon — elas podem ler e gravar tudo o que esse usuário pode. Execute o daemon como um usuário Unix dedicado, em um contêiner ou em uma VM, em vez de usar sua conta pessoal. Consulte o [modelo de segurança](/security-model).
+</Callout>
+
+Instale a CLI do Multica primeiro:
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+```
+
+</Tab>
+</Tabs>
+
+Em seguida, aponte a CLI para o seu serviço. Escolha onde o serviço do Multica está rodando:
+
+<Tabs items={["Neste computador", "Em outra máquina"]}>
+<Tab value="Neste computador">
+
+```bash
+multica setup self-host
+```
+
+</Tab>
+<Tab value="Em outra máquina">
+
+```bash
+multica setup self-host \
+  --server-url https://api.example.com \
+  --app-url https://app.example.com
+```
+
+</Tab>
+</Tabs>
+
+Quando o serviço está em outra máquina, passe as duas URLs configuradas acima. O comando verifica primeiro `<server-url>/health` e depois abre o navegador para concluir o login. Após o login, ele salva as credenciais locais e inicia o daemon. Um erro `Server not reachable` nesta etapa significa que a verificação não obteve status 200 em `/health`. Há três causas prováveis: o proxy encaminha tudo para uma versão web que não repassa esse caminho; o proxy não roteia `/health` para o backend; ou houve uma falha em camada inferior (DNS, TLS, firewall, timeout ou 5xx do backend). Consulte [Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable).
+
+Confirme a conexão:
+
+```bash
+multica daemon status
+```
+
+A saída deve mostrar:
+
+- `Daemon: running`
+- `Agents` listando as ferramentas de código com IA instaladas nesta máquina
+- `Workspaces` maior que `0`
+
+</Step>
+<Step>
+
+## Conclua a primeira execução [#6-complete-the-first-run]
+
+De volta ao Multica, assim que um runtime online aparecer na lista de runtimes, crie um agente e atribua a ele sua primeira tarefa.
+
+Quando a execução aparecer como concluída e a resposta do agente aparecer na linha do tempo, o serviço auto-hospedado, o computador e a ferramenta de código com IA estarão todos conectados. Para etapas detalhadas, consulte as etapas 3 a 5 do [início rápido](/cloud-quickstart).
+
+</Step>
+</Steps>
+
+## Comandos administrativos comuns
+
+Execute todos estes comandos a partir do diretório do repositório `multica`:
+
+```bash
+# Verificar status
+docker compose -f docker-compose.selfhost.yml ps
+
+# Acompanhar logs do backend
+docker compose -f docker-compose.selfhost.yml logs -f backend
+
+# Aplicar alterações do .env
+docker compose -f docker-compose.selfhost.yml up -d
+
+# Parar os serviços mantendo os volumes
+docker compose -f docker-compose.selfhost.yml down
+```
+
+<Callout type="warning">
+`docker compose down` mantém `pgdata` e `backend_uploads`. Adicionar `-v` exclui esses volumes, incluindo o banco de dados; não execute `docker compose down -v` a menos que pretenda apagar toda a instância.
+</Callout>
+
+## Atualização
+
+<Steps>
+<Step>
+
+### Verifique se há uma tag de imagem fixada
+
+Ambas as imagens são resolvidas como `${MULTICA_IMAGE_TAG:-latest}` (`docker-compose.selfhost.yml`, `services.backend.image` / `services.frontend.image`), e o `.env.example` traz `MULTICA_IMAGE_TAG=latest`.
+
+```bash
+grep MULTICA_IMAGE_TAG .env
+# MULTICA_IMAGE_TAG=v0.4.5   ← fixada: edite para `latest` (ou a release desejada) primeiro
+```
+
+<Callout type="warning">
+**Se você fixou `MULTICA_IMAGE_TAG`, os comandos de atualização abaixo não atualizam nada.** O `pull` apenas baixa novamente a mesma tag e você continua na versão antiga — sem erro e sem aviso.
+</Callout>
+
+</Step>
+<Step>
+
+### Faça backup do Postgres
+
+As migrações são apenas para frente, portanto faça um dump antes de atualizar uma implantação importante:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec -T postgres \
+  pg_dump -U multica multica > multica-backup.sql && gzip multica-backup.sql
+```
+
+Use seus próprios valores de `POSTGRES_USER` / `POSTGRES_DB` do `.env` se você tiver alterado os padrões `multica`. Os dados ficam no volume nomeado `multica_pgdata`, que sobrevive a `docker compose down` — mas não a `down -v`.
+
+<Callout type="warning">
+**Não redirecione `pg_dump` diretamente para `gzip` com pipe.** Um shell reporta o código de saída do *último* comando de um pipeline, então `pg_dump … | gzip > backup.sql.gz` retorna `0` mesmo quando o dump falhou — deixando um arquivo compactado válido de 20 bytes sem nada dentro. Redirecionar para um arquivo primeiro faz com que o código de saída do próprio `pg_dump` seja o que conta, e o `&&` só compacta um dump que realmente deu certo.
+</Callout>
+
+</Step>
+<Step>
+
+### Baixe as novas imagens e recrie os contêineres
+
+Em uma instalação existente, ambos os comandos produzem o **mesmo resultado** — o alvo `selfhost` no `Makefile` executa os mesmos `docker compose pull` + `up -d` e, adicionalmente, cria `.env` se ele não existir e aguarda `/health` antes de imprimir um resumo de status. Escolha o que preferir:
+
+<Tabs items={["make selfhost", "docker compose"]}>
+<Tab value="make selfhost">
+
+```bash
+cd multica
+git pull --ff-only
+make selfhost
+```
+
+</Tab>
+<Tab value="docker compose">
+
+```bash
+cd multica
+git pull --ff-only
+docker compose -f docker-compose.selfhost.yml pull
+docker compose -f docker-compose.selfhost.yml up -d
+```
+
+</Tab>
+</Tabs>
+
+Assim como na [etapa 2](#2-confirm-the-services-are-ready), o contêiner do backend executa `./migrate up` na inicialização (`docker/entrypoint.sh`) antes de atender tráfego. Não há um comando separado de atualização: subir a nova imagem *é* a etapa de migração. Acompanhe o processo:
+
+```bash
+docker compose -f docker-compose.selfhost.yml logs -f backend
+```
+
+Migrações que fazem backfill de dados históricos (como a 103) também concluem o backfill automaticamente. Em casos raros, o backfill automático falha com `refusing to drop legacy daily rollups` — consulte [Solução de problemas](/troubleshooting#migration-103-blocks-an-upgrade).
+
+</Step>
+<Step>
+
+### Verifique com `/readyz`, não com `/health`
+
+```bash
+curl -s localhost:8080/readyz
+# {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+```
+
+Qualquer retorno diferente de HTTP 200 com ambas as verificações `ok` significa que a nova versão não terminou de migrar — verifique os logs do backend antes de direcionar tráfego para ela.
+
+`/health` é uma sonda de **liveness** — ela retorna `{"status":"ok"}` enquanto o processo estiver de pé, mesmo quando as migrações falharam. `/readyz` (`readyHandler`, registrado em `server/cmd/server/router.go`; `/healthz` é um alias) verifica o banco de dados e o conjunto de migrações aplicadas, sendo ele o endpoint que identifica uma atualização com falha.
+
+</Step>
+</Steps>
+
+<Accordions type="multiple">
+<Accordion title="O que git pull realmente faz" id="what-git-pull-actually-does">
+
+`git pull` atualiza o **próprio `docker-compose.selfhost.yml`** — novas variáveis de ambiente, novos serviços e verificações de integridade atualizadas. Ele **não** é a forma de obter uma nova versão do Multica.
+
+A versão que você acaba executando é resolvida pelo `docker compose pull`, que consulta o GHCR para saber para onde a tag aponta naquele momento. Um clone com meses de atraso ainda baixará as imagens `latest` de hoje; por outro lado, apenas `git pull` não muda nada até que você baixe as imagens e recrie os contêineres.
+
+</Accordion>
+<Accordion title="Seu .env não é sobrescrito" id="your-env-is-not-overwritten">
+
+`make selfhost` só gera o `.env` quando o arquivo está **ausente**. Executá-lo novamente em uma instalação existente preserva exatamente como estavam seu `JWT_SECRET`, a senha do Postgres, as configurações de e-mail e `FRONTEND_ORIGIN`.
+
+</Accordion>
+<Accordion title="Atualizando no Kubernetes" id="kubernetes">
+
+O Helm tem seu próprio fluxo de atualização: defina `images.backend.tag` / `images.frontend.tag` para a release desejada no seu arquivo de values e execute `helm upgrade`. Alterar a tag modifica o pod spec, fazendo o Kubernetes baixar a nova imagem e atualizar os Deployments — esse é o caminho confiável.
+
+`kubectl -n multica rollout restart` **não** é uma atualização por si só. O chart vem com `pullPolicy: IfNotPresent` (`deploy/helm/multica/values.yaml`), então um nó que já tem essa tag em cache reutiliza a imagem antiga e o restart não muda nada silenciosamente — o mesmo tipo de armadilha de uma `MULTICA_IMAGE_TAG` fixada. Se quiser acompanhar uma tag flutuante dessa forma, defina primeiro `images.backend.pullPolicy` / `images.frontend.pullPolicy` como `Always`. Consulte o [Guia de auto-hospedagem](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md#kubernetes-deployment-alternative).
+
+</Accordion>
+</Accordions>
+
+## Problemas comuns
+
+| Sintoma | O que verificar primeiro |
+|---|---|
+| `/readyz` não retorna `ok` | Execute `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
+| Nenhum código de verificação chega | Solicite um código e procure por `Verification code` nos logs do backend. |
+| `setup self-host` informa que o servidor está inacessível | A partir do computador, faça uma requisição para `https://api.example.com/health` para confirmar que DNS, TLS e o proxy reverso estão acessíveis. Um 404 indica que o proxy envia `/health` para uma versão web antiga que não encaminha essa rota — roteie-a diretamente para o backend ([Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)). |
+| O daemon não lista nenhum item em `Agents` | Confirme que as ferramentas de código com IA estão no `PATH` e conectadas, depois execute `multica daemon restart`. |
+| Tarefas permanecem na fila | Execute `multica daemon status` para confirmar se o daemon está em execução e conectado ao espaço de trabalho. |
+
+Para mais cenários, consulte [Solução de problemas](/troubleshooting).
+
+## Próximos passos
+
+- [Configuração de autenticação](/auth-setup) — configure e-mail, login com Google e escopo de cadastro.
+- [Variáveis de ambiente](/environment-variables) — referência completa de configuração do servidor.
+- [Guia de auto-hospedagem](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md) — Kubernetes, atualizações e implantação manual.
+- [Aplicativo Desktop](/desktop-app) — conecte o Desktop a um serviço auto-hospedado.

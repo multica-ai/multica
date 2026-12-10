@@ -49,6 +49,7 @@ const (
 	DropReasonRevokedInstallation DropReason = "revoked_installation"
 	DropReasonInvalidEvent        DropReason = "invalid_event"
 	DropReasonInvokeDenied        DropReason = "invocation_not_allowed"
+	DropReasonAccessNotAllowed    DropReason = "access_not_allowed"
 )
 
 // Result is the typed verdict the Router produces for one inbound message,
@@ -223,6 +224,11 @@ type BindMediaParams struct {
 	IssueCommandText     string
 	Body                 string
 	MediaRefs            []channel.MediaRef
+	// PersistBody is set when the resolver returned a body that differs from
+	// the stored message. A SessionBinder that forwards it stores Body even
+	// when no attachment was bound; one that does not keeps the default, where
+	// the body is only rewritten to replace a bound attachment's marker.
+	PersistBody bool
 }
 
 // BindMediaResult reports a title initialized only after the first media

@@ -209,7 +209,6 @@ WHERE workspace_id = @workspace_id
   AND daemon_id = @daemon_id
   AND id <> @exclude_id;
 
-
 -- name: TouchAgentRuntimeLastSeen :execrows
 -- Bumps last_seen_at on an already-online runtime. Deliberately does NOT
 -- touch status or updated_at: status is unchanged on the hot heartbeat path,
@@ -534,9 +533,6 @@ DELETE FROM agent_runtime WHERE id = $1;
 -- Builder). Remove them before deleting their runtime so the RESTRICT runtime
 -- FK cannot block an otherwise dependency-free delete.
 DELETE FROM agent WHERE runtime_id = $1 AND kind = 'system';
-
--- name: CountActiveAgentsByRuntime :one
-SELECT count(*) FROM agent WHERE runtime_id = $1 AND archived_at IS NULL;
 
 -- name: FindLegacyRuntimesByDaemonID :many
 -- Looks up runtime rows keyed on a prior (hostname-derived) daemon_id. Used

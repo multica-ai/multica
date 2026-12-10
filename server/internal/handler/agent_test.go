@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestListWorkspaceAgentTaskSnapshot covers the agent presence snapshot endpoint:
@@ -177,6 +179,84 @@ func TestListWorkspaceAgentTaskSnapshot(t *testing.T) {
 			t.Errorf("agent %s: cancelled rows must be excluded from snapshot; got %d",
 				agentID, counts[key{agentID, "cancelled"}])
 		}
+	}
+}
+
+func TestListWorkspaceAgentTaskSnapshotHydratesIssueMetadataAndPreservesRedaction(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	f := newPrivateProjectFixture(t)
+	agentID := seededHandlerTestAgent(t)
+
+	publicTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID,
+		"issue_id":   f.publicIssue,
+		"status":     "running",
+	})
+	secretTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID,
+		"issue_id":   f.secretIssue,
+		"status":     "running",
+	})
+
+	fetch := func(userID string) map[string]AgentTaskResponse {
+		t.Helper()
+		req := asUser(newRequest(http.MethodGet, "/api/agent-task-snapshot", nil), userID)
+		w := httptest.NewRecorder()
+		testHandler.ListWorkspaceAgentTaskSnapshot(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("ListWorkspaceAgentTaskSnapshot(%s): expected 200, got %d: %s", userID, w.Code, w.Body.String())
+		}
+		var rows []AgentTaskResponse
+		if err := json.NewDecoder(w.Body).Decode(&rows); err != nil {
+			t.Fatalf("decode snapshot: %v", err)
+		}
+		out := make(map[string]AgentTaskResponse, len(rows))
+		for _, r := range rows {
+			out[r.ID] = r
+		}
+		return out
+	}
+
+	// Insider sees hydrated identifier + title on both public and private issues.
+	insiderRows := fetch(f.insider)
+	pubForInsider, ok := insiderRows[publicTaskID]
+	if !ok {
+		t.Fatalf("insider missing public task %s", publicTaskID)
+	}
+	if pubForInsider.IssueIdentifier == "" || pubForInsider.IssueTitle != f.marker+" public issue" {
+		t.Errorf("insider public task metadata = (%q, %q), want non-empty identifier and %q",
+			pubForInsider.IssueIdentifier, pubForInsider.IssueTitle, f.marker+" public issue")
+	}
+	secForInsider, ok := insiderRows[secretTaskID]
+	if !ok {
+		t.Fatalf("insider missing secret task %s", secretTaskID)
+	}
+	if secForInsider.IssueIdentifier == "" || secForInsider.IssueTitle != f.marker+" secret issue" {
+		t.Errorf("insider secret task metadata = (%q, %q), want non-empty identifier and %q",
+			secForInsider.IssueIdentifier, secForInsider.IssueTitle, f.marker+" secret issue")
+	}
+
+	// Outsider sees hydrated public issue metadata, while the private-project
+	// task remains restricted with empty issue_identifier and issue_title.
+	outsiderRows := fetch(f.outsider)
+	pubForOutsider := outsiderRows[publicTaskID]
+	if pubForOutsider.IssueIdentifier == "" || pubForOutsider.IssueTitle != f.marker+" public issue" {
+		t.Errorf("outsider public task metadata = (%q, %q), want hydrated",
+			pubForOutsider.IssueIdentifier, pubForOutsider.IssueTitle)
+	}
+	secForOutsider, ok := outsiderRows[secretTaskID]
+	if !ok {
+		t.Fatalf("outsider missing restricted secret task %s", secretTaskID)
+	}
+	if !secForOutsider.Restricted {
+		t.Errorf("outsider secret task Restricted = false, want true")
+	}
+	if secForOutsider.IssueIdentifier != "" || secForOutsider.IssueTitle != "" {
+		t.Errorf("outsider secret task leaked metadata: identifier=%q title=%q",
+			secForOutsider.IssueIdentifier, secForOutsider.IssueTitle)
 	}
 }
 

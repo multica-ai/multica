@@ -312,6 +312,29 @@ func TestIssueBlockerDetailListsBlocking(t *testing.T) {
 	}
 }
 
+// A manual edge the stages already imply reads as the stage relation, so the
+// reader is not offered a removal that would not end the wait. Once the
+// stages stop ordering the pair, the manual edge shows again.
+func TestIssueBlockerStageCoversManualEdge(t *testing.T) {
+	parent := blockerTestIssue(t, map[string]any{"status": "todo"})
+	earlier := blockerTestIssue(t, map[string]any{"status": "todo", "parent_issue_id": parent.ID, "stage": 1})
+	later := blockerTestIssue(t, map[string]any{"status": "todo", "parent_issue_id": parent.ID, "stage": 2, "blocked_by": []string{earlier.ID}})
+	blockers := func() []IssueBlockerResponse {
+		t.Helper()
+		var issue IssueResponse
+		req := withURLParam(newRequest("GET", "/api/issues/"+later.ID, nil), "id", later.ID)
+		testutil.Call(t, testHandler.GetIssue, req).Want(200).JSON(&issue)
+		return issue.BlockedBy
+	}
+	if got := blockers(); len(got) != 1 || got[0].ID != earlier.ID || got[0].Via != "stage" {
+		t.Fatalf("covered manual edge = %+v", got)
+	}
+	updateIssueForTest(t, later.ID, map[string]any{"stage": nil}).Want(200)
+	if got := blockers(); len(got) != 1 || got[0].ID != earlier.ID || got[0].Via != "manual" {
+		t.Fatalf("uncovered manual edge = %+v", got)
+	}
+}
+
 func TestIssueBlockerBlockingHidesPrivateDependents(t *testing.T) {
 	f := newPrivateProjectFixture(t)
 	if err := service.AddIssueBlocker(context.Background(), testHandler.Queries, parseUUID(testWorkspaceID), parseUUID(f.secretIssue), parseUUID(f.publicIssue), "member", parseUUID(testUserID)); err != nil {

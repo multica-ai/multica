@@ -34,7 +34,6 @@
     "placeholder_named": "{{name}} にメッセージ…",
     "placeholder_default": "メッセージを入力…",
     "send_tooltip": "送信",
-    "queue_send_tooltip": "キューに追加",
     "stop_tooltip": "停止",
     "send_failed_toast": "メッセージを送信できませんでした",
     "send_blocked_toast": "メッセージは送信されませんでした — このエージェントを使用する権限がありません",
@@ -84,6 +83,7 @@
       "environment_prepare_failed": "エージェントを実行しているマシンでこの実行を準備できず、開始されませんでした。何が失敗したかは下のエラーに出ています——ディスクの空き容量、権限、使用中のフォルダー、読み取れないローカル設定などが多いです。エージェントやモデルプロバイダーの問題ではありません。",
       "local_directory_missing": "このプロジェクトに関連付けたローカルフォルダが、エージェントを実行しているマシン上にもう存在しないため、実行は開始されませんでした。フォルダを元に戻してから、もう一度お試しください。別のフォルダを使う場合は、そのマシンのデスクトップアプリでプロジェクトを開き、「リソース」で古いフォルダを削除してから「追加 → ローカルフォルダ...」で関連付け直してください。ブラウザではフォルダを選択できません。",
       "provider_network": "モデルサービスとの接続が切断され、返信を完了できませんでした。ネットワークを確認してから再度お試しください。",
+      "provider_content_filter": "モデルサービスのコンテンツフィルターがこの実行をブロックしました。同じリクエストは再びブロックされる可能性が高いため、表現を変えるか、プロバイダー側のコンテンツフィルター設定を確認してください。",
       "provider_auth_or_access": "プロバイダーがこのエージェントの認証情報またはアクセスを拒否しました。API キーやアカウントの有効期限・権限を確認してください。",
       "provider_quota_limit": "エージェントのモデルアカウントの残高が不足しています。チャージするかアカウントを切り替えてからお試しください。",
       "provider_capacity_or_rate_limit": "モデルサービスが混雑しているか、レート制限がかかっています。しばらくしてからお試しください。",
@@ -103,7 +103,9 @@
     "quick_actions_heading": "フォローアップ質問",
     "quick_actions_aria": "フォローアップの候補",
     "quick_actions_regenerate": "候補を再生成",
-    "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。"
+    "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。",
+    "quick_actions_edit": "編集",
+    "quick_actions_send": "送信"
   },
   "session_history": {
     "untitled": "無題",
@@ -117,8 +119,6 @@
     "row_rename_aria": "チャットセッションの名前を変更",
     "delete_dialog": {
       "title": "チャットを削除",
-      "description_with_title": "\"{{title}}\" とそのメッセージが完全に削除されます。この操作は取り消せません。",
-      "description_default": "このチャットセッションとメッセージは完全に削除されます。この操作は元に戻せません。",
       "cancel": "キャンセル",
       "confirm": "削除",
       "confirming": "削除中..."
@@ -132,8 +132,6 @@
     },
     "stop_dialog": {
       "title": "この実行を停止しますか？",
-      "description_with_title": "\"{{title}}\" の現在のエージェント実行をキャンセルします。生成済みの内容はチャットに残ります。",
-      "description_default": "現在のエージェント実行をキャンセルします。生成済みの内容はチャットに残ります。",
       "cancel": "実行を続ける",
       "confirm": "実行を停止",
       "confirming": "停止中..."
@@ -162,13 +160,7 @@
   },
   "empty_state": {
     "first_time_title": "エージェントとチャット",
-    "first_time_intro": "✨ エージェントはあなたのワークスペースを把握しています —",
-    "first_time_pillars": "タスク、プロジェクト、スキル",
-    "first_time_pillars_suffix": "。",
     "first_time_actions": "要約を頼んだり、今日の予定を立てたり、簡単なタスクを任せたりしてみましょう。",
-    "returning_title_named": "こんにちは、{{name}} です",
-    "returning_title_default": "Multica へようこそ",
-    "returning_subtitle": "こう聞いてみましょう",
     "chat_with_named": "{{name}} とチャット"
   },
   "conversation_starters": {
@@ -248,7 +240,6 @@
     "you_prefix": "あなた：",
     "no_messages": "メッセージはまだありません",
     "no_response_preview": "テキスト返信なし",
-    "quick_agents": "よく使う Agent",
     "add": "追加",
     "waiting": "返信待ち",
     "pin": "ピン留め",

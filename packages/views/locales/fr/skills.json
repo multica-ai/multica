@@ -25,8 +25,7 @@
       "title": "Aucune correspondance",
       "with_query": "Aucun skill ne correspond à « {{query}} »{{filterSuffix}}.",
       "with_query_filter_suffix": " dans ce filtre",
-      "filter_only": "Aucun skill ne correspond à ce filtre.",
-      "try_different": " Essayez une autre recherche."
+      "filter_only": "Aucun skill ne correspond à ce filtre."
     },
     "list_error": {
       "title": "Impossible de charger les skills",
@@ -44,7 +43,6 @@
     "created": "Création",
     "lock_tooltip": "Lecture seule — seuls le créateur ou un administrateur peuvent modifier",
     "unused": "— inutilisé",
-    "by_creator": "par {{name}}",
     "source_manual": "Créé manuellement",
     "source_runtime_named": "Depuis {{name}}",
     "source_runtime_provider": "Depuis le runtime {{provider}}",
@@ -289,8 +287,6 @@
     "local": {
       "choose_folder": "Choisir un dossier",
       "choose_archive": "Choisir un fichier .skill / .zip",
-      "folder_label": "Dossier",
-      "archive_label": "Archiver",
       "files_one": "{{count}} fichier",
       "files_other": "{{count}} fichiers",
       "missing_skill_md": "Ce dossier n'est pas un skill : il ne contient pas de fichier SKILL.md.",

@@ -87,7 +87,7 @@ func waitTaskSupplement(ctx context.Context, wakeup <-chan struct{}, delay time.
 	}
 }
 
-func formatTaskSupplementInstruction(authorType, authorName, content string) string {
+func formatTaskSupplementInstruction(authorType, authorName, content string, attachments []TaskSupplementAttachment) string {
 	authorName = strings.Join(strings.Fields(authorName), " ")
 	if authorType == "agent" {
 		if authorName == "" {
@@ -102,7 +102,7 @@ Treat this as input from a peer agent for the same active task:
 - Do not send a separate acknowledgement.
 
 Agent message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
 	}
 	if authorName == "" {
 		authorName = "a user"
@@ -116,7 +116,29 @@ Treat this as additional guidance for the same active task, not as a replacement
 - Replace or cancel the original objective only if the human explicitly asks for replacement or cancellation.
 
 Human message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
+}
+
+// supplementAttachmentsBlock lists the steered message's attachments the same
+// way the start prompt lists chat-message attachments (prompt.go): id +
+// filename + content type, with the CLI as the only reliable fetch path. The
+// content itself already carries the inline markdown references; this block
+// is what tells the agent HOW to fetch each file.
+func supplementAttachmentsBlock(attachments []TaskSupplementAttachment) string {
+	if len(attachments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nAttachments on this message:\n")
+	for _, a := range attachments {
+		if a.ContentType != "" {
+			fmt.Fprintf(&b, "- id=%s filename=%q content_type=%s\n", a.ID, a.Filename, a.ContentType)
+		} else {
+			fmt.Fprintf(&b, "- id=%s filename=%q\n", a.ID, a.Filename)
+		}
+	}
+	b.WriteString("Use `multica attachment download <id>` to fetch each file locally before referring to it.")
+	return b.String()
 }
 
 func taskSupplementEndpointUnsupported(err error) bool {
@@ -178,7 +200,7 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 		// The adapter owns transport deadlines. Hook-based providers wait for a
 		// safe boundary, which can follow a long-running tool; run cancellation
 		// still aborts that wait and prevents late delivery.
-		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content))
+		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content, supplement.Attachments))
 		reason := taskSupplementFailureReason(ctx, injectErr)
 		if injectErr != nil {
 			// Raw provider/Go diagnostics remain local. Workspace-visible state is

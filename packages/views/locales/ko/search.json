@@ -148,7 +148,10 @@
     "agent": "에이전트",
     "autopilot": "오토파일럿",
     "squad": "스쿼드",
-    "member": "멤버"
+    "member": "멤버",
+    "doc": "문서",
+    "chat": "채팅",
+    "view": "뷰"
   },
   "footer": {
     "navigate": "선택",

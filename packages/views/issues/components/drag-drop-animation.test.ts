@@ -113,6 +113,21 @@ describe("createIssueDropAnimation", () => {
 
     expect(activeNode.style.visibility).toBe("");
     expect(activeNode.style.opacity).toBe("0.85");
+    // Keep fill:"forwards" active through React's DragOverlay unmount frame
+    // so the card does not snap back to rotate-1 / scale-[1.01] on landing.
+    expect(innerAnim.cancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels inner straightening animation if the drop animation is interrupted", async () => {
+    const skipRef = { current: false };
+    const drop = createIssueDropAnimation(skipRef);
+    const { activeNode, outerAnim, innerAnim, args } = makeDropArgs();
+
+    const promise = drop(args);
+    outerAnim.oncancel?.();
+    await promise;
+
+    expect(activeNode.style.visibility).toBe("");
     expect(innerAnim.cancel).toHaveBeenCalledOnce();
   });
 

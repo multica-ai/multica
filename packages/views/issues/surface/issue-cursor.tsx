@@ -1,11 +1,15 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useAuthStore } from "@multica/core/auth";
+import { prefetchIssuePage } from "@multica/core/issues/queries";
 import { useModalStore } from "@multica/core/modals";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/core/shortcuts";
 import type { Issue } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import { useIntentNavigate } from "../../navigation";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import {
@@ -39,6 +43,8 @@ export function useIssueCursorId() {
 /** The cursor on a row (list, table): a ring, over the row's hover or selected background. */
 export const CURSOR_ROW_CLASS =
   "data-[cursor]:outline data-[cursor]:outline-1 data-[cursor]:-outline-offset-1 data-[cursor]:outline-ring/60";
+
+const CURSOR_PREFETCH_DEBOUNCE_MS = 80;
 
 type Step = keyof Pick<IssuePeekPosition, "prevId" | "nextId" | "leftId" | "rightId">;
 
@@ -112,6 +118,25 @@ export function IssueCursorProvider({
   useRegisterCommandBarContext(
     useMemo(() => (cursorIssue ? { kind: "issue", issue: cursorIssue, cursor: true } : null), [cursorIssue]),
   );
+
+  // Warm the cursor's issue after a brief intent pause so Enter / Space opens
+  // it immediately without prefetching every row passed while holding J / K.
+  const queryClient = useContext(QueryClientContext);
+  const cursorIssueId = cursorIssue?.id ?? null;
+  const cursorIssueIdentifier = cursorIssue?.identifier ?? null;
+  const cursorWorkspaceId = cursorIssue?.workspace_id ?? "";
+  useEffect(() => {
+    if (!queryClient || !cursorIssueId || !cursorWorkspaceId) return;
+    const timer = setTimeout(() => {
+      const userId = useAuthStore.getState?.().user?.id ?? null;
+      const members = queryClient.getQueryData(memberListOptions(cursorWorkspaceId).queryKey);
+      const isGuest = !!userId && !!members?.some((m) => m.user_id === userId && m.role === "guest");
+      void prefetchIssuePage(queryClient, cursorWorkspaceId, cursorIssueId, cursorIssueIdentifier, {
+        runs: !isGuest,
+      });
+    }, CURSOR_PREFETCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [cursorIssueId, cursorIssueIdentifier, cursorWorkspaceId, queryClient]);
 
   // Enter opens the issue as a click on it would: peek or page, per the
   // reader's open mode. Not by clicking the row's DOM, where a table row's

@@ -1,0 +1,319 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+)
+
+func TestBuildGitIdentityBlock(t *testing.T) {
+	if got := execenv.BuildGitIdentityBlock("host", "Emacs", "Alice", "alice", "MUL-1", ""); got != "" {
+		t.Fatalf("expected empty block in host mode, got %q", got)
+	}
+	got := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "")
+	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: @alice-gh") || !strings.Contains(got, "Issue: MUL-10855") {
+		t.Fatalf("unexpected bot git identity block:\n%s", got)
+	}
+	autopilot := execenv.BuildGitIdentityBlock("bot", "QA-Bot", "", "", "MUL-42", "Nightly Triage")
+	if !strings.Contains(autopilot, "Triggered by Autopilot: Nightly Triage") {
+		t.Fatalf("unexpected autopilot git identity block:\n%s", autopilot)
+	}
+}
+
+func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/daemon/workspaces/ws-1/github/repo-token" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["repo_url"] != "https://github.com/acme/demo.git" {
+			t.Fatalf("unexpected repo_url: %q", req["repo_url"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+			Managed:  true,
+			Token:    "ghs_test_token_123",
+			BotLogin: "multica[bot]",
+			BotEmail: "123+multica[bot]@users.noreply.github.com",
+			Owner:    "acme",
+			Repo:     "demo",
+		})
+	}))
+	defer server.Close()
+
+	d := newTestDaemonForHealth(t, server.URL)
+	d.registerActiveRepoCheckoutTask("mat_task_token", activeRepoCheckoutTask{
+		WorkspaceID: "ws-1",
+		TaskID:      "task-1",
+		AgentName:   "Emacs",
+		WorkDir:     t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/repo/git-credential", strings.NewReader("protocol=https\nhost=github.com\npath=acme/demo.git\n\n"))
+	req.Header.Set("Authorization", "Bearer mat_task_token")
+	rec := httptest.NewRecorder()
+	d.gitCredentialHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "username=x-access-token\npassword=ghs_test_token_123\n") {
+		t.Fatalf("unexpected credential response: %q", rec.Body.String())
+	}
+
+	// Non-GitHub host returns 204 No Content without calling server.
+	reqNonGH := httptest.NewRequest(http.MethodPost, "/repo/git-credential", strings.NewReader("protocol=https\nhost=gitlab.com\npath=acme/demo.git\n\n"))
+	reqNonGH.Header.Set("Authorization", "Bearer mat_task_token")
+	recNonGH := httptest.NewRecorder()
+	d.gitCredentialHandler().ServeHTTP(recNonGH, reqNonGH)
+	if recNonGH.Code != http.StatusNoContent {
+		t.Fatalf("non-github status = %d, want 204", recNonGH.Code)
+	}
+}
+
+func TestRepoCheckoutHandler_BlocksCrossUserUnconnectedRepoInBotMode(t *testing.T) {
+	const repoURL = "https://github.com/acme/private-repo"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/daemon/workspaces/ws-1/repos" {
+			_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{
+				WorkspaceID:  "ws-1",
+				Repos:        []RepoData{{URL: repoURL}},
+				ReposVersion: "v1",
+				Settings:     json.RawMessage(`{"agent_git_identity_mode":"bot"}`),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
+	}))
+	defer server.Close()
+
+	workDir := t.TempDir()
+	d := newTestDaemonForHealth(t, server.URL)
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{{URL: repoURL}}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+	d.registerActiveRepoCheckoutTask("mat_cross_user", activeRepoCheckoutTask{
+		WorkspaceID:          "ws-1",
+		TaskID:               "task-1",
+		AgentName:            "Lambda",
+		WorkDir:              workDir,
+		RuntimeOwnerID:       "owner-1",
+		InitiatorID:          "other-user-2",
+		AgentGitIdentityMode: "bot",
+	})
+
+	payload, _ := json.Marshal(repoCheckoutRequest{
+		URL:         "https://github.com/acme/private-repo",
+		WorkspaceID: "ws-1",
+		TaskID:      "task-1",
+		WorkDir:     workDir,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/repo/checkout", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer mat_cross_user")
+	rec := httptest.NewRecorder()
+	d.repoCheckoutHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 Forbidden; body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "git checkout blocked") {
+		t.Fatalf("unexpected block message: %q", rec.Body.String())
+	}
+}
+
+func TestRepoCheckoutHandler_PassesManagedBotIdentityToWorktree(t *testing.T) {
+	const repoURL = "https://github.com/multica-ai/multica"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/daemon/workspaces/ws-1/repos" {
+			_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{
+				WorkspaceID:  "ws-1",
+				Repos:        []RepoData{{URL: repoURL}},
+				ReposVersion: "v1",
+				Settings:     json.RawMessage(`{"agent_git_identity_mode":"bot"}`),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+			Managed:  true,
+			Token:    "ghs_live_token",
+			BotLogin: "multica[bot]",
+			BotEmail: "123+multica[bot]@users.noreply.github.com",
+			Owner:    "multica-ai",
+			Repo:     "multica",
+		})
+	}))
+	defer server.Close()
+
+	workDir := t.TempDir()
+	cache := &recordingRepoCache{lookupPath: t.TempDir()}
+	d := newTestDaemonForHealth(t, server.URL)
+	d.repoCache = cache
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{{URL: repoURL}}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+	d.registerActiveRepoCheckoutTask("mat_bot_mode", activeRepoCheckoutTask{
+		WorkspaceID:          "ws-1",
+		TaskID:               "task-1",
+		AgentName:            "Emacs",
+		WorkDir:              workDir,
+		RuntimeOwnerID:       "owner-1",
+		InitiatorID:          "other-user-2",
+		InitiatorName:        "Alice",
+		InitiatorGitName:     "Alice",
+		InitiatorGitEmail:    "42+alice@users.noreply.github.com",
+		AgentGitIdentityMode: "bot",
+	})
+
+	payload, _ := json.Marshal(repoCheckoutRequest{
+		URL:         "https://github.com/multica-ai/multica",
+		WorkspaceID: "ws-1",
+		TaskID:      "task-1",
+		WorkDir:     workDir,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/repo/checkout", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer mat_bot_mode")
+	rec := httptest.NewRecorder()
+	d.repoCheckoutHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	if len(cache.params) != 1 || cache.params[0].GitIdentity == nil {
+		t.Fatalf("expected 1 worktree call with GitIdentity, got %+v", cache.params)
+	}
+	gid := cache.params[0].GitIdentity
+	if gid.AuthorName != "Emacs (Multica)" || gid.CommitterName != "multica[bot]" {
+		t.Fatalf("unexpected author/committer: %+v", gid)
+	}
+	if gid.CoAuthorTrailer != "Co-authored-by: Alice <42+alice@users.noreply.github.com>" {
+		t.Fatalf("unexpected trailer: %q", gid.CoAuthorTrailer)
+	}
+	if gid.CredentialHelperURL != "http://127.0.0.1:19514/repo/git-credential" {
+		t.Fatalf("unexpected credential helper url: %q", gid.CredentialHelperURL)
+	}
+}
+
+func newTestDaemonForHealth(t *testing.T, serverURL string) *Daemon {
+	t.Helper()
+	return &Daemon{
+		cfg:        Config{ServerBaseURL: serverURL, HealthPort: 19514},
+		client:     NewClient(serverURL),
+		logger:     discardLogger(),
+		workspaces: make(map[string]*workspaceState),
+		repoCache:  &recordingRepoCache{lookupPath: t.TempDir()},
+	}
+}
+
+func TestConfigureCodexTaskShellEnvironment_AllowsDaemonManagedGHToken(t *testing.T) {
+	codexHome := t.TempDir()
+	inherited := []string{"PATH=/usr/bin", "GH_TOKEN=ghp_host_secret"}
+	agentEnv := map[string]string{
+		"MULTICA_TOKEN": "mat_task",
+		"GH_TOKEN":      "ghs_managed_bot",
+	}
+	if err := configureCodexTaskShellEnvironment("codex", codexHome, inherited, agentEnv, nil, discardLogger(), "GH_TOKEN"); err != nil {
+		t.Fatalf("configureCodexTaskShellEnvironment: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `'GH_TOKEN'`) && !strings.Contains(string(raw), `"GH_TOKEN"`) {
+		t.Fatalf("expected daemon-managed GH_TOKEN in Codex include_only, got:\n%s", string(raw))
+	}
+
+	// Without daemonManagedEnvKeys, inherited host GH_TOKEN must still be dropped.
+	codexHomeHost := t.TempDir()
+	if err := configureCodexTaskShellEnvironment("codex", codexHomeHost, inherited, map[string]string{"MULTICA_TOKEN": "mat_task"}, nil, discardLogger()); err != nil {
+		t.Fatalf("configureCodexTaskShellEnvironment host: %v", err)
+	}
+	rawHost, err := os.ReadFile(filepath.Join(codexHomeHost, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawHost), `GH_TOKEN`) {
+		t.Fatalf("expected inherited host GH_TOKEN to be excluded from Codex include_only, got:\n%s", string(rawHost))
+	}
+}
+
+func TestResolveTaskManagedGitHubToken_MultiRepoWorkspace(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RepoURLs []string `json:"repo_urls"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.RepoURLs) != 2 {
+			t.Fatalf("expected 2 repo_urls, got %v", req.RepoURLs)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+			Managed: true,
+			Token:   "ghs_multi_repo_bot",
+		})
+	}))
+	defer server.Close()
+
+	d := newTestDaemonForHealth(t, server.URL)
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{
+		{URL: "https://github.com/multica-ai/multica"},
+		{URL: "https://github.com/multica-ai/multica-cloud"},
+	}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+
+	tok, botMode := d.resolveTaskManagedGitHubToken(context.Background(), Task{
+		WorkspaceID:          "ws-1",
+		AgentGitIdentityMode: "bot",
+	})
+	if !botMode || tok != "ghs_multi_repo_bot" {
+		t.Fatalf("resolveTaskManagedGitHubToken = (%q, %v), want (ghs_multi_repo_bot, true)", tok, botMode)
+	}
+}
+
+func TestRepoCheckoutHandler_BlocksUnattendedAutopilotOwnedByOtherUser(t *testing.T) {
+	const repoURL = "https://github.com/acme/private-repo"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/daemon/workspaces/ws-1/repos" {
+			_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{
+				WorkspaceID:  "ws-1",
+				Repos:        []RepoData{{URL: repoURL}},
+				ReposVersion: "v1",
+				Settings:     json.RawMessage(`{"agent_git_identity_mode":"bot"}`),
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
+	}))
+	defer server.Close()
+
+	workDir := t.TempDir()
+	d := newTestDaemonForHealth(t, server.URL)
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{{URL: repoURL}}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+	d.registerActiveRepoCheckoutTask("mat_autopilot", activeRepoCheckoutTask{
+		WorkspaceID:          "ws-1",
+		TaskID:               "task-auto",
+		AgentName:            "QA-Bot",
+		WorkDir:              workDir,
+		RuntimeOwnerID:       "owner-1",
+		AccountableUserID:    "other-owner-2",
+		InitiatorID:          "", // unattended autopilot
+		AgentGitIdentityMode: "bot",
+	})
+
+	payload, _ := json.Marshal(repoCheckoutRequest{
+		URL:         repoURL,
+		WorkspaceID: "ws-1",
+		TaskID:      "task-auto",
+		WorkDir:     workDir,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/repo/checkout", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer mat_autopilot")
+	rec := httptest.NewRecorder()
+	d.repoCheckoutHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 Forbidden; body = %s", rec.Code, rec.Body.String())
+	}
+}

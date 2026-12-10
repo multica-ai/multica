@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { AlertCircle, MicOff, RotateCcw } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
-import { Kbd } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
 import type { Copy } from "./copy";
 import type { VoiceError } from "./voice-session";
@@ -87,17 +86,6 @@ export function LiveTranscript({
       {finalText}
       <span className="text-muted-foreground">{interimText}</span>
       {caret && <span className="voice-caret" />}
-    </span>
-  );
-}
-
-export function KeyHint({ keys, label }: { keys: string[]; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
-      {keys.map((k) => (
-        <Kbd key={k}>{k}</Kbd>
-      ))}
-      <span>{label}</span>
     </span>
   );
 }

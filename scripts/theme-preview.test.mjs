@@ -140,7 +140,7 @@ const EXPECTED = [
   {
     what: "the issue peek panel",
     find: (els) => els.filter((el) => "data-issue-peek" in el.attrs),
-    classes: ["ring-floating-border", "shadow-[var(--floating-shadow)]"],
+    classes: ["ring-floating-border", "shadow-floating"],
     source: "packages/views/issues/components/issue-peek.tsx",
   },
   {

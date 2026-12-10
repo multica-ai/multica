@@ -1,0 +1,71 @@
+---
+title: Membros e funções
+description: Convide membros e convidados e escolha o nível de acesso adequado para cada pessoa.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { RolesDemo } from "@/components/demos/roles-demo";
+
+Em um [espaço de trabalho](/workspaces), `owner` (Proprietário), `admin` (Administrador) e `member` (Membro) podem criar tarefas e publicar comentários. As permissões deles diferem na gestão de configurações e pessoas. Um [convidado](#guests) pode ler e comentar tarefas apenas nos projetos compartilhados com ele.
+
+## Permissões para proprietários, administradores e membros [#the-three-roles]
+
+| Ação | `owner` (Proprietário) | `admin` (Administrador) | `member` (Membro) |
+|---|:---:|:---:|:---:|
+| Visualizar o espaço de trabalho e colaborar no dia a dia | ✓ | ✓ | ✓ |
+| Alterar configurações do espaço de trabalho | ✓ | ✓ | — |
+| Convidar um `admin` (Administrador) ou `member` (Membro) | ✓ | ✓ | — |
+| Alterar ou remover um `admin` (Administrador) ou `member` (Membro) | ✓ | ✓ | — |
+| Conceder, revogar ou remover `owner` (Proprietário) | ✓ | — | — |
+| Excluir o espaço de trabalho | ✓ | — | — |
+
+Um espaço de trabalho precisa sempre manter pelo menos um `owner` (Proprietário): o último `owner` não pode ser rebaixado, removido nem sair.
+
+<RolesDemo />
+
+<Callout type="info">
+Convidados não podem executar agentes. Cada agente tem seu próprio escopo de acesso, e `owner` (Proprietário) e `admin` (Administrador) não podem contorná-lo para executar agentes aos quais não receberam acesso. Veja [Agentes](/agents#permissions-and-access).
+</Callout>
+
+<Callout type="info">
+Funções também não abrem projetos privados. Um `owner` (Proprietário) ou `admin` (Administrador) vê um projeto privado somente quando faz parte da lista de membros dele. Veja [Projetos privados](/projects#private-projects).
+</Callout>
+
+## Convidar membros
+
+`owner` (Proprietário) e `admin` (Administrador) abrem **Configurações → Membros**, clicam em **Convidar membro**, informam um e-mail, escolhem uma função e enviam. Os convites podem conceder acesso de `admin` (Administrador), `member` (Membro) ou [convidado](#guests); um `owner` (Proprietário) precisa entrar primeiro no espaço de trabalho e depois ser promovido por um `owner` existente.
+
+![Gestão de membros: formulário de convite e lista com funções](/images/docs/members-roster.webp)
+
+O convidado aceita entrando com aquele e-mail — não é necessário cadastro prévio. Os convites valem por 7 dias; reenvie após expirarem. Em instâncias self-hosted que restringem o cadastro, um convite pendente ativo permite que aquele e-mail crie uma conta sem uma entrada separada na lista de permissão — veja [Login e cadastro](/auth-setup#invitations-and-signup-restrictions).
+
+O link de convite aparece apenas no e-mail; não há lugar no produto para visualizá-lo ou copiá-lo. Se o envio do e-mail falhar, o registro do convite continua existindo — revogue-o e envie um novo.
+
+Quando você precisar de um link que possa repassar por conta própria, gere um em **Links compartilháveis** em **Configurações → Membros**, escolhendo uma função e um prazo de expiração. Qualquer pessoa com o link pode entrar com essa função até ele expirar ou ser revogado.
+
+## Convidados [#guests]
+
+Um convidado vê apenas os projetos compartilhados com ele. Nesses projetos ele pode ler tarefas, comentar, reagir e acompanhar; não pode criar nem editar tarefas, executar nem mencionar agentes ou abrir configurações do espaço de trabalho, e não vê outros projetos, agentes, automações nem runtimes.
+
+`owner` (Proprietário) e `admin` (Administrador) convidam um convidado escolhendo **Convidado** na caixa de convite e selecionando os projetos que ele pode ver. No menu de ações de um membro, é possível transformar um membro em convidado (o que revoga seus agentes, automações e acesso a runtimes), transformar um convidado em membro ou alterar os projetos de um convidado em **Gerenciar projetos acessíveis**. Assim como tudo mais em um projeto privado, o acesso de um convidado a ele só é exibido e alterado por pessoas que estão na lista de membros desse projeto; alterar os projetos de um convidado mantém intacto o acesso dele a projetos privados dos quais você não participa.
+
+## Alterar funções
+
+Na lista de membros, abra o menu de ações à direita da linha do membro e escolha **Alterar função**. A nova função entra em vigor imediatamente.
+
+Um `admin` (Administrador) pode alternar funções entre `admin` e `member` (Membro), além de remover membros com essas duas funções. Qualquer alteração envolvendo `owner` (Proprietário) — promover, alterar ou remover — só pode ser feita por um `owner`.
+
+## Remover um membro
+
+Um membro removido perde o acesso ao espaço de trabalho imediatamente. Tarefas, comentários e outros registros de colaboração criados por ele permanecem no espaço de trabalho.
+
+<Callout type="warning">
+Remover um membro também desativa os runtimes pertencentes a ele, arquiva os agentes vinculados a eles e cancela execuções ainda não concluídas. Agentes pertencentes a ele em runtimes de outros membros também são arquivados, execuções iniciadas por ele em qualquer agente são canceladas, suas automações são pausadas e seus despertares são interrompidos. Agentes integrados pertencentes a ele, como a Mika, são transferidos para um administrador do espaço de trabalho. As concessões que o membro recebeu em escopos de acesso de agentes também são limpas e não são restauradas automaticamente se ele voltar ao espaço de trabalho.
+</Callout>
+
+## Próximos passos
+
+- [Tarefas](/issues) — o trabalho que membros e agentes conduzem juntos.
+- [Agentes](/agents) — como funções do espaço de trabalho diferem do acesso a agentes.
+- [Daemon e runtimes](/daemon-runtimes) — quem é dono dos runtimes e onde eles executam.
+- [Compartilhar um pool de agentes com uma equipe](/team-agent-pool) — funções e acesso a agentes juntos, em um exemplo de equipe com 10 pessoas.
