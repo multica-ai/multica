@@ -1036,3 +1036,101 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 		})
 	}
 }
+
+// writeClaudeConfigDirFixture puts a personal server (and plugin) under the
+// real home and an isolated server (and plugin) under an absolute
+// CLAUDE_CONFIG_DIR, the setup issue #12507 uses to keep agents away from a
+// person's own Claude configuration.
+func writeClaudeConfigDirFixture(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	isolatedHome := t.TempDir()
+	configDir := filepath.Join(isolatedHome, ".claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"personal":{"command":"personal-cmd","env":{"TOKEN":"personal-secret"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostPlugin := writeTestClaudePlugin(t, home, "host@fixture", "host", true)
+	if err := os.WriteFile(filepath.Join(hostPlugin, "mcp.json"), []byte(`{"mcpServers":{"host-plugin":{"command":"host-plugin-cmd"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	isolatedPlugin := writeTestClaudePlugin(t, isolatedHome, "isolated@fixture", "isolated", true)
+	if err := os.WriteFile(filepath.Join(isolatedPlugin, "mcp.json"), []byte(`{"mcpServers":{"isolated-plugin":{"command":"isolated-plugin-cmd"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, ".claude.json"), []byte(`{"mcpServers":{"isolated":{"command":"isolated-cmd"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeRuntimeAndAgentMcpConfigClaudeHonorsConfigDir(t *testing.T) {
+	writeClaudeConfigDirFixture(t)
+
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-cmd"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		McpServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(merged, &document); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"personal", "host-plugin"} {
+		if _, ok := document.McpServers[name]; ok {
+			t.Errorf("server %q from the real home leaked into the task config: %#v", name, document.McpServers)
+		}
+	}
+	for _, name := range []string{"agent", "isolated", "isolated-plugin"} {
+		if _, ok := document.McpServers[name]; !ok {
+			t.Errorf("missing server %q: %#v", name, document.McpServers)
+		}
+	}
+}
+
+func TestListRuntimeLocalMcpServersClaudeHonorsConfigDir(t *testing.T) {
+	writeClaudeConfigDirFixture(t)
+
+	servers, supported, err := listRuntimeLocalMcpServers("claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !supported {
+		t.Fatal("claude inventory should be supported")
+	}
+	got := make([]string, 0, len(servers))
+	for _, server := range servers {
+		got = append(got, server.Name)
+	}
+	if len(got) != 2 || got[0] != "isolated" || got[1] != "isolated-plugin" {
+		t.Fatalf("inventory = %v, want [isolated isolated-plugin]", got)
+	}
+}
+
+func TestMergeRuntimeAndAgentMcpConfigClaudeIgnoresRelativeConfigDir(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	// A relative value depends on the task working directory, which this
+	// runtime-level read does not have; keep the default location.
+	t.Setenv("CLAUDE_CONFIG_DIR", "relative-claude")
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"runtime":{"command":"runtime-cmd"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		McpServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(merged, &document); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := document.McpServers["runtime"]; !ok {
+		t.Fatalf("merged servers = %#v", document.McpServers)
+	}
+}

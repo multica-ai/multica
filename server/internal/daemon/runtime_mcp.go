@@ -80,6 +80,20 @@ func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json
 	return raw, nil
 }
 
+// claudeUserMcpConfigPaths returns the user config file holding Claude's
+// user-scope mcpServers and the config directory holding its plugins. Claude
+// reads both from an absolute CLAUDE_CONFIG_DIR when one is set
+// ($CLAUDE_CONFIG_DIR/.claude.json), and otherwise from ~/.claude.json and
+// ~/.claude. Relative overrides depend on the task working directory, which
+// these runtime-level reads do not have, matching resolveDefaultClaudeConfigDir.
+func claudeUserMcpConfigPaths(home string) (configFile, configDir string) {
+	if configured := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); filepath.IsAbs(configured) {
+		configDir = filepath.Clean(configured)
+		return filepath.Join(configDir, ".claude.json"), configDir
+	}
+	return filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude")
+}
+
 // codeArtsUserConfigPath returns the first CodeArts user config file present,
 // following the official launcher's codearts_cli.json/codearts_cli.jsonc order.
 func codeArtsUserConfigPath(home string) string {
@@ -267,10 +281,11 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 		return nil, false, fmt.Errorf("resolve user home: %w", err)
 	}
 
-	var path, key, format string
+	var path, key, format, claudeConfigDir string
 	switch provider {
 	case "claude":
-		path, key, format = filepath.Join(home, ".claude.json"), "mcpServers", "json"
+		path, claudeConfigDir = claudeUserMcpConfigPaths(home)
+		key, format = "mcpServers", "json"
 	case "codearts":
 		path, key, format = codeArtsUserConfigPath(home), "mcp", "jsonc"
 	// codebuddy is deliberately absent. CodeBuddy loads its own user, project
@@ -327,7 +342,7 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 	if provider == "claude" {
 		// User configuration has the same precedence Claude uses: plugin
 		// servers only fill names not already defined by the user.
-		for name, entry := range loadClaudePluginMcpServerConfigs(home) {
+		for name, entry := range loadClaudePluginMcpServerConfigs(claudeConfigDir) {
 			if _, exists := servers[name]; !exists {
 				servers[name] = entry
 			}
@@ -357,9 +372,9 @@ func normalizeRuntimeMcpEntry(provider string, value any) any {
 	return entry
 }
 
-func loadClaudePluginMcpServerConfigs(home string) map[string]any {
+func loadClaudePluginMcpServerConfigs(configDir string) map[string]any {
 	out := map[string]any{}
-	for _, plugin := range listEnabledClaudePlugins(filepath.Join(home, ".claude")) {
+	for _, plugin := range listEnabledClaudePlugins(configDir) {
 		manifest, _ := readClaudePluginManifest(plugin.InstallPath)
 		paths := claudePluginComponentPaths(
 			plugin.InstallPath,
@@ -395,11 +410,12 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 		return nil, false, fmt.Errorf("resolve user home: %w", err)
 	}
 
-	var path, key, source string
+	var path, key, source, claudeConfigDir string
 	var format string
 	switch provider {
 	case "claude":
-		path, key, source, format = filepath.Join(home, ".claude.json"), "mcpServers", "User config", "json"
+		path, claudeConfigDir = claudeUserMcpConfigPaths(home)
+		key, source, format = "mcpServers", "User config", "json"
 	case "codearts":
 		path, key, source, format = codeArtsUserConfigPath(home), "mcp", "User config", "jsonc"
 	case "codebuddy":
@@ -464,7 +480,7 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 	out := runtimeMcpSummaries(servers, source)
 
 	if provider == "claude" {
-		out = append(out, listClaudePluginMcpServers(home)...)
+		out = append(out, listClaudePluginMcpServers(claudeConfigDir)...)
 	}
 
 	// User configuration wins on a same-name collision. Plugin entries are
@@ -509,9 +525,9 @@ func runtimeMcpSummaries(servers map[string]any, source string) []runtimeLocalMc
 	return out
 }
 
-func listClaudePluginMcpServers(home string) []runtimeLocalMcpServerSummary {
+func listClaudePluginMcpServers(configDir string) []runtimeLocalMcpServerSummary {
 	out := make([]runtimeLocalMcpServerSummary, 0)
-	for _, plugin := range listEnabledClaudePlugins(filepath.Join(home, ".claude")) {
+	for _, plugin := range listEnabledClaudePlugins(configDir) {
 		manifest, _ := readClaudePluginManifest(plugin.InstallPath)
 		paths := claudePluginComponentPaths(
 			plugin.InstallPath,
