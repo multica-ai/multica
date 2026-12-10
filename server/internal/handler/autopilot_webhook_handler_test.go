@@ -236,6 +236,52 @@ func TestWebhookHandler_SignalOnlyFilterEmptiesRunPayload(t *testing.T) {
 	}
 }
 
+// A replay is admitted by the delivery worker rather than at ingress, so it
+// covers the second place where a signal-only filter must empty the payload.
+func TestWebhookHandler_SignalOnlyFilterEmptiesReplayRunPayload(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookSignalOnlyReplay Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	forward := false
+	trig := createWebhookTriggerWithFilters(t, apID, []WebhookEventFilter{
+		{Event: "price-list", ForwardPayload: &forward},
+	})
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{
+		"event":        "price-list",
+		"eventPayload": map[string]any{"secret": "do-not-forward"},
+	}, nil)
+	originalID := requireAcceptedWebhookResponse(t, w)
+	processQueuedWebhookDelivery(t, originalID)
+
+	wr := httptest.NewRecorder()
+	req := newRequest("POST", fmt.Sprintf("/api/autopilots/%s/deliveries/%s/replay", apID, originalID), nil)
+	req = withURLParams(req, "id", apID, "deliveryId", originalID)
+	testHandler.ReplayAutopilotDelivery(wr, req)
+	if wr.Code != http.StatusAccepted {
+		t.Fatalf("replay: %d body=%s", wr.Code, wr.Body.String())
+	}
+	var replay map[string]any
+	if err := json.Unmarshal(wr.Body.Bytes(), &replay); err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	replayed := processQueuedWebhookDelivery(t, replay["id"].(string))
+	if replayed.Status != deliveryStatusDispatched || !replayed.AutopilotRunID.Valid {
+		t.Fatalf("expected worker dispatch, got status=%s run=%v", replayed.Status, replayed.AutopilotRunID.Valid)
+	}
+	run, err := testHandler.Queries.GetAutopilotRun(context.Background(), replayed.AutopilotRunID)
+	if err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	var payload struct {
+		EventPayload json.RawMessage `json:"eventPayload"`
+	}
+	if err := json.Unmarshal(run.TriggerPayload, &payload); err != nil {
+		t.Fatalf("payload decode: %v body=%s", err, string(run.TriggerPayload))
+	}
+	if string(payload.EventPayload) != "{}" {
+		t.Fatalf("replayed signal-only run eventPayload = %s, want {}", string(payload.EventPayload))
+	}
+}
+
 func TestWebhookHandler_AllowsDeclaredEvent(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WebhookAllow Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")

@@ -1079,9 +1079,10 @@ func runAutopilotTriggerUpdate(cmd *cobra.Command, args []string) error {
 }
 
 type autopilotEventFilter struct {
-	Event      string                      `json:"event"`
-	Actions    []string                    `json:"actions,omitempty"`
-	Conditions []autopilotPayloadCondition `json:"conditions,omitempty"`
+	Event          string                      `json:"event"`
+	Actions        []string                    `json:"actions,omitempty"`
+	Conditions     []autopilotPayloadCondition `json:"conditions,omitempty"`
+	ForwardPayload *bool                       `json:"forward_payload,omitempty"`
 }
 
 type autopilotPayloadCondition struct {
