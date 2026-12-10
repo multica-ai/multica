@@ -47,6 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | アプリのデフォルト | ログレベル |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 終了シグナル受信後、グレースフルシャットダウンを開始するまでの待機時間 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | オフラインのランタイムが処理中の作業を失敗させずに再接続できる猶予時間。`150s` 未満は `150s` に補正されます |
+| `MULTICA_TASK_PRIORITY_AGING_PER_HOUR` | `1` | キュー内の実行が待機 1 時間ごとに得る優先度（優先度は 0〜4）。新しい高優先度の実行は古い実行を遅らせますが、無期限に待たせることはありません。`0` で厳密に優先度順、次に古い順で割り当てます |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web と Desktop がワークスペースごとにローカル検索インデックスを保持します。`off` にするとクライアントはサーバー経由の検索に切り替わります |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 分析ページで 365 日の期間を有効にします。1 年分の集計クエリがデータベースに重い場合は `off` にしてください |
 

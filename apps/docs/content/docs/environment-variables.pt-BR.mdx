@@ -47,6 +47,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
+| `MULTICA_TASK_PRIORITY_AGING_PER_HOUR` | `1` | Prioridade que uma execução na fila ganha por hora de espera (as prioridades vão de 0 a 4), para que execuções mais novas e mais prioritárias atrasem as mais antigas sem nunca bloqueá-las indefinidamente; `0` despacha estritamente por prioridade e depois por antiguidade |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho; defina como `off` para os clientes buscarem pelo servidor |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
 
