@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 GitHub を接続すると、Multica はタスク番号を使って pull request を自動的に紐づけます。タスクの詳細画面から、PR の状態、変更規模、CI の結果、マージ競合を直接確認できます。
 
-GitHub 連携が読み取るのは、インストール時に許可されたリポジトリだけです。コード、コメント、status check を書き込むことはありません。
+**ランタイムホストの Git ID**（互換）モードでは、GitHub 連携はインストール時に許可されたリポジトリの読み取りのみを行います。**マネージド Bot ID** を有効にすると、GitHub App はリポジトリ単位の短命トークンを発行し、Multica Bot としてブランチのプッシュと pull request の作成も行います。
 
 セルフホスト版 Multica では、セルフホストの Forgejo、Gitea、GitLab インスタンスも同時に接続できます。PR の自動紐づけ、マージ時のステータス変更、CI 表示を同じように利用できます。**設定 → コード**から設定してください。詳しくは[セルフホスト Git ホスティング](/vcs-integration)を参照してください。Multica Cloud にはこの項目はありません。
 
@@ -51,7 +51,8 @@ GitHub がユーザー認証を返さない場合、App がインストール済
 | 設定 | 機能 |
 |---|---|
 | PR サイドバー | 紐づいた pull request をタスクの詳細画面に表示します。 |
-| Co-authored-by | エージェントが作成する commit に `Co-authored-by: multica-agent <github@multica.ai>` を追加します。 |
+| エージェントの Git ID | **マネージド Bot ID（`multica[bot]`）**（新規ワークスペースの既定：ローカル・クラウド共通で GitHub App からプッシュと PR 作成を行い、エージェントを主作成者・トリガーした人を `Co-authored-by` に記録）または **ランタイムホストの Git ID**（既存ワークスペースの互換モード）を選択します。 |
+| Co-authored-by | マネージド Bot モードでは **設定 → プロフィール** に登録されたトリガー者の Git ID を追加します（未連携・自動実行時は省略）。互換モードでは `Co-authored-by: multica-agent <github@multica.ai>` を追加します。 |
 | PR の自動紐づけ | ブランチ名かタイトルにタスク番号を含む PR、または本文で closing keyword の直後にタスク番号を置いた PR を、そのタスクに紐づけます。 |
 | PR マージ後のタスクのステータス | タスクに紐づく PR がすべてマージされたとき、タスクをあるステータス（既定は `Done`）に変更するか、変更しないかを選びます。[PR マージ後のステータス変更](#pr-マージ後のステータス変更)を参照してください。 |
 | PR カード → CI とマージ可否 | 紐づいた各 PR について、Multica は App として GitHub API からスナップショットを取得し、CI の状態とマージ可否をカードに表示します。[タスクから PR を確認する](#タスクから-pr-を確認する)を参照してください。 |

@@ -61,6 +61,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "profile",
+        anchor: "git-identity",
+        title: t(($) => $.account.git_identity.section_title),
+        description: t(($) => $.account.git_identity.section_description),
+      },
+      {
+        tab: "profile",
         anchor: "delete-account",
         title: t(($) => $.account.delete.title),
         description: t(($) => $.account.delete.description),
@@ -370,6 +376,12 @@ export function useSettingsSearchIndex(
       { tab: "code", anchor: "code-hosting", title: t(($) => $.code.hosting_title) },
       { tab: "code", anchor: "github", title: t(($) => $.page.tabs.github) },
       { tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) },
+      {
+        tab: "code",
+        anchor: "agent-git-identity",
+        title: t(($) => $.code.agent_git_identity.section_title),
+        description: t(($) => $.code.agent_git_identity.section_description),
+      },
       {
         tab: "code",
         anchor: "repositories",

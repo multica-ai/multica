@@ -379,11 +379,15 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
 
   const saveDraft = async () => {
     if (!draft || !draft.url.trim() || draftDuplicate) return;
+    const existing = draft.editingURL
+      ? repositories.find((repository) => repository.url === draft.editingURL)
+      : undefined;
     const entry: WorkspaceRepo = {
       url: draft.url.trim(),
       ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
+      ...(existing?.sparse_paths?.length ? { sparse_paths: existing.sparse_paths } : {}),
     };
-    const next = repositories.some((repository) => repository.url === draft.editingURL)
+    const next = existing
       ? repositories.map((repository) =>
           repository.url === draft.editingURL ? entry : repository,
         )

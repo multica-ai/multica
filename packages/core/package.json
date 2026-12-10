@@ -55,6 +55,7 @@
     "./issues/timeline-sort": "./issues/timeline-sort.ts",
     "./issues/comment-thread": "./issues/comment-thread.ts",
     "./issues/comment-deletion": "./issues/comment-deletion.ts",
+    "./issues/delegated-failure": "./issues/delegated-failure.ts",
     "./issues/pinned-comments": "./issues/pinned-comments.ts",
     "./issues/comment-trigger-outcomes": "./issues/comment-trigger-outcomes.ts",
     "./issues/run-steering": "./issues/run-steering.ts",

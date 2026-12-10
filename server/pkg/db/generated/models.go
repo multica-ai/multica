@@ -942,6 +942,8 @@ type Doc struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	Position      pgtype.Float8      `json:"position"`
+	Visibility    string             `json:"visibility"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
 }
 
 type DocCollabState struct {
@@ -981,6 +983,8 @@ type DocFolder struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	Position      pgtype.Float8      `json:"position"`
+	Visibility    string             `json:"visibility"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
 }
 
 type DocRevision struct {
@@ -2230,6 +2234,10 @@ type User struct {
 	StarPromptLastShownAt pgtype.Timestamptz `json:"star_prompt_last_shown_at"`
 	StarPromptStarredAt   pgtype.Timestamptz `json:"star_prompt_starred_at"`
 	DeletedAt             pgtype.Timestamptz `json:"deleted_at"`
+	GithubUserID          pgtype.Int8        `json:"github_user_id"`
+	GithubLogin           pgtype.Text        `json:"github_login"`
+	GitName               pgtype.Text        `json:"git_name"`
+	GitEmail              pgtype.Text        `json:"git_email"`
 }
 
 type UserComposioConnection struct {

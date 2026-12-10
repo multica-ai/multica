@@ -34,7 +34,7 @@ Multica 支援 31 款 AI 程式設計工具。它不替代你在用的工具：�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 單次執行的 `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
+| MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -133,7 +133,7 @@ DeepSeek Harness 的模型目錄由執行時自身提供（`dsh --profile multic
 
 ## 會話恢復
 
-表格中標 ✓ 的工具支援在後續執行中繼續已有會話，前提是原會話還在，並且執行由能訪問它的執行時執行。MiniMax Code 0.1.2 尚未透過 ACP 宣告會話載入能力，因此後續執行會新建 MCode 會話。
+表格中標 ✓ 的工具支援在後續執行中繼續已有會話，前提是原會話還在，並且執行由能訪問它的執行時執行。MiniMax Code 自 0.1.3 起透過 ACP 宣告會話載入能力；未宣告該能力的舊版 CLI，後續執行會新建 MCode 會話。
 
 Multica 儲存工具返回的會話標識。下次在同一任務中繼續工作時，執行時先嚐試恢復這段會話，恢復不了就新建會話接著執行。Pi 儲存的是本地會話檔案路徑，所以更依賴原來的電腦和檔案。
 

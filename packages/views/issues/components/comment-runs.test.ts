@@ -618,4 +618,32 @@ describe("orderThreadWithRuns", () => {
     const timeline = [root, ask, comment("kept", { parent_id: ask.id, created_at: at("10:02:00") }), answer("answer", run, at("10:05:00"))];
     expect(thread([run], timeline)).toEqual(["ask", "kept", "answer"]);
   });
+
+  it("redirects recovery runs anchored on hidden delegated-failure signals", () => {
+    const root = comment("root", { created_at: at("10:00:00") });
+    const sameIssueRecovery = task("rec-same", {
+      status: "running",
+      created_at: at("10:02:00"),
+      trigger_comment_id: "signal-same",
+      delivered_comment_ids: ["signal-same"],
+    });
+    const crossIssueRecovery = task("rec-cross", {
+      status: "running",
+      created_at: at("10:03:00"),
+      trigger_comment_id: "signal-cross",
+      delivered_comment_ids: ["signal-cross"],
+    });
+    const redirects = new Map<string, string | null>([
+      ["signal-same", root.id],
+      ["signal-cross", null],
+    ]);
+    const view = buildCommentRunView(
+      [sameIssueRecovery, crossIssueRecovery],
+      [root],
+      new Map(),
+      redirects,
+    );
+    expect(view.runs.get(root.id)?.map((r) => r.task.id)).toEqual(["rec-same"]);
+    expect(view.standaloneRuns.map((r) => r.task.id)).toEqual(["rec-cross"]);
+  });
 });

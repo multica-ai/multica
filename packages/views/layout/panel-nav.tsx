@@ -198,6 +198,7 @@ export function PanelDisclosure({
 
 export function PanelSection({
   label,
+  icon,
   heading,
   action,
   collapsed,
@@ -206,6 +207,8 @@ export function PanelSection({
   ...props
 }: Omit<React.ComponentProps<"section">, "children" | "className"> & {
   label: string;
+  /** Optional leading icon rendered inline before `label` when `heading` is not set. */
+  icon?: React.ReactNode;
   /**
    * Shown in place of the label (the Inbox's tabs), which then only names the
    * section for assistive tech. With `onCollapsedChange`, a chevron after it
@@ -271,11 +274,17 @@ export function PanelSection({
                 aria-expanded={!collapsed}
                 aria-controls={collapsed ? undefined : contentId}
                 onClick={() => onCollapsedChange(!collapsed)}
-                className="-mx-1 flex max-w-full items-center gap-0.5 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                className="-mx-1 flex max-w-full items-center gap-1 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
+                {icon}
                 <span className="truncate">{label}</span>
                 {chevron}
               </button>
+            ) : icon ? (
+              <span className="flex items-center gap-1">
+                {icon}
+                <span className="truncate">{label}</span>
+              </span>
             ) : (
               label
             )}

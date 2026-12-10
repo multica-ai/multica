@@ -7,20 +7,20 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Clique em **Docs** na barra lateral do app, na Web ou no Desktop. Use documentos para o que a equipe consulta com frequência, como um checklist de integração, as decisões de um projeto ou um guia de operação. Agentes também podem lê-los e editá-los.
 
-Documentos e pastas pertencem ao espaço de trabalho: todo membro pode abrir e editar todos os documentos. Vincular um documento a partir de um projeto privado ou dar a uma pasta o nome desse projeto não limita quem pode vê-lo. Convidados não podem abrir os documentos.
+Os documentos de cada espaço de trabalho ficam organizados em duas seções: **Espaço de trabalho** (compartilhados com todos os membros, que podem abrir e editar tudo o que há lá; vincular um documento do espaço de trabalho a partir de um projeto privado ou dar a uma pasta o nome desse projeto não limita quem pode vê-lo) e **Somente eu** (privados: apenas você e os agentes que você executa podem abrir, comentar e editar). Cada pasta e os documentos dentro dela compartilham a mesma visibilidade. Você pode publicar um documento ou pasta privado no **Espaço de trabalho** mantendo o link e o histórico completo, ou voltar um documento ou pasta do espaço de trabalho para **Somente eu** se você o criou, é dono do agente que o criou ou é `owner` ou `admin`. Convidados não podem abrir os documentos.
 
 ## Criar e organizar documentos
 
-- Clique no botão **+** (**Novo**) no topo da barra lateral de documentos e escolha **Novo documento** ou **Nova pasta**. Para criar um documento dentro de uma pasta, use o botão **+** na linha da pasta. O novo documento abre na hora, com o cursor no título.
+- Clique no botão **+** (**Novo**) no topo da barra lateral de documentos para criar um documento ou pasta em **Espaço de trabalho** ou **Somente eu**, ou use o botão **+** ao lado do título de cada seção (ou na linha de uma pasta). O novo documento abre na hora, com o cursor no título.
 - Digite `/` no corpo para inserir um título, uma lista, um checklist, uma citação, um destaque (Nota, Dica, Importante, Atenção ou Cuidado), um bloco recolhível, um bloco de código, um diagrama Mermaid, uma tabela, um divisor, uma imagem ou um arquivo. Use a alça ao lado de um bloco para arrastar e reordenar, ou clique nela para transformar em outro bloco, duplicar ou excluir; `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) também movem um bloco ou item de lista pelo teclado. Blocos de código oferecem um seletor de linguagem pesquisável (incluindo pré-visualização `mermaid` e `html`), imagens podem ser redimensionadas pelas bordas laterais com legenda em linha e digitar `#` busca e vincula uma tarefa rapidamente. Imagens e arquivos colados ou arrastados são enviados como anexos.
-- Para reorganizar, arraste um documento ou uma pasta entre itens do mesmo nível para definir uma **Ordem da equipe (manual)** compartilhada, solte sobre uma pasta para aninhá-lo (passar o cursor sobre uma pasta recolhida a abre automaticamente) ou solte na borda do nível superior ou no espaço vazio abaixo da árvore para movê-lo à raiz. Você também pode escolher **Mover para...** no menu do item: o botão **...** na linha, ou um clique com o botão direito. O mesmo menu tem **Renomear** (em linha), **Copiar link**, **Abrir pasta** (para pastas) e **Excluir**.
+- Para reorganizar, arraste um documento ou uma pasta entre itens do mesmo nível para definir uma **Ordem da equipe (manual)** compartilhada, solte sobre uma pasta para aninhá-lo (passar o cursor sobre uma pasta recolhida a abre automaticamente) ou solte na raiz da seção **Espaço de trabalho** ou **Somente eu** (cruzar entre seções pede confirmação antes de mudar a visibilidade). Em um documento privado, clique em **Somente eu** na barra superior para escolher o destino no espaço de trabalho e publicar em um passo. O menu **...** (ou clique com o botão direito) também traz **Mover para...**, **Publicar no espaço de trabalho**, **Tornar privado**, **Renomear** (em linha), **Copiar link**, **Abrir pasta** (para pastas) e **Excluir**.
 - Use o botão **Configurações de exibição** no cabeçalho da barra lateral de documentos para alternar entre **Ordem da equipe (manual)** e ordenações locais (**Nome (A–Z)**, **Atualizado recentemente**, **Data de criação**), ativar ou desativar **Mostrar quantidade**, ou escolher **Recolher tudo** / **Expandir tudo**. O estado recolhido das pastas é lembrado por espaço de trabalho neste dispositivo, e `←` / `→` recolhem ou expandem a pasta em foco.
 
 ## Compartilhar e encontrar documentos
 
 - Escolha **Copiar link** no menu **...** no canto superior direito do documento. Colado em uma tarefa, um comentário ou no chat, o link aparece como um chip de documento.
-- Para vincular um documento sem sair do que você está escrevendo, digite `@` e parte do título em uma tarefa, um comentário ou uma mensagem de chat. O chip sempre mostra o título atual do documento. Vincular um documento não notifica ninguém nem inicia agentes.
-- Pressione `⌘K` para buscar: o grupo **Documentos** encontra documentos pelo título e pelo conteúdo.
+- Para vincular um documento do espaço de trabalho sem sair do que você está escrevendo, digite `@` e parte do título em uma tarefa, um comentário ou uma mensagem de chat. O chip sempre mostra o título atual do documento. Documentos privados (**Somente eu**) não aparecem nas sugestões de `@` para evitar compartilhamentos acidentais. Vincular um documento não notifica ninguém nem inicia agentes.
+- Pressione `⌘K` para buscar: o grupo **Documentos** encontra documentos do espaço de trabalho e seus próprios documentos privados pelo título e pelo conteúdo.
 
 ## Editar em conjunto
 
@@ -54,7 +54,7 @@ As edições de uma mesma pessoa em cerca de 30 minutos ficam em uma única vers
 
 ## Excluir documentos e pastas
 
-Os `owner`s e `admin`s do espaço de trabalho podem excluir qualquer documento ou pasta. Os demais membros podem excluir o que eles ou seus agentes criaram. Só pastas vazias podem ser excluídas. A exclusão acontece no app: agentes e a CLI não podem excluir documentos nem pastas.
+Em documentos e pastas do **Espaço de trabalho**, `owner`s e `admin`s podem excluir qualquer item, e os demais membros podem excluir o que eles ou seus agentes criaram. Documentos e pastas privados (**Somente eu**) só podem ser excluídos pelo próprio dono (administradores não podem vê-los nem excluí-los) e são excluídos automaticamente se você sair do espaço de trabalho ou excluir sua conta. Só pastas vazias podem ser excluídas. A exclusão acontece no app: agentes e a CLI não podem excluir documentos nem pastas.
 
 <Callout type="warning">
 Excluir um documento também exclui todo o seu histórico, e isso não pode ser desfeito.
@@ -75,6 +75,8 @@ multica doc folder create --title "Runbooks"
 
 - `doc edit` substitui o trecho que você cita e não precisa de revisão, então é seguro mesmo com outras pessoas editando. Prefira-o para mudanças pequenas.
 - `doc update` substitui o documento inteiro. Passe a revisão obtida com `doc get` em `--base-revision`. Com coedição ao vivo, edições salvas nesse meio-tempo são mescladas, a menos que tenham alterado o mesmo parágrafo; sem ela, qualquer salvamento mais recente faz a atualização ser recusada. Se for recusada, execute `doc get` de novo e refaça sua alteração sobre o conteúdo atual.
+- `doc list`, `doc search` e `doc folder list` aceitam `--scope workspace|private|all`. Execuções de agentes usam `workspace` por padrão para não puxar rascunhos privados sem pedido explícito.
+- `doc create` e `doc folder create` aceitam `--visibility workspace|private`. Quando nem pasta nem visibilidade são informadas, execuções de agentes em chats privados e discussões de documentos privados usam `private` por padrão, enquanto tarefas, documentos do espaço de trabalho e chamadas humanas usam `workspace` (pessoas também podem alterar a visibilidade com `doc move` / `doc folder move --visibility`).
 - `doc history` e `doc restore` consultam e restauram versões. `doc comment list` e `doc comment add` leem as discussões de um documento e respondem nelas.
 
 ## Próximos passos

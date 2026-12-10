@@ -1811,23 +1811,75 @@ func TestPruneWorktree_RemovesOnlyStaleAgentBranches(t *testing.T) {
 func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 	t.Parallel()
 
-	d := newGCTestDaemon(t, http.NewServeMux())
-	sourceRepo := createGCGitRepo(t)
-	barePath := filepath.Join(t.TempDir(), "cache.git")
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
-	const staleBranch = "agent/stale/87654321"
-	runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
+	t.Run("defers heavy maintenance when active task uses same repo", func(t *testing.T) {
+		d := newGCTestDaemon(t, http.NewServeMux())
+		sourceRepo := createGCGitRepo(t)
+		barePath := filepath.Join(t.TempDir(), "cache.git")
+		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
 
-	d.activeTasks.Add(1)
-	defer d.activeTasks.Add(-1)
-	d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+		activeTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "active-task")
+		activeWT := filepath.Join(activeTaskDir, "workdir", "repo")
+		if err := os.MkdirAll(filepath.Dir(activeWT), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGitForGC(t, "", "-C", barePath, "worktree", "add", "-b", "agent/active/11111111", activeWT, "HEAD")
 
-	if gitRefExists(t, barePath, "refs/heads/"+staleBranch) {
-		t.Fatalf("expected stale branch %q to be deleted while a task is active", staleBranch)
-	}
-	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
-		t.Fatalf("heavy maintenance should remain pending while a task is active: %v", err)
-	}
+		const staleBranch = "agent/stale/87654321"
+		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
+
+		defer d.markActiveEnvRoot(activeTaskDir)()
+		d.activeTasks.Add(1)
+		defer d.activeTasks.Add(-1)
+		d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+
+		if gitRefExists(t, barePath, "refs/heads/"+staleBranch) {
+			t.Fatalf("expected stale branch %q to be deleted while a task is active", staleBranch)
+		}
+		if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
+			t.Fatalf("heavy maintenance should remain pending while this repo has an active worktree: %v", err)
+		}
+	})
+
+	t.Run("runs heavy maintenance on idle repo while another repo has an active task", func(t *testing.T) {
+		d := newGCTestDaemon(t, http.NewServeMux())
+		sourceRepo := createGCGitRepo(t)
+		barePath := filepath.Join(t.TempDir(), "idle-cache.git")
+		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+
+		const staleBranch = "agent/stale/87654321"
+		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
+		// 10 days old: exceeds the tightened 7-day prune horizon, whereas a
+		// 3-day-old loose object must still be preserved (possibly repacked
+		// into a cruft pack by `git gc`, so verify object reachability via
+		// `git cat-file -e` rather than loose file presence).
+		prunableBlob := writeOldLooseBlob(t, barePath, "prunable-10d-blob", 10*24*time.Hour)
+		recentBlob := writeOldLooseBlob(t, barePath, "recent-3d-blob", 3*24*time.Hour)
+		prunableSHA := filepath.Base(filepath.Dir(prunableBlob)) + filepath.Base(prunableBlob)
+		recentSHA := filepath.Base(filepath.Dir(recentBlob)) + filepath.Base(recentBlob)
+
+		unrelatedTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "other-task")
+		if err := os.MkdirAll(unrelatedTaskDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		defer d.markActiveEnvRoot(unrelatedTaskDir)()
+		d.activeTasks.Add(1)
+		defer d.activeTasks.Add(-1)
+
+		d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+
+		if gitRefExists(t, barePath, "refs/heads/"+staleBranch) {
+			t.Fatalf("expected stale branch %q to be deleted", staleBranch)
+		}
+		if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
+			t.Fatalf("heavy maintenance on idle repo should complete even while another task is active, stat err=%v", err)
+		}
+		if err := exec.Command("git", "-C", barePath, "cat-file", "-e", prunableSHA).Run(); err == nil {
+			t.Fatalf("expected 10-day-old unreachable blob %s to be pruned under 7d horizon", prunableSHA)
+		}
+		if err := exec.Command("git", "-C", barePath, "cat-file", "-e", recentSHA).Run(); err != nil {
+			t.Fatalf("expected 3-day-old unreachable blob %s to be preserved under 7d horizon: %v", recentSHA, err)
+		}
+	})
 }
 
 // TestPruneWorktree_IgnoresLiteralAgentBranch ensures the GC pattern is scoped

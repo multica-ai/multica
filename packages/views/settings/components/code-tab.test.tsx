@@ -338,4 +338,56 @@ describe("CodeTab — pull requests", () => {
     render(<CodeTab />, { wrapper: Wrapper });
     expect(screen.getByText("VCS rows")).toBeInTheDocument();
   });
+
+  it("defaults existing workspaces to host identity mode and lets admins switch to Managed Bot", async () => {
+    const user = userEvent.setup();
+    installationsRef.current = {
+      installations: [{ id: "inst-1", account_login: "acme", connected_by: "Alice" }],
+      configured: true,
+      can_manage: true,
+    };
+    mockUpdateWorkspace.mockResolvedValueOnce({
+      ...workspaceRef.current,
+      settings: { agent_git_identity_mode: "bot" },
+    });
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    const botRadio = screen.getByRole("radio", { name: /Managed Bot identity/i });
+    const hostRadio = screen.getByRole("radio", { name: /Runtime host Git identity/i });
+    expect(hostRadio).toHaveAttribute("aria-checked", "true");
+    expect(botRadio).toHaveAttribute("aria-checked", "false");
+    // Connected legacy workspace sees the one-click upgrade prompt.
+    expect(screen.getByRole("button", { name: /Switch now/i })).toBeInTheDocument();
+
+    await user.click(botRadio);
+    await waitFor(() => {
+      expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
+        settings: { pr_merge_status: "done", agent_git_identity_mode: "bot" },
+      });
+    });
+  });
+
+  it("shows Managed Bot co-author description when bot mode is active", () => {
+    workspaceRef.current = {
+      ...workspaceRef.current,
+      settings: { agent_git_identity_mode: "bot" },
+    };
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    expect(
+      screen.getByRole("radio", { name: /Managed Bot identity/i }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByText(/agents author commits and append the human triggerer as Co-authored-by/i),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Agent Git identity mode radios for non-admin members", () => {
+    roleRef.current = "member";
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    expect(screen.getByRole("radio", { name: /Managed Bot identity/i })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Runtime host Git identity/i })).toBeDisabled();
+  });
 });

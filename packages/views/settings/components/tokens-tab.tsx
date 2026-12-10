@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { Trash2, Info } from "@multica/ui/icons";
+import { useEffect, useRef, useState, useCallback } from "react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { ChevronRight, Trash2, Info } from "@multica/ui/icons";
+import { useReducedMotion } from "@multica/core/appearance";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@multica/ui/components/ui/collapsible";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import type { PersonalAccessToken } from "@multica/core/types";
 import { Alert, AlertDescription } from "@multica/ui/components/ui/alert";
@@ -18,13 +25,6 @@ import {
   SelectItem,
 } from "@multica/ui/components/ui/select";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@multica/ui/components/ui/dialog";
-import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -36,16 +36,281 @@ import {
 } from "@multica/ui/components/ui/alert-dialog";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { copyText } from "@multica/ui/lib/clipboard";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { SettingsSection, SettingsTab } from "./settings-layout";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
 
+interface RevealedToken {
+  id: string;
+  value: string;
+}
+
+function TokenRevealPanel({
+  value,
+  tokenCopied,
+  commandCopied,
+  storedConfirmed,
+  onCopyToken,
+  onCopyCommand,
+  onStoredConfirmedChange,
+  onDone,
+  onUnmount,
+}: {
+  value: string;
+  tokenCopied: boolean;
+  commandCopied: boolean;
+  storedConfirmed: boolean;
+  onCopyToken: () => void;
+  onCopyCommand: () => void;
+  onStoredConfirmedChange: (checked: boolean) => void;
+  onDone: () => void;
+  onUnmount: () => void;
+}) {
+  const { t } = useT("settings");
+  // Snapshot the plaintext on mount so the 150ms collapse exit never flashes
+  // an empty string, and release the parent ref once PanelDisclosure unmounts.
+  const [plaintext] = useState(value);
+  const onUnmountRef = useRef(onUnmount);
+  onUnmountRef.current = onUnmount;
+  useEffect(() => () => onUnmountRef.current(), []);
+
+  return (
+    <div
+      data-slot="token-reveal-panel"
+      className="space-y-3 border-t border-surface-border px-4 pt-3.5"
+    >
+      <Alert>
+        <Info />
+        <AlertDescription>
+          {t(($) => $.tokens.created_dialog.warning_prefix)}
+          <span className="font-medium text-foreground">
+            {t(($) => $.tokens.created_dialog.warning_emphasis)}
+          </span>
+          {t(($) => $.tokens.created_dialog.warning_suffix)}
+        </AlertDescription>
+      </Alert>
+
+      <div className="flex min-w-0 items-center gap-2">
+        <code
+          data-slot="token-plaintext"
+          className={cn(
+            "min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 font-mono text-body select-all transition-[border-color,background-color] duration-150 ease-ui-out motion-reduce:transition-none",
+            tokenCopied && "border-success/50 bg-success/5",
+          )}
+        >
+          {plaintext}
+        </code>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={onCopyToken}
+                aria-label={t(($) => $.tokens.created_dialog.copy_tooltip)}
+              >
+                <CopyCheckIcon copied={tokenCopied} className="size-4" />
+              </Button>
+            }
+          />
+          <TooltipContent>{t(($) => $.tokens.created_dialog.copy_tooltip)}</TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div className="min-w-0 space-y-1.5">
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.tokens.created_dialog.cli_hint)}
+        </p>
+        <div className="flex min-w-0 items-center gap-2">
+          <code
+            data-slot="token-cli-command"
+            className={cn(
+              "min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 font-mono text-body select-all transition-[border-color,background-color] duration-150 ease-ui-out motion-reduce:transition-none",
+              commandCopied && "border-success/50 bg-success/5",
+            )}
+          >
+            {`multica login --token ${plaintext}`}
+          </code>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={onCopyCommand}
+                  aria-label={t(($) => $.tokens.created_dialog.copy_command_tooltip)}
+                >
+                  <CopyCheckIcon copied={commandCopied} className="size-4" />
+                </Button>
+              }
+            />
+            <TooltipContent>{t(($) => $.tokens.created_dialog.copy_command_tooltip)}</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <label className="flex cursor-pointer items-center gap-2 text-body">
+          <Checkbox
+            checked={storedConfirmed}
+            onCheckedChange={(v) => onStoredConfirmedChange(v === true)}
+          />
+          {t(($) => $.tokens.created_dialog.confirm_stored)}
+        </label>
+        <Button type="button" size="sm" disabled={!storedConfirmed} onClick={onDone}>
+          {t(($) => $.tokens.created_dialog.done)}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TokenRow({
+  token,
+  locale,
+  reduceMotion,
+  revoking,
+  revealedValue,
+  tokenCopied,
+  commandCopied,
+  storedConfirmed,
+  onCopyToken,
+  onCopyCommand,
+  onStoredConfirmedChange,
+  onDoneReveal,
+  onRequestRevoke,
+}: {
+  token: PersonalAccessToken;
+  locale: string;
+  reduceMotion: boolean;
+  revoking: boolean;
+  revealedValue: string | null;
+  tokenCopied: boolean;
+  commandCopied: boolean;
+  storedConfirmed: boolean;
+  onCopyToken: () => void;
+  onCopyCommand: () => void;
+  onStoredConfirmedChange: (checked: boolean) => void;
+  onDoneReveal: () => void;
+  onRequestRevoke: (id: string) => void;
+}) {
+  const { t } = useT("settings");
+  const isPresent = useIsPresent();
+  const isRevealed = revealedValue !== null;
+  const lastRevealedRef = useRef<string | null>(null);
+  if (revealedValue !== null) {
+    lastRevealedRef.current = revealedValue;
+  }
+  const panelValue = revealedValue ?? lastRevealedRef.current;
+
+  return (
+    <motion.div
+      data-slot="token-row"
+      data-revealed={isRevealed ? "true" : undefined}
+      inert={!isPresent}
+      initial={reduceMotion ? false : { opacity: 0, height: 0, y: -4, overflow: "hidden" }}
+      animate={{
+        opacity: 1,
+        height: "auto",
+        y: 0,
+        transition: reduceMotion
+          ? { duration: 0 }
+          : { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+        transitionEnd: { overflow: "visible" },
+      }}
+      exit={
+        reduceMotion
+          ? { opacity: 0, transition: { duration: 0 } }
+          : {
+              opacity: 0,
+              height: 0,
+              overflow: "hidden",
+              transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+            }
+      }
+      className={cn("pb-2", !isPresent && "pointer-events-none")}
+    >
+      <Card
+        className={cn(
+          "group transition-[border-color,box-shadow] duration-150 ease-ui-out motion-reduce:transition-none",
+          isRevealed && "border-foreground/20",
+        )}
+      >
+        <CardContent className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-body font-medium">{token.name}</div>
+            <div className="text-caption text-muted-foreground">
+              {t(($) => $.tokens.metadata_prefix, {
+                prefix: token.token_prefix,
+                created: new Date(token.created_at).toLocaleDateString(locale),
+                lastUsed: token.last_used_at
+                  ? t(($) => $.tokens.last_used_with_date, {
+                      date: new Date(token.last_used_at).toLocaleDateString(locale),
+                    })
+                  : t(($) => $.tokens.last_used_never),
+              })}
+              {token.expires_at &&
+                t(($) => $.tokens.expires_with_date, {
+                  date: new Date(token.expires_at).toLocaleDateString(locale),
+                })}
+            </div>
+          </div>
+
+          {!isRevealed ? (
+            <div
+              data-slot="token-revoke-action"
+              className="shrink-0 transition-[opacity,translate] duration-150 ease-ui-out [@media(hover:hover)]:translate-x-1 [@media(hover:hover)]:opacity-0 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 motion-reduce:transition-none"
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => onRequestRevoke(token.id)}
+                disabled={revoking}
+                aria-label={t(($) => $.tokens.revoke_aria, { name: token.name })}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                <span>{t(($) => $.tokens.revoke_tooltip)}</span>
+              </Button>
+            </div>
+          ) : null}
+        </CardContent>
+
+        <PanelDisclosure open={isRevealed}>
+          {panelValue !== null ? (
+            <TokenRevealPanel
+              value={panelValue}
+              tokenCopied={tokenCopied}
+              commandCopied={commandCopied}
+              storedConfirmed={storedConfirmed}
+              onCopyToken={onCopyToken}
+              onCopyCommand={onCopyCommand}
+              onStoredConfirmedChange={onStoredConfirmedChange}
+              onDone={onDoneReveal}
+              onUnmount={() => {
+                lastRevealedRef.current = null;
+              }}
+            />
+          ) : null}
+        </PanelDisclosure>
+      </Card>
+    </motion.div>
+  );
+}
+
 export function TokensTab() {
   const { t } = useT("settings");
   const locale = useLocale();
+  const reduceMotion = useReducedMotion();
   const expiryItems = EXPIRY_KEYS.map((value) => ({
     value,
     label: t(($) => $.tokens.expiry[value]),
@@ -54,7 +319,7 @@ export function TokensTab() {
   const [tokenName, setTokenName] = useState("");
   const [tokenExpiry, setTokenExpiry] = useState("90");
   const [tokenCreating, setTokenCreating] = useState(false);
-  const [newToken, setNewToken] = useState<string | null>(null);
+  const [revealedToken, setRevealedToken] = useState<RevealedToken | null>(null);
   const [tokenCopied, setTokenCopied] = useState(false);
   const [commandCopied, setCommandCopied] = useState(false);
   const [storedConfirmed, setStoredConfirmed] = useState(false);
@@ -62,6 +327,22 @@ export function TokensTab() {
   const [revokeConfirmId, setRevokeConfirmId] = useState<string | null>(null);
   const [tokensLoading, setTokensLoading] = useState(true);
   const [tokensLoadFailed, setTokensLoadFailed] = useState(false);
+
+  const tokenCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commandCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearCopyTimers = useCallback(() => {
+    if (tokenCopiedTimerRef.current !== null) {
+      clearTimeout(tokenCopiedTimerRef.current);
+      tokenCopiedTimerRef.current = null;
+    }
+    if (commandCopiedTimerRef.current !== null) {
+      clearTimeout(commandCopiedTimerRef.current);
+      commandCopiedTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearCopyTimers, [clearCopyTimers]);
 
   const loadTokens = useCallback(async () => {
     try {
@@ -76,14 +357,41 @@ export function TokensTab() {
     }
   }, [t]);
 
-  useEffect(() => { loadTokens(); }, [loadTokens]);
+  useEffect(() => {
+    void loadTokens();
+  }, [loadTokens]);
+
+  const dismissRevealedToken = useCallback(() => {
+    clearCopyTimers();
+    setRevealedToken(null);
+    setTokenCopied(false);
+    setCommandCopied(false);
+    setStoredConfirmed(false);
+  }, [clearCopyTimers]);
 
   const handleCreateToken = async () => {
+    if (tokenCreating || !tokenName.trim()) return;
     setTokenCreating(true);
     try {
       const expiresInDays = tokenExpiry === "never" ? undefined : Number(tokenExpiry);
-      const result = await api.createPersonalAccessToken({ name: tokenName, expires_in_days: expiresInDays });
-      setNewToken(result.token);
+      const result = await api.createPersonalAccessToken({
+        name: tokenName,
+        expires_in_days: expiresInDays,
+      });
+      const createdRecord: PersonalAccessToken = {
+        id: result.id,
+        name: result.name,
+        token_prefix: result.token_prefix,
+        expires_at: result.expires_at,
+        last_used_at: result.last_used_at,
+        created_at: result.created_at,
+      };
+      clearCopyTimers();
+      setTokenCopied(false);
+      setCommandCopied(false);
+      setStoredConfirmed(false);
+      setRevealedToken({ id: result.id, value: result.token });
+      setTokens((prev) => [createdRecord, ...prev.filter((item) => item.id !== result.id)]);
       setTokenName("");
       setTokenExpiry("90");
       await loadTokens();
@@ -98,6 +406,10 @@ export function TokensTab() {
     setTokenRevoking(id);
     try {
       await api.revokePersonalAccessToken(id);
+      if (revealedToken?.id === id) {
+        dismissRevealedToken();
+      }
+      setTokens((prev) => prev.filter((item) => item.id !== id));
       await loadTokens();
       toast.success(t(($) => $.tokens.toast_revoked));
     } catch (e) {
@@ -108,42 +420,56 @@ export function TokensTab() {
   };
 
   const handleCopyToken = async () => {
-    if (!newToken) return;
-    if (await copyText(newToken)) {
+    if (!revealedToken) return;
+    if (await copyText(revealedToken.value)) {
+      if (tokenCopiedTimerRef.current !== null) clearTimeout(tokenCopiedTimerRef.current);
       setTokenCopied(true);
-      setTimeout(() => setTokenCopied(false), 2000);
+      tokenCopiedTimerRef.current = setTimeout(() => {
+        tokenCopiedTimerRef.current = null;
+        setTokenCopied(false);
+      }, 2000);
     }
   };
 
   const handleCopyCommand = async () => {
-    if (!newToken) return;
-    if (await copyText(`multica login --token ${newToken}`)) {
+    if (!revealedToken) return;
+    if (await copyText(`multica login --token ${revealedToken.value}`)) {
+      if (commandCopiedTimerRef.current !== null) clearTimeout(commandCopiedTimerRef.current);
       setCommandCopied(true);
-      setTimeout(() => setCommandCopied(false), 2000);
+      commandCopiedTimerRef.current = setTimeout(() => {
+        commandCopiedTimerRef.current = null;
+        setCommandCopied(false);
+      }, 2000);
     }
-  };
-
-  const closeCreatedDialog = () => {
-    setNewToken(null);
-    setTokenCopied(false);
-    setCommandCopied(false);
-    setStoredConfirmed(false);
   };
 
   return (
     <SettingsTab title={t(($) => $.tokens.title)} description={t(($) => $.tokens.purpose)} scope="account">
-      <SettingsSection
-        description={t(($) => $.tokens.security_note)}
-      >
-        <details className="text-caption text-muted-foreground">
-          <summary className="cursor-pointer rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-ring">
-            {t(($) => $.tokens.usage_help)}
-          </summary>
-          <p className="mt-1">{t(($) => $.tokens.description)}</p>
-        </details>
+      <SettingsSection description={t(($) => $.tokens.security_note)}>
+        <Collapsible>
+          <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1.5 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+            />
+            <span>{t(($) => $.tokens.usage_help)}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <p className="pb-1 pl-5 text-caption text-muted-foreground">
+              {t(($) => $.tokens.description)}
+            </p>
+          </CollapsibleContent>
+        </Collapsible>
+
         <Card>
           <CardContent className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-[1fr_120px_auto]">
+            <form
+              className="grid gap-3 sm:grid-cols-[1fr_120px_auto]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleCreateToken();
+              }}
+            >
               <Input
                 type="text"
                 name="token-name"
@@ -156,22 +482,25 @@ export function TokensTab() {
               <Select
                 items={expiryItems}
                 value={tokenExpiry}
-                onValueChange={(v) => { if (v) setTokenExpiry(v); }}
+                onValueChange={(v) => {
+                  if (v) setTokenExpiry(v);
+                }}
               >
-                <SelectTrigger
-                  size="sm"
-                  aria-label={t(($) => $.tokens.title)}
-                ><SelectValue /></SelectTrigger>
+                <SelectTrigger size="sm" aria-label={t(($) => $.tokens.title)}>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
                   {expiryItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <Button onClick={handleCreateToken} disabled={tokenCreating || !tokenName.trim()}>
+              <Button type="submit" disabled={tokenCreating || !tokenName.trim()}>
                 {tokenCreating ? t(($) => $.tokens.creating) : t(($) => $.tokens.create)}
               </Button>
-            </div>
+            </form>
           </CardContent>
         </Card>
 
@@ -198,51 +527,37 @@ export function TokensTab() {
             </CardContent>
           </Card>
         ) : (
-          <div className="space-y-2">
-            {tokens.map((token) => (
-              <Card key={token.id}>
-                <CardContent className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-body font-medium truncate">{token.name}</div>
-                    <div className="text-caption text-muted-foreground">
-                      {t(($) => $.tokens.metadata_prefix, {
-                        prefix: token.token_prefix,
-                        created: new Date(token.created_at).toLocaleDateString(locale),
-                        lastUsed: token.last_used_at
-                          ? t(($) => $.tokens.last_used_with_date, {
-                              date: new Date(token.last_used_at!).toLocaleDateString(locale),
-                            })
-                          : t(($) => $.tokens.last_used_never),
-                      })}
-                      {token.expires_at && t(($) => $.tokens.expires_with_date, {
-                        date: new Date(token.expires_at!).toLocaleDateString(locale),
-                      })}
-                    </div>
-                  </div>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => setRevokeConfirmId(token.id)}
-                          disabled={tokenRevoking === token.id}
-                          aria-label={t(($) => $.tokens.revoke_aria, { name: token.name })}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>{t(($) => $.tokens.revoke_tooltip)}</TooltipContent>
-                  </Tooltip>
-                </CardContent>
-              </Card>
-            ))}
+          <div className="-mb-2" data-slot="tokens-list">
+            <AnimatePresence initial={false}>
+              {tokens.map((token) => (
+                <TokenRow
+                  key={token.id}
+                  token={token}
+                  locale={locale}
+                  reduceMotion={reduceMotion}
+                  revoking={tokenRevoking === token.id}
+                  revealedValue={revealedToken?.id === token.id ? revealedToken.value : null}
+                  tokenCopied={tokenCopied}
+                  commandCopied={commandCopied}
+                  storedConfirmed={storedConfirmed}
+                  onCopyToken={() => void handleCopyToken()}
+                  onCopyCommand={() => void handleCopyCommand()}
+                  onStoredConfirmedChange={setStoredConfirmed}
+                  onDoneReveal={dismissRevealedToken}
+                  onRequestRevoke={setRevokeConfirmId}
+                />
+              ))}
+            </AnimatePresence>
           </div>
         )}
       </SettingsSection>
 
-      <AlertDialog open={!!revokeConfirmId} onOpenChange={(v) => { if (!v) setRevokeConfirmId(null); }}>
+      <AlertDialog
+        open={!!revokeConfirmId}
+        onOpenChange={(v) => {
+          if (!v) setRevokeConfirmId(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.tokens.revoke_dialog.title)}</AlertDialogTitle>
@@ -264,77 +579,6 @@ export function TokensTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <Dialog open={!!newToken} onOpenChange={(v) => { if (!v) closeCreatedDialog(); }}>
-        <DialogContent className="sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{t(($) => $.tokens.created_dialog.title)}</DialogTitle>
-          </DialogHeader>
-          <Alert>
-            <Info />
-            <AlertDescription>
-              {t(($) => $.tokens.created_dialog.warning_prefix)}
-              <span className="font-medium text-foreground">{t(($) => $.tokens.created_dialog.warning_emphasis)}</span>
-              {t(($) => $.tokens.created_dialog.warning_suffix)}
-            </AlertDescription>
-          </Alert>
-          <div className="flex min-w-0 items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 text-body select-all">
-              {newToken}
-            </code>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={handleCopyToken}
-                    aria-label={t(($) => $.tokens.created_dialog.copy_tooltip)}
-                  >
-                    <CopyCheckIcon copied={tokenCopied} className="size-4" />
-                  </Button>
-                }
-              />
-              <TooltipContent>{t(($) => $.tokens.created_dialog.copy_tooltip)}</TooltipContent>
-            </Tooltip>
-          </div>
-          <div className="min-w-0 space-y-1.5">
-            <p className="text-caption text-muted-foreground">{t(($) => $.tokens.created_dialog.cli_hint)}</p>
-            <div className="flex min-w-0 items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/50 px-3 py-2 text-body select-all">
-                {`multica login --token ${newToken}`}
-              </code>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={handleCopyCommand}
-                      aria-label={t(($) => $.tokens.created_dialog.copy_command_tooltip)}
-                    >
-                      <CopyCheckIcon copied={commandCopied} className="size-4" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>{t(($) => $.tokens.created_dialog.copy_command_tooltip)}</TooltipContent>
-              </Tooltip>
-            </div>
-          </div>
-          <DialogFooter className="items-center sm:justify-between">
-            <label className="flex items-center gap-2 text-body">
-              <Checkbox
-                checked={storedConfirmed}
-                onCheckedChange={(v) => setStoredConfirmed(v === true)}
-              />
-              {t(($) => $.tokens.created_dialog.confirm_stored)}
-            </label>
-            <Button disabled={!storedConfirmed} onClick={closeCreatedDialog}>
-              {t(($) => $.tokens.created_dialog.done)}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </SettingsTab>
   );
 }

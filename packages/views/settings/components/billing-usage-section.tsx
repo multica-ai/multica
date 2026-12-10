@@ -3,8 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Loader2,
   Plus,
   RefreshCw,
@@ -23,11 +22,14 @@ import type {
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Progress } from "@multica/ui/components/ui/progress";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { formatStripeMinorAmount } from "./billing-format";
+import { flowToken, LocalizedFlowText } from "./billing-number-flow";
 import type { AutopilotUsageView } from "./billing-state";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 
@@ -191,10 +193,28 @@ export function BillingUsageSection({
               <>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-title font-semibold tabular-nums">
-                    {t(($) => $.workspace.limits.usage_total, {
-                      total: numberFormatter.format(quotaUsage.total),
-                      limit: numberFormatter.format(quotaUsage.limit),
-                    })}
+                    <LocalizedFlowText
+                      text={t(($) => $.workspace.limits.usage_total, {
+                        total: flowToken("total"),
+                        limit: flowToken("limit"),
+                      })}
+                      slots={{
+                        total: (
+                          <NumberFlow
+                            value={quotaUsage.total}
+                            locales={locale}
+                            format={{ maximumFractionDigits: 0 }}
+                          />
+                        ),
+                        limit: (
+                          <NumberFlow
+                            value={quotaUsage.limit}
+                            locales={locale}
+                            format={{ maximumFractionDigits: 0 }}
+                          />
+                        ),
+                      }}
+                    />
                   </span>
                   {quotaUsage.reached ? (
                     <Badge variant="destructive">
@@ -277,19 +297,21 @@ export function BillingUsageSection({
                   <button
                     type="button"
                     aria-expanded={appCallsExpanded}
-                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring tabular-nums"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring tabular-nums"
                     onClick={() => setAppCallsExpanded((open) => !open)}
                   >
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                        appCallsExpanded && "rotate-90",
+                      )}
+                    />
                     <span>
                       {t(($) => $.workspace.limits.app_calls_by_member_toggle, {
                         count: appCallMembers.length,
                       })}
                     </span>
-                    {appCallsExpanded ? (
-                      <ChevronUp aria-hidden="true" className="size-3.5" />
-                    ) : (
-                      <ChevronDown aria-hidden="true" className="size-3.5" />
-                    )}
                   </button>
                 ) : null}
               </div>
@@ -298,10 +320,28 @@ export function BillingUsageSection({
                 <>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-title font-semibold tabular-nums">
-                      {t(($) => $.workspace.limits.usage_total, {
-                        total: numberFormatter.format(appCallRow.used),
-                        limit: numberFormatter.format(appCallRow.limit),
-                      })}
+                      <LocalizedFlowText
+                        text={t(($) => $.workspace.limits.usage_total, {
+                          total: flowToken("total"),
+                          limit: flowToken("limit"),
+                        })}
+                        slots={{
+                          total: (
+                            <NumberFlow
+                              value={appCallRow.used}
+                              locales={locale}
+                              format={{ maximumFractionDigits: 0 }}
+                            />
+                          ),
+                          limit: (
+                            <NumberFlow
+                              value={appCallRow.limit}
+                              locales={locale}
+                              format={{ maximumFractionDigits: 0 }}
+                            />
+                          ),
+                        }}
+                      />
                     </span>
                     {appCallRow.reached ? (
                       <Badge variant="destructive">
@@ -429,41 +469,62 @@ export function BillingUsageSection({
         </div>
 
         {/* Full-width expandable per-member app calls tray */}
-        {appCallsExpanded &&
-        appCallRow?.kind === "metered" &&
-        appCallMembers.length > 0 ? (
-          <div
-            className="space-y-2.5 bg-muted/35 px-4 py-3.5 sm:px-5"
-            data-slot="billing-app-calls-breakdown"
-          >
-            <div className="flex items-center justify-between gap-2 text-caption font-medium text-muted-foreground tabular-nums">
-              <span>{t(($) => $.workspace.limits.app_calls_by_member)}</span>
-              <span>
-                {t(($) => $.workspace.limits.app_calls_total, {
-                  total: numberFormatter.format(appCallRow.used),
-                })}
-              </span>
-            </div>
-            <ul
-              className="grid gap-x-8 gap-y-1.5 text-label sm:grid-cols-2"
-              aria-label={t(($) => $.workspace.limits.app_calls_by_member)}
+        <PanelDisclosure
+          open={Boolean(
+            appCallsExpanded &&
+              appCallRow?.kind === "metered" &&
+              appCallMembers.length > 0,
+          )}
+        >
+          {appCallRow?.kind === "metered" && appCallMembers.length > 0 ? (
+            <div
+              className="space-y-2.5 border-t border-surface-border bg-muted/35 px-4 py-3.5 sm:px-5"
+              data-slot="billing-app-calls-breakdown"
             >
-              {appCallMembers.map((member) => (
-                <li
-                  key={member.userId ?? "none"}
-                  className="flex items-center justify-between gap-3 py-0.5"
-                >
-                  <span className="truncate text-foreground">
-                    {memberNameOf(member.userId)}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground tabular-nums">
-                    {numberFormatter.format(member.calls)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+              <div className="flex items-center justify-between gap-2 text-caption font-medium text-muted-foreground tabular-nums">
+                <span>{t(($) => $.workspace.limits.app_calls_by_member)}</span>
+                <span>
+                  <LocalizedFlowText
+                    text={t(($) => $.workspace.limits.app_calls_total, {
+                      total: flowToken("total"),
+                    })}
+                    slots={{
+                      total: (
+                        <NumberFlow
+                          value={appCallRow.used}
+                          locales={locale}
+                          format={{ maximumFractionDigits: 0 }}
+                        />
+                      ),
+                    }}
+                  />
+                </span>
+              </div>
+              <ul
+                className="grid gap-x-8 gap-y-1.5 text-label sm:grid-cols-2"
+                aria-label={t(($) => $.workspace.limits.app_calls_by_member)}
+              >
+                {appCallMembers.map((member) => (
+                  <li
+                    key={member.userId ?? "none"}
+                    className="flex items-center justify-between gap-3 py-0.5"
+                  >
+                    <span className="truncate text-foreground">
+                      {memberNameOf(member.userId)}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      <NumberFlow
+                        value={member.calls}
+                        locales={locale}
+                        format={{ maximumFractionDigits: 0 }}
+                      />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </PanelDisclosure>
       </SettingsCard>
 
       {quotaUsage.kind !== "unlimited" ? (
