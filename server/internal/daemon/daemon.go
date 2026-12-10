@@ -7276,6 +7276,7 @@ var runtimeDisplayNameOverrides = map[string]string{
 	"qwen":       "Qwen Code",
 	"qwenpaw":    "QwenPaw",
 	"mcode":      "MiniMax Code",
+	"lumo":       "Lumo Code",
 	"muse":       "Muse Code",
 	"museapp":    "Muse app",
 	"zcode":      "ZCode",

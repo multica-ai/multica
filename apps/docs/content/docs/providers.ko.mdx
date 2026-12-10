@@ -1,12 +1,12 @@
 ---
 title: AI 코딩 도구 비교
-description: Multica가 지원하는 31가지 AI 코딩 도구(Claude Code, Codex, Cursor, Copilot 등)와 감지, 모델, MCP, 세션, 끼어들기, 스킬의 차이를 비교합니다.
+description: Multica가 지원하는 32가지 AI 코딩 도구(Claude Code, Codex, Cursor, Copilot 등)와 감지, 모델, MCP, 세션, 끼어들기, 스킬의 차이를 비교합니다.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica는 31개 AI 코딩 도구를 지원합니다. 사용 중인 도구를 대체하지는 않습니다. 런타임이 컴퓨터에 이미 설치되어 로그인된 도구를 호출하고 실행 진행 상황과 결과를 태스크에 기록합니다. 이미 사용 중인 도구가 있다면 보통 그대로 쓰면 됩니다. 아직 정하지 않았다면 다음 네 가지를 보세요.
+Multica는 32개 AI 코딩 도구를 지원합니다. 사용 중인 도구를 대체하지는 않습니다. 런타임이 컴퓨터에 이미 설치되어 로그인된 도구를 호출하고 실행 진행 상황과 결과를 태스크에 기록합니다. 이미 사용 중인 도구가 있다면 보통 그대로 쓰면 됩니다. 아직 정하지 않았다면 다음 네 가지를 보세요.
 
 - 컴퓨터에 이미 설치되어 있는가
 - 계정에서 어떤 모델을 사용할 수 있는가
@@ -34,6 +34,7 @@ Multica는 31개 AI 코딩 도구를 지원합니다. 사용 중인 도구를 �
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 실행별 `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
+| Lumo Code | `lumo` | ✓ | ✓ | ✓ | `.lumo/skills/` |
 | MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
@@ -178,3 +179,7 @@ Codex, Hermes, OpenClaw의 처리는 조금 다릅니다.
 ZCode는 네이티브 NDJSON `app-server` 프로토콜로 세션 생성·재개·취소, 모델 검색, 추론 수준, MCP를 지원합니다. 태스크는 yolo 모드로 실행되며 대화형 도구 승인을 기다리지 않습니다. 추론 수준 선택지는 런타임 모델 카탈로그에서 가져오고, 에이전트 생성 시 선택한 모델의 기본값을 유지합니다.
 
 macOS에서는 ZCode Desktop에 포함된 CLI도 자동으로 감지합니다. Node.js가 설치되어 있어야 합니다. Linux에서도 ZCode Desktop을 자동으로 감지하고 데스크톱 창을 열지 않고 내장 CLI를 실행합니다. Node.js를 별도로 설치하거나 환경 변수를 직접 설정할 필요가 없습니다. 데스크톱 앱에서 활성화한 API-key/Coding Plan 연결을 프로세스 전용 임시 설정으로 가져옵니다. 이 설정은 종료 시 삭제되며 원본 파일은 변경하지 않습니다. Start Plan 인증 토큰은 API 키가 아니므로 이 계정 인증 방식은 지원하지 않습니다. 모델이 검색되지 않으면 ZCode Desktop에서 작동하는 API 연결을 설정하세요.
+
+## Lumo Code
+
+Lumo Code는 Agent Client Protocol(`lumo acp`)로 실행됩니다. `AGENTS.md`를 읽고, 연결된 스킬을 `.lumo/skills/`에서 찾으며, 세션마다 에이전트의 MCP 서버를 전달받습니다. 실행 중 Multica는 Lumo Code의 일회성 도구 승인 요청을 승인하지만 "항상 허용"은 선택하지 않습니다. 사용자 지정 인수로 `--mode`를 설정하지 않으면 Lumo Code의 기본 권한 모드가 적용됩니다. Lumo Code가 세션 불러오기를 지원하면 이후 실행에서 이전 세션을 재개하고, 그렇지 않으면 Multica가 새 세션을 시작합니다.

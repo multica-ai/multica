@@ -167,6 +167,7 @@ var allFileBasedProviders = []string{
 	"droid",
 	"amp",
 	"mcode",
+	"lumo",
 }
 
 // TestPrepareThenCleanupSidecarsRoundTripEmptyWorkdir is the headline

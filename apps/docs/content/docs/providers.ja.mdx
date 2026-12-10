@@ -1,12 +1,12 @@
 ---
 title: AI コーディングツール比較
-description: Multica が対応する 31 種類の AI コーディングツール（Claude Code、Codex、Cursor、Copilot など）と、検出、モデル、MCP、セッション、割り込み、スキルの違いを比較します。
+description: Multica が対応する 32 種類の AI コーディングツール（Claude Code、Codex、Cursor、Copilot など）と、検出、モデル、MCP、セッション、割り込み、スキルの違いを比較します。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica は 31 種類の AI コーディングツールに対応しています。普段使っているツールの代わりになるものではありません。ランタイムがコンピューターにインストール済みでログイン済みのツールを呼び出し、実行の進捗と結果をタスクに書き戻します。すでにいずれかのツールを使っているなら、通常はそのまま使い続けられます。まだ決めていない場合は、次の 4 点を確認してください。
+Multica は 32 種類の AI コーディングツールに対応しています。普段使っているツールの代わりになるものではありません。ランタイムがコンピューターにインストール済みでログイン済みのツールを呼び出し、実行の進捗と結果をタスクに書き戻します。すでにいずれかのツールを使っているなら、通常はそのまま使い続けられます。まだ決めていない場合は、次の 4 点を確認してください。
 
 - コンピューターにすでにインストールされているか
 - アカウントでどのモデルを利用できるか
@@ -34,6 +34,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 1 回の実行専用の `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
+| Lumo Code | `lumo` | ✓ | ✓ | ✓ | `.lumo/skills/` |
 | MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
@@ -178,3 +179,7 @@ Codex、Hermes、OpenClaw の動作は少し異なります。
 ZCode はネイティブの NDJSON `app-server` プロトコルで、セッションの作成・再開・キャンセル、モデル検出、推論レベル、MCP に対応します。タスクは yolo モードで実行され、対話的なツール承認は求められません。推論レベルの選択肢はランタイムのモデルカタログから取得し、エージェント作成時には選択したモデルの既定値が維持されます。
 
 macOS では ZCode Desktop に同梱された CLI も自動検出します。Node.js のインストールが必要です。Linux でも ZCode Desktop を自動検出し、デスクトップウィンドウを開かずに同梱 CLI を実行します。Node.js の追加インストールや環境変数の手動設定は不要です。デスクトップアプリで有効になっている API-key/Coding Plan 接続を、プロセス専用の一時設定へ取り込みます。この設定は終了時に削除され、元のファイルは変更されません。Start Plan の認証トークンは API キーではなく、このアカウント認証方式には対応していません。モデルが検出されない場合は、ZCode Desktop で利用可能な API 接続を設定してください。
+
+## Lumo Code
+
+Lumo Code は Agent Client Protocol（`lumo acp`）で動作します。`AGENTS.md` を読み込み、紐付けられたスキルを `.lumo/skills/` から検出し、セッションごとにエージェントの MCP サーバーを受け取ります。実行中、Multica は Lumo Code の 1 回限りのツール承認リクエストを承認しますが、「常に許可」は選びません。カスタム引数で `--mode` を指定しない限り、Lumo Code の既定の権限モードが適用されます。Lumo Code がセッションの読み込みに対応していれば、後続の実行は以前のセッションを再開します。対応していない場合、Multica は新しいセッションを開始します。

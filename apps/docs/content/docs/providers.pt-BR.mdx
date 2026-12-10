@@ -1,12 +1,12 @@
 ---
 title: Ferramentas de código com IA compatíveis
-description: As 31 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
+description: As 32 ferramentas de código com IA com as quais o Multica trabalha, incluindo Claude Code, Codex, Cursor e Copilot, e como detecção, modelos, MCP, sessões, direcionamento e skills diferem entre elas.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-O Multica trabalha com 31 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
+O Multica trabalha com 32 ferramentas de código com IA. Ele não substitui a ferramenta que você já usa: um runtime invoca a ferramenta já instalada e autenticada no computador e escreve o progresso e os resultados de volta na tarefa. Se você já usa uma dessas ferramentas, geralmente pode continuar com ela, e agentes diferentes em um mesmo espaço de trabalho podem usar ferramentas diferentes. Se ainda não escolheu uma, considere quatro pontos:
 
 - se ela já está instalada no computador;
 - quais modelos a sua conta pode usar;
@@ -34,6 +34,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | Hermes | `hermes` | ✓ | ✓ | ✓ | per-run `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
+| Lumo Code | `lumo` | ✓ | ✓ | ✓ | `.lumo/skills/` |
 | MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
@@ -180,3 +181,7 @@ Para criar e vincular skills, veja [Skills](/skills).
 O ZCode usa seu protocolo nativo NDJSON `app-server` para criação de sessão, retomada, cancelamento, descoberta de modelos, níveis de raciocínio e MCP. As tarefas são executadas em modo yolo sem aprovação interativa de ferramentas. As escolhas de raciocínio vêm do catálogo de modelos do runtime; criar um agente preserva o nível padrão do modelo selecionado.
 
 No macOS, o daemon também descobre a CLI integrada do ZCode Desktop; o Node.js precisa estar instalado. No Linux, ele descobre o ZCode Desktop e executa a CLI integrada sem abrir uma janela desktop; nenhuma instalação separada do Node.js nem configuração manual de ambiente é necessária. Conexões habilitadas de chave de API/Coding Plan no desktop são importadas para uma configuração temporária de provedor privada ao processo, removida ao sair sem alterar os arquivos originais. Tokens de identidade do Start Plan não são chaves de API e esse caminho de autenticação de conta não é suportado. Configure uma conexão de API funcional no ZCode Desktop se a descoberta não retornar modelos.
+
+## Lumo Code
+
+O Lumo Code é executado pelo Agent Client Protocol (`lumo acp`). Ele lê `AGENTS.md`, descobre as skills vinculadas em `.lumo/skills/` e recebe os servidores MCP do agente em cada sessão. Durante uma execução, o Multica aprova as solicitações de aprovação única de ferramentas do Lumo Code e nunca escolhe a opção "sempre permitir"; o modo de permissão padrão do Lumo Code se aplica, a menos que os argumentos personalizados definam `--mode`. Uma execução posterior retoma a sessão anterior quando o Lumo Code anuncia o carregamento de sessão; caso contrário, o Multica inicia uma nova sessão.
