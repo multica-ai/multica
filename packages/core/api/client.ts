@@ -114,6 +114,12 @@ import type {
   PersonalAccessToken,
   CreatePersonalAccessTokenRequest,
   CreatePersonalAccessTokenResponse,
+  McpOAuthClientInfo,
+  AuthorizeMcpOAuthRequest,
+  AuthorizeMcpOAuthResponse,
+  ListMcpCallLogsParams,
+  ListMcpCallLogsResponse,
+  McpOAuthGrant,
   RuntimeUsage,
   IssueUsageSummary,
   RuntimeUsageByAgent,
@@ -135,6 +141,7 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
+  TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
   Attachment,
@@ -461,6 +468,7 @@ import {
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
+  TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
   EMPTY_TASK_TRANSCRIPT_PURGE,
   TimelineEntriesSchema,
@@ -658,6 +666,8 @@ import {
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  ListMcpCallLogsResponseSchema,
+  McpOAuthGrantListSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -3670,6 +3680,16 @@ export class ApiClient {
     );
   }
 
+  async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/usage`);
+    return parseWithFallback<{ usage: TaskUsage[] }>(
+      raw,
+      TaskUsageResponseSchema,
+      { usage: [] },
+      { endpoint: "GET /api/tasks/:id/usage" },
+    ).usage;
+  }
+
   async listTasksByIssue(issueId: string, includeDescendants = false, options?: { view: "timeline" }): Promise<AgentTask[]> {
     const search = new URLSearchParams();
     if (includeDescendants) search.set("scope", "subtree");
@@ -4648,6 +4668,63 @@ export class ApiClient {
 
   async revokePersonalAccessToken(id: string): Promise<void> {
     await this.fetch(`/api/tokens/${id}`, { method: "DELETE" });
+  }
+
+  // Public MCP OAuth 2.1
+  async getMcpOAuthClientInfo(params: {
+    client_id: string;
+    redirect_uri: string;
+    resource?: string;
+    scope?: string;
+  }): Promise<McpOAuthClientInfo> {
+    const query = new URLSearchParams({
+      client_id: params.client_id,
+      redirect_uri: params.redirect_uri,
+    });
+    if (params.resource) query.set("resource", params.resource);
+    if (params.scope) query.set("scope", params.scope);
+    return this.fetch(`/api/oauth/mcp/client?${query.toString()}`);
+  }
+
+  async authorizeMcpOAuth(
+    data: AuthorizeMcpOAuthRequest,
+  ): Promise<AuthorizeMcpOAuthResponse> {
+    return this.fetch("/api/oauth/mcp/authorize", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async listMcpOAuthGrants(): Promise<McpOAuthGrant[]> {
+    const raw = await this.fetch<unknown>("/api/oauth/mcp/grants");
+    return parseWithFallback(raw, McpOAuthGrantListSchema, [], {
+      endpoint: "GET /api/oauth/mcp/grants",
+    }) as McpOAuthGrant[];
+  }
+
+  async revokeMcpOAuthGrant(id: string): Promise<void> {
+    await this.fetch(`/api/oauth/mcp/grants/${id}`, { method: "DELETE" });
+  }
+
+  async listMcpCallLogs(
+    params?: ListMcpCallLogsParams,
+  ): Promise<ListMcpCallLogsResponse> {
+    const query = new URLSearchParams();
+    if (params?.action && params.action !== "all") query.set("action", params.action);
+    if (params?.status && params.status !== "all") query.set("status", params.status);
+    if (params?.client) query.set("client", params.client);
+    if (params?.comment_id) query.set("comment_id", params.comment_id);
+    if (params?.before) query.set("before", params.before);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
+    const raw = await this.fetch<unknown>(path);
+    return parseWithFallback(
+      raw,
+      ListMcpCallLogsResponseSchema,
+      { logs: [], clients: [], has_more: false },
+      { endpoint: "GET /api/mcp/logs" },
+    ) as ListMcpCallLogsResponse;
   }
 
   // File Upload & Attachments

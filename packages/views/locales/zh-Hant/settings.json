@@ -699,7 +699,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -2442,5 +2443,119 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "multica_mcp": {
+    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "connect_title": "連線用戶端",
+    "connected_title": "已連線的用戶端",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "權限",
+    "access": {
+      "rw": "讀寫",
+      "ro": "唯讀"
+    },
+    "connect_action": "產生設定",
+    "copy": "複製",
+    "copy_url": "複製 URL",
+    "copied": "已複製",
+    "add_to_cursor": "加入 Cursor",
+    "cli_note": "沿用本機 multica login 登入狀態，無需額外金鑰。",
+    "shown_once_note": "僅顯示一次，請立即複製；隨時可在下方中斷連線。",
+    "empty": "尚未連線外部用戶端。",
+    "load_failed": "無法載入已連線的用戶端，請重新整理頁面再試。",
+    "all_workspaces": "所有工作區",
+    "last_used_with_date": "最後使用於 {{date}}",
+    "last_used_never": "尚未使用",
+    "disconnect": "中斷連線",
+    "disconnect_dialog": {
+      "title": "中斷用戶端連線？",
+      "description": "{{name}} 將立即失去 Multica MCP 存取權限。",
+      "cancel": "取消",
+      "confirm": "中斷連線"
+    },
+    "toast_load_failed": "載入已連線的用戶端失敗",
+    "toast_connect_failed": "產生連線設定失敗",
+    "toast_disconnected": "已中斷連線",
+    "toast_disconnect_failed": "中斷連線失敗",
+    "connect_description": "支援標準 MCP OAuth 2.1，複製端點後在用戶端登入即可自動授權，無需管理靜態金鑰。",
+    "oauth_badge": "OAuth 2.1 免金鑰",
+    "oauth_hint": {
+      "claude": "在終端機執行後輸入 /mcp，瀏覽器將自動開啟 Multica 授權確認頁。",
+      "codex": "貼上至 ~/.codex/config.toml，首次連線時於瀏覽器完成授權。",
+      "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
+      "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
+      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。"
+    },
+    "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
+    "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "靜態金鑰"
+    },
+    "views": {
+      "connect": "連線",
+      "logs": "呼叫日誌"
+    },
+    "logs": {
+      "filter_label": "篩選 MCP 日誌",
+      "filters": {
+        "all": "全部",
+        "write": "僅寫入",
+        "failed": "僅失敗"
+      },
+      "client_filter_label": "依用戶端篩選",
+      "all_clients": "全部用戶端",
+      "refresh": "重新整理",
+      "retry": "重試",
+      "load_more": "載入更多",
+      "empty": "目前工作區尚未記錄外部 MCP 呼叫。",
+      "load_failed": "無法載入 MCP 呼叫日誌，請重試。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "正在檢視評論 #{{id}} 對應的 MCP 呼叫日誌",
+      "show_all": "顯示全部",
+      "target_comment": "評論",
+      "target_comment_suffix": "· 評論",
+      "kind": {
+        "read": "唯讀",
+        "write": "寫入"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "權限拒絕"
+      },
+      "detail": {
+        "client": "呼叫用戶端與憑證",
+        "status": "執行狀態與耗時",
+        "target": "目標物件",
+        "idempotency_key": "冪等鍵",
+        "error": "錯誤訊息",
+        "summary": "呼叫摘要",
+        "comment_summary": "評論內容摘要"
+      },
+      "tools": {
+        "list_workspaces": "列出工作區",
+        "search": "搜尋",
+        "get_project_context": "讀取專案內容",
+        "list_issues": "列出任務",
+        "get_issue": "讀取任務",
+        "list_docs": "列出文件",
+        "get_doc": "讀取文件",
+        "list_agents_and_squads": "列出智能體與小隊",
+        "create_issue": "建立任務",
+        "update_issue": "更新任務",
+        "add_comment": "寫入評論",
+        "create_doc": "建立文件",
+        "edit_doc": "編輯文件"
+      },
+      "duration_ms": "{{ms}}ms"
+    }
   }
 }

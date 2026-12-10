@@ -699,7 +699,8 @@
       "code": "코드",
       "channels": "메신저",
       "workflows": "워크플로",
-      "voice_input": "음성 입력"
+      "voice_input": "음성 입력",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "개인",
@@ -2442,5 +2443,119 @@
     "cancel": "취소",
     "toast_joined": "{{title}}에 참여했습니다",
     "toast_failed": "프로젝트에 참여하지 못했습니다."
+  },
+  "multica_mcp": {
+    "description": "Claude Code, Codex, Cursor 또는 기타 MCP 클라이언트를 이 워크스페이스에 연결합니다.",
+    "connect_title": "연결",
+    "connected_title": "연결된 클라이언트",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "권한",
+    "access": {
+      "rw": "읽기 및 쓰기",
+      "ro": "읽기 전용"
+    },
+    "connect_action": "연결",
+    "copy": "복사",
+    "copy_url": "URL 복사",
+    "copied": "복사됨",
+    "add_to_cursor": "Cursor에 추가",
+    "cli_note": "로컬 multica login 세션을 사용하므로 별도 키가 필요하지 않습니다.",
+    "shown_once_note": "한 번만 표시됩니다 — 지금 복사하거나 언제든 아래에서 연결을 해제하세요.",
+    "empty": "연결된 외부 클라이언트가 아직 없습니다.",
+    "load_failed": "연결된 클라이언트를 불러오지 못했습니다. 페이지를 새로고침해 다시 시도하세요.",
+    "all_workspaces": "모든 워크스페이스",
+    "last_used_with_date": "마지막 사용: {{date}}",
+    "last_used_never": "사용 기록 없음",
+    "disconnect": "연결 해제",
+    "disconnect_dialog": {
+      "title": "클라이언트 연결을 해제할까요?",
+      "description": "{{name}}의 Multica MCP 액세스 권한이 즉시 해제됩니다.",
+      "cancel": "취소",
+      "confirm": "연결 해제"
+    },
+    "toast_load_failed": "연결된 클라이언트를 불러오지 못했습니다",
+    "toast_connect_failed": "클라이언트 연결에 실패했습니다",
+    "toast_disconnected": "연결이 해제되었습니다",
+    "toast_disconnect_failed": "연결 해제에 실패했습니다",
+    "connect_description": "표준 MCP OAuth 2.1을 지원합니다. 첫 연결 시 브라우저에서 승인하면 되며 정적 키가 필요 없습니다.",
+    "oauth_badge": "OAuth 2.1 · 키 없음",
+    "oauth_hint": {
+      "claude": "추가 후 /mcp를 실행하면 브라우저에서 Multica 승인 페이지가 열립니다.",
+      "codex": "~/.codex/config.toml에 붙여넣고 연결 시 브라우저에서 승인하세요.",
+      "cursor": "Cursor에 추가하거나 mcp.json에 넣은 뒤 브라우저에서 승인하세요.",
+      "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector에 이 URL을 붙여넣으세요.",
+      "http": "MCP OAuth 2.1 자동 탐색을 지원하는 모든 클라이언트에서 사용할 수 있습니다."
+    },
+    "static_fallback_toggle": "브라우저가 없는 환경인가요? 정적 토큰 사용",
+    "static_fallback_note": "스크립트 또는 비대화형 클라이언트를 위해 워크스페이스 한정 정적 Bearer 토큰을 생성합니다.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "정적 토큰"
+    },
+    "views": {
+      "connect": "연결",
+      "logs": "호출 로그"
+    },
+    "logs": {
+      "filter_label": "MCP 로그 필터",
+      "filters": {
+        "all": "전체",
+        "write": "쓰기",
+        "failed": "실패"
+      },
+      "client_filter_label": "클라이언트별 필터",
+      "all_clients": "모든 클라이언트",
+      "refresh": "새로고침",
+      "retry": "다시 시도",
+      "load_more": "더 불러오기",
+      "empty": "이 워크스페이스에 기록된 외부 MCP 호출이 아직 없습니다.",
+      "load_failed": "MCP 로그를 불러오지 못했습니다. 다시 시도해 주세요.",
+      "unknown_client": "외부 MCP",
+      "focused_comment_notice": "댓글 #{{id}}의 MCP 로그 표시 중",
+      "show_all": "전체 보기",
+      "target_comment": "댓글",
+      "target_comment_suffix": "· 댓글",
+      "kind": {
+        "read": "읽기",
+        "write": "쓰기"
+      },
+      "status": {
+        "ok": "성공",
+        "error": "실패",
+        "denied": "거부됨"
+      },
+      "detail": {
+        "client": "클라이언트 및 자격 증명",
+        "status": "상태 및 소요 시간",
+        "target": "대상",
+        "idempotency_key": "멱등성 키",
+        "error": "오류",
+        "summary": "요약",
+        "comment_summary": "댓글 요약"
+      },
+      "tools": {
+        "list_workspaces": "워크스페이스 목록",
+        "search": "검색",
+        "get_project_context": "프로젝트 컨텍스트 조회",
+        "list_issues": "이슈 목록",
+        "get_issue": "이슈 조회",
+        "list_docs": "문서 목록",
+        "get_doc": "문서 조회",
+        "list_agents_and_squads": "에이전트 및 스쿼드 목록",
+        "create_issue": "이슈 생성",
+        "update_issue": "이슈 업데이트",
+        "add_comment": "댓글 작성",
+        "create_doc": "문서 생성",
+        "edit_doc": "문서 편집"
+      },
+      "duration_ms": "{{ms}}ms"
+    }
   }
 }

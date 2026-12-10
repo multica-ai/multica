@@ -59,6 +59,8 @@ A seção **Pull requests e tarefas** de **Configurações → Código** oferece
 
 **Após mesclar PRs, mover a tarefa para** aplica-se a todos os provedores de código, incluindo [provedores Git auto-hospedados](/vcs-integration).
 
+Para receber atribuição `Co-authored-by` no modo **Identidade Bot gerenciada**, cada membro configura sua **Identidade Git** pessoal em **Configurações → Perfil**: clique em **Conectar GitHub** para sincronizar automaticamente seu usuário e e-mail noreply do GitHub (fazendo os commits contarem nas suas contribuições), ou clique em **Configurar** para informar manualmente nome e e-mail de commit (para GitLab, Git auto-hospedado ou contas não vinculadas). O Multica nunca usa automaticamente seu e-mail de login do Multica.
+
 ## Vincular um PR a uma tarefa
 
 A forma mais simples é colocar o identificador da tarefa no nome da branch ou no título do PR. Por exemplo, para a tarefa `MUL-123`:
@@ -95,7 +97,7 @@ Depois de vinculados, os PRs aparecem no bloco **Pull requests** dos detalhes da
 - status de CI: todos passaram (com contagem), alguns falharam (nomeando as verificações com falha) ou alguns em andamento; PRs sem verificações configuradas não mostram esse item, e "nenhuma verificação" nunca é tratada como aprovado;
 - capacidade de merge: pronto para merge (apenas quando o GitHub informa estado limpo de merge), com conflito, bloqueado ou desatualizado (behind).
 
-O status de CI e a capacidade de merge vêm de snapshots que o Multica obtém da API do GitHub, e os dois são independentes; PRs mesclados ou fechados deixam de exibir ambos. Quando o GitHub fica temporariamente indisponível, o cartão mantém o último snapshot e o marca como desatualizado.
+O status de CI e a capacidade de merge vêm de snapshots que o Multica obtém da API do GitHub, e os dois são independentes; PRs mesclados ou fechados deixam de exibir ambos. Quando o GitHub fica temporariamente indisponível, o cartão mantém o último snapshot e o marca como desatualizado. O Multica atualiza snapshots apenas para PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks: webhooks, eventos de CI e a atualização periódica ignoram os demais PRs, e a cota da API do GitHub da instalação é gasta somente em PRs que o Multica usa.
 
 Abaixo da lista, uma linha informa o que acontece em seguida: por exemplo, *Move para Concluído quando #19 for mesclado*, ou qual PR foi fechado sem merge. Quando um único PR aguarda merge, sua própria linha mostra isso: *Ao mesclar → Concluído*. Nenhuma linha é exibida quando o espaço de trabalho não altera o status ou quando a tarefa já está no status de destino.
 
@@ -166,7 +168,7 @@ Assine os seguintes eventos:
 - **Pull request**;
 - **Check suite**, **Check run** e **Status**, que acionam atualizações de CI e de capacidade de merge.
 
-Os snapshots de PR usam as APIs REST de Pull requests, Checks e Commit statuses. Acesso a Contents não é necessário. Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa.
+Os snapshots de PR usam as APIs REST de Pull requests, Checks e Commit statuses. Acesso a Contents não é necessário. Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa. Atualizações acionadas por webhooks, eventos de CI e a varredura periódica leem apenas PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks, de modo que uma instalação com muitos outros PRs consome proporcionalmente menos do seu limite de API.
 
 <Callout type="warning">
 Este é o **Webhook secret**, não o OAuth Client secret. Se os dois lados tiverem segredos de webhook diferentes, as entregas do GitHub retornam `401 invalid signature`.

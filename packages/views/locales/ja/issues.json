@@ -911,7 +911,14 @@
     },
     "sending": "送信中...",
     "retry_send": "再試行",
-    "discard_failed": "破棄"
+    "discard_failed": "破棄",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "外部 MCP 経由で投稿",
+      "tooltip_client": "クライアント: {{client}}",
+      "tooltip_view_log": "MCP ログを表示"
+    }
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",

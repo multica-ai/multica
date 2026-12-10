@@ -1,7 +1,9 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { resolveRedirectedAnchorId } from "@multica/core/issues/delegated-failure";
-import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
+import { commentSupplementReceipts, type DeliveredSteer } from "@multica/core/issues/run-steering";
+
+export type { DeliveredSteer } from "@multica/core/issues/run-steering";
 
 export interface CommentRun {
   task: AgentTask;
@@ -12,15 +14,6 @@ export interface CommentRun {
   hasReply: boolean;
   /** Messages delivered to this run while it worked, in timeline order. */
   steers?: readonly DeliveredSteer[];
-}
-
-/** A message that steered a running turn, placed where the run read it. */
-export interface DeliveredSteer {
-  id: string;
-  actorType: string;
-  actorId: string;
-  content: string;
-  deliveredAt: string;
 }
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
@@ -91,7 +84,7 @@ export function buildCommentRunView(
       const ids = supplementalByTask.get(receipt.task_id) ?? [];
       ids.push(entry.id);
       supplementalByTask.set(receipt.task_id, ids);
-      if (receipt.status !== "delivered" || !receipt.delivered_at) continue;
+      if (receipt.status !== "delivered" || !receipt.delivered_at || isDeletedComment(entry)) continue;
       const steers = steersByTask.get(receipt.task_id) ?? [];
       if (steers.at(-1)?.id === entry.id) continue;
       steers.push({ id: entry.id, actorType: entry.actor_type, actorId: entry.actor_id, content: entry.content ?? "", deliveredAt: receipt.delivered_at });
@@ -148,8 +141,11 @@ export function buildCommentRunView(
         : [source.trigger_comment_id, ...(source.coalesced_comment_ids ?? [])];
       const rawIds = [
         ...baseIds,
-        ...(source.supplement_comment_ids ?? []),
-        ...(supplementalByTask.get(source.id) ?? []),
+        // Guidance that reached the run after its reply is not that reply's input.
+        ...supplementsBeforeReply([
+          ...(source.supplement_comment_ids ?? []),
+          ...(supplementalByTask.get(source.id) ?? []),
+        ], comments, reply, source.id),
       ];
       const ids = [...new Set(
         rawIds.flatMap((id) => {
@@ -396,5 +392,37 @@ export function orderThreadWithRuns(
       && !(isDelegatedRecovery && anchor.id === root.id)
       && anchor.id !== commentAbove(index, item) ? anchor : undefined;
     return { run: item, reply, replyTo };
+  });
+}
+
+/**
+ * Guidance a member added to a run counts as an input that run answers only
+ * when it reached the run before the run's latest comment. A reply posted
+ * earlier cannot be answering it; without this, the thread quoted the late
+ * guidance on that reply ("Replying to …" pointing at a later message).
+ *
+ * Arrival is the receipt's delivery time for this run: a comment written
+ * before the reply can still reach the run after it. Guidance still in flight,
+ * or whose delivery failed, never reached the run. A delivered receipt without
+ * a delivery time (older servers), or no receipt at all, falls back to the
+ * comment's own time. Guidance not loaded yet, or a run without a comment,
+ * keeps every id so the wait-for-missing-comments logic still applies.
+ */
+export function supplementsBeforeReply<T extends string | null | undefined>(
+  supplementIds: readonly T[],
+  comments: ReadonlyMap<string, TimelineEntry>,
+  reply: TimelineEntry | undefined,
+  taskId: string,
+): T[] {
+  if (!reply) return [...supplementIds];
+  // The API serializes comment times to whole seconds; compare at that grain.
+  const replySecond = Math.floor(Date.parse(reply.created_at) / 1000);
+  return supplementIds.filter((id) => {
+    const comment = id ? comments.get(id) : undefined;
+    if (!comment) return true;
+    const receipt = commentSupplementReceipts(comment).find((candidate) => candidate.task_id === taskId);
+    if (receipt && receipt.status !== "delivered") return false;
+    const arrived = receipt?.delivered_at ?? comment.created_at;
+    return Math.floor(Date.parse(arrived) / 1000) <= replySecond;
   });
 }

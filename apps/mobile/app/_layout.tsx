@@ -20,6 +20,10 @@ import { NAV_THEME } from "@/lib/theme";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { MobileI18nProvider } from "@/lib/i18n";
 
+// Expo Router shows this instead of the app when any screen throws while
+// rendering, so one broken screen no longer closes the app.
+export { RootErrorBoundary as ErrorBoundary } from "@/components/root-error-boundary";
+
 // Kick off Shiki highlighter init at module load — fires once per process,
 // finishes before the user navigates to any screen with a code block. If
 // init fails (engine unavailable) the highlighter falls back to plain

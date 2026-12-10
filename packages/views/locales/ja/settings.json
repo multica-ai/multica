@@ -699,7 +699,8 @@
       "code": "コード",
       "channels": "メッセージング",
       "workflows": "ワークフロー",
-      "voice_input": "音声入力"
+      "voice_input": "音声入力",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -2442,5 +2443,119 @@
     "cancel": "キャンセル",
     "toast_joined": "{{title}} に参加しました",
     "toast_failed": "プロジェクトに参加できませんでした。"
+  },
+  "multica_mcp": {
+    "description": "Claude Code、Codex、Cursor などの MCP クライアントをこのワークスペースに接続します。",
+    "connect_title": "接続",
+    "connected_title": "接続済みクライアント",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "権限",
+    "access": {
+      "rw": "読み書き",
+      "ro": "読み取り専用"
+    },
+    "connect_action": "接続する",
+    "copy": "コピー",
+    "copy_url": "URL をコピー",
+    "copied": "コピーしました",
+    "add_to_cursor": "Cursor に追加",
+    "cli_note": "ローカルの multica login セッションを使用するためキーは不要です。",
+    "shown_once_note": "一度だけ表示されます。今すぐコピーするか、いつでも下で接続解除できます。",
+    "empty": "接続済みの外部クライアントはまだありません。",
+    "load_failed": "接続済みクライアントを読み込めませんでした。ページを再読み込みしてください。",
+    "all_workspaces": "すべてのワークスペース",
+    "last_used_with_date": "最終使用: {{date}}",
+    "last_used_never": "未使用",
+    "disconnect": "接続解除",
+    "disconnect_dialog": {
+      "title": "クライアントの接続を解除しますか？",
+      "description": "{{name}} は Multica MCP へのアクセス権を直ちに失います。",
+      "cancel": "キャンセル",
+      "confirm": "接続解除"
+    },
+    "toast_load_failed": "接続済みクライアントの読み込みに失敗しました",
+    "toast_connect_failed": "クライアントの接続に失敗しました",
+    "toast_disconnected": "接続を解除しました",
+    "toast_disconnect_failed": "接続解除に失敗しました",
+    "connect_description": "標準 MCP OAuth 2.1 に対応。初回接続時にブラウザで許可するだけで、静的キーは不要です。",
+    "oauth_badge": "OAuth 2.1・キー不要",
+    "oauth_hint": {
+      "claude": "追加後に /mcp を実行すると、ブラウザで Multica の認可画面が開きます。",
+      "codex": "~/.codex/config.toml に貼り付け、初回接続時にブラウザで認可します。",
+      "cursor": "「Cursor に追加」または mcp.json に追加後、ブラウザで認可します。",
+      "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector にこの URL を貼り付けます。",
+      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。"
+    },
+    "static_fallback_toggle": "ブラウザがない環境ですか？静的トークンを使う",
+    "static_fallback_note": "スクリプトや非対話クライアント向けにワークスペース限定の静的トークンを発行します。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "静的トークン"
+    },
+    "views": {
+      "connect": "接続",
+      "logs": "ログ"
+    },
+    "logs": {
+      "filter_label": "MCP ログを絞り込む",
+      "filters": {
+        "all": "すべて",
+        "write": "書き込み",
+        "failed": "失敗"
+      },
+      "client_filter_label": "クライアントで絞り込む",
+      "all_clients": "すべてのクライアント",
+      "refresh": "更新",
+      "retry": "再試行",
+      "load_more": "さらに読み込む",
+      "empty": "このワークスペースでは外部 MCP の呼び出しがまだ記録されていません。",
+      "load_failed": "MCP ログを読み込めませんでした。もう一度お試しください。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "コメント #{{id}} に対応する MCP ログを表示中",
+      "show_all": "すべて表示",
+      "target_comment": "コメント",
+      "target_comment_suffix": "· コメント",
+      "kind": {
+        "read": "読取",
+        "write": "書込"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "拒否"
+      },
+      "detail": {
+        "client": "クライアントと認証情報",
+        "status": "ステータスと所要時間",
+        "target": "対象",
+        "idempotency_key": "冪等キー",
+        "error": "エラー",
+        "summary": "概要",
+        "comment_summary": "コメント抜粋"
+      },
+      "tools": {
+        "list_workspaces": "ワークスペース一覧",
+        "search": "検索",
+        "get_project_context": "プロジェクト情報を取得",
+        "list_issues": "イシュー一覧",
+        "get_issue": "イシューを取得",
+        "list_docs": "ドキュメント一覧",
+        "get_doc": "ドキュメントを取得",
+        "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "create_issue": "イシューを作成",
+        "update_issue": "イシューを更新",
+        "add_comment": "コメントを追加",
+        "create_doc": "ドキュメントを作成",
+        "edit_doc": "ドキュメントを編集"
+      },
+      "duration_ms": "{{ms}}ms"
+    }
   }
 }

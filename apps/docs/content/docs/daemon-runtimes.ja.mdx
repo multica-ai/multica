@@ -217,11 +217,14 @@ Multica が管理する作業ディレクトリを使う未アーカイブのチ
 
 キャッシュが削除されるのは、どのワークスペースやプロジェクトからもリポジトリが参照されず、worktree が残っておらず、30 日間どの実行もそこからチェックアウトしていない、という 3 つがそろったときだけです。必要になれば再びクローンされます。新規キャッシュは既定で `--filter=blob:none` の部分クローンを使い（`MULTICA_REPO_PARTIAL_CLONE`、非対応リモートでは自動的にフルクローンへフォールバック）、フェッチ時は `git fetch --prune origin` で削除済みリモートブランチを整理します。古いエージェントブランチを消したあと、デーモンはそのリポジトリにアクティブな worktree やローカル環境がないときにリポジトリ単位で `git reflog expire --expire=7.days --all` と `git gc --prune=7.days`（`MULTICA_GC_REPO_PRUNE_AGE` で変更可能）を実行し、フォアグラウンド操作が来ると自動で中断します。
 
+リポジトリに `.multica/worktree.toml`（`cow`、`shared`、任意の `copy_budget`）または `.worktreeinclude` を置くと、`.gitignore` 対象の依存ディレクトリを新しい worktree で再利用でき、毎回の再インストールを避けられます。`cow` はコピーオンライト（macOS APFS の `clonefile`、Linux Btrfs/XFS の `FICLONE`）で複製し、非対応時は上限付きコピー（既定 `2 GiB` / `50,000` 項目）へフォールバックします。`shared` はシンボリックリンク（Windows ではディレクトリジャンクション）で共有し、worktree 削除前に安全にリンク解除されます。対象はリポジトリ相対かつ `.gitignore` 済みの未追跡パスに限られます。
+
 ### セッション、メモリ、一時ディレクトリ
 
 | データ | 場所 | 保持 |
 |---|---|---|
 | Codex のセッション記録（エージェントとタスクごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、そのタスクの実行は以前の Codex セッションを再開できません |
+| Claude Code の孤立プロジェクト記録 | Claude 設定ディレクトリ（`$CLAUDE_CONFIG_DIR` または `~/.claude`）の `projects/` | このデーモンのワークスペースルート配下に厳密一致し、対応するタスクディレクトリが既に存在しない記録を 14 日間未使用で削除（`MULTICA_GC_CLAUDE_SESSION_TTL`、`0` で保持） |
 | Hermes のセッション記録 | Multica の設定ディレクトリ（既定は `~/.multica`、名前付きプロファイルは `~/.multica/profiles/<name>`）の `hermes-sessions/` | 14 日間使われないと削除 |
 | Hermes のメモリ（エージェントごとに 1 つ） | 同じディレクトリの `hermes-state/` | 90 日間使われないと削除 |
 | Cursor の MCP ログイン（エージェントごとに 1 つ） | 同じディレクトリの `cursor-mcp-auth/` | 保持 |

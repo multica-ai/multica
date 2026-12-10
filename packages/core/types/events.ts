@@ -5,7 +5,7 @@ import type { InboxItem } from "./inbox";
 import type { Comment, Reaction } from "./comment";
 import type { TimelineEntry } from "./activity";
 import type { Workspace, MemberWithUser, Invitation } from "./workspace";
-import type { Project } from "./project";
+import type { Project, ProjectResource } from "./project";
 import type { Label } from "./label";
 
 // WebSocket event types (matching Go server protocol/events.go)
@@ -80,6 +80,9 @@ export type WSEventType =
   | "project:updated"
   | "project:deleted"
   | "project:members_changed"
+  | "project_resource:created"
+  | "project_resource:updated"
+  | "project_resource:deleted"
   | "squad:created"
   | "squad:updated"
   | "squad:deleted"
@@ -645,6 +648,21 @@ export interface ProjectMembersChangedPayload {
   project_id: string;
 }
 
+export interface ProjectResourceCreatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceUpdatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceDeletedPayload {
+  project_id: string;
+  resource_id: string;
+}
+
 export interface InvitationCreatedPayload {
   invitation: Invitation;
   workspace_name?: string;
@@ -760,6 +778,9 @@ export interface WSEventPayloadMap {
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
   "project:members_changed": ProjectMembersChangedPayload;
+  "project_resource:created": ProjectResourceCreatedPayload;
+  "project_resource:updated": ProjectResourceUpdatedPayload;
+  "project_resource:deleted": ProjectResourceDeletedPayload;
   "invitation:created": InvitationCreatedPayload;
   "invitation:accepted": InvitationAcceptedPayload;
   "invitation:declined": InvitationDeclinedPayload;

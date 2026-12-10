@@ -218,11 +218,14 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 快取在三個條件同時滿足時刪除：已經沒有工作區或專案引用這個倉庫，沒有剩餘 worktree，並且 30 天內沒有執行從它檢出。之後需要時會重新克隆。新建快取預設使用 `--filter=blob:none` 部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，遠端不支援時自動回退完整克隆），拉取時執行 `git fetch --prune origin` 及時清理遠端已刪除分支。清理刪掉過期的 AI 代理分支後，守護程序會在該倉庫沒有活躍 worktree 或本地環境時按單倉粒度執行 `git reflog expire --expire=7.days --all` 和 `git gc --prune=7.days`（可透過 `MULTICA_GC_REPO_PRUNE_AGE` 調整），前台操作到達時自動搶佔中止。
 
+倉庫也可以在 `.multica/worktree.toml`（支援 `cow`、`shared` 與可選 `copy_budget`）或 `.worktreeinclude` 中宣告已被 `.gitignore` 忽略的相依目錄，讓新建 worktree 直接複用大型快取而不必重複安裝：`cow` 項目優先使用寫時複製（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不支援時回退為受上限保護的複製（預設 `2 GiB` / `50,000` 項）；`shared` 項目以符號連結（Windows 為目錄聯接）掛載，並於清理 worktree 前安全解除連結。僅接受倉庫內相對路徑且已被忽略的未追蹤路徑。
+
 ### 會話、記憶與臨時目錄
 
 | 資料 | 位置 | 保留 |
 |---|---|---|
 | Codex 會話記錄（每個 AI 代理、每個任務一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後這個任務的執行無法續接原來的 Codex 會話 |
+| Claude Code 孤立專案記錄 | Claude 設定目錄（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`）下的 `projects/` | 僅比對目前守護程序工作區根目錄且對應任務目錄已不存在的記錄，14 天未使用後刪除（`MULTICA_GC_CLAUDE_SESSION_TTL`；`0` 表示保留） |
 | Hermes 會話記錄 | Multica 配置目錄（預設 `~/.multica`，命名 profile 為 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用後刪除 |
 | Hermes 記憶（每個 AI 代理一份） | 同一目錄下的 `hermes-state/` | 90 天未使用後刪除 |
 | Cursor 的 MCP 登入（每個 AI 代理一份） | 同一目錄下的 `cursor-mcp-auth/` | 保留 |

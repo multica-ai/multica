@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReducedMotionProvider } from "@multica/ui/lib/reduced-motion";
 import { SubmitButton } from "../submit-button";
@@ -48,12 +48,45 @@ describe("SubmitButton", () => {
 });
 
 describe("ReactionBar", () => {
-  it("renders newly added and removed reactions cleanly with reduced motion", async () => {
+  it("hydrates and removes reactions without enter animation or layout projection wrappers", () => {
     const initial = [
       { id: "r1", actor_type: "member", actor_id: "u1", emoji: "👍" },
     ];
     const { rerender } = render(
-      <ReducedMotionProvider value>
+      <ReducedMotionProvider value={false}>
+        <ReactionBar
+          reactions={[]}
+          currentUserId="u1"
+          onToggle={vi.fn()}
+          getActorName={() => "Alice"}
+        />
+      </ReducedMotionProvider>,
+    );
+    const pickerButton = screen.getByRole("button", { name: "Add reaction" });
+    expect(pickerButton.closest("[data-projection-id]")).toBeNull();
+
+    // Async hydration (e.g. detail refetch after list cache initialData) must not animate pills in.
+    rerender(
+      <ReducedMotionProvider value={false}>
+        <ReactionBar
+          reactions={[
+            ...initial,
+            { id: "r2", actor_type: "member", actor_id: "u1", emoji: "🔥" },
+          ]}
+          currentUserId="u1"
+          onToggle={vi.fn()}
+          getActorName={() => "Alice"}
+        />
+      </ReducedMotionProvider>,
+    );
+    const thumbs = screen.getByRole("button", { name: /👍/ });
+    const fire = screen.getByRole("button", { name: /🔥/ });
+    expect(thumbs.className).not.toContain("animate-in");
+    expect(fire.className).not.toContain("animate-in");
+    expect(thumbs.closest("[data-projection-id]")).toBeNull();
+
+    rerender(
+      <ReducedMotionProvider value={false}>
         <ReactionBar
           reactions={initial}
           currentUserId="u1"
@@ -64,70 +97,42 @@ describe("ReactionBar", () => {
       </ReducedMotionProvider>,
     );
     expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
 
-    rerender(
-      <ReducedMotionProvider value>
-        <ReactionBar
-          reactions={[
-            ...initial,
-            { id: "r2", actor_type: "member", actor_id: "u1", emoji: "🔥" },
-          ]}
-          currentUserId="u1"
-          onToggle={vi.fn()}
-          getActorName={() => "Alice"}
-          showPicker={false}
-        />
-      </ReducedMotionProvider>,
-    );
-    expect(screen.getAllByRole("button")).toHaveLength(2);
-
-    rerender(
-      <ReducedMotionProvider value>
+  it("animates a brand-new pill only when the user just added it from this bar", () => {
+    const initial = [
+      { id: "r1", actor_type: "member", actor_id: "u1", emoji: "👍" },
+    ];
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <ReducedMotionProvider value={false}>
         <ReactionBar
           reactions={initial}
           currentUserId="u1"
-          onToggle={vi.fn()}
+          onToggle={onToggle}
           getActorName={() => "Alice"}
-          showPicker={false}
         />
       </ReducedMotionProvider>,
     );
-    await waitFor(() => {
-      expect(screen.getAllByRole("button")).toHaveLength(1);
-    });
-  });
 
-  it("anchors popLayout exits inside a relative container and marks exiting pills inert", async () => {
-    const reactions = [
-      { id: "r1", actor_type: "member", actor_id: "u1", emoji: "👍" },
-      { id: "r2", actor_type: "member", actor_id: "u1", emoji: "🔥" },
-    ];
-    const { container, rerender } = render(
-      <ReducedMotionProvider value={false}>
-        <ReactionBar
-          reactions={reactions}
-          currentUserId="u1"
-          onToggle={vi.fn()}
-          getActorName={() => "Alice"}
-          showPicker={false}
-        />
-      </ReducedMotionProvider>,
-    );
-    expect(container.firstElementChild?.className).toContain("relative");
-    const thumbsWrapper = screen.getByRole("button", { name: /👍/ }).parentElement;
-    expect(thumbsWrapper).not.toHaveAttribute("inert");
+    fireEvent.click(screen.getByRole("button", { name: "Add reaction" }));
+    fireEvent.click(screen.getByRole("button", { name: "🎉" }));
+    expect(onToggle).toHaveBeenCalledWith("🎉");
 
     rerender(
       <ReducedMotionProvider value={false}>
         <ReactionBar
-          reactions={[reactions[1]!]}
+          reactions={[
+            ...initial,
+            { id: "r2", actor_type: "member", actor_id: "u1", emoji: "🎉" },
+          ]}
           currentUserId="u1"
-          onToggle={vi.fn()}
+          onToggle={onToggle}
           getActorName={() => "Alice"}
-          showPicker={false}
         />
       </ReducedMotionProvider>,
     );
-    expect(thumbsWrapper).toHaveAttribute("inert");
+    expect(screen.getByRole("button", { name: /🎉/ }).className).toContain("animate-in");
+    expect(screen.getByRole("button", { name: /👍/ }).className).not.toContain("animate-in");
   });
 });

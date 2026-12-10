@@ -34,12 +34,7 @@ import type {
   WorkspacePathRequest,
 } from "../shared/workspace-window";
 import type { AppMenuCommand } from "../shared/app-menu";
-import type {
-  TrayActiveTaskSummary,
-  TrayCancelTaskPayload,
-  TrayPopoverAction,
-  TrayPopoverState,
-} from "../shared/daemon-tray";
+import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
 import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
@@ -245,10 +240,6 @@ interface DesktopAPI {
   onAppMenuCommand?: (callback: (command: AppMenuCommand) => void) => () => void;
   /** Report live local-daemon tasks for this window's workspace to the system tray. */
   reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
-  /** Listen for task stop requests triggered from the tray popover. */
-  onTrayCancelTask?: (callback: (payload: TrayCancelTaskPayload) => void) => () => void;
-  /** Report completion status for a tray-initiated task cancellation. */
-  reportTrayCancelTaskResult?: (requestId: string, ok: boolean) => void;
   /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
   getDevToolbarVisible: () => boolean;
   /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */
@@ -310,21 +301,12 @@ interface UpdaterAPI {
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
 }
 
-interface TrayPopoverAPI {
-  getState: () => Promise<TrayPopoverState>;
-  onStateChange: (callback: (state: TrayPopoverState) => void) => () => void;
-  dispatch: (action: TrayPopoverAction) => Promise<boolean | void>;
-  resize: (height: number) => void;
-  hide: () => void;
-}
-
 declare global {
   interface Window {
     electron: ElectronAPI;
     desktopAPI: DesktopAPI;
     daemonAPI: DaemonAPI;
     updater: UpdaterAPI;
-    trayPopoverAPI?: TrayPopoverAPI;
   }
 }
 

@@ -705,7 +705,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -2464,5 +2465,119 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "multica_mcp": {
+    "description": "Connect Claude Code, Codex, Cursor, or any MCP client to this workspace.",
+    "connect_title": "Connect",
+    "connected_title": "Connected clients",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Read & write",
+      "ro": "Read-only"
+    },
+    "connect_action": "Connect",
+    "copy": "Copy",
+    "copy_url": "Copy URL",
+    "copied": "Copied",
+    "add_to_cursor": "Add to Cursor",
+    "cli_note": "Uses your local multica login session — no key required.",
+    "shown_once_note": "Shown once — copy now, or disconnect below anytime.",
+    "empty": "No external clients connected yet.",
+    "load_failed": "Could not load connected clients. Reload the page to try again.",
+    "all_workspaces": "All workspaces",
+    "last_used_with_date": "Last used {{date}}",
+    "last_used_never": "Never used",
+    "disconnect": "Disconnect",
+    "disconnect_dialog": {
+      "title": "Disconnect client?",
+      "description": "{{name}} will immediately lose access to Multica MCP.",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
+    },
+    "toast_load_failed": "Failed to load connected clients",
+    "toast_connect_failed": "Failed to connect client",
+    "toast_disconnected": "Client disconnected",
+    "toast_disconnect_failed": "Failed to disconnect client",
+    "connect_description": "Connect with standard MCP OAuth 2.1 — sign in through your browser on first use, with no static key to paste.",
+    "oauth_badge": "OAuth 2.1 · No key",
+    "oauth_hint": {
+      "claude": "Run /mcp after adding — your browser will open Multica to authorize.",
+      "codex": "Paste into ~/.codex/config.toml and sign in via browser when prompted.",
+      "cursor": "Click Add to Cursor or add to mcp.json, then sign in via browser.",
+      "claude_ai": "Paste this URL in Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery."
+    },
+    "static_fallback_toggle": "Headless or script environment? Use a static token",
+    "static_fallback_note": "Generates a workspace-scoped static Bearer token for non-interactive clients.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Static token"
+    },
+    "views": {
+      "connect": "Connections",
+      "logs": "Logs"
+    },
+    "logs": {
+      "filter_label": "Filter MCP logs",
+      "filters": {
+        "all": "All",
+        "write": "Writes",
+        "failed": "Failed"
+      },
+      "client_filter_label": "Filter by client",
+      "all_clients": "All clients",
+      "refresh": "Refresh",
+      "retry": "Try again",
+      "load_more": "Load more",
+      "empty": "No external MCP calls recorded in this workspace yet.",
+      "load_failed": "Could not load MCP logs. Try again.",
+      "unknown_client": "External MCP",
+      "focused_comment_notice": "Showing MCP log for comment #{{id}}",
+      "show_all": "Show all",
+      "target_comment": "Comment",
+      "target_comment_suffix": "· Comment",
+      "kind": {
+        "read": "Read",
+        "write": "Write"
+      },
+      "status": {
+        "ok": "Succeeded",
+        "error": "Failed",
+        "denied": "Denied"
+      },
+      "detail": {
+        "client": "Client & credential",
+        "status": "Status & duration",
+        "target": "Target",
+        "idempotency_key": "Idempotency key",
+        "error": "Error",
+        "summary": "Summary",
+        "comment_summary": "Comment excerpt"
+      },
+      "tools": {
+        "list_workspaces": "List workspaces",
+        "search": "Search",
+        "get_project_context": "Get project context",
+        "list_issues": "List issues",
+        "get_issue": "Get issue",
+        "list_docs": "List docs",
+        "get_doc": "Get doc",
+        "list_agents_and_squads": "List agents & squads",
+        "create_issue": "Create issue",
+        "update_issue": "Update issue",
+        "add_comment": "Add comment",
+        "create_doc": "Create doc",
+        "edit_doc": "Edit doc"
+      },
+      "duration_ms": "{{ms}}ms"
+    }
   }
 }

@@ -124,6 +124,23 @@ DELETE FROM personal_access_token
 WHERE user_id = $1
 RETURNING token_hash;
 
+-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1;
+
+-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1;
+
 -- name: DeleteTaskTokensByUser :exec
 DELETE FROM task_token
 WHERE user_id = $1;

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import type { AgentTask } from "../types";
-import { agentRunState, commentSupplementReceipts, recipientActions, recipientRouting, resolveRecipientAction, TASK_SUPPLEMENT_CAPABILITY } from "./run-steering";
+import type { AgentTask, TimelineEntry } from "../types";
+import { agentRunState, commentSupplementReceipts, deliveredSteersForTask, recipientActions, recipientRouting, resolveRecipientAction, TASK_SUPPLEMENT_CAPABILITY } from "./run-steering";
 
 function task(over: Partial<AgentTask>): AgentTask {
   return {
@@ -82,5 +82,41 @@ describe("recipient actions", () => {
       { agentId: "d", action: "after_run", state: busy },
     ]);
     expect(routing).toEqual({ steerTaskIds: [steerable.task.id], suppressAgentIds: ["b"], restartTaskIds: ["turn-c"] });
+  });
+});
+
+
+describe("deliveredSteersForTask", () => {
+  const entry: TimelineEntry = {
+    type: "comment", id: "reply", actor_type: "user", actor_id: "author",
+    created_at: "2026-09-23T00:00:01Z", content: "Check the boundary case.",
+    supplements: [{ task_id: "task", status: "delivered", delivered_at: "2026-09-23T00:00:05Z" }],
+  };
+
+  it("requires confirmed delivery to this exact task and excludes deleted comments", () => {
+    const excluded: TimelineEntry[] = [
+      { ...entry, type: "activity" },
+      { ...entry, deleted_at: "2026-09-23T00:00:06Z" },
+      { ...entry, supplements: [{ task_id: "other-task", status: "delivered", delivered_at: "2026-09-23T00:00:05Z" }] },
+      { ...entry, supplements: [{ task_id: "task", status: "pending" }] },
+      { ...entry, supplements: [{ task_id: "task", status: "failed" }] },
+      { ...entry, supplements: [{ task_id: "task", status: "delivered" }] },
+    ];
+    expect(deliveredSteersForTask(excluded, "task")).toEqual([]);
+    expect(deliveredSteersForTask([...excluded, entry], "task")).toEqual([{
+      id: "reply", actorType: "user", actorId: "author", content: entry.content,
+      deliveredAt: "2026-09-23T00:00:05Z",
+    }]);
+  });
+
+  it("supports old single-run receipts and multi-run receipts", () => {
+    const legacy = { ...entry, supplements: undefined, supplement_task_id: "task",
+      supplement_status: "delivered" as const, supplement_delivered_at: "2026-09-23T00:00:07Z" };
+    expect(deliveredSteersForTask([legacy], "task")[0]?.deliveredAt).toBe("2026-09-23T00:00:07Z");
+    const multiple = { ...entry, supplements: [
+      { task_id: "other-task", status: "pending" as const },
+      ...entry.supplements!,
+    ] };
+    expect(deliveredSteersForTask([multiple], "task")).toHaveLength(1);
   });
 });

@@ -705,7 +705,8 @@
       "code": "Code",
       "channels": "Messagerie",
       "workflows": "Workflows",
-      "voice_input": "Saisie vocale"
+      "voice_input": "Saisie vocale",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personnel",
@@ -2464,5 +2465,119 @@
     "cancel": "Annuler",
     "toast_joined": "Vous avez rejoint {{title}}",
     "toast_failed": "Impossible de rejoindre le projet."
+  },
+  "multica_mcp": {
+    "description": "Connectez Claude Code, Codex, Cursor ou tout client MCP à cet espace de travail.",
+    "connect_title": "Connecter",
+    "connected_title": "Clients connectés",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Lecture et écriture",
+      "ro": "Lecture seule"
+    },
+    "connect_action": "Connecter",
+    "copy": "Copier",
+    "copy_url": "Copier l’URL",
+    "copied": "Copié",
+    "add_to_cursor": "Ajouter à Cursor",
+    "cli_note": "Utilise votre session locale multica login — aucune clé requise.",
+    "shown_once_note": "Affiché une seule fois — copiez-le maintenant ou déconnectez-le ci-dessous à tout moment.",
+    "empty": "Aucun client externe connecté pour le moment.",
+    "load_failed": "Impossible de charger les clients connectés. Rechargez la page pour réessayer.",
+    "all_workspaces": "Tous les espaces de travail",
+    "last_used_with_date": "Dernière utilisation le {{date}}",
+    "last_used_never": "Jamais utilisé",
+    "disconnect": "Déconnecter",
+    "disconnect_dialog": {
+      "title": "Déconnecter le client ?",
+      "description": "{{name}} perdra immédiatement l’accès à Multica MCP.",
+      "cancel": "Annuler",
+      "confirm": "Déconnecter"
+    },
+    "toast_load_failed": "Impossible de charger les clients connectés",
+    "toast_connect_failed": "Impossible de connecter le client",
+    "toast_disconnected": "Client déconnecté",
+    "toast_disconnect_failed": "Impossible de déconnecter le client",
+    "connect_description": "Connexion via MCP OAuth 2.1 standard : autorisez dans votre navigateur, sans clé statique à copier.",
+    "oauth_badge": "OAuth 2.1 · Sans clé",
+    "oauth_hint": {
+      "claude": "Lancez /mcp après l’ajout : votre navigateur ouvrira la page d’autorisation Multica.",
+      "codex": "Collez dans ~/.codex/config.toml puis connectez-vous dans le navigateur.",
+      "cursor": "Cliquez sur Ajouter à Cursor ou ajoutez-le à mcp.json, puis autorisez dans le navigateur.",
+      "claude_ai": "Collez cette URL dans Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1."
+    },
+    "static_fallback_toggle": "Environnement sans navigateur ? Utiliser un jeton statique",
+    "static_fallback_note": "Génère un jeton Bearer statique limité à cet espace pour les scripts.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Jeton statique"
+    },
+    "views": {
+      "connect": "Connexions",
+      "logs": "Journaux"
+    },
+    "logs": {
+      "filter_label": "Filtrer les journaux MCP",
+      "filters": {
+        "all": "Tous",
+        "write": "Écritures",
+        "failed": "Échecs"
+      },
+      "client_filter_label": "Filtrer par client",
+      "all_clients": "Tous les clients",
+      "refresh": "Actualiser",
+      "retry": "Réessayer",
+      "load_more": "Charger plus",
+      "empty": "Aucun appel MCP externe n'a encore été enregistré dans cet espace.",
+      "load_failed": "Impossible de charger les journaux MCP. Veuillez réessayer.",
+      "unknown_client": "MCP externe",
+      "focused_comment_notice": "Affichage du journal MCP pour le commentaire #{{id}}",
+      "show_all": "Tout afficher",
+      "target_comment": "Commentaire",
+      "target_comment_suffix": "· Commentaire",
+      "kind": {
+        "read": "Lecture",
+        "write": "Écriture"
+      },
+      "status": {
+        "ok": "Réussi",
+        "error": "Échoué",
+        "denied": "Refusé"
+      },
+      "detail": {
+        "client": "Client et identifiant",
+        "status": "Statut et durée",
+        "target": "Cible",
+        "idempotency_key": "Clé d'idempotence",
+        "error": "Erreur",
+        "summary": "Résumé",
+        "comment_summary": "Extrait du commentaire"
+      },
+      "tools": {
+        "list_workspaces": "Lister les espaces",
+        "search": "Rechercher",
+        "get_project_context": "Lire le contexte du projet",
+        "list_issues": "Lister les tickets",
+        "get_issue": "Lire le ticket",
+        "list_docs": "Lister les documents",
+        "get_doc": "Lire le document",
+        "list_agents_and_squads": "Lister agents et équipes",
+        "create_issue": "Créer un ticket",
+        "update_issue": "Mettre à jour le ticket",
+        "add_comment": "Ajouter un commentaire",
+        "create_doc": "Créer un document",
+        "edit_doc": "Modifier le document"
+      },
+      "duration_ms": "{{ms}}ms"
+    }
   }
 }

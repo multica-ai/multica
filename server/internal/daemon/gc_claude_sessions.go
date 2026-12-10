@@ -1,11 +1,18 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -24,7 +31,62 @@ const (
 	// claudeOrphanSweepMaxPerCycle bounds work per GC pass so a massive
 	// ~/.claude/projects directory never stalls the daemon GC loop.
 	claudeOrphanSweepMaxPerCycle = 200
+
+	// Ownership checks read transcript contents. These caps bound one sweep
+	// (GC cycle, storage preview or manual cleanup) across all candidates, so
+	// many old or retained histories cannot stall the disk-usage request or
+	// hold the GC lock. Running out of budget only defers candidates to a
+	// later sweep; it never makes anything eligible.
+	claudeOwnershipMaxBytesPerDir = int64(64 << 20)
 )
+
+// Sweep-wide inspection caps; variables so tests can shrink them.
+var (
+	claudeOwnershipMaxBytesPerSweep = int64(256 << 20)
+	claudeOwnershipMaxDirsPerSweep  = 1000
+	claudeOwnershipSweepTimeout     = 10 * time.Second
+)
+
+// claudeOwnershipBudget is the shared inspection budget for one sweep.
+type claudeOwnershipBudget struct {
+	bytes    int64
+	dirs     int
+	deadline time.Time
+}
+
+func newClaudeOwnershipBudget(now time.Time) *claudeOwnershipBudget {
+	return &claudeOwnershipBudget{
+		bytes:    claudeOwnershipMaxBytesPerSweep,
+		dirs:     claudeOwnershipMaxDirsPerSweep,
+		deadline: now.Add(claudeOwnershipSweepTimeout),
+	}
+}
+
+func (b *claudeOwnershipBudget) exhausted() bool {
+	return b.dirs <= 0 || b.readExhausted()
+}
+
+func (b *claudeOwnershipBudget) readExhausted() bool {
+	return b.bytes <= 0 || !time.Now().Before(b.deadline)
+}
+
+var errClaudeOwnershipBudgetExhausted = errors.New("claude ownership sweep budget exhausted")
+
+// Pruning resumes after the last inspected name, including retained histories.
+// Preview reads do not advance this position. Positions are process-local: a
+// restart begins a new sweep without writing metadata into shared Claude data.
+var claudeOrphanPrunePositions sync.Map
+
+type claudeOrphanPrunePosition struct {
+	mu    sync.Mutex
+	after string
+}
+
+func claudePrunePosition(configDir, workspacesRoot string) *claudeOrphanPrunePosition {
+	key := [2]string{filepath.Clean(configDir), filepath.Clean(workspacesRoot)}
+	position, _ := claudeOrphanPrunePositions.LoadOrStore(key, &claudeOrphanPrunePosition{})
+	return position.(*claudeOrphanPrunePosition)
+}
 
 // resolveDefaultClaudeConfigDir locates the user's Claude config directory,
 // honoring an absolute CLAUDE_CONFIG_DIR override and otherwise defaulting to
@@ -40,10 +102,9 @@ func resolveDefaultClaudeConfigDir() string {
 	return filepath.Join(home, ".claude")
 }
 
-// claudeEncodedRootPrefixes returns strict encoded prefix boundaries
+// claudeEncodedRootPrefixes returns encoded candidate prefixes
 // ("<encoded-root>-") for both the raw and symlink-resolved forms of
-// workspacesRoot so a sibling directory with a shared prefix (e.g.
-// workspacesRoot + "2") can never match.
+// workspacesRoot. Encoding is lossy, so a match does not establish ownership.
 func claudeEncodedRootPrefixes(workspacesRoot string) []string {
 	if workspacesRoot == "" {
 		return nil
@@ -140,18 +201,19 @@ func claudeOrphanCandidates(
 	grace time.Duration,
 	now time.Time,
 	maxItems int,
-) []string {
+	after string,
+) ([]string, string) {
 	if claudeConfigDir == "" || workspacesRoot == "" || ttl <= 0 {
-		return nil
+		return nil, after
 	}
 	projectsDir := filepath.Join(claudeConfigDir, "projects")
 	pInfo, err := os.Lstat(projectsDir)
 	if err != nil || pInfo.Mode()&linkedDirModes != 0 || !pInfo.IsDir() {
-		return nil
+		return nil, after
 	}
 	prefixes := claudeEncodedRootPrefixes(workspacesRoot)
 	if len(prefixes) == 0 {
-		return nil
+		return nil, after
 	}
 	liveEncoded := collectLiveClaudeEncodedCwds(workspacesRoot, activeRoots)
 	activePrefixes := make([]string, 0, len(activeRoots)*2)
@@ -174,11 +236,15 @@ func claudeOrphanCandidates(
 
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return nil
+		return nil, after
 	}
 
+	budget := newClaudeOwnershipBudget(time.Now())
 	var orphans []string
-	for _, entry := range entries {
+	inspected := 0
+	start := sort.Search(len(entries), func(i int) bool { return entries[i].Name() > after })
+	for offset := 0; offset < len(entries); offset++ {
+		entry := entries[(start+offset)%len(entries)]
 		if ctx.Err() != nil {
 			break
 		}
@@ -204,9 +270,172 @@ func claudeOrphanCandidates(
 		if latestMtime.After(cutoff) {
 			continue
 		}
+		if budget.exhausted() {
+			break
+		}
+		owned, err := claudeTranscriptDirectoryIsOwnedOrphan(ctx, fullPath, workspacesRoot, budget)
+		// A spent budget can cut a read short and leave a truncated line that
+		// looks malformed. Retry such a directory first next sweep with a fresh
+		// budget; only the first directory of a sweep is passed over, since the
+		// full budget already failed to finish it.
+		incomplete := errors.Is(err, errClaudeOwnershipBudgetExhausted) ||
+			(!owned && (ctx.Err() != nil || budget.readExhausted()))
+		if incomplete && inspected > 0 {
+			break
+		}
+		inspected++
+		after = name
+		if incomplete {
+			break
+		}
+		if !owned {
+			continue
+		}
 		orphans = append(orphans, fullPath)
 	}
-	return orphans
+	return orphans, after
+}
+
+// Shared Claude storage also contains projects whose encoded paths collide with
+// Multica's prefix. Require recorded cwd evidence from every transcript before
+// deleting a whole directory; missing or ambiguous evidence retains it. Bytes
+// read are charged to the sweep budget; running out returns
+// errClaudeOwnershipBudgetExhausted so the caller stops the sweep.
+func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspacesRoot string, budget *claudeOwnershipBudget) (bool, error) {
+	root, err := util.ResolveSymlinks(workspacesRoot)
+	if err != nil {
+		return false, err
+	}
+	budget.dirs--
+	seenTranscript := false
+	checked := map[string]bool{}
+	// Bound inspection of a single large history; exceeding it retains it.
+	remaining := claudeOwnershipMaxBytesPerDir
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&linkedDirModes != 0 {
+			return errors.New("linked transcript entry")
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > remaining {
+			return errors.New("transcript inspection limit")
+		}
+		remaining -= info.Size()
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		scanner := bufio.NewScanner(&budgetedReader{r: f, budget: budget})
+		scanner.Buffer(make([]byte, 64<<10), 1<<20)
+		foundCwd := false
+		for scanner.Scan() {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			var record struct {
+				Cwd string `json:"cwd"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+				return err
+			}
+			if record.Cwd == "" {
+				continue
+			}
+			foundCwd = true
+			if checked[record.Cwd] {
+				continue
+			}
+			if !filepath.IsAbs(record.Cwd) || encodeTranscriptCwd(filepath.Clean(record.Cwd)) != filepath.Base(dir) {
+				return errors.New("transcript cwd does not match project directory")
+			}
+			cwd, err := util.ResolveSymlinksBestEffort(record.Cwd)
+			if err != nil {
+				return err
+			}
+			if !isPathWithin(root, cwd) {
+				return errors.New("transcript cwd outside workspaces")
+			}
+			if err := claudeTaskRootIsGone(root, cwd); err != nil {
+				return err
+			}
+			checked[record.Cwd] = true
+		}
+		if err := scanner.Err(); err != nil {
+			return err
+		}
+		if !foundCwd {
+			return errors.New("transcript has no cwd evidence")
+		}
+		seenTranscript = true
+		return nil
+	})
+	if errors.Is(err, errClaudeOwnershipBudgetExhausted) {
+		return false, err
+	}
+	return err == nil && seenTranscript, nil
+}
+
+// claudeTaskRootIsGone proves that cwd (already resolved and within root)
+// belongs to a <root>/<workspace>/<task> directory that no longer exists. It
+// uses Lstat so a dangling link at either level counts as present, not gone,
+// and it rejects daemon-internal dot directories such as .repos or .gc-trash.
+func claudeTaskRootIsGone(root, cwd string) error {
+	rel, err := filepath.Rel(root, cwd)
+	if err != nil {
+		return err
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 2 {
+		return errors.New("transcript cwd outside a task")
+	}
+	if strings.HasPrefix(parts[0], ".") || strings.HasPrefix(parts[1], ".") {
+		return errors.New("transcript cwd inside an internal directory")
+	}
+	wsInfo, err := os.Lstat(filepath.Join(root, parts[0]))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if wsInfo.Mode()&linkedDirModes != 0 || !wsInfo.IsDir() {
+		return errors.New("workspace entry is not a plain directory")
+	}
+	if _, err := os.Lstat(filepath.Join(root, parts[0], parts[1])); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("task still exists or cannot be inspected")
+	}
+	return nil
+}
+
+// budgetedReader charges bytes read to the sweep budget and stops reading
+// once the budget (bytes or wall-clock) is spent.
+type budgetedReader struct {
+	r      io.Reader
+	budget *claudeOwnershipBudget
+}
+
+func (b *budgetedReader) Read(p []byte) (int, error) {
+	if b.budget.bytes <= 0 || !time.Now().Before(b.budget.deadline) {
+		return 0, errClaudeOwnershipBudgetExhausted
+	}
+	if int64(len(p)) > b.budget.bytes {
+		p = p[:b.budget.bytes]
+	}
+	n, err := b.r.Read(p)
+	b.budget.bytes -= int64(n)
+	return n, err
 }
 
 // PruneClaudeOrphanSessions removes bounded orphan Claude project transcript
@@ -226,7 +455,14 @@ func PruneClaudeOrphanSessions(
 	if maxPerCycle <= 0 {
 		maxPerCycle = claudeOrphanSweepMaxPerCycle
 	}
-	orphans := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, maxPerCycle)
+	position := claudePrunePosition(claudeConfigDir, workspacesRoot)
+	position.mu.Lock()
+	after := position.after
+	position.mu.Unlock()
+	orphans, after := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, maxPerCycle, after)
+	position.mu.Lock()
+	position.after = after
+	position.mu.Unlock()
 	for _, dir := range orphans {
 		if ctx.Err() != nil {
 			break
@@ -258,7 +494,7 @@ func MeasureClaudeOrphanSessions(
 	grace time.Duration,
 	now time.Time,
 ) (count int, bytes int64) {
-	orphans := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, claudeOrphanSweepMaxPerCycle)
+	orphans, _ := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, claudeOrphanSweepMaxPerCycle, "")
 	for _, dir := range orphans {
 		count++
 		bytes += physicalReclaimableDirBytes(dir)

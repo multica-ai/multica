@@ -57,6 +57,8 @@ GitHub에서 사용자 인증을 반환하지 않으면 App이 이미 설치되�
 | PR 병합 후 태스크 상태 | 태스크에 연결된 PR이 모두 병합되면 태스크를 특정 상태(기본값 `Done`)로 바꿀지, 바꾸지 않을지 정합니다. [PR 병합 후 상태 변경](#pr-병합-후-상태-변경)을 참고하세요. |
 | PR 카드 → CI와 merge 가능 여부 | 연결된 각 PR에 대해 Multica는 App 신원으로 GitHub API에서 snapshot을 가져와 CI 상태와 merge 가능 여부를 카드에 표시합니다. [태스크에서 PR 확인](#태스크에서-pr-확인)을 참고하세요. |
 
+**관리형 Bot 신원** 모드에서 `Co-authored-by` 기여 표시를 받으려면 각 멤버가 **설정 → 프로필**의 **Git 신원**을 설정하세요. **GitHub 연결**로 GitHub 사용자 이름과 noreply 이메일을 자동 동기화하거나(에이전트 커밋이 기여 기록에 반영됨), GitLab·자체 호스팅 Git 등을 위해 **설정**에서 커밋 이름과 이메일을 직접 입력할 수 있습니다. Multica 로그인 이메일은 자동으로 사용되지 않습니다.
+
 ## PR을 태스크에 연결
 
 가장 간단한 방법은 태스크 번호를 브랜치 이름이나 PR 제목에 넣는 것입니다. 예를 들어 태스크가 `MUL-123`인 경우:
@@ -93,7 +95,7 @@ Resolves MUL-123
 - CI 상태: 모두 통과(개수 표시), 일부 실패(실패한 check 이름 표시), 일부 진행 중. 설정된 check가 없는 PR에는 이 항목을 표시하지 않으며 "check 없음"을 통과로 간주하지 않습니다.
 - merge 가능 여부: merge 가능(GitHub가 merge 상태를 clean으로 보고한 경우만), conflict 있음, blocked, behind
 
-CI 상태와 merge 가능 여부는 Multica가 GitHub API에서 가져온 snapshot이며 서로 독립적입니다. 이미 merge되거나 닫힌 PR에는 두 항목을 더 이상 표시하지 않습니다. GitHub를 일시적으로 사용할 수 없으면 카드는 마지막 snapshot을 유지하고 만료된 정보라고 표시합니다.
+CI 상태와 merge 가능 여부는 Multica가 GitHub API에서 가져온 snapshot이며 서로 독립적입니다. 이미 merge되거나 닫힌 PR에는 두 항목을 더 이상 표시하지 않습니다. GitHub를 일시적으로 사용할 수 없으면 카드는 마지막 snapshot을 유지하고 만료된 정보라고 표시합니다. Multica는 Multica 태스크에 연결된 PR과 대화 웨이크업이 검사 완료를 기다리는 PR만 snapshot을 갱신합니다. webhook·CI 이벤트·주기적 갱신은 그 밖의 PR을 건너뛰므로, 설치 전체의 GitHub API 할당량은 Multica가 사용하는 PR에만 쓰입니다.
 
 목록 아래에는 다음에 일어날 일을 한 줄로 보여 줍니다. 예를 들어 "#19 병합 시 완료(으)로 변경"이나 병합되지 않고 닫힌 PR입니다. 병합을 기다리는 PR이 하나뿐이면 그 행에 바로 "병합 후 → 완료"로 표시됩니다. 워크스페이스가 "변경하지 않음"으로 설정되어 있거나 태스크가 이미 대상 상태이면 표시되지 않습니다.
 
@@ -164,7 +166,7 @@ Repository permissions:
 - **Pull request**
 - CI와 merge 가능 여부 새로 고침을 트리거할 **Check suite**, **Check run**, **Status**
 
-PR snapshot은 Pull requests, Checks 및 Commit statuses REST API로 가져옵니다. Contents 권한은 필요하지 않습니다. 선택 사항인 Actions 권한을 부여하면 해당 커밋의 워크플로 실행도 읽습니다. 부여하지 않으면 같은 워크플로의 새 실행이 통과해도 취소된 이전 실행은 실패로 계산됩니다.
+PR snapshot은 Pull requests, Checks 및 Commit statuses REST API로 가져옵니다. Contents 권한은 필요하지 않습니다. 선택 사항인 Actions 권한을 부여하면 해당 커밋의 워크플로 실행도 읽습니다. 부여하지 않으면 같은 워크플로의 새 실행이 통과해도 취소된 이전 실행은 실패로 계산됩니다. webhook·CI 이벤트·주기적 스캔에 의한 갱신은 Multica 태스크에 연결된 PR과 대화 웨이크업이 검사 완료를 기다리는 PR만 읽으므로, 그 밖의 PR이 많은 설치일수록 API 레이트 리밋 소모가 그만큼 줄어듭니다.
 
 <Callout type="warning">
 여기에는 OAuth Client secret이 아니라 **Webhook secret**이 필요합니다. 양쪽에 입력한 Webhook secret이 다르면 GitHub delivery가 `401 invalid signature`를 반환합니다.

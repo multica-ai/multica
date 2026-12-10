@@ -69,8 +69,7 @@ LIMIT @row_limit;
 --      - running / waiting_local_directory always count;
 --      - queued / dispatched / deferred count only while the target runtime is
 --        online (offline runtimes must not block settlement indefinitely).
---   2. An unsettled delegated failure recovery outbox comment on this issue.
---   3. An active continuation wakeup on this issue:
+--   2. An active continuation wakeup on this issue:
 --      - enabled one-shot user/agent wakeup with an unexpired expires_at
 --        (e.g. --until-pr checks), excluding continuous/recurring rules and
 --        stale wakeups without expires_at;
@@ -78,6 +77,10 @@ LIMIT @row_limit;
 --        issue has an active task;
 --      - enabled blockers_done system rule while at least one open blocker
 --        issue has an active task.
+-- Delegated failure recovery is not a separate condition: a dispatched
+-- recovery is a leader task (condition 1), and a recovery signal that was
+-- never dispatched must not hold settlement until the max-silence fallback
+-- (MUL-10967).
 SELECT (
     EXISTS (
         SELECT 1
@@ -92,16 +95,6 @@ SELECT (
                   AND (t.runtime_id IS NULL OR r.status = 'online')
               )
           )
-    )
-    OR EXISTS (
-        SELECT 1
-        FROM comment c
-        WHERE c.issue_id = @issue_id::uuid
-          AND c.author_type = 'system'
-          AND c.type = 'progress_update'
-          AND c.source_task_id IS NOT NULL
-          AND c.recovery_settled_at IS NULL
-          AND c.deleted_at IS NULL
     )
     OR EXISTS (
         SELECT 1

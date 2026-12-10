@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
@@ -36,7 +35,7 @@ import {
   useAppShell,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
-import { FloatingChat } from "@multica/views/chat";
+import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -412,12 +411,8 @@ function DesktopAppMenuBridge({
  * lets users inspect running tasks and jump straight to the corresponding tab.
  */
 function DesktopTrayTasksBridge({ slug }: { slug: string }) {
-  const queryClient = useQueryClient();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
-  const { data: workspaces = [] } = useQuery(workspaceListOptions());
-  const workspacesRef = useRef(workspaces);
-  workspacesRef.current = workspaces;
   const [localDaemonId, setLocalDaemonId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -433,37 +428,6 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
       unsubscribe?.();
     };
   }, []);
-
-  useEffect(() => {
-    return window.desktopAPI.onTrayCancelTask?.(({ requestId, taskId, workspaceSlug }) => {
-      let targetWorkspaceId: string | undefined;
-      if (workspaceSlug) {
-        const matched = workspacesRef.current.find((w) => w.slug === workspaceSlug);
-        if (!matched) {
-          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
-          return;
-        }
-        targetWorkspaceId = matched.id;
-      }
-      void api
-        .cancelTaskById(
-          taskId,
-          targetWorkspaceId ? { workspace: { workspaceId: targetWorkspaceId } } : undefined,
-        )
-        .then(() => {
-          const invalidateWsId = targetWorkspaceId || wsId;
-          if (invalidateWsId) {
-            void queryClient.invalidateQueries({
-              queryKey: agentTaskSnapshotOptions(invalidateWsId).queryKey,
-            });
-          }
-          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, true);
-        })
-        .catch(() => {
-          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
-        });
-    });
-  }, [queryClient, wsId]);
 
   const { data: snapshot = [] } = useQuery({
     ...agentTaskSnapshotOptions(wsId),

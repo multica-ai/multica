@@ -189,13 +189,13 @@ func TestClaimTasksForRuntimes_ForcedPositiveIsNotAcknowledged(t *testing.T) {
 }
 
 // TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce: a forced scan that
-// sees a candidate it cannot claim for a reason nothing will announce (a stale
-// runtime heartbeat, a row locked by another transaction and skipped by SKIP
+// sees a candidate it cannot claim for a reason nothing will announce (an
+// offline runtime, a row locked by another transaction and skipped by SKIP
 // LOCKED) must not acknowledge the runtime. Once the condition clears, an
 // ordinary claim still short-circuits on the stale verdict and only a forced
 // claim takes the task.
 func TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce(t *testing.T) {
-	for _, condition := range []string{"stale_heartbeat", "locked_candidate"} {
+	for _, condition := range []string{"offline_runtime", "locked_candidate"} {
 		t.Run(condition, func(t *testing.T) {
 			ctx := context.Background()
 			pool := newTaskClaimRacePool(t)
@@ -212,12 +212,15 @@ func TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce(t *testing.T) {
 
 			var restore func()
 			switch condition {
-			case "stale_heartbeat":
-				if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() - interval '10 minutes' WHERE id = $1`, rid); err != nil {
+			case "offline_runtime":
+				// The candidate list does not filter on runtime status, but
+				// ClaimAgentTask does, so the forced scan sees a task it cannot
+				// claim.
+				if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, rid); err != nil {
 					t.Fatal(err)
 				}
 				restore = func() {
-					if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, rid); err != nil {
+					if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online' WHERE id = $1`, rid); err != nil {
 						t.Fatal(err)
 					}
 				}

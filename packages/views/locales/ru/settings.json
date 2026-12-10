@@ -717,7 +717,8 @@
       "code": "Код",
       "channels": "Мессенджеры",
       "workflows": "Рабочие процессы",
-      "voice_input": "Голосовой ввод"
+      "voice_input": "Голосовой ввод",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Личное",
@@ -2508,5 +2509,119 @@
     "cancel": "Отмена",
     "toast_joined": "Вы присоединились к {{title}}",
     "toast_failed": "Не удалось присоединиться к проекту."
+  },
+  "multica_mcp": {
+    "description": "Подключите Claude Code, Codex, Cursor или любой MCP-клиент к этому рабочему пространству.",
+    "connect_title": "Подключение",
+    "connected_title": "Подключённые клиенты",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai"
+    },
+    "access_label": "Доступ",
+    "access": {
+      "rw": "Чтение и запись",
+      "ro": "Только чтение"
+    },
+    "connect_action": "Подключить",
+    "copy": "Копировать",
+    "copy_url": "Копировать URL",
+    "copied": "Скопировано",
+    "add_to_cursor": "Добавить в Cursor",
+    "cli_note": "Использует локальную сессию multica login — ключ не требуется.",
+    "shown_once_note": "Показывается один раз — скопируйте сейчас или отключите клиент ниже в любой момент.",
+    "empty": "Внешние клиенты ещё не подключены.",
+    "load_failed": "Не удалось загрузить подключённые клиенты. Обновите страницу и повторите попытку.",
+    "all_workspaces": "Все рабочие пространства",
+    "last_used_with_date": "Последнее использование: {{date}}",
+    "last_used_never": "Не использовался",
+    "disconnect": "Отключить",
+    "disconnect_dialog": {
+      "title": "Отключить клиент?",
+      "description": "{{name}} сразу потеряет доступ к Multica MCP.",
+      "cancel": "Отмена",
+      "confirm": "Отключить"
+    },
+    "toast_load_failed": "Не удалось загрузить подключённые клиенты",
+    "toast_connect_failed": "Не удалось подключить клиент",
+    "toast_disconnected": "Клиент отключён",
+    "toast_disconnect_failed": "Не удалось отключить клиент",
+    "connect_description": "Подключение по стандарту MCP OAuth 2.1 — подтвердите доступ в браузере без статических ключей.",
+    "oauth_badge": "OAuth 2.1 · Без ключа",
+    "oauth_hint": {
+      "claude": "Выполните /mcp после добавления — в браузере откроется страница подтверждения Multica.",
+      "codex": "Вставьте в ~/.codex/config.toml и подтвердите вход в браузере.",
+      "cursor": "Нажмите «Добавить в Cursor» или добавьте в mcp.json и подтвердите в браузере.",
+      "claude_ai": "Вставьте этот URL в Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Используйте этот URL в любом MCP-клиенте с поддержкой OAuth 2.1."
+    },
+    "static_fallback_toggle": "Среда без браузера? Использовать статический токен",
+    "static_fallback_note": "Создает статический Bearer-токен для скриптов и неинтерактивных клиентов.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Статический токен"
+    },
+    "views": {
+      "connect": "Подключения",
+      "logs": "Журнал"
+    },
+    "logs": {
+      "filter_label": "Фильтр журнала MCP",
+      "filters": {
+        "all": "Все",
+        "write": "Запись",
+        "failed": "Ошибки"
+      },
+      "client_filter_label": "Фильтр по клиенту",
+      "all_clients": "Все клиенты",
+      "refresh": "Обновить",
+      "retry": "Повторить",
+      "load_more": "Загрузить ещё",
+      "empty": "В этом рабочем пространстве ещё нет вызовов внешнего MCP.",
+      "load_failed": "Не удалось загрузить журнал MCP. Попробуйте снова.",
+      "unknown_client": "Внешний MCP",
+      "focused_comment_notice": "Журнал MCP для комментария #{{id}}",
+      "show_all": "Показать все",
+      "target_comment": "Комментарий",
+      "target_comment_suffix": "· Комментарий",
+      "kind": {
+        "read": "Чтение",
+        "write": "Запись"
+      },
+      "status": {
+        "ok": "Успешно",
+        "error": "Ошибка",
+        "denied": "Отказано"
+      },
+      "detail": {
+        "client": "Клиент и токен",
+        "status": "Статус и длительность",
+        "target": "Объект",
+        "idempotency_key": "Ключ идемпотентности",
+        "error": "Ошибка",
+        "summary": "Сводка",
+        "comment_summary": "Фрагмент комментария"
+      },
+      "tools": {
+        "list_workspaces": "Список пространств",
+        "search": "Поиск",
+        "get_project_context": "Контекст проекта",
+        "list_issues": "Список задач",
+        "get_issue": "Чтение задачи",
+        "list_docs": "Список документов",
+        "get_doc": "Чтение документа",
+        "list_agents_and_squads": "Агенты и команды",
+        "create_issue": "Создание задачи",
+        "update_issue": "Обновление задачи",
+        "add_comment": "Добавление комментария",
+        "create_doc": "Создание документа",
+        "edit_doc": "Редактирование документа"
+      },
+      "duration_ms": "{{ms}} мс"
+    }
   }
 }
