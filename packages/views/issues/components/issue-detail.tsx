@@ -2000,7 +2000,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setFindReveal(request);
     return () => setFindReveal((current) => (current === request ? null : current));
   }, []);
-  const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
   const revealCollapsedCommentBody = useCallback((commentId: string) => {
     if (commentId === descriptionSourceId) {
       revealAutopilotDescription();
@@ -2011,7 +2010,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const find = useInPageFind({
     container: scrollContainerEl,
     contentKey: items.length,
-    enabled: !!issue && !readerOpen,
+    enabled: !!issue,
     onRevealCollapsed: revealCollapsedCommentBody,
     virtual: {
       root: () => virtualTimelineRef.current,
@@ -2025,11 +2024,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     closeFind();
   }, [id, closeFind]);
-  // Close the page FindBar when opening the comment reader so the reader's
-  // scoped Cmd/Ctrl+F does not overwrite or clear the page's shared highlights.
-  useEffect(() => {
-    if (readerOpen) closeFind();
-  }, [readerOpen, closeFind]);
 
   // ID of the trailing process block — ONLY when nothing (comment or active/
   // failed run) follows it.

@@ -982,16 +982,6 @@
       "approx_chars": "~{{value}} симв.",
       "approx_words": "~{{value}} сл."
     },
-    "reader": {
-      "open_button": "Режим чтения",
-      "open_action": "Открыть в режиме чтения",
-      "dialog_label": "Комментарий {{name}} — Режим чтения",
-      "reading_minutes": "~{{minutes}} мин чтения",
-      "go_to_reply": "Ответить",
-      "find_action": "Поиск в комментарии",
-      "locate_action": "Перейти к комментарию",
-      "close_action": "Закрыть"
-    },
     "sending": "Отправка...",
     "retry_send": "Повторить",
     "discard_failed": "Удалить",

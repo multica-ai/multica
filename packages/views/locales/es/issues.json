@@ -906,16 +906,6 @@
       "approx_chars": "~{{value}} caracteres",
       "approx_words": "~{{value}} palabras"
     },
-    "reader": {
-      "open_button": "Modo lectura",
-      "open_action": "Abrir en modo lectura",
-      "dialog_label": "Comentario de {{name}} — Modo lectura",
-      "reading_minutes": "~{{minutes}} min de lectura",
-      "go_to_reply": "Responder",
-      "find_action": "Buscar en el comentario",
-      "locate_action": "Ir al comentario",
-      "close_action": "Cerrar"
-    },
     "sending": "Enviando...",
     "retry_send": "Reintentar",
     "discard_failed": "Descartar",
