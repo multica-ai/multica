@@ -227,3 +227,7 @@ export function useWS() {
   if (!ctx) throw new Error("useWS must be used within WSProvider");
   return ctx;
 }
+
+export function useOptionalWS() {
+  return use(WSContext);
+}

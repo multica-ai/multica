@@ -12,6 +12,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronRight,
   CircleCheck,
   CircleDot,
   Clock,
@@ -21,7 +22,10 @@ import {
   Folder,
   FolderKanban,
   FolderOpen,
+  GripVertical,
+  Info,
   Laptop,
+  Lightbulb,
   MessageSquare,
   Paperclip,
   Pin,
@@ -82,7 +86,7 @@ function Surface({ className, children }: { className?: string; children: ReactN
   return (
     <div
       className={cn(
-        "absolute overflow-hidden rounded-lg bg-surface-raised text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-black/5 dark:ring-white/10",
+        "absolute overflow-hidden rounded-lg bg-surface-raised text-popover-foreground shadow-floating ring-1 ring-black/5 dark:ring-white/10",
         className,
       )}
     >
@@ -95,7 +99,7 @@ function Menu({ className, children }: { className?: string; children: ReactNode
   return (
     <div
       className={cn(
-        "absolute z-10 rounded-lg bg-popover p-1 text-popover-foreground shadow-[var(--menu-shadow)] ring-1 ring-black/5 dark:ring-white/10",
+        "absolute z-10 rounded-lg bg-popover p-1 text-popover-foreground shadow-menu ring-1 ring-black/5 dark:ring-white/10",
         className,
       )}
     >
@@ -232,7 +236,7 @@ function EnvRow({ icon, name, meta, active }: { icon: ReactNode; name: string; m
         <p className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-label font-medium">{name}</span>
           {active ? (
-            <span className="grid size-5 place-items-center rounded-md bg-surface-raised text-muted-foreground shadow-sm ring-1 ring-border">
+            <span className="grid size-5 place-items-center rounded-md bg-surface-raised text-muted-foreground shadow-surface ring-1 ring-border">
               <Ellipsis className="size-3.5" />
             </span>
           ) : (
@@ -431,7 +435,7 @@ function VoiceArt() {
   const { t: tIssues } = useT("issues");
   return (
     <div className="absolute top-[5.75rem] left-6 w-[20.5rem]">
-      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-[var(--floating-shadow)]">
+      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-floating">
         <span className="size-2 shrink-0 rounded-full bg-[#ff5a52]" />
         <span className="flex h-5 items-center gap-[2px]">
           {VOICE_LEVELS.map((level, i) => (
@@ -954,6 +958,42 @@ function PinnedCommentsArt() {
   );
 }
 
+/* ── Block editing: a tip callout, a block handle, and the / menu ──── */
+
+function BlockEditingArt() {
+  const { t } = useT("editor");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[24rem]">
+        <div className="space-y-1.5 pt-2 pr-3.5 pb-8 pl-6">
+          <div className="relative">
+            <GripVertical className="absolute top-[3px] -left-5 size-3.5 text-muted-foreground" />
+            <TextLine words={[44, 58, 32, 50]} />
+          </div>
+          <div className="flex items-center gap-2 rounded-md border border-success/25 bg-success/10 px-2 py-1.5">
+            <Lightbulb className="size-3.5 shrink-0 text-success" />
+            <TextLine words={[52, 36, 60, 28]} />
+          </div>
+          <div className="flex h-5 items-center px-[3px] text-label">
+            /
+            <span className="ml-px h-3.5 w-px bg-foreground" />
+          </div>
+          <div>
+            <TextLine words={[60, 40, 52, 36]} />
+            <TextLine words={[48, 30, 56]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[6.85rem] left-12 w-40">
+        <MenuItem icon={<Info />} active>
+          {t(($) => $.block_menu.blocks.callout)}
+        </MenuItem>
+        <MenuItem icon={<ChevronRight />}>{t(($) => $.block_menu.blocks.toggle)}</MenuItem>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -970,3 +1010,4 @@ export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitc
 export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
 export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
 export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: PinnedCommentsArt };
+export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEditingArt };

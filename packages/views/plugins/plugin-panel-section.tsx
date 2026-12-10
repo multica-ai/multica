@@ -54,7 +54,7 @@ export function PluginPanelSection({ issueId }: { issueId: string }) {
         aria-hidden={!open}
         style={{ visibility: open ? "visible" : "hidden" }}
         className={cn(
-          "grid transition-[grid-template-rows,opacity,visibility] duration-[180ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+          "grid transition-[grid-template-rows,opacity,visibility] duration-[180ms] ease-ui-out motion-reduce:transition-none",
           open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
         )}
       >

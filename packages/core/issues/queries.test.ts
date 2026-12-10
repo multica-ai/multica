@@ -761,11 +761,13 @@ describe("prefetchIssuePage", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const issue = makeIssue(7);
     const getIssue = vi.fn().mockResolvedValue(issue);
+    const listAttachments = vi.fn().mockResolvedValue([]);
     setApiInstance({
       getIssue,
       listTimeline: vi.fn().mockResolvedValue([]),
       listTasksByIssue: vi.fn().mockResolvedValue([]),
       listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
+      listAttachments,
     } as unknown as ApiClient);
 
     await Promise.all([
@@ -777,6 +779,8 @@ describe("prefetchIssuePage", () => {
     expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
     expect(qc.getQueryData(issueKeys.detail(WS_ID, "MUL-7"))).toBe(issue);
     expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toBe(issue);
+    expect(listAttachments).toHaveBeenCalledWith(issue.id);
+    expect(qc.getQueryData(issueKeys.attachments(issue.id))).toEqual([]);
   });
 });
 

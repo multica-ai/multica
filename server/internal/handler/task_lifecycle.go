@@ -273,6 +273,15 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 		return
 	}
 	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+	freshStr := "false"
+	if fresh {
+		freshStr = "true"
+	}
+	h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "task_rerun", map[string]string{
+		"task_id":  uuidToString(task.ID),
+		"agent_id": uuidToString(task.AgentID),
+		"fresh":    freshStr,
+	})
 	resp := taskToResponse(*task, uuidToString(issue.WorkspaceID))
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
 	writeJSON(w, http.StatusAccepted, resp)
@@ -490,6 +499,12 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 			"creator_id":                 uuidToString(prev.CreatorID),
 			"duplicate_of_issue_id":      liveDuplicateMark(updated.Status, updated.DuplicateOfIssueID),
 			"prev_duplicate_of_issue_id": liveDuplicateMark(prev.Status, prev.DuplicateOfIssueID),
+		})
+	} else {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "task_reassigned", map[string]string{
+			"task_id":       uuidToString(res.Task.ID),
+			"from_agent_id": uuidToString(res.CancelledTask.AgentID),
+			"to_agent_id":   uuidToString(res.Task.AgentID),
 		})
 	}
 	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceIDStr, uuidToString(issue.ID), actorType, actorID)

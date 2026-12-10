@@ -4434,10 +4434,10 @@ describe("IssueDetail (shared)", () => {
       );
 
       fireEvent.click(await screen.findByRole("checkbox", { name: "Select TES-11" }));
-      expect(await screen.findByText("1 selected")).toBeInTheDocument();
+      expect(await screen.findByRole("toolbar", { name: "1 selected" })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("checkbox", { name: "Select all sub-issues" }));
-      expect(await screen.findByText("2 selected")).toBeInTheDocument();
+      expect(await screen.findByRole("toolbar", { name: "2 selected" })).toBeInTheDocument();
       expect(screen.getByRole("checkbox", { name: "Select TES-12" })).toBeChecked();
     });
 
@@ -5093,18 +5093,21 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(fold);
     await waitFor(() => expect(container.querySelector('[data-quiet-run-row][data-run-slot-id="quiet-1"]')).not.toBeNull());
 
-    // Header filter: Comments hides process groups; Activity hides comments.
+    // Header filter: Comments hides process groups; Activity replaces full comment cards
+    // with compact single-line timeline rows.
     fireEvent.click(screen.getByRole("tab", { name: /Comments/i }));
     await waitFor(() => expect(container.querySelector("[data-process-group]")).toBeNull());
     expect(screen.getByText("Ready for decision")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
-    await waitFor(() => expect(screen.queryByText("Ready for decision")).not.toBeInTheDocument());
+    await waitFor(() => expect(container.querySelector("#comment-c1")).toBeNull());
     expect(container.querySelector("[data-activity-stream]")).not.toBeNull();
     expect(container.querySelector("[data-process-group]")).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).toHaveTextContent(/commented: Ready for decision/i);
 
     fireEvent.click(screen.getByRole("tab", { name: /^All$/i }));
-    await waitFor(() => expect(screen.getByText("Ready for decision")).toBeInTheDocument());
+    await waitFor(() => expect(container.querySelector("#comment-c1")).not.toBeNull());
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).toBeNull();
   });
 
   it("lets the reader switch timeline filters after a deep link has landed", async () => {
@@ -5122,7 +5125,7 @@ describe("IssueDetail (shared)", () => {
 
     const onHighlightLanded = vi.fn();
     const queryClient = createTestQueryClient();
-    render(
+    const { container } = render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={queryClient}>
           <IssueDetail issueId="issue-1" highlightCommentId="c1" onHighlightLanded={onHighlightLanded} />
@@ -5135,7 +5138,8 @@ describe("IssueDetail (shared)", () => {
     const activityTab = screen.getByRole("tab", { name: /Activity/i });
     fireEvent.click(activityTab);
     await waitFor(() => expect(activityTab).toHaveAttribute("aria-selected", "true"));
-    expect(screen.queryByText("Deep-linked target comment")).not.toBeInTheDocument();
+    expect(container.querySelector("#comment-c1")).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).not.toBeNull();
   });
 
   it("switches out of Activity filter and scrolls when jumping to a pinned comment", async () => {
@@ -5165,6 +5169,47 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
     await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
     await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
+  });
+
+  it("renders more than 3 pinned comments and keeps Pin to top enabled on unpinned comments", async () => {
+    const pinnedEntries: TimelineEntry[] = [1, 2, 3, 4].map((n) => ({
+      type: "comment",
+      id: `c-pinned-${n}`,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: `Pinned decision ${n}`,
+      parent_id: null,
+      pinned_at: `2026-01-18T0${n}:00:00Z`,
+      pinned_by_type: "member",
+      pinned_by_id: "user-1",
+      created_at: `2026-01-17T0${n}:00:00Z`,
+      updated_at: `2026-01-17T0${n}:00:00Z`,
+      comment_type: "comment",
+    }));
+    const unpinnedEntry: TimelineEntry = {
+      type: "comment",
+      id: "c-unpinned-5",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Fifth comment ready to pin",
+      parent_id: null,
+      created_at: "2026-01-17T05:00:00Z",
+      updated_at: "2026-01-17T05:00:00Z",
+      comment_type: "comment",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([...pinnedEntries, unpinnedEntry]);
+
+    renderIssueDetail();
+    const pinnedRegion = await screen.findByRole("region", { name: "Pinned comments" });
+    expect(within(pinnedRegion).getAllByRole("button")).toHaveLength(4);
+    for (let n = 1; n <= 4; n++) {
+      expect(within(pinnedRegion).getByRole("button", { name: new RegExp(`Pinned decision ${n}`) })).toBeInTheDocument();
+    }
+
+    const actionButtons = screen.getAllByRole("button", { name: "Comment actions" });
+    fireEvent.click(actionButtons[actionButtons.length - 1]!);
+    const pinItem = await screen.findByRole("menuitem", { name: "Pin to top" });
+    expect(pinItem).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("switches out of Activity filter and scrolls when jumping to an active run from the header chip", async () => {
@@ -5244,10 +5289,11 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByText(/changed priority/i)).not.toBeInTheDocument();
 
     // Switching to Activity flattens all process events directly without secondary group fold headers,
-    // while keeping the 2 consecutive quiet-only runs aggregated in one collapsible line.
+    // projects comments as compact timeline rows, and keeps 2 consecutive quiet-only runs aggregated.
     fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
     await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
-    expect(screen.queryByText("Milestone discussion")).not.toBeInTheDocument();
+    expect(container.querySelector("#comment-c1")).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).toHaveTextContent(/commented: Milestone discussion/i);
     expect(screen.queryByRole("button", { name: /3 activities/i })).not.toBeInTheDocument();
     expect(screen.getByText(/changed status/i)).toBeInTheDocument();
     expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
@@ -5258,6 +5304,68 @@ describe("IssueDetail (shared)", () => {
     expect(quietFold).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(quietFold);
     await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='q-']")).toHaveLength(2));
+  });
+
+  it("projects comments and replies into Activity timeline, skips deleted/system comments, and jumps back to All on click", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "comment", id: "c-root", actor_type: "member", actor_id: "user-1",
+        content: "**Ship Option A** with [PR #12371](https://example.com/pr/12371)", parent_id: null,
+        created_at: "2026-01-17T00:10:00Z", updated_at: "2026-01-17T00:10:00Z", comment_type: "comment",
+      },
+      {
+        type: "comment", id: "c-reply", actor_type: "agent", actor_id: "agent-1",
+        content: "Implemented and pushed.", parent_id: "c-root",
+        created_at: "2026-01-17T00:20:00Z", updated_at: "2026-01-17T00:20:00Z", comment_type: "comment",
+      },
+      {
+        type: "comment", id: "c-deleted", actor_type: "member", actor_id: "user-1",
+        content: "", parent_id: "c-root", deleted_at: "2026-01-17T00:25:00Z",
+        created_at: "2026-01-17T00:22:00Z", updated_at: "2026-01-17T00:25:00Z", comment_type: "comment",
+      },
+      {
+        type: "comment", id: "c-sys", actor_type: "agent", actor_id: "agent-1",
+        content: "run failed", parent_id: "c-root", source_task_id: "task-fail-1",
+        created_at: "2026-01-17T00:30:00Z", updated_at: "2026-01-17T00:30:00Z", comment_type: "system",
+      },
+    ] as TimelineEntry[]);
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector("#comment-c-root")).not.toBeNull());
+    // All view has zero projected comment rows (no duplication).
+    expect(container.querySelector("[data-activity-comment-id]")).toBeNull();
+
+    // Activity tab count includes process events (1) + live non-system comments (2) = 3.
+    const activityTab = screen.getByRole("tab", { name: /Activity\s*3/i });
+    fireEvent.click(activityTab);
+    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
+
+    const rootRow = container.querySelector('[data-activity-comment-id="c-root"]');
+    const replyRow = container.querySelector('[data-activity-comment-id="c-reply"]');
+    expect(rootRow).toHaveTextContent(/commented: Ship Option A with PR 12371/i);
+    expect(replyRow).toHaveTextContent(/replied: Implemented and pushed\./i);
+    expect(container.querySelector('[data-activity-comment-id="c-deleted"]')).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c-sys"]')).toBeNull();
+
+    // Clicking the compact comment row switches back to All and scrolls to the target comment.
+    scrollToIndexSpy.mockClear();
+    fireEvent.click(rootRow!);
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector("#comment-c-root")).not.toBeNull());
+
+    // Clicking a projected reply row also switches back to All and scrolls to its thread.
+    fireEvent.click(screen.getByRole("tab", { name: /Activity\s*3/i }));
+    await waitFor(() => expect(container.querySelector('[data-activity-comment-id="c-reply"]')).not.toBeNull());
+    scrollToIndexSpy.mockClear();
+    fireEvent.click(container.querySelector('[data-activity-comment-id="c-reply"]')!);
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector("#comment-c-reply")).not.toBeNull());
   });
 
   it("caps long Activity filter streams to the 20 most recent rows with a single top reveal toggle", async () => {
@@ -5291,13 +5399,55 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
     await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
 
-    // Only the latest 20 activities render by default; the oldest 3 hide behind one top button.
-    const revealButton = screen.getByRole("button", { name: /Show 3 more activities/i });
+    // 1 comment + 23 activities = 24 rows; the latest 20 render by default and the oldest 4 hide behind one top button.
+    const revealButton = screen.getByRole("button", { name: /Show 4 more activities/i });
     expect(screen.queryByText(/created this issue/i)).not.toBeInTheDocument();
 
     fireEvent.click(revealButton);
     await waitFor(() => expect(screen.getByText(/created this issue/i)).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
+  });
+
+  it("folds autopilot-generated descriptions by default and expands locally without saving", async () => {
+    const autopilotIssue: Issue = {
+      ...mockIssue,
+      description: "Automated PR patrol SOP.\n\n---\n*Autopilot run triggered at 2026-12-09 09:00 UTC.*",
+      autopilot_origin: {
+        autopilot_id: "ap-42",
+        autopilot_title: "PR risk patrol",
+        trigger_source: "webhook",
+        triggered_at: "2026-12-09T09:00:00Z",
+        webhook_event: "pull_request.opened",
+      },
+    };
+    mockApiObj.getIssue.mockResolvedValue(autopilotIssue);
+
+    const { container } = renderIssueDetail();
+
+    const expandButton = await screen.findByRole("button", { name: "Expand" });
+    const block = container.querySelector('[data-slot="autopilot-description-block"]');
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(screen.getByText("PR risk patrol")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Automation" })).toHaveAttribute(
+      "href",
+      "/test/autopilots/ap-42",
+    );
+
+    fireEvent.click(expandButton);
+    expect(block).toHaveAttribute("data-open", "true");
+    expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+  });
+
+  it("renders regular non-autopilot issues without the autopilot collapse container", async () => {
+    const { container } = renderIssueDetail();
+
+    await screen.findByDisplayValue("Add JWT auth to the backend");
+    expect(container.querySelector('[data-slot="autopilot-description-block"]')).toBeNull();
   });
 
 });

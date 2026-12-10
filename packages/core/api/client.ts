@@ -1082,10 +1082,17 @@ export class ApiClient {
       "PATCH /api/docs/{id}",
     );
   }
-  async moveDoc(id: string, folderId: string | null): Promise<DocSummary> {
+  async moveDoc(
+    id: string,
+    folderId: string | null,
+    visibility?: "workspace" | "private",
+  ): Promise<DocSummary> {
     const raw = await this.fetch<unknown>(`/api/docs/${id}/move`, {
       method: "POST",
-      body: JSON.stringify({ folder_id: folderId }),
+      body: JSON.stringify({
+        folder_id: folderId,
+        ...(visibility ? { visibility } : {}),
+      }),
     });
     const doc = parseWithFallback<DocSummary | null>(
       raw,
@@ -1194,18 +1201,24 @@ export class ApiClient {
     if (!folder) throw new Error("Malformed folder response");
     return folder;
   }
-  createDocFolder({ parentId, title }: CreateDocFolderRequest) {
+  createDocFolder({ parentId, title, visibility }: CreateDocFolderRequest) {
     return this.writeDocFolder("/api/doc-folders", "POST", {
       parent_id: parentId,
       title,
+      ...(visibility ? { visibility } : {}),
     });
   }
   renameDocFolder(id: string, title: string) {
     return this.writeDocFolder(`/api/doc-folders/${id}`, "PATCH", { title });
   }
-  moveDocFolder(id: string, parentId: string | null) {
+  moveDocFolder(
+    id: string,
+    parentId: string | null,
+    visibility?: "workspace" | "private",
+  ) {
     return this.writeDocFolder(`/api/doc-folders/${id}/move`, "POST", {
       parent_id: parentId,
+      ...(visibility ? { visibility } : {}),
     });
   }
   async deleteDocFolder(id: string): Promise<void> {
@@ -1214,10 +1227,12 @@ export class ApiClient {
   async reorderDocTree({
     kind,
     parentId,
+    visibility,
     orderedIds,
   }: {
     kind: "folder" | "doc";
     parentId: string | null;
+    visibility?: "workspace" | "private";
     orderedIds: string[];
   }): Promise<void> {
     await this.fetch("/api/docs/reorder", {
@@ -1225,6 +1240,7 @@ export class ApiClient {
       body: JSON.stringify({
         kind,
         parent_id: parentId,
+        ...(visibility ? { visibility } : {}),
         ordered_ids: orderedIds,
       }),
     });
@@ -1689,6 +1705,23 @@ export class ApiClient {
     });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "PATCH /api/me",
+    });
+  }
+
+  async getMyGitHubConnectURL(options?: { desktop?: boolean }): Promise<GitHubConnectResponse> {
+    const query = options?.desktop ? "?desktop=1" : "";
+    const raw = await this.fetch<unknown>(`/api/me/github/connect${query}`);
+    return parseWithFallback(raw, GitHubConnectResponseSchema, { configured: false }, {
+      endpoint: "GET /api/me/github/connect",
+    });
+  }
+
+  async disconnectMyGitHub(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/github", {
+      method: "DELETE",
+    });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "DELETE /api/me/github",
     });
   }
 
@@ -2296,9 +2329,10 @@ export class ApiClient {
     });
   }
 
-  async listTimeline(issueId: string): Promise<TimelineEntry[]> {
+  async listTimeline(issueId: string, options?: { signal?: AbortSignal }): Promise<TimelineEntry[]> {
     const raw = await this.fetch<unknown>(
       `/api/issues/${issueId}/timeline`,
+      options,
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
@@ -4965,7 +4999,11 @@ export class ApiClient {
   // it we would be treated as a pre-#5219 client and get the legacy behaviour.
   async cancelTaskById(
     taskId: string,
-    options?: { queuedAction?: "edit" | "remove"; sessionId?: string },
+    options?: {
+      queuedAction?: "edit" | "remove";
+      sessionId?: string;
+      workspace?: WorkspaceScope;
+    },
   ): Promise<CancelTaskResponse> {
     const params = new URLSearchParams();
     if (options?.queuedAction) {
@@ -4977,7 +5015,10 @@ export class ApiClient {
     const query = params.size > 0 ? `?${params}` : "";
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/cancel${query}`, {
       method: "POST",
-      headers: { "X-Client-Capabilities": CHAT_DRAFT_RESTORE_CAPABILITY },
+      headers: {
+        ...workspaceHeader(options?.workspace),
+        "X-Client-Capabilities": CHAT_DRAFT_RESTORE_CAPABILITY,
+      },
     });
     return parseWithFallback(raw, CancelTaskResponseSchema, EMPTY_CANCEL_TASK_RESPONSE, {
       endpoint: "POST /api/tasks/{taskId}/cancel",
@@ -6342,11 +6383,21 @@ export class ApiClient {
   }
 
   /** Starts connecting an account; the browser is sent to the returned URL
-   * and comes back to `returnTo` (an app path) when given. */
-  async connectApp(scope: AppAccountScope, toolkitSlug: string, returnTo?: string): Promise<ComposioConnectInitResponse> {
+   * and comes back to `returnTo` (an app path) when given. When `options.desktop`
+   * is true, the callback hands off back to Desktop instead of the web app. */
+  async connectApp(
+    scope: AppAccountScope,
+    toolkitSlug: string,
+    returnTo?: string,
+    options?: { desktop?: boolean },
+  ): Promise<ComposioConnectInitResponse> {
     const raw = await this.fetch<unknown>(`/api/apps/${scope}/connect`, {
       method: "POST",
-      body: JSON.stringify({ toolkit_slug: toolkitSlug, ...(returnTo ? { return_to: returnTo } : {}) }),
+      body: JSON.stringify({
+        toolkit_slug: toolkitSlug,
+        ...(returnTo ? { return_to: returnTo } : {}),
+        ...(options?.desktop ? { desktop: true } : {}),
+      }),
     });
     const endpoint = `POST /api/apps/${scope}/connect`;
     const parsed = parseWithFallback<ComposioConnectInitResponse | null>(raw, AppConnectInitSchema, null, { endpoint });

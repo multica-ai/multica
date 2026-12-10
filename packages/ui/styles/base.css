@@ -37,6 +37,27 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
+/* Z-index layer tokens from packages/ui/styles/tokens.css. */
+@utility z-sticky {
+  z-index: var(--z-sticky);
+}
+
+@utility z-chrome {
+  z-index: var(--z-chrome);
+}
+
+@utility z-overlay {
+  z-index: var(--z-overlay);
+}
+
+@utility z-popover {
+  z-index: var(--z-popover);
+}
+
+@utility z-devtools {
+  z-index: var(--z-devtools);
+}
+
 /* The 6px ::-webkit-scrollbar below is ignored by Chromium (Chrome 121+, so
  * every Electron build we ship) on any element whose scrollbar-width or
  * scrollbar-color is set, which the base layer does for all elements; with
@@ -246,6 +267,28 @@
   .animate-chat-enter-next,
   .animate-chat-enter-prev,
   .animate-chat-enter-fade {
+    animation: none;
+  }
+}
+
+/* AI streaming text reveal: newly appended top-level markdown blocks ease in
+ * gently instead of popping in abruptly while a task streams. Existing blocks
+ * keep their DOM identity so text selection is untouched. */
+@keyframes streaming-block-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+  animation: streaming-block-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
     animation: none;
   }
 }
@@ -703,4 +746,8 @@ html[data-resizing] [data-right-sidebar-panel] {
 }
 ::highlight(doc-comment-active) {
   background-color: color-mix(in oklch, var(--warning) 42%, transparent);
+}
+/* Persistent selection tint while the inline Create Issue popover owns focus. */
+::highlight(doc-create-issue) {
+  background-color: color-mix(in oklch, var(--brand) 18%, transparent);
 }

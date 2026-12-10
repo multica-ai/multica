@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -392,6 +393,18 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create workspace")
 		return
 	}
+	// New workspaces default to Managed Bot Git identity; existing workspaces
+	// without this key retain host compatibility mode until opted in (MUL-10855).
+	updatedWS, err := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
+		ID:       ws.ID,
+		Settings: []byte(`{"agent_git_identity_mode":"bot"}`),
+	})
+	if err != nil {
+		slog.Warn("initialize workspace default settings failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create workspace")
+		return
+	}
+	ws = updatedWS
 
 	_, err = qtx.CreateMember(r.Context(), db.CreateMemberParams{
 		WorkspaceID: ws.ID,
@@ -450,8 +463,9 @@ type UpdateWorkspaceRequest struct {
 }
 
 type workspaceRepoRef struct {
-	URL         string `json:"url"`
-	Description string `json:"description,omitempty"`
+	URL         string   `json:"url"`
+	Description string   `json:"description,omitempty"`
+	SparsePaths []string `json:"sparse_paths,omitempty"`
 }
 
 func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
@@ -476,6 +490,11 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 		if !isValidGitRepoURL(repo.URL) {
 			return nil, fmt.Errorf("repos[%d]: url must be a valid http(s) or ssh git URL", i)
 		}
+		sparsePaths, err := util.NormalizeSparsePaths(repo.SparsePaths)
+		if err != nil {
+			return nil, fmt.Errorf("repos[%d]: %w", i, err)
+		}
+		repo.SparsePaths = sparsePaths
 		if _, ok := seen[repo.URL]; ok {
 			continue
 		}
@@ -522,6 +541,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Settings != nil {
 		if incoming, ok := req.Settings.(map[string]any); ok {
+			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			// Only an old client's flip of the retired PR switch needs the
 			// stored value; see reconcilePRMergeSettings.
 			var stored map[string]any
@@ -1106,7 +1129,8 @@ const workspaceDeleteVerifyPasses = 3
 //
 // Shape, and why:
 //
-//   - One owner key per query. agent_task_queue has no workspace_id and all three
+//   - One owner key per task page or index probe. agent_task_queue has no
+//     workspace_id and all three
 //     ownership paths must stay (nothing enforces that a task's agent, runtime and
 //     issue share a workspace), but combining them in one statement — as the
 //     previous three-way OR, as a UNION of joins, or as `= ANY(array)` over a
@@ -1136,7 +1160,17 @@ func deleteWorkspaceTasks(ctx context.Context, qtx *db.Queries, workspaceID pgty
 			return fmt.Errorf("list workspace %ss: %w", kind.label, err)
 		}
 		for len(owners) > 0 {
-			for _, ownerID := range owners {
+			candidates := owners
+			if kind.label == "issue" {
+				// Workspaces can have many issues with no tasks, especially
+				// after the agent-path bulk purge. Screen those owners in
+				// one bounded database round trip rather than one per issue.
+				candidates, err = qtx.ListIssueOwnersWithTasks(ctx, owners)
+				if err != nil {
+					return fmt.Errorf("list issues with tasks: %w", err)
+				}
+			}
+			for _, ownerID := range candidates {
 				taskFirstPage := func(ctx context.Context, owner pgtype.UUID, limit int32) ([]pgtype.UUID, error) {
 					return kind.taskFirstPage(ctx, qtx, owner, limit)
 				}

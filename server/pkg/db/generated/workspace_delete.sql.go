@@ -345,6 +345,9 @@ deleted_child_events AS (
 deleted_unread AS (
  DELETE FROM issue_unread WHERE workspace_id=$1
 ),
+deleted_notify_cursors AS (
+ DELETE FROM issue_notify_cursor WHERE workspace_id=$1
+),
 deleted_description_collab_state AS (
  DELETE FROM issue_description_collab_state WHERE workspace_id=$1
 ),
@@ -832,6 +835,39 @@ WHERE parent_task_id = ANY($1::uuid[])
 func (q *Queries) DetachTaskBatchReferences(ctx context.Context, taskIds []pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, detachTaskBatchReferences, taskIds)
 	return err
+}
+
+const listIssueOwnersWithTasks = `-- name: ListIssueOwnersWithTasks :many
+SELECT owner.id::uuid AS id
+FROM unnest($1::uuid[]) AS owner(id)
+CROSS JOIN LATERAL (
+    SELECT 1 FROM agent_task_queue WHERE issue_id = owner.id LIMIT 1
+) AS task
+ORDER BY owner.id
+`
+
+// Screen a bounded, already-fenced owner page on the server. The lateral
+// limit keeps each probe a single issue_id lookup instead of estimating a
+// join over all tasks. This is a hint only: the sweep still rechecks and locks
+// tasks before deletion, so a task that moved away is never deleted here.
+func (q *Queries) ListIssueOwnersWithTasks(ctx context.Context, issueIds []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listIssueOwnersWithTasks, issueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTaskIDsByAgentFirstPage = `-- name: ListTaskIDsByAgentFirstPage :many

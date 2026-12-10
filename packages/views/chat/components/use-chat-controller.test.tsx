@@ -558,6 +558,75 @@ describe("useChatController project context", () => {
   });
 });
 
+describe("useChatController slash skills", () => {
+  const plannerSkill = { id: "plan", name: "plan", description: "" };
+  const reviewSkill = { id: "review-patch", name: "review-patch", description: "" };
+  const pausedSkill = { id: "paused", name: "paused", description: "", enabled: false };
+  const planner = { ...agentA, skills: [plannerSkill] } as Agent;
+  const reviewer = { ...agentB, skills: [reviewSkill, pausedSkill] } as Agent;
+  const reviewSession = makeSession({ id: "review-session", agent_id: reviewer.id });
+
+  afterEach(() => {
+    invokableAgentIds.current = null;
+  });
+
+  function render(
+    activeSessionId: string | null,
+    sessions: ChatSession[],
+    agents: Agent[],
+    // By default the stored preference still points at the other agent, the
+    // way opening an older chat by its link leaves it.
+    selectedAgentId: string | null = planner.id,
+  ) {
+    h.store.activeSessionId = activeSessionId;
+    h.store.selectedAgentId = selectedAgentId;
+    h.store.selectedProjectId = null;
+    h.sessions = sessions;
+    h.agents = agents;
+    h.projects = [];
+    h.pendingTask = null;
+    return renderHook(() => useChatController()).result;
+  }
+
+  it("lists the open chat's agent skills, not the stored preference's", () => {
+    const result = render(reviewSession.id, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
+  });
+
+  it("stays empty while the open chat's session row has not loaded", () => {
+    const result = render(reviewSession.id, [], [planner, reviewer]);
+    expect(result.current.activeAgent?.id).toBe(planner.id);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty while the agent list has not loaded", () => {
+    const result = render(reviewSession.id, [reviewSession], []);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty when the open chat's agent is archived", () => {
+    const archived = { ...reviewer, archived_at: "2026-12-01T00:00:00Z" } as Agent;
+    const result = render(reviewSession.id, [reviewSession], [planner, archived]);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty when the open chat's agent can no longer be invoked", () => {
+    invokableAgentIds.current = [planner.id];
+    const result = render(reviewSession.id, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("lists the selected agent's skills for a new chat", () => {
+    const result = render(null, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([plannerSkill]);
+  });
+
+  it("falls back to the first available agent for a new chat without a preference", () => {
+    const result = render(null, [], [reviewer, planner], null);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
+  });
+});
+
 describe("useChatController message loading", () => {
   it("does not load the open session's messages while its surface is hidden", () => {
     h.store.activeSessionId = "session-1";

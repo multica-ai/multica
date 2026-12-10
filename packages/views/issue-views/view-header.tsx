@@ -680,11 +680,15 @@ function ViewSetupBar({
   return (
     <div
       data-testid="view-setup-bar"
-      className="mx-4 my-2 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5"
+      className="relative mx-4 my-2 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5"
     >
       {filterMenu}
       {chips.length > 0 ? (
-        chips.map((chip) => <ChipSpan key={chip.key} chip={chip} />)
+        <AnimatePresence initial={false} mode="popLayout">
+          {chips.map((chip) => (
+            <ChipSpan key={chip.key} chip={chip} />
+          ))}
+        </AnimatePresence>
       ) : (
         <span className="px-1 text-caption text-muted-foreground">{t(($) => $.views.setup_hint)}</span>
       )}

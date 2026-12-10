@@ -36,7 +36,9 @@
       "add_seats": "Añadir puestos",
       "cancel": "Cancelar",
       "continue_to_stripe": "Continuar a Stripe",
-      "check_status": "Comprobar estado"
+      "check_status": "Comprobar estado",
+      "billing_and_invoices": "Facturación y facturas",
+      "compare_plans": "Comparar planes"
     },
     "errors": {
       "action_title": "La acción de facturación falló",
@@ -94,7 +96,11 @@
       "plan_change_confirming": "Cambiando a {{plan}}. Esperando la confirmación de Stripe; hasta entonces no se pueden cambiar los puestos ni el plan.",
       "plan_change_unresolved": "No se ha podido confirmar el cambio a {{plan}}. Contacta con soporte para resolverlo; hasta entonces no se pueden cambiar los puestos ni el plan.",
       "plan_change_state_confirming": "Confirmando",
-      "plan_change_state_unresolved": "Requiere soporte"
+      "plan_change_state_unresolved": "Requiere soporte",
+      "title_with_seats": "Suscripción y puestos",
+      "renews_on": "Renueva el {{date}}",
+      "ends_on": "Finaliza el {{date}}",
+      "dashboard_history_meta": "Historial de analítica: {{days}} días"
     },
     "upgrade": {
       "title": "Actualizar",
@@ -129,7 +135,7 @@
     "management": {
       "title": "Gestión de la suscripción",
       "description": "Métodos de pago, facturas y cancelación.",
-      "portal": "Portal de facturación de Stripe",
+      "portal": "Facturación y facturas",
       "portal_unavailable": "No hay ningún portal de facturación de Stripe disponible para este espacio de trabajo."
     },
     "limits": {
@@ -165,7 +171,10 @@
       "addon_buy": "Comprar · {{price}} / {{runs}} ejecuciones",
       "addon_buy_fallback": "Comprar más ejecuciones",
       "dashboard_history": "Historial de analítica",
-      "dashboard_history_days": "Últimos {{days}} días"
+      "dashboard_history_days": "Últimos {{days}} días",
+      "app_calls_by_member_toggle": "Por miembro ({{count}})",
+      "app_calls_total": "{{total}} en total",
+      "addon_buy_compact": "Comprar · {{price}}"
     },
     "seats": {
       "title": "Puestos",
@@ -192,7 +201,11 @@
       "members_over_capacity_description": "Este espacio de trabajo tiene {{actual}} miembros pero solo {{purchased}} puestos comprados. Añade suficientes puestos o quita miembros antes de enviar más invitaciones.",
       "occupancy_over_capacity_description": "Este espacio de trabajo ocupa {{occupied}} de {{purchased}} puestos comprados ({{members}} miembros y {{reserved}} invitaciones pendientes). Añade puestos, quita un miembro o revoca una invitación pendiente antes de invitar a otra persona.",
       "updated": "Compra de puestos enviada",
-      "available_help": "Cómo se calculan los puestos disponibles"
+      "available_help": "Cómo se calculan los puestos disponibles",
+      "agents_free": "Los agentes no ocupan puestos.",
+      "occupied_summary": "{{occupied}} / {{purchased}} usados",
+      "pending_short": "{{count}} pendientes",
+      "available_short": "{{count}} disponibles"
     },
     "seat_purchase": {
       "title": "Añadir puestos",
@@ -267,6 +280,12 @@
       "role_member": "miembro",
       "send": "Enviar invitación",
       "discard": "Descartar"
+    },
+    "compare": {
+      "title": "Comparar planes",
+      "description": "Los agentes y entornos de ejecución son ilimitados en todos los planes y no ocupan puestos.",
+      "current_badge": "Plan actual",
+      "active_plan": "Plan actual"
     }
   },
   "return_page": {
@@ -366,7 +385,8 @@
       "guests": {
         "name": "Invitados",
         "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Pro o Business."
-      }
+      },
+      "toggle": "¿Qué ocurre al finalizar la prueba?"
     }
   },
   "launch": {

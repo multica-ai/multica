@@ -1,9 +1,10 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Clock, FileText, Layers, Loader2, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
+import { Clock, FileText, Layers, Loader2, Lock, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
+import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
@@ -107,7 +108,10 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
                 data-type="page"
                 key={page.key}
                 value={`page:${page.key}`}
-                onSelect={() => palette.navigate(p[page.key]())}
+                onSelect={() => {
+                  useCommandFrecencyStore.getState().recordUse(`page:${page.key}`);
+                  palette.navigate(p[page.key]());
+                }}
                 className={ROW_CLASS}
               >
                 <PageIcon className={ROW_ICON_CLASS} />
@@ -353,19 +357,33 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
       score: objects.docs[0]!.score,
       node: (
         <PaletteGroup key="docs" heading={t(($) => $.groups.docs)}>
-          {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => (
-            <ObjectRow
-              key={doc.id}
-              disabled={stale}
-              value={`doc:${doc.id}`}
-              icon={<FileText className={ROW_ICON_CLASS} />}
-              title={doc.title || t(($) => $.untitled_doc)}
-              query={query}
-              // A content hit says why it matched; a title hit says where it lives.
-              detail={snippet ? stripMentionMarkdown(snippet) : (folder ?? undefined)}
-              onSelect={() => palette.navigate(p.docDetail(doc.id))}
-            />
-          ))}
+          {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => {
+            const isPrivate = doc.visibility === "private";
+            const textDetail = snippet ? stripMentionMarkdown(snippet) : (folder ?? undefined);
+            return (
+              <ObjectRow
+                key={doc.id}
+                disabled={stale}
+                value={`doc:${doc.id}`}
+                prefetchDocId={doc.id}
+                icon={<FileText className={ROW_ICON_CLASS} />}
+                title={doc.title || t(($) => $.untitled_doc)}
+                query={query}
+                // A content hit says why it matched; a title hit says where it lives.
+                detail={
+                  isPrivate ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Lock className="size-3 shrink-0 text-faint-foreground" />
+                      {textDetail ? <span className="truncate">{textDetail}</span> : null}
+                    </span>
+                  ) : (
+                    textDetail
+                  )
+                }
+                onSelect={() => palette.navigate(p.docDetail(doc.id))}
+              />
+            );
+          })}
         </PaletteGroup>
       ),
     });
@@ -518,7 +536,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
   const { t } = useT("search");
   const palette = usePalette();
   return (
-    <div className="px-2 py-1">
+    <div className="px-1.5 py-1">
       <CommandPrimitive.Item
         data-mc="palette-item"
         data-type="command"
@@ -533,7 +551,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
         }}
         className={ROW_CLASS}
       >
-        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand")} />
+        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand group-data-selected/row:text-brand")} />
         <span className="min-w-0 flex-1 truncate">{t(($) => $.delegate.row, { prompt: seed.prompt })}</span>
         <RowHint>{t(($) => $.delegate.hint)}</RowHint>
       </CommandPrimitive.Item>
@@ -544,7 +562,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
 function LoadingRow() {
   return (
     <div className="flex items-center justify-center py-10">
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      <Loader2 className="size-5 animate-spin motion-reduce:animate-none text-muted-foreground" />
     </div>
   );
 }
@@ -733,7 +751,9 @@ function AssignActionRow({
 function EmptyState({ model }: { model: RootModel }) {
   const { t } = useT("search");
   const palette = usePalette();
+  const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
+  const setActiveView = useActiveIssueViewStore((s) => s.setActive);
 
   if (model.scope !== "all") {
     return (
@@ -835,6 +855,47 @@ function EmptyState({ model }: { model: RootModel }) {
                     onSelect={() => palette.navigate(p.autopilotDetail(item.id))}
                   />
                 );
+              case "doc":
+                return (
+                  <ObjectRow
+                    key={`doc:${item.id}`}
+                    value={`recent-doc:${item.id}`}
+                    prefetchDocId={item.id}
+                    icon={<FileText className={ROW_ICON_CLASS} />}
+                    title={item.doc.title || t(($) => $.untitled_doc)}
+                    query=""
+                    typeLabel={t(($) => $.types.doc)}
+                    onSelect={() => palette.navigate(p.docDetail(item.id))}
+                  />
+                );
+              case "chat":
+                return (
+                  <ObjectRow
+                    key={`chat:${item.id}`}
+                    value={`recent-chat:${item.id}`}
+                    icon={<MessageSquare className={ROW_ICON_CLASS} />}
+                    title={item.session.title}
+                    query=""
+                    typeLabel={t(($) => $.types.chat)}
+                    onSelect={() => palette.navigate(p.chatSession(item.id))}
+                  />
+                );
+              case "view": {
+                const target = issueViewTarget(wsId, item.view, p);
+                return (
+                  <ObjectRow
+                    key={`view:${item.id}`}
+                    value={`recent-view:${item.id}`}
+                    icon={<Layers className={ROW_ICON_CLASS} />}
+                    title={item.view.name}
+                    query=""
+                    typeLabel={t(($) => $.types.view)}
+                    onSelect={() =>
+                      palette.navigate(target.href, () => setActiveView(target.containerKey, item.view.id))
+                    }
+                  />
+                );
+              }
             }
           })}
         </PaletteGroup>

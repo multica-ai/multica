@@ -153,6 +153,18 @@ ORDER BY id
 LIMIT $3
 FOR UPDATE;
 
+-- name: ListIssueOwnersWithTasks :many
+-- Screen a bounded, already-fenced owner page on the server. The lateral
+-- limit keeps each probe a single issue_id lookup instead of estimating a
+-- join over all tasks. This is a hint only: the sweep still rechecks and locks
+-- tasks before deletion, so a task that moved away is never deleted here.
+SELECT owner.id::uuid AS id
+FROM unnest(@issue_ids::uuid[]) AS owner(id)
+CROSS JOIN LATERAL (
+    SELECT 1 FROM agent_task_queue WHERE issue_id = owner.id LIMIT 1
+) AS task
+ORDER BY owner.id;
+
 -- name: ListTaskIDsByIssueFirstPage :many
 -- First page of the same walk; see ListWorkspaceAgentIDFirstPage for why this is
 -- a separate query rather than a zero-uuid cursor, and ListTaskIDsByAgentPage for
@@ -652,6 +664,9 @@ deleted_child_events AS (
 ),
 deleted_unread AS (
  DELETE FROM issue_unread WHERE workspace_id=$1
+),
+deleted_notify_cursors AS (
+ DELETE FROM issue_notify_cursor WHERE workspace_id=$1
 ),
 deleted_description_collab_state AS (
  DELETE FROM issue_description_collab_state WHERE workspace_id=$1

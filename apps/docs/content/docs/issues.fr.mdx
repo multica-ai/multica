@@ -23,6 +23,8 @@ Une tâche est l'unité de base de Multica pour organiser le travail : une fonct
 | **Activité et journal d'exécution** | Commentaires, changements de statut, exécutions et résultats renvoyés par les agents. |
 | **Livrables** | Fichiers envoyés dans les commentaires ; un même fichier renvoyé devient une nouvelle version. |
 
+La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création manuelle.
+
 ![Détail d'une tâche : description, discussion, propriétés à droite et journal d'exécution](/images/docs/quickstart-run-result.webp)
 
 ## Créer une tâche
@@ -189,6 +191,8 @@ Si certaines tâches refusent une modification, les autres sont quand même mise
 - Si la sélection couvre plusieurs projets, le menu des statuts ne propose que ceux que tous les workflows concernés autorisent. Une tâche qui n'accepte pas la modification garde sa valeur, les autres sont mises à jour.
 - Un changement de statut groupé s'applique directement. Les tâches assignées à un agent qui quittent `backlog` démarrent normalement une exécution.
 - Une assignation groupée à un agent ou à un squad demande d'abord de confirmer les exécutions qui vont démarrer ; si toutes les tâches sélectionnées sont en `backlog`, elle s'applique directement.
+
+Les modifications réversibles sur une tâche (statut, responsable, priorité, projet), les déplacements par glisser-déposer dans les listes et tableaux ainsi que les modifications groupées d'attributs affichent une notification **Annuler** pendant 8 secondes. Hors champ de saisie et fenêtre, appuyer sur `⌘Z` (`Ctrl+Z` sous Windows et Linux) ou `Z` annule aussi le dernier changement sans lancer d'agent.
 
 ## Relations [#relations]
 

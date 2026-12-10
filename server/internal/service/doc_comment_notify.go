@@ -58,6 +58,11 @@ func NotifyDocComment(ctx context.Context, q *db.Queries, bus *events.Bus, doc d
 		if err != nil {
 			return
 		}
+		// Private docs never notify anyone other than their owner, even if a
+		// comment @mentions another member.
+		if doc.Visibility == "private" && (!doc.OwnerID.Valid || recipientUUID != doc.OwnerID) {
+			return
+		}
 		// Docs are closed to guests (and to anyone outside the workspace), so
 		// a notification carrying the doc's title and text must not reach them.
 		member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{

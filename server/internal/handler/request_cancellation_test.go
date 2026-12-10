@@ -223,15 +223,21 @@ func TestSearchIndexRequestCancellation(t *testing.T) {
 }
 
 func TestSearchIndexCancellationWhileWaitingForSlot(t *testing.T) {
-	previous := searchIndexBootstrapSlots
-	searchIndexBootstrapSlots = make(chan struct{}, 1)
+	cursor := searchIndexManifest(t, testWorkspaceID).Cursor
+	previousBootstrap, previousChanges := searchIndexBootstrapSlots, searchIndexChangesSlots
+	searchIndexBootstrapSlots, searchIndexChangesSlots = make(chan struct{}, 1), make(chan struct{}, 1)
 	searchIndexBootstrapSlots <- struct{}{}
-	t.Cleanup(func() { searchIndexBootstrapSlots = previous })
+	searchIndexChangesSlots <- struct{}{}
+	t.Cleanup(func() { searchIndexBootstrapSlots, searchIndexChangesSlots = previousBootstrap, previousChanges })
 	for _, call := range []http.HandlerFunc{testHandler.GetSearchIndexManifest, testHandler.GetSearchIndexSnapshot} {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		assertRequestCancellationStatus(t, call, newRequest(http.MethodGet, "/search-index", nil).WithContext(ctx), 499)
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := newRequest(http.MethodPost, "/search-index/changes", map[string]any{"cursor": cursor})
+	assertRequestCancellationStatus(t, testHandler.ListSearchIndexChanges, req.WithContext(ctx), 499)
 }
 
 type cancellationLocalSkillStore struct {

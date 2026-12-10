@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "來源包含 {{count}} 個附件，上限為 100 個。",
     "error_attachment_size_limit": "來源附件合計 {{size}} 位元組，上限為 500 MiB。"
   },
+  "autopilot_origin": {
+    "triggered_by": "由自動化 {{name}} 觸發",
+    "triggered_by_unknown": "由自動化觸發",
+    "source_schedule": "排程",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 字",
+    "includes_webhook_payload": "含 Webhook 負載",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "收合"
+  },
   "revision": {
     "conflict": "任務或評論已發生變化。已重新整理到最新版本，請比較後重新儲存。",
     "compare_title": "標題存在併發修改，請比較兩個版本。",
@@ -649,6 +662,7 @@
   },
   "timeline": {
     "loading": "載入中…",
+    "load_failed": "無法載入動態。",
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 則新評論",
     "quiet_runs_other": "執行了 {{count}} 次，皆未發表評論",
@@ -656,7 +670,7 @@
     "filter_label": "篩選時間軸",
     "filter_all": "全部",
     "filter_comments": "僅留言",
-    "filter_activity": "系統動態",
+    "filter_activity": "動態",
     "quiet_run_single": "完成了靜默執行（無留言）",
     "quiet_runs_summary_other": "含 {{count}} 次靜默執行"
   },
@@ -731,7 +745,47 @@
     "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束",
     "summary_status_to": "狀態改為 {{status}}",
     "summary_handed_off": "交給了 {{name}}",
-    "summary_assigned_to": "指派給 {{name}}"
+    "summary_assigned_to": "指派給 {{name}}",
+    "project_moved": "將任務移入專案 {{name}}",
+    "project_removed_from": "將任務移出專案 {{name}}",
+    "project_removed": "移出了專案",
+    "project_changed": "更改了所屬專案",
+    "label_added": "新增了標籤 {{name}}",
+    "label_added_generic": "新增了標籤",
+    "label_removed": "移除了標籤 {{name}}",
+    "label_removed_generic": "移除了標籤",
+    "parent_set": "將父任務設為 {{identifier}}",
+    "parent_removed_from": "移除了父任務 {{identifier}}",
+    "parent_removed": "移除了父任務",
+    "parent_changed": "更改了父任務",
+    "stage_set": "移至第 {{stage}} 階段",
+    "stage_removed": "移出了階段",
+    "blocker_added": "新增了阻塞任務 {{identifier}}",
+    "blocker_added_hidden": "新增了阻塞任務",
+    "blocker_removed": "移除了阻塞任務 {{identifier}}",
+    "blocker_removed_hidden": "移除了阻塞任務",
+    "pr_linked": "關聯了 PR {{pr}}",
+    "pr_unlinked": "取消關聯了 PR {{pr}}",
+    "property_set": "將 {{name}} 設為 {{value}}",
+    "property_cleared": "清除了 {{name}}",
+    "property_updated": "更新了 {{name}}",
+    "property_value_checked": "已勾選",
+    "property_value_unchecked": "未勾選",
+    "task_cancelled_agent": "停止了 {{name}} 的執行",
+    "task_cancelled": "停止了執行",
+    "task_rerun_agent": "重新執行了 {{name}}",
+    "task_rerun": "觸發了重新執行",
+    "task_reassigned": "將排隊中的執行從 {{from}} 切換至 {{to}}",
+    "wakeup_enabled": "啟用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
+    "wakeup_enabled_scheduled": "為 {{agent}} 啟用了喚醒規則：{{condition}}",
+    "wakeup_disabled": "停用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
+    "wakeup_disabled_scheduled": "為 {{agent}} 停用了喚醒規則：{{condition}}",
+    "wakeup_deleted": "刪除了喚醒規則：{{condition}} · 喚醒 {{agent}}",
+    "wakeup_deleted_scheduled": "為 {{agent}} 刪除了喚醒規則：{{condition}}",
+    "commented": "發表了評論",
+    "commented_preview": "評論了：{{preview}}",
+    "replied": "回覆了評論",
+    "replied_preview": "回覆了：{{preview}}"
   },
   "comment": {
     "add_reaction": "新增表情回應",
@@ -813,16 +867,14 @@
     "pin": {
       "pin_action": "置頂",
       "unpin_action": "取消置頂",
-      "limit_action": "最多置頂 {{max}} 則",
       "pinned_marker": "已置頂",
       "pinned_by": "由 {{name}} 置頂",
       "list_label": "置頂留言",
-      "limit_reached": "每個 Issue 最多置頂 {{max}} 則留言，請先取消一則。",
       "pin_failed": "置頂失敗",
       "unpin_failed": "取消置頂失敗"
     },
     "recipient_steer": "插話到當前執行",
-    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",
+    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。",
     "recipient_after_run": "本輪結束後開始",
     "recipient_after_run_desc": "不打斷當前執行，結束後作為新一輪處理。",
     "recipient_restart": "停止並重新開始",
@@ -833,7 +885,6 @@
     "recipient_state_starting": "正在啟動",
     "recipient_state_queued": "排隊中",
     "recipient_count_other": "{{count}} 個 AI 代理會收到",
-    "steer_attachment_notice": "進行中的執行僅支援追加文字；附帶檔案的訊息會在執行結束後處理。",
     "restart_send": "停止併傳送",
     "restart_failed": "沒能停止當前執行，訊息還沒有傳送。",
     "reply_action": "回覆",
@@ -857,7 +908,10 @@
       "find_action": "內文搜尋",
       "locate_action": "定位到評論",
       "close_action": "關閉"
-    }
+    },
+    "sending": "傳送中...",
+    "retry_send": "重試",
+    "discard_failed": "捨棄"
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",
@@ -2131,5 +2185,15 @@
     "marker_notify": "阻塞結束後通知 {{name}}。",
     "marker_unavailable": "{{name}} 目前無法執行，阻塞結束後不會自動開始。",
     "marker_unassigned": "未指派負責人，阻塞結束後不會自動開始。"
+  },
+  "undo": {
+    "action": "復原",
+    "failed": "復原失敗",
+    "status_updated": "狀態已更新",
+    "assignee_updated": "負責人已更新",
+    "priority_updated": "優先順序已更新",
+    "project_updated": "專案已更新",
+    "issue_moved": "任務已移動",
+    "issue_updated": "任務已更新"
   }
 }
