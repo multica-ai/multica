@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countIssueLinkedGitHubPRs = `-- name: CountIssueLinkedGitHubPRs :one
+SELECT count(*)::bigint AS linked
+FROM github_pull_request pr
+JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE installation_id = $1 AND repo_owner = $2 AND repo_name = $3 AND pr_number = $4
+`
+
+type CountIssueLinkedGitHubPRsParams struct {
+	InstallationID int64  `json:"installation_id"`
+	RepoOwner      string `json:"repo_owner"`
+	RepoName       string `json:"repo_name"`
+	PrNumber       int32  `json:"pr_number"`
+}
+
+// Gate for the outbound snapshot pipeline: only PRs linked to at least one
+// issue ever render a snapshot card, so the pipeline refreshes only those.
+// The same address can map to several per-workspace rows; a link in any of
+// them is enough to justify the single address-scoped fetch.
+func (q *Queries) CountIssueLinkedGitHubPRs(ctx context.Context, arg CountIssueLinkedGitHubPRsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countIssueLinkedGitHubPRs,
+		arg.InstallationID,
+		arg.RepoOwner,
+		arg.RepoName,
+		arg.PrNumber,
+	)
+	var linked int64
+	err := row.Scan(&linked)
+	return linked, err
+}
+
 const deleteGitHubPRCheckRuns = `-- name: DeleteGitHubPRCheckRuns :exec
 DELETE FROM github_pull_request_check_run WHERE pr_id = $1
 `
@@ -506,6 +536,11 @@ WITH candidates AS (
     SELECT installation_id, repo_owner, repo_name, pr_number
     FROM github_pull_request AS pr
     WHERE state IN ('open', 'draft')
+      AND EXISTS (
+          SELECT 1
+          FROM issue_pull_request AS ipr
+          WHERE ipr.pull_request_id = pr.id
+      )
       AND (
           snapshot_fetched_at IS NULL
           OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
@@ -556,11 +591,12 @@ type ListStaleUndecidedGitHubPRsRow struct {
 	PrNumber       int32  `json:"pr_number"`
 }
 
-// TTL / safety-net sweep source. Returns distinct addresses of open/draft PRs
-// whose snapshot is missing for the current head (never fetched or head_sha
-// advanced past snapshot_head_sha) or both stale and undecided. A decided
-// snapshot for the current head leaves the periodic refresh set; later webhook,
-// watched-wakeup, or view activity can still refresh it.
+// TTL / safety-net sweep source. Returns distinct addresses of issue-linked
+// open/draft PRs whose snapshot is missing for the current head (never
+// fetched or head_sha advanced past snapshot_head_sha) or both stale and
+// undecided. A decided snapshot for the current head leaves the periodic
+// refresh set; later webhook, watched-wakeup, or view activity can still
+// refresh it.
 // The caller advances an address cursor after each bounded batch. Rows after
 // the cursor sort first, followed by a wrap to the start, so even perpetually
 // failing addresses cannot pin the same first LIMIT rows forever.

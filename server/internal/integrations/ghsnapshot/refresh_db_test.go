@@ -114,6 +114,26 @@ func checkRunCount(t *testing.T, pool *pgxpool.Pool, prID pgtype.UUID) int {
 	}
 	return n
 }
+// linkPRToIssue creates a minimal issue in the PR's workspace and links the PR
+// to it, so the sweep source and the webhook gate treat the PR as issue-linked.
+func linkPRToIssue(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest) {
+	t.Helper()
+	var issueID pgtype.UUID
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO issue (workspace_id, title, creator_type, creator_id)
+		 VALUES ($1, 'ghsnap test', 'agent', gen_random_uuid()) RETURNING id`,
+		pr.WorkspaceID).Scan(&issueID); err != nil {
+		t.Fatalf("seed issue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+	})
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`,
+		issueID, pr.ID); err != nil {
+		t.Fatalf("link PR to issue: %v", err)
+	}
+}
 
 func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T) {
 	pool := testDBPool(t)
@@ -133,13 +153,19 @@ func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T
 	oldest := seedPRAt(t, pool, q, firstInstallationID, "oldest", 2, "O")
 	running := seedPRAt(t, pool, q, secondInstallationID, "running", 3, "R")
 	newer := seedPRAt(t, pool, q, secondInstallationID, "newer", 4, "N")
-	prs := []db.GithubPullRequest{settled, oldest, running, newer}
+	unlinked := seedPRAt(t, pool, q, secondInstallationID, "unlinked", 5, "U")
+	prs := []db.GithubPullRequest{settled, oldest, running, newer, unlinked}
 	t.Cleanup(func() {
 		for _, pr := range prs {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 		}
 	})
+	// The sweep refreshes only issue-linked PRs: unlinked open PRs never show
+	// a snapshot card, so feeding them to the sweep is quota spend for nothing.
+	for _, pr := range []db.GithubPullRequest{settled, oldest, running, newer} {
+		linkPRToIssue(t, pool, pr)
+	}
 
 	setSnapshot := func(pr db.GithubPullRequest, fetchedAt time.Time, mergeable, rollup string) {
 		t.Helper()
@@ -182,10 +208,32 @@ func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T
 	if gotRepos["settled"] {
 		t.Fatal("decided snapshot remained in the periodic TTL sweep")
 	}
+	if gotRepos["unlinked"] {
+		t.Fatal("unlinked PR remained in the periodic TTL sweep")
+	}
 	for _, repo := range []string{"oldest", "running", "newer"} {
 		if !gotRepos[repo] {
 			t.Fatalf("undecided repo %q missing from TTL sweep: %+v", repo, rows)
 		}
+	}
+	// The webhook gate reads the same fact through its own query.
+	linkedCount, err := q.CountIssueLinkedGitHubPRs(ctx, db.CountIssueLinkedGitHubPRsParams{
+		InstallationID: firstInstallationID, RepoOwner: "o", RepoName: "oldest", PrNumber: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkedCount != 1 {
+		t.Fatalf("linked PR gate count = %d, want 1", linkedCount)
+	}
+	unlinkedCount, err := q.CountIssueLinkedGitHubPRs(ctx, db.CountIssueLinkedGitHubPRsParams{
+		InstallationID: secondInstallationID, RepoOwner: "o", RepoName: "unlinked", PrNumber: 5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unlinkedCount != 0 {
+		t.Fatalf("unlinked PR gate count = %d, want 0", unlinkedCount)
 	}
 
 	first, err := q.ListStaleUndecidedGitHubPRs(ctx, db.ListStaleUndecidedGitHubPRsParams{
@@ -420,6 +468,10 @@ func TestListStaleUndecidedGitHubPRsIncludesHeadMismatch(t *testing.T) {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 		}
 	})
+	// The sweep source selects only issue-linked PRs, so the PR the test
+	// expects swept needs a link; the unlinked exclusion is covered by the
+	// cursor test's unlinked fixture.
+	linkPRToIssue(t, pool, advanced)
 
 	for _, tc := range []struct {
 		pr           db.GithubPullRequest
