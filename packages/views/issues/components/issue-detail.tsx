@@ -234,6 +234,7 @@ import { IssueSidebarSections, letSidebarSettingsDragKeysThrough } from "./issue
 import { useT } from "../../i18n";
 import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-restore";
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
+import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
@@ -570,6 +571,8 @@ const LANDING_OVERSCAN_HOLD_MAX_MS = 3000;
 const LANDING_CHROME_HOLD_MAX_MS = 500;
 /** Overscan while a deep link lands, then on each idle step after it, before TIMELINE_OVERSCAN. */
 const LANDING_OVERSCAN_STEPS = [0, 200, 400];
+/** How long a resolve click waits for its optimistic update before giving up its scroll anchor. */
+const RESOLVE_ANCHOR_TTL_MS = 5000;
 
 // SubIssueRow — sub-issue list item with inline status & assignee editing
 
@@ -1793,6 +1796,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // on every mounted CommentCard.
   const displayTimelineRef = useRef(displayTimeline);
   displayTimelineRef.current = displayTimeline;
+  // Resolving folds content around the clicked comment (earlier replies, or
+  // the whole thread into a bar) and unresolving unfolds it; neither moves
+  // scrollTop, so the comment would jump out of view. Record where it sat and
+  // restore that once the new resolve state renders. The optimistic update
+  // lands after an await, so this waits for the timeline rather than a frame.
+  const pendingResolveAnchorRef = useRef<(CommentViewportAnchor & { resolved: boolean; at: number }) | null>(null);
   const handleResolveToggle = useCallback(
     (commentId: string, resolved: boolean) => {
       // Fold the thread back on any resolve change: clear the thread ROOT's
@@ -1801,11 +1810,24 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const byId = new Map(displayTimelineRef.current.map((e) => [e.id, e]));
       let cur = byId.get(commentId);
       while (cur?.parent_id && byId.get(cur.parent_id)) cur = byId.get(cur.parent_id)!;
+      const anchor = scrollContainerEl ? captureCommentViewportAnchor(scrollContainerEl, commentId) : null;
+      pendingResolveAnchorRef.current = anchor ? { ...anchor, resolved, at: Date.now() } : null;
       clearResolvedExpand(cur?.id ?? commentId);
       toggleResolveComment(commentId, resolved);
     },
-    [clearResolvedExpand, toggleResolveComment],
+    [clearResolvedExpand, toggleResolveComment, scrollContainerEl],
   );
+  useLayoutEffect(() => {
+    const pending = pendingResolveAnchorRef.current;
+    if (!pending || !scrollContainerEl) return;
+    // A failed mutation rolls back and never renders the new state; drop the
+    // anchor rather than jump on some later, unrelated resolve change.
+    if (Date.now() - pending.at > RESOLVE_ANCHOR_TTL_MS) { pendingResolveAnchorRef.current = null; return; }
+    const entry = displayTimeline.find((e) => e.id === pending.commentId);
+    if (!entry || !!entry.resolved_at !== pending.resolved) return;
+    pendingResolveAnchorRef.current = null;
+    restoreCommentViewportAnchor(scrollContainerEl, pending);
+  }, [displayTimeline, scrollContainerEl]);
   const pinnedComments = useMemo(() => selectPinnedComments(normalizedTimeline), [normalizedTimeline]);
   const handlePinToggle = guest ? undefined : togglePinComment;
 
