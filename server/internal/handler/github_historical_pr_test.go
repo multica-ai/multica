@@ -71,6 +71,7 @@ func TestLinkHistoricalMergedPRDoesNotAutoLinkReferencedIssue(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/access_tokens"):
 			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"token":"historical-token"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/77":
 			w.Header().Set("Content-Type", "application/json")
