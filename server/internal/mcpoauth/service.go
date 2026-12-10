@@ -1204,10 +1204,13 @@ func formatRedirectHost(raw string) string {
 	if err != nil {
 		return raw
 	}
-	if u.Scheme == "http" || u.Scheme == "https" {
+	if u.Host != "" {
 		return u.Scheme + "://" + u.Host + u.Path
 	}
-	return u.Scheme + "://" + u.Host + u.Path
+	if u.Opaque != "" {
+		return u.Scheme + ":" + u.Opaque
+	}
+	return u.Scheme + ":" + u.Path
 }
 
 func parseRequestedScopes(raw string) []string {

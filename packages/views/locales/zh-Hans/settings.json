@@ -2514,7 +2514,8 @@
       "empty_filtered": "当前筛选条件下没有调用记录。",
       "load_failed": "加载调用记录失败，请稍后刷新重试。",
       "load_more": "加载更多",
-      "loading_more": "加载中..."
+      "loading_more": "加载中...",
+      "latency_ms": "{{ms}}ms"
     }
   }
 }

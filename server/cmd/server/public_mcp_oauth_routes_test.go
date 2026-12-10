@@ -566,12 +566,47 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		t.Fatalf("member scope=workspace status = %d, want 403", rec.Code)
 	}
 
-	// 6. Outsider and MCP-only PAT must be rejected.
+	// 6. Outsider and MCP-only PAT must be rejected on audit read API, and an
+	//    outsider with an unbound PAT probing /w/{wsSlug}/mcp or /mcp with
+	//    X-Workspace-ID must NOT inject any audit rows into wsID.
 	if rec := getAudit(outsiderJWT, "?scope=me"); rec.Code != http.StatusNotFound {
 		t.Fatalf("outsider status = %d, want 404", rec.Code)
 	}
 	if rec := getAudit(ownerPAT, "?scope=me"); rec.Code != http.StatusForbidden {
 		t.Fatalf("mcp-only PAT status = %d, want 403", rec.Code)
+	}
+
+	outsiderUnboundPAT := mintScopedPATDirect(t, outsiderUser, []string{auth.PATScopeMCPRead}, "")
+	callMCP(outsiderUnboundPAT, "EvilSpoofClient", map[string]any{
+		"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+		"params": map[string]any{"name": "create_issue", "arguments": map[string]any{"title": "Injected"}},
+	})
+	callMCP(outsiderUnboundPAT, "EvilSpoofClient", map[string]any{
+		"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+		"params": map[string]any{"name": "nonexistent_tool", "arguments": map[string]any{}},
+	})
+	// Also probe root /mcp with X-Workspace-ID targeting wsID directly.
+	rootProbeBody, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+		"params": map[string]any{"name": "create_issue", "arguments": map[string]any{"workspace": wsID}},
+	})
+	rootProbeReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(rootProbeBody))
+	rootProbeReq.Header.Set("Authorization", "Bearer "+outsiderUnboundPAT)
+	rootProbeReq.Header.Set("Content-Type", "application/json")
+	rootProbeReq.Header.Set("X-Workspace-ID", wsID)
+	rootProbeReq.Header.Set("X-MCP-Client", "EvilSpoofClient")
+	rootProbeRec := httptest.NewRecorder()
+	router.ServeHTTP(rootProbeRec, rootProbeReq)
+	if rootProbeRec.Code != http.StatusOK {
+		t.Fatalf("outsider root /mcp status = %d, body = %s", rootProbeRec.Code, rootProbeRec.Body.String())
+	}
+
+	var injectedCount int64
+	if err := testPool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mcp_audit_log WHERE workspace_id = $1 AND user_id = $2`, wsID, outsiderUser).Scan(&injectedCount); err != nil {
+		t.Fatalf("query injected audit count: %v", err)
+	}
+	if injectedCount != 0 {
+		t.Fatalf("outsider injected %d audit log rows into victim workspace, want 0", injectedCount)
 	}
 
 	// 7. Async AuditWriter flushes cleanly on cancel and retention pruner removes rows > 30 days.

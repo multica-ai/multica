@@ -265,11 +265,27 @@ export function MulticaMcpTab() {
     useState<UnifiedMcpConnection | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentWorkspaceId = workspace?.id ?? null;
 
-  // Audit log state
-  const [auditScope, setAuditScope] = useState<McpAuditLogScope>("me");
-  const [auditClientFilter, setAuditClientFilter] = useState<string>("all");
-  const [auditStatusFilter, setAuditStatusFilter] = useState<StatusFilter>("all");
+  // Audit log state (scoped to currentWorkspaceId so switching workspaces
+  // resets scope/filters synchronously without issuing a stale-scope fetch)
+  const [auditFilters, setAuditFilters] = useState<{
+    workspaceId: string | null;
+    scope: McpAuditLogScope;
+    client: string;
+    status: StatusFilter;
+  }>({
+    workspaceId: currentWorkspaceId,
+    scope: "me",
+    client: "all",
+    status: "all",
+  });
+  const auditScope: McpAuditLogScope =
+    auditFilters.workspaceId === currentWorkspaceId ? auditFilters.scope : "me";
+  const auditClientFilter =
+    auditFilters.workspaceId === currentWorkspaceId ? auditFilters.client : "all";
+  const auditStatusFilter: StatusFilter =
+    auditFilters.workspaceId === currentWorkspaceId ? auditFilters.status : "all";
   const [auditItems, setAuditItems] = useState<McpAuditLogItem[]>([]);
   const [auditTotal, setAuditTotal] = useState<number | undefined>(undefined);
   const [auditHasMore, setAuditHasMore] = useState(false);
@@ -289,7 +305,6 @@ export function MulticaMcpTab() {
   );
 
   const mcpUrl = buildMCPEndpointURL(workspace?.slug);
-  const currentWorkspaceId = workspace?.id ?? null;
 
   const clearCopyTimer = useCallback(() => {
     if (copyTimerRef.current !== null) {
@@ -361,7 +376,12 @@ export function MulticaMcpTab() {
         setAuditClients(res.clients);
         setCanViewWorkspaceAudit(res.can_view_workspace);
         if (!res.can_view_workspace && auditScope === "workspace") {
-          setAuditScope("me");
+          setAuditFilters({
+            workspaceId: currentWorkspaceId,
+            scope: "me",
+            client: auditClientFilter,
+            status: auditStatusFilter,
+          });
         }
         setAuditRetentionDays(res.retention_days || 30);
         setAuditFailed(false);
@@ -381,19 +401,11 @@ export function MulticaMcpTab() {
   );
 
   // Fetch initial count & workspace capability once workspace is ready, and
-  // re-fetch whenever filters or scope change while on the audit tab.
+  // re-fetch whenever filters or scope change.
   useEffect(() => {
     if (!currentWorkspaceId) return;
     void loadAuditLogs();
   }, [currentWorkspaceId, loadAuditLogs]);
-
-  // Reset audit filters when switching workspaces.
-  useEffect(() => {
-    setAuditScope("me");
-    setAuditClientFilter("all");
-    setAuditStatusFilter("all");
-    setExpandedAuditId(null);
-  }, [currentWorkspaceId]);
 
   const connections = useMemo(
     () => toUnifiedConnections(oauthGrants, patConnections),
@@ -957,8 +969,12 @@ export function MulticaMcpTab() {
                         type="button"
                         aria-pressed={active}
                         onClick={() => {
-                          setAuditScope(scopeKey);
-                          setAuditClientFilter("all");
+                          setAuditFilters({
+                            workspaceId: currentWorkspaceId,
+                            scope: scopeKey,
+                            client: "all",
+                            status: auditStatusFilter,
+                          });
                           setExpandedAuditId(null);
                         }}
                         className={cn(
@@ -981,7 +997,12 @@ export function MulticaMcpTab() {
                 value={auditClientFilter}
                 onValueChange={(value) => {
                   if (value) {
-                    setAuditClientFilter(value);
+                    setAuditFilters({
+                      workspaceId: currentWorkspaceId,
+                      scope: auditScope,
+                      client: value,
+                      status: auditStatusFilter,
+                    });
                     setExpandedAuditId(null);
                   }
                 }}
@@ -1011,7 +1032,12 @@ export function MulticaMcpTab() {
                     value === "error" ||
                     value === "scope_denied"
                   ) {
-                    setAuditStatusFilter(value);
+                    setAuditFilters({
+                      workspaceId: currentWorkspaceId,
+                      scope: auditScope,
+                      client: auditClientFilter,
+                      status: value,
+                    });
                     setExpandedAuditId(null);
                   }
                 }}
@@ -1182,7 +1208,9 @@ export function MulticaMcpTab() {
                             </span>
 
                             <span className="text-right font-mono text-caption tabular-nums text-muted-foreground">
-                              {item.duration_ms}ms
+                              {t(($) => $.multica_mcp.audit.latency_ms, {
+                                ms: item.duration_ms,
+                              })}
                             </span>
 
                             <span

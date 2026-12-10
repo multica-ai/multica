@@ -2514,7 +2514,8 @@
       "empty_filtered": "条件に一致する履歴はありません。",
       "load_failed": "呼び出し履歴の読み込みに失敗しました。更新してお試しください。",
       "load_more": "さらに読み込む",
-      "loading_more": "読み込み中..."
+      "loading_more": "読み込み中...",
+      "latency_ms": "{{ms}}ms"
     }
   }
 }

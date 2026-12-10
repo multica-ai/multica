@@ -2536,7 +2536,8 @@
       "empty_filtered": "Nenhuma chamada corresponde aos filtros atuais.",
       "load_failed": "Não foi possível carregar o registro de auditoria. Tente atualizar.",
       "load_more": "Carregar mais",
-      "loading_more": "Carregando..."
+      "loading_more": "Carregando...",
+      "latency_ms": "{{ms}}ms"
     }
   }
 }

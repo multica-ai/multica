@@ -2536,7 +2536,8 @@
       "empty_filtered": "Aucun appel ne correspond aux filtres sélectionnés.",
       "load_failed": "Impossible de charger le journal d'audit. Réessayez.",
       "load_more": "Charger plus",
-      "loading_more": "Chargement..."
+      "loading_more": "Chargement...",
+      "latency_ms": "{{ms}} ms"
     }
   }
 }

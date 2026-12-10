@@ -2514,7 +2514,8 @@
       "empty_filtered": "현재 필터와 일치하는 호출 기록이 없습니다.",
       "load_failed": "호출 기록을 불러오지 못했습니다. 새로고침해 주세요.",
       "load_more": "더 보기",
-      "loading_more": "불러오는 중..."
+      "loading_more": "불러오는 중...",
+      "latency_ms": "{{ms}}ms"
     }
   }
 }

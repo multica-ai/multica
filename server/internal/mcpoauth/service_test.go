@@ -132,6 +132,13 @@ func TestValidateRedirectURIs(t *testing.T) {
 			t.Errorf("expected %q to be rejected", u)
 		}
 	}
+
+	if got := formatRedirectHost("com.example.harness:/oauth/callback?foo=1"); got != "com.example.harness:/oauth/callback" {
+		t.Errorf("formatRedirectHost single-slash = %q", got)
+	}
+	if got := formatRedirectHost("opencode://oauth/callback?code=1"); got != "opencode://oauth/callback" {
+		t.Errorf("formatRedirectHost host-based = %q", got)
+	}
 }
 
 func TestVerifyPKCES256(t *testing.T) {

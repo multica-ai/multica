@@ -2514,7 +2514,8 @@
       "empty_filtered": "目前篩選條件下沒有呼叫記錄。",
       "load_failed": "無法載入呼叫記錄，請稍後重新整理。",
       "load_more": "載入更多",
-      "loading_more": "載入中..."
+      "loading_more": "載入中...",
+      "latency_ms": "{{ms}}ms"
     }
   }
 }

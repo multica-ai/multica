@@ -2536,7 +2536,8 @@
       "empty_filtered": "No invocations match the current filters.",
       "load_failed": "Could not load audit logs. Try refreshing.",
       "load_more": "Load more",
-      "loading_more": "Loading..."
+      "loading_more": "Loading...",
+      "latency_ms": "{{ms}}ms"
     }
   }
 }

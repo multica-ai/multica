@@ -374,8 +374,13 @@ func (s *Service) bestEffortAuditWorkspaceID(ctx context.Context, cc *callContex
 		return cc.pat.WorkspaceID
 	}
 	// Never invoke s.backend for denied/failed calls; resolve slug directly
-	// through queries when available.
+	// through queries and verify workspace membership so an unbound PAT cannot
+	// inject audit entries into another tenant's workspace.
 	if s.queries == nil {
+		return ""
+	}
+	userUUID, err := util.ParseUUID(cc.pat.UserID)
+	if err != nil {
 		return ""
 	}
 	for _, candidate := range []string{cc.urlWorkspace, argWorkspace, cc.headerWorkspace} {
@@ -383,12 +388,22 @@ func (s *Service) bestEffortAuditWorkspaceID(ctx context.Context, cc *callContex
 		if candidate == "" {
 			continue
 		}
-		if _, err := util.ParseUUID(candidate); err == nil {
-			return candidate
+		wsUUID, err := util.ParseUUID(candidate)
+		if err != nil {
+			ws, lookupErr := s.queries.GetWorkspaceBySlug(ctx, candidate)
+			if lookupErr != nil {
+				continue
+			}
+			wsUUID = ws.ID
 		}
-		if ws, err := s.queries.GetWorkspaceBySlug(ctx, candidate); err == nil {
-			return util.UUIDToString(ws.ID)
+		member, memberErr := s.queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+			UserID:      userUUID,
+			WorkspaceID: wsUUID,
+		})
+		if memberErr != nil || member.Role == "guest" {
+			return ""
 		}
+		return util.UUIDToString(wsUUID)
 	}
 	return ""
 }
