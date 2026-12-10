@@ -91,6 +91,7 @@ multica daemon autostart disable
 
 - 등록을 만드는 것은 `enable`뿐입니다. `multica daemon start`는 스스로 등록하지 않고, 등록이 없을 때 한 줄짜리 안내만 출력합니다. Multica가 만든 등록이 있으면 그 안의 실행 파일 경로를 갱신하므로 CLI를 업그레이드하거나 옮겨도 `enable`을 다시 할 필요가 없습니다.
 - Windows에서는 로그인한 사용자의 환경을 그대로 상속합니다. 로그인 시 데몬이 도구를 찾을 수 있도록 에이전트 CLI 디렉터리를 Windows 사용자 `PATH`에 추가하세요. macOS와 Linux에서는 `enable`할 때 셸의 `PATH`만 로그인 세션으로 전달되며(Multica가 등록 항목을 다시 쓸 때 함께 갱신됨), 셸에서 export한 다른 변수(API 키, `HTTPS_PROXY` 등)는 전달되지 않습니다. 데몬 설정은 `multica config set`으로 저장하고 다른 변수는 사용자 환경에 두세요.
+- macOS에서는 `launchctl setenv GODEBUG tlsmlkem=0`으로 `launchd`가 시작하는 데몬에 변수를 설정한 뒤 데몬을 다시 시작하세요. 생성된 plist를 직접 수정하지 마세요. `multica daemon autostart enable`이 plist를 다시 씁니다. Linux systemd 사용자 유닛에서는 `systemctl --user edit multica-daemon.service`를 실행하고 `[Service]`와 `Environment=GODEBUG=tlsmlkem=0`을 추가한 다음 `systemctl --user daemon-reload`를 실행하고 데몬을 다시 시작하세요.
 - systemd 사용자 유닛은 로그인할 때 시작됩니다. 로그인하지 않아도 부팅 시 시작하려면 `enable` 출력의 안내대로 `loginctl enable-linger <사용자 이름>`을 실행하세요.
 - `multica daemon stop`은 실행 중인 데몬만 멈추고 등록은 남겨 둡니다.
 - 같은 위치에 Multica가 만들지 않은 파일(직접 작성한 systemd 유닛 등)이 있으면 `enable`과 `disable` 모두 그 파일을 수정하지 않습니다.

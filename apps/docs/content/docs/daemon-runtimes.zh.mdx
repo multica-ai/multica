@@ -91,6 +91,7 @@ multica daemon autostart disable
 
 - 只有 `enable` 会创建登记。`multica daemon start` 不会自己登记，只在没有登记时提示一行；已有 Multica 创建的登记时，它会顺手更新其中的可执行文件路径，升级或挪动 CLI 后不必重新 `enable`。
 - 在 Windows 上，守护进程继承登录用户的环境，请将智能体 CLI 所在目录添加到 Windows 用户 `PATH`，以便登录时自动发现。在 macOS 和 Linux 上，登录会话只带上 `enable` 时 shell 里的 `PATH`（Multica 重写登记项时会同步刷新），shell 导出的其他变量（API key、`HTTPS_PROXY` 等）都不会带过去。守护进程配置用 `multica config set` 持久化，其他变量放进用户级环境。
+- 在 macOS 上，执行 `launchctl setenv GODEBUG tlsmlkem=0`，即可为 `launchd` 启动的守护进程设置变量，设置后重启守护进程。不要手动修改生成的 plist，因为 `multica daemon autostart enable` 会重新写入。Linux 使用 systemd 用户单元时，执行 `systemctl --user edit multica-daemon.service`，加入 `[Service]` 和 `Environment=GODEBUG=tlsmlkem=0`，再执行 `systemctl --user daemon-reload` 并重启守护进程。
 - Linux 的 systemd 用户单元在登录时启动。要在开机后不登录也启动，按 `enable` 输出的提示运行 `loginctl enable-linger <用户名>`。
 - `multica daemon stop` 只停止当前进程，不删除登记。
 - 同一位置已有不是 Multica 创建的文件（例如你自己写的 systemd 单元）时，`enable` 和 `disable` 都会拒绝修改它。
