@@ -481,6 +481,76 @@ func (h *Handler) inheritMachineCustomName(ctx context.Context, q *db.Queries, r
 
 var errRuntimeProfileDisabled = errors.New("runtime profile is disabled")
 var errRuntimeProfileMachine = errors.New("runtime profile belongs to another machine")
+var errRuntimeProfileMode = errors.New("runtime_mode does not match the runtime profile")
+var errRuntimeProfileBridgeOwner = errors.New("runtime profile belongs to another member")
+
+// errRuntimeProfileBridgeActive reports that another daemon is
+// already the active bridge for this cloud profile: a registration from a
+// different daemon_id is rejected (409-class) rather than displacing the
+// registered bridge.
+var errRuntimeProfileBridgeActive = errors.New("runtime profile already has an active bridge")
+
+const runtimeProfileBridgeOwnerMessage = "this runtime profile is owned by another member; only its creator can register a cloud runtime for it"
+
+// runtimeProfileBridgeActiveMessage: one active bridge per cloud
+// profile. Re-registration from the same (profile_id, daemon_id) is an
+// idempotent refresh; a different daemon_id must stop the first bridge
+// (delete the runtime or let it go offline) before it can take over. The
+// wording names both the cause and the recovery so the second bridge's log
+// is actionable without opening the dashboard.
+const runtimeProfileBridgeActiveMessage = "another bridge is already active for this runtime profile; stop that bridge before registering this one"
+
+// profileRuntimeMode resolves the runtime_mode persisted on a profile-backed
+// runtime row. The profile's protocol family is authoritative; the daemon's
+// declared mode is a capability claim it must be able to keep.
+//
+// Cloud-only profiles (agent.IsCloudRuntimeFamily) are claimed by a
+// server-side bridge: the instance is always "cloud" no matter what the
+// registering client said, and an explicit "local" is refused — a machine
+// must not claim it launches the family.
+//
+// Local-capable profiles keep the pre-existing behavior: the instance is
+// machine-local, and an explicit "cloud" is refused so the server-side
+// bridge stays the only path to cloud execution.
+func profileRuntimeMode(family, requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if agent.IsCloudRuntimeFamily(family) {
+		if requested == "local" {
+			return "", errors.New("runtime_mode \"local\" is not allowed for a cloud runtime profile: the server-side bridge claims these runs")
+		}
+		return "cloud", nil
+	}
+	if requested == "cloud" {
+		return "", errors.New("runtime_mode \"cloud\" is not allowed for a runtime profile: cloud execution belongs to the server-side bridge")
+	}
+	if requested != "" && requested != "local" {
+		return "", fmt.Errorf("invalid runtime_mode %q: must be \"local\" or \"cloud\"", requested)
+	}
+	return "local", nil
+}
+
+// registrationEntryKind distinguishes why upsertRuntimeWithProfile is being
+// called, so the binding write and instance supersede run only for
+// entries that genuinely (re-)register the profile's bridge.
+type registrationEntryKind int
+
+const (
+	// registrationEntryGenuine is a runtime entry from req.Runtimes: a real
+	// (re-)registration of an instance under the caller's daemon. It may
+	// claim the profile's active-bridge binding and supersede the previous
+	// binding owner.
+	registrationEntryGenuine registrationEntryKind = iota
+	// registrationEntryFailureRecord is a failed_profiles entry: the daemon
+	// reports that a profile's launch failed. It still records the failure as
+	// an offline instance row (so the UI shows why), but it must never take
+	// over the profile (review round 4, W1): a failure record is not a
+	// bridge, and letting it claim the binding would fence the legitimate
+	// bridge out of a profile it was merely reporting against — a bridge swept
+	// offline by a network blip does not fence, so the failure record would
+	// pass the online fence, steal active_daemon_id, and leave the profile
+	// served by no one until the failed daemon is removed.
+	registrationEntryFailureRecord
+)
 
 // upsertRuntimeWithProfile serializes custom-runtime registration with profile
 // deletion. The profile row remains KEY SHARE locked until the runtime upsert
@@ -488,13 +558,20 @@ var errRuntimeProfileMachine = errors.New("runtime profile belongs to another ma
 // enumerates runtime rows. This closes the stale-read window where deletion
 // could miss an instance inserted by a concurrently registering daemon.
 //
+// entryKind scopes the binding write: only genuine registration
+// entries claim active_daemon_id (registrationEntryGenuine). Failure records
+// (registrationEntryFailureRecord) take the same registration lock — they
+// participate in the same lock ordering — but never touch the binding or any
+// other daemon's instances.
+//
 // It runs on the caller's registration transaction (MUL-8154), so the profile
 // lock is held until the whole registration commits.
 func (h *Handler) upsertRuntimeWithProfile(
 	ctx context.Context,
 	qtx *db.Queries,
 	workspaceID, profileID pgtype.UUID,
-	build func(db.RuntimeProfile) db.UpsertAgentRuntimeWithProfileParams,
+	entryKind registrationEntryKind,
+	build func(db.RuntimeProfile) (db.UpsertAgentRuntimeWithProfileParams, error),
 ) (db.UpsertAgentRuntimeWithProfileRow, db.RuntimeProfile, error) {
 	var row db.UpsertAgentRuntimeWithProfileRow
 	var profile db.RuntimeProfile
@@ -506,8 +583,79 @@ func (h *Handler) upsertRuntimeWithProfile(
 	if err != nil {
 		return row, profile, fmt.Errorf("lock runtime profile: %w", err)
 	}
-	params := build(profile)
-	if profile.DaemonID.Valid {
+	params, err := build(profile)
+	if err != nil {
+		return row, profile, err
+	}
+	if agent.IsCloudRuntimeFamily(profile.ProtocolFamily) {
+		// a cloud profile has no machine binding — the run is claimed
+		// by a server-side bridge, which registers itself with runtime_mode
+		// "cloud". Registration for a cloud profile is fenced to the profile
+		// creator: RequiredOwnerID = profile.CreatedBy (the SQL ownership fence
+		// in UpsertAgentRuntimeWithProfile), enforced in the DaemonRegister
+		// pre-pass (403 via runtimeProfileBridgeOwnerMessage before any write)
+		// and re-checked here under the profile's KEY SHARE registration lock as
+		// defense in depth. Re-registration by the same daemon_id is an
+		// idempotent refresh.
+		//
+		// one active bridge per profile. An ONLINE instance of this
+		// profile registered by a different daemon_id rejects the registration
+		// (409-class) instead of being displaced: two live bridges would both
+		// claim the profile's runs, split the payload identity and double-spend
+		// substrate actors. An offline instance does not fence — a crashed
+		// bridge (stale-swept to offline) must never permanently block a
+		// replacement. This check and the upsert below run under the same
+		// registration lock, so the fence cannot be raced through.
+		other, err := qtx.ProfileOnlineCloudInstanceDaemonID(ctx, db.ProfileOnlineCloudInstanceDaemonIDParams{
+			WorkspaceID: workspaceID,
+			ProfileID:   profileID,
+			DaemonID:    params.DaemonID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return row, profile, fmt.Errorf("check profile bridge instances: %w", err)
+		}
+		if err == nil {
+			return row, profile, fmt.Errorf("%w (active: %s)", errRuntimeProfileBridgeActive, other.String)
+		}
+
+		// persist this daemon as the profile's registered active
+		// bridge while the profile row is still locked FOR NO KEY UPDATE, and
+		// force the displaced daemon's online instances offline in the same
+		// transaction. The binding is what the heartbeat flip gate and the
+		// claim fences read to refuse a superseded bridge, so it must land in
+		// the same transaction as the new registration: a superseded bridge
+		// can neither beat the fence check (its online row would 409 the
+		// takeover) nor revive its row afterwards.
+		//
+		// Only genuine registration entries may do this (review round 4, W1):
+		// a failure record only reports that a launch failed, and taking the
+		// binding here would fence the legitimate bridge out of the profile.
+		// The online fence check above still runs for failure records that
+		// reach this branch (defense in depth), so a failure record cannot be
+		// minted while another bridge is live either.
+		if entryKind == registrationEntryGenuine {
+			superseded := profile.ActiveDaemonID.Valid &&
+				strings.TrimSpace(profile.ActiveDaemonID.String) != "" &&
+				profile.ActiveDaemonID.String != params.DaemonID.String
+			if superseded {
+				if _, err := qtx.MarkProfileInstancesOfflineForDaemon(ctx, db.MarkProfileInstancesOfflineForDaemonParams{
+					WorkspaceID:        workspaceID,
+					ProfileID:          profileID,
+					SupersededDaemonID: profile.ActiveDaemonID,
+				}); err != nil {
+					return row, profile, fmt.Errorf("force superseded bridge instances offline: %w", err)
+				}
+			}
+			if err := qtx.SetRuntimeProfileActiveDaemon(ctx, db.SetRuntimeProfileActiveDaemonParams{
+				WorkspaceID: workspaceID,
+				ID:          profileID,
+				DaemonID:    params.DaemonID,
+			}); err != nil {
+				return row, profile, fmt.Errorf("persist profile active bridge: %w", err)
+			}
+			profile.ActiveDaemonID = params.DaemonID
+		}
+	} else if profile.DaemonID.Valid {
 		if profile.DaemonID != params.DaemonID {
 			return row, profile, errRuntimeProfileMachine
 		}
@@ -572,6 +720,52 @@ func sharedDaemonCustomName(names []pgtype.Text) (string, bool) {
 	return first, true
 }
 
+// registrationLockProfileIDs collects the distinct, ascending profile IDs a
+// registration transaction will touch — from req.Runtimes and
+// req.FailedProfiles. the registration lock is now a
+// self-conflicting FOR NO KEY UPDATE, so profile acquisition must happen in a
+// global order — the call site locks them all up front (ORDER BY id) before
+// any per-profile fence check or write.
+func registrationLockProfileIDs(req DaemonRegisterRequest) ([]pgtype.UUID, error) {
+	seen := make(map[string]struct{}, len(req.Runtimes)+len(req.FailedProfiles))
+	ids := make([]string, 0, len(req.Runtimes)+len(req.FailedProfiles))
+	add := func(raw string) error {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil
+		}
+		if _, ok := seen[id]; ok {
+			return nil
+		}
+		if _, err := util.ParseUUID(id); err != nil {
+			return fmt.Errorf("invalid profile_id")
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, strings.ToLower(id))
+		return nil
+	}
+	for _, runtime := range req.Runtimes {
+		if err := add(runtime.ProfileID); err != nil {
+			return nil, err
+		}
+	}
+	for _, failed := range req.FailedProfiles {
+		if err := add(failed.ProfileID); err != nil {
+			return nil, err
+		}
+	}
+	sort.Strings(ids)
+	out := make([]pgtype.UUID, len(ids))
+	for i, id := range ids {
+		u, err := util.ParseUUID(id)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = u
+	}
+	return out, nil
+}
+
 // beginDaemonRegistration opens the transaction a registration's ownership
 // pre-check and every runtime write run in, after taking a transaction-scoped
 // advisory lock on (workspace_id, daemon_id). Registrations of the same daemon
@@ -623,13 +817,16 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Validate all entries before writing any registration. Custom profiles
-	// launch a local command and cannot declare managed cloud execution.
+	// may declare cloud execution only if the profile's protocol family is
+	// cloud-only — the profile row is authoritative and the final check
+	// happens in profileRuntimeMode (upsertRuntimeWithProfile) once it is
+	// loaded (substrate profiles register as cloud instances).
 	for i := range req.Runtimes {
 		rt := &req.Runtimes[i]
 		if rt.RuntimeMode == "" {
 			rt.RuntimeMode = "local"
 		}
-		if (rt.RuntimeMode != "local" && rt.RuntimeMode != "cloud") || (rt.ProfileID != "" && rt.RuntimeMode != "local") {
+		if rt.RuntimeMode != "local" && rt.RuntimeMode != "cloud" {
 			writeError(w, http.StatusBadRequest, "invalid runtime_mode for registration")
 			return
 		}
@@ -740,6 +937,56 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// pre-resolve every profile-backed
+	// entry's protocol family and runtime mode, and the cloud bridge owner
+	// fence, before the registration transaction begins. A request that mixes
+	// an invalid profile entry with valid ones must be rejected atomically —
+	// with no entry registered — instead of aborting mid-loop. The write-path
+	// checks inside upsertRuntimeWithProfile (under the profile's registration
+	// lock) remain as defense in depth for the window between this read and
+	// the lock.
+	for i := range req.Runtimes {
+		profileID := strings.TrimSpace(req.Runtimes[i].ProfileID)
+		if profileID == "" {
+			continue
+		}
+		profileUUID, err := util.ParseUUID(profileID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid profile_id: "+profileID)
+			return
+		}
+		profile, err := h.Queries.GetRuntimeProfileForWorkspace(r.Context(), db.GetRuntimeProfileForWorkspaceParams{
+			ID:          profileUUID,
+			WorkspaceID: wsUUID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusBadRequest, "unknown runtime profile: "+profileID)
+			return
+		}
+		if err != nil {
+			slog.Warn("register: profile pre-check failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to register runtime")
+			return
+		}
+		if _, err := profileRuntimeMode(profile.ProtocolFamily, req.Runtimes[i].RuntimeMode); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid runtime_mode for runtime profile: "+profileID+": "+err.Error())
+			return
+		}
+		if agent.IsCloudRuntimeFamily(profile.ProtocolFamily) {
+			// A cloud profile has no machine binding, so its creator is the
+			// fence: only the creator's credential (or a daemon token bound
+			// to them) may register the bridge instance that claims the
+			// profile's runs and receives the claim payload (custom_env,
+			// mcp_config, repos, per-run tokens). Other members, even
+			// workspace admins, are refused — least privilege until M2
+			// defines a dedicated bridge identity.
+			if !ownerID.Valid || !profile.CreatedBy.Valid || profile.CreatedBy != ownerID {
+				writeError(w, http.StatusForbidden, runtimeProfileBridgeOwnerMessage)
+				return
+			}
+		}
+	}
+
 	ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "workspace not found")
@@ -788,6 +1035,33 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusForbidden, runtimeOwnedByAnotherUserMessage)
 				return
 			}
+		}
+	}
+
+	// lock every profile this registration touches —
+	// from runtimes and failed_profiles — up front, in id order, before any
+	// fence check or write. The registration lock is a self-conflicting FOR
+	// NO KEY UPDATE, so one-by-one acquisition in request order could deadlock
+	// a multi-profile registration against a concurrent registration holding
+	// the same profiles in the opposite order (SQLSTATE 40P01 aborts one as
+	// the deadlock victim). ORDER BY id in the query makes the lock order
+	// global; the per-profile re-locks inside upsertRuntimeWithProfile then
+	// become same-transaction no-ops. Profiles whose row disappeared since
+	// the pre-check simply do not come back here — their per-profile lock
+	// still fails with ErrNoRows and the request is rejected as before.
+	lockIDs, err := registrationLockProfileIDs(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(lockIDs) > 0 {
+		if _, err := qtx.LockRuntimeProfilesForRegistration(r.Context(), db.LockRuntimeProfilesForRegistrationParams{
+			Ids:         lockIDs,
+			WorkspaceID: wsUUID,
+		}); err != nil {
+			slog.Warn("register: profile lock failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to register runtime")
+			return
 		}
 	}
 
@@ -842,22 +1116,40 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				qtx,
 				wsUUID,
 				profileUUID,
-				func(profile db.RuntimeProfile) db.UpsertAgentRuntimeWithProfileParams {
+				registrationEntryGenuine,
+				func(profile db.RuntimeProfile) (db.UpsertAgentRuntimeWithProfileParams, error) {
+					mode, err := profileRuntimeMode(profile.ProtocolFamily, runtime.RuntimeMode)
+					if err != nil {
+						return db.UpsertAgentRuntimeWithProfileParams{}, fmt.Errorf("%w: %s", errRuntimeProfileMode, err)
+					}
+					// the cloud instance is fenced
+					// to the profile's creator, not to whoever registers first.
+					// A zero RequiredOwnerID would let any later bridge credential
+					// adopt the row; keying the fence on created_by keeps the
+					// profile's claim routing under its creator's control.
+					requiredOwner := ownerID
+					if agent.IsCloudRuntimeFamily(profile.ProtocolFamily) {
+						if !profile.CreatedBy.Valid || profile.CreatedBy != ownerID {
+							return db.UpsertAgentRuntimeWithProfileParams{}, errRuntimeProfileBridgeOwner
+						}
+						requiredOwner = profile.CreatedBy
+					}
 					return db.UpsertAgentRuntimeWithProfileParams{
 						WorkspaceID: wsUUID,
 						DaemonID:    strToText(req.DaemonID),
 						Name:        name,
-						RuntimeMode: "local",
+						RuntimeMode: mode,
 						Provider:    agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 						Status:      status,
 						DeviceInfo:  deviceInfo,
 						Metadata:    metadata,
 						OwnerID:     ownerID,
 						ProfileID:   profileUUID,
-						// Ownership fence: zero (no fence) on the daemon-token
-						// path, the caller on the user-credential path.
-						RequiredOwnerID: ownerID,
-					}
+						// Ownership fence: for cloud profiles, the profile creator;
+						// otherwise the caller (zero = no fence on the daemon-token
+						// path).
+						RequiredOwnerID: requiredOwner,
+					}, nil
 				},
 			)
 			if errors.Is(err, errRuntimeOwnedByAnotherUser) {
@@ -872,10 +1164,22 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusConflict, "runtime profile is disabled: "+runtime.ProfileID)
 				return
 			}
+			if errors.Is(err, errRuntimeProfileBridgeOwner) {
+				writeError(w, http.StatusForbidden, runtimeProfileBridgeOwnerMessage)
+				return
+			}
+			if errors.Is(err, errRuntimeProfileBridgeActive) {
+				writeError(w, http.StatusConflict, runtimeProfileBridgeActiveMessage)
+				return
+			}
 			if errors.Is(err, errRuntimeProfileMachine) {
 				// Old daemons may still submit a previously shared profile.
 				// Ignore it without blocking built-in runtime registration.
 				continue
+			}
+			if errors.Is(err, errRuntimeProfileMode) {
+				writeError(w, http.StatusBadRequest, "invalid runtime_mode for runtime profile: "+runtime.ProfileID+": "+err.Error())
+				return
 			}
 			if err != nil {
 				obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.RuntimeFailed(
@@ -1032,6 +1336,27 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		if !pok {
 			return
 		}
+		// A cloud-only profile is never reported as a failed local launch: the
+		// daemon-side pull skips cloud families before any launch attempt
+		// (internal/daemon appendProfileRuntimes). A stale or fabricated failed
+		// record for one must not mint an offline cloud instance under the
+		// reporter's ownership either, so skip it the same way. Fail closed on
+		// lookup errors (review round 2, W1): falling through would let a
+		// transient DB error reach the failed-record write, which derives
+		// runtime_mode from the profile family and persists the reporter as
+		// owner — a creator-fence bypass on an error path. The failed record is
+		// best-effort by contract, so a skipped entry costs only the record.
+		if fp, ferr := h.Queries.GetRuntimeProfileForWorkspace(r.Context(), db.GetRuntimeProfileForWorkspaceParams{
+			ID:          profileUUID,
+			WorkspaceID: wsUUID,
+		}); ferr != nil {
+			slog.Warn("skip failed_profiles entry: runtime profile lookup failed",
+				"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+				"profile_id", profileID, "error", ferr)
+			continue
+		} else if agent.IsCloudRuntimeFamily(fp.ProtocolFamily) {
+			continue
+		}
 		reason := strings.TrimSpace(failed.Reason)
 		if reason == "" {
 			reason = "custom runtime command could not be resolved"
@@ -1051,7 +1376,21 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			h.Queries.WithTx(sp),
 			wsUUID,
 			profileUUID,
-			func(profile db.RuntimeProfile) db.UpsertAgentRuntimeWithProfileParams {
+			registrationEntryFailureRecord,
+			func(profile db.RuntimeProfile) (db.UpsertAgentRuntimeWithProfileParams, error) {
+				// The requested mode cannot influence a failure record: derive it
+				// from the profile alone (cloud families → cloud, the rest → local).
+				mode, err := profileRuntimeMode(profile.ProtocolFamily, "")
+				if err != nil {
+					return db.UpsertAgentRuntimeWithProfileParams{}, fmt.Errorf("%w: %s", errRuntimeProfileMode, err)
+				}
+				// Mirror the main-path creator fence (review round 2, W1): a cloud
+				// profile may only mint instances under its creator's ownership,
+				// in any path that writes them. The pre-read skip above normally
+				// prevents reaching this branch at all; this is defense in depth.
+				if agent.IsCloudRuntimeFamily(profile.ProtocolFamily) && (!profile.CreatedBy.Valid || profile.CreatedBy != ownerID) {
+					return db.UpsertAgentRuntimeWithProfileParams{}, errRuntimeProfileBridgeOwner
+				}
 				name := profile.DisplayName
 				if req.DeviceName != "" {
 					name = fmt.Sprintf("%s (%s)", name, req.DeviceName)
@@ -1079,7 +1418,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					WorkspaceID:     wsUUID,
 					DaemonID:        strToText(req.DaemonID),
 					Name:            name,
-					RuntimeMode:     "local",
+					RuntimeMode:     mode,
 					Provider:        agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 					Status:          "offline",
 					DeviceInfo:      strings.TrimSpace(req.DeviceName),
@@ -1087,7 +1426,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					OwnerID:         ownerID,
 					ProfileID:       profileUUID,
 					RequiredOwnerID: ownerID,
-				}
+				}, nil
 			},
 		)
 		if err != nil {
@@ -1833,23 +2172,22 @@ func (h *Handler) recordHeartbeatState(
 	// dependent work that expects an online row. The steady-state online bump
 	// is ID-only and may be coalesced by the production scheduler.
 	if state.Status != "online" || !state.LastSeenAtValid {
-		// The conditional update reports whether this beat performed the
-		// offline → online flip. Only an actual flip publishes the lifecycle
-		// refresh; a beat that lost the race (or a never-seen row already
-		// online) stays silent and keeps the unconditional update below so
-		// last_seen_at is bumped and pgx.ErrNoRows is preserved for deletions.
-		flipped, err := h.Queries.MarkAgentRuntimeOnlineIfOffline(ctx, runtimeUUID)
+		// The gated update reports whether this beat performed the offline →
+		// online flip. Only an actual flip publishes the lifecycle refresh;
+		// a beat that lost the race, a superseded bridge (the
+		// profile is registered to a different active daemon, so the row
+		// stays offline) and a deleted row (pgx.ErrNoRows preserved) stay
+		// silent, and the superseded row is never flipped online.
+		flip, err := flipRuntimeOnlineIfAllowed(ctx, h.Queries, runtimeUUID)
 		if err != nil {
 			return err
 		}
-		if flipped > 0 {
+		if flip == flipCommitted {
 			// Reuse daemon:register so web and mobile invalidate both runtime and
 			// agent projections. Ordinary online heartbeats stay silent.
 			if state.WorkspaceID.Valid {
 				h.PublishRuntimeRefresh(uuidToString(state.WorkspaceID), "system", "", "heartbeat_recovery")
 			}
-		} else if _, err := h.Queries.MarkAgentRuntimeOnline(ctx, runtimeUUID); err != nil {
-			return err
 		}
 		if markDBWriteScheduled != nil {
 			markDBWriteScheduled(now)
