@@ -218,7 +218,7 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		taskID, ok := chosen[agentID]
 		if !ok && steer.All {
 			running, err := h.Queries.GetRunningTaskForAgentOnIssue(ctx, db.GetRunningTaskForAgentOnIssueParams{
-				IssueID: issue.ID, AgentID: trigger.Agent.ID,
+				IssueID: issue.ID, AgentID: trigger.Agent.ID, CommentID: comment.ID,
 			})
 			taskID, ok = running, err == nil
 		}

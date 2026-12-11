@@ -1671,7 +1671,14 @@ WHERE id = (
           WHERE active.agent_id = atq.agent_id
             AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
             AND (
-              (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
+              (
+                atq.issue_id IS NOT NULL
+                AND active.issue_id = atq.issue_id
+                AND (
+                  NOT $4::boolean
+                  OR active.comment_thread_id IS NOT DISTINCT FROM atq.comment_thread_id
+                )
+              )
               OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
               OR (atq.doc_id IS NOT NULL AND active.doc_id = atq.doc_id)
               OR (
@@ -1694,16 +1701,23 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 `
 
 type ClaimAgentTaskParams struct {
-	PrepareLeaseSecs float64     `json:"prepare_lease_secs"`
-	AgentID          pgtype.UUID `json:"agent_id"`
-	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	PrepareLeaseSecs       float64     `json:"prepare_lease_secs"`
+	AgentID                pgtype.UUID `json:"agent_id"`
+	RuntimeID              pgtype.UUID `json:"runtime_id"`
+	AllowThreadConcurrency bool        `json:"allow_thread_concurrency"`
 }
 
 // Claims the next queued task for an agent on one healthy runtime, enforcing
-// per-(issue, agent) serialization:
-// a task is only claimable when no other task for the same issue AND same agent is
-// already dispatched or running. This allows different agents to work on the same
-// issue in parallel while preventing a single agent from running duplicate tasks.
+// serialization per execution lane:
+//   - When @allow_thread_concurrency is true (daemon advertises
+//     thread-concurrency-v1, MUL-11008), issue tasks serialize per
+//     (issue, agent, comment_thread_id): same thread stays serial, different
+//     threads (and the NULL assignment lane) run concurrently within the agent
+//     and runtime capacity caps.
+//   - When @allow_thread_concurrency is false (legacy daemons), issue tasks keep
+//     per-(issue, agent) serialization so older daemons never collide on shared
+//     session stores or workdirs during rolling upgrades.
+//
 // Chat tasks (issue_id IS NULL) use chat_session_id for serialization instead.
 // Doc discussion tasks serialize per (doc, agent), the scope of their session.
 // Quick-create tasks have no issue / chat / autopilot link, so they serialize on
@@ -1711,7 +1725,12 @@ type ClaimAgentTaskParams struct {
 // otherwise a user mashing the create button could fire concurrent quick-creates
 // whose completion lookup would race over "most recent issue by this agent".
 func (q *Queries) ClaimAgentTask(ctx context.Context, arg ClaimAgentTaskParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, claimAgentTask, arg.PrepareLeaseSecs, arg.AgentID, arg.RuntimeID)
+	row := q.db.QueryRow(ctx, claimAgentTask,
+		arg.PrepareLeaseSecs,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.AllowThreadConcurrency,
+	)
 	var i AgentTaskQueue
 	err := row.Scan(
 		&i.ID,
@@ -4791,11 +4810,37 @@ WITH retired_sessions AS (
     WHERE r.agent_id = $1 AND r.issue_id = $2
       AND COALESCE(r.context->>'type', '') <> 'triage'
       AND r.retired_session_id IS NOT NULL
+), active_other_lanes AS (
+    SELECT DISTINCT a.comment_thread_id
+    FROM agent_task_queue a
+    WHERE $3::boolean
+      AND a.agent_id = $1 AND a.issue_id = $2
+      AND a.status IN ('dispatched', 'running', 'waiting_local_directory')
+      AND a.comment_thread_id IS DISTINCT FROM $4::uuid
+), active_sessions AS (
+    -- Exclude any session currently held by an active task on the same
+    -- (agent, issue), or historically shared with another lane that currently
+    -- has an active run (covers pre-upgrade shared sessions even during the
+    -- brief dispatched window before UpdateAgentTaskSession pins session_id,
+    -- MUL-11008).
+    SELECT DISTINCT a.session_id
+    FROM agent_task_queue a
+    WHERE $3::boolean
+      AND a.agent_id = $1 AND a.issue_id = $2
+      AND a.session_id IS NOT NULL
+      AND (
+          a.status IN ('dispatched', 'running', 'waiting_local_directory')
+          OR EXISTS (
+              SELECT 1 FROM active_other_lanes o
+              WHERE a.comment_thread_id IS NOT DISTINCT FROM o.comment_thread_id
+          )
+      )
 ), resume_overflow_at AS (
     SELECT MAX(COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at)) AS at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND (NOT $3::boolean OR t.comment_thread_id IS NOT DISTINCT FROM $4::uuid)
       AND t.status = 'failed'
       AND (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
@@ -4812,12 +4857,14 @@ WITH retired_sessions AS (
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND (NOT $3::boolean OR t.comment_thread_id IS NOT DISTINCT FROM $4::uuid)
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  AND session_id NOT IN (SELECT session_id FROM active_sessions)
   AND (
     status IN ('completed', 'cancelled')
     OR (
@@ -4867,8 +4914,10 @@ LIMIT 1
 `
 
 type GetLastTaskSessionParams struct {
-	AgentID pgtype.UUID `json:"agent_id"`
-	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	ThreadScoped    bool        `json:"thread_scoped"`
+	CommentThreadID pgtype.UUID `json:"comment_thread_id"`
 }
 
 type GetLastTaskSessionRow struct {
@@ -4905,7 +4954,12 @@ type GetLastTaskSessionRow struct {
 // newest one. Measuring against the newest one would then tell an agent whose
 // resumed memory predates an edit that the issue is unchanged.
 func (q *Queries) GetLastTaskSession(ctx context.Context, arg GetLastTaskSessionParams) (GetLastTaskSessionRow, error) {
-	row := q.db.QueryRow(ctx, getLastTaskSession, arg.AgentID, arg.IssueID)
+	row := q.db.QueryRow(ctx, getLastTaskSession,
+		arg.AgentID,
+		arg.IssueID,
+		arg.ThreadScoped,
+		arg.CommentThreadID,
+	)
 	var i GetLastTaskSessionRow
 	err := row.Scan(
 		&i.SessionID,
@@ -4979,6 +5033,7 @@ const getLatestTaskRolloutMissing = `-- name: GetLatestTaskRolloutMissing :one
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE agent_id = $1 AND issue_id = $2
   AND COALESCE(context->>'type', '') <> 'triage'
+  AND (NOT $3::boolean OR comment_thread_id IS NOT DISTINCT FROM $4::uuid)
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
 ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC
@@ -4986,8 +5041,10 @@ LIMIT 1
 `
 
 type GetLatestTaskRolloutMissingParams struct {
-	AgentID pgtype.UUID `json:"agent_id"`
-	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	ThreadScoped    bool        `json:"thread_scoped"`
+	CommentThreadID pgtype.UUID `json:"comment_thread_id"`
 }
 
 // Reports whether the most recent terminal task for (agent_id, issue_id)
@@ -5003,7 +5060,12 @@ type GetLatestTaskRolloutMissingParams struct {
 // would tell the first execution run after accept that the previous turn's
 // context could not be carried over — about a turn it was never entitled to.
 func (q *Queries) GetLatestTaskRolloutMissing(ctx context.Context, arg GetLatestTaskRolloutMissingParams) (bool, error) {
-	row := q.db.QueryRow(ctx, getLatestTaskRolloutMissing, arg.AgentID, arg.IssueID)
+	row := q.db.QueryRow(ctx, getLatestTaskRolloutMissing,
+		arg.AgentID,
+		arg.IssueID,
+		arg.ThreadScoped,
+		arg.CommentThreadID,
+	)
 	var session_rollout_missing bool
 	err := row.Scan(&session_rollout_missing)
 	return session_rollout_missing, err
@@ -5552,6 +5614,75 @@ func (q *Queries) ListActiveAgentsByRuntimeForUpdate(ctx context.Context, runtim
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
 			&i.ToolDetailsVisibility,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveIssueSiblingTasks = `-- name: ListActiveIssueSiblingTasks :many
+SELECT atq.id, atq.agent_id, a.name AS agent_name, atq.status,
+       (CASE
+           WHEN atq.context->>'wakeup_id' IS NOT NULL
+           THEN comment_thread_root_id(atq.trigger_comment_id)
+           ELSE atq.comment_thread_id
+       END)::uuid AS comment_thread_id,
+       COALESCE(atq.context->>'wakeup_id', '')::text AS wakeup_id,
+       atq.trigger_summary
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE atq.issue_id = $1
+  AND atq.id <> $2
+  AND atq.status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND a.workspace_id = $3
+ORDER BY COALESCE(atq.started_at, atq.dispatched_at, atq.created_at) ASC, atq.id ASC
+LIMIT 20
+`
+
+type ListActiveIssueSiblingTasksParams struct {
+	IssueID       pgtype.UUID `json:"issue_id"`
+	ExcludeTaskID pgtype.UUID `json:"exclude_task_id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+}
+
+type ListActiveIssueSiblingTasksRow struct {
+	ID              pgtype.UUID `json:"id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+	AgentName       string      `json:"agent_name"`
+	Status          string      `json:"status"`
+	CommentThreadID pgtype.UUID `json:"comment_thread_id"`
+	WakeupID        string      `json:"wakeup_id"`
+	TriggerSummary  pgtype.Text `json:"trigger_summary"`
+}
+
+// Returns other active (dispatched, running, waiting_local_directory) tasks on
+// the same issue in the same workspace, so a newly claimed run knows what
+// concurrent work is already in flight across other threads or agents (MUL-11008).
+// Wakeup tasks store wakeup_id in comment_thread_id (migration 516), so resolve
+// their real comment thread root from trigger_comment_id and return wakeup_id
+// separately rather than exposing wakeup_id as a comment thread UUID.
+func (q *Queries) ListActiveIssueSiblingTasks(ctx context.Context, arg ListActiveIssueSiblingTasksParams) ([]ListActiveIssueSiblingTasksRow, error) {
+	rows, err := q.db.Query(ctx, listActiveIssueSiblingTasks, arg.IssueID, arg.ExcludeTaskID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveIssueSiblingTasksRow{}
+	for rows.Next() {
+		var i ListActiveIssueSiblingTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.AgentName,
+			&i.Status,
+			&i.CommentThreadID,
+			&i.WakeupID,
+			&i.TriggerSummary,
 		); err != nil {
 			return nil, err
 		}

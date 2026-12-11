@@ -161,13 +161,24 @@ JOIN locked_task ON locked_task.id = inserted.task_id;
 -- that cannot take additional input (capabilities: [] at start) is not a steer
 -- target. Filtering here — not only in the bind statement — keeps turn
 -- discovery consistent with what the bind would decide.
+-- When multiple threads are running concurrently for the same agent (MUL-11008),
+-- prefer the turn in the comment's own thread, then the assignment lane (NULL),
+-- before falling back to any other running turn on the issue.
 SELECT t.id FROM agent_task_queue t
 WHERE t.issue_id = @issue_id AND t.agent_id = @agent_id AND t.status = 'running'
   AND EXISTS (
       SELECT 1 FROM task_supplement_capability cap
       WHERE cap.task_id = t.id AND cap.capability = 'task-supplement-v1'
   )
-ORDER BY t.started_at DESC NULLS LAST, t.id DESC
+ORDER BY
+  CASE
+    WHEN sqlc.narg('comment_id')::uuid IS NOT NULL
+         AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id(sqlc.narg('comment_id')::uuid) THEN 0
+    WHEN t.comment_thread_id IS NULL THEN 1
+    ELSE 2
+  END,
+  t.started_at DESC NULLS LAST,
+  t.id DESC
 LIMIT 1;
 
 -- name: ListUndeliveredTaskSupplementCommentIDs :many

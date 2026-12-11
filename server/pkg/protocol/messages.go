@@ -109,6 +109,13 @@ const (
 	// CLI has `doc comment add`. An older daemon would treat such a task as an
 	// issue run with no issue, so the claim fails it before launch instead.
 	DaemonCapabilityDocCommentV1 = "doc-comment-v1"
+	// DaemonCapabilityThreadConcurrencyV1 advertises that the daemon isolates
+	// per-thread sessions, workdirs, and local worktrees on the same issue, and
+	// renders concurrent sibling runs into its per-turn prompt (MUL-11008).
+	// Without it the server keeps legacy per-(issue, agent) claim serialization
+	// and issue-wide session resume so older daemons never collide on shared
+	// Codex/Hermes stores or workdirs during a rolling upgrade.
+	DaemonCapabilityThreadConcurrencyV1 = "thread-concurrency-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"

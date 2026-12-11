@@ -3909,6 +3909,22 @@ func (s *TaskService) broadcastChatCancelFinalized(ctx context.Context, task db.
 	})
 }
 
+type threadConcurrencyContextKey struct{}
+
+// WithThreadConcurrency enables per-(issue, agent, comment_thread_id) claim
+// serialization when the claiming daemon advertises
+// protocol.DaemonCapabilityThreadConcurrencyV1 (MUL-11008). Without it,
+// ClaimAgentTask retains legacy per-(issue, agent) serialization so older
+// daemons never collide on shared session stores or workdirs.
+func WithThreadConcurrency(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, threadConcurrencyContextKey{}, enabled)
+}
+
+func threadConcurrencyEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(threadConcurrencyContextKey{}).(bool)
+	return enabled
+}
+
 // ClaimTask atomically claims the next queued task for an agent on its current
 // runtime, respecting max_concurrent_tasks.
 func (s *TaskService) ClaimTask(ctx context.Context, agentID pgtype.UUID) (*db.AgentTaskQueue, error) {
@@ -4014,9 +4030,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		t0 = time.Now()
 		reclaimCheckAfter = t0.Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		task, err := qtx.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
-			AgentID:          agentID,
-			RuntimeID:        claimRuntimeID,
-			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
+			AgentID:                agentID,
+			RuntimeID:              claimRuntimeID,
+			PrepareLeaseSecs:       prepareLeaseDuration.Seconds(),
+			AllowThreadConcurrency: threadConcurrencyEnabled(ctx),
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -4752,61 +4769,99 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	}
 
 	// 6. Claim per distinct agent through the runtime-scoped helper, preserving
-	// per-(issue, agent) serialization, capacity caps, and dispatch side effects.
-	triedAgents := make(map[string]struct{}, len(candidates))
-	// Candidate rows per agent for the claim-decision scope; see the singular
-	// path above for why it is counted before the loop.
-	candidatesByAgent := make(map[string]int, len(candidates))
-	for i := range candidates {
-		candidatesByAgent[util.UUIDToString(candidates[i].AgentID)]++
+	// per-lane serialization, capacity caps, and dispatch side effects.
+	//
+	// Legacy callers (threadConcurrencyEnabled == false) run a single pass (at
+	// most one claim attempt per distinct agent per batch), preserving the
+	// pre-MUL-11008 contract. Thread-concurrency-capable daemons run round-robin
+	// passes across agents that still have unexhausted candidates until maxTasks
+	// is reached: when multiple comment threads for the same agent are queued in
+	// a burst, coalesced WS wakeups would otherwise claim only 1-2 tasks and
+	// strand the remaining threads for a full poll_interval despite free agent
+	// and daemon slots. Running pass-by-pass preserves cross-agent fairness
+	// (every agent gets its first claim before any gets a second).
+	type batchAgentCandidate struct {
+		agentID   pgtype.UUID
+		runtimeID pgtype.UUID
+		remaining int
+		exhausted bool
 	}
+	agentEntries := make([]batchAgentCandidate, 0, len(candidates))
+	agentIndex := make(map[string]int, len(candidates))
 	for i := range candidates {
-		if len(claimed) >= maxTasks {
-			slog.Debug("batch claim: reached max tasks",
-				"claimed", len(claimed),
-				"candidates_remaining", len(candidates)-i,
-			)
+		agentKey := util.UUIDToString(candidates[i].AgentID)
+		if idx, exists := agentIndex[agentKey]; exists {
+			agentEntries[idx].remaining++
+			continue
+		}
+		agentIndex[agentKey] = len(agentEntries)
+		agentEntries = append(agentEntries, batchAgentCandidate{
+			agentID:   candidates[i].AgentID,
+			runtimeID: candidates[i].RuntimeID,
+			remaining: 1,
+		})
+	}
+
+	multiPass := threadConcurrencyEnabled(ctx)
+	for pass := 0; len(claimed) < maxTasks; pass++ {
+		if pass > 0 && !multiPass {
 			break
 		}
-		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
-
-		task, err := s.claimTask(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
-			claimPath:  claimPathBatch,
-			candidates: candidatesByAgent[agentKey],
-		})
-		if err != nil {
-			// Each scoped claim commits in its own transaction, so earlier
-			// iterations (and step-2 reclaims) are already dispatched
-			// server-side. Returning nil here would drop them and force the
-			// daemon to double-claim via HTTP fallback (MUL-4257). Return the
-			// partial batch instead; the failed agent's task stays queued.
-			if len(claimed) > 0 {
-				slog.Error("batch claim: claim task failed after partial success; returning claimed tasks to avoid loss",
-					"error", err, "claimed", len(claimed))
-				// Step 5 already ran, so any forced runtime it confirmed idle is
-				// safely acknowledged; the rest stay forced.
-				return claimed, forceRechecked, nil
+		claimedInPass := 0
+		for idx := range agentEntries {
+			if len(claimed) >= maxTasks {
+				slog.Debug("batch claim: reached max tasks",
+					"claimed", len(claimed),
+					"pass", pass,
+				)
+				break
 			}
-			return nil, nil, fmt.Errorf("claim task: %w", err)
+			entry := &agentEntries[idx]
+			if entry.exhausted || entry.remaining <= 0 {
+				continue
+			}
+
+			task, err := s.claimTask(ctx, entry.agentID, entry.runtimeID, claimScope{
+				claimPath:  claimPathBatch,
+				candidates: entry.remaining,
+			})
+			if err != nil {
+				// Each scoped claim commits in its own transaction, so earlier
+				// iterations (and step-2 reclaims) are already dispatched
+				// server-side. Returning nil here would drop them and force the
+				// daemon to double-claim via HTTP fallback (MUL-4257). Return the
+				// partial batch instead; the failed agent's task stays queued.
+				if len(claimed) > 0 {
+					slog.Error("batch claim: claim task failed after partial success; returning claimed tasks to avoid loss",
+						"error", err, "claimed", len(claimed))
+					// Step 5 already ran, so any forced runtime it confirmed idle is
+					// safely acknowledged; the rest stay forced.
+					return claimed, forceRechecked, nil
+				}
+				return nil, nil, fmt.Errorf("claim task: %w", err)
+			}
+			if task == nil {
+				entry.exhausted = true
+				continue
+			}
+			// The SQL claim is scoped to the candidate runtime. Retain this guard as
+			// a defensive contract check so a future query change cannot route work
+			// to a runtime this daemon does not host.
+			if _, ok := runtimeInSet[util.UUIDToString(task.RuntimeID)]; !ok {
+				slog.Debug("batch claim: skipping claimed task outside requested runtime set",
+					"task_id", util.UUIDToString(task.ID),
+					"runtime_id", util.UUIDToString(task.RuntimeID),
+				)
+				entry.exhausted = true
+				continue
+			}
+			entry.remaining--
+			claimed = append(claimed, *task)
+			claimedInPass++
 		}
-		if task == nil {
-			continue
+		if claimedInPass == 0 {
+			break
 		}
-		// The SQL claim is scoped to the candidate runtime. Retain this guard as
-		// a defensive contract check so a future query change cannot route work
-		// to a runtime this daemon does not host.
-		if _, ok := runtimeInSet[util.UUIDToString(task.RuntimeID)]; !ok {
-			slog.Debug("batch claim: skipping claimed task outside requested runtime set",
-				"task_id", util.UUIDToString(task.ID),
-				"runtime_id", util.UUIDToString(task.RuntimeID),
-			)
-			continue
-		}
-		claimed = append(claimed, *task)
 	}
 
 	return claimed, forceRechecked, nil
