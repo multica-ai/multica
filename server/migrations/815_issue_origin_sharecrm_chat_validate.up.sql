@@ -1,4 +1,4 @@
--- Validate the check migration 808 left behind.
+-- Validate the check migration 814 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -18,8 +18,9 @@
 -- 783_issue_origin_sharecrm_chat,
 -- 786_issue_origin_sharecrm_chat,
 -- 791_issue_origin_sharecrm_chat,
--- 795_issue_origin_sharecrm_chat, or
--- 807_issue_origin_sharecrm_chat)
+-- 795_issue_origin_sharecrm_chat,
+-- 807_issue_origin_sharecrm_chat, or
+-- 808_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -36,13 +37,14 @@
 -- 784_issue_origin_sharecrm_chat_validate,
 -- 787_issue_origin_sharecrm_chat_validate,
 -- 792_issue_origin_sharecrm_chat_validate,
--- 796_issue_origin_sharecrm_chat_validate, or
--- 808_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 808 did not invalidate it and this statement
+-- 796_issue_origin_sharecrm_chat_validate,
+-- 808_issue_origin_sharecrm_chat_validate, or
+-- 809_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 814 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 808 still NOT VALID (upstream 667/668 never
+-- A database that reaches 814 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 808's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 814's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -72,8 +74,13 @@
 -- 800_mcp_oauth_grant_workspace_idx, 801_mcp_oauth_token_workspace_idx,
 -- 802_mcp_oauth_auth_code_expires_idx, 803_comment_actor_source,
 -- 804_mcp_call_log, 805_mcp_call_log_ws_user_created_idx,
--- 806_mcp_call_log_created_at_idx, and
--- 807_mcp_call_log_ws_created_idx are unrelated upstream files.
+-- 806_mcp_call_log_created_at_idx,
+-- 807_mcp_call_log_ws_created_idx,
+-- 808_personal_access_token_workspace_idx,
+-- 809_mcp_oauth_auth_code_workspace_idx,
+-- 810_mcp_oauth_auth_code_user_idx, 811_mcp_oauth_token_user_idx,
+-- 812_mcp_oauth_grant_user_id_idx, and
+-- 813_mcp_call_log_user_idx are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;
