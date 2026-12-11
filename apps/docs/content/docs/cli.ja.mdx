@@ -431,6 +431,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | ワークスペースのリポジトリを管理し、ローカルにチェックアウト |
 | `daemon`、`runtime` | ローカルデーモンの起動と停止。ランタイムの表示と管理 |
 | `env` | リポジトリが宣言した環境の起動・停止・一覧（エージェントの実行の中でのみ） |
+| `mcp` | Multica ワークスペースへのローカル stdio MCP ブリッジを起動 |
 | `attachment` | 添付ファイルのアップロードとダウンロード |
 | `user profile` | 現在のユーザーのプロフィールを表示・更新 |
 | `auth`、`login`、`setup` | サインイン、認証状態の確認、接続の初期化 |
@@ -590,6 +591,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--description`、`--fixed-args`（JSON 配列）；`update`: `--enabled`、`--fixed-args`（`'[]'` で消去） |
 | | `profile set-path/unset-path <profile-id>` | ローカルの実行ファイルパスを固定（ローカルのみ有効。サーバーには送信されません） | |
 | `env` | `start <name>` / `stop <name>` / `list` | このタスクの宣言された環境を起動・停止・一覧表示。エージェントの実行の中でのみ使えます。[環境](/environments)を参照 | `start`: `--wait`（既定 `true`）；すべて: `--output`（`table` または `json`） |
+| `mcp` | — | JSON-RPC 2.0 メッセージを Multica の `/mcp` または `/w/<slug>/mcp` エンドポイントへ転送するローカル stdio MCP ブリッジを起動。[Multica MCP](/multica-mcp) を参照 | `--workspace`（ワークスペースの slug または UUID）、`--token`（`mul_...`；既定では `MULTICA_TOKEN` またはログイン済みプロファイルを使用） |
 
 ### Additional
 
@@ -612,6 +614,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 
 ## 次のステップ
 
+- [Multica MCP](/multica-mcp) — OAuth 2.1、静的トークン、または `multica mcp` で外部 MCP クライアントを接続する。
 - [Multica CLI skill](https://github.com/multica-ai/multica-cli) — Codex、Claude Code、Cursor から Multica を操作する。
 - [認証とトークン](/auth-tokens) — PAT の作成、更新、失効。
 - [トラブルシューティング](/troubleshooting) — コマンドのエラーと、いつまでも開始しない実行の診断。

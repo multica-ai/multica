@@ -181,11 +181,6 @@
       "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés."
     },
     "comments_title": "Commentaires et discussion",
-    "inbox_title": "Boîte de réception",
-    "inbox_bar": {
-      "title": "Barre d'actions",
-      "hint": "Affiche le statut, l'assigné, Reporter et Archiver sous une tâche ouverte depuis la boîte de réception. Désactivée, le statut et l'assigné passent dans l'en-tête et les raccourcis restent actifs."
-    },
     "region_title": "Langue et région",
     "issue_fields_title": "Champs affichés à la création de tâches",
     "issue_fields": {

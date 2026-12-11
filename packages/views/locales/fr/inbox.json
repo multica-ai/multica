@@ -70,6 +70,10 @@
     "original_input": "Saisie d'origine",
     "retry_with_context": "Réessayer avec le contexte",
     "edit_advanced": "Ouvrir le formulaire complet",
+    "quick_create_failed_title": "Impossible de créer la tâche",
+    "quick_create_failed_body": "L'agent n'a pas créé la tâche cette fois-ci. Votre texte est conservé ci-dessous : vous pouvez le soumettre à nouveau.",
+    "technical_details": "Détails techniques",
+    "resubmit": "Soumettre à nouveau",
     "autopilot_quota_exceeded_body": "Cet espace de travail a atteint sa limite de {{limit}} exécutions d'autopilot pour la période en cours. Les exécutions suivantes ne démarreront pas avant la réinitialisation de l'allocation {{resetAt}}, ou avant que l'espace de travail change de forfait ou achète des exécutions.",
     "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé ses {{limit}} appels d'apps de ce mois. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
     "app_tool_calls_quota_action": "Gérer la facturation",
@@ -133,7 +137,6 @@
     "reacted_to_comment": "A réagi {{emoji}} à votre commentaire",
     "commented": "A commenté",
     "created_with_agent": "Créé avec un agent : {{identifier}}",
-    "failed_with_detail": "Échec : {{detail}}",
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
     "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps ce mois-ci",
     "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées"

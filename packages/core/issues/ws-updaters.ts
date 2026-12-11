@@ -1,5 +1,5 @@
 import { issueStatusCategory } from "./status-category";
-import { hashKey, type QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
@@ -25,6 +25,7 @@ import { cleanupDeletedIssueCaches } from "./delete-cache";
 import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
 import type {
+  CommentIssueTouch,
   Issue,
   IssueLabelsResponse,
   IssueMetadata,
@@ -373,6 +374,86 @@ export function onIssueAuxiliaryRevision(
   if (!revision || revision <= 0) return;
   recordAuxiliaryIssueRevision(qc, wsId, issueId, revision, projection);
   invalidateStaleIssueOwnerProjections(qc, wsId, issueId, revision);
+}
+
+/**
+ * A comment write moves only `revision`, `updated_at` and `last_activity_at`
+ * on its issue, and a current server sends all three with the comment event.
+ * A cached snapshot exactly one revision behind takes those three and becomes
+ * the server's snapshot at `revision`, so it is advanced in place instead of
+ * refetched: otherwise every open detail, inbox row and activity row holding
+ * the issue refetches it on every comment (MUL-11004).
+ *
+ * A snapshot further behind may be missing some other write, and one whose
+ * fetch is in flight may be overwritten by an older response, so both are left
+ * to onIssueAuxiliaryRevision's refetch below, as is every snapshot when an
+ * older server sends no timestamps. A query already marked stale (a list
+ * sorted by these timestamps, re-sorted by the caller) is left alone too:
+ * writing it would clear that mark.
+ */
+export function onIssueCommentRevision(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  revision: number | undefined,
+  touch: CommentIssueTouch,
+) {
+  if (!revision || revision <= 0) return;
+  const { issue_updated_at: updatedAt, issue_last_activity_at: lastActivityAt } = touch;
+  if (typeof updatedAt === "string" && typeof lastActivityAt === "string") {
+    advanceIssueSnapshotsByOneRevision(qc, wsId, issueId, {
+      revision,
+      updated_at: updatedAt,
+      last_activity_at: lastActivityAt,
+    });
+  }
+  onIssueAuxiliaryRevision(qc, wsId, issueId, revision);
+}
+
+function advanceIssueSnapshotsByOneRevision(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  patch: Pick<Issue, "updated_at" | "last_activity_at"> & { revision: number },
+) {
+  const advances = (issue: Issue | undefined): issue is Issue =>
+    issue?.id === issueId && issue.revision === patch.revision - 1;
+  const advance = (issue: Issue) => (advances(issue) ? { ...issue, ...patch } : issue);
+  const patchable = (key: QueryKey) => {
+    const state = qc.getQueryState(key);
+    return state?.fetchStatus !== "fetching" && !state?.isInvalidated;
+  };
+
+  const detailKey = issueKeys.detail(wsId, issueId);
+  if (advances(qc.getQueryData<Issue>(detailKey)) && patchable(detailKey)) {
+    qc.setQueryData<Issue>(detailKey, (old) => old && advance(old));
+  }
+  for (const [key, data] of bucketedListEntries(qc, wsId)) {
+    if (advances(findIssueLocation(data, issueId)?.issue) && patchable(key)) {
+      qc.setQueryData<ListIssuesCache>(key, patchIssueInBuckets(data, issueId, patch));
+    }
+  }
+  for (const [key, data] of flatListEntries(qc, wsId)) {
+    if (data.pages.some((page) => page.issues.some(advances)) && patchable(key)) {
+      qc.setQueryData<IssueFlatCache>(key, {
+        ...data,
+        pages: data.pages.map((page) => ({ ...page, issues: page.issues.map(advance) })),
+      });
+    }
+  }
+  for (const [key, data] of tableRowEntries(qc, wsId)) {
+    if (data.rows.some((row) => advances(row.issue)) && patchable(key)) {
+      qc.setQueryData<IssueTableRowsResponse>(key, {
+        ...data,
+        rows: data.rows.map((row) => (advances(row.issue) ? { ...row, issue: advance(row.issue) } : row)),
+      });
+    }
+  }
+  for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
+    for (const [key, data] of issueArrayEntries(qc, prefix)) {
+      if (data.some(advances) && patchable(key)) qc.setQueryData<Issue[]>(key, data.map(advance));
+    }
+  }
 }
 
 function findIssueInFlatCaches(

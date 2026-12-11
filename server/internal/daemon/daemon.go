@@ -847,6 +847,11 @@ type Daemon struct {
 
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
+	// hintedCancelPollInterval replaces cancelPollInterval while the server
+	// pushes daemon:task_terminal over a live WebSocket; taskTerminalSignals
+	// routes those hints to the task's watchers. Zero uses the default.
+	hintedCancelPollInterval time.Duration
+	taskTerminalSignals      taskTerminalSignals
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
 	// New sets the production default; tests shorten it to reach that branch.
 	taskSlotWait time.Duration
@@ -856,6 +861,9 @@ type Daemon struct {
 	taskSupplementSignals       taskSupplementSignals
 	taskSupplementPollInterval  time.Duration
 	taskSupplementReadyInterval time.Duration
+	// hintedTaskSupplementPollInterval replaces taskSupplementPollInterval
+	// while a WebSocket is attached. Zero uses the default.
+	hintedTaskSupplementPollInterval time.Duration
 	// envRootBusyWait is how long a task that is entitled to a prior env root
 	// waits for the previous run to let go of it before giving up and preparing
 	// a fresh one. New() sets it; the zero value means "do not wait", which is
@@ -6303,22 +6311,39 @@ func shouldInterruptAgent(status string, err error) bool {
 // interval and returns a channel that is closed when the running agent
 // should be interrupted. The polling goroutine stops when ctx is cancelled,
 // so callers should pass the runCtx that was set up around the agent run.
+//
+// While the WebSocket is attached and its server pushes daemon:task_terminal,
+// the hint triggers the check and a tick only polls once the hinted interval
+// has passed since the last answered check. Ticks keep the base cadence, so
+// when the connection drops, or a check fails, the watcher polls again within
+// one tick.
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
-	// Subscribe to the reconcile broadcaster before launching the inner
-	// goroutine. A WS reconnect that fires between the goroutine starting
-	// and its first notify() call would otherwise be dropped; the ticker
-	// still bounds the worst case, but the whole point of the broadcast is
-	// to avoid waiting on that ticker.
+	// Subscribe to the reconcile broadcaster and the task's terminal hints
+	// before launching the inner goroutine. A WS reconnect or hint that fires
+	// between the goroutine starting and its first select would otherwise be
+	// dropped; the ticker still bounds the worst case, but the whole point of
+	// both signals is to avoid waiting on that ticker.
 	var reconcileCh <-chan struct{}
 	if d.reconcile != nil {
 		reconcileCh = d.reconcile.notify()
 	}
+	terminalCh, unsubscribeTerminal := d.taskTerminalSignals.subscribe(taskID)
 	go func() {
+		defer unsubscribeTerminal()
+		lastCheck := time.Now()
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		check := func() bool {
+			startedAt := time.Now()
 			status, err := d.client.GetTaskStatus(ctx, taskID)
+			if err == nil {
+				lastCheck = startedAt
+			} else {
+				// A failed check may have consumed the hint: retry on the
+				// next base tick instead of waiting out the hinted interval.
+				lastCheck = time.Time{}
+			}
 			if !shouldInterruptAgent(status, err) {
 				return false
 			}
@@ -6334,6 +6359,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 			select {
 			case <-ctx.Done():
 				return
+			case <-terminalCh:
+				if check() {
+					return
+				}
 			case <-reconcileCh:
 				// Refresh the subscription before issuing the request so a
 				// second broadcast that overlaps GetTaskStatus is not lost.
@@ -6344,6 +6373,9 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 					return
 				}
 			case <-ticker.C:
+				if d.wsRPC.supportsTaskTerminalHints() && !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval()) {
+					continue
+				}
 				if check() {
 					return
 				}
@@ -6473,13 +6505,16 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	defer runCancel()
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
-	// via direct field override). Guard against zero so a misconfigured daemon
-	// doesn't panic time.NewTicker.
+	// via direct field override; watchTaskCancellation stretches it while the
+	// server pushes terminal hints). Guard against zero so a misconfigured
+	// daemon doesn't panic time.NewTicker.
 	pollInterval := d.cancelPollInterval
 	if pollInterval == 0 {
 		pollInterval = 5 * time.Second
 	}
-	cancelledByPoll := d.watchTaskCancellation(runCtx, task.ID, pollInterval, taskLog)
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	defer stopWatch()
+	cancelledByPoll := d.watchTaskCancellation(watchCtx, task.ID, pollInterval, taskLog)
 	go func() {
 		select {
 		case <-cancelledByPoll:
@@ -6489,6 +6524,11 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	}()
 
 	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	// The run is over. The pre-completion status check below covers the rest
+	// of this function, and a live watcher would only answer the server's
+	// terminal hint for this daemon's own completion report with a redundant
+	// status request.
+	stopWatch()
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -9004,7 +9044,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.Agent != nil {
 		agentMcpConfig = task.Agent.McpConfig
 		effectiveMcpConfig = agentMcpConfig
-		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig); mergeErr != nil {
+		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
 			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
 				"provider", provider,
 				"error", mergeErr,
@@ -9590,8 +9630,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if taskSupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is
-		// durable, so a coalesced hint is sufficient; the five-second fallback
-		// covers a notification sent before this start response arrived.
+		// durable, so a coalesced hint is sufficient; the loop's first claim
+		// once the turn is live covers a notification sent before this start
+		// response arrived.
 		_, unsubscribeSupplements := d.taskSupplementSignals.subscribe(task.ID)
 		defer unsubscribeSupplements()
 	}

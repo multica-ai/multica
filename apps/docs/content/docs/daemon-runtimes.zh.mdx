@@ -142,11 +142,11 @@ Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套�
 
 1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
 2. 工具的用户级配置文件；
-3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json` 的 `enabledPlugins`，读取插件目录下的 `.mcp.json` 和插件清单里声明的 MCP 文件。
+3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，读取插件目录下的 `.mcp.json` 和插件清单里声明的 MCP 文件。
 
 | 工具 | 读取的用户级配置 |
 |---|---|
-| Claude Code | `~/.claude.json` 的 `mcpServers`，以及已启用插件的 MCP 服务器 |
+| Claude Code | `~/.claude.json`（守护进程环境或智能体的 `custom_env` 设置了 `CLAUDE_CONFIG_DIR` 时为 `$CLAUDE_CONFIG_DIR/.claude.json`；相对路径的 `CLAUDE_CONFIG_DIR` 不读取）的 `mcpServers`，以及已启用插件的 MCP 服务器 |
 | Codex | `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
 | OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目录下 `opencode.jsonc` 的 `mcp`（默认目录为 `~/.config/opencode/`）。JSONC 文件优先。 |

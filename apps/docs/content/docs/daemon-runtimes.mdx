@@ -141,11 +141,11 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 
 1. Servers managed by Multica or assigned from the workspace MCP library on the agent's **MCP** tab;
 2. The tool's user-level configuration file;
-3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json`; the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
+3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
 
 | Tool | User-level configuration read |
 |---|---|
-| Claude Code | `mcpServers` in `~/.claude.json`, plus MCP servers from enabled plugins |
+| Claude Code | `mcpServers` in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json` when the daemon environment or the agent's `custom_env` sets `CLAUDE_CONFIG_DIR`; a relative `CLAUDE_CONFIG_DIR` is not read), plus MCP servers from enabled plugins |
 | Codex | `mcp_servers` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` in `~/.cursor/mcp.json` |
 | OpenCode | `mcp` in `$XDG_CONFIG_HOME/opencode/opencode.json` and `opencode.jsonc` in the same directory (default `~/.config/opencode/`). The JSONC file takes precedence. |

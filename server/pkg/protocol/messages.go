@@ -27,6 +27,12 @@ const (
 	// Gated so only daemons+servers that both support it route claim over WS;
 	// everyone else keeps using the HTTP claim endpoint.
 	DaemonCapabilityRPCV1 = "rpc-v1"
+	// DaemonCapabilityTaskTerminalHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonTaskTerminal when it
+	// moves a task to a terminal state. Only then may a daemon on that
+	// connection poll task status at its long safety-net interval; against an
+	// older server it keeps the short cancellation poll.
+	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
