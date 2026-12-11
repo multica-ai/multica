@@ -102,6 +102,7 @@ export function IssueSurface({
   createDefaults,
   allowCreate = true,
   search,
+  searchAllModes,
   renderHeader,
   renderEmpty,
   renderLoading,
@@ -207,6 +208,7 @@ export function IssueSurface({
           createDefaults={createDefaults}
           allowCreate={allowCreate}
           search={search}
+          searchAllModes={searchAllModes}
           renderHeader={renderHeader}
           renderEmpty={renderEmpty}
           renderLoading={renderLoading}
@@ -252,6 +254,7 @@ function IssueSurfaceContent({
   createDefaults,
   allowCreate = true,
   search,
+  searchAllModes,
   renderHeader,
   renderEmpty,
   renderLoading,
@@ -273,6 +276,7 @@ function IssueSurfaceContent({
     modes,
     createDefaults,
     search,
+    searchAllModes,
   });
   const [tableLoadedIssues, setTableLoadedIssues] = useState<Issue[]>([]);
   const handleTableLoadedIssuesChange = useCallback((next: Issue[]) => {
@@ -428,7 +432,7 @@ function IssueSurfaceContent({
                 serverQuery={controller.tableQuerySpec}
                 childProgressMap={controller.childProgressMap}
                 search={controller.tableSearch}
-                onSearchChange={controller.setTableSearch}
+                onSearchChange={searchAllModes ? undefined : controller.setTableSearch}
                 onLoadedIssuesChange={handleTableLoadedIssuesChange}
                 onCreateIssue={guest ? undefined : openCreateIssue}
                 exportIssues={controller.exportTableIssues}

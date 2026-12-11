@@ -34,4 +34,6 @@ export interface IssueSurfaceProps {
   allowCreate?: boolean;
   /** Server-owned membership search shared by non-Table issue surfaces. */
   search?: string;
+  /** Use the built-in issue search across list, board, swimlane, and table. */
+  searchAllModes?: boolean;
 }

@@ -740,6 +740,24 @@ describe("useIssueSurfaceController", () => {
     expect(result.current.isEmpty).toBe(false);
   });
 
+  it.each(["list", "board", "swimlane"] as const)("uses the same title or ID query in %s and table", async (mode) => {
+    const key = "project:p1";
+    const store = getIssueSurfaceViewStore(key);
+    store.getState().setViewMode(mode);
+    const { result } = renderHook(() => useIssueSurfaceController({
+      scope: { type: "project", projectId: "p1" },
+      modes: [mode, "table"],
+      searchAllModes: true,
+    }), { wrapper: makeWrapper(qc, key) });
+
+    act(() => result.current.setTableSearch("  DEMO-12 "));
+    await waitFor(() => expect(result.current.tableQuerySpec.search).toBe("DEMO-12"));
+    act(() => store.getState().setViewMode("table"));
+    expect(result.current.tableQuerySpec.search).toBe("DEMO-12");
+    act(() => result.current.setTableSearch(""));
+    await waitFor(() => expect(result.current.tableQuerySpec.search).toBeUndefined());
+  });
+
   it("loads only the Table facet whose filter submenu is active", async () => {
     const store = getIssueSurfaceViewStore("project:p1");
     store.getState().setViewMode("table");

@@ -184,7 +184,7 @@ type TableViewProps = {
   serverQuery: IssueTableQuerySpec;
   childProgressMap: Map<string, ChildProgress>;
   search: string;
-  onSearchChange: (query: string) => void;
+  onSearchChange?: (query: string) => void;
   onLoadedIssuesChange: (issues: Issue[]) => void;
   /** Omitted when the viewer cannot create issues: the row's add-sub-issue
    *  button goes with it. */
@@ -628,7 +628,7 @@ export function TableIssueSearch({
   clearLabel: string;
 }) {
   return (
-    <div className="relative w-56 shrink-0">
+    <div className="relative w-56 max-w-full shrink-0 @max-[36rem]/issue-page:w-full">
       <Search
         aria-hidden
         className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -2511,12 +2511,14 @@ export function TableView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
-        <TableIssueSearch
-          value={search}
-          onChange={onSearchChange}
-          placeholder={t(($) => $.table.search_placeholder)}
-          clearLabel={t(($) => $.table.search_clear)}
-        />
+        {onSearchChange && (
+          <TableIssueSearch
+            value={search}
+            onChange={onSearchChange}
+            placeholder={t(($) => $.table.search_placeholder)}
+            clearLabel={t(($) => $.table.search_clear)}
+          />
+        )}
         <span className="mr-auto" />
         <DropdownMenu>
           <DropdownMenuTrigger
