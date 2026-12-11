@@ -284,6 +284,10 @@ type Handler struct {
 	// correct delivery scope for a single-node deployment.
 	DaemonPendingWork    DaemonPendingWorkNotifier
 	DaemonTaskSupplement DaemonTaskSupplementNotifier
+	// TaskSupplementClaimGate answers idle supplement polls without a
+	// database read (MUL-10995). Nil (no Redis) sends every poll to the
+	// database.
+	TaskSupplementClaimGate TaskSupplementClaimGate
 	// ModelCatalogCache serves the last known good model list for a runtime so
 	// the picker can render without waiting for a daemon round trip
 	// (stale-while-revalidate, MUL-5444). Nil-safe: every call site treats a nil

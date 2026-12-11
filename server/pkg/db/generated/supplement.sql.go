@@ -551,6 +551,81 @@ func (q *Queries) GetTaskSupplementCapability(ctx context.Context, taskID pgtype
 	return i, err
 }
 
+const getTaskSupplementClaimState = `-- name: GetTaskSupplementClaimState :one
+SELECT atq.status,
+       atq.issue_id,
+       atq.chat_session_id,
+       atq.runtime_id,
+       COALESCE(i.workspace_id, cs.workspace_id) AS scope_workspace_id,
+       rt.workspace_id AS runtime_workspace_id,
+       rt.daemon_id AS runtime_daemon_id,
+       rt.owner_id AS runtime_owner_id,
+       (atq.status = 'running' AND CASE
+           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN EXISTS (
+               SELECT 1 FROM chat_task_supplement s
+               WHERE s.task_id = atq.id AND s.status = 'pending'
+           )
+           ELSE EXISTS (
+               SELECT 1 FROM task_supplement s
+               JOIN task_supplement_capability cap ON cap.task_id = s.task_id
+               WHERE s.task_id = atq.id
+                 AND s.status = 'pending'
+                 AND cap.capability = 'task-supplement-v1'
+                 AND ($1::bool OR NOT EXISTS (
+                     SELECT 1 FROM comment ac WHERE ac.id = s.comment_id AND ac.author_type = 'agent'
+                 ))
+           )
+       END)::bool AS has_claimable
+FROM agent_task_queue atq
+LEFT JOIN issue i ON i.id = atq.issue_id
+LEFT JOIN chat_session cs ON cs.id = atq.chat_session_id
+LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
+WHERE atq.id = $2
+`
+
+type GetTaskSupplementClaimStateParams struct {
+	IncludeAgentAuthored bool        `json:"include_agent_authored"`
+	TaskID               pgtype.UUID `json:"task_id"`
+}
+
+type GetTaskSupplementClaimStateRow struct {
+	Status             string      `json:"status"`
+	IssueID            pgtype.UUID `json:"issue_id"`
+	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
+	RuntimeID          pgtype.UUID `json:"runtime_id"`
+	ScopeWorkspaceID   pgtype.UUID `json:"scope_workspace_id"`
+	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
+	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
+	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
+	HasClaimable       bool        `json:"has_claimable"`
+}
+
+// Every running task polls the claim route, and almost every poll finds
+// nothing (MUL-10995). This one read answers both questions the route asks
+// before it writes: may this caller claim for the task, and is there anything
+// to claim. The scope workspace follows ResolveTaskScopeChecked for the two
+// task kinds that can carry supplements: the issue's workspace, else the chat
+// session's. Any other task resolves no scope here, and the handler falls
+// back to the full resolver. has_claimable applies the claim queries' own
+// filters without taking row locks, so a row held by a concurrent claim still
+// counts as claimable.
+func (q *Queries) GetTaskSupplementClaimState(ctx context.Context, arg GetTaskSupplementClaimStateParams) (GetTaskSupplementClaimStateRow, error) {
+	row := q.db.QueryRow(ctx, getTaskSupplementClaimState, arg.IncludeAgentAuthored, arg.TaskID)
+	var i GetTaskSupplementClaimStateRow
+	err := row.Scan(
+		&i.Status,
+		&i.IssueID,
+		&i.ChatSessionID,
+		&i.RuntimeID,
+		&i.ScopeWorkspaceID,
+		&i.RuntimeWorkspaceID,
+		&i.RuntimeDaemonID,
+		&i.RuntimeOwnerID,
+		&i.HasClaimable,
+	)
+	return i, err
+}
+
 const getTaskSupplementForRun = `-- name: GetTaskSupplementForRun :one
 SELECT task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at FROM task_supplement
 WHERE comment_id = $1 AND task_id = $2 AND workspace_id = $3
