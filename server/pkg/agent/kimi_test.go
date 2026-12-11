@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -1035,6 +1036,80 @@ func TestKimiDrainsNotificationsAfterPromptResponse(t *testing.T) {
 	}
 	if !strings.Contains(result.Output, "pong tail") {
 		t.Fatalf("late output was truncated: %q", result.Output)
+	}
+}
+
+func TestKimiPromptToIdleDoesNotOpenSessionWireLog(t *testing.T) {
+	t.Parallel()
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skip("mkfifo is required to detect opens of the session wire log")
+	}
+
+	for _, outcome := range []string{"success", "failure"} {
+		t.Run(outcome, func(t *testing.T) {
+			home := t.TempDir()
+			wire := filepath.Join(home, "sessions", "workspace", "ses_fake", "agents", "main", "wire.jsonl")
+			if err := os.MkdirAll(filepath.Dir(wire), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command(mkfifo, wire).CombinedOutput(); err != nil {
+				t.Fatalf("mkfifo: %v: %s", err, out)
+			}
+			fresh := time.Now().Add(time.Hour)
+			if err := os.Chtimes(wire, fresh, fresh); err != nil {
+				t.Fatal(err)
+			}
+			empty := filepath.Join(home, "empty")
+			if err := os.WriteFile(empty, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			// If any reader opens the FIFO, replace it while the writer still
+			// holds it open. The reader can then finish, and Lstat detects
+			// the open even if the contents had no effect on the result.
+			observer := exec.CommandContext(ctx, "sh", "-c", `exec 3>"$1"; mv "$2" "$1"`, "observe-wire-open", wire, empty)
+			if err := observer.Start(); err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			defer func() {
+				cancel()
+				_ = observer.Wait()
+			}()
+
+			script := strings.Replace(fakeKimiACPPromptScript(),
+				`"agentCapabilities":{}`,
+				`"agentCapabilities":{"_meta":{"kimi.com/prompt-to-idle":1}}`, 1)
+			script = strings.Replace(script, `    *'"method":"session/prompt"'*)`, `    *'"method":"session/prompt"'*)
+      case "$line" in
+        *'"_meta":{"kimi.com/prompt-to-idle":1}'*) ;;
+        *) exit 7 ;;
+      esac
+      if [ "$KIMI_TEST_OUTCOME" = failure ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Continuation failed"}}\n' "$id"
+        exit 0
+      fi
+`, 1)
+			response := `      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"`
+			script = strings.Replace(script, response, `      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" APPROVED"}}}}\n'
+`+response, 1)
+			fakePath := filepath.Join(home, "kimi")
+			writeTestExecutable(t, fakePath, []byte(script))
+			result := runKimiThinkingTest(t, fakePath,
+				map[string]string{"KIMI_CODE_HOME": home, "KIMI_TEST_OUTCOME": outcome}, ExecOptions{})
+			info, err := os.Lstat(wire)
+			if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+				t.Fatalf("the negotiated ACP path opened the wire log: %v", err)
+			}
+			if outcome == "failure" {
+				if result.Status != "failed" || !strings.Contains(result.Error, "Continuation failed") {
+					t.Fatalf("expected the ACP continuation failure, got %+v", result)
+				}
+			} else if result.Status != "completed" || result.Output != "pong APPROVED" || len(result.Usage) != 0 {
+				t.Fatalf("expected complete ACP output and no fallback usage, got %+v", result)
+			}
+		})
 	}
 }
 
