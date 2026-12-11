@@ -151,6 +151,7 @@
       "spanish": "Español",
       "russian": "Русский",
       "portuguese_brazil": "Português (Brasil)",
+      "indonesian": "Bahasa Indonesia",
       "sync_failed": "Idioma salvo neste dispositivo, mas não foi possível sincronizar com sua conta. Outros dispositivos podem mostrar o idioma anterior."
     },
     "timezone": {

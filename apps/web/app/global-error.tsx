@@ -121,4 +121,9 @@ const EMERGENCY_COPY = {
       "A página encontrou um erro inesperado. Tente recarregar.",
     reload: "Recarregar",
   },
+  id: {
+    title: "Terjadi kesalahan",
+    description: "Halaman mengalami error yang tidak terduga. Coba muat ulang.",
+    reload: "Muat ulang",
+  },
 } as const;
