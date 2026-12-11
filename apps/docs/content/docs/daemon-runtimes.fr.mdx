@@ -268,7 +268,7 @@ Un profil personnalisé n'ajoute pas de nouveau protocole de communication. Vous
 
 Lorsque le daemon démarre l'exécution d'un agent, il injecte le contexte de l'exécution dans le processus du runtime. Ces valeurs appartiennent au daemon : l'environnement personnalisé d'un agent ne peut remplacer aucune variable `MULTICA_` ni les variables de répertoire temporaire de l'exécution.
 
-Le tableau liste les variables que les runtimes personnalisés peuvent utiliser aujourd'hui. Il n'est volontairement pas exhaustif et ne constitue pas une surface d'API versionnée. Ne construisez vos intégrations que sur les cinq variables marquées **contrat d'intégration** ; considérez les autres comme des informations indicatives susceptibles de changer.
+Le tableau liste les variables que les runtimes personnalisés peuvent utiliser aujourd'hui. Il n'est volontairement pas exhaustif et ne constitue pas une surface d'API versionnée. Ne construisez vos intégrations que sur les six variables marquées **contrat d'intégration** ; considérez les autres comme des informations indicatives susceptibles de changer.
 
 | Variable | Valeur pendant une exécution | Stabilité |
 | --- | --- | --- |
@@ -276,6 +276,7 @@ Le tableau liste les variables que les runtimes personnalisés peuvent utiliser 
 | `MULTICA_TASK_ID` | ID de l'exécution en cours | **Contrat d'intégration** |
 | `MULTICA_AGENT_ID` | ID de l'agent assigné | **Contrat d'intégration** |
 | `MULTICA_WORKSPACE_ID` | ID de l'espace de travail de l'exécution | **Contrat d'intégration** |
+| `MULTICA_PROJECT_ID` | ID du projet de l'exécution lorsqu'elle appartient à un projet ; non définie lorsqu'elle n'a pas de projet | **Contrat d'intégration** |
 | `MULTICA_SERVER_URL` | URL du serveur Multica sélectionnée par le daemon | **Contrat d'intégration** |
 | `MULTICA_TASK_CONFIG_ROOT` | Racine privée de configuration du CLI Multica, propre à l'exécution | Indicatif |
 | `MULTICA_TASK_WORKSPACES_ROOT` | Racine des répertoires de travail des exécutions gérés par le daemon | Indicatif |
@@ -287,8 +288,10 @@ Le tableau liste les variables que les runtimes personnalisés peuvent utiliser 
 
 Le serveur détermine l'auteur des requêtes effectuées avec `MULTICA_TOKEN` ; les écritures telles que les commentaires de tâche sont attribuées à l'agent assigné et à l'exécution en cours. Pour tout savoir sur le rattachement du jeton, ses permissions, l'attribution, sa durée de vie maximale de 24 heures et son nettoyage, consultez [Jetons temporaires pour les exécutions d'agents](/auth-tokens#jetons-temporaires-pour-les-exécutions-dagents).
 
+Le daemon écrit également un marqueur de contexte non secret dans `.multica/daemon_task_context.json` à l'intérieur du répertoire de travail de l'exécution, contenant `managed_by`, `agent_id`, `issue_id`, `project_id`, `chat_session_id` et `doc_id` (en omettant les champs vides). Les processus enfants en bac à sable qui retirent les variables d'environnement `MULTICA_*` peuvent lire `project_id` depuis ce marqueur ; son absence indique que l'exécution n'appartient à aucun projet.
+
 <Callout type="info">
-Les runtimes intégrés **Codex** et **Claude Code** réutilisent par défaut des processus chauds entre les tours suivants d'une même conversation. Lors des exécutions en pool chaud, les variables propres à chaque tâche (`MULTICA_TOKEN`, `MULTICA_TASK_ID`, `MULTICA_TASK_CONFIG_ROOT`, `MULTICA_TASK_SLOT`) sont transmises au CLI `multica` du daemon via un fichier de surcharge privé par tour plutôt que figées dans l'environnement statique du processus persistant ; elles ne sont donc pas garanties dans l'environnement du processus fournisseur ni dans les scripts enfants arbitraires. Les exécutions dans un répertoire local en mode worktree et les commandes de profil de runtime personnalisé démarrent un nouveau processus qui reçoit toutes les variables de la tâche directement dans son environnement. Définissez `MULTICA_WARM_POOL=0` sur le daemon si un workflow Codex ou Claude Code intégré nécessite l'ancien comportement direct par variables d'environnement.
+Les runtimes intégrés **Codex** et **Claude Code** réutilisent par défaut des processus chauds entre les tours suivants d'une même conversation. Lors des exécutions en pool chaud, les variables propres à chaque tâche (`MULTICA_TOKEN`, `MULTICA_TASK_ID`, `MULTICA_PROJECT_ID`, `MULTICA_TASK_CONFIG_ROOT`, `MULTICA_TASK_SLOT`) sont transmises au CLI `multica` du daemon via un fichier de surcharge privé par tour plutôt que figées dans l'environnement statique du processus persistant ; elles ne sont donc pas garanties dans l'environnement du processus fournisseur ni dans les scripts enfants arbitraires. Les exécutions dans un répertoire local en mode worktree et les commandes de profil de runtime personnalisé démarrent un nouveau processus qui reçoit toutes les variables de la tâche directement dans son environnement. Définissez `MULTICA_WARM_POOL=0` sur le daemon si un workflow Codex ou Claude Code intégré nécessite l'ancien comportement direct par variables d'environnement.
 </Callout>
 
 <Callout type="warning">

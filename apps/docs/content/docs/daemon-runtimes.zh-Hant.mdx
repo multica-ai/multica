@@ -269,7 +269,7 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 
 守護程序啟動 AI 代理 task 時，會把 task 上下文注入執行時程序。這些值由守護程序管理；AI 代理的自定義環境無法覆蓋任何 `MULTICA_` 變數或 task 臨時目錄變數。
 
-下表列出自定義執行時目前可以使用的變數。它不是完整清單，也不是有版本保證的 API。整合只能依賴標為**整合契約**的 5 個變數；其餘變數僅供參考，後續可能變化。
+下表列出自定義執行時目前可以使用的變數。它不是完整清單，也不是有版本保證的 API。整合只能依賴標為**整合契約**的 6 個變數；其餘變數僅供參考，後續可能變化。
 
 | 變數 | task 中的值 | 穩定性 |
 | --- | --- | --- |
@@ -277,6 +277,7 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 | `MULTICA_TASK_ID` | 當前 task 的 ID | **整合契約** |
 | `MULTICA_AGENT_ID` | 被指派 AI 代理的 ID | **整合契約** |
 | `MULTICA_WORKSPACE_ID` | task 所屬工作區的 ID | **整合契約** |
+| `MULTICA_PROJECT_ID` | 執行屬於某個專案時的專案 ID；無專案時不設定 | **整合契約** |
 | `MULTICA_SERVER_URL` | 守護程序選定的 Multica 服務地址 | **整合契約** |
 | `MULTICA_TASK_CONFIG_ROOT` | 私有的 task 本地 Multica CLI 配置根目錄 | 僅供參考 |
 | `MULTICA_TASK_WORKSPACES_ROOT` | 守護程序管理的 task 工作區根目錄 | 僅供參考 |
@@ -288,8 +289,10 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 
 使用 `MULTICA_TOKEN` 發起請求時，作者身份由服務端決定；任務評論等寫入操作會歸屬到被指派的 AI 代理和當前 task。令牌的完整繫結關係、權限、歸屬方式、最長 24 小時的有效期和清理規則見[AI 代理執行的臨時令牌](/auth-tokens#ai-代理執行的臨時令牌)。
 
+守護程序還會在任務工作目錄的 `.multica/daemon_task_context.json` 中寫入不含密鑰的任務上下文標記（包含 `managed_by`、`agent_id`、`issue_id`、`project_id`、`chat_session_id` 與 `doc_id`，空欄位會省略）。如果沙箱子程序清除了 `MULTICA_*` 環境變數，仍可從該標記讀取 `project_id`；缺少該欄位表示這次執行不屬於任何專案。
+
 <Callout type="info">
-內建的 **Codex** 與 **Claude Code** 執行時預設啟用工作階段程序池以複用後續輪次程序。在程序池模式下，每輪都會變動的任務變數（`MULTICA_TOKEN`、`MULTICA_TASK_ID`、`MULTICA_TASK_CONFIG_ROOT`、`MULTICA_TASK_SLOT`）改由守護程序透過私有的單輪覆蓋檔案提供給 `multica` CLI，不再寫入常駐程序的靜態環境變數，因此不保證出現在 provider 程序環境或任意子指令碼中。以 worktree 模式執行的本地目錄任務和自定義執行時配置命令會啟動新程序，並直接在程序環境中接收全部任務變數。如果內建 Codex 或 Claude Code 的工作流需要舊的直接環境變數行為，可在守護程序環境中設定 `MULTICA_WARM_POOL=0`。
+內建的 **Codex** 與 **Claude Code** 執行時預設啟用工作階段程序池以複用後續輪次程序。在程序池模式下，每輪都會變動的任務變數（`MULTICA_TOKEN`、`MULTICA_TASK_ID`、`MULTICA_PROJECT_ID`、`MULTICA_TASK_CONFIG_ROOT`、`MULTICA_TASK_SLOT`）改由守護程序透過私有的單輪覆蓋檔案提供給 `multica` CLI，不再寫入常駐程序的靜態環境變數，因此不保證出現在 provider 程序環境或任意子指令碼中。以 worktree 模式執行的本地目錄任務和自定義執行時配置命令會啟動新程序，並直接在程序環境中接收全部任務變數。如果內建 Codex 或 Claude Code 的工作流需要舊的直接環境變數行為，可在守護程序環境中設定 `MULTICA_WARM_POOL=0`。
 </Callout>
 
 <Callout type="warning">

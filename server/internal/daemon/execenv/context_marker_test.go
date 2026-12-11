@@ -169,3 +169,149 @@ func TestReuse_SelfHealsWorkspacesRootMarker(t *testing.T) {
 		t.Fatalf("Reuse did not restore the root marker: %v", err)
 	}
 }
+
+func TestTaskContextMarkerProjectID(t *testing.T) {
+	readMarkerMap := func(t *testing.T, workDir string) map[string]any {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(workDir, TaskContextMarkerRelPath))
+		if err != nil {
+			t.Fatalf("read task context marker: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatalf("unmarshal task context marker: %v\n%s", err, string(data))
+		}
+		return m
+	}
+
+	t.Run("Prepare writes trimmed project_id and Reuse updates and clears it", func(t *testing.T) {
+		root := t.TempDir()
+		env, err := Prepare(PrepareParams{
+			WorkspacesRoot: root,
+			WorkspaceID:    "ws-proj-001",
+			TaskID:         "c1d2e3f4-a5b6-7890-abcd-ef1234567890",
+			AgentName:      "Project Agent",
+			Task: TaskContextForEnv{
+				AgentID:   "agent-1",
+				IssueID:   "issue-1",
+				ProjectID: "  proj-1  ",
+			},
+		}, testLogger())
+		if err != nil {
+			t.Fatalf("Prepare failed: %v", err)
+		}
+		defer env.Cleanup(true)
+
+		// Root marker must never carry per-task fields such as project_id.
+		rootMarker := readMarkerMap(t, root)
+		if _, exists := rootMarker["project_id"]; exists {
+			t.Fatalf("workspaces root marker unexpectedly contains project_id: %#v", rootMarker)
+		}
+
+		// Initial workdir marker has trimmed project_id.
+		m := readMarkerMap(t, env.WorkDir)
+		if got, ok := m["project_id"]; !ok || got != "proj-1" {
+			t.Fatalf("initial marker project_id = (%v, %v), want (\"proj-1\", true)", got, ok)
+		}
+
+		// Reusing the workdir with a different project updates project_id.
+		reused := Reuse(ReuseParams{
+			WorkspacesRoot: root,
+			WorkDir:        env.WorkDir,
+			Task: TaskContextForEnv{
+				AgentID:   "agent-1",
+				IssueID:   "issue-1",
+				ProjectID: "proj-2",
+			},
+		}, testLogger())
+		if reused == nil {
+			t.Fatal("Reuse returned nil when updating project_id")
+		}
+		m = readMarkerMap(t, env.WorkDir)
+		if got, ok := m["project_id"]; !ok || got != "proj-2" {
+			t.Fatalf("updated marker project_id = (%v, %v), want (\"proj-2\", true)", got, ok)
+		}
+
+		// Reusing the workdir with no project omits project_id cleanly.
+		reused = Reuse(ReuseParams{
+			WorkspacesRoot: root,
+			WorkDir:        env.WorkDir,
+			Task: TaskContextForEnv{
+				AgentID: "agent-1",
+				IssueID: "issue-1",
+			},
+		}, testLogger())
+		if reused == nil {
+			t.Fatal("Reuse returned nil when clearing project_id")
+		}
+		m = readMarkerMap(t, env.WorkDir)
+		if val, exists := m["project_id"]; exists {
+			t.Fatalf("cleared marker still contains project_id=%v", val)
+		}
+	})
+
+	t.Run("Prepare omits project_id when empty or whitespace", func(t *testing.T) {
+		for _, projectID := range []string{"", "   "} {
+			root := t.TempDir()
+			env, err := Prepare(PrepareParams{
+				WorkspacesRoot: root,
+				WorkspaceID:    "ws-noproj-001",
+				TaskID:         "d2e3f4a5-b6c7-8901-bcde-f12345678901",
+				AgentName:      "No Project Agent",
+				Task: TaskContextForEnv{
+					AgentID:       "agent-1",
+					ChatSessionID: "chat-1",
+					ProjectID:     projectID,
+				},
+			}, testLogger())
+			if err != nil {
+				t.Fatalf("Prepare failed: %v", err)
+			}
+			m := readMarkerMap(t, env.WorkDir)
+			env.Cleanup(true)
+			if val, exists := m["project_id"]; exists {
+				t.Fatalf("marker with projectID=%q unexpectedly has project_id=%v", projectID, val)
+			}
+		}
+	})
+
+	t.Run("refreshing a pre-existing daemon marker overwrites and clears project_id", func(t *testing.T) {
+		workDir := t.TempDir()
+		if err := writeTaskContextMarker(workDir, TaskContextForEnv{
+			AgentID:       "agent-1",
+			ChatSessionID: "chat-1",
+			ProjectID:     "proj-initial",
+		}, nil); err != nil {
+			t.Fatalf("initial writeTaskContextMarker: %v", err)
+		}
+		m := readMarkerMap(t, workDir)
+		if got, ok := m["project_id"]; !ok || got != "proj-initial" {
+			t.Fatalf("initial marker project_id = (%v, %v), want (\"proj-initial\", true)", got, ok)
+		}
+
+		// Overwrite in place without prior cleanup (e.g. reused workdir or crash recovery).
+		if err := writeTaskContextMarker(workDir, TaskContextForEnv{
+			AgentID:       "agent-1",
+			ChatSessionID: "chat-1",
+			ProjectID:     "proj-next",
+		}, nil); err != nil {
+			t.Fatalf("update writeTaskContextMarker: %v", err)
+		}
+		m = readMarkerMap(t, workDir)
+		if got, ok := m["project_id"]; !ok || got != "proj-next" {
+			t.Fatalf("refreshed marker project_id = (%v, %v), want (\"proj-next\", true)", got, ok)
+		}
+
+		// Overwrite with empty project clears project_id cleanly.
+		if err := writeTaskContextMarker(workDir, TaskContextForEnv{
+			AgentID:       "agent-1",
+			ChatSessionID: "chat-1",
+		}, nil); err != nil {
+			t.Fatalf("clear writeTaskContextMarker: %v", err)
+		}
+		m = readMarkerMap(t, workDir)
+		if val, exists := m["project_id"]; exists {
+			t.Fatalf("cleared refreshed marker still contains project_id=%v", val)
+		}
+	})
+}
