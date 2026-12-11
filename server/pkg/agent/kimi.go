@@ -37,6 +37,24 @@ var kimiReaderDrainGrace = 2 * time.Second
 // the box via the `kimi acp` subcommand. We reuse the existing hermesClient
 // ACP transport since both runtimes speak the same protocol — only the
 // binary, env, and tool-name extraction differ.
+// Kimi advertises this ACP extension under agentCapabilities._meta.
+const kimiPromptToIdle = "kimi.com/prompt-to-idle"
+const kimiPromptToIdleVersion = 1
+
+func supportsKimiPromptToIdle(initResult json.RawMessage) bool {
+	var result struct {
+		AgentCapabilities struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"agentCapabilities"`
+	}
+	if json.Unmarshal(initResult, &result) != nil {
+		return false
+	}
+	var version int
+	return json.Unmarshal(result.AgentCapabilities.Meta[kimiPromptToIdle], &version) == nil &&
+		version == kimiPromptToIdleVersion
+}
+
 type kimiBackend struct {
 	cfg Config
 }
@@ -239,6 +257,11 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			return
 		}
 
+		promptToIdle := supportsKimiPromptToIdle(initResult)
+		if !promptToIdle {
+			b.cfg.Logger.Debug("kimi ACP does not advertise prompt-to-idle; continuation output may be incomplete")
+		}
+
 		// Drop MCP entries whose remote transport the runtime didn't
 		// advertise. See the matching comment in hermes.go for the why —
 		// shipping an http/sse entry to a stdio-only runtime tanks the
@@ -393,12 +416,16 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 		// 5. Send the prompt and wait for PromptResponse.
 		streamingCurrentTurn.Store(true)
-		_, err = c.request(runCtx, "session/prompt", map[string]any{
+		promptParams := map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": userText},
 			},
-		})
+		}
+		if promptToIdle {
+			promptParams["_meta"] = map[string]int{kimiPromptToIdle: kimiPromptToIdleVersion}
+		}
+		_, err = c.request(runCtx, "session/prompt", promptParams)
 		if err != nil {
 			if runCtx.Err() == context.DeadlineExceeded {
 				finalStatus = "timeout"
@@ -427,19 +454,26 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		} else {
 			select {
 			case pr := <-promptDone:
-				if pr.stopReason == "cancelled" {
+				switch pr.stopReason {
+				case "cancelled":
 					finalStatus = "aborted"
 					finalError = "kimi cancelled the prompt"
+				case "end_turn":
+				default:
+					if promptToIdle {
+						finalStatus = "failed"
+						finalError = fmt.Sprintf("kimi stopped with reason %q", pr.stopReason)
+					}
 				}
-				// kimi-code 0.33.0 sends no usage at all on this path,
-				// so this is inert today; it exists so a future
-				// kimi that does populate the ACP result is billed
-				// correctly instead of silently dropping cache or cost
-				// fields. scanKimiSessionUsage below is the live path.
+				// Use usage reported by ACP, including any cache or cost
+				// fields. Legacy Kimi without token counters can fall back
+				// to the session wire log below.
 				c.mergeUsage(pr.usage)
 			default:
 			}
-			waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, kimiReaderDrainGrace)
+			if !promptToIdle {
+				waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, kimiReaderDrainGrace)
+			}
 		}
 
 		duration := time.Since(startTime)
@@ -481,17 +515,10 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 		u := c.accumulatedUsage()
 
-		// Fallback: kimi-code 0.33.0 exports no token counters over ACP.
-		// Its session/prompt result carries only stopReason, and its
-		// `usage_update` notification carries only {used,size} — context
-		// window occupancy, not billing. Verified against the CLI Multica's
-		// own onboarding installs. Without this scan every kimi task lands
-		// on the usage dashboard with no row at all (MUL-5773 / #6448).
-		//
-		// The counters do exist in kimi's per-session wire log, so read
-		// them from there, the same way codex.go falls back to Codex
-		// rollouts. Bound by sessionID so a concurrent kimi session is
-		// never billed to this task.
+		// Negotiated prompt-to-idle uses ACP usage exclusively. Legacy
+		// Kimi versions such as 0.33.0 report context window occupancy
+		// without billing tokens. For those runtimes, the fallback reads
+		// counters from the wire log for this session (MUL-5773 / #6448).
 		fallbackModel := opts.Model
 		if fallbackModel == "" {
 			fallbackModel = "unknown"
@@ -505,7 +532,11 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			fallbackModel: fallbackModel,
 		}
 		var usageMap map[string]TokenUsage
-		if acpTokenUsagePresent(u) {
+		if promptToIdle {
+			if acpUsagePresent(u) {
+				usageMap = map[string]TokenUsage{fallbackModel: u}
+			}
+		} else if acpTokenUsagePresent(u) {
 			usageMap = map[string]TokenUsage{fallbackModel: u}
 		} else {
 			// Keyed per model by the scan itself: a task whose subagent
@@ -525,16 +556,11 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			}
 		}
 
-		// kimi's own wire log is authoritative on turn outcome: its ACP
-		// adapter can answer session/prompt successfully while the turn's
-		// `agent.turn.ended` record says failed — a bare
-		// "OAuthConnectionError: ..." carries none of the stderr sniffer's
-		// terminal signatures (#9054). Without this flip the run publishes
-		// its partial narration as a successfully delivered result and the
-		// retry/continuation policy never sees the failure. Only a
-		// completed run is promoted: timeout/abort/already-failed keep
-		// their own terminal semantics.
-		if finalStatus == "completed" {
+		// Legacy Kimi can return ACP success for a failed turn recorded
+		// in its wire log (#9054). Use that fallback to correct completed
+		// results for legacy runtimes. Negotiated prompt-to-idle reports
+		// the turn outcome through ACP.
+		if !promptToIdle && finalStatus == "completed" {
 			if turnErr, failed := scanKimiMainTurnFailure(wireScan); failed {
 				finalStatus = "failed"
 				finalError = "kimi turn failed: runtime did not record error details (error category unknown)"
