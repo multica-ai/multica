@@ -2060,14 +2060,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
-	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, map[string]any{
+	createdPayload := map[string]any{
 		"comment":             resp,
 		"issue_title":         issue.Title,
 		"issue_assignee_type": textToPtr(issue.AssigneeType),
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 		"issue_revision":      created.IssueRevision,
-	})
+	}
+	service.AddCommentIssueTouch(createdPayload, created.IssueUpdatedAt, created.IssueLastActivityAt)
+	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, createdPayload)
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
 	// so the reply is visible regardless of the unresolve outcome. Shared with
@@ -3840,6 +3842,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var comment db.Comment
 	var issueRevision int64
+	var issueUpdatedAt, issueLastActivityAt pgtype.Timestamptz
 	transactionalEdit := replaceAttachments || (oldContent != req.Content && strictContentEdit)
 	if transactionalEdit {
 		// Strict body edits, attachment-set edits, and cancellation of tasks built
@@ -3872,6 +3875,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			comment = updated.Comment()
 			issueRevision = updated.IssueRevision
+			issueUpdatedAt, issueLastActivityAt = updated.IssueUpdatedAt, updated.IssueLastActivityAt
 		}
 		if err == nil && replaceAttachments && len(attachmentIDs) > 0 {
 			_, err = qtx.BindUploaderDraftAttachmentsToIssue(r.Context(), db.BindUploaderDraftAttachmentsToIssueParams{
@@ -3942,6 +3946,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			comment = updated.Comment()
 			issueRevision = updated.IssueRevision
+			issueUpdatedAt, issueLastActivityAt = updated.IssueUpdatedAt, updated.IssueLastActivityAt
 		}
 	}
 	if err != nil {
@@ -4002,6 +4007,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	eventPayload := map[string]any{"comment": resp}
 	if issueRevision > 0 {
 		eventPayload["issue_revision"] = issueRevision
+		service.AddCommentIssueTouch(eventPayload, issueUpdatedAt, issueLastActivityAt)
 	}
 	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, eventPayload)
 
@@ -4118,6 +4124,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		eventPayload := map[string]any{"comment": resp}
 		if deleted.IssueRevision > 0 {
 			eventPayload["issue_revision"] = deleted.IssueRevision
+			service.AddCommentIssueTouch(eventPayload, deleted.IssueUpdatedAt, deleted.IssueLastActivityAt)
 		}
 		h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, eventPayload)
 	}
@@ -4128,6 +4135,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if deleted.IssueRevision > 0 {
 			eventPayload["issue_revision"] = deleted.IssueRevision
+			service.AddCommentIssueTouch(eventPayload, deleted.IssueUpdatedAt, deleted.IssueLastActivityAt)
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
@@ -4149,6 +4157,10 @@ type commentDeletion struct {
 	// after commit.
 	AttachmentURLs []string
 	IssueRevision  int64
+	// IssueUpdatedAt and IssueLastActivityAt are the issue's timestamps after
+	// the delete touched it, broadcast with IssueRevision.
+	IssueUpdatedAt      pgtype.Timestamptz
+	IssueLastActivityAt pgtype.Timestamptz
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4346,13 +4358,15 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		return out, err
 	}
 
-	out.IssueRevision, err = qtx.TouchIssueForCommentDelete(ctx, db.TouchIssueForCommentDeleteParams{
+	touched, err := qtx.TouchIssueForCommentDelete(ctx, db.TouchIssueForCommentDeleteParams{
 		IssueID:     target.IssueID,
 		WorkspaceID: target.WorkspaceID,
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
+	out.IssueRevision = touched.Revision
+	out.IssueUpdatedAt, out.IssueLastActivityAt = touched.UpdatedAt, touched.LastActivityAt
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}

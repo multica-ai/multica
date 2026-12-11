@@ -518,14 +518,16 @@ WITH touched_issue AS (
         revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE issue.id = sqlc.arg(issue_id) AND issue.workspace_id = sqlc.arg(workspace_id)
-    RETURNING issue.id, issue.workspace_id, issue.revision
+    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, id)
     SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
     FROM touched_issue ti
     RETURNING *
 )
-SELECT inserted_comment.*, touched_issue.revision AS issue_revision
+SELECT inserted_comment.*, touched_issue.revision AS issue_revision,
+       touched_issue.updated_at AS issue_updated_at,
+       touched_issue.last_activity_at AS issue_last_activity_at
 FROM inserted_comment
 JOIN touched_issue ON touched_issue.id = inserted_comment.issue_id;
 
@@ -619,7 +621,7 @@ WITH locked_issue AS MATERIALIZED (
     WHERE updated_comment.did_change
       AND issue.id = updated_comment.issue_id
       AND issue.workspace_id = updated_comment.workspace_id
-    RETURNING issue.id, issue.revision
+    RETURNING issue.id, issue.revision, issue.updated_at, issue.last_activity_at
 )
 SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type,
        updated_comment.author_id, updated_comment.content, updated_comment.type,
@@ -630,7 +632,9 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.source_task_id, updated_comment.quick_action_id,
        updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
        updated_comment.deleted_at,
-       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision
+       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
+       (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
+       (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
 FROM updated_comment;
 
 -- name: BumpCommentRevision :one
@@ -764,7 +768,7 @@ UPDATE issue
 SET revision = revision + 1,
     last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
 WHERE id = @issue_id AND workspace_id = @workspace_id
-RETURNING revision;
+RETURNING revision, updated_at, last_activity_at;
 
 -- name: ResolveComment :one
 -- Idempotent: re-resolving keeps the original resolved_at + resolver. Always

@@ -61,6 +61,7 @@ import {
   onIssuePropertiesChanged,
   onIssueMetadataChanged,
   onIssueAuxiliaryRevision,
+  onIssueCommentRevision,
   onIssueReactionAdded,
   onIssueReactionRemoved,
   invalidateIssueOwnerProjections,
@@ -163,6 +164,7 @@ import type {
   ChatSession,
   ChatSessionCreatedPayload,
   InvitationCreatedPayload,
+  Issue,
 } from "../types";
 
 const chatWsLogger = createLogger("chat.ws");
@@ -1345,7 +1347,7 @@ export function useRealtimeSync(
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task" && msg.type !== "task:progress") {
-        const payload = msg.payload as { task_id?: unknown; issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown };
+        const payload = msg.payload as { task_id?: unknown; issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown; issue_revision?: unknown };
         const taskId = typeof payload?.task_id === "string" && payload.task_id ? payload.task_id : null;
         const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
         const docId = typeof payload?.doc_id === "string" && payload.doc_id ? payload.doc_id : null;
@@ -1370,6 +1372,10 @@ export function useRealtimeSync(
             refreshIssueRuns(issueId);
           }
           if (isTerminalTaskEvent && issueId) {
+            const terminalIssueRevision =
+              typeof payload.issue_revision === "number" && payload.issue_revision > 0
+                ? payload.issue_revision
+                : undefined;
             // Reconcile the issue timeline and detail when a run terminates.
             // Task lifecycle events use workspace fanout, while comment:created
             // and activity:created can be dropped or delayed independently
@@ -1379,7 +1385,19 @@ export function useRealtimeSync(
             debouncedRefresh(`issue-task-terminal:${issueId}`, () => {
               qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
               if (wsId) {
-                qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+                // The event names the issue revision after the run's last
+                // write. A detail already there saw every comment event, so
+                // only a lagging one (or an older server's event, which has no
+                // revision) is refetched (MUL-11004).
+                const detailKey = issueKeys.detail(wsId, issueId);
+                const cachedRevision = qc.getQueryData<Issue>(detailKey)?.revision;
+                if (
+                  terminalIssueRevision === undefined ||
+                  cachedRevision === undefined ||
+                  cachedRevision < terminalIssueRevision
+                ) {
+                  qc.invalidateQueries({ queryKey: detailKey });
+                }
                 qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
               }
             });
@@ -1658,7 +1676,8 @@ export function useRealtimeSync(
       if (wsId && docId) void qc.invalidateQueries({ queryKey: docKeys.comments(wsId, docId) });
     }));
     const unsubCommentCreated = ws.on("comment:created", (p) => {
-      const { comment, issue_revision: issueRevision } = p as CommentCreatedPayload;
+      const payload = p as CommentCreatedPayload;
+      const { comment, issue_revision: issueRevision } = payload;
       if (!comment?.issue_id) return;
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
@@ -1672,11 +1691,11 @@ export function useRealtimeSync(
         invalidateUpdatedAtSortedIssueLists(qc, wsId);
         invalidateLastActivitySortedIssueLists(qc, wsId);
         scheduleProjectActivityRefresh(wsId);
-        // A comment carries only the aggregate owner revision, not a full
-        // Issue snapshot. Mark stale projections for an authoritative fetch
-        // without making a later full snapshot look older than the cache.
+        // A comment carries the owner revision and the two timestamps it
+        // moved, not a full Issue snapshot: snapshots one revision behind are
+        // advanced in place, the rest are marked for an authoritative fetch.
         if (issueRevision) {
-          onIssueAuxiliaryRevision(qc, wsId, comment.issue_id, issueRevision);
+          onIssueCommentRevision(qc, wsId, comment.issue_id, issueRevision, payload);
         } else {
           invalidateIssueOwnerProjections(qc, wsId, comment.issue_id);
         }
@@ -1684,7 +1703,8 @@ export function useRealtimeSync(
     });
 
     const unsubCommentUpdated = ws.on("comment:updated", (p) => {
-      const { comment, issue_revision } = p as CommentUpdatedPayload;
+      const payload = p as CommentUpdatedPayload;
+      const { comment, issue_revision } = payload;
       if (!comment?.issue_id) return;
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
@@ -1693,7 +1713,7 @@ export function useRealtimeSync(
         invalidateLastActivitySortedIssueLists(qc, wsId);
         scheduleProjectActivityRefresh(wsId);
         if (issue_revision) {
-          onIssueAuxiliaryRevision(qc, wsId, comment.issue_id, issue_revision);
+          onIssueCommentRevision(qc, wsId, comment.issue_id, issue_revision, payload);
         } else {
           invalidateIssueOwnerProjections(qc, wsId, comment.issue_id);
         }
@@ -1701,7 +1721,8 @@ export function useRealtimeSync(
     });
 
     const unsubCommentDeleted = ws.on("comment:deleted", (p) => {
-      const { issue_id, issue_revision } = p as CommentDeletedPayload;
+      const payload = p as CommentDeletedPayload;
+      const { issue_id, issue_revision } = payload;
       if (!issue_id) return;
       invalidateTimeline(issue_id);
       invalidateCommentFiles(issue_id);
@@ -1710,7 +1731,7 @@ export function useRealtimeSync(
         invalidateLastActivitySortedIssueLists(qc, wsId);
         scheduleProjectActivityRefresh(wsId);
         if (issue_revision) {
-          onIssueAuxiliaryRevision(qc, wsId, issue_id, issue_revision);
+          onIssueCommentRevision(qc, wsId, issue_id, issue_revision, payload);
         } else {
           invalidateIssueOwnerProjections(qc, wsId, issue_id);
         }
