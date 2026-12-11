@@ -164,6 +164,7 @@ FLAGS
 {{.LocalFlags.FlagUsages}}
 {{- end}}
 INHERITED FLAGS
+{{.InheritedFlags.FlagUsages -}}
   --help   Show help for command
 {{- if .Example}}
 
@@ -185,6 +186,7 @@ FLAGS
 {{.LocalFlags.FlagUsages}}
 {{- end}}
 INHERITED FLAGS
+{{.InheritedFlags.FlagUsages -}}
   --help   Show help for command
 {{- if .Example}}
 
