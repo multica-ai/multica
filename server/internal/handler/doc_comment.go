@@ -37,6 +37,7 @@ type DocCommentResponse struct {
 	AuthorType     string  `json:"author_type"`
 	AuthorID       string  `json:"author_id"`
 	Content        string  `json:"content"`
+	QuoteSourceID  *string `json:"quote_source_id,omitempty"`
 	AnchorQuote    string  `json:"anchor_quote"`
 	AnchorPrefix   string  `json:"anchor_prefix"`
 	AnchorSuffix   string  `json:"anchor_suffix"`
@@ -55,6 +56,7 @@ func docCommentToResponse(c db.DocComment) DocCommentResponse {
 		AuthorType:     c.AuthorType,
 		AuthorID:       uuidToString(c.AuthorID),
 		Content:        c.Content,
+		QuoteSourceID:  uuidToPtr(c.QuoteSourceID),
 		AnchorQuote:    c.AnchorQuote,
 		AnchorPrefix:   c.AnchorPrefix,
 		AnchorSuffix:   c.AnchorSuffix,
@@ -153,7 +155,11 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		}
 		root = parent
 		params.ParentID = parent.ID
-	} else {
+		if req.AnchorQuote != "" {
+			params.QuoteSourceID = answered.ID
+		}
+	}
+	if req.ParentID == nil || req.AnchorQuote != "" {
 		quote := strings.ReplaceAll(req.AnchorQuote, "\x00", "")
 		if strings.TrimSpace(quote) == "" || utf8.RuneCountInString(quote) > docCommentMaxQuote {
 			writeError(w, http.StatusBadRequest, "anchor_quote must be 1 to 4000 characters")

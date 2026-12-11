@@ -292,10 +292,10 @@ WHERE id = @id AND doc_id = @doc_id AND workspace_id = @workspace_id;
 -- name: CreateDocComment :one
 INSERT INTO doc_comment (
     id, workspace_id, doc_id, parent_id, author_type, author_id, content,
-    anchor_quote, anchor_prefix, anchor_suffix, source_task_id
+    anchor_quote, anchor_prefix, anchor_suffix, source_task_id, quote_source_id
 ) VALUES (
     @id, @workspace_id, @doc_id, sqlc.narg('parent_id'), @author_type, @author_id, @content,
-    @anchor_quote, @anchor_prefix, @anchor_suffix, sqlc.narg('source_task_id')
+    @anchor_quote, @anchor_prefix, @anchor_suffix, sqlc.narg('source_task_id'), sqlc.narg('quote_source_id')
 )
 RETURNING *;
 

@@ -973,6 +973,7 @@ type DocComment struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	SourceTaskID   pgtype.UUID        `json:"source_task_id"`
+	QuoteSourceID  pgtype.UUID        `json:"quote_source_id"`
 }
 
 type DocFolder struct {
