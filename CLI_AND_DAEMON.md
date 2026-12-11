@@ -677,7 +677,7 @@ multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
   [--sparse-paths apps/web,packages/ui | --no-sparse]
 ```
 
-Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. Kept checkouts preserve their existing sparse state; expand on demand with `git -C <path> sparse-checkout add <dir>`.
+Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. `--no-sparse` only applies to a fresh checkout (such as a repository's first checkout in a task, or with `--fresh`, which discards uncommitted changes); kept checkouts preserve their existing sparse state. Expand an existing checkout on demand without discarding work using `git -C <path> sparse-checkout add <dir>` or `git -C <path> sparse-checkout disable` (to expand it fully).
 
 ## Issues
 
@@ -1194,6 +1194,8 @@ multica config set daemon_log_max_age_days 14
 
 Daemon profile keys (`device_name`, `runtime_name`, `workspaces_root`, `max_concurrent_tasks`, `poll_interval`, `ws_claim_poll_interval`, `heartbeat_interval`, `log_level`, `daemon_log_max_size_mb`, `daemon_log_max_backups`, `daemon_log_max_age_days`, `agent_timeout`, `agent_idle_watchdog`, `agent_tool_watchdog`, `codex_semantic_inactivity_timeout`, `codex_handshake_timeout`, `disable_auto_update`, `auto_update_check_interval`, `disable_auto_reload`) are read when the daemon starts. Pass `""` to clear a saved setting. Precedence is `--flag` > environment variable (`MULTICA_*` or `LOG_LEVEL`) > `config.json` > built-in default.
 
+`disable_tls_mlkem` (`true` / `false`) applies to every CLI command and the daemon (including one started at login via autostart) for networks that drop large post-quantum TLS handshakes: setting it to `true` applies `GODEBUG=tlsmlkem=0` unless `GODEBUG` already sets `tlsmlkem`.
+
 ## Autopilot Commands
 
 Autopilots are scheduled/triggered automations that dispatch agent tasks (either by creating an issue or by running an agent directly).
@@ -1456,6 +1458,20 @@ multica doc folder move <folder-id> --parent <folder-id>|root [--visibility work
 `doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all` (agent runs default to `workspace` unless explicitly requesting `private` or `all`). `doc create`, `doc move`, `doc folder create`, and `doc folder move` accept `--visibility workspace|private` (changing visibility via `doc move` / `doc folder move` is human-only). `doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
 
 A workspace doc holds at most 65,536 characters (Unicode code points) across `doc create`, `doc update`, `doc edit`, and `doc restore`; longer writes are rejected with HTTP 413 (`field_too_long`). A longer doc saved before this limit can still be edited and shortened (not made longer), and bypasses live co-editing until it is under the limit.
+
+## Multica MCP (stdio bridge)
+
+Expose your Multica workspace as a local stdio Model Context Protocol (MCP) server for external coding agents and MCP clients without configuring OAuth or a separate static token:
+
+```bash
+# Pin calls to a specific workspace slug (forwards to /w/<slug>/mcp)
+multica mcp --workspace <workspace-slug>
+
+# Or pass an explicit personal access token (defaults to MULTICA_TOKEN or logged-in profile)
+multica mcp --workspace <workspace-slug> --token mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+`multica mcp` reads newline-delimited JSON-RPC 2.0 messages from stdin and forwards them over HTTP to `<server-url>/w/<slug>/mcp` (when `--workspace` is a slug) or `<server-url>/mcp` (passing a UUID workspace selector via `X-Workspace-ID`). It captures `initialize.clientInfo.name` and forwards it in `X-MCP-Client` so comments and audit logs identify the external client. See **Settings → Multica MCP** for remote Streamable HTTP OAuth 2.1 setup and static token fallback.
 
 ## Other Commands
 

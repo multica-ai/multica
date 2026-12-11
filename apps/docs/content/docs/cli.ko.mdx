@@ -431,6 +431,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | 워크스페이스 저장소 관리 및 로컬 checkout |
 | `daemon`, `runtime` | 로컬 데몬 시작 및 중지, 런타임 확인 및 관리 |
 | `env` | 저장소가 선언한 환경 시작, 중지, 나열(에이전트의 실행 안에서만) |
+| `mcp` | Multica 워크스페이스에 연결하는 로컬 stdio MCP 브리지 실행 |
 | `attachment` | 첨부 파일 업로드 또는 다운로드 |
 | `user profile` | 현재 사용자 profile 확인 또는 업데이트 |
 | `auth`, `login`, `setup` | 로그인, 인증 상태 확인, 연결 초기화 |
@@ -590,6 +591,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `profile list/create/update/delete` | 사용자 지정 런타임 profile 관리 | `create`: `--display-name`, `--command-name`(모두 필수), `--runtime-type`(또는 예전 `--protocol-family`), `--description`, `--fixed-args`(JSON 배열). `update`: `--enabled`, `--fixed-args`(`'[]'`로 지움) |
 | | `profile set-path/unset-path <profile-id>` | 로컬 실행 파일 경로 고정(로컬에만 적용되고 서버에 업로드되지 않음) | |
 | `env` | `start <name>` / `stop <name>` / `list` | 이 태스크의 선언된 환경을 시작, 중지, 나열. 에이전트의 실행 안에서만 사용할 수 있습니다. [환경](/environments) 참고 | `start`: `--wait`(기본값 `true`). 모두: `--output`(`table` 또는 `json`) |
+| `mcp` | — | JSON-RPC 2.0 메시지를 Multica의 `/mcp` 또는 `/w/<slug>/mcp` 엔드포인트로 전달하는 로컬 stdio MCP 브리지를 실행. [Multica MCP](/multica-mcp) 참고 | `--workspace`(워크스페이스 slug 또는 UUID), `--token`(`mul_...`; 기본값은 `MULTICA_TOKEN` 또는 로그인된 profile) |
 
 ### Additional
 
@@ -612,6 +614,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 ## 다음 단계
 
+- [Multica MCP](/multica-mcp) — OAuth 2.1, 정적 토큰 또는 `multica mcp`로 외부 MCP 클라이언트를 연결합니다.
 - [Multica CLI skill](https://github.com/multica-ai/multica-cli) — Codex, Claude Code, Cursor에서 Multica를 조작합니다.
 - [인증과 토큰](/auth-tokens) — PAT 생성, 갱신, 취소를 알아봅니다.
 - [문제 해결](/troubleshooting) — 명령 오류와 실행이 시작되지 않는 문제를 해결합니다.

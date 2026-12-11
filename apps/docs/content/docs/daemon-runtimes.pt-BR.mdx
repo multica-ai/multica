@@ -141,11 +141,11 @@ Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multic
 
 1. Servidores gerenciados pelo Multica ou atribuídos da biblioteca de MCP do espaço de trabalho na aba **MCP** do agente;
 2. O arquivo de configuração em nível de usuário da ferramenta;
-3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json`; o daemon lê o `.mcp.json` de cada plugin e quaisquer arquivos MCP declarados no manifesto dele.
+3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); o daemon lê o `.mcp.json` de cada plugin e quaisquer arquivos MCP declarados no manifesto dele.
 
 | Ferramenta | Configuração em nível de usuário lida |
 |---|---|
-| Claude Code | `mcpServers` em `~/.claude.json`, além de servidores MCP de plugins habilitados |
+| Claude Code | `mcpServers` em `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json` quando o ambiente do daemon ou o `custom_env` do agente define `CLAUDE_CONFIG_DIR`; um `CLAUDE_CONFIG_DIR` relativo não é lido), além de servidores MCP de plugins habilitados |
 | Codex | `mcp_servers` em `$CODEX_HOME/config.toml` (padrão `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` em `~/.cursor/mcp.json` |
 | OpenCode | `mcp` em `$XDG_CONFIG_HOME/opencode/opencode.json` e `opencode.jsonc` no mesmo diretório (padrão `~/.config/opencode/`). O arquivo JSONC tem precedência. |
@@ -188,7 +188,7 @@ A coluna `MODE` por execução marca execuções no local com `in place`. O JSON
 
 ### Diretórios de execução
 
-Cada execução recebe um diretório sob a raiz dos workspaces (padrão `~/multica_workspaces`) contendo o código clonado, saídas e logs; execuções posteriores na mesma tarefa o reutilizam.
+Cada execução recebe um diretório sob a raiz dos workspaces (padrão `~/multica_workspaces`) contendo o código clonado, saídas e logs; execuções posteriores no mesmo tópico de comentários (ou na linha de atribuição) o reutilizam, enquanto tópicos diferentes na mesma tarefa recebem seus próprios diretórios para poderem rodar em paralelo.
 
 A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execuções que trabalham diretamente no diretório local de um projeto mantêm seu diretório de registros separado, conforme descrito abaixo.
 

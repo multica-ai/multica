@@ -88,19 +88,19 @@ describe("InboxDetailLabel quick-create outcomes", () => {
     expect(container.textContent).not.toMatch(/failed/i);
   });
 
-  it("still frames a confirmed failure as a failure", () => {
+  it("labels a confirmed failure as a failure without the raw runtime error", () => {
+    // The raw error (stderr, colour codes) moved to the detail
+    // pane's folded "Technical details"; the row only says it failed.
     const { container } = render(
       <InboxDetailLabel
         item={item({
           type: "quick_create_failed",
-          details: { error: "an active issue already exists: JKY-30 (blocked)" },
+          details: { error: "codex app-server no progress timeout after 1m0s: [2mERROR[0m" },
         })}
       />,
     );
 
-    expect(container.textContent).toBe(
-      "Failed: an active issue already exists: JKY-30 (blocked)",
-    );
+    expect(container.textContent).toBe(en.types.quick_create_failed);
   });
 
   it("falls back to the neutral type label when an unconfirmed row has no detail", () => {

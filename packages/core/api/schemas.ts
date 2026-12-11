@@ -2557,6 +2557,7 @@ export const AgentTaskSchema = z.object({
   parent_task_id: z.string().optional(),
   attempt: z.number().optional(),
   trigger_comment_id: z.string().optional(),
+  comment_thread_id: z.string().optional().catch(undefined),
   // Coverage is additive display metadata. A mixed-version or partially
   // upgraded server must not make one malformed optional field erase the
   // entire execution log, so degrade that field to "absent" independently.

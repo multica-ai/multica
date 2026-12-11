@@ -202,12 +202,6 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
-        anchor: "inbox-bar",
-        title: t(($) => $.preferences.inbox_bar.title),
-        description: t(($) => $.preferences.inbox_bar.hint),
-      },
-      {
-        tab: "preferences",
         anchor: "issue",
         title: t(($) => $.preferences.issue_fields_title),
         description: t(($) => $.issue.description),

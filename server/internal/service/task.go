@@ -52,6 +52,10 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// TerminalWakeup pushes daemon:task_terminal to the daemon holding a task
+	// once the server moves it to a terminal state. Nil skips the hint; the
+	// daemon's status poll remains the correctness path.
+	TerminalWakeup TaskTerminalNotifier
 	// ReadSelector routes the reads that opt into eventual consistency to the
 	// read replica when one is configured. Nil keeps them on Queries.
 	ReadSelector *dbreader.Selector
@@ -131,6 +135,12 @@ type ComposioOverlayBuilder interface {
 
 type TaskWakeupNotifier interface {
 	NotifyTaskAvailable(runtimeID, taskID string)
+}
+
+// TaskTerminalNotifier sends a best-effort hint to the daemon that owns
+// runtimeID that taskID reached a terminal state.
+type TaskTerminalNotifier interface {
+	NotifyTaskTerminal(runtimeID, taskID string)
 }
 
 // triggerSummaryMaxLen caps the snapshot length so the row stays cheap to
@@ -3045,6 +3055,7 @@ func (s *TaskService) BroadcastCancelledTasks(ctx context.Context, workspaceID s
 	for _, t := range cancelled {
 		s.captureTaskCancelled(ctx, t)
 		s.ReconcileAgentStatus(ctx, t.AgentID)
+		s.notifyTaskTerminal(protocol.EventTaskCancelled, t)
 		if workspaceID != "" {
 			e := taskEvent(protocol.EventTaskCancelled, workspaceID, t)
 			if len(reactionTargets) > 0 {
@@ -3898,6 +3909,22 @@ func (s *TaskService) broadcastChatCancelFinalized(ctx context.Context, task db.
 	})
 }
 
+type threadConcurrencyContextKey struct{}
+
+// WithThreadConcurrency enables per-(issue, agent, comment_thread_id) claim
+// serialization when the claiming daemon advertises
+// protocol.DaemonCapabilityThreadConcurrencyV1 (MUL-11008). Without it,
+// ClaimAgentTask retains legacy per-(issue, agent) serialization so older
+// daemons never collide on shared session stores or workdirs.
+func WithThreadConcurrency(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, threadConcurrencyContextKey{}, enabled)
+}
+
+func threadConcurrencyEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(threadConcurrencyContextKey{}).(bool)
+	return enabled
+}
+
 // ClaimTask atomically claims the next queued task for an agent on its current
 // runtime, respecting max_concurrent_tasks.
 func (s *TaskService) ClaimTask(ctx context.Context, agentID pgtype.UUID) (*db.AgentTaskQueue, error) {
@@ -4003,9 +4030,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		t0 = time.Now()
 		reclaimCheckAfter = t0.Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		task, err := qtx.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
-			AgentID:          agentID,
-			RuntimeID:        claimRuntimeID,
-			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
+			AgentID:                agentID,
+			RuntimeID:              claimRuntimeID,
+			PrepareLeaseSecs:       prepareLeaseDuration.Seconds(),
+			AllowThreadConcurrency: threadConcurrencyEnabled(ctx),
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -4741,61 +4769,99 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	}
 
 	// 6. Claim per distinct agent through the runtime-scoped helper, preserving
-	// per-(issue, agent) serialization, capacity caps, and dispatch side effects.
-	triedAgents := make(map[string]struct{}, len(candidates))
-	// Candidate rows per agent for the claim-decision scope; see the singular
-	// path above for why it is counted before the loop.
-	candidatesByAgent := make(map[string]int, len(candidates))
-	for i := range candidates {
-		candidatesByAgent[util.UUIDToString(candidates[i].AgentID)]++
+	// per-lane serialization, capacity caps, and dispatch side effects.
+	//
+	// Legacy callers (threadConcurrencyEnabled == false) run a single pass (at
+	// most one claim attempt per distinct agent per batch), preserving the
+	// pre-MUL-11008 contract. Thread-concurrency-capable daemons run round-robin
+	// passes across agents that still have unexhausted candidates until maxTasks
+	// is reached: when multiple comment threads for the same agent are queued in
+	// a burst, coalesced WS wakeups would otherwise claim only 1-2 tasks and
+	// strand the remaining threads for a full poll_interval despite free agent
+	// and daemon slots. Running pass-by-pass preserves cross-agent fairness
+	// (every agent gets its first claim before any gets a second).
+	type batchAgentCandidate struct {
+		agentID   pgtype.UUID
+		runtimeID pgtype.UUID
+		remaining int
+		exhausted bool
 	}
+	agentEntries := make([]batchAgentCandidate, 0, len(candidates))
+	agentIndex := make(map[string]int, len(candidates))
 	for i := range candidates {
-		if len(claimed) >= maxTasks {
-			slog.Debug("batch claim: reached max tasks",
-				"claimed", len(claimed),
-				"candidates_remaining", len(candidates)-i,
-			)
+		agentKey := util.UUIDToString(candidates[i].AgentID)
+		if idx, exists := agentIndex[agentKey]; exists {
+			agentEntries[idx].remaining++
+			continue
+		}
+		agentIndex[agentKey] = len(agentEntries)
+		agentEntries = append(agentEntries, batchAgentCandidate{
+			agentID:   candidates[i].AgentID,
+			runtimeID: candidates[i].RuntimeID,
+			remaining: 1,
+		})
+	}
+
+	multiPass := threadConcurrencyEnabled(ctx)
+	for pass := 0; len(claimed) < maxTasks; pass++ {
+		if pass > 0 && !multiPass {
 			break
 		}
-		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
-
-		task, err := s.claimTask(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
-			claimPath:  claimPathBatch,
-			candidates: candidatesByAgent[agentKey],
-		})
-		if err != nil {
-			// Each scoped claim commits in its own transaction, so earlier
-			// iterations (and step-2 reclaims) are already dispatched
-			// server-side. Returning nil here would drop them and force the
-			// daemon to double-claim via HTTP fallback (MUL-4257). Return the
-			// partial batch instead; the failed agent's task stays queued.
-			if len(claimed) > 0 {
-				slog.Error("batch claim: claim task failed after partial success; returning claimed tasks to avoid loss",
-					"error", err, "claimed", len(claimed))
-				// Step 5 already ran, so any forced runtime it confirmed idle is
-				// safely acknowledged; the rest stay forced.
-				return claimed, forceRechecked, nil
+		claimedInPass := 0
+		for idx := range agentEntries {
+			if len(claimed) >= maxTasks {
+				slog.Debug("batch claim: reached max tasks",
+					"claimed", len(claimed),
+					"pass", pass,
+				)
+				break
 			}
-			return nil, nil, fmt.Errorf("claim task: %w", err)
+			entry := &agentEntries[idx]
+			if entry.exhausted || entry.remaining <= 0 {
+				continue
+			}
+
+			task, err := s.claimTask(ctx, entry.agentID, entry.runtimeID, claimScope{
+				claimPath:  claimPathBatch,
+				candidates: entry.remaining,
+			})
+			if err != nil {
+				// Each scoped claim commits in its own transaction, so earlier
+				// iterations (and step-2 reclaims) are already dispatched
+				// server-side. Returning nil here would drop them and force the
+				// daemon to double-claim via HTTP fallback (MUL-4257). Return the
+				// partial batch instead; the failed agent's task stays queued.
+				if len(claimed) > 0 {
+					slog.Error("batch claim: claim task failed after partial success; returning claimed tasks to avoid loss",
+						"error", err, "claimed", len(claimed))
+					// Step 5 already ran, so any forced runtime it confirmed idle is
+					// safely acknowledged; the rest stay forced.
+					return claimed, forceRechecked, nil
+				}
+				return nil, nil, fmt.Errorf("claim task: %w", err)
+			}
+			if task == nil {
+				entry.exhausted = true
+				continue
+			}
+			// The SQL claim is scoped to the candidate runtime. Retain this guard as
+			// a defensive contract check so a future query change cannot route work
+			// to a runtime this daemon does not host.
+			if _, ok := runtimeInSet[util.UUIDToString(task.RuntimeID)]; !ok {
+				slog.Debug("batch claim: skipping claimed task outside requested runtime set",
+					"task_id", util.UUIDToString(task.ID),
+					"runtime_id", util.UUIDToString(task.RuntimeID),
+				)
+				entry.exhausted = true
+				continue
+			}
+			entry.remaining--
+			claimed = append(claimed, *task)
+			claimedInPass++
 		}
-		if task == nil {
-			continue
+		if claimedInPass == 0 {
+			break
 		}
-		// The SQL claim is scoped to the candidate runtime. Retain this guard as
-		// a defensive contract check so a future query change cannot route work
-		// to a runtime this daemon does not host.
-		if _, ok := runtimeInSet[util.UUIDToString(task.RuntimeID)]; !ok {
-			slog.Debug("batch claim: skipping claimed task outside requested runtime set",
-				"task_id", util.UUIDToString(task.ID),
-				"runtime_id", util.UUIDToString(task.RuntimeID),
-			)
-			continue
-		}
-		claimed = append(claimed, *task)
 	}
 
 	return claimed, forceRechecked, nil
@@ -8175,15 +8241,53 @@ func taskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...m
 }
 
 func (s *TaskService) publishTaskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...map[string]any) {
+	// The daemon hint does not depend on the workspace: a task whose links
+	// were just deleted still has a daemon that must stop running it.
+	s.notifyTaskTerminal(eventType, task)
 	if workspaceID == "" {
 		return
 	}
 	s.Bus.Publish(taskEvent(eventType, workspaceID, task, extra...))
 }
 
+// notifyTaskTerminal tells the daemon holding task that it reached a terminal
+// state, so the daemon stops the local run now rather than on its next status
+// poll. Every terminal task event is published post-commit through
+// publishTaskEvent or BroadcastCancelledTasks, which makes this the single
+// place that covers cancellation, server-side failure and completion. A hint
+// for a task no daemon is running (still queued, or the daemon's own
+// completion report) finds no watcher and is ignored.
+func (s *TaskService) notifyTaskTerminal(eventType string, task db.AgentTaskQueue) {
+	switch eventType {
+	case protocol.EventTaskCancelled, protocol.EventTaskFailed, protocol.EventTaskCompleted:
+	default:
+		return
+	}
+	if s.TerminalWakeup == nil || !task.RuntimeID.Valid {
+		return
+	}
+	s.TerminalWakeup.NotifyTaskTerminal(util.UUIDToString(task.RuntimeID), util.UUIDToString(task.ID))
+}
+
 func (s *TaskService) broadcastTaskEvent(ctx context.Context, eventType string, task db.AgentTaskQueue, extra ...map[string]any) {
-	workspaceID := s.ResolveTaskWorkspaceID(ctx, task)
-	s.publishTaskEvent(eventType, workspaceID, task, extra...)
+	scope := s.ResolveTaskScope(ctx, task)
+	if eventType == protocol.EventTaskCompleted || eventType == protocol.EventTaskCancelled {
+		extra = append(extra, terminalTaskIssueFields(scope))
+	}
+	s.publishTaskEvent(eventType, scope.WorkspaceID, task, extra...)
+}
+
+// terminalTaskIssueFields stamps a terminal task event with the issue revision
+// read while resolving its workspace, after everything the run wrote to the
+// issue (its comments, the fallback output comment) has committed. A client
+// whose cached issue is already at that revision has seen all of it and can
+// skip the refetch it would otherwise make to cover a dropped comment event
+// (MUL-11004). Empty for tasks without an issue.
+func terminalTaskIssueFields(scope TaskScope) map[string]any {
+	if scope.IssueRevision <= 0 {
+		return nil
+	}
+	return map[string]any{"issue_revision": scope.IssueRevision}
 }
 
 // taskFailedFields adds the terminal failure context required by channel
@@ -8207,8 +8311,8 @@ func (s *TaskService) publishTaskFailedEvent(workspaceID string, task db.AgentTa
 }
 
 func (s *TaskService) broadcastTaskFailedEvent(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string, retryPending bool) {
-	workspaceID := s.ResolveTaskWorkspaceID(ctx, task)
-	s.publishTaskFailedEvent(workspaceID, task, errMsg, failureReason, retryPending)
+	scope := s.ResolveTaskScope(ctx, task)
+	s.publishTaskEvent(protocol.EventTaskFailed, scope.WorkspaceID, task, taskFailedFields(errMsg, failureReason, retryPending), terminalTaskIssueFields(scope))
 }
 
 // ResolveTaskWorkspaceID determines the workspace ID for a task, best-effort.
@@ -8252,6 +8356,9 @@ func (s *TaskService) ResolveTaskWorkspaceIDChecked(ctx context.Context, task db
 // TaskScope is where a task's realtime events belong.
 type TaskScope struct {
 	WorkspaceID string
+	// IssueRevision is the task's issue revision as read for the lookup, or 0
+	// when the workspace did not come from an issue.
+	IssueRevision int64
 	// ChatSessionOwnerID is the chat session creator when the workspace was
 	// resolved through the task's chat session, and "" otherwise.
 	ChatSessionOwnerID string
@@ -8284,7 +8391,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if task.IssueID.Valid {
 		issue, err := s.Queries.GetIssue(ctx, task.IssueID)
 		if err == nil {
-			return TaskScope{WorkspaceID: util.UUIDToString(issue.WorkspaceID)}, nil
+			return TaskScope{WorkspaceID: util.UUIDToString(issue.WorkspaceID), IssueRevision: issue.Revision}, nil
 		}
 		note(err)
 	}
@@ -8440,6 +8547,19 @@ func (s *TaskService) getIssuePrefix(workspaceID pgtype.UUID) string {
 	return ws.IssuePrefix
 }
 
+// AddCommentIssueTouch adds the issue timestamps a comment write moved next to
+// the payload's issue_revision. A comment write changes nothing else on the
+// issue, so a client holding the issue at the revision just before can advance
+// it in place instead of refetching it (MUL-11004). Both are left out unless
+// both are known; a client then treats the event like one from an older server.
+func AddCommentIssueTouch(payload map[string]any, updatedAt, lastActivityAt pgtype.Timestamptz) {
+	if !updatedAt.Valid || !lastActivityAt.Valid {
+		return
+	}
+	payload["issue_updated_at"] = util.TimestampToString(updatedAt)
+	payload["issue_last_activity_at"] = *util.TimestampToNanoPtr(lastActivityAt)
+}
+
 // commentEventFields renders the `comment` object carried by comment:created
 // broadcasts published outside the HTTP handler (agent replies, delegated
 // failure recovery, recovery exhaustion).
@@ -8509,17 +8629,19 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
 	commentFields["revision"] = comment.Revision
+	payload := map[string]any{
+		"comment":        commentFields,
+		"issue_title":    issue.Title,
+		"issue_status":   issue.Status,
+		"issue_revision": created.IssueRevision,
+	}
+	AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "agent",
 		ActorID:     util.UUIDToString(agentID),
-		Payload: map[string]any{
-			"comment":        commentFields,
-			"issue_title":    issue.Title,
-			"issue_status":   issue.Status,
-			"issue_revision": created.IssueRevision,
-		},
+		Payload:     payload,
 	})
 	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
 }

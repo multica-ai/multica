@@ -2124,5 +2124,139 @@ describe("SearchCommand", () => {
       expect(itemClasses).not.toContain("rounded-md");
       expect(itemClasses).not.toContain("data-selected:bg-accent");
     });
+
+    it("ranks Docs ahead of Projects on tied scores and caps liveIssueScore to top 3 rows (MUL-11002)", async () => {
+      const user = userEvent.setup();
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          {
+            id: "doc-1",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Team alpha handbook",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-10T00:00:00Z",
+          },
+        ],
+      });
+      api("searchProjects").mockResolvedValue({
+        projects: [
+          {
+            id: "proj-1",
+            workspace_id: "ws-test",
+            title: "Team alpha project",
+            description: null,
+            icon: null,
+            status: "planned",
+            priority: "none",
+            lead_type: null,
+            lead_id: null,
+            start_date: null,
+            due_date: null,
+            created_at: "2026-12-01T00:00:00Z",
+            updated_at: "2026-12-10T00:00:00Z",
+            issue_count: 0,
+            done_count: 0,
+            resource_count: 0,
+            match_source: "title",
+          },
+        ],
+      });
+      // Top 3 issues only match in description (score 10), while row #4 has a
+      // title prefix match (score 80). Scoring only the top 3 keeps Docs & Projects
+      // ahead of Issues instead of letting a stray tail row hoist Issues.
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          { ...makeIssue({ id: "i-1", identifier: "MUL-1", title: "Unrelated one" }), match_source: "description" },
+          { ...makeIssue({ id: "i-2", identifier: "MUL-2", title: "Unrelated two" }), match_source: "description" },
+          { ...makeIssue({ id: "i-3", identifier: "MUL-3", title: "Unrelated three" }), match_source: "description" },
+          { ...makeIssue({ id: "i-4", identifier: "MUL-4", title: "Alpha tail hit" }), match_source: "title" },
+        ],
+      });
+
+      renderSearch();
+      await user.type(input(), "alpha");
+
+      await waitFor(() => {
+        const values = renderedValues();
+        expect(values).toContain("doc:doc-1");
+        expect(values).toContain("project:proj-1");
+        expect(values).toContain("i-1");
+      });
+
+      const values = renderedValues();
+      expect(values.indexOf("doc:doc-1")).toBeLessThan(values.indexOf("project:proj-1"));
+      expect(values.indexOf("project:proj-1")).toBeLessThan(values.indexOf("i-1"));
+    });
+
+    it("keeps recent-visit doc boost intra-group without outranking equal-tier pages or context commands", async () => {
+      const user = userEvent.setup();
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          {
+            id: "doc-unvisited",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Issues archive",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-10T00:00:00Z",
+          },
+          {
+            id: "doc-visited",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Issues triage",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-09T00:00:00Z",
+          },
+        ],
+      });
+      useRecentVisitsStore.getState().recordVisit("ws-test", { type: "doc", id: "doc-visited" });
+
+      renderSearch();
+      // Both page:issues ("Issues") and doc:doc-visited ("Issues triage") are
+      // prefix matches (score 80): the +8 recent-visit boost must stay intra-group
+      // so the visited doc cannot leapfrog page:issues.
+      await user.type(input(), "issue");
+
+      await waitFor(() => {
+        const values = renderedValues();
+        expect(values).toContain("page:issues");
+        expect(values).toContain("doc:doc-visited");
+        expect(values).toContain("doc:doc-unvisited");
+      });
+
+      const values = renderedValues();
+      // Visited doc moves ahead of unvisited doc within the Docs group...
+      expect(values.indexOf("doc:doc-visited")).toBeLessThan(values.indexOf("doc:doc-unvisited"));
+      // ...but does not leak +8 across groups to outrank the exact/prefix-matched Pages group.
+      expect(values.indexOf("page:issues")).toBeLessThan(values.indexOf("doc:doc-visited"));
+    });
   });
 });

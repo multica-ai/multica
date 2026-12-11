@@ -126,7 +126,7 @@ Ambos os tokens são armazenados criptografados no servidor do Multica. Tokens s
 
 ## Primeiro uso
 
-Na primeira vez que um membro enviar uma DM ou mencionar o bot com `@`, ele receberá um link de vínculo de conta. Entre com a conta do Multica correspondente àquele espaço de trabalho, volte ao Slack e envie a mensagem novamente.
+Na primeira vez que um membro enviar uma DM ou mencionar o bot com `@`, ele receberá um link de vínculo de conta. Em canais e grupos, o link é entregue em privado como uma mensagem efêmera visível apenas para o remetente (se o Slack recusar a mensagem efêmera, o bot publica um aviso sem link pedindo para enviar uma DM). Entre com a conta do Multica correspondente àquele espaço de trabalho, volte ao Slack e envie a mensagem novamente.
 
 O link é de uso único e expira após 15 minutos. Se expirar, envie outra mensagem ao bot para receber um novo link. Vários bots no mesmo espaço de trabalho do Multica geralmente conseguem reutilizar um vínculo existente se vierem do mesmo workspace do Slack.
 

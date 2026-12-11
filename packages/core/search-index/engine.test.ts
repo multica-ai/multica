@@ -125,7 +125,7 @@ describe("SearchIndexEngine.searchIssues ranking", () => {
     ]);
   });
 
-  it("breaks ties by status, then precise updated_at, then id", () => {
+  it("breaks ties by status category, then precise activity timestamp, then id", () => {
     const backlog = issue({ title: "tie token", status: "backlog", search_updated_at: "2026-01-01T00:00:00.000009Z" });
     const inProgress = issue({ title: "tie token", status: "in_progress", search_updated_at: "2026-01-01T00:00:00Z" });
     const older = issue({ title: "tie token", status: "todo", search_updated_at: "2026-01-01T00:00:00.000001Z" });
@@ -134,13 +134,121 @@ describe("SearchIndexEngine.searchIssues ranking", () => {
     const sameB = issue({ id: "b0000000-0000-0000-0000-000000000000", title: "tie token", status: "blocked" });
     const engine = engineWith([backlog, sameB, older, inProgress, newer, sameA]);
 
-    expect(engine.searchIssues({ q: "tie token" }).map((h) => h.id)).toEqual([
+    expect(
+      engine.searchIssues({ q: "tie token" }, Date.parse("2026-01-01T00:01:00Z")).map((h) => h.id),
+    ).toEqual([
+      // started category (+4), tied timestamp broken by id
       inProgress.id,
-      newer.id,
-      older.id,
       sameA.id,
       sameB.id,
+      // unstarted category (+2), newest sub-second timestamp first
       backlog.id,
+      newer.id,
+      older.id,
+    ]);
+  });
+
+  it("ranks recently worked done/custom-started issues ahead of stale starts-with issues", () => {
+    const nowMs = Date.parse("2026-12-11T08:00:00Z");
+    const staleStartsWith = issue({
+      title: "search old spike",
+      status: "in_progress",
+      last_activity_at: "2026-09-01T08:00:00Z",
+    });
+    const recentDone = issue({
+      title: "优化 search 排序",
+      status: "done",
+      last_activity_at: "2026-12-11T07:55:00Z",
+    });
+    const recentCustomStarted = issue({
+      title: "重构 search 权重",
+      status: "awaiting_decision",
+      status_category: "started",
+      last_activity_at: "2026-12-11T07:55:00Z",
+    });
+    const recentBacklog = issue({
+      title: "整理 search 需求",
+      status: "backlog",
+      last_activity_at: "2026-12-11T07:55:00Z",
+    });
+    const engine = engineWith([staleStartsWith, recentDone, recentBacklog, recentCustomStarted]);
+
+    expect(
+      engine.searchIssues({ q: "search", include_closed: true }, nowMs).map((h) => h.id),
+    ).toEqual([
+      recentCustomStarted.id,
+      recentBacklog.id,
+      recentDone.id,
+      staleStartsWith.id,
+    ]);
+  });
+
+  it("lets fresh description matches beat year-old title hits while respecting recent title hits", () => {
+    const nowMs = Date.parse("2026-12-11T08:00:00Z");
+    const yearOldTitle = issue({
+      title: "old mention issue",
+      status: "backlog",
+      last_activity_at: "2025-11-01T08:00:00Z",
+    });
+    const todayDesc = issue({
+      title: "unrelated title",
+      description: "discussing mention ranking today",
+      status: "in_progress",
+      last_activity_at: "2026-12-11T07:50:00Z",
+    });
+    const twoWeekTitle = issue({
+      title: "recent mention tweak",
+      status: "todo",
+      last_activity_at: "2026-11-27T08:00:00Z",
+    });
+    const engine = engineWith([yearOldTitle, todayDesc, twoWeekTitle]);
+
+    expect(
+      engine.searchIssues({ q: "mention", include_closed: true }, nowMs).map((h) => h.id),
+    ).toEqual([twoWeekTitle.id, todayDesc.id, yearOldTitle.id]);
+  });
+
+  it("demotes custom closed-category statuses just like built-in cancelled", () => {
+    const nowMs = Date.parse("2026-12-11T08:00:00Z");
+    const customClosed = issue({
+      title: "needle leading match",
+      status: "wontfix",
+      status_category: "closed",
+      last_activity_at: "2026-12-11T07:55:00Z",
+    });
+    const live = issue({
+      title: "trailing needle match",
+      status: "done",
+      last_activity_at: "2026-12-11T07:50:00Z",
+    });
+    const engine = engineWith([customClosed, live]);
+
+    expect(
+      engine.searchIssues({ q: "needle", include_closed: true }, nowMs).map((h) => h.id),
+    ).toEqual([live.id, customClosed.id]);
+  });
+
+  it("prefers last_activity_at over updated_at for recency scoring", () => {
+    const nowMs = Date.parse("2026-12-11T08:00:00Z");
+    const reorderedOld = issue({
+      title: "alpha task one",
+      status: "todo",
+      updated_at: "2026-12-11T07:59:00Z",
+      search_updated_at: "2026-12-11T07:59:00Z",
+      last_activity_at: "2026-08-01T08:00:00Z",
+    });
+    const activelyWorked = issue({
+      title: "alpha task two",
+      status: "todo",
+      updated_at: "2026-12-10T08:00:00Z",
+      search_updated_at: "2026-12-10T08:00:00Z",
+      last_activity_at: "2026-12-10T08:00:00Z",
+    });
+    const engine = engineWith([reorderedOld, activelyWorked]);
+
+    expect(engine.searchIssues({ q: "alpha" }, nowMs).map((h) => h.id)).toEqual([
+      activelyWorked.id,
+      reorderedOld.id,
     ]);
   });
 

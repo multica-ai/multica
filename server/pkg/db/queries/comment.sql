@@ -350,18 +350,40 @@ ORDER BY p.last_activity_at ASC, p.root_id ASC, c.created_at ASC, c.id ASC;
 -- Counts comments on an issue created strictly after @since, ACROSS THE WHOLE
 -- ISSUE (every thread, not just the triggering one). Excludes the triggering
 -- comment itself (@anchor_id — its body is already injected into the prompt)
--- and any authored by the given agent (@author_id), so a chatty agent does not
--- inflate its own new-comment count. The agent is steered to read the
--- triggering thread first (see BuildNewCommentsHint), but the count is
--- issue-wide so it knows the full catch-up volume. Feeds the daemon claim
--- response without shipping comment bodies.
-SELECT count(*) FROM comment
-WHERE issue_id = @issue_id
-  AND workspace_id = @workspace_id
-  AND created_at > @since
-  AND id <> @anchor_id
-  AND deleted_at IS NULL
-  AND NOT (author_type = 'agent' AND author_id = @author_id);
+-- and own-agent comments already known to the resumed session:
+--   - Legacy mode (@thread_scoped = false): excludes every comment authored by
+--     @author_id on the issue.
+--   - Thread-concurrent mode (@thread_scoped = true, MUL-11008): excludes only
+--     comments produced by the SAME execution lane (matching source_task_id's
+--     comment_thread_id, or comment_thread_root_id when source_task_id is NULL)
+--     so replies the same agent posted in a concurrent sibling thread still
+--     register in the issue-wide delta.
+-- Feeds the daemon claim response without shipping comment bodies.
+SELECT count(*) FROM comment c
+WHERE c.issue_id = @issue_id
+  AND c.workspace_id = @workspace_id
+  AND c.created_at > @since
+  AND c.id <> @anchor_id
+  AND c.deleted_at IS NULL
+  AND NOT (
+      c.author_type = 'agent'
+      AND c.author_id = @author_id
+      AND (
+          NOT @thread_scoped::boolean
+          OR (
+              c.source_task_id IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM agent_task_queue src
+                  WHERE src.id = c.source_task_id
+                    AND src.comment_thread_id IS NOT DISTINCT FROM sqlc.narg('comment_thread_id')::uuid
+              )
+          )
+          OR (
+              c.source_task_id IS NULL
+              AND comment_thread_root_id(c.id) IS NOT DISTINCT FROM sqlc.narg('comment_thread_id')::uuid
+          )
+      )
+  );
 
 -- name: GetLatestMemberCommentForIssueSince :one
 -- MUL-4195 completion reconciliation: the newest MEMBER-authored comment on an
@@ -518,14 +540,16 @@ WITH touched_issue AS (
         revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE issue.id = sqlc.arg(issue_id) AND issue.workspace_id = sqlc.arg(workspace_id)
-    RETURNING issue.id, issue.workspace_id, issue.revision
+    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, id)
     SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
     FROM touched_issue ti
     RETURNING *
 )
-SELECT inserted_comment.*, touched_issue.revision AS issue_revision
+SELECT inserted_comment.*, touched_issue.revision AS issue_revision,
+       touched_issue.updated_at AS issue_updated_at,
+       touched_issue.last_activity_at AS issue_last_activity_at
 FROM inserted_comment
 JOIN touched_issue ON touched_issue.id = inserted_comment.issue_id;
 
@@ -619,7 +643,7 @@ WITH locked_issue AS MATERIALIZED (
     WHERE updated_comment.did_change
       AND issue.id = updated_comment.issue_id
       AND issue.workspace_id = updated_comment.workspace_id
-    RETURNING issue.id, issue.revision
+    RETURNING issue.id, issue.revision, issue.updated_at, issue.last_activity_at
 )
 SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type,
        updated_comment.author_id, updated_comment.content, updated_comment.type,
@@ -630,7 +654,9 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.source_task_id, updated_comment.quick_action_id,
        updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
        updated_comment.deleted_at,
-       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision
+       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
+       (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
+       (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
 FROM updated_comment;
 
 -- name: BumpCommentRevision :one
@@ -764,7 +790,7 @@ UPDATE issue
 SET revision = revision + 1,
     last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
 WHERE id = @issue_id AND workspace_id = @workspace_id
-RETURNING revision;
+RETURNING revision, updated_at, last_activity_at;
 
 -- name: ResolveComment :one
 -- Idempotent: re-resolving keeps the original resolved_at + resolver. Always

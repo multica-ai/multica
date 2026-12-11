@@ -144,6 +144,7 @@ type PrepareParams struct {
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
 	IssueID          string
+	CommentThreadID  string // root thread ID (or wakeup ID) scoping this task's execution lane (MUL-11008); empty for assignment-level tasks
 	TriggerCommentID string // comment that triggered this task (empty for on_assign)
 	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
@@ -682,8 +683,8 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// follow-up can be claimed the instant the prior task completes — before
 	// the prior handler writes .gc_meta.json — so reuse eligibility must be
 	// provable from an artifact that exists the moment the env is created. Only
-	// managed (non-local_directory) issue, chat and doc discussion envs get this
-	// marker; that is exactly the set with a durable conversation scope. Non-fatal: a write failure
+	// managed issue, chat and doc discussion envs, including local worktrees,
+	// get this marker; in-place local directories do not. Non-fatal: a write failure
 	// only costs the next follow-up its session reuse (it falls back to a fresh
 	// session), which must never block dispatching this task.
 	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
@@ -694,6 +695,8 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		if err := WriteManagedEnvProvenance(envRoot, ManagedEnvProvenance{
 			WorkspaceID:         params.WorkspaceID,
 			IssueID:             params.Task.IssueID,
+			CommentThreadID:     params.Task.CommentThreadID,
+			ThreadScoped:        params.Task.IssueID != "",
 			ChatSessionID:       params.Task.ChatSessionID,
 			DocID:               params.Task.DocID,
 			AgentID:             params.Task.AgentID,
@@ -835,6 +838,7 @@ type ReuseParams struct {
 	// too — a marker removed while the daemon runs is restored before a reused
 	// task spawns, not only on the fresh-Prepare path.
 	WorkspacesRoot string
+	WorkspaceID    string
 	WorkDir        string
 	Provider       string
 	CodexVersion   string // only used when Provider == "codex"
@@ -937,6 +941,30 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		if err := os.Chmod(env.MulticaConfigRoot, 0o700); err != nil {
 			logger.Warn("execenv: restrict task-local Multica config directory failed; forcing fresh prepare", "error", err)
 			return nil
+		}
+		// Refresh managed-env provenance on reuse so a pre-upgrade env is
+		// immediately pinned to the lane that claimed it (MUL-11008), preventing
+		// another thread or assignment lane from reusing the same directory.
+		if !params.LocalDirectory && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
+			wsID := params.WorkspaceID
+			if wsID == "" {
+				if existing, err := ReadManagedEnvProvenance(env.RootDir); err == nil && existing != nil {
+					wsID = existing.WorkspaceID
+				}
+			}
+			if wsID != "" {
+				if err := WriteManagedEnvProvenance(env.RootDir, ManagedEnvProvenance{
+					WorkspaceID:     wsID,
+					IssueID:         params.Task.IssueID,
+					CommentThreadID: params.Task.CommentThreadID,
+					ThreadScoped:    params.Task.IssueID != "",
+					ChatSessionID:   params.Task.ChatSessionID,
+					DocID:           params.Task.DocID,
+					AgentID:         params.Task.AgentID,
+				}); err != nil && logger != nil {
+					logger.Warn("execenv: refresh managed env provenance on reuse failed (non-fatal)", "error", err)
+				}
+			}
 		}
 	}
 
@@ -1302,16 +1330,17 @@ const ManagedEnvProvenanceManagedBy = "multica-daemon-managed-env"
 // eligibility off .gc_meta.json therefore raced: the successor read a
 // not-yet-written file and started a fresh session (MUL-4886). This marker is
 // on disk from the moment the env is created, so the successor can prove reuse
-// safety inside that window. It is written only for non-local managed issue or
-// chat envs, so its presence is itself the "safe to reuse, not a user
-// local_directory" assertion; see shouldReusePriorWorkdir.
+// safety inside that window. It is written for managed conversation envs and
+// local worktrees, never for an in-place user local_directory.
 type ManagedEnvProvenance struct {
-	ManagedBy     string `json:"managed_by"`
-	WorkspaceID   string `json:"workspace_id"`
-	IssueID       string `json:"issue_id,omitempty"`
-	ChatSessionID string `json:"chat_session_id,omitempty"`
-	DocID         string `json:"doc_id,omitempty"`
-	AgentID       string `json:"agent_id"`
+	ManagedBy       string `json:"managed_by"`
+	WorkspaceID     string `json:"workspace_id"`
+	IssueID         string `json:"issue_id,omitempty"`
+	CommentThreadID string `json:"comment_thread_id,omitempty"`
+	ThreadScoped    bool   `json:"thread_scoped,omitempty"`
+	ChatSessionID   string `json:"chat_session_id,omitempty"`
+	DocID           string `json:"doc_id,omitempty"`
+	AgentID         string `json:"agent_id"`
 	// LocalWorktreeSource records the canonical local_directory path for
 	// worktree-mode tasks. It distinguishes a local-worktree env root from a
 	// standard managed workdir root and prevents reuse if the project's
@@ -1320,8 +1349,8 @@ type ManagedEnvProvenance struct {
 }
 
 // WriteManagedEnvProvenance persists the reuse-eligibility marker at the env
-// root. Callers must only invoke it for non-local_directory resumable envs, since
-// the file's presence is the non-local assertion. ManagedBy is stamped here so
+// root. Callers must only invoke it for managed resumable envs, including local
+// worktrees, never for in-place local directories. ManagedBy is stamped here so
 // callers cannot forget the discriminator.
 func WriteManagedEnvProvenance(envRoot string, p ManagedEnvProvenance) error {
 	if envRoot == "" {

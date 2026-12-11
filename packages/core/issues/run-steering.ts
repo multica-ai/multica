@@ -75,12 +75,41 @@ export function isSteerableTask(task: AgentTask): boolean {
     && task.can_supplement === true;
 }
 
-export function agentRunState(tasks: readonly AgentTask[], agentId: string): AgentRunState {
+/**
+ * Whether an active task belongs to a specific comment thread's execution lane
+ * (MUL-11008). Wakeup tasks store wakeup_id in comment_thread_id (migration
+ * 516), so projected thread runs are checked first and direct comment_thread_id
+ * matching applies only to non-wakeup tasks.
+ */
+export function matchesThreadLaneTask(
+  task: AgentTask,
+  threadRootId: string,
+  projectedTaskIds?: readonly string[],
+): boolean {
+  if (projectedTaskIds?.includes(task.id)) return true;
+  return !task.wakeup_id && !!task.comment_thread_id && task.comment_thread_id === threadRootId;
+}
+
+/**
+ * Whether an active task belongs to the top-level / assignment lane (not bound
+ * to a specific comment thread). Includes top-level wakeup runs that have no
+ * trigger comment.
+ */
+export function isTopLevelLaneTask(task: AgentTask): boolean {
+  return !task.trigger_comment_id && (!task.comment_thread_id || !!task.wakeup_id);
+}
+
+export function agentRunState(
+  tasks: readonly AgentTask[],
+  agentId: string,
+  taskFilter?: (task: AgentTask) => boolean,
+): AgentRunState {
   // A running turn wins over a queued follow-up: it is what a message reaches now.
   let queued: AgentTask | undefined;
   let starting: AgentTask | undefined;
   for (const task of tasks) {
     if (task.agent_id !== agentId) continue;
+    if (taskFilter && !taskFilter(task)) continue;
     if (task.status === "running") return { kind: "running", task, steerable: isSteerableTask(task) };
     if (task.status === "dispatched" || task.status === "waiting_local_directory") starting ??= task;
     else if (task.status === "queued" || task.status === "deferred") queued ??= task;

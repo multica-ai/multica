@@ -431,6 +431,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | Gerenciar repositórios do espaço de trabalho e fazer checkout localmente |
 | `daemon`, `runtime` | Iniciar e parar o daemon local; visualizar e gerenciar runtimes |
 | `env` | Iniciar, parar e listar os ambientes declarados por um repositório (apenas dentro de execuções de agente) |
+| `mcp` | Executar uma ponte MCP stdio local para o seu espaço de trabalho Multica |
 | `attachment` | Enviar ou baixar anexos |
 | `user profile` | Visualizar ou atualizar o perfil do usuário atual |
 | `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
@@ -598,6 +599,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `profile list/create/update/delete` | Gerenciar perfis personalizados de runtime | `create`: `--display-name`, `--command-name` (ambos obrigatórios), `--runtime-type` (ou o antigo `--protocol-family`), `--description`, `--fixed-args` (array JSON); `update`: `--enabled`, `--fixed-args` (`'[]'` remove) |
 | | `profile set-path/unset-path <profile-id>` | Fixar um caminho de executável local (apenas local, nunca enviado ao servidor) | |
 | `env` | `start <name>` / `stop <name>` / `list` | Iniciar, parar ou listar os ambientes declarados desta tarefa; apenas dentro de uma execução de agente. Veja [Ambientes](/environments) | `start`: `--wait` (padrão `true`); todos: `--output` (`table` ou `json`) |
+| `mcp` | — | Executar uma ponte MCP stdio local que encaminha mensagens JSON-RPC 2.0 para `/mcp` ou `/w/<slug>/mcp`. Veja [Multica MCP](/multica-mcp) | `--workspace` (slug ou UUID do espaço de trabalho), `--token` (`mul_...`; padrão `MULTICA_TOKEN` ou seu perfil conectado) |
 
 ### Adicionais
 
@@ -620,6 +622,7 @@ Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso p
 
 ## Próximos passos
 
+- [Multica MCP](/multica-mcp) — conecte clientes MCP externos via OAuth 2.1, tokens estáticos ou `multica mcp`.
 - [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) — opere o Multica pelo Codex, Claude Code ou Cursor.
 - [Autenticação e tokens](/auth-tokens) — criação, renovação e revogação de PATs.
 - [Solução de problemas](/troubleshooting) — diagnóstico de erros de comando e execuções que não iniciam.

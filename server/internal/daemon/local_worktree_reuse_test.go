@@ -202,6 +202,80 @@ done
 	}
 }
 
+func TestRunTask_LocalWorktreeReuseRespectsThreadLanes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	repo := createDaemonTestRepo(t)
+	fakeBin := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
+IFS= read -r _
+printf 'turn work\n' >> task-work.txt
+printf '%s\n' '{"type":"system","session_id":"session-thread"}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-thread","result":"done"}'
+`))
+	d, logs := newLocalWorktreeReuseTestDaemon(t, "claude", fakeBin)
+	firstTask := makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-thread-111111111111", "issue-thread", "MUL-12301", "agent-1", nil)
+	firstTask.CommentThreadID = "thread-a"
+	first, err := d.runTask(context.Background(), firstTask, "claude", 0, d.logger)
+	if err != nil || first.Status != "completed" {
+		t.Fatalf("first turn = %+v, err=%v\nlogs:\n%s", first, err, logs.String())
+	}
+	prov, err := execenv.ReadManagedEnvProvenance(first.EnvRoot)
+	if err != nil || !prov.ThreadScoped || prov.CommentThreadID != "thread-a" || prov.LocalWorktreeSource == "" {
+		t.Fatalf("first turn provenance = %+v, err=%v", prov, err)
+	}
+
+	assignment := &localDirectoryAssignment{
+		Ref:      localDirectoryRef{LocalPath: repo, DaemonID: d.cfg.DaemonID, ExecutionMode: localDirectoryModeWorktree},
+		AbsPath:  repo,
+		RealPath: repo,
+	}
+	follow := makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-thread-222222222222", "issue-thread", "MUL-12301", "agent-1", nil)
+	follow.CommentThreadID = "thread-a"
+	follow.PriorWorkDir = first.WorkDir
+	follow.PriorSessionID = first.SessionID
+	other := follow
+	other.ID = "task-thread-333333333333"
+	other.CommentThreadID = "thread-b"
+	assign := follow
+	assign.CommentThreadID = ""
+	if _, _, ok := shouldReusePriorLocalWorktreeRoot(follow, assignment, d.cfg.WorkspacesRoot); !ok {
+		t.Fatal("same thread could not reuse its worktree root")
+	}
+	for _, task := range []Task{other, assign} {
+		if _, _, ok := shouldReusePriorLocalWorktreeRoot(task, assignment, d.cfg.WorkspacesRoot); ok {
+			t.Fatalf("thread %q reused thread-a's worktree root", task.CommentThreadID)
+		}
+	}
+
+	// A pre-thread-scoping root can be claimed by the server-matched lane,
+	// but Prepare must immediately pin it so no other lane can adopt it.
+	prov.ThreadScoped = false
+	prov.CommentThreadID = ""
+	if err := execenv.WriteManagedEnvProvenance(first.EnvRoot, *prov); err != nil {
+		t.Fatal(err)
+	}
+	second, err := d.runTask(context.Background(), follow, "claude", 0, d.logger)
+	if err != nil || second.Status != "completed" || second.WorkDir != first.WorkDir {
+		t.Fatalf("same-thread follow-up = %+v, err=%v, want workdir %q\nlogs:\n%s", second, err, first.WorkDir, logs.String())
+	}
+	prov, err = execenv.ReadManagedEnvProvenance(first.EnvRoot)
+	if err != nil || !prov.ThreadScoped || prov.CommentThreadID != "thread-a" || prov.LocalWorktreeSource == "" {
+		t.Fatalf("follow-up provenance = %+v, err=%v", prov, err)
+	}
+	for _, task := range []Task{other, assign} {
+		if _, _, ok := shouldReusePriorLocalWorktreeRoot(task, assignment, d.cfg.WorkspacesRoot); ok {
+			t.Fatalf("thread %q reused the re-pinned worktree root", task.CommentThreadID)
+		}
+	}
+	other.PriorSessionID = ""
+	third, err := d.runTask(context.Background(), other, "claude", 0, d.logger)
+	if err != nil || third.Status != "completed" || third.WorkDir == first.WorkDir {
+		t.Fatalf("other-thread turn = %+v, err=%v, must not use workdir %q\nlogs:\n%s", third, err, first.WorkDir, logs.String())
+	}
+}
+
 func TestRunTask_LocalWorktreeReusesStablePathAndResumesQoderAfterReadOnlyTurn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script agent fixture is POSIX-only")
@@ -684,6 +758,36 @@ func TestShouldReusePriorLocalWorktreeRootValidation(t *testing.T) {
 		symTask.PriorWorkDir = filepath.Join(symlinkRoot, execenv.LocalWorktreeDirName)
 		if _, _, ok := shouldReusePriorLocalWorktreeRoot(symTask, wtAssign, workspacesRoot); ok {
 			t.Fatal("accepted symlinked env root escaping WorkspacesRoot")
+		}
+	}
+
+	threadCases := []struct {
+		name, priorThread, taskThread string
+		scoped, wantReuse             bool
+	}{
+		{"legacy root", "", "thread-a", false, true},
+		{"assignment lane", "", "", true, true},
+		{"assignment to thread", "", "thread-a", true, false},
+		{"same thread", "thread-a", "thread-a", true, true},
+		{"different thread", "thread-a", "thread-b", true, false},
+		{"thread to assignment", "thread-a", "", true, false},
+		{"thread marker without scoped flag", "thread-a", "thread-b", false, false},
+	}
+	for _, tc := range threadCases {
+		if err := execenv.WriteManagedEnvProvenance(envRoot, execenv.ManagedEnvProvenance{
+			WorkspaceID:         baseTask.WorkspaceID,
+			IssueID:             baseTask.IssueID,
+			AgentID:             baseTask.AgentID,
+			CommentThreadID:     tc.priorThread,
+			ThreadScoped:        tc.scoped,
+			LocalWorktreeSource: resolvedRepo,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		task := baseTask
+		task.CommentThreadID = tc.taskThread
+		if _, _, got := shouldReusePriorLocalWorktreeRoot(task, wtAssign, workspacesRoot); got != tc.wantReuse {
+			t.Errorf("%s: reuse = %v, want %v", tc.name, got, tc.wantReuse)
 		}
 	}
 }

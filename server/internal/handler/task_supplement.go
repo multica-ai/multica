@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -217,7 +218,7 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		taskID, ok := chosen[agentID]
 		if !ok && steer.All {
 			running, err := h.Queries.GetRunningTaskForAgentOnIssue(ctx, db.GetRunningTaskForAgentOnIssueParams{
-				IssueID: issue.ID, AgentID: trigger.Agent.ID,
+				IssueID: issue.ID, AgentID: trigger.Agent.ID, CommentID: comment.ID,
 			})
 			taskID, ok = running, err == nil
 		}
@@ -251,9 +252,7 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 			continue
 		}
 		steered[agentID] = commentEnqueueResult{status: DispatchSteered, reason: ReasonSteered}
-		if h.DaemonTaskSupplement != nil && bound.RuntimeID.Valid {
-			h.DaemonTaskSupplement.NotifyTaskSupplementAvailable(uuidToString(bound.RuntimeID), uuidToString(bound.TaskID))
-		}
+		h.signalTaskSupplement(ctx, bound.RuntimeID, bound.TaskID)
 	}
 	if len(steered) > 0 {
 		h.publishCommentSupplementUpdate(ctx, issue.WorkspaceID, comment.ID)
@@ -350,7 +349,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		TaskID: task.ID, WorkspaceID: issue.WorkspaceID, AuthorID: authorID, ClientRequestID: requestID,
 	}
 	if existing, err := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); err == nil {
-		h.notifyTaskSupplementAvailable(task)
+		h.notifyTaskSupplementAvailable(r.Context(), task)
 		h.writeExistingTaskSupplement(w, r, existing)
 		return
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -377,7 +376,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	})
 	if isUniqueViolation(err) {
 		if existing, loadErr := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); loadErr == nil {
-			h.notifyTaskSupplementAvailable(task)
+			h.notifyTaskSupplementAvailable(r.Context(), task)
 			h.writeExistingTaskSupplement(w, r, existing)
 			return
 		} else if !errors.Is(loadErr, pgx.ErrNoRows) {
@@ -416,19 +415,24 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		FailureReason: textToPtr(created.SupplementFailureReason),
 		DeliveredAt:   timestampToPtr(created.SupplementDeliveredAt),
 	}})
-	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), map[string]any{
+	payload := map[string]any{
 		"comment": resp, "issue_title": issue.Title, "issue_revision": created.IssueRevision,
-	})
-	h.notifyTaskSupplementAvailable(task)
+	}
+	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
+	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
+	h.notifyTaskSupplementAvailable(r.Context(), task)
 	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID))
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-func (h *Handler) notifyTaskSupplementAvailable(task db.AgentTaskQueue) {
-	if h.DaemonTaskSupplement == nil || task.Status != "running" || !task.RuntimeID.Valid {
-		return
+func (h *Handler) notifyTaskSupplementAvailable(ctx context.Context, task db.AgentTaskQueue) {
+	runtimeID := task.RuntimeID
+	if task.Status != "running" {
+		// Only a running task's daemon takes the hint. The claim gate still
+		// learns that this task's queue changed, in case the snapshot is stale.
+		runtimeID = pgtype.UUID{}
 	}
-	h.DaemonTaskSupplement.NotifyTaskSupplementAvailable(uuidToString(task.RuntimeID), uuidToString(task.ID))
+	h.signalTaskSupplement(ctx, runtimeID, task.ID)
 }
 
 // TaskSupplementAttachment is one attachment on a steered comment or chat
@@ -562,7 +566,7 @@ func (h *Handler) RetryTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publishTaskSupplementUpdate(r, row)
-	h.notifyTaskSupplementAvailable(task)
+	h.notifyTaskSupplementAvailable(r.Context(), task)
 	writeJSON(w, http.StatusOK, supplementReceipt(row))
 }
 
@@ -571,20 +575,101 @@ type ackTaskSupplementRequest struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// ClaimTaskSupplement hands the daemon the next message for a running task.
+// Every running task polls it, and almost every poll finds nothing
+// (MUL-10995). An idle poll is answered from the claim gate when it can be,
+// and otherwise costs one read (GetTaskSupplementClaimState). The claiming
+// write runs only when that read finds something to claim.
 func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
-	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
+	taskUUID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
 	if !ok {
 		return
 	}
-	wsUUID := parseUUID(workspaceID)
-	if task.ChatSessionID.Valid && !task.IssueID.Valid {
-		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), task.ID)
+	var req struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	// Older daemons send {} and frame every message as a human's, so they are
+	// never handed an agent's message (see ClaimNextTaskSupplement). A
+	// malformed body only loses the capability. Chat guidance is always a
+	// member's message, so the chat queue ignores it.
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req)
+	rendersAuthorType := slices.Contains(req.Capabilities, protocol.DaemonCapabilityTaskSupplementAuthorV1)
+
+	gateVersion, idle, gateOK := h.loadTaskSupplementGate(r.Context(), taskID)
+	if gateOK && idle != nil && idle.Version == gateVersion &&
+		idle.IncludeAgentAuthored == rendersAuthorType && h.taskSupplementIdleAuthorized(r, *idle) {
+		h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimGateHit)
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+
+	state, err := h.Queries.GetTaskSupplementClaimState(r.Context(), db.GetTaskSupplementClaimStateParams{
+		TaskID: taskUUID, IncludeAgentAuthored: rendersAuthorType,
+	})
+	if err != nil {
+		// The daemon interrupts the run on 404, so only a missing row may
+		// produce it (same rule as requireDaemonTaskAccessWithScope).
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "task not found")
+			return
+		}
+		slog.Warn("get task supplement claim state failed", "task_id", taskID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load task")
+		return
+	}
+	if !state.ScopeWorkspaceID.Valid {
+		// Neither an issue nor a chat session resolves the task's workspace:
+		// a run of another kind, or its source row is gone. Keep the full
+		// resolver's answer for it.
+		task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
+		if !ok {
+			return
+		}
+		h.claimTaskSupplement(w, r, task.ID, task.ChatSessionID.Valid && !task.IssueID.Valid, parseUUID(workspaceID), rendersAuthorType)
+		return
+	}
+	// The same checks as requireDaemonTaskAccessWithScope, on the same facts.
+	workspaceID := uuidToString(state.ScopeWorkspaceID)
+	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
+		return
+	}
+	if !state.RuntimeID.Valid || uuidToString(state.RuntimeWorkspaceID) != workspaceID ||
+		!daemonRuntimeBindingAllowed(r, state.RuntimeDaemonID, state.RuntimeOwnerID) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	if !state.HasClaimable {
+		// Only a running task's empty queue is worth remembering. Before the
+		// run starts nothing can be claimed yet, and after it ends the daemon
+		// stops polling.
+		if gateOK && state.Status == "running" {
+			h.markTaskSupplementIdle(r.Context(), taskID, TaskSupplementIdleMarker{
+				Version:              gateVersion,
+				IncludeAgentAuthored: rendersAuthorType,
+				WorkspaceID:          workspaceID,
+				RuntimeDaemonID:      state.RuntimeDaemonID.String,
+				RuntimeOwnerID:       uuidToString(state.RuntimeOwnerID),
+			})
+		}
+		h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	h.claimTaskSupplement(w, r, taskUUID, state.ChatSessionID.Valid && !state.IssueID.Valid, state.ScopeWorkspaceID, rendersAuthorType)
+}
+
+// claimTaskSupplement runs the claiming write for an authorized caller.
+func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, taskID pgtype.UUID, chatOnly bool, wsUUID pgtype.UUID, rendersAuthorType bool) {
+	if chatOnly {
+		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), taskID)
 		if errors.Is(err, pgx.ErrNoRows) {
+			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
 		} else if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to claim chat guidance")
 		} else {
+			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
 			content := row.Content
 			atts, attsOK := loadChatSupplementAttachments(r.Context(), h.Queries, row.MessageID, wsUUID)
 			if attsOK {
@@ -599,18 +684,11 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	var req struct {
-		Capabilities []string `json:"capabilities"`
-	}
-	// Older daemons send {} and frame every message as a human's, so they are
-	// never handed an agent's message (see ClaimNextTaskSupplement). A
-	// malformed body only loses the capability.
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req)
-	rendersAuthorType := slices.Contains(req.Capabilities, protocol.DaemonCapabilityTaskSupplementAuthorV1)
 	row, err := h.Queries.ClaimNextTaskSupplement(r.Context(), db.ClaimNextTaskSupplementParams{
-		TaskID: parseUUID(taskID), IncludeAgentAuthored: rendersAuthorType,
+		TaskID: taskID, IncludeAgentAuthored: rendersAuthorType,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
+		h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 		writeJSON(w, http.StatusOK, map[string]any{})
 		return
 	}
@@ -618,6 +696,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to claim additional message")
 		return
 	}
+	h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
 	content := row.Content
 	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
 	if attsOK {
