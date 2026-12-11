@@ -142,11 +142,11 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 
 1. AI 代理 **MCP** 標籤頁中由 Multica 管理或從工作區 MCP 庫分配的伺服器；
 2. 工具的使用者級配置檔案；
-3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json` 的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
+3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
 
 | 工具 | 讀取的使用者級配置 |
 |---|---|
-| Claude Code | `~/.claude.json` 的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
+| Claude Code | `~/.claude.json`（守護程序環境或代理的 `custom_env` 設定了 `CLAUDE_CONFIG_DIR` 時為 `$CLAUDE_CONFIG_DIR/.claude.json`；相對路徑的 `CLAUDE_CONFIG_DIR` 不讀取）的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
 | Codex | `$CODEX_HOME/config.toml`（預設 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
 | OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目錄下 `opencode.jsonc` 的 `mcp`（預設目錄為 `~/.config/opencode/`）。JSONC 檔案優先。 |

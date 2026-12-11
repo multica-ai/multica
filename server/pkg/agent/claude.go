@@ -1344,6 +1344,19 @@ func ClaudeConfigDir(extraEnv map[string]string, cwd string) (string, error) {
 	return claudeConfigDir(buildEnv(extraEnv), cwd)
 }
 
+// ClaudeConfigDirOverride returns the CLAUDE_CONFIG_DIR value the backend's
+// child process would see: the inherited environment layered with extraEnv,
+// using the same last-wins and Windows case-insensitive matching. An empty
+// value counts as unset, as in claudeConfigDir. The value is not resolved, so
+// callers without a working directory can tell a relative override apart.
+func ClaudeConfigDirOverride(extraEnv map[string]string) (string, bool) {
+	value, ok := lastAgentEnvValue(buildEnv(extraEnv), "CLAUDE_CONFIG_DIR")
+	if !ok || value == "" {
+		return "", false
+	}
+	return value, true
+}
+
 func claudeConfigDir(env []string, cwd string) (string, error) {
 	if value, ok := lastAgentEnvValue(env, "CLAUDE_CONFIG_DIR"); ok && value != "" {
 		return resolveClaudeConfigPath(value, cwd)
