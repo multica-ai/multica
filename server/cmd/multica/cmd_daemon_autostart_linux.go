@@ -66,7 +66,7 @@ func platformDaemonUsesSystemdHandoff(profile string) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "systemctl", manager, "show",
-			"--property=MainPID,Restart,SuccessExitStatus,RestartPreventExitStatus", "--", unit).Output()
+			"--property=MainPID,Type,Restart,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus", "--", unit).Output()
 		return err == nil && customUnitRestartsDaemon(string(out), os.Getpid())
 	}
 	return false
@@ -84,8 +84,14 @@ func customUnitRestartsDaemon(output string, pid int) bool {
 	if props["MainPID"] != strconv.Itoa(pid) || slices.Contains(strings.Fields(props["RestartPreventExitStatus"]), status) {
 		return false
 	}
-	return props["Restart"] == "always" || (props["Restart"] == "on-failure" &&
-		!slices.Contains(strings.Fields(props["SuccessExitStatus"]), status))
+	success := slices.Contains(strings.Fields(props["SuccessExitStatus"]), status)
+	// systemd does not restart a oneshot service after a successful exit,
+	// even when the status is listed in RestartForceExitStatus.
+	if props["Type"] == "oneshot" && success {
+		return false
+	}
+	return slices.Contains(strings.Fields(props["RestartForceExitStatus"]), status) ||
+		props["Restart"] == "always" || (props["Restart"] == "on-failure" && !success)
 }
 
 // runningUnderOwnSystemdUnit matches the unit name against this process's

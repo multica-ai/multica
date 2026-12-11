@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -412,9 +413,38 @@ func TestCustomUnitRestartsDaemon(t *testing.T) {
 		{"MainPID=123\nRestart=always\nRestartPreventExitStatus=1 42", false},
 		{"MainPID=123\nRestart=on-failure\nSuccessExitStatus=42", false},
 		{"MainPID=123\nRestart=always\nSuccessExitStatus=42", true},
+		{"MainPID=123\nType=simple\nRestart=no\nRestartForceExitStatus=1 42", true},
+		{"MainPID=123\nType=simple\nRestart=on-failure\nSuccessExitStatus=42\nRestartForceExitStatus=42", true},
+		{"MainPID=123\nType=simple\nRestart=no\nRestartForceExitStatus=1 142", false},
+		{"MainPID=124\nType=simple\nRestart=no\nRestartForceExitStatus=42", false},
+		{"MainPID=123\nType=simple\nRestart=no\nRestartForceExitStatus=42\nRestartPreventExitStatus=42", false},
+		{"MainPID=123\nType=oneshot\nRestart=no\nSuccessExitStatus=42\nRestartForceExitStatus=42", false},
+		{"MainPID=123\nType=oneshot\nRestart=no\nRestartForceExitStatus=42", true},
 	} {
 		if got := customUnitRestartsDaemon(tc.properties, 123); got != tc.want {
 			t.Errorf("customUnitRestartsDaemon(%q) = %t, want %t", tc.properties, got, tc.want)
 		}
+	}
+}
+
+func TestSystemdHandoffQueriesForcedRestartPolicy(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "test-invocation")
+	t.Setenv("SYSTEMD_EXEC_PID", strconv.Itoa(os.Getpid()))
+	writeCgroupFixture(t, "0::/user.slice/user-"+strconv.Itoa(os.Getuid())+".slice/user@"+
+		strconv.Itoa(os.Getuid())+".service/app.slice/custom-daemon.service\n")
+	binDir := t.TempDir()
+	script := `#!/bin/sh
+[ "$1" = "--user" ] && [ "$2" = "show" ] || exit 1
+case "$3" in *RestartForceExitStatus*) ;; *) exit 1 ;; esac
+case "$3" in *Type*) ;; *) exit 1 ;; esac
+[ "$4" = "--" ] && [ "$5" = "custom-daemon.service" ] || exit 1
+printf 'MainPID=%s\nType=simple\nRestart=no\nRestartForceExitStatus=42\n' "$SYSTEMD_EXEC_PID"
+`
+	if err := os.WriteFile(filepath.Join(binDir, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	if !platformDaemonUsesSystemdHandoff("") {
+		t.Fatal("custom unit with a forced handoff status must use systemd handoff")
 	}
 }
