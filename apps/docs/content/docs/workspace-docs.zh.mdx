@@ -26,7 +26,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 别人怎样看到你的修改，取决于你使用的 Multica 服务端。
 
-开启实时协作时，同一篇文档里的人能实时看到彼此的修改和光标。顶部栏显示 **实时协作**，旁边是正在编辑的人的头像。连接断开时会显示 **正在重新连接...**，恢复后自动同步。自部署的服务端需要额外运行 collab 服务才能实时协作，见 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
+开启实时协作时，同一篇文档里的人能实时看到彼此的修改和光标。有其他人或 Agent 一起打开文档时，顶部栏会显示他们的头像；正常连接且独自查看时顶部栏保持静默。连接断开时会显示 **正在重新连接...**，恢复后自动同步。自部署的服务端需要额外运行 collab 服务才能实时协作，见 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
 
 没有实时协作时，你停下输入片刻后修改就会保存，顶部栏先显示 **保存中...**，再显示 **已保存**。如果你编辑期间别人先保存了这篇文档，Multica 会停止保存、保留你的草稿，并提示是谁更新了文档。点 **刷新最新版本** 加载对方的版本。你写的内容仍在标题上方的 **保留的草稿** 里，把需要的部分复制过来即可。
 
