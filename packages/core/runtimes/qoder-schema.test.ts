@@ -39,12 +39,14 @@ describe("QCA response boundary", () => {
     expect(
       parseQoderConnection({
         available: true,
+        custom_base_urls: ["https://vpc.qoder.internal/api/v1/cloud"],
         max_concurrency: 5,
         run_timeout_minutes: 90,
         active_runs: 2,
         queued_runs: 1,
       }),
     ).toMatchObject({
+      customBaseUrls: ["https://vpc.qoder.internal/api/v1/cloud"],
       maxConcurrency: 5,
       runTimeoutMinutes: 90,
       activeRuns: 2,
@@ -53,12 +55,14 @@ describe("QCA response boundary", () => {
     expect(
       parseQoderConnection({
         available: true,
+        custom_base_urls: "bad",
         max_concurrency: 0,
         run_timeout_minutes: "60",
         active_runs: -1,
       }),
     ).toMatchObject({
       available: true,
+      customBaseUrls: [],
       maxConcurrency: 3,
       runTimeoutMinutes: 60,
       activeRuns: 0,

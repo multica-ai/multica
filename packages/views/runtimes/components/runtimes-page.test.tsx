@@ -115,6 +115,7 @@ function qoder(overrides: Partial<QoderConnection> = {}): QoderConnection {
     available: true,
     name: "",
     baseUrl: "",
+    customBaseUrls: [],
     environmentId: "",
     hasToken: false,
     repositories: [],
