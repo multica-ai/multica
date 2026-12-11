@@ -18,6 +18,7 @@ import type {
 import { runtimeRateLimitsOptions } from "@multica/core/runtimes/queries";
 import {
   describeRateLimitWindow,
+  rateLimitPoolName,
   runtimeReportsRateLimits,
   tightestRateLimitWindow,
   type RateLimitTone,
@@ -98,7 +99,8 @@ function useRateLimitText() {
     });
   };
 
-  const windowLabel = (window: RuntimeRateLimitWindow) => {
+  /** The window's name, without the model pool it meters. */
+  const windowName = (window: RuntimeRateLimitWindow) => {
     switch (window.kind) {
       case "session":
         return window.window_minutes > 0 && window.window_minutes % 60 === 0
@@ -111,19 +113,25 @@ function useRateLimitText() {
       case "weekly_sonnet":
         return t(($) => $.rate_limits.window_weekly_sonnet);
       case "session_gemini":
-        return t(($) => $.rate_limits.window_session_gemini);
-      case "weekly_gemini":
-        return t(($) => $.rate_limits.window_weekly_gemini);
       case "session_third_party":
-        return t(($) => $.rate_limits.window_session_third_party);
+        return t(($) => $.rate_limits.window_five_hour_limit);
+      case "weekly_gemini":
       case "weekly_third_party":
-        return t(($) => $.rate_limits.window_weekly_third_party);
+        return t(($) => $.rate_limits.window_weekly_limit);
       default:
         return t(($) => $.rate_limits.window_generic);
     }
   };
 
+  /** The window's full name: its own name and, if any, the pool's. */
+  const windowLabel = (window: RuntimeRateLimitWindow) => {
+    const pool = rateLimitPoolName(window);
+    return pool ? `${windowName(window)} · ${pool}` : windowName(window);
+  };
+
   const shortLabel = (window: RuntimeRateLimitWindow) => {
+    const pool = rateLimitPoolName(window);
+    if (pool) return pool;
     switch (window.kind) {
       case "session":
         return t(($) => $.rate_limits.short_session);
@@ -133,12 +141,6 @@ function useRateLimitText() {
         return t(($) => $.rate_limits.short_weekly_opus);
       case "weekly_sonnet":
         return t(($) => $.rate_limits.short_weekly_sonnet);
-      case "session_gemini":
-      case "weekly_gemini":
-        return t(($) => $.rate_limits.short_gemini);
-      case "session_third_party":
-      case "weekly_third_party":
-        return t(($) => $.rate_limits.short_third_party);
       default:
         return t(($) => $.rate_limits.short_generic);
     }
@@ -179,7 +181,7 @@ function useRateLimitText() {
     return null;
   };
 
-  return { t, windowLabel, shortLabel, reset, usage, verdict, creditBalance };
+  return { t, windowName, windowLabel, shortLabel, reset, usage, verdict, creditBalance };
 }
 
 function useWindowViews(rateLimits: RuntimeRateLimits | null | undefined, now: number) {
@@ -240,12 +242,22 @@ function Meter({
 function WindowRow({ view }: { view: RateLimitWindowView }) {
   const text = useRateLimitText();
   const label = text.windowLabel(view.window);
+  const pool = rateLimitPoolName(view.window);
   const verdict = text.verdict(view);
   const usage = text.usage(view);
   const reset = text.reset(view);
   return (
-    <div className="grid grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)_minmax(0,8.5rem)] items-center gap-x-5 px-4 py-3">
-      <span className="truncate text-label font-medium">{label}</span>
+    <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,8.5rem)] items-center gap-x-5 px-4 py-3">
+      {pool ? (
+        // The pool goes on its own line: with the window name on one line
+        // the column would cut off the provider's pool name.
+        <span className="min-w-0">
+          <span className="block truncate text-label font-medium">{text.windowName(view.window)}</span>
+          <span className="block text-caption break-words text-muted-foreground">{pool}</span>
+        </span>
+      ) : (
+        <span className="truncate text-label font-medium">{label}</span>
+      )}
       <div className="min-w-0 space-y-1.5">
         <Meter view={view} label={label} />
         {verdict && (

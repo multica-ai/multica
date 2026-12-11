@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RuntimeRateLimitWindow } from "../types";
 import {
   describeRateLimitWindow,
+  rateLimitPoolName,
   runtimeReportsRateLimits,
   tightestRateLimitWindow,
 } from "./rate-limits";
@@ -112,5 +113,19 @@ describe("runtimeReportsRateLimits", () => {
     expect(runtimeReportsRateLimits("claude")).toBe(true);
     expect(runtimeReportsRateLimits("codex")).toBe(true);
     expect(runtimeReportsRateLimits("cursor")).toBe(false);
+  });
+});
+
+describe("rateLimitPoolName", () => {
+  it("uses the provider's pool name and falls back to agy's own", () => {
+    expect(rateLimitPoolName(session(1, { kind: "weekly_third_party", pool: "Claude and GPT models" }))).toBe(
+      "Claude and GPT models",
+    );
+    expect(rateLimitPoolName(session(1, { kind: "session_third_party", pool: "  " }))).toBe("Claude and GPT Models");
+    expect(rateLimitPoolName(session(1, { kind: "weekly_gemini" }))).toBe("Gemini Models");
+  });
+
+  it("leaves windows that cover the whole plan without a pool", () => {
+    expect(rateLimitPoolName(session(1, { pool: "Gemini Models" }))).toBeUndefined();
   });
 });

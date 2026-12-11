@@ -2418,6 +2418,7 @@ const RuntimeRateLimitWindowSchema = z.object({
   window_minutes: z.number().default(0).catch(0),
   resets_at: z.string().optional().catch(undefined),
   status: RuntimeRateLimitStatusSchema.default(""),
+  pool: z.string().optional().catch(undefined),
 }).loose();
 
 const RuntimeRateLimitsSchema = z.object({

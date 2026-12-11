@@ -131,7 +131,7 @@ Once a limit is reached, new runs keep queueing. Adjust a single agent's concurr
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
-For Claude Code, Codex, and Antigravity runtimes, the runtime's page also shows **Limits**: how much of the plan's 5-hour session and weekly windows the CLI account has used, when each resets, and whether usage is running ahead of the time elapsed. The CLI reports these while it runs tasks, so the numbers are as of the runtime's latest run. Antigravity counts Gemini and non-Gemini models separately, so each has its own session and weekly row; the daemon reads them with `agy usage` after a run, at most once a minute, which needs Antigravity CLI 1.5.28 or later and does not work through a custom runtime command. API-key accounts have no plan limits to show.
+For Claude Code, Codex, and Antigravity runtimes, the runtime's page also shows **Limits**: how much of the plan's 5-hour session and weekly windows the CLI account has used, when each resets, and whether usage is running ahead of the time elapsed. The CLI reports these while it runs tasks, so the numbers are as of the runtime's latest run. Antigravity meters two model groups separately, Gemini Models and Claude and GPT Models, so each group has its own Five Hour Limit and Weekly Limit row; the daemon reads them with `agy usage` after a run, at most once a minute, which needs Antigravity CLI 1.5.28 or later and does not work through a custom runtime command. API-key accounts have no plan limits to show.
 
 ## Local MCP configuration [#local-mcp]
 

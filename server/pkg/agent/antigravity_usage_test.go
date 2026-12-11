@@ -25,18 +25,20 @@ func TestParseAntigravityUsageKeepsPoolsApart(t *testing.T) {
 		used    float64
 		minutes int64
 		reset   string
+		pool    string
 	}{
-		{RateLimitWindowSessionGemini, 1.849, 300, "2026-12-11T21:31:00Z"},
-		{RateLimitWindowWeeklyGemini, 21.908, 10080, "2026-12-17T04:34:10Z"},
-		{RateLimitWindowSessionThirdParty, 0, 300, ""},
-		{RateLimitWindowWeeklyThirdParty, 0, 10080, ""},
+		{RateLimitWindowSessionGemini, 1.849, 300, "2026-12-11T21:31:00Z", "Gemini Models"},
+		{RateLimitWindowWeeklyGemini, 21.908, 10080, "2026-12-17T04:34:10Z", "Gemini Models"},
+		// agy's own spelling, lowercase "models" included.
+		{RateLimitWindowSessionThirdParty, 0, 300, "", "Claude and GPT models"},
+		{RateLimitWindowWeeklyThirdParty, 0, 10080, "", "Claude and GPT models"},
 	}
 	if len(windows) != len(want) {
 		t.Fatalf("windows = %+v", windows)
 	}
 	for i, w := range want {
 		got := windows[i]
-		if got.Kind != w.kind || got.WindowMinutes != w.minutes {
+		if got.Kind != w.kind || got.WindowMinutes != w.minutes || got.Pool != w.pool {
 			t.Fatalf("window %d = %+v, want %s", i, got, w.kind)
 		}
 		if got.UsedPercent == nil || *got.UsedPercent < w.used-0.001 || *got.UsedPercent > w.used+0.001 {
@@ -61,6 +63,16 @@ func TestParseAntigravityUsageUnknownIsNotZeroOrFull(t *testing.T) {
 	}
 	if len(windows) != 4 || windows[2].Kind != RateLimitWindowSessionThirdParty || windows[2].UsedPercent != nil {
 		t.Fatalf("windows = %+v, want an unknown third-party session window", windows)
+	}
+
+	// A group without a name leaves the pool for the UI to name.
+	unnamed := strings.Replace(antigravityUsageJSON, `"name":"Gemini Models",`, ``, 1)
+	windows, err = parseAntigravityUsage([]byte(unnamed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if windows[0].Pool != "" || windows[2].Pool != "Claude and GPT models" {
+		t.Fatalf("windows = %+v, want only the named group to carry a pool", windows)
 	}
 
 	for name, out := range map[string]string{

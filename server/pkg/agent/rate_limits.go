@@ -37,6 +37,11 @@ type RateLimitWindow struct {
 	WindowMinutes int64      `json:"window_minutes,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
 	Status        string     `json:"status,omitempty"`
+	// Pool is the provider's own name for the group of models the window
+	// meters, for providers that meter groups separately (Antigravity:
+	// "Gemini Models"). It is shown as reported, untranslated. Empty when the
+	// provider does not name it.
+	Pool string `json:"pool,omitempty"`
 }
 
 // RateLimitCredits is a prepaid balance that keeps the agent running after
@@ -56,7 +61,8 @@ const (
 	RateLimitWindowWeeklySonnet = "weekly_sonnet"
 	RateLimitWindowOther        = "other"
 	// Antigravity meters two model pools separately, each with its own 5-hour
-	// and weekly window: Gemini models, and the third-party models it offers.
+	// and weekly window: agy's "Gemini Models" and "Claude and GPT Models"
+	// (its `3p-` buckets). RateLimitWindow.Pool carries agy's name for each.
 	RateLimitWindowSessionGemini     = "session_gemini"
 	RateLimitWindowWeeklyGemini      = "weekly_gemini"
 	RateLimitWindowSessionThirdParty = "session_third_party"
