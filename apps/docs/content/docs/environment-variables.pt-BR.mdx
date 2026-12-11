@@ -286,6 +286,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, configurado independentemente de `MULTICA_DAEMON_POLL_INTERVAL`; o jitter para baixo torna o padrão normal entre `2m30s` e `2m45s`, enquanto servidores antigos e claims incertos mantêm o intervalo comum de polling |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo de heartbeat |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
+| `MULTICA_TASK_FINISHED_HOOK` | vazio | Comando de shell que o daemon executa ao fim de cada execução (`completed`, `failed` ou `cancelled`); a execução é descrita em `MULTICA_TASK_ID`, `MULTICA_TASK_STATUS`, `MULTICA_ISSUE_IDENTIFIER` e variáveis relacionadas. Vazio desativa |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | igual a `MULTICA_AGENT_IDLE_WATCHDOG` | Limite de silêncio para uma única chamada de ferramenta; defina apenas para dar mais margem às ferramentas do que ao modelo, e `0` nunca força a parada de uma chamada de ferramenta. Shells em segundo plano do Cursor permanecem em andamento até que seus processos próprios terminem; nesse limite, o daemon encerra esses processos e dá ao Cursor um novo orçamento de watchdog para produzir o resultado final. Se não for possível confirmar a posse ou a limpeza dos processos, aplica-se a política comum de cancelamento de execução |
@@ -442,6 +443,7 @@ Chaves suportadas:
 | `runtime_name` | `Local Agent` | Nome de exibição do runtime |
 | `workspaces_root` | caminho específico do perfil em `~` | Diretório raiz para os diretórios de trabalho das execuções |
 | `max_concurrent_tasks` | `20` | Limite de execuções simultâneas; `0` ou vazio significa não definido |
+| `task_finished_hook` | vazio | Comando de shell executado ao fim de cada execução; vazio remove o hook |
 | `poll_interval` | `30s` | Intervalo de polling de execuções |
 | `ws_claim_poll_interval` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, independente de `poll_interval`; o daemon aplica jitter apenas para baixo |
 | `heartbeat_interval` | `15s` | Intervalo de heartbeat |

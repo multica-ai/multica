@@ -47,6 +47,15 @@ type CLIConfig struct {
 	// DefaultRuntimeName.
 	RuntimeName string `json:"runtime_name,omitempty"`
 
+	// TaskFinishedHook is a shell command the daemon runs after each task
+	// reaches a terminal status (completed, failed or cancelled), with the
+	// task described in MULTICA_* environment variables. Persisting it per
+	// profile is what makes the hook usable by a daemon the desktop app
+	// starts, which has no flag or shell environment to carry it. Empty
+	// means "not set — no hook". Resolution precedence (highest wins):
+	// --task-finished-hook flag, MULTICA_TASK_FINISHED_HOOK env, this field.
+	TaskFinishedHook string `json:"task_finished_hook,omitempty"`
+
 	// WorkspacesRoot is the base directory where the daemon creates task
 	// workspaces. Persisting it per profile avoids relying on a process-wide
 	// environment variable and preserves profile isolation. Empty means "not

@@ -6425,8 +6425,10 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	defer phaseRecorder.Mark(taskPhaseFinished)
 	d.beginActiveTaskSummary(task, provider)
 	terminalSummaryPhase := "completed"
+	taskStartedAt := time.Now()
 	defer func() {
 		d.finishActiveTaskSummary(task.ID, terminalSummaryPhase)
+		d.runTaskFinishedHook(task, provider, terminalSummaryPhase, taskStartedAt, taskLog)
 	}()
 	agentName := "agent"
 	if task.Agent != nil {

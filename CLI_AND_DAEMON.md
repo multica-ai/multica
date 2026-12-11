@@ -403,6 +403,7 @@ Daemon behavior is configured via flags or environment variables:
 | Codex turn-interrupt timeout | — | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` (bounded grace period for `turn/interrupt` acknowledgement and `turn/completed`; tune from the logged interrupt latency on unusually slow hosts) |
 | OpenCode idle watchdog | — | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` (`0` falls back to the generic idle watchdog; cannot extend it) |
 | Max concurrent tasks | `--max-concurrent-tasks` | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` |
+| Task-finished hook | `--task-finished-hook` | `MULTICA_TASK_FINISHED_HOOK` | none (see [Task-Finished Hook](#task-finished-hook)) |
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
@@ -570,6 +571,33 @@ Consequences worth knowing:
 - **Every Hermes agent gets the overlay in practice**, so every one of them gets a persistent memory store. The daemon builds the overlay only when a task carries skills, but the server appends Multica's built-in skills to every agent's skill set (`LoadAgentSkillBundles`), so that list is never empty — leaving an agent's own skill list empty does not opt out of the overlay, and is not a way to keep using the host's `~/.hermes/memories`.
 
 `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS` are parsed with POSIX shellword quoting, so values such as `--model "gpt-5.1 codex" --sandbox read-only` are split like a shell command line. Agent arguments are applied in this order: hardcoded Multica defaults, daemon-wide env defaults, then per-agent `custom_args` from the task.
+
+### Task-Finished Hook
+
+The daemon can run a command of your choice each time one of its runs ends, so you can be notified outside Multica (a desktop notification, a chat message, a script that wakes another tool). The hook is off until you set it:
+
+```bash
+multica config set task_finished_hook 'curl -fsS -X POST https://example.com/hooks/multica -d "task=$MULTICA_TASK_ID&status=$MULTICA_TASK_STATUS"'
+multica daemon restart
+```
+
+The daemon reads the hook when it starts, so restart it after changing the value (from the desktop app if the app manages it). `config set` is the form a daemon started by the desktop app or by boot autostart picks up. `--task-finished-hook` and `MULTICA_TASK_FINISHED_HOOK` do the same for a daemon you start yourself, and win over `config.json`. Pass an empty string to `config set` to remove the hook.
+
+The command runs through `/bin/sh -c` (`cmd /C` on Windows) once per run that reaches `completed`, `failed`, or `cancelled`. It runs after the result is reported, in the background, with a 30-second limit; a hook that fails or times out is logged and never changes the run's outcome. It receives the daemon's environment plus:
+
+| Variable | Value |
+|---|---|
+| `MULTICA_HOOK_EVENT` | `task_finished` |
+| `MULTICA_TASK_ID` | The run's ID |
+| `MULTICA_TASK_STATUS` | `completed`, `failed`, or `cancelled` |
+| `MULTICA_TASK_DURATION_MS` | Time the daemon spent on the run, in milliseconds |
+| `MULTICA_WORKSPACE_ID`, `MULTICA_WORKSPACE_SLUG` | The workspace the run belongs to |
+| `MULTICA_ISSUE_ID`, `MULTICA_ISSUE_IDENTIFIER` | The issue (for example `MUL-123`); empty for chat runs |
+| `MULTICA_CHAT_SESSION_ID` | The chat session; empty for issue runs |
+| `MULTICA_AGENT_ID`, `MULTICA_AGENT_NAME`, `MULTICA_AGENT_PROVIDER` | The agent and the CLI that ran it (for example `claude`) |
+| `MULTICA_RUNTIME_ID` | The runtime that executed the run |
+
+Every variable is always set, empty when it does not apply. The values are data, not shell: quote them (`"$MULTICA_AGENT_NAME"`) in your command. The run's output is not passed; fetch it with `multica issue run-messages "$MULTICA_TASK_ID"` if you need it.
 
 ### Self-Hosted Server
 
@@ -1192,7 +1220,7 @@ multica config set daemon_log_max_age_days 14
 
 `config set workspace_id <id>` is the low-level interface — it writes the value verbatim without checking that the workspace exists or that you have access. Prefer `multica workspace switch <id|slug>` for day-to-day workspace changes; it does both checks before saving.
 
-Daemon profile keys (`device_name`, `runtime_name`, `workspaces_root`, `max_concurrent_tasks`, `poll_interval`, `ws_claim_poll_interval`, `heartbeat_interval`, `log_level`, `daemon_log_max_size_mb`, `daemon_log_max_backups`, `daemon_log_max_age_days`, `agent_timeout`, `agent_idle_watchdog`, `agent_tool_watchdog`, `codex_semantic_inactivity_timeout`, `codex_handshake_timeout`, `disable_auto_update`, `auto_update_check_interval`, `disable_auto_reload`) are read when the daemon starts. Pass `""` to clear a saved setting. Precedence is `--flag` > environment variable (`MULTICA_*` or `LOG_LEVEL`) > `config.json` > built-in default.
+Daemon profile keys (`device_name`, `runtime_name`, `workspaces_root`, `max_concurrent_tasks`, `task_finished_hook`, `poll_interval`, `ws_claim_poll_interval`, `heartbeat_interval`, `log_level`, `daemon_log_max_size_mb`, `daemon_log_max_backups`, `daemon_log_max_age_days`, `agent_timeout`, `agent_idle_watchdog`, `agent_tool_watchdog`, `codex_semantic_inactivity_timeout`, `codex_handshake_timeout`, `disable_auto_update`, `auto_update_check_interval`, `disable_auto_reload`) are read when the daemon starts. Pass `""` to clear a saved setting. Precedence is `--flag` > environment variable (`MULTICA_*` or `LOG_LEVEL`) > `config.json` > built-in default.
 
 `disable_tls_mlkem` (`true` / `false`) applies to every CLI command and the daemon (including one started at login via autostart) for networks that drop large post-quantum TLS handshakes: setting it to `true` applies `GODEBUG=tlsmlkem=0` unless `GODEBUG` already sets `tlsmlkem`.
 

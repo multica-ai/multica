@@ -151,6 +151,7 @@ type Config struct {
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
+	TaskFinishedHook               string                // shell command run after each task reaches a terminal status; empty disables it (see task_finished_hook.go)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
@@ -230,6 +231,7 @@ type Overrides struct {
 	DaemonID                       string
 	DeviceName                     string
 	RuntimeName                    string
+	TaskFinishedHook               string // command run after each task finishes; empty = use MULTICA_TASK_FINISHED_HOOK, which has no default
 	Profile                        string // profile name (empty = default)
 	HealthPort                     int    // health check port (0 = use default)
 	// AllowNoAgents is reserved for read-only local configuration probes. Daemon
@@ -584,6 +586,12 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		runtimeName = overrides.RuntimeName
 	}
 
+	// Task-finished hook: override > env. Opt-in, so there is no default.
+	taskFinishedHook := strings.TrimSpace(os.Getenv(TaskFinishedHookEnv))
+	if v := strings.TrimSpace(overrides.TaskFinishedHook); v != "" {
+		taskFinishedHook = v
+	}
+
 	// Workspaces root: override > env > default (~/multica_workspaces or ~/multica_workspaces_<profile>)
 	workspacesRoot, err := ResolveWorkspacesRoot(profile, overrides.WorkspacesRoot)
 	if err != nil {
@@ -717,6 +725,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		LegacyDaemonIDs:                 legacyDaemonIDs,
 		DeviceName:                      deviceName,
 		RuntimeName:                     runtimeName,
+		TaskFinishedHook:                taskFinishedHook,
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,

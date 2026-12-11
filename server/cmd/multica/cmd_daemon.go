@@ -105,6 +105,7 @@ func init() {
 	f.String("daemon-id", "", "Unique daemon identifier (env: MULTICA_DAEMON_ID)")
 	f.String("device-name", "", "Human-readable device name (env: MULTICA_DAEMON_DEVICE_NAME)")
 	f.String("runtime-name", "", "Runtime display name (env: MULTICA_AGENT_RUNTIME_NAME)")
+	f.String("task-finished-hook", "", "Shell command to run after each task finishes (env: MULTICA_TASK_FINISHED_HOOK)")
 	f.String("workspaces-root", "", "Base directory for run workspaces (env: MULTICA_WORKSPACES_ROOT)")
 	f.Duration("poll-interval", 0, "Run poll interval (env: MULTICA_DAEMON_POLL_INTERVAL)")
 	f.Duration("ws-claim-poll-interval", 0, "Healthy WebSocket claim safety-poll upper bound (env: MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL)")
@@ -131,6 +132,7 @@ func init() {
 	rf.String("daemon-id", "", "Unique daemon identifier (env: MULTICA_DAEMON_ID)")
 	rf.String("device-name", "", "Human-readable device name (env: MULTICA_DAEMON_DEVICE_NAME)")
 	rf.String("runtime-name", "", "Runtime display name (env: MULTICA_AGENT_RUNTIME_NAME)")
+	rf.String("task-finished-hook", "", "Shell command to run after each task finishes (env: MULTICA_TASK_FINISHED_HOOK)")
 	rf.String("workspaces-root", "", "Base directory for run workspaces (env: MULTICA_WORKSPACES_ROOT)")
 	rf.Duration("poll-interval", 0, "Run poll interval (env: MULTICA_DAEMON_POLL_INTERVAL)")
 	rf.Duration("ws-claim-poll-interval", 0, "Healthy WebSocket claim safety-poll upper bound (env: MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL)")
@@ -942,6 +944,9 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 	if v := flagString(cmd, "runtime-name"); v != "" {
 		args = append(args, "--runtime-name", v)
 	}
+	if v := flagString(cmd, "task-finished-hook"); v != "" {
+		args = append(args, "--task-finished-hook", v)
+	}
 	if v := flagString(cmd, "workspaces-root"); v != "" {
 		args = append(args, "--workspaces-root", v)
 	}
@@ -1066,6 +1071,11 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		"MULTICA_AGENT_RUNTIME_NAME",
 		fileCfg.RuntimeName,
 	)
+	taskFinishedHookFlag := resolveDaemonStringOverride(
+		flagString(cmd, "task-finished-hook"),
+		daemon.TaskFinishedHookEnv,
+		fileCfg.TaskFinishedHook,
+	)
 	workspacesRoot, err := resolveWorkspacesRootForProfile(profile, flagString(cmd, "workspaces-root"))
 	if err != nil {
 		return err
@@ -1080,6 +1090,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		Profile:        profile,
 		HealthPort:     healthPortForProfile(profile),
 	}
+	overrides.TaskFinishedHook = taskFinishedHookFlag
 	pollFlag, _ := cmd.Flags().GetDuration("poll-interval")
 	pollOverride, err := resolveDaemonDurationOverride(pollFlag, "MULTICA_DAEMON_POLL_INTERVAL", fileCfg.PollInterval)
 	if err != nil {
