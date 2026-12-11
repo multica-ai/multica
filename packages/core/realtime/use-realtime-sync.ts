@@ -71,6 +71,7 @@ import {
   invalidateUpdatedAtSortedIssueLists,
 } from "../issues/cache-coordinator";
 import { refreshIssueQueries } from "../issues/projection-refresh";
+import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import {
   discardCoalescedRefreshes,
   markForCoalescedRefresh,
@@ -1215,6 +1216,21 @@ export function useRealtimeSync(
       );
     };
 
+    // An issue's wakeup lists poll slowly (issues/wakeups.ts); these keep an
+    // open issue's lists current. Only mounted queries refetch.
+    const refreshSystemWakeups = (wsId: string, issueId: string | null | undefined) => {
+      if (!issueId) return;
+      debouncedRefresh(`issue-system-wakeups:${issueId}`, () => {
+        qc.invalidateQueries({ queryKey: issueSystemWakeupsOptions(wsId, issueId).queryKey });
+      });
+    };
+    const refreshIssueWakeups = (wsId: string, issueId: string) => {
+      debouncedRefresh(`issue-wakeups:${issueId}`, () => {
+        qc.invalidateQueries({ queryKey: issueWakeupsOptions(wsId, issueId).queryKey });
+      });
+      refreshSystemWakeups(wsId, issueId);
+    };
+
     // Event types handled by specific handlers below -- skip generic refresh
     const specificEvents = new Set([
       "workspace:updated",
@@ -1279,6 +1295,8 @@ export function useRealtimeSync(
                 qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
               }
             });
+            // A rule shows how the run it started ended (last_task_status).
+            if (wsId) refreshIssueWakeups(wsId, issueId);
           }
         }
       }
@@ -1366,6 +1384,13 @@ export function useRealtimeSync(
       }
       const wsId = getCurrentWsId();
       if (wsId) {
+        // The sub-issue rule counts the parent's open sub-issues and names its
+        // assignee; neither change writes wakeup activity.
+        if (payload.status_changed || payload.stage_changed || payload.parent_changed) {
+          refreshSystemWakeups(wsId, issue.parent_issue_id);
+          if (payload.parent_changed) refreshSystemWakeups(wsId, payload.prev_parent_issue_id);
+        }
+        if (payload.status_changed || payload.assignee_changed) refreshSystemWakeups(wsId, issue.id);
         onIssueUpdated(qc, wsId, issue, {
           assigneeChanged: payload.assignee_changed,
           statusChanged: payload.status_changed,
@@ -1390,6 +1415,7 @@ export function useRealtimeSync(
       const wsId = getCurrentWsId();
       if (wsId) {
         onIssueCreated(qc, wsId, issue);
+        refreshSystemWakeups(wsId, issue.parent_issue_id);
         // A new issue created waiting on others shows up under their `blocking`.
         if ((issue.parent_issue_id && issue.stage != null) || issue.blocked_by?.some((b) => b.via === "manual")) refreshIssueQueries(qc, wsId);
       }
@@ -1622,6 +1648,7 @@ export function useRealtimeSync(
           debouncedRefresh(`issue-wakeup-summaries:${wsId}`, () => {
             qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
           });
+          if (issue_id) refreshIssueWakeups(wsId, issue_id);
         }
       }
     });
