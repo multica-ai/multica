@@ -465,11 +465,9 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 						finalError = fmt.Sprintf("kimi stopped with reason %q", pr.stopReason)
 					}
 				}
-				// kimi-code 0.33.0 sends no usage at all on this path,
-				// so this is inert today; it exists so a future
-				// kimi that does populate the ACP result is billed
-				// correctly instead of silently dropping cache or cost
-				// fields. scanKimiSessionUsage below is the live path.
+				// Use usage reported by ACP, including any cache or cost
+				// fields. Legacy Kimi without token counters can fall back
+				// to the session wire log below.
 				c.mergeUsage(pr.usage)
 			default:
 			}
@@ -517,17 +515,10 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 		u := c.accumulatedUsage()
 
-		// Fallback: kimi-code 0.33.0 exports no token counters over ACP.
-		// Its session/prompt result carries only stopReason, and its
-		// `usage_update` notification carries only {used,size} — context
-		// window occupancy, not billing. Verified against the CLI Multica's
-		// own onboarding installs. Without this scan every kimi task lands
-		// on the usage dashboard with no row at all (MUL-5773 / #6448).
-		//
-		// The counters do exist in kimi's per-session wire log, so read
-		// them from there, the same way codex.go falls back to Codex
-		// rollouts. Bound by sessionID so a concurrent kimi session is
-		// never billed to this task.
+		// Negotiated prompt-to-idle uses ACP usage exclusively. Legacy
+		// Kimi versions such as 0.33.0 report context window occupancy
+		// without billing tokens. For those runtimes, the fallback reads
+		// counters from the wire log for this session (MUL-5773 / #6448).
 		fallbackModel := opts.Model
 		if fallbackModel == "" {
 			fallbackModel = "unknown"
@@ -565,15 +556,10 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			}
 		}
 
-		// kimi's own wire log is authoritative on turn outcome: its ACP
-		// adapter can answer session/prompt successfully while the turn's
-		// `agent.turn.ended` record says failed — a bare
-		// "OAuthConnectionError: ..." carries none of the stderr sniffer's
-		// terminal signatures (#9054). Without this flip the run publishes
-		// its partial narration as a successfully delivered result and the
-		// retry/continuation policy never sees the failure. Only a
-		// completed run is promoted: timeout/abort/already-failed keep
-		// their own terminal semantics.
+		// Legacy Kimi can return ACP success for a failed turn recorded
+		// in its wire log (#9054). Use that fallback to correct completed
+		// results for legacy runtimes. Negotiated prompt-to-idle reports
+		// the turn outcome through ACP.
 		if !promptToIdle && finalStatus == "completed" {
 			if turnErr, failed := scanKimiMainTurnFailure(wireScan); failed {
 				finalStatus = "failed"
