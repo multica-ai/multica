@@ -30,6 +30,13 @@ describe("JumpToLatestButton", () => {
       screen.getByRole("button", { name: "12 new comments" }).querySelector("[data-jump-count]"),
     ).toHaveTextContent(/^9\+$/);
   });
+
+  it("can mount without entrance animation for initial page load", () => {
+    const { container } = render(
+      <JumpToLatestButton onClick={() => {}} label="Jump to latest" animateEnter={false} />,
+    );
+    expect(container.querySelector("[data-jump-animate-enter='false']")).not.toBeNull();
+  });
 });
 
 describe("ComposerDock", () => {

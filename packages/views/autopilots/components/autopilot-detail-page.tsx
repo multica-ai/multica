@@ -187,7 +187,7 @@ function StopRunButton({ taskId }: { taskId: string }) {
       aria-busy={stopping}
       label={t(($) => $.run.stop)}
     >
-      {stopping ? <Loader2 className="size-3.5 animate-spin" /> : <Square className="size-3 fill-current" />}
+      {stopping ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="size-3 fill-current" />}
     </IconButton>
   );
 }
@@ -237,7 +237,7 @@ function RunRow({
   const content = (
     <>
       <span className="flex shrink-0" title={statusLabel}>
-        <StatusIcon aria-hidden="true" className={cn("size-4", visual.color, visual.spin && "animate-spin")} />
+        <StatusIcon aria-hidden="true" className={cn("size-4", visual.color, visual.spin && "animate-spin motion-reduce:animate-none")} />
         <span className="sr-only">{statusLabel}</span>
       </span>
       <span className="w-28 shrink-0 text-caption tabular-nums text-muted-foreground">
@@ -542,7 +542,7 @@ export function TriggerRow({
                     label={t(($) => $.trigger_row.rotate_url)}
                     disabled={rotateToken.isPending}
                   >
-                    <RotateCw className={cn("h-3.5 w-3.5 text-muted-foreground", rotateToken.isPending && "animate-spin")} />
+                    <RotateCw className={cn("h-3.5 w-3.5 text-muted-foreground", rotateToken.isPending && "animate-spin motion-reduce:animate-none")} />
                   </IconButton>
                 )}
                 {editButton}
@@ -1194,7 +1194,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
               disabled={autopilot.status !== "active" || runNowPending}
             >
               {runNowPending ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
               ) : (
                 <Play className="size-3.5" />
               )}

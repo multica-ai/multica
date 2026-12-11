@@ -1,0 +1,64 @@
+---
+title: Multica vs. Linear e Jira para equipes que usam agentes de código
+description: Quando uma equipe que trabalha com agentes de código com IA deve manter o Linear ou o Jira, mover o trabalho dos agentes para o Multica ou usar ambos.
+---
+
+Tanto o Linear quanto o Jira já permitem atribuir tarefas a agentes de IA, então uma equipe que já usa uma dessas ferramentas tem uma dúvida justa: por que adicionar o Multica? A resposta curta é que eles diferem em **de onde vêm os agentes e onde eles executam**. Linear e Jira são rastreadores de tarefas com seus próprios agentes integrados, nos quais serviços de agentes de terceiros se conectam. O Multica é um espaço de trabalho que executa as ferramentas de código com IA que sua equipe já usa, nos computadores que você conecta, e registra cada execução diretamente na tarefa.
+
+As informações sobre Linear e Jira nesta página vêm de suas documentações públicas até novembro de 2026; consulte a [documentação de agentes do Linear](https://linear.app/docs/agents-in-linear) e o [anúncio da Atlassian](https://www.atlassian.com/blog/ai-at-work/your-jira-board-just-got-a-new-kind-of-teammate) para detalhes atualizados.
+
+## Resposta curta
+
+- **Mantenha o Linear ou o Jira** se o planejamento for o centro do seu processo (ciclos ou sprints, roadmaps, relatórios entre equipes) e os agentes que você deseja forem serviços hospedados que já se integram ao seu rastreador.
+- **Use o Multica** se você quiser um espaço de trabalho em equipe para agentes de código baseados em CLIs como Antigravity, Claude Code, Codex, Cursor Agent ou Copilot, rodando em suas próprias máquinas ou no Multica Cloud, com controle de acesso por agente, checagens agendadas, logs completos de execução e opção de auto-hospedagem total.
+- **Use ambos** se o planejamento ficar no Linear ou no Jira e você quiser que os agentes executem o trabalho. Os agentes do Multica podem ler e atualizar o Linear por meio de um servidor MCP; não há sincronização automática entre os dois.
+
+## Comparação
+
+| | Multica | Linear | Jira |
+|---|---|---|---|
+| O que é | Um espaço de trabalho onde pessoas e agentes assumem tarefas, com agentes rodando nos seus runtimes | Um rastreador de tarefas e ferramenta de planejamento com plataforma de agentes | Um rastreador de tarefas e projetos com agentes Rovo e agentes de terceiros |
+| Quem executa o trabalho dos agentes | Agentes configurados por você em [31 ferramentas de código com IA](/providers), executados pelo daemon do Multica nos computadores conectados | Linear Agent, além de agentes de terceiros instalados no diretório de integrações do Linear | Agentes Rovo, além de agentes de terceiros conectados, como GitHub Copilot e Cursor |
+| Onde o código dos agentes roda | Nos seus notebooks, servidores ou VMs, usando seus próprios logins das ferramentas | Definido por cada integração de agente, geralmente na nuvem do fornecedor | Definido por cada integração de agente, geralmente na nuvem do fornecedor |
+| Atribuir uma tarefa ou mencionar um agente com `@` | Sim; o agente se torna o responsável | Sim; o agente atua como delegado e uma pessoa pode continuar como responsável | Sim |
+| Escolher ferramenta e modelo por agente | Sim, qualquer ferramenta suportada, e agentes diferentes podem usar ferramentas diferentes | Depende do agente instalado | Depende do agente |
+| Controlar quem pode executar cada agente | Por agente: **Somente eu**, **Todo o espaço de trabalho** ou **Pessoas específicas** | Administradores escolhem quais equipes um agente instalado pode acessar | Escopo do agente definido no Rovo Studio, dentro das permissões do Jira |
+| O que a tarefa mostra sobre uma execução | O log completo de execução: chamadas de ferramentas, comandos e erros com marcações de horário | Atividade do agente na tarefa; o nível de detalhe depende do agente | Ações do agente registradas no item de trabalho |
+| Direcionar trabalho entre agentes | [Squads](/squads): um agente líder escolhe o membro; [fluxos de trabalho](/workflows) entregam cada status a um agente ou a uma pessoa | Regras de triagem podem delegar tarefas recebidas a um agente | Regras de automação e colunas do quadro podem acionar agentes |
+| Trabalho recorrente de agentes | [Automações](/autopilots) executam qualquer um dos seus agentes por agendamento ou webhook | Loops executam o Linear Agent por agendamento ou por eventos | O Jira Automation pode executar um agente por agendamento ou por eventos |
+| Métodos reutilizáveis da equipe para agentes | [Skills](/skills) vinculadas a agentes | Orientações de agentes por espaço de trabalho e por equipe | Instruções e conhecimento de agentes no Rovo Studio |
+| Auto-hospedagem | Sim, com Docker Compose ou Helm | Não | Jira Data Center |
+| Recursos de planejamento | Projetos, subtarefas com etapas, [fluxos de trabalho](/workflows), propriedades personalizadas e visualizações em lista, quadro, tabela, Gantt e raias | Ciclos, projetos, iniciativas e insights | Sprints, quadros, linhas do tempo, JQL e relatórios |
+| Licença | Código disponível (source-available): gratuito dentro da sua organização, incluindo auto-hospedagem | SaaS proprietário | Proprietária |
+
+## Quando o Linear ou o Jira é a melhor escolha
+
+- Seu processo depende de ciclos ou sprints, roadmaps ou relatórios de portfólio. O Multica conta com projetos, fluxos de trabalho e visualizações de Gantt, mas não possui ciclos, sprints nem planejamento de roadmap.
+- A maior parte da equipe — incluindo produto, design e suporte — vive no rastreador, e apenas parte das tarefas vai para agentes.
+- Você prefere agentes hospedados, como o agente de código do GitHub Copilot ou os agentes em nuvem do Cursor, e não quer rodar agentes nos seus próprios computadores.
+- Você depende do ecossistema de integrações do rastreador ou da administração corporativa que já tem implementada.
+
+## Quando o Multica é a melhor escolha
+
+- **Você já paga por CLIs de código.** O Multica opera as assinaturas de Claude Code, Codex, Cursor Agent, Copilot CLI, Kimi ou outras que seus desenvolvedores já possuem, em vez de exigir um serviço de agente separado por fornecedor.
+- **Código e credenciais devem permanecer nas suas máquinas.** Os agentes rodam nos runtimes que você conecta; com o Multica auto-hospedado, os dados do espaço de trabalho também ficam nos seus servidores. Veja [Modelo de segurança](/security-model).
+- **Vários desenvolvedores compartilham os mesmos agentes.** Agentes, runtimes e skills pertencem ao espaço de trabalho, o controle de acesso decide quem pode executar cada agente e o quadro mostra qual agente está trabalhando em quê. Veja [Compartilhe um pool de agentes com a equipe](/team-agent-pool).
+- **Você quer ver exatamente o que o agente fez.** As chamadas de ferramentas e os comandos de cada execução ficam registrados na tarefa, e você pode [direcionar uma execução](/mentioning-agents#steer-a-running-agent) enquanto ela trabalha.
+- **A revisão é uma etapa, não um detalhe secundário.** Os agentes entregam em `in_review` (Em revisão); um [fluxo de trabalho](/workflows) pode encaminhar o resultado a um agente revisor ou a um colega e devolvê-lo caso seja rejeitado.
+
+## Usando o Multica junto com o Linear ou o Jira
+
+Muitas equipes mantêm seu rastreador para planejamento e usam o Multica onde os agentes realizam o trabalho:
+
+1. Mantenha roadmaps e planejamento entre equipes no Linear ou no Jira.
+2. Crie as tarefas de engenharia destinadas aos agentes em um projeto do Multica, com o repositório e a documentação anexados como [recursos do projeto](/project-resources).
+3. Para permitir que os agentes leiam ou atualizem o Linear enquanto trabalham, um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho adiciona um servidor MCP do Linear em **Configurações → Servidores MCP** e o atribui a esses agentes. Veja [Servidores MCP compartilhados do espaço de trabalho](/agents-create#shared-workspace-mcp-servers).
+
+O Multica não importa nem sincroniza com o Linear ou o Jira, portanto defina qual sistema é dono de cada tarefa.
+
+## Relacionados
+
+- [Compartilhe um pool de agentes com a equipe](/team-agent-pool) — funções, acesso, squads e repasses de revisão trabalhando juntos.
+- [Multica vs. OpenHands, Devin e Factory](/compare/openhands-devin-factory)
+- [Multica vs. gerenciadores locais de worktrees](/compare/worktree-managers)
+- [Ferramentas de código com IA suportadas](/providers)

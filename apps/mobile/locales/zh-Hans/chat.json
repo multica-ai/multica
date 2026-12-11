@@ -36,7 +36,6 @@
   },
   "picker": {
     "title": "选择智能体",
-    "placeholder": "搜索智能体...",
     "empty": "没有可用智能体。",
     "needs_runtime": "需要运行时"
   },
@@ -129,6 +128,7 @@
     "agent_error_provider_capacity_or_rate_limit": "受到提供方速率限制",
     "agent_error_provider_server_error": "提供方服务端出错",
     "agent_error_provider_network": "连接提供方时网络出错",
+    "agent_error_provider_content_filter": "被提供方内容过滤拦截",
     "agent_error_process_failure": "智能体进程崩溃",
     "agent_error_empty_or_unparseable_output": "智能体未返回可用输出",
     "agent_error_agent_timeout": "智能体运行超时",

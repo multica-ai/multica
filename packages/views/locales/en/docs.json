@@ -12,7 +12,12 @@
     "cancel": "Cancel",
     "history": "History",
     "more": "More",
-    "copy_link": "Copy link"
+    "copy_link": "Copy link",
+    "open_folder": "Open folder",
+    "new_workspace_doc": "New workspace doc",
+    "new_workspace_folder": "New workspace folder",
+    "new_private_doc": "New personal doc",
+    "new_private_folder": "New personal folder"
   },
   "errors": {
     "move": "Couldn't move item",
@@ -24,7 +29,13 @@
     "destination": "Destination",
     "root": "Docs (top level)",
     "current": "Current",
-    "confirm": "Move"
+    "confirm": "Move",
+    "workspace_root": "Workspace (top level)",
+    "private_root": "Only me (top level)",
+    "confirm_publish": "Move & publish",
+    "confirm_private": "Move to Only me",
+    "hint_publish": "This will make it visible and editable to all workspace members.",
+    "hint_private": "This will make it visible only to you and disconnect other live editors."
   },
   "delete": {
     "title": "Delete this doc?",
@@ -36,7 +47,23 @@
   "tree": {
     "more": "More actions for {{title}}",
     "empty": "No docs yet",
-    "new_doc_in": "New doc in {{title}}"
+    "new_doc_in": "New doc in {{title}}",
+    "empty_folder": "Empty folder",
+    "settings": "Display settings",
+    "sort_label": "Order",
+    "sort_manual": "Team order (manual)",
+    "sort_name": "Name (A–Z)",
+    "sort_updated": "Recently updated",
+    "sort_created": "Created date",
+    "show_count": "Show doc count",
+    "collapse_all": "Collapse all",
+    "expand_all": "Expand all",
+    "folder_name_placeholder": "Folder name...",
+    "section_workspace": "Workspace",
+    "section_private": "Only me",
+    "private_empty": "Private docs only you can see",
+    "new_workspace_doc": "New workspace doc",
+    "new_private_doc": "New personal doc"
   },
   "editor": {
     "placeholder": "Write, or type / for commands...",
@@ -46,6 +73,8 @@
     "save_failed": "Not saved · Retry",
     "retry": "Retry",
     "conflict": "Updated by {{name}}. Your draft is kept. Reload to continue.",
+    "too_long": "Docs can be up to {{max}} characters; this one has {{actual}}. Changes aren't saved until you shorten it.",
+    "too_long_uncounted": "Docs can be up to {{max}} characters. Changes aren't saved until you shorten this one.",
     "reload": "Reload latest",
     "draft": "Your saved draft",
     "unsaved_changes": "Unsaved changes",
@@ -70,10 +99,6 @@
   "view_history": "View history",
   "outline": "Outline",
   "link_copied": "Link copied",
-  "unavailable": {
-    "title": "Docs isn't enabled in this workspace",
-    "description": "This workspace doesn't have Docs turned on."
-  },
   "comments": {
     "title": "Comments",
     "add": "Comment",
@@ -101,5 +126,73 @@
       "resolve": "Could not update the comment"
     },
     "run_waiting_retry": "Waiting to retry"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "This folder is empty",
+      "description": "Create a doc in \"{{title}}\", or drag one here from the sidebar."
+    },
+    "folder_not_found": {
+      "title": "Folder not found",
+      "description": "It may have been deleted."
+    },
+    "load_error": {
+      "title": "Couldn't load docs",
+      "fallback": "Something went wrong. Try again."
+    }
+  },
+  "intro": {
+    "title": "Keep team knowledge with your agents",
+    "description": "Put onboarding checklists, project decisions, and runbooks in your workspace. Members and agents can read and edit them, and every change can be restored.",
+    "slides": {
+      "library": {
+        "title": "Team knowledge in one place",
+        "description": "Docs and folders belong to the whole workspace. Every member can open and edit them."
+      },
+      "agents": {
+        "title": "@ an agent to keep writing",
+        "description": "Comment on a passage and @ an agent. It replies in the discussion and can edit the doc."
+      },
+      "history": {
+        "title": "Every change can be restored",
+        "description": "History keeps every version, so you can see who changed what and restore it."
+      }
+    },
+    "art": {
+      "folder": "Team",
+      "doc_title": "Onboarding checklist",
+      "doc_meta": "Mia · edited 2 hours ago",
+      "heading": "Week one",
+      "task_accounts": "Set up GitHub and Multica accounts",
+      "task_guide": "Read the engineering guide",
+      "task_issue": "Pick up a first issue",
+      "quote": "Before rolling back, stop the workers, then run migrate down.",
+      "comment": "add the full rollback steps and a command to verify them",
+      "edited_doc": "edited the doc",
+      "change": "Runbook · added 4 steps",
+      "from_comment": "From a comment"
+    }
+  },
+  "visibility": {
+    "workspace": "Workspace",
+    "private": "Only me",
+    "private_title": "Only visible to you",
+    "private_description": "Only you and agents you run can view, comment on, and edit this doc.",
+    "publish_to_workspace": "Publish to workspace",
+    "publish_destination": "Publish to workspace",
+    "publish_confirm_button": "Publish to workspace",
+    "publish_confirm_into": "Publish to \"{{folder}}\"",
+    "publish_note": "Everyone in the workspace can view and edit it. The link and version history stay the same.",
+    "publish_dialog_title": "Publish \"{{title}}\" to workspace?",
+    "publish_folder_dialog_title": "Publish folder \"{{title}}\" to workspace?",
+    "publish_folder_note": "This folder and every doc inside it will become visible and editable to all workspace members.",
+    "make_private": "Make private",
+    "make_private_title": "Make \"{{title}}\" private?",
+    "make_private_description": "Only you will be able to view and edit this doc. Other live editors will be disconnected immediately.",
+    "make_private_folder_title": "Make folder \"{{title}}\" private?",
+    "make_private_folder_description": "This folder and every doc inside it will become visible only to you. Other live editors will be disconnected immediately.",
+    "make_private_confirm": "Make private",
+    "published_toast": "Published to workspace",
+    "made_private_toast": "Moved to Only me"
   }
 }

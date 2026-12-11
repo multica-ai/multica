@@ -1,0 +1,23 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "downloadCode": "<downloadCode-13>",
+    "fileId": "<fileId-1>",
+    "fileName": "report.docx",
+    "spaceId": "<spaceId-1>"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147900686,
+  "isAdmin": true,
+  "msgId": "<msgId-24>",
+  "msgtype": "file",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

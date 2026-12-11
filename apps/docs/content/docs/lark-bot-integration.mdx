@@ -102,7 +102,7 @@ Generate one like this:
 openssl rand -base64 32
 ```
 
-Restart the API server, then connect the Bot from the agent's **Messaging** section. Keep this key long-term: if it is rotated or lost, existing credentials can no longer be decrypted and the Bot must be reconnected.
+Restart the API server, then connect the Bot from the agent's **Messaging** section. Keep this key long-term: if it is lost or replaced directly, existing credentials can no longer be decrypted and the Bot must be reconnected. To rotate it without reconnecting, deploy the retiring key in `MULTICA_LARK_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
 
 `MULTICA_LARK_HTTP_BASE_URL` and `MULTICA_LARK_CALLBACK_BASE_URL` exist only for special deployments such as proxies and testing; leave them unset in normal operation.
 

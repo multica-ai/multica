@@ -1,4 +1,4 @@
-export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssigneeType, IssueMetadata, IssueMetadataValue, IssueReaction, SourceContextAttachment, SourceContextAuthor, SourceContextIssueSnapshot, SourceContextCommentSnapshot, SourceContextSnapshot, SourceContextLimitUsage, SourceContextPreview, SourceContextAuthorState, IssueSourceContext,
+export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssigneeType, IssueMetadata, IssueMetadataValue, IssueReaction, SourceContextAttachment, SourceContextAuthor, SourceContextIssueSnapshot, SourceContextCommentSnapshot, SourceContextSnapshot, SourceContextLimitUsage, SourceContextPreview, SourceContextAuthorState, IssueSourceContext, AutopilotTriggerSource, IssueAutopilotOrigin,
   IssueDuplicateOf,
   IssueBlocker,
   IssueUnread,
@@ -35,10 +35,12 @@ export type {
   AgentStatus,
   AgentRuntimeMode,
   AgentVisibility,
+  AgentToolDetailsVisibility,
   AgentPermissionMode,
   AgentInvocationTarget,
   AgentInvocationTargetInput,
   AgentTask,
+  ReassignTaskResponse,
   TaskUsage,
   ContextReceipt,
   ContextReceiptLoad,
@@ -72,6 +74,10 @@ export type {
   UpdateAgentRequest,
   AgentEnvResponse,
   UpdateAgentEnvRequest,
+  BatchUpdateAgentEnvRequest,
+  BatchAgentEnvStatus,
+  BatchAgentEnvResult,
+  BatchUpdateAgentEnvResponse,
   Skill,
   SkillSummary,
   AgentSkillSummary,
@@ -127,6 +133,13 @@ export type {
 } from "./agent";
 export { RUNTIME_PROFILE_PROTOCOL_FAMILIES, RUNTIME_PROFILE_RUNTIME_TYPES } from "./agent";
 export type { Workspace, WorkspaceRepo, WorkspaceMcpServer, Member, MemberRole, User, MemberWithUser, Invitation, ShareLink, ShareLinkInfo } from "./workspace";
+export type {
+  AccountDeletionWorkspace,
+  AccountDeletionBlockerKind,
+  AccountDeletionBlocker,
+  AccountDeletionPreflight,
+  AccountDeletionErrorCode,
+} from "./account-deletion";
 export type {
   PluginInstallation,
   PluginConfigField,
@@ -258,6 +271,8 @@ export type {
   IssuePullRequestSummariesResponse,
   PRAutoComplete,
   PRAutoCompleteState,
+  PRAutoLink,
+  PRAutoLinkReason,
   PullRequestLinkSource,
   ListGitHubInstallationsResponse,
   GitHubRepository,
@@ -438,6 +453,7 @@ export type {
   WorkspacePlanLimits,
   WorkspaceAutopilotAddonSummary,
   WorkspaceAutopilotAddonPrice,
+  WorkspaceLaunchDiscount,
   CreateWorkspaceAutopilotAddonCheckoutRequest,
   CreateWorkspaceAutopilotAddonCheckoutResponse,
   WorkspaceAutopilotAddonCheckoutStatus,
@@ -462,6 +478,7 @@ export type {
   WorkspaceFeatures,
   WorkspaceFeatureLimits,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
   AppCallUsage,
   AppCallMemberUsage,

@@ -12,7 +12,12 @@
     "cancel": "Annuler",
     "history": "Historique",
     "more": "Plus",
-    "copy_link": "Copier le lien"
+    "copy_link": "Copier le lien",
+    "open_folder": "Ouvrir le dossier",
+    "new_workspace_doc": "Nouveau document d'espace",
+    "new_workspace_folder": "Nouveau dossier d'espace",
+    "new_private_doc": "Nouveau document personnel",
+    "new_private_folder": "Nouveau dossier personnel"
   },
   "errors": {
     "move": "Impossible de déplacer l'élément",
@@ -24,7 +29,13 @@
     "destination": "Destination",
     "root": "Documents (niveau racine)",
     "current": "Actuel",
-    "confirm": "Déplacer"
+    "confirm": "Déplacer",
+    "workspace_root": "Espace de travail (racine)",
+    "private_root": "Moi uniquement (racine)",
+    "confirm_publish": "Déplacer et publier",
+    "confirm_private": "Déplacer vers Moi uniquement",
+    "hint_publish": "Sera visible et modifiable par tous les membres de l'espace.",
+    "hint_private": "Ne sera visible que par vous et déconnectera les autres éditeurs en direct."
   },
   "delete": {
     "title": "Supprimer ce document ?",
@@ -36,7 +47,23 @@
   "tree": {
     "more": "Plus d'actions pour {{title}}",
     "empty": "Aucun document",
-    "new_doc_in": "Nouveau document dans {{title}}"
+    "new_doc_in": "Nouveau document dans {{title}}",
+    "empty_folder": "Dossier vide",
+    "settings": "Paramètres d'affichage",
+    "sort_label": "Ordre",
+    "sort_manual": "Ordre de l'équipe (manuel)",
+    "sort_name": "Nom (A–Z)",
+    "sort_updated": "Modifié récemment",
+    "sort_created": "Date de création",
+    "show_count": "Afficher le nombre",
+    "collapse_all": "Tout réduire",
+    "expand_all": "Tout développer",
+    "folder_name_placeholder": "Nom du dossier...",
+    "section_workspace": "Espace de travail",
+    "section_private": "Moi uniquement",
+    "private_empty": "Documents privés visibles uniquement par vous",
+    "new_workspace_doc": "Nouveau document d'espace",
+    "new_private_doc": "Nouveau document personnel"
   },
   "editor": {
     "placeholder": "Écrivez, ou tapez / pour les commandes...",
@@ -46,6 +73,8 @@
     "save_failed": "Non enregistré · Réessayer",
     "retry": "Réessayer",
     "conflict": "{{name}} a modifié le document. Votre brouillon est conservé. Rechargez pour continuer.",
+    "too_long": "Un document peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Les modifications ne sont pas enregistrées tant que vous ne l’avez pas raccourci.",
+    "too_long_uncounted": "Un document peut contenir jusqu’à {{max}} caractères. Les modifications ne sont pas enregistrées tant que vous n’avez pas raccourci celui-ci.",
     "reload": "Recharger la dernière version",
     "draft": "Votre brouillon conservé",
     "unsaved_changes": "Modifications non enregistrées",
@@ -70,10 +99,6 @@
   "view_history": "Voir l'historique",
   "outline": "Plan",
   "link_copied": "Lien copié",
-  "unavailable": {
-    "title": "Documents n'est pas activé dans cet espace de travail",
-    "description": "Documents n'est pas activé dans cet espace de travail."
-  },
   "comments": {
     "title": "Commentaires",
     "add": "Commenter",
@@ -101,5 +126,73 @@
       "resolve": "Impossible de mettre à jour le commentaire"
     },
     "run_waiting_retry": "En attente d'une nouvelle tentative"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Ce dossier est vide",
+      "description": "Créez un document dans \"{{title}}\" ou glissez-en un depuis la barre latérale."
+    },
+    "folder_not_found": {
+      "title": "Dossier introuvable",
+      "description": "Il a peut-être été supprimé."
+    },
+    "load_error": {
+      "title": "Impossible de charger les documents",
+      "fallback": "Une erreur s'est produite. Réessayez."
+    }
+  },
+  "intro": {
+    "title": "Entretenez le savoir de l'équipe avec vos agents",
+    "description": "Rassemblez checklists d'intégration, décisions de projet et procédures d'exploitation dans votre espace de travail. Membres et agents peuvent les lire et les modifier, et chaque changement peut être restauré.",
+    "slides": {
+      "library": {
+        "title": "Le savoir de l'équipe au même endroit",
+        "description": "Les documents et dossiers appartiennent à tout l'espace de travail. Chaque membre peut les ouvrir et les modifier."
+      },
+      "agents": {
+        "title": "@ un agent pour continuer",
+        "description": "Commentez un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
+      },
+      "history": {
+        "title": "Chaque changement se restaure",
+        "description": "L'historique garde chaque version : voyez qui a changé quoi et restaurez-la."
+      }
+    },
+    "art": {
+      "folder": "Équipe",
+      "doc_title": "Checklist d'intégration",
+      "doc_meta": "Mia · modifié il y a 2 heures",
+      "heading": "Première semaine",
+      "task_accounts": "Créer les comptes GitHub et Multica",
+      "task_guide": "Lire le guide d'ingénierie",
+      "task_issue": "Prendre une première tâche",
+      "quote": "Avant un rollback, arrêtez les workers, puis lancez migrate down.",
+      "comment": "complète les étapes de rollback et ajoute une commande de vérification",
+      "edited_doc": "a modifié le document",
+      "change": "Procédure · 4 étapes ajoutées",
+      "from_comment": "Depuis un commentaire"
+    }
+  },
+  "visibility": {
+    "workspace": "Espace de travail",
+    "private": "Moi uniquement",
+    "private_title": "Visible par vous uniquement",
+    "private_description": "Seuls vous et les agents que vous lancez pouvez consulter, commenter et modifier ce document.",
+    "publish_to_workspace": "Publier dans l'espace",
+    "publish_destination": "Publier dans l'espace de travail",
+    "publish_confirm_button": "Publier dans l'espace",
+    "publish_confirm_into": "Publier dans « {{folder}} »",
+    "publish_note": "Tous les membres de l'espace pourront le consulter et le modifier. Le lien et l'historique sont conservés.",
+    "publish_dialog_title": "Publier « {{title}} » dans l'espace ?",
+    "publish_folder_dialog_title": "Publier le dossier « {{title}} » dans l'espace ?",
+    "publish_folder_note": "Ce dossier et tous les documents qu'il contient seront visibles et modifiables par tout l'espace.",
+    "make_private": "Déplacer vers Moi uniquement",
+    "make_private_title": "Rendre « {{title}} » privé ?",
+    "make_private_description": "Vous seul pourrez consulter et modifier ce document. Les autres éditeurs en direct seront immédiatement déconnectés.",
+    "make_private_folder_title": "Rendre le dossier « {{title}} » privé ?",
+    "make_private_folder_description": "Ce dossier et tous ses documents ne seront visibles que par vous. Les autres éditeurs en direct seront immédiatement déconnectés.",
+    "make_private_confirm": "Déplacer vers Moi uniquement",
+    "published_toast": "Publié dans l'espace de travail",
+    "made_private_toast": "Déplacé vers Moi uniquement"
   }
 }

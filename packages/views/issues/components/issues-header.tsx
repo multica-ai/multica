@@ -32,6 +32,7 @@ import {
   User,
   UserMinus,
   UserPen,
+  Users,
   Waves,
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -73,6 +74,7 @@ import {
 } from "@multica/core/issues/config";
 import { StatusIcon, PriorityIcon } from ".";
 import {
+  DATE_PRESET_LABEL_KEY,
   FilterOperator,
   RELATION_LABEL_KEY,
   useFilterChips,
@@ -110,6 +112,7 @@ import {
   type ActorFilterValue,
   type IssueDateField,
   type IssueDateFilter,
+  type IssueDatePreset,
   type IssueRelationFilter,
   type NegatableFilterDimension,
   type SortField,
@@ -118,6 +121,7 @@ import {
   type TableGrouping,
   type ViewMode,
 } from "@multica/core/issues/stores/view-store";
+import { sameIssueDateFilter } from "@multica/core/issues/stores/date-filter";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import {
   advancedFilterSignature,
@@ -128,7 +132,8 @@ import {
   type AdvancedFilterGroup,
 } from "@multica/core/issues/stores/filter-tree";
 import { actorFilterKey, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
-import { addDaysDateOnly, dateOnlyToLocalDate, formatDateOnly, toDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import type { WorkspaceIssueActorKind } from "@multica/core/issues/surface/scope";
+import { dateOnlyToLocalDate, formatDateOnly, toDateOnly } from "@multica/core/issues/date";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
 import { useStatusOptions } from "../utils/status-options";
@@ -155,8 +160,11 @@ type LocalDateRange = {
 
 // Helpers
 
+const ASSIGNEE_TYPE_OPTIONS: WorkspaceIssueActorKind[] = ["all", "members", "agents"];
+
 function getActiveFilterCount(
   state: {
+    assigneeTypeFilter?: WorkspaceIssueActorKind;
     statusFilters: string[];
     priorityFilters: string[];
     assigneeFilters: ActorFilterValue[];
@@ -187,6 +195,13 @@ function getActiveFilterCount(
     baseline && baseline.negated.has(dimension) === negated.has(dimension) ? fixed : undefined;
   const delta = (values: string[], fixed?: Set<string>) =>
     fixed ? values.filter((v) => !fixed.has(v)).length : values.length;
+  if (
+    state.assigneeTypeFilter &&
+    state.assigneeTypeFilter !== "all" &&
+    state.assigneeTypeFilter !== (baseline?.assigneeType ?? "all")
+  ) {
+    count++;
+  }
   if (delta(state.statusFilters, fixedFor("status", baseline?.status)) > 0) count++;
   if (delta(state.priorityFilters, fixedFor("priority", baseline?.priority)) > 0) count++;
   const assigneeFixed = fixedFor("assignee", baseline?.assignee);
@@ -220,7 +235,7 @@ function getActiveFilterCount(
       : selected.length;
     if (deltaCount > 0) count++;
   }
-  if (state.dateFilter) count++;
+  if (state.dateFilter && !sameIssueDateFilter(state.dateFilter, baseline?.date ?? null)) count++;
   if (state.agentRunningFilter && !baseline?.agentRunning) count++;
   if (state.agentIdleFilter && !baseline?.agentIdle) count++;
   if (state.unreadFilter && !baseline?.unread) count++;
@@ -383,18 +398,31 @@ export function ActorSubContent({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const query = search.trim().toLowerCase();
-  const filteredMembers = members.filter((m) =>
-    m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+  const filteredMembers = useMemo(
+    () => members.filter((m) =>
+      m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+    ),
+    [members, query],
   );
-  const filteredAgents = agents.filter((a) =>
-    !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+  const filteredAgents = useMemo(
+    () => agents.filter((a) =>
+      !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+    ),
+    [agents, query],
   );
-  const filteredSquads = squads.filter((s) =>
-    !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+  const filteredSquads = useMemo(
+    () => squads.filter((s) =>
+      !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+    ),
+    [query, squads],
+  );
+  const selectedKeys = useMemo(
+    () => new Set(selected.map((actor) => `${actor.type}:${actor.id}`)),
+    [selected],
   );
 
   const isSelected = (type: "member" | "agent" | "squad", id: string) =>
-    selected.some((f) => f.type === type && f.id === id);
+    selectedKeys.has(`${type}:${id}`);
 
   return (
     <>
@@ -759,7 +787,7 @@ function DateSubContent({
   // itself stays open (menu-wide rule: filter edits never close the menu).
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [range, setRange] = useState<LocalDateRange | undefined>(() => {
-    if (!value) return undefined;
+    if (!value || "preset" in value) return undefined;
     const from = dateOnlyToLocalDate(value.from);
     if (!from) return undefined;
     return { from, to: dateOnlyToLocalDate(value.to) };
@@ -770,12 +798,9 @@ function DateSubContent({
     if (value) onChange({ ...value, field: next });
   };
 
-  const applyPreset = (days: 1 | 3 | 7) => {
-    onChange({
-      field,
-      from: addDaysDateOnly(1 - days),
-      to: todayDateOnly(),
-    });
+  const applyPreset = (preset: IssueDatePreset) => {
+    setRange(undefined);
+    onChange({ field, preset });
   };
 
   const applyCustom = () => {
@@ -809,13 +834,13 @@ function DateSubContent({
       {/* Presets set a filter value, same semantics as toggling a status
           checkbox — keep the menu open so multi-dimension refinement
           continues. Only Reset (terminal) closes. */}
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(1)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("today")}>
         {t(($) => $.filters.date_today)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(3)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_3_days")}>
         {t(($) => $.filters.date_last_3_days)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(7)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_7_days")}>
         {t(($) => $.filters.date_last_7_days)}
       </DropdownMenuItem>
 
@@ -918,7 +943,7 @@ function ModifiedDot() {
 }
 
 const OPERATOR_SEGMENT_CLASS =
-  "h-6 flex-1 justify-center rounded-md px-3 py-0 text-caption text-muted-foreground focus:bg-background/60 data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden";
+  "h-6 flex-1 justify-center rounded-md px-3 py-0 text-caption text-muted-foreground focus:bg-background/60 data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:shadow-surface [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden";
 
 /** "Is" / "is not" for one dimension, heading its submenu. Radio items keep
  *  it in the menu's keyboard order; the selection below is left as it is. */
@@ -1027,6 +1052,7 @@ export function IssueFilterMenu({
   viewBaseline,
   leadingSections,
   align = "end",
+  showAssigneeType = false,
   showRelation = true,
   hiddenFields,
   modifiedKeys,
@@ -1037,6 +1063,9 @@ export function IssueFilterMenu({
   /** Rendered above the filter dimensions, e.g. the surface's scope axis. */
   leadingSections?: React.ReactNode;
   tooltip?: string;
+  /** Offer "assignee type" (members / agents). Shown on workspace and project
+   *  surfaces; hidden on "my" and actor-scoped surfaces. */
+  showAssigneeType?: boolean;
   /** Offer "relation to me". A surface already scoped to me hides it. */
   showRelation?: boolean;
   /** Fields the scope already fixes, left out of search and advanced mode. */
@@ -1068,6 +1097,7 @@ export function IssueFilterMenu({
   const { t } = useT("issues");
   const triggerRef = useRef<HTMLElement>(null);
   const [frozenAnchor, setFrozenAnchor] = useState<{ getBoundingClientRect: () => DOMRect } | null>(null);
+  const assigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
   const statusFilters = useViewStore((s) => s.statusFilters);
   const priorityFilters = useViewStore((s) => s.priorityFilters);
   const assigneeFilters = useViewStore((s) => s.assigneeFilters);
@@ -1132,6 +1162,7 @@ export function IssueFilterMenu({
   const hasActiveFilters =
     getActiveFilterCount(
       {
+        assigneeTypeFilter: showAssigneeType ? assigneeTypeFilter : "all",
         statusFilters,
         priorityFilters,
         propertyFilters: effectivePropertyFilters,
@@ -1156,7 +1187,11 @@ export function IssueFilterMenu({
   const fixedTitle = viewBaseline ? t(($) => $.filters.in_view) : undefined;
   const relationsFixed = (viewBaseline?.relation.size ?? 0) > 0;
   const { chips: allChips } = useFilterChips(showDateFilter ? dateFilter : null, onDateFilterChange, viewBaseline);
-  const chips = showRelation ? allChips : allChips.filter((chip) => chip.key !== "relation");
+  const chips = allChips.filter(
+    (chip) =>
+      (showRelation || chip.key !== "relation") &&
+      (showAssigneeType || chip.key !== "assigneeType"),
+  );
   const chipByKey = new Map(chips.map((chip) => [chip.key, chip]));
   const triggerValue = (key: string) => (
     <FilterTriggerValue chip={chipByKey.get(key)} modified={modifiedKeys?.has(key)} />
@@ -1172,9 +1207,11 @@ export function IssueFilterMenu({
   const activeKeys = activeAtOpen ?? new Set(chipByKey.keys());
   const dateFilterLabel = showDateFilter && dateFilter
     ? `${t(($) => $.filters[DATE_FIELD_LABEL_KEY[dateFilter.field]])}: ${
-        dateFilter.from === dateFilter.to
-          ? shortDateLabel(dateFilter.from)
-          : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
+        "preset" in dateFilter
+          ? t(($) => $.filters[DATE_PRESET_LABEL_KEY[dateFilter.preset]])
+          : dateFilter.from === dateFilter.to
+            ? shortDateLabel(dateFilter.from)
+            : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
       }`
     : null;
 
@@ -1184,7 +1221,9 @@ export function IssueFilterMenu({
   const inPass = (key: string, pass: "active" | "rest") =>
     activeKeys.has(key) === (pass === "active");
   const sectionLabel = (key: string) =>
-    key === "date"
+    key === "assigneeType"
+      ? `${t(($) => $.save_view.scope_label_workspace)} ${t(($) => $.save_view.variant_all)} ${t(($) => $.save_view.variant_members)} ${t(($) => $.save_view.variant_agents)}`
+      : key === "date"
       ? t(($) => $.filters.section_date)
       : key === "agentRunning"
         ? `${t(($) => $.filters.section_agent_status)} ${t(($) => $.filters.agent_status_running)} ${t(($) => $.filters.agent_status_idle)}`
@@ -1198,6 +1237,35 @@ export function IssueFilterMenu({
       pass === "search" ? matchesFilterQuery(sectionLabel(key), query) : inPass(key, pass);
     return (
           <>
+            {/* Assignee type */}
+            {showAssigneeType && show("assigneeType") && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Users className="size-3.5" />
+                <span className="flex-1">{t(($) => $.save_view.scope_label_workspace)}</span>
+                {triggerValue("assigneeType")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-auto min-w-44">
+                <DropdownMenuRadioGroup
+                  value={assigneeTypeFilter}
+                  onValueChange={(next) => act.setAssigneeTypeFilter(next as WorkspaceIssueActorKind)}
+                >
+                  {ASSIGNEE_TYPE_OPTIONS.map((value) => (
+                    <DropdownMenuRadioItem
+                      key={value}
+                      value={value}
+                      closeOnClick={false}
+                      disabled={viewBaseline !== undefined && viewBaseline.assigneeType !== "all"}
+                      title={viewBaseline !== undefined && viewBaseline.assigneeType !== "all" ? fixedTitle : undefined}
+                    >
+                      {t(($) => $.save_view[value === "all" ? "variant_all" : value === "members" ? "variant_members" : "variant_agents"])}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            )}
+
             {/* Status */}
             {show("status") && (
             <DropdownMenuSub
@@ -1365,6 +1433,7 @@ export function IssueFilterMenu({
                       {dateFilterLabel}
                     </span>
                   )}
+                  {modifiedKeys?.has("date") && <ModifiedDot />}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="w-56">
                   <DateSubContent
@@ -1641,6 +1710,7 @@ export function IssueFilterMenu({
     return viewBaseline[field].has(value);
   };
   const sectionKeys = [
+    ...(showAssigneeType ? ["assigneeType"] : []),
     ...searchFields.filter((field) => field !== "relation" || showRelation),
     "agentRunning",
     "unread",
@@ -2153,7 +2223,7 @@ export function IssueDisplayControls({
                           transition={viewToggleTransition}
                           aria-hidden="true"
                           data-slot="view-toggle-indicator"
-                          className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-sm"
+                          className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
                         />
                       )}
                       <Icon className="relative z-10 size-4" />

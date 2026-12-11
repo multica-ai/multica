@@ -92,13 +92,15 @@ type issueBatchResponse struct {
 // they ignore labels, properties and dry_run, so a dry run there would write.
 func requireIssueBatchOps(ctx context.Context, client *cli.APIClient) error {
 	var config struct {
-		Supported bool `json:"issue_batch_ops_supported"`
+		Supported     bool   `json:"issue_batch_ops_supported"`
+		ServerVersion string `json:"server_version"`
 	}
 	if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 		return fmt.Errorf("check batch support: %w", err)
 	}
 	if !config.Supported {
-		return errors.New("this server version does not support batch results or dry runs; update the server, or change issues one at a time with `multica issue update`")
+		return fmt.Errorf("this server version does not support batch results or dry runs%s; update the server, or change issues one at a time with `multica issue update`",
+			cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 	}
 	return nil
 }

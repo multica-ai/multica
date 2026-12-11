@@ -292,7 +292,8 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
     const input = screen.getByLabelText(/paste a github url/i);
     fireEvent.change(input, { target: { value: address } });
 
-    expect(screen.getByRole("button", { name: `Add ${address}` })).toBeTruthy();
+    // The button names the repository path, not the whole address (#12182).
+    expect(screen.getByRole("button", { name: "Add team/repo" })).toBeTruthy();
     fireEvent.keyDown(input, { key: "Enter" });
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));

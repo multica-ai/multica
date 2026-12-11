@@ -7,6 +7,13 @@ export type AgentRuntimeMode = "local" | "cloud";
 
 export type AgentVisibility = "workspace" | "private";
 
+/**
+ * Who can read the inputs and outputs of an agent's tool calls in its run
+ * logs: everyone who can see the run, or only the agent's owner and workspace
+ * owners/admins.
+ */
+export type AgentToolDetailsVisibility = "everyone" | "restricted";
+
 // Agent invocation permissions (MUL-3963)
 //
 // `permission_mode` + `invocation_targets` are the AUTHORITATIVE gate for who
@@ -360,6 +367,10 @@ export interface AgentTask {
   failure_reason?: TaskFailureReason | (string & {}) | "";
   /** The input comment was edited or deleted, invalidating this run. */
   cancelled_by_comment_change?: boolean;
+  /** Non-empty when this queued run was cancelled because it was switched to another agent. */
+  reassigned_to_task_id?: string;
+  /** Target agent ID when this queued run was switched to another agent. */
+  reassigned_to_agent_id?: string;
   /** Present on cancellations recorded by a backend with actor provenance. */
   cancelled_by?: TaskCancellationActor;
   created_at: string;
@@ -564,6 +575,13 @@ export interface TaskContextReceiptResponse {
   recorded_at?: string;
 }
 
+export interface ReassignTaskResponse {
+  cancelled_task: AgentTask;
+  task: AgentTask;
+  coalesced: boolean;
+  assignee_updated: boolean;
+}
+
 /**
  * Response of the Mika bootstrap endpoint: the workspace's Mika plus the
  * caller's conversation with it, resolved together server-side so two clients
@@ -608,6 +626,12 @@ export interface Agent {
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
   custom_args: string[];
+  /**
+   * True when the server replaced credential values in `custom_args` with
+   * "****" because the caller lacks permission to see secrets. Sending the
+   * list back unchanged keeps the stored values.
+   */
+  custom_args_redacted?: boolean;
   /**
    * Coarse metadata signalling whether the agent has any custom env
    * vars configured, without exposing the keys or values. Reads of
@@ -666,6 +690,12 @@ export interface Agent {
    * field; treat `undefined` as false.
    */
   composio_toolkit_allowlist_redacted?: boolean;
+  /**
+   * Who can read the inputs and outputs of the agent's tool calls in its run
+   * logs. Older backends omit it; anything but "restricted" means everyone
+   * who can see the run.
+   */
+  tool_details_visibility?: AgentToolDetailsVisibility;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
@@ -851,6 +881,8 @@ export interface UpdateAgentRequest {
   name?: string;
   description?: string;
   instructions?: string;
+  /** Agent owner or workspace owner/admin only. See `Agent.tool_details_visibility`. */
+  tool_details_visibility?: AgentToolDetailsVisibility;
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;
@@ -937,6 +969,42 @@ export interface AgentEnvResponse {
  */
 export interface UpdateAgentEnvRequest {
   custom_env: Record<string, string>;
+}
+
+/**
+ * Body for `POST /api/agents/env/batch`: set or remove the same keys on many
+ * agents at once. A merge — keys not named here are left alone. With
+ * `dry_run` the server only reports what it would do.
+ */
+export interface BatchUpdateAgentEnvRequest {
+  agent_ids: string[];
+  set?: Record<string, string>;
+  unset?: string[];
+  dry_run?: boolean;
+}
+
+export type BatchAgentEnvStatus = "updated" | "unchanged" | "skipped" | "failed";
+
+/**
+ * What a batch env request does to one agent, by key name only — values are
+ * never returned. A key the agent already has is `overwritten` whether or
+ * not the new value matches.
+ */
+export interface BatchAgentEnvResult {
+  agent_id: string;
+  status: BatchAgentEnvStatus;
+  /** Set on `skipped` / `failed`: not_found, forbidden, unsupported_runtime, error. */
+  reason?: string;
+  added: string[];
+  overwritten: string[];
+  removed: string[];
+}
+
+export interface BatchUpdateAgentEnvResponse {
+  dry_run: boolean;
+  results: BatchAgentEnvResult[];
+  /** The response could not be read, so which agents changed is unknown. */
+  unconfirmed?: boolean;
 }
 
 // Skills

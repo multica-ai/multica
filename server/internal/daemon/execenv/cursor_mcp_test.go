@@ -877,3 +877,37 @@ func filePerm(t *testing.T, path string) os.FileMode {
 	}
 	return info.Mode().Perm()
 }
+
+// A .git above the ceiling (a stray /tmp/.git on the machine running the
+// suite) must not become the project, while a repository below it still is.
+func TestCursorProjectRootWithinStopsAtCeiling(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir .git: %v", err)
+	}
+	ceiling := filepath.Join(root, "tmp")
+	workDir := filepath.Join(ceiling, "task", "workdir")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatalf("mkdir workdir: %v", err)
+	}
+
+	if got := cursorProjectRootWithin(workDir, ""); got != root {
+		t.Fatalf("without a ceiling = %q, want the enclosing repository %q", got, root)
+	}
+	if got := cursorProjectRootWithin(workDir, ceiling); got != workDir {
+		t.Fatalf("with the ceiling below the .git = %q, want the workdir %q", got, workDir)
+	}
+
+	repo := filepath.Join(ceiling, "task")
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir task .git: %v", err)
+	}
+	if got := cursorProjectRootWithin(workDir, ceiling); got != repo {
+		t.Fatalf("with a repository below the ceiling = %q, want %q", got, repo)
+	}
+}

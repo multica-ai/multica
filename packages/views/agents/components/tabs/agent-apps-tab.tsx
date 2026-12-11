@@ -216,7 +216,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
                         <Radio.Root
                           key={value}
                           value={value}
-                          className="inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-3px)] border border-transparent px-1.5 py-0.5 text-caption font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,border-color,box-shadow] hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring data-disabled:pointer-events-none data-disabled:opacity-50 data-checked:bg-background data-checked:text-foreground data-checked:shadow-sm dark:data-checked:bg-input/60"
+                          className="inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-3px)] border border-transparent px-1.5 py-0.5 text-caption font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,border-color,box-shadow] hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring data-disabled:pointer-events-none data-disabled:opacity-50 data-checked:bg-background data-checked:text-foreground data-checked:shadow-surface dark:data-checked:bg-input/60"
                           disabled={value === "team" && !canUseTeam}
                           title={!canManageTeam && value === "team" ? t(($) => $.tab_body.connected_apps.team_admin_only) : undefined}
                         >
@@ -290,7 +290,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
 
       {update.isPending && (
         <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
-          <Loader2 className="size-3 animate-spin" />
+          <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
         </p>
       )}
     </div>

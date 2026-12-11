@@ -1,0 +1,234 @@
+---
+title: Contribuindo
+description: Configure um ambiente local de desenvolvimento do Multica, execute testes e envie alterações seguindo as convenções do repositório.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+O Multica é um monorepo pnpm com backend em Go. A forma mais simples de começar localmente é rodar `make dev`; ele prepara o ambiente, o banco de dados e as migrações para o checkout atual e, em seguida, inicia Web e API.
+
+## Requisitos
+
+- Node.js 22
+- pnpm 10.28.2
+- Go 1.26.9
+- Docker Engine ou Docker Desktop
+- Git e Make
+
+Considere o `package.json` da raiz, o `server/go.mod` e os workflows de CI como fonte de verdade para as versões.
+
+## Primeira execução
+
+```bash
+git clone https://github.com/multica-ai/multica.git
+cd multica
+make dev
+```
+
+O checkout principal usa `.env`. Se o arquivo não existir, `make dev` o cria a partir de `.env.example`, inicia a instância compartilhada do PostgreSQL, instala as dependências, executa as migrações e inicia a API e a Web.
+
+Endereços padrão:
+
+```text
+Web: http://localhost:3000
+API: http://localhost:8080
+```
+
+O código fixo de verificação local vem da configuração de desenvolvimento. Não use um `.env` local em uma implantação exposta à internet.
+
+## Desenvolvendo em uma worktree
+
+O repositório permite executar o checkout principal e várias worktrees ao mesmo tempo. Eles compartilham o mesmo contêiner PostgreSQL, mas usam bancos de dados e portas separados.
+
+```bash
+git worktree add ../multica-feature -b feat/my-change main
+cd ../multica-feature
+make setup-worktree
+make start-worktree
+```
+
+`make setup-worktree` gera o arquivo `.env.worktree`; o nome do banco de dados e as portas são derivados do caminho. Para iniciar novamente:
+
+```bash
+make start-worktree
+```
+
+Para parar a Web e a API da worktree atual:
+
+```bash
+make stop-worktree
+```
+
+Você também pode rodar `make dev` diretamente. O script detecta uma worktree por meio do arquivo `.git` e seleciona `.env.worktree`.
+
+<Callout type="info">
+Worktrees diferentes compartilham o contêiner PostgreSQL, não o banco de dados. Não inicie um novo projeto Compose para cada worktree. Verifique primeiro `POSTGRES_DB`, `PORT` e `FRONTEND_PORT` em `.env.worktree`.
+</Callout>
+
+## Comandos comuns
+
+### Fluxo completo
+
+```bash
+make up               # Inicia o ambiente deste checkout (C=api,collab,web,daemon,desktop)
+make status           # Mostra o que está em execução e comprova que pertence a este ambiente
+make list             # Lista todos os ambientes nesta máquina
+make down             # Para os processos e mantém o banco de dados
+make down C=daemon    # Para apenas os componentes listados
+make destroy          # Para os processos, remove o banco de dados e libera o slot
+make gc               # Recolhe ambientes expirados ou sem diretório
+make dev              # Prepara e inicia o checkout atual em primeiro plano
+make check            # Executa o fluxo completo de verificação local
+make build            # Compila os binários do servidor, da CLI e do migrate
+```
+
+`make up` trata um ambiente como um objeto nomeado: ele aloca as portas da API, da Web e do renderer do Desktop, o nome do banco de dados e o perfil da CLI sob um lock e os registra em `~/.multica/dev/`, para que dois checkouts não caiam no mesmo slot sem que um deles seja avisado. Ele verifica o banco de dados via `DATABASE_URL` e o backend via `GET /health`, que informa `pid`, `commit` e `started_at` — um 200 isolado também poderia vir de um processo remanescente na mesma porta. `make destroy` remove o banco de dados, o perfil da CLI, os workspaces do daemon, o `userData` do Desktop e a entrada do registro; uma exclusão que falhe mantém a entrada no registro para nova tentativa. Ambientes temporários são coletados em regime de melhor esforço no próximo `make up` após o vencimento do seu TTL.
+
+### Frontend
+
+```bash
+pnpm install
+pnpm dev:web
+pnpm dev:desktop
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm test
+```
+
+Os comandos da raiz excluem o Mobile por padrão. O Mobile possui scripts e CI separados; leia `apps/mobile/AGENTS.md` antes de alterá-lo.
+
+### Backend
+
+```bash
+make server
+make daemon
+make test
+make migrate-up
+make migrate-down
+make sqlc
+```
+
+`make test` prepara e migra o banco de dados antes de executar os testes em Go. Em uma worktree sem `.env`, o `make` seleciona `.env.worktree` automaticamente; você também pode selecioná-lo explicitamente com `make test ENV_FILE=.env.worktree`.
+
+Antes de rodar `make test`, `make check` ou `make check-worktree`, pare qualquer API de desenvolvimento que esteja usando o mesmo banco de dados para que seus workers em segundo plano não capturem jobs de teste. Use o comando de parada correspondente à forma como você a iniciou:
+
+- `make up` → `make down C=api`.
+- `make start` / `make dev` → `make stop`; `make start-worktree` → `make stop-worktree`.
+- `make server` → pressione Ctrl-C no terminal em que está rodando.
+
+Para executar um comando da CLI a partir do código-fonte:
+
+```bash
+make cli ARGS="issue list"
+```
+
+Para renovar um ambiente que ainda está registrado, incluindo um que já expirou, execute `make up ARGS="--ttl 48"` no checkout correspondente. Isso preserva os dados e define um novo TTL de 48 horas.
+
+## Alterando recursos do frontend
+
+Posicione recursos necessários tanto na Web quanto no Desktop de acordo com a responsabilidade:
+
+1. Coloque tipos de API, queries, mutations e lógica independente de plataforma em `packages/core/`.
+2. Coloque componentes base de UI em `packages/ui/`; esse pacote não deve depender de código de negócios.
+3. Coloque páginas e componentes de negócios em `packages/views/`.
+4. Mantenha adaptadores de Next.js, Electron e roteamento no aplicativo correspondente.
+5. Conecte páginas compartilhadas tanto na Web quanto no Desktop.
+
+O TanStack Query gerencia dados do servidor. O Zustand gerencia estado do cliente, como filtros, rascunhos e layout. Consulte [Arquitetura do projeto](/developers/architecture) e o `AGENTS.md` da raiz para a fronteira exata.
+
+Ao adicionar ou alterar uma API, atualize o schema zod em `packages/core/api/` e adicione testes de parsing para campos ausentes, valores de enum desconhecidos e dados malformados.
+
+## Alterando o banco de dados
+
+As migrações ficam em `server/migrations/` e as consultas ficam em `server/pkg/db/queries/`.
+
+1. Use o próximo prefixo numérico disponível e crie tanto `.up.sql` quanto `.down.sql`.
+2. Não adicione chaves estrangeiras no banco de dados, exclusões em cascata nem atualizações em cascata. Aplique relacionamentos e limpeza na camada de aplicação.
+3. Todo novo índice deve usar `CREATE INDEX CONCURRENTLY` ou `CREATE UNIQUE INDEX CONCURRENTLY`.
+4. Coloque cada índice concorrente em um arquivo de migração contendo apenas essa instrução.
+5. Execute `make sqlc` após alterar consultas e faça commit das alterações geradas em `server/pkg/db/generated/`.
+6. Não edite diretamente arquivos gerados pelo sqlc.
+
+Use uma transação de aplicação na camada de serviço quando múltiplas escritas precisarem ter sucesso ou ser revertidas juntas.
+
+## Localização dos testes
+
+| Alteração | Local dos testes |
+| --- | --- |
+| Lógica de negócios compartilhada, queries, stores | `packages/core/*.test.ts` |
+| Páginas e componentes compartilhados | `packages/views/*.test.tsx` |
+| Integração de plataforma Web ou Desktop | Diretório `apps/*` correspondente |
+| Fluxos de ponta a ponta (E2E) | `e2e/*.spec.ts` |
+| Backend | `*_test.go` no pacote Go relevante |
+
+Execute primeiro a verificação mais próxima da alteração e depois amplie o escopo. Para alterações apenas na documentação (Docs):
+
+```bash
+pnpm --filter @multica/docs typecheck
+```
+
+Para alterações compartilhadas de frontend:
+
+```bash
+pnpm typecheck
+pnpm test
+```
+
+Para alterações de backend:
+
+```bash
+make test
+```
+
+Antes de enviar:
+
+```bash
+make check
+```
+
+`make check` executa checagem de tipos TypeScript e testes unitários, testes em Go e testes E2E com Playwright. A CI também executa build e lint conforme o escopo alterado e roda testes específicos de plataforma ou de instalador.
+
+## Resetando o banco de dados de desenvolvimento atual
+
+Quando precisar de dados limpos, resete o banco de dados indicado pelo **arquivo de ambiente do checkout atual**:
+
+```bash
+make stop
+make db-reset
+make start
+```
+
+`make db-reset` remove e recria o `POSTGRES_DB` atual e se recusa a conectar a um banco de dados remoto. Antes de executá-lo, verifique `.env` ou `.env.worktree` e confirme o banco de dados de destino.
+
+## Abrindo uma issue no GitHub
+
+- **[Solicitação de recurso](https://github.com/multica-ai/multica/blob/main/.github/ISSUE_TEMPLATE/feature_request.yml)**: explique o **Problema** (`Problem`) e o **Objetivo** (`Goal`). Uma **Proposta** (`Proposal`) em alto nível, **Alternativas** (`Alternatives`) e **Capturas de tela** (`Screenshots`) são opcionais; você pode levantar um problema sem desenhar a solução.
+- **[Relato de bug](https://github.com/multica-ai/multica/blob/main/.github/ISSUE_TEMPLATE/bug_report.yml)**: descreva o **Problema** (`Problem`), o **Comportamento esperado** (`Expected behavior`) e os **Passos para reproduzir** (`Steps to reproduce`). Se for intermitente, explique o que você tentou e com que frequência acontece. Capturas de tela, logs e detalhes do ambiente são opcionais.
+
+Selecione a área afetada para que possamos encaminhar o relato. Relatos de bug também pedem o tipo de implantação. Capturas de tela são opcionais para issues; a regra obrigatória de capturas de tela para PRs de interface ou interação não se aplica a relatos de issues.
+
+## Antes de enviar
+
+- Leia o `AGENTS.md` da raiz e as instruções aninhadas relevantes.
+- Altere apenas o escopo exigido pela demanda.
+- Escreva comentários de código em inglês.
+- Não faça commit de `.env`, tokens, artefatos de build nem caminhos locais.
+- Use conventional commits como `feat(scope)`, `fix(scope)` ou `docs`.
+
+### Requisitos de pull request
+
+Use o [template de PR](https://github.com/multica-ai/multica/blob/main/.github/PULL_REQUEST_TEMPLATE.md) e siga os [requisitos de contribuição](https://github.com/multica-ai/multica/blob/main/CONTRIBUTING.md#pull-request-requirements):
+
+1. **Problema**: descreva o problema concreto, quem é afetado e por que isso importa.
+2. **Objetivo**: declare o resultado esperado da alteração.
+3. **Proposta**: explique o design em alto nível e por que ele atinge o objetivo. Deixe compreensível para um leitor sem muito contexto do projeto. Mantenha detalhes de implementação no mínimo.
+4. **Alternativas (opcional)**: quando útil, descreva brevemente outras abordagens e por que você não as escolheu.
+5. **Capturas de tela**: para alterações de interface ou interação, anexe capturas de tela ou uma gravação de tela do aplicativo em execução mostrando as telas e os estados afetados. Comparações de antes e depois são fortemente preferidas; para uma tela nova, mostre o estado final. Se não houver impacto de interface ou interação, escreva "N/A" e explique o motivo.
+
+**PRs de interface ou interação sem capturas de tela ou gravação são rejeitados por padrão.** Os revisores devem solicitar alterações ou fechar o PR até que uma seja fornecida. Declarações ausentes de problema, objetivo ou proposta em alto nível também tornam o PR impróprio para revisão.
+
+## Próximos passos
+
+- [Convenções de desenvolvimento](/developers/conventions) — Contratos do repositório para nomenclatura, terminologia e textos em chinês.
+- [Arquitetura do projeto](/developers/architecture) — Camadas, pacotes compartilhados e o fluxo de código de uma execução.

@@ -424,15 +424,39 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 		if !locked {
 			if opts.ResumeSessionID != "" {
-				return piSessionBusyResult(label, sessionPath), nil
+				return piResumeFailureSession(Result{
+					Status:                  "failed",
+					Error:                   fmt.Sprintf("%s session file %q is already in use by another execution", label, sessionPath),
+					ResumeRejectedTransient: true,
+				}), nil
 			}
 			return nil, fmt.Errorf("%s session file %q is already in use", label, sessionPath)
 		}
 	}
 
+	var replacementLock *os.File
+	releaseSession := func() {
+		releasePiSessionFileLock(replacementLock)
+		replacementLock = nil
+		releasePiSessionFileLock(sessionLock)
+		sessionLock = nil
+	}
+	if label == "pi" && b.cfg.BuiltinRuntime && opts.ResumeSessionID != "" && opts.RelocatePiSessionCwd {
+		replacementLock, err = relocatePiSessionCwd(sessionPath, opts.Cwd)
+		if err != nil {
+			releaseSession()
+			// Relocation failed before launch, so the daemon can retry without the transcript.
+			return piResumeFailureSession(Result{
+				Status:         "failed",
+				Error:          fmt.Sprintf("pi session working directory: %v", err),
+				ResumeRejected: true,
+			}), nil
+		}
+	}
+
 	extensionPath, err := b.preparePiMcpExtension(opts.McpConfig)
 	if err != nil {
-		releasePiSessionFileLock(sessionLock)
+		releaseSession()
 		return nil, fmt.Errorf("%s mcp extension: %w", label, err)
 	}
 	// Execute owns the temp extension until the process is running. The
@@ -480,7 +504,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		releasePiSessionFileLock(sessionLock)
+		releaseSession()
 		cancelProcess()
 		cancel()
 		return nil, fmt.Errorf("%s stdout pipe: %w", label, err)
@@ -493,7 +517,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		closePiReadPipe(stdout)
-		releasePiSessionFileLock(sessionLock)
+		releaseSession()
 		cancelProcess()
 		cancel()
 		return nil, fmt.Errorf("%s stdin pipe: %w", label, err)
@@ -514,7 +538,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	if err != nil {
 		closeStdin()
 		closePiReadPipe(stdout)
-		releasePiSessionFileLock(sessionLock)
+		releaseSession()
 		cancelProcess()
 		cancel()
 		return nil, fmt.Errorf("%s stderr pipe: %w", label, err)
@@ -525,7 +549,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		closeStdin()
 		closePiReadPipe(stdout)
 		closePiReadPipe(stderrRead)
-		releasePiSessionFileLock(sessionLock)
+		releaseSession()
 		cancelProcess()
 		cancel()
 		return nil, fmt.Errorf("start %s: %w", label, err)
@@ -604,7 +628,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			defer supplements.stop()
 		}
 		defer removePiMcpExtension(extensionPath)
-		defer func() { releasePiSessionFileLock(sessionLock) }()
+		defer releaseSession()
 		defer cancelProcess()
 		defer cancel()
 		defer close(msgCh)
@@ -614,6 +638,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		var output strings.Builder
 		finalStatus := "completed"
 		var finalError string
+		// Track the latest explicit stop reason without arming the error guard:
+		// Pi and OMP may compact and continue after a truncated turn.
+		var lastStopReason string
 		usage := make(map[string]TokenUsage)
 
 		// Pi message_update events can be large (they embed the full message
@@ -666,6 +693,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			case "turn_start":
 				output.Reset()
 				textBuffer.Reset()
+				lastStopReason = ""
+
+			case "auto_retry_start":
+				lastStopReason = ""
 
 			case "message_update":
 				if evt.AssistantMessageEvent == nil {
@@ -707,6 +738,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				if msg == nil {
 					continue
 				}
+				// Each turn_end describes the latest turn, so an omitted stop
+				// reason must not inherit an earlier truncated turn's.
+				lastStopReason = msg.StopReason
 				if msg.Usage != nil {
 					model := msg.Model
 					if model == "" {
@@ -746,7 +780,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				// print mode still exits 0. Record it like a turn_end error, so
 				// an automatic retry or a later successful turn still clears it.
 				msg := lastPiAssistantMessage(evt.Messages)
-				if msg == nil || msg.StopReason != "error" {
+				if msg == nil {
+					continue
+				}
+				if msg.StopReason != "" {
+					lastStopReason = msg.StopReason
+				}
+				if msg.StopReason != "error" {
 					continue
 				}
 				runError := msg.ErrorMessage
@@ -766,6 +806,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			case "auto_retry_end":
 				if evt.Success {
 					turnErrors.clear()
+					lastStopReason = ""
 				} else if finalStatus == "completed" {
 					finalStatus = "failed"
 					if evt.FinalError != "" {
@@ -900,6 +941,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			// this the run reports success with no output.
 			finalStatus = "failed"
 			finalError = lastTurnError
+		} else if lastStopReason == "length" && finalStatus == "completed" {
+			authoritativeTerminal = true
+			finalStatus = "failed"
+			finalError = label + " response was cut off at the model's output length limit"
 		} else if runCtx.Err() == nil {
 			authoritativeTerminal = true
 		}
@@ -930,8 +975,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// a follow-up run. The result channel is buffered, so relying on a defer
 		// would let the receiver race ahead and spuriously treat the session as
 		// still busy after Pi had already exited.
-		releasePiSessionFileLock(sessionLock)
-		sessionLock = nil
+		releaseSession()
 		resCh <- Result{
 			Status:     finalStatus,
 			Output:     output.String(),
@@ -960,15 +1004,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	return session, nil
 }
 
-func piSessionBusyResult(label, sessionPath string) *Session {
+func piResumeFailureSession(result Result) *Session {
 	msgCh := make(chan Message)
 	close(msgCh)
 	resCh := make(chan Result, 1)
-	resCh <- Result{
-		Status:                  "failed",
-		Error:                   fmt.Sprintf("%s session file %q is already in use by another execution", label, sessionPath),
-		ResumeRejectedTransient: true,
-	}
+	resCh <- result
 	close(resCh)
 	return &Session{Messages: msgCh, Result: resCh}
 }

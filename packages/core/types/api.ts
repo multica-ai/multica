@@ -214,8 +214,7 @@ export interface ListIssuesParams {
   assignee_ids?: string[];
   /**
    * Narrow to issues assigned to the given actor kinds (member / agent /
-   * squad). Same semantics as `ListGroupedIssuesParams.assignee_types` —
-   * powers the workspace Members/Agents tabs server-side.
+   * squad) — powers the workspace Members/Agents tabs server-side.
    */
   assignee_types?: IssueAssigneeType[];
   creator_id?: string;
@@ -281,62 +280,8 @@ export interface IssueActorRef {
   id: string;
 }
 
-export interface ListGroupedIssuesParams {
-  group_by: "assignee";
-  limit?: number;
-  offset?: number;
-  workspace_id?: string;
-  statuses?: IssueStatus[];
-  priorities?: IssuePriority[];
-  assignee_types?: IssueAssigneeType[];
-  assignee_id?: string;
-  assignee_ids?: string[];
-  creator_id?: string;
-  created_by_user_id?: string;
-  project_id?: string;
-  /** See `ListIssuesParams.involves_user_id` — same semantics. */
-  involves_user_id?: string;
-  /** JSONB containment filter on `issue.metadata`. AND across keys. */
-  metadata?: IssueMetadata;
-  /** Custom-property filter: definition id → accepted values (option ids or
-   *  "true"/"false" for checkbox; a plain string is exact equality, an
-   *  operator object narrows it). OR within a definition, AND across. */
-  properties?: Record<string, PropertyFilterValue[]>;
-  assignee_filters?: IssueActorRef[];
-  include_no_assignee?: boolean;
-  creator_filters?: IssueActorRef[];
-  project_ids?: string[];
-  include_no_project?: boolean;
-  label_ids?: string[];
-  group_assignee_type?: IssueAssigneeType | "none";
-  group_assignee_id?: string;
-  date_field?: "created_at" | "updated_at";
-  date_start?: string;
-  date_end?: string;
-  sort_by?:
-    | "position"
-    | "status"
-    | "priority"
-    | "title"
-    | "created_at"
-    | "updated_at"
-    | "last_activity"
-    | "start_date"
-    | "due_date"
-    | `property:${string}`;
-  sort_direction?: "asc" | "desc";
-}
-
 /** Raw backend response shape for `GET /api/issues`. */
 export interface ListIssuesResponse {
-  issues: Issue[];
-  total: number;
-}
-
-export interface IssueAssigneeGroup {
-  id: string;
-  assignee_type: IssueAssigneeType | null;
-  assignee_id: string | null;
   issues: Issue[];
   total: number;
 }
@@ -710,6 +655,10 @@ export interface UpdateMeRequest {
   profile_description?: string;
   /** IANA tz to pin; "" clears back to browser-tz; undefined leaves untouched. */
   timezone?: string;
+  /** Optional Git co-author display name; "" clears to null; undefined leaves untouched. */
+  git_name?: string;
+  /** Optional Git co-author email; "" clears to null; undefined leaves untouched. */
+  git_email?: string;
 }
 
 export interface CreateMemberRequest {
@@ -726,10 +675,16 @@ export interface UpdateMemberRequest {
 }
 
 // Personal Access Tokens
+export type PersonalAccessTokenScope = "full" | "mcp:read" | "mcp:write";
+
 export interface PersonalAccessToken {
   id: string;
   name: string;
   token_prefix: string;
+  scopes?: PersonalAccessTokenScope[];
+  workspace_id?: string | null;
+  workspace_slug?: string | null;
+  workspace_name?: string | null;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;
@@ -738,10 +693,96 @@ export interface PersonalAccessToken {
 export interface CreatePersonalAccessTokenRequest {
   name: string;
   expires_in_days?: number;
+  scopes?: PersonalAccessTokenScope[];
+  workspace_id?: string | null;
 }
 
 export interface CreatePersonalAccessTokenResponse extends PersonalAccessToken {
   token: string;
+}
+
+// Public MCP OAuth 2.1
+export interface McpOAuthClientInfo {
+  client_id: string;
+  client_name: string;
+  client_uri: string;
+  redirect_uri: string;
+  redirect_host: string;
+  locked_workspace_slug: string;
+  requested_scopes: PersonalAccessTokenScope[];
+}
+
+export interface AuthorizeMcpOAuthRequest {
+  client_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  code_challenge_method: string;
+  state?: string;
+  workspace_id: string;
+  access: "rw" | "ro";
+  resource?: string;
+}
+
+export interface AuthorizeMcpOAuthResponse {
+  redirect_to: string;
+}
+
+export interface McpOAuthGrant {
+  id: string;
+  client_id: string;
+  client_name: string;
+  workspace_id: string;
+  workspace_name: string;
+  workspace_slug: string;
+  scopes: PersonalAccessTokenScope[];
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export type McpCallActionKind = "read" | "write";
+export type McpCallStatus = "ok" | "error" | "denied";
+
+export interface McpCallLog {
+  id: string;
+  workspace_id?: string | null;
+  user_id: string;
+  user_name?: string;
+  auth_type: "pat" | "oauth" | string;
+  token_id?: string | null;
+  grant_id?: string | null;
+  token_name: string;
+  token_prefix: string;
+  client_name: string;
+  tool_name: string;
+  action_kind: McpCallActionKind;
+  status: McpCallStatus;
+  error_message?: string;
+  duration_ms: number;
+  target_type?: string;
+  target_id?: string;
+  issue_id?: string | null;
+  issue_identifier?: string;
+  summary?: string;
+  idempotency_key?: string;
+  created_at: string;
+}
+
+export interface ListMcpCallLogsParams {
+  scope?: "me" | "workspace";
+  action?: "all" | "read" | "write";
+  status?: "all" | "ok" | "failed" | "error" | "denied";
+  client?: string;
+  comment_id?: string;
+  before?: string;
+  limit?: number;
+}
+
+export interface ListMcpCallLogsResponse {
+  logs: McpCallLog[];
+  clients: string[];
+  has_more: boolean;
+  next_cursor?: string;
+  can_view_workspace?: boolean;
 }
 
 // Pagination
