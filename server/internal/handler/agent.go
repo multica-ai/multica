@@ -470,6 +470,9 @@ type AgentTaskResponse struct {
 	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
 	Agent              *TaskAgentData           `json:"agent,omitempty"`
 	ConnectedApps      []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
+	// AppsGatewayToken is minted at claim time only when a connected CLI app
+	// (Provider == "multica_cli") needs a daemon-managed local auth sidecar.
+	AppsGatewayToken   string                   `json:"apps_gateway_token,omitempty"`
 	Repos              []RepoData               `json:"repos,omitempty"`
 	ProjectID          string                   `json:"project_id,omitempty"`          // issue's project, when present
 	ProjectTitle       string                   `json:"project_title,omitempty"`       // for surfacing in agent context
