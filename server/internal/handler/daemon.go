@@ -25,6 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -3414,6 +3415,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				slog.Warn("daemon claim: authorize apps gateway overlay failed", "task_id", uuidToString(task.ID), "error", err)
 			} else {
 				overlay = authorized
+			}
+			for _, app := range resp.ConnectedApps {
+				if app.Provider == connectedapps.CLIProvider && app.AccountStatus == "connected" {
+					if tok, err := h.ConnectedApps.MintTaskToken(task.ID); err == nil {
+						resp.AppsGatewayToken = tok
+					}
+					break
+				}
 			}
 		}
 		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
