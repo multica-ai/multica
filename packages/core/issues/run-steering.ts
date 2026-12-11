@@ -75,12 +75,17 @@ export function isSteerableTask(task: AgentTask): boolean {
     && task.can_supplement === true;
 }
 
-export function agentRunState(tasks: readonly AgentTask[], agentId: string): AgentRunState {
+export function agentRunState(
+  tasks: readonly AgentTask[],
+  agentId: string,
+  taskFilter?: (task: AgentTask) => boolean,
+): AgentRunState {
   // A running turn wins over a queued follow-up: it is what a message reaches now.
   let queued: AgentTask | undefined;
   let starting: AgentTask | undefined;
   for (const task of tasks) {
     if (task.agent_id !== agentId) continue;
+    if (taskFilter && !taskFilter(task)) continue;
     if (task.status === "running") return { kind: "running", task, steerable: isSteerableTask(task) };
     if (task.status === "dispatched" || task.status === "waiting_local_directory") starting ??= task;
     else if (task.status === "queued" || task.status === "deferred") queued ??= task;

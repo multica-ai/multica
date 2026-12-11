@@ -3909,6 +3909,22 @@ func (s *TaskService) broadcastChatCancelFinalized(ctx context.Context, task db.
 	})
 }
 
+type threadConcurrencyContextKey struct{}
+
+// WithThreadConcurrency enables per-(issue, agent, comment_thread_id) claim
+// serialization when the claiming daemon advertises
+// protocol.DaemonCapabilityThreadConcurrencyV1 (MUL-11008). Without it,
+// ClaimAgentTask retains legacy per-(issue, agent) serialization so older
+// daemons never collide on shared session stores or workdirs.
+func WithThreadConcurrency(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, threadConcurrencyContextKey{}, enabled)
+}
+
+func threadConcurrencyEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(threadConcurrencyContextKey{}).(bool)
+	return enabled
+}
+
 // ClaimTask atomically claims the next queued task for an agent on its current
 // runtime, respecting max_concurrent_tasks.
 func (s *TaskService) ClaimTask(ctx context.Context, agentID pgtype.UUID) (*db.AgentTaskQueue, error) {
@@ -4014,9 +4030,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		t0 = time.Now()
 		reclaimCheckAfter = t0.Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
 		task, err := qtx.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
-			AgentID:          agentID,
-			RuntimeID:        claimRuntimeID,
-			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
+			AgentID:                agentID,
+			RuntimeID:              claimRuntimeID,
+			PrepareLeaseSecs:       prepareLeaseDuration.Seconds(),
+			AllowThreadConcurrency: threadConcurrencyEnabled(ctx),
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {

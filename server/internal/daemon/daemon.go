@@ -7886,11 +7886,12 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		return "", false
 	}
 	var marker struct {
-		ManagedBy     string `json:"managed_by"`
-		AgentID       string `json:"agent_id"`
-		IssueID       string `json:"issue_id"`
-		ChatSessionID string `json:"chat_session_id"`
-		DocID         string `json:"doc_id"`
+		ManagedBy       string `json:"managed_by"`
+		AgentID         string `json:"agent_id"`
+		IssueID         string `json:"issue_id"`
+		CommentThreadID string `json:"comment_thread_id"`
+		ChatSessionID   string `json:"chat_session_id"`
+		DocID           string `json:"doc_id"`
 	}
 	if json.Unmarshal(data, &marker) != nil {
 		return "", false
@@ -7900,6 +7901,15 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	}
 	if task.IssueID != "" {
 		if prov.IssueID != task.IssueID || marker.IssueID != task.IssueID {
+			return "", false
+		}
+		// Enforce thread-lane isolation on envs created with thread-scoping
+		// (MUL-11008) while preserving reuse of pre-upgrade envs whose
+		// PriorWorkDir the server explicitly matched to this lane.
+		if (prov.ThreadScoped || prov.CommentThreadID != "") && prov.CommentThreadID != task.CommentThreadID {
+			return "", false
+		}
+		if marker.CommentThreadID != "" && marker.CommentThreadID != task.CommentThreadID {
 			return "", false
 		}
 		return workdir, true
@@ -8843,6 +8853,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// via `multica repo checkout <url>`.
 	taskCtx := execenv.TaskContextForEnv{
 		IssueID:             task.IssueID,
+		CommentThreadID:     task.CommentThreadID,
 		TriggerCommentID:    task.TriggerCommentID,
 		TriggerThreadID:     task.TriggerThreadID,
 		CommentReplyTargets: commentReplyThreads(task),

@@ -33,6 +33,17 @@ describe("agentRunState", () => {
     expect(agentRunState([task({ status: "deferred" })], "agent").kind).toBe("queued");
     expect(agentRunState([task({ status: "completed" }), task({ agent_id: "other" })], "agent").kind).toBe("idle");
   });
+
+  it("scopes running state by thread lane when taskFilter is provided", () => {
+    const threadA = task({ id: "run-a", comment_thread_id: "thread-a", supplement_capability: TASK_SUPPLEMENT_CAPABILITY, can_supplement: true });
+    const threadB = task({ id: "run-b", comment_thread_id: "thread-b", supplement_capability: TASK_SUPPLEMENT_CAPABILITY, can_supplement: true });
+    expect(agentRunState([threadA, threadB], "agent", (t) => t.comment_thread_id === "thread-b"))
+      .toEqual({ kind: "running", task: threadB, steerable: true });
+    expect(agentRunState([threadA, threadB], "agent", (t) => t.comment_thread_id === "thread-c"))
+      .toEqual({ kind: "idle" });
+    expect(agentRunState([threadA, threadB], "agent", (t) => !t.comment_thread_id && !t.trigger_comment_id))
+      .toEqual({ kind: "idle" });
+  });
 });
 
 describe("commentSupplementReceipts", () => {

@@ -67,10 +67,15 @@ interface CommentInputProps {
   annotationComposer?: AnnotationComposerSlot;
 }
 
-// A top-level comment belongs to no thread, so it takes a running turn by
-// default only when that turn has no thread of its own (an assignment run).
+// A top-level comment starts a new thread lane (MUL-11008), so it only shares
+// steer/restart state with an assignment-level run (no thread of its own).
+// Active runs in existing comment threads run concurrently and are not blocked.
+function isTopLevelLaneTask(task: AgentTask): boolean {
+  return !task.comment_thread_id && !task.trigger_comment_id;
+}
+
 function steerTopLevelByDefault(task: AgentTask): boolean {
-  return !task.trigger_comment_id;
+  return isTopLevelLaneTask(task);
 }
 
 function CommentInput({
@@ -122,6 +127,7 @@ function CommentInput({
     agents: triggerPreview.agents,
     allowSteer: true,
     steerByDefault: steerTopLevelByDefault,
+    taskFilter: isTopLevelLaneTask,
     resetKey: issueId,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);

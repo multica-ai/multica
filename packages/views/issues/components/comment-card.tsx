@@ -1400,11 +1400,20 @@ function CommentCardImpl({
   const isReplyTargetMissing = (id: string) => id !== entry.id
     && !replies.some((r) => r.id === id && !isDeletedComment(r));
   const replyTargetMissing = !!replyTarget && isReplyTargetMissing(replyTargetId);
-  // A reply here goes into the running turn of a run that belongs to this
-  // thread by default; another thread's turn is only reached by choice.
+  // A reply here belongs to this thread's execution lane (MUL-11008): match
+  // by comment_thread_id when the server sends it, falling back to the
+  // projected thread runs for older servers so parallel threads for the same
+  // agent never hijack each other's steer/restart controls.
+  const matchesThreadTask = useCallback(
+    (task: AgentTask) =>
+      task.comment_thread_id
+        ? task.comment_thread_id === entry.id
+        : runs.some((run) => run.task.id === task.id),
+    [entry.id, runs],
+  );
   const steerThreadRunByDefault = useCallback(
-    (task: AgentTask) => runs.some((run) => run.task.id === task.id),
-    [runs],
+    (task: AgentTask) => matchesThreadTask(task),
+    [matchesThreadTask],
   );
   const threadDraftKey = `reply:${issueId}:${entry.id}` as const;
   const threadAnnotations = useCommentDraftStore((s) => s.getAnnotations(threadDraftKey));
@@ -2049,6 +2058,7 @@ function CommentCardImpl({
                   draftKey={threadDraftKey}
                   onEditAnnotation={(id) => annotation.editAnnotation(id, true)}
                   steerByDefault={steerThreadRunByDefault}
+                  taskFilter={matchesThreadTask}
                   onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, attachments) => {
                     // The popup can save the first annotation and submit in the same event.
                     const targetId = useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId ?? entry.id;
