@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { captureEvent } from "@multica/core/analytics";
 import { Bot, Check, Minus, Server } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale } from "../i18n";
@@ -208,6 +209,16 @@ export function PricingPage() {
   const { t: dict, locale } = useLocale();
   const t = dict.pricing;
   const [period, setPeriod] = useState<BillingPeriod>("year");
+  const trackedRef = useRef(false);
+  useEffect(() => {
+    if (trackedRef.current) return;
+    trackedRef.current = true;
+    captureEvent("pricing_viewed", {
+      surface: "pricing_page",
+      locale,
+      trigger_source: "pricing_page",
+    });
+  }, [locale]);
   const offerEnds = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(
     new Date(`${LAUNCH_OFFER_ENDS}T00:00:00Z`),
   );
