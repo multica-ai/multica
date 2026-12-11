@@ -205,7 +205,7 @@ describe("Antigravity pools", () => {
       await screen.findByRole("meter", { name: "Weekly Limit · Gemini Models" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("meter", { name: "Five Hour Limit · Claude and GPT Models" }),
+      screen.getByRole("meter", { name: "Five Hour Limit · Claude and GPT models" }),
     ).toBeInTheDocument();
   });
 

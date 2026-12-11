@@ -1164,7 +1164,7 @@ export type RuntimeRateLimitWindowKind =
   | "weekly_opus"
   | "weekly_sonnet"
   // Antigravity meters two model pools separately: agy's "Gemini Models"
-  // and "Claude and GPT Models" (its `3p-` buckets).
+  // and "Claude and GPT models" (its `3p-` buckets).
   | "session_gemini"
   | "weekly_gemini"
   | "session_third_party"

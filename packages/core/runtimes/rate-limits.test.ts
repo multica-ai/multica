@@ -118,10 +118,11 @@ describe("runtimeReportsRateLimits", () => {
 
 describe("rateLimitPoolName", () => {
   it("uses the provider's pool name and falls back to agy's own", () => {
-    expect(rateLimitPoolName(session(1, { kind: "weekly_third_party", pool: "Claude and GPT models" }))).toBe(
-      "Claude and GPT models",
+    // A name agy might send later wins over the fallback.
+    expect(rateLimitPoolName(session(1, { kind: "weekly_third_party", pool: "Claude, GPT and Grok models" }))).toBe(
+      "Claude, GPT and Grok models",
     );
-    expect(rateLimitPoolName(session(1, { kind: "session_third_party", pool: "  " }))).toBe("Claude and GPT Models");
+    expect(rateLimitPoolName(session(1, { kind: "session_third_party", pool: "  " }))).toBe("Claude and GPT models");
     expect(rateLimitPoolName(session(1, { kind: "weekly_gemini" }))).toBe("Gemini Models");
   });
 
