@@ -130,6 +130,58 @@ func TestWatchTaskCancellation_PollIntervalFollowsTerminalHints(t *testing.T) {
 	})
 }
 
+// A hint consumed by a failed status request must not leave the cancellation
+// waiting for the hinted interval: the next base tick retries.
+func TestWatchTaskCancellation_FailedHintCheckRetriesOnBaseTick(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"cancelled"}`))
+	}))
+	t.Cleanup(srv.Close)
+	d := freshDaemon(srv.URL)
+	d.wsRPC = newWSRPCClient(wsRPCResponseGrace)
+	d.hintedCancelPollInterval = time.Hour
+	attachHintedWS(d, protocol.DaemonCapabilityTaskTerminalHintV1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cancelled := d.watchTaskCancellation(ctx, "task-1", 20*time.Millisecond, slog.Default())
+	d.taskTerminalSignals.notify("task-1")
+
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("cancellation waited for the hinted interval after a failed check (calls=%d)", calls.Load())
+	}
+}
+
+func TestHintedPollDue(t *testing.T) {
+	t.Parallel()
+
+	base, hinted := 5*time.Second, 60*time.Second
+	for _, tc := range []struct {
+		since time.Duration
+		want  bool
+	}{
+		{55 * time.Second, false},
+		// The twelfth base tick lands a hair under 60s after a check that
+		// started on a tick; it must still poll rather than slip to 65s.
+		{60*time.Second - time.Millisecond, true},
+		{60 * time.Second, true},
+	} {
+		if got := hintedPollDue(tc.since, base, hinted); got != tc.want {
+			t.Errorf("hintedPollDue(%v) = %v, want %v", tc.since, got, tc.want)
+		}
+	}
+}
+
 // The capability belongs to one connection: a reconnect starts without it, and
 // an ack from the previous connection cannot grant it.
 func TestWSRPCClient_TaskTerminalHintsFollowConnection(t *testing.T) {
@@ -213,7 +265,7 @@ func TestWaitTaskSupplementPoll(t *testing.T) {
 	}
 	waitAsync := func(d *Daemon, wakeup <-chan struct{}) <-chan bool {
 		done := make(chan bool, 1)
-		go func() { done <- d.waitTaskSupplementPoll(context.Background(), wakeup) }()
+		go func() { done <- d.waitTaskSupplementPoll(context.Background(), wakeup, nil) }()
 		return done
 	}
 

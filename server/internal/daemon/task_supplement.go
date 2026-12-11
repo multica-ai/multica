@@ -87,14 +87,16 @@ func waitTaskSupplement(ctx context.Context, wakeup <-chan struct{}, delay time.
 	}
 }
 
-// waitTaskSupplementPoll waits after an empty claim until a hint arrives or the
-// next claim is due. The server sends daemon:task_supplement_available for every
-// addition, so while a WebSocket is attached a tick only claims once the hinted
-// interval has passed. Ticks keep the base cadence, so when the connection
-// drops the loop is back on the base interval within one tick.
-func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup <-chan struct{}) bool {
+// waitTaskSupplementPoll waits after an empty claim until a hint or a WS
+// reconnect (reconcile) arrives, or the next claim is due. The server sends
+// daemon:task_supplement_available for every addition, so while a WebSocket is
+// attached a tick only claims once the hinted interval has passed. Ticks keep
+// the base cadence, so when the connection drops the loop is back on the base
+// interval within one tick.
+func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup, reconcile <-chan struct{}) bool {
 	idleSince := time.Now()
-	ticker := time.NewTicker(d.effectiveTaskSupplementPollInterval())
+	base := d.effectiveTaskSupplementPollInterval()
+	ticker := time.NewTicker(base)
 	defer ticker.Stop()
 	for {
 		select {
@@ -102,8 +104,10 @@ func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup <-chan struc
 			return false
 		case <-wakeup:
 			return true
+		case <-reconcile:
+			return true
 		case <-ticker.C:
-			if !d.wsRPC.connected() || time.Since(idleSince) >= d.effectiveHintedTaskSupplementPollInterval() {
+			if !d.wsRPC.connected() || hintedPollDue(time.Since(idleSince), base, d.effectiveHintedTaskSupplementPollInterval()) {
 				return true
 			}
 		}
@@ -204,6 +208,14 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 			continue
 		}
 
+		// Snapshot the reconcile broadcaster before claiming: a WS reconnect
+		// during or after this claim then ends the idle wait below (hints sent
+		// while the socket was down are lost), and one before it is covered
+		// by the claim itself.
+		var reconcileCh <-chan struct{}
+		if d.reconcile != nil {
+			reconcileCh = d.reconcile.notify()
+		}
 		claimCtx, cancelClaim := context.WithTimeout(ctx, 3*time.Second)
 		supplement, claimErr := d.client.ClaimTaskSupplement(claimCtx, taskID)
 		cancelClaim()
@@ -220,7 +232,7 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 				}
 				continue
 			}
-			if !d.waitTaskSupplementPoll(ctx, wakeup) {
+			if !d.waitTaskSupplementPoll(ctx, wakeup, reconcileCh) {
 				return
 			}
 			continue

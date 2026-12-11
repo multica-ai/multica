@@ -11,7 +11,15 @@ import (
 // live WebSocket. The hint is the delivery path; the poll only bounds the delay
 // when one hint is lost on a connection that still looks healthy. Without a
 // live connection both loops keep their short base interval.
-const defaultHintedTaskPollInterval = 30 * time.Second
+const defaultHintedTaskPollInterval = 60 * time.Second
+
+// hintedPollDue reports whether a base tick should poll while hints are live:
+// once the hinted interval has passed since the last answered poll. Half a
+// base tick of slack keeps request latency and tick jitter from pushing the
+// poll a whole tick past the hinted interval.
+func hintedPollDue(sinceLast, base, hinted time.Duration) bool {
+	return sinceLast >= hinted-base/2
+}
 
 // taskTerminalSignals routes daemon:task_terminal hints to every cancellation
 // watcher of one task. Unlike taskSupplementSignals, each watcher owns its own
