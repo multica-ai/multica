@@ -635,6 +635,7 @@
     "update_failed": "Failed to update issue",
     "link_copied": "Link copied",
     "title_link_copied": "Link copied with title",
+    "transcript_not_found": "This run's transcript could not be found on this issue",
     "link_copy_failed": "Failed to copy link",
     "workdir_path_copied": "Working directory path copied",
     "project_directory_path_copied": "Project directory path copied",

@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
+import { LinkedTranscriptDialog } from "./linked-transcript-dialog";
+import { parseTranscriptHash } from "../../common/task-transcript/transcript-link";
 
 interface IssueDetailRouteProps {
   /**
@@ -68,10 +70,15 @@ export function parseAppRequestHighlightHash(hash: string): string | undefined {
   return match?.[1];
 }
 
-function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: string } {
+function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: string; transcriptTaskId?: string } {
   const { hash } = useNavigation();
 
-  return { hash, commentId: parseCommentHighlightHash(hash), appRequestId: parseAppRequestHighlightHash(hash) };
+  return {
+    hash,
+    commentId: parseCommentHighlightHash(hash),
+    appRequestId: parseAppRequestHighlightHash(hash),
+    transcriptTaskId: parseTranscriptHash(hash),
+  };
 }
 
 /**
@@ -110,6 +117,21 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     const { paths, navigation } = latestNav.current;
     navigation.replace(paths.issueDetail(issueRef));
   }, [issueRef]);
+  // Closing a linked transcript drops the fragment, so a reload does not
+  // reopen it. A replace for the same reason as above. The dismissal is also
+  // kept here: on web a same-path replace that only drops the fragment is not
+  // guaranteed to re-render, and the dialog must close either way.
+  const [dismissedTranscriptId, setDismissedTranscriptId] = useState<string | null>(null);
+  const linkedTranscriptId = highlight.transcriptTaskId;
+  useEffect(() => {
+    if (!linkedTranscriptId) setDismissedTranscriptId(null);
+  }, [linkedTranscriptId]);
+  const onLinkedTranscriptClose = useCallback(() => {
+    setDismissedTranscriptId(linkedTranscriptId ?? null);
+    const { navigation } = latestNav.current;
+    const search = navigation.searchParams.toString();
+    navigation.replace(`${navigation.pathname}${search ? `?${search}` : ""}`);
+  }, [linkedTranscriptId]);
 
   if (loadFailed) {
     return <IssueLoadError showBackLink={!onDelete} onRetry={retry} isRetrying={isRetrying} />;
@@ -141,6 +163,14 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
         openDeliverable={deliverable}
         onDeliverableLinkDone={deliverable ? onDeliverableLinkDone : undefined}
       />
+      {landsHere && linkedTranscriptId && linkedTranscriptId !== dismissedTranscriptId ? (
+        <LinkedTranscriptDialog
+          key={linkedTranscriptId}
+          issueId={canonicalId}
+          taskId={linkedTranscriptId}
+          onClose={onLinkedTranscriptClose}
+        />
+      ) : null}
     </IssuePeekHost>
   );
 }

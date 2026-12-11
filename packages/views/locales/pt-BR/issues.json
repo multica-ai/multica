@@ -635,6 +635,7 @@
     "update_failed": "Falha ao atualizar a tarefa",
     "link_copied": "Link copiado",
     "title_link_copied": "Link copiado com título",
+    "transcript_not_found": "A transcrição desta execução não foi encontrada nesta tarefa",
     "link_copy_failed": "Falha ao copiar o link",
     "workdir_path_copied": "Caminho do diretório de trabalho copiado",
     "project_directory_path_copied": "Caminho do diretório do projeto copiado",
