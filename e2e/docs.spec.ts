@@ -1,12 +1,12 @@
 import { test, expect, type FileChooser, type Page } from "@playwright/test";
 // The spec passes with or without collab, and each covers a different save path:
-// - `make up` (API + collab + Web): docs edit live, the header says "Live",
+// - `make up` (API + collab + Web): docs edit live (`data-doc-mode="live"`),
 //   and collab stores the body. Reads pass `flush` so they see what was typed
 //   without waiting out collab's store debounce.
 // - `make up C=api,web` after `make down C=collab`: docs save through the API
-//   and the header says "Saved". A running collab stays wired to the API
-//   whatever `C=` says, so stop it first.
-// Tests read the mode from that status. The few that exist in one mode only
+//   (`data-doc-mode="solo"`, and the header says "Saved"). A running collab
+//   stays wired to the API whatever `C=` says, so stop it first.
+// Tests read the mode from `data-doc-mode`. The few that exist in one mode only
 // skip in the other and say why; run both setups to cover everything.
 import { TestApiClient } from "./fixtures";
 
@@ -14,9 +14,9 @@ type DocMode = "live" | "solo";
 
 /** Waits for the open doc to settle into a mode. The wait outlasts the page's 8s fallback to solo. */
 async function docMode(page: Page): Promise<DocMode> {
-  const status = page.getByRole("status").filter({ hasText: /^(Live|Saved)$/ });
-  await expect(status).toBeVisible({ timeout: 10_000 });
-  return (await status.textContent())?.trim() === "Live" ? "live" : "solo";
+  const doc = page.locator("[data-doc-mode]");
+  await expect(doc).toBeVisible({ timeout: 10_000 });
+  return (await doc.getAttribute("data-doc-mode")) === "live" ? "live" : "solo";
 }
 
 let api: TestApiClient;
