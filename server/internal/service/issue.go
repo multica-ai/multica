@@ -605,6 +605,21 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
+	// A card created already assigned to an agent needs its reviewer wired at the
+	// same moment its run starts, or it can be implemented, merged and still never
+	// reach review. Arming here, inside the create transaction, is what makes the
+	// card and its pair one commit: a half that fails to arm rolls the create back
+	// instead of leaving a card with one watcher and a success response. The caller
+	// gets the error, so its retry re-arms the same card rather than trusting a
+	// response that claimed the pair was written.
+	// The watcher is armed through the task service, so a service built without one
+	// — the same partial wiring publishIssueCreated skips its bus for — arms nothing.
+	if s.TaskService != nil {
+		if _, err := (&IssueWakeupService{Tasks: s.TaskService}).ArmContinuationReview(ctx, qtx, ContinuationReviewArmInput{Issue: issue}); err != nil {
+			return IssueCreateResult{}, fmt.Errorf("arm continuation review: %w", err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
 	}

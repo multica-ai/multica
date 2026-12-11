@@ -114,7 +114,7 @@ To see every wakeup in the workspace, open **Auto** in the app rail and switch t
 - When an issue is done or cancelled, its wakeups are all turned off and runs that have not started are withdrawn. Reopening the issue does not bring them back. You cannot create wakeups on a done or cancelled issue.
 - A waiting rule that reaches its **Wait up to** limit does what its **Then** setting says; a regular check stops at its end date.
 - A repeating rule pauses once it reaches its maximum number of triggers. Waiting rules are also paused when they trigger each other with other wakeups (the trigger chain passes through the rule a third time with no person in between), or when they fire more than 12 times in an hour. A paused rule stays off until someone turns it back on, and its count starts over.
-- An issue can have at most 32 wakeups turned on, and a workspace at most 1,000.
+- An issue can have at most 32 wakeups turned on, and a workspace at most 1,000. Rules the platform arms itself for continuation review are not counted in these limits.
 
 ## Wake the parent when sub-issues finish [#child-done]
 

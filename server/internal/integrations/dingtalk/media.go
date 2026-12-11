@@ -546,6 +546,14 @@ func (m *mediaResolver) fetchBytes(ctx context.Context, rawURL string, limit int
 		return nil, "", errMediaTooLarge
 	}
 	if len(data) == 0 {
+		// A download this resolver cut short can arrive as a 200 with an empty body
+		// instead of a transport error: the host returns as the request is abandoned,
+		// and its headers land before the client notices the deadline. That is the
+		// download failing, not an empty object — "the download was empty" would tell
+		// the sender their file was empty when this resolver stopped reading it.
+		if ctxErr := fetchCtx.Err(); ctxErr != nil {
+			return nil, "", fmt.Errorf("download media: %w", ctxErr)
+		}
 		return nil, "", errMediaEmpty
 	}
 	return data, stripContentTypeParams(resp.Header.Get("Content-Type")), nil
