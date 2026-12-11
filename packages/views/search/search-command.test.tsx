@@ -2197,5 +2197,66 @@ describe("SearchCommand", () => {
       expect(values.indexOf("doc:doc-1")).toBeLessThan(values.indexOf("project:proj-1"));
       expect(values.indexOf("project:proj-1")).toBeLessThan(values.indexOf("i-1"));
     });
+
+    it("keeps recent-visit doc boost intra-group without outranking equal-tier pages or context commands", async () => {
+      const user = userEvent.setup();
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          {
+            id: "doc-unvisited",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Issues archive",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-10T00:00:00Z",
+          },
+          {
+            id: "doc-visited",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Issues triage",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-09T00:00:00Z",
+          },
+        ],
+      });
+      useRecentVisitsStore.getState().recordVisit("ws-test", { type: "doc", id: "doc-visited" });
+
+      renderSearch();
+      // Both page:issues ("Issues") and doc:doc-visited ("Issues triage") are
+      // prefix matches (score 80): the +8 recent-visit boost must stay intra-group
+      // so the visited doc cannot leapfrog page:issues.
+      await user.type(input(), "issue");
+
+      await waitFor(() => {
+        const values = renderedValues();
+        expect(values).toContain("page:issues");
+        expect(values).toContain("doc:doc-visited");
+        expect(values).toContain("doc:doc-unvisited");
+      });
+
+      const values = renderedValues();
+      // Visited doc moves ahead of unvisited doc within the Docs group...
+      expect(values.indexOf("doc:doc-visited")).toBeLessThan(values.indexOf("doc:doc-unvisited"));
+      // ...but does not leak +8 across groups to outrank the exact/prefix-matched Pages group.
+      expect(values.indexOf("page:issues")).toBeLessThan(values.indexOf("doc:doc-visited"));
+    });
   });
 });

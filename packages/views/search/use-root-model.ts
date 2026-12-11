@@ -327,6 +327,9 @@ export function useRootModel(
       .reduce((max, project) => Math.max(max, projectScore(project, resultsQ)), 0);
 
     const people = scope === "all" || scope === "people";
+    // Keep each doc's raw match score intact for cross-group ranking so the
+    // local recent-visit bonus only reorders rows inside the Docs group and
+    // never lets a visited doc outrank equal-tier Context/Page/Actor/direct hits.
     const mergedDocs =
       scope === "all"
         ? mergeDocHits(
@@ -335,12 +338,12 @@ export function useRootModel(
             objects.docFolders,
             q,
             docSearch.query !== searching.trim(),
-          )
-            .map((hit) => ({
-              ...hit,
-              score: withRecentVisitBonus(hit.score, recentDocIds.has(hit.item.doc.id)),
-            }))
-            .sort((a, b) => b.score - a.score)
+          ).sort((a, b) => {
+            const boostedDiff =
+              withRecentVisitBonus(b.score, recentDocIds.has(b.item.doc.id)) -
+              withRecentVisitBonus(a.score, recentDocIds.has(a.item.doc.id));
+            return boostedDiff !== 0 ? boostedDiff : b.score - a.score;
+          })
         : [];
     const visibleObjects: ObjectHits = {
       agents: people ? objects.agents : [],
