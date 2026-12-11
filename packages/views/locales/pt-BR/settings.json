@@ -140,6 +140,16 @@
     "toast_saved": "Alterações salvas"
   },
   "preferences": {
+    "workspaces": {
+      "title": "Espaços de trabalho",
+      "hint": "Arraste dentro de cada grupo para reordenar. Fixe ou desafixe para mover entre os grupos.",
+      "pinned": "Fixados",
+      "other": "Outros espaços de trabalho",
+      "drag_handle": "Reordenar {{name}}",
+      "save_failed": "Não foi possível salvar as preferências de espaços de trabalho. Recarregue a página e tente novamente.",
+      "loading": "Carregando espaços de trabalho...",
+      "load_failed": "Não foi possível carregar os espaços de trabalho."
+    },
     "language": {
       "title": "Idioma",
       "english": "English",
