@@ -1737,6 +1737,8 @@
     "on_merge_to": "À la fusion → {{status}}"
   },
   "deliverables": {
+    "grid_view": "Grille",
+    "file_name": "Nom",
     "section_title": "Livrables",
     "view_all_one": "Voir le livrable",
     "view_all_other": "Voir les {{count}} livrables",

@@ -1737,6 +1737,8 @@
     "on_merge_to": "Ao mesclar → {{status}}"
   },
   "deliverables": {
+    "grid_view": "Grade",
+    "file_name": "Nome",
     "section_title": "Entregáveis",
     "view_all_one": "Ver {{count}} entregável",
     "view_all_other": "Ver todos os {{count}} entregáveis",

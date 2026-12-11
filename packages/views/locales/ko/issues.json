@@ -1672,6 +1672,8 @@
     "on_merge_to": "병합 후 → {{status}}"
   },
   "deliverables": {
+    "grid_view": "그리드",
+    "file_name": "이름",
     "section_title": "산출물",
     "view_all_other": "산출물 {{count}}개 모두 보기",
     "name_with_version": "{{name}}, 버전 {{version}}",

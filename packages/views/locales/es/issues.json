@@ -1730,6 +1730,8 @@
     "credits_count": "{{credits}} créditos de {{provider}}"
   },
   "deliverables": {
+    "grid_view": "Cuadrícula",
+    "file_name": "Nombre",
     "section_title": "Entregables",
     "view_all_one": "Ver {{count}} entregable",
     "view_all_other": "Ver todos los {{count}} entregables",
