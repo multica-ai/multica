@@ -395,3 +395,136 @@ func TestThreadScopedSessionAndSiblingQueries(t *testing.T) {
 	}
 	_ = pgtype.UUID{}
 }
+
+func TestClaimTasksForRuntimes_ThreadConcurrencyRoundRobin(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Burst of 3 distinct queued comment threads + 1 queued follow-up on an
+	// already-running thread for the same agent on one issue: a
+	// thread-concurrency-capable daemon claims all 3 distinct threads in ONE
+	// batch call while leaving the same-thread follow-up serialized in queued.
+	f := newClaimDecisionFixture(t, 6)
+	c0 := f.fx.Comment(t, f.issueID, "Running thread 0")
+	c0Reply := f.fx.Comment(t, f.issueID, "Running thread 0 follow-up", testutil.Cols{"parent_id": c0})
+	c1 := f.fx.Comment(t, f.issueID, "Burst thread 1")
+	c2 := f.fx.Comment(t, f.issueID, "Burst thread 2")
+	c3 := f.fx.Comment(t, f.issueID, "Burst thread 3")
+
+	f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f.runtimeID),
+		"issue_id":           f.issueID,
+		"status":             "running",
+		"trigger_comment_id": c0,
+	})
+	t0Followup := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f.runtimeID),
+		"issue_id":           f.issueID,
+		"status":             "queued",
+		"trigger_comment_id": c0Reply,
+	})
+	t1 := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f.runtimeID),
+		"issue_id":           f.issueID,
+		"status":             "queued",
+		"trigger_comment_id": c1,
+	})
+	t2 := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f.runtimeID),
+		"issue_id":           f.issueID,
+		"status":             "queued",
+		"trigger_comment_id": c2,
+	})
+	t3 := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f.runtimeID),
+		"issue_id":           f.issueID,
+		"status":             "queued",
+		"trigger_comment_id": c3,
+	})
+
+	claimed, _, err := f.svc.ClaimTasksForRuntimes(WithThreadConcurrency(ctx, true), []pgtype.UUID{f.runtimeID}, 10)
+	if err != nil {
+		t.Fatalf("batch claim failed: %v", err)
+	}
+	if len(claimed) != 3 {
+		t.Fatalf("expected 3 distinct threads claimed in a single batch, got %d", len(claimed))
+	}
+	claimedIDs := map[string]bool{}
+	for _, task := range claimed {
+		claimedIDs[util.UUIDToString(task.ID)] = true
+	}
+	for _, want := range []string{t1, t2, t3} {
+		if !claimedIDs[want] {
+			t.Fatalf("expected task %s in single-batch claim, got %v", want, claimedIDs)
+		}
+	}
+	if claimedIDs[t0Followup] {
+		t.Fatalf("expected same-thread follow-up %s to stay serialized, but it was claimed", t0Followup)
+	}
+
+	// 2. Cross-agent fairness: Agent A has 3 queued threads, Agent B has 1 queued
+	// task, and maxTasks = 2. Pass 1 must serve both agents once before Pass 2
+	// grants Agent A a second task.
+	fFair := newClaimDecisionFixture(t, 6)
+	agentBStr := fFair.fx.Agent(t, "Fair Agent B", util.UUIDToString(fFair.runtimeID), testutil.Cols{
+		"max_concurrent_tasks": 4,
+	})
+	fairC1 := fFair.fx.Comment(t, fFair.issueID, "Fair A thread 1")
+	fairC2 := fFair.fx.Comment(t, fFair.issueID, "Fair A thread 2")
+	fairC3 := fFair.fx.Comment(t, fFair.issueID, "Fair A thread 3")
+	fairBComment := fFair.fx.Comment(t, fFair.issueID, "Fair B thread")
+
+	for _, cid := range []string{fairC1, fairC2, fairC3} {
+		fFair.fx.Task(t, util.UUIDToString(fFair.agentID), testutil.Cols{
+			"runtime_id":         util.UUIDToString(fFair.runtimeID),
+			"issue_id":           fFair.issueID,
+			"status":             "queued",
+			"trigger_comment_id": cid,
+		})
+	}
+	fFair.fx.Task(t, agentBStr, testutil.Cols{
+		"runtime_id":         util.UUIDToString(fFair.runtimeID),
+		"issue_id":           fFair.issueID,
+		"status":             "queued",
+		"trigger_comment_id": fairBComment,
+	})
+
+	fairClaimed, _, err := fFair.svc.ClaimTasksForRuntimes(WithThreadConcurrency(ctx, true), []pgtype.UUID{fFair.runtimeID}, 2)
+	if err != nil {
+		t.Fatalf("fairness batch claim failed: %v", err)
+	}
+	if len(fairClaimed) != 2 {
+		t.Fatalf("expected 2 claimed tasks under maxTasks=2, got %d", len(fairClaimed))
+	}
+	perAgent := map[string]int{}
+	for _, task := range fairClaimed {
+		perAgent[util.UUIDToString(task.AgentID)]++
+	}
+	if perAgent[util.UUIDToString(fFair.agentID)] != 1 || perAgent[agentBStr] != 1 {
+		t.Fatalf("expected round-robin fairness (1 for A, 1 for B), got %v", perAgent)
+	}
+
+	// 3. Legacy caller (thread-concurrency capability absent) retains the
+	// single-pass one-attempt-per-agent behavior.
+	fLegacy := newClaimDecisionFixture(t, 6)
+	lc1 := fLegacy.fx.Comment(t, fLegacy.issueID, "Legacy thread 1")
+	lc2 := fLegacy.fx.Comment(t, fLegacy.issueID, "Legacy thread 2")
+	fLegacy.fx.Task(t, util.UUIDToString(fLegacy.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(fLegacy.runtimeID),
+		"issue_id":           fLegacy.issueID,
+		"status":             "queued",
+		"trigger_comment_id": lc1,
+	})
+	fLegacy.fx.Task(t, util.UUIDToString(fLegacy.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(fLegacy.runtimeID),
+		"issue_id":           fLegacy.issueID,
+		"status":             "queued",
+		"trigger_comment_id": lc2,
+	})
+	legacyClaimed, _, err := fLegacy.svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{fLegacy.runtimeID}, 10)
+	if err != nil {
+		t.Fatalf("legacy batch claim failed: %v", err)
+	}
+	if len(legacyClaimed) != 1 {
+		t.Fatalf("expected legacy batch claim to take 1 task per agent, got %d", len(legacyClaimed))
+	}
+}
