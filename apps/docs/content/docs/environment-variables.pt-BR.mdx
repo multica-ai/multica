@@ -41,6 +41,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Orçamento de retentativas no nível do contêiner compartilhado entre migração e inicialização da API; defina `0` para uma tentativa fail-fast por fase |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Timeout de fallback para cada tentativa de conexão na inicialização; `connect_timeout` nativo do pgx, `PGCONNECT_TIMEOUT` ou configurações de serviço têm precedência |
 | `PORT` | `8080` | Porta de escuta da API |
+| `LISTEN_HOST` | vazio (todas as interfaces) | Interface de escuta da API, combinada com `PORT`, por exemplo `127.0.0.1` atrás de um proxy reverso no mesmo host. Só para execução direta ou `network_mode: host`; um contêiner Compose na rede padrão precisa escutar em todas as interfaces para a porta publicada funcionar |
 | `JWT_SECRET` | obrigatório em produção | Segredo para JWTs de login e alguns fluxos de assinatura; produção recusa iniciar com valor vazio ou placeholders conhecidos |
 | `APP_ENV` | vazio (tratado como produção) | Apenas `development`, `dev`, `local` e `test` habilitam fallbacks de desenvolvimento (`JWT_SECRET` padrão e `MULTICA_DEV_VERIFICATION_CODE`); vazio ou qualquer outro valor (incluindo `production`, `prod`, `staging`) é tratado como produção |
 | `AUTH_TOKEN_TTL` | `720h` (30 dias) | Duração de JWTs e cookies do navegador; aceita uma duração no formato Go ou um inteiro positivo em segundos. Sessões são deslizantes: uma sessão em uso contínuo é reemitida em vez de expirar, a partir da metade da sua duração. Valores abaixo de `60s` são ajustados para `60s` |
@@ -207,6 +208,7 @@ Os [documentos do espaço de trabalho](/workspace-docs) salvam sozinhos pela API
 | `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de coedição que um mesmo IP cliente pode manter abertos em `/collab`; usa `RATE_LIMIT_TRUSTED_PROXIES` atrás de proxy |
 | `MULTICA_API_URL` | collab | obrigatório (o Compose define `http://backend:8096`) | Onde o collab alcança o listener de callbacks do backend |
 | `COLLAB_PORT` | collab | `8095` | Porta de escuta do serviço collab |
+| `COLLAB_HOST` | collab | vazio (todas as interfaces) | Interface de escuta do serviço collab. Como `LISTEN_HOST`, só para execução direta ou `network_mode: host` |
 | `MULTICA_CDN_DOMAIN` | collab | vazio | Deve coincidir com o domínio de CDN informado pelo backend (`CLOUDFRONT_DOMAIN` com S3, ou o host de `LOCAL_UPLOAD_BASE_URL` com uploads locais; vazio quando não definido) |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Conexões simultâneas que uma pessoa ou agente pode manter entre todos os documentos; acima do limite, novas entradas recaem no salvamento via API |
 | `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Documentos abertos que um espaço de trabalho pode manter em memória ao mesmo tempo; acima do limite, novas entradas recaem no salvamento via API |

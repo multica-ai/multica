@@ -41,6 +41,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | コンテナ起動時に migration と API が共有する、一時的なデータベース障害への再試行時間。`0` にすると各フェーズで 1 回だけ試行します |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 起動時の接続試行ごとのフォールバックタイムアウト。pgx ネイティブの `connect_timeout`、`PGCONNECT_TIMEOUT`、service 設定が優先されます |
 | `PORT` | `8080` | API のリッスンポート |
+| `LISTEN_HOST` | 空（全インターフェース） | API が待ち受けるインターフェース。`PORT` と組み合わせて使います（例: 同一ホストのリバースプロキシの背後なら `127.0.0.1`）。直接実行または `network_mode: host` の場合のみ。デフォルトネットワークの Compose コンテナは、公開ポートに届くよう全インターフェースで待ち受ける必要があります |
 | `JWT_SECRET` | 本番環境で必須 | ログイン JWT と一部の署名フローに使うシークレット。本番では空または既知のプレースホルダーだと起動を拒否 |
 | `APP_ENV` | 空（本番扱い） | `development`、`dev`、`local`、`test` のみ開発用フォールバック（デフォルト `JWT_SECRET`・固定コード）を許可。空やその他の値（`production`、`prod`、`staging` を含む）はすべて本番として扱われます |
 | `AUTH_TOKEN_TTL` | `720h`（30 日） | ブラウザ JWT と cookie の有効期間。Go duration または正の整数秒を受け付けます。セッションは有効期間の半分を過ぎるとスライド更新され、使い続けている限り失効しません。`60s` 未満は `60s` に補正されます |
@@ -207,6 +208,7 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 1 つのクライアント IP が `/collab` 経由で同時に開ける WebSocket 数の上限。プロキシ背後では `RATE_LIMIT_TRUSTED_PROXIES` を参照します |
 | `MULTICA_API_URL` | collab | 必須（Compose では `http://backend:8096`） | collab が backend のコールバックリスナーに接続する URL |
 | `COLLAB_PORT` | collab | `8095` | collab サービスの待受ポート |
+| `COLLAB_HOST` | collab | 空（全インターフェース） | collab サービスが待ち受けるインターフェース。`LISTEN_HOST` と同じく、直接実行または `network_mode: host` の場合のみ |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | backend が返す CDN ドメインと一致させる必要があります（S3 なら `CLOUDFRONT_DOMAIN`、ローカルアップロードなら `LOCAL_UPLOAD_BASE_URL` のホスト名、未設定なら空） |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 1 人のユーザーまたはエージェントが全ドキュメント合計で同時に保持できる接続数の上限。超過すると新規参加は API 保存へフォールバックします |
 | `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 1 つのワークスペースが同時にメモリへ保持できるドキュメント数の上限。超過すると新規参加は API 保存へフォールバックします |

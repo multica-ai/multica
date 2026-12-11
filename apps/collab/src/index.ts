@@ -16,7 +16,7 @@ const { server } = createCollabServer(
   log,
 );
 await server.listen();
-log.info("collab listening", { port: config.port, api: config.apiUrl });
+log.info("collab listening", { host: config.host, port: config.port, api: config.apiUrl });
 
 /** Long enough to store every open doc; a stuck store must not block a deploy. */
 const SHUTDOWN_TIMEOUT_MS = 15_000;

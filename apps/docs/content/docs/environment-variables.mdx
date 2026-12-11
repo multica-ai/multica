@@ -41,6 +41,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Container-level retry budget shared by migration and API startup; set to `0` for one fail-fast attempt per phase |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Fallback timeout for each startup connection attempt; native pgx `connect_timeout`, `PGCONNECT_TIMEOUT`, or service settings take precedence |
 | `PORT` | `8080` | API listen port |
+| `LISTEN_HOST` | empty (every interface) | API listen interface, combined with `PORT`, e.g. `127.0.0.1` behind a reverse proxy on the same host. Only for a bare run or `network_mode: host`; a Compose container on its default network must listen on every interface for its published port to work |
 | `JWT_SECRET` | required in production | Secret for sign-in JWTs and some signing flows; production refuses to boot on empty or known placeholders |
 | `APP_ENV` | empty (treated as production) | Only `development`, `dev`, `local`, and `test` enable dev fallbacks (`JWT_SECRET` default and `MULTICA_DEV_VERIFICATION_CODE`); empty or any other value (including `production`, `prod`, `staging`) is treated as production |
 | `AUTH_TOKEN_TTL` | `720h` (30 days) | Lifetime of browser JWTs and cookies; accepts a Go duration or a positive integer of seconds. Sessions slide: one in continuous use is re-issued rather than expiring, from the halfway point of its lifetime onward. Values below `60s` are clamped to `60s` |
@@ -207,6 +208,7 @@ Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP li
 | `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
 | `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
 | `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
+| `COLLAB_HOST` | collab | empty (every interface) | Listen interface for the collab service. Like `LISTEN_HOST`, only for a bare run or `network_mode: host` |
 | `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Live connections one person or agent may hold across all docs; past the cap, new joins fall back to saving through the API |
 | `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Open docs one workspace may hold in memory at once; past the cap, new joins fall back to saving through the API |

@@ -41,6 +41,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | 컨테이너 시작 중 migration과 API가 공유하는 일시적인 데이터베이스 장애 재시도 시간. `0`으로 설정하면 각 단계에서 한 번만 시도 |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 시작 중 각 연결 시도의 폴백 제한 시간. pgx 기본 `connect_timeout`, `PGCONNECT_TIMEOUT` 또는 service 설정이 우선 적용됨 |
 | `PORT` | `8080` | API listen port |
+| `LISTEN_HOST` | 비어 있음(모든 인터페이스) | API가 리스닝할 인터페이스로, `PORT`와 함께 사용합니다. 예: 같은 호스트의 리버스 프록시 뒤라면 `127.0.0.1`. 직접 실행하거나 `network_mode: host`일 때만 사용하세요. 기본 네트워크의 Compose 컨테이너는 게시된 포트로 접근할 수 있도록 모든 인터페이스에서 리스닝해야 합니다 |
 | `JWT_SECRET` | 프로덕션에서 필수 | 로그인 JWT와 일부 서명 절차에서 사용하는 키. 프로덕션에서는 비어 있거나 알려진 자리표시자 값으로 부팅 거부 |
 | `APP_ENV` | 비어 있음(프로덕션으로 처리) | `development`, `dev`, `local`, `test`에서만 개발 기본값(기본 `JWT_SECRET`, 고정 인증 코드)을 허용하며, 비어 있거나 그 외의 값(`production`, `prod`, `staging` 포함)은 모두 프로덕션으로 처리 |
 | `AUTH_TOKEN_TTL` | `720h`(30일) | 브라우저 JWT와 cookie 유효 기간. Go duration 또는 양의 정수 초 허용. 세션은 유효 기간의 절반이 지나면 슬라이딩 갱신되어, 계속 사용하는 동안에는 만료되지 않습니다. `60s` 미만은 `60s`로 조정됩니다 |
@@ -207,6 +208,7 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 | `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 클라이언트 IP 하나가 `/collab`을 통해 동시에 열 수 있는 WebSocket 상한. 프록시 뒤에서는 `RATE_LIMIT_TRUSTED_PROXIES`를 사용합니다 |
 | `MULTICA_API_URL` | collab | 필수(Compose는 `http://backend:8096` 설정) | collab이 backend 콜백 리스너에 연결하는 URL |
 | `COLLAB_PORT` | collab | `8095` | collab 서비스 리스닝 포트 |
+| `COLLAB_HOST` | collab | 비어 있음(모든 인터페이스) | collab 서비스가 리스닝할 인터페이스. `LISTEN_HOST`와 마찬가지로 직접 실행하거나 `network_mode: host`일 때만 사용 |
 | `MULTICA_CDN_DOMAIN` | collab | 비어 있음 | backend가 반환하는 CDN 도메인과 일치해야 합니다(S3는 `CLOUDFRONT_DOMAIN`, 로컬 업로드는 `LOCAL_UPLOAD_BASE_URL` 호스트명, 미설정 시 빈 값) |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 사용자 또는 에이전트 하나가 모든 문서에 걸쳐 동시에 유지할 수 있는 실시간 연결 상한. 초과 시 새 참여는 API 저장으로 폴백합니다 |
 | `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 워크스페이스 하나가 메모리에 동시에 열어 둘 수 있는 문서 상한. 초과 시 새 참여는 API 저장으로 폴백합니다 |
