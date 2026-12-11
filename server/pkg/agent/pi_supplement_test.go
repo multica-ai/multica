@@ -4,8 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -409,4 +413,77 @@ func TestPiSupplementInjectedConsumptionBeforeOwnQueueIsNotReceipt(t *testing.T)
 	requirePiSteerPending(t, result)
 	s.stop()
 	requirePiSteerResult(t, result, false)
+}
+
+func TestPiSupplementStopOrderHelperProcess(t *testing.T) {
+	if os.Getenv("PI_RPC_STOP_ORDER_HELPER") != "1" {
+		return
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	_ = scanner.Scan()
+	fmt.Println(`{"type":"agent_start"}`)
+	os.Exit(0)
+}
+
+// TestPiExecuteRPCStopsSupplementsBeforeResult proves that steering is already
+// stopped when a caller receives the terminal Result, even when the Pi process
+// exits mid-turn without emitting agent_end or agent_settled.
+func TestPiExecuteRPCStopsSupplementsBeforeResult(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := New("pi", Config{
+		ExecutablePath: executable,
+		LaunchPrefix:   []string{"-test.run=^TestPiSupplementStopOrderHelperProcess$", "--"},
+		Env:            map[string]string{"PI_RPC_STOP_ORDER_HELPER": "1"},
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Run a few iterations so the buffered-Result vs deferred-stop race is
+	// exercised reliably across schedulers.
+	for i := range 10 {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		session, err := backend.Execute(ctx, "initial", ExecOptions{
+			Cwd:                  t.TempDir(),
+			EnableTaskSupplement: true,
+			// Include an MCP server so deferred temp-extension cleanup runs
+			// between Result publication and the deferred supplements.stop().
+			McpConfig: json.RawMessage(`{"mcpServers":{"stub":{"command":"echo"}}}`),
+		})
+		if err != nil {
+			cancel()
+			t.Fatalf("iteration %d: Execute: %v", i, err)
+		}
+
+		// Receive Result directly (before waiting for deferred channel closes)
+		// to observe the state immediately upon Result publication.
+		var result Result
+		select {
+		case result = <-session.Result:
+		case <-ctx.Done():
+			cancel()
+			t.Fatalf("iteration %d: timed out waiting for result", i)
+		}
+
+		ready := session.SupplementReady()
+		if result.Status != "failed" || !strings.Contains(result.Error, "before agent_settled") {
+			cancel()
+			t.Fatalf("iteration %d: result=%+v, want failed before agent_settled", i, result)
+		}
+		if ready {
+			cancel()
+			t.Fatalf("iteration %d: SupplementReady() is still true immediately after receiving terminal Result", i)
+		}
+		if err := session.Supplement(ctx, "late steer"); err == nil {
+			cancel()
+			t.Fatalf("iteration %d: Supplement() accepted after terminal Result", i)
+		}
+		for range session.Messages {
+		}
+		cancel()
+	}
 }

@@ -85,6 +85,9 @@ func TestPiExecuteRPCFailures(t *testing.T) {
 			if result.Status != "failed" || !strings.Contains(result.Error, tc.want) {
 				t.Fatalf("result=%+v", result)
 			}
+			if session.SupplementReady() {
+				t.Fatal("ready after failure")
+			}
 		})
 	}
 }

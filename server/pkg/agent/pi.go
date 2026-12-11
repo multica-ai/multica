@@ -972,9 +972,12 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 
 		// Publish the terminal result only after the transcript is available to
-		// a follow-up run. The result channel is buffered, so relying on a defer
-		// would let the receiver race ahead and spuriously treat the session as
-		// still busy after Pi had already exited.
+		// a follow-up run and steering is closed. The result channel is buffered,
+		// so relying on defers would let the receiver race ahead and observe the
+		// session as still busy or steerable after Pi had already exited.
+		if rpcMode {
+			supplements.stop()
+		}
 		releaseSession()
 		resCh <- Result{
 			Status:     finalStatus,
