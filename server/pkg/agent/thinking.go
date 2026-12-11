@@ -1066,6 +1066,12 @@ var providerThinkingEnums = map[string]map[string]bool{
 var thinkingDynamicCatalogProviders = map[string]bool{
 	"codex": true,
 	"dsh":   true,
+	// Command Code advertises each model's `reasoningEfforts` in its live
+	// catalog (/provider/v1/models?view=client), so there is no provider-wide
+	// fixed enum to maintain. The daemon applies the choice with `--effort`,
+	// and the CLI validates it against the same per-model list — a value the
+	// model does not declare is rejected at launch.
+	"commandcode": true,
 	// Grok advertises each model's effort catalog through session/new, so the
 	// server does not maintain a provider-wide fixed enum. The daemon applies
 	// the selected effort with `--effort`, not session/set_config_option.

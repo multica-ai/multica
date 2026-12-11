@@ -194,6 +194,7 @@ func formatProjectResource(r ProjectResourceForEnv) string {
 // For Traecli:     writes {workDir}/AGENTS.md  (traecli reads .trae/rules/ not AGENTS.md, so the brief is delivered inline via providerNeedsInlineSystemPrompt; the file is written for parity/visibility only)
 // For Grok:        writes {workDir}/AGENTS.md  (Grok Build CLI reads AGENTS.md natively from the workdir)
 // For Qwen:        writes {workDir}/QWEN.md (Qwen Code's native context file; it also reads AGENTS.md, but QWEN.md avoids cross-runtime ambiguity)
+// For CommandCode: writes {workDir}/AGENTS.md  (cmdc reads AGENTS.md, not CLAUDE.md)
 func InjectRuntimeConfig(workDir, provider string, ctx TaskContextForEnv) (string, error) {
 	if runtimeBriefInRuleFiles(provider) {
 		content, segments := buildMetaSkillSegments(provider, ctx)
@@ -239,6 +240,10 @@ func runtimeConfigPath(workDir, provider string) string {
 		return filepath.Join(workDir, "CODEBUDDY.md")
 	case "qwen":
 		return filepath.Join(workDir, "QWEN.md")
+	case "commandcode":
+		// cmdc reads AGENTS.md, not CLAUDE.md — its own project-instructions
+		// filename, shared with the other non-Anthropic runtimes here.
+		return filepath.Join(workDir, "AGENTS.md")
 	case "codex", "copilot", "opencode", "codearts", "deveco", "openclaw", "hermes", "pi", "cursor", "kimi", "reasonix", "dsh", "kiro", "antigravity", "qoder", "qoderclicn", "traecli", "grok", "qwenpaw", "droid", "amp", "mcode", "muse", "dim", "zeroclaw", "devin", "museapp", "zcode":
 		return filepath.Join(workDir, "AGENTS.md")
 	default:

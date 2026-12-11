@@ -31,14 +31,13 @@ var providerHTTP5xxRe = regexp.MustCompile(`(^|[^0-9a-z])5[0-9][0-9]([^0-9a-z]|$
 // misclassifying process or unknown failures as provider billing / rate-limit
 // errors. That pollutes failure observability: a genuine process crash gets
 // filed under a provider bucket, masking the real cause on failure dashboards.
-// (A misfire here still can't cause a spurious retry: the auth / quota /
-// capacity buckets these regexes guard are all non-retryable. The only
-// agent_error.* reason on internal/service/task.go's retryableReasons
-// allowlist is provider_network — MUL-4910 — and these regexes never route
-// into it.) The 5xx bucket was already anchored for exactly this reason
-// (MUL-1949); these codes were not. #9146 widened every boundary from
-// digits-only to alphanumerics because hex workspace IDs put these digit runs
-// between letters ("...c429f4b...").
+// The misfire now also costs a retry: internal/service/task.go retries
+// capacity_or_rate_limit (429 / 529) and provider_server_error (5xx), so a
+// number that merely looks like a status code would spend a real attempt and
+// its backoff on a failure that was never a provider rejection. auth and quota
+// remain non-retryable, so those two buckets are still label-only when wrong.
+// #9146 widened every boundary from digits-only to alphanumerics because hex
+// workspace IDs put these digit runs between letters ("...c429f4b...").
 var (
 	httpAuthCodeRe     = regexp.MustCompile(`(^|[^0-9a-z])(401|403)([^0-9a-z]|$)`)
 	httpQuotaCodeRe    = regexp.MustCompile(`(^|[^0-9a-z])402([^0-9a-z]|$)`)
@@ -173,7 +172,11 @@ func classifyAgentErrorText(lower string) Reason {
 	switch {
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
-	// rules below; this classification does not itself make the reason retryable.
+	// rules below. That ordering decides more than the label now: the server
+	// auto-retries capacity_or_rate_limit, so a transient concurrency rejection
+	// filed as auth (needs a human) would not be retried, and an auth failure
+	// filed as capacity would burn attempts on a credential the provider has
+	// already rejected.
 	case strings.Contains(lower, concurrentRequestLimitWitness):
 		return ReasonAgentProviderCapacityOrRateLimit
 
@@ -280,11 +283,14 @@ func classifyAgentErrorText(lower string) Reason {
 	//     DispatchFailure means the HTTP request never got a response (connect
 	//     error, reset, I/O timeout). Kiro surfaces it through ACP as a JSON-RPC
 	//     -32603 "Internal error", and that wrapper phrase alone would send it to
-	//     rule 6 (provider_server_error), which is not retryable — so a dropped
-	//     connection mid-turn ended long tasks outright (MUL-8314). It belongs
-	//     in provider_network: retryable, and resume-safe. Checked after the
-	//     auth / quota / capacity rules so real provider evidence still wins,
-	//     and only before rule 6 because of that wrapper.
+	//     rule 6 (provider_server_error) — the wrong bucket for a request that
+	//     never got a response (MUL-8314). It belongs in provider_network: a
+	//     failure below the HTTP layer, which is also what the fleet's health
+	//     reads group on. server_error is retried too, so the mislabel no longer
+	//     ends the task outright, but the two carry different schedules and
+	//     ceilings, and a transport cut must not report as a provider outage.
+	//     Checked after the auth / quota / capacity rules so real provider
+	//     evidence still wins, and only before rule 6 because of that wrapper.
 	case isKiroDispatchFailure(lower):
 		return ReasonAgentProviderNetwork
 
@@ -812,7 +818,9 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	// An older daemon whose rule 1 predates the quota guard reports a TPM or RPM
 	// rejection as context_overflow. Relabel it unless the text also names the
-	// context window outright.
+	// context window outright. That old label is terminal on both axes — no
+	// retry, and resume-unsafe — so the upgrade is what lets a per-minute quota
+	// rejection be waited out instead of ending the run.
 	if rawLower := strings.ToLower(rawError); legacyTokenRateLimitReasons[reason] &&
 		isTokenQuotaRejection(rawLower) && !explicitContextOverflow(rawLower) {
 		return ReasonAgentProviderCapacityOrRateLimit
@@ -863,8 +871,11 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		return ReasonAgentProviderNetwork
 	}
 	// GH #10652: a daemon predating kiroThrottledWitness files Kiro's
-	// throttling under the same wrapper buckets. Neither bucket is retryable,
-	// so this only corrects the label; Classify must still agree.
+	// throttling under the same wrapper buckets. Classify must still agree.
+	// The upgrade buys the retry as well as the honest label: capacity and
+	// rate limiting is on the server's auto-retry allowlist, and its own
+	// backoff is what a throttled request needs, whereas neither bucket the old
+	// daemon chose is spaced out that way.
 	if legacyKiroDispatchFailureReasons[reason] &&
 		strings.Contains(lowerError, kiroThrottledWitness) &&
 		Classify(rawError) == ReasonAgentProviderCapacityOrRateLimit {

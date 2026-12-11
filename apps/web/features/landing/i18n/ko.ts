@@ -16,12 +16,12 @@ export function createKoDict(): LandingDict {
         {
           question: "코딩 에이전트를 직접 쓰는 것과 무엇이 다른가요?",
           answer:
-            "Antigravity, Claude Code, Codex 같은 개인용 CLI는 혼자 개발하는 속도를 높여 주지만 프롬프트와 진행 상황, 컨텍스트가 각자 터미널에 갇힙니다. Multica는 31개 코딩 도구를 하나의 공유 보드에 연결하는 팀 워크스페이스로, 팀 협업, 백그라운드 정기 점검, 실행 로그, 사람의 리뷰를 자체 서버나 클라우드에서 함께 운영할 수 있습니다.",
+            "Antigravity, Claude Code, Codex 같은 개인용 CLI는 혼자 개발하는 속도를 높여 주지만 프롬프트와 진행 상황, 컨텍스트가 각자 터미널에 갇힙니다. Multica는 32개 코딩 도구를 하나의 공유 보드에 연결하는 팀 워크스페이스로, 팀 협업, 백그라운드 정기 점검, 실행 로그, 사람의 리뷰를 자체 서버나 클라우드에서 함께 운영할 수 있습니다.",
         },
         {
           question: "Multica는 어떤 코딩 에이전트를 지원하나요?",
           answer:
-            "Multica는 Antigravity, Claude Code, Codex, Amp, CodeBuddy, CodeArts, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, ZCode 등 31개 코딩 도구를 기본 지원합니다. 데몬이 이미 설치된 CLI를 자동으로 찾아 각각 런타임으로 등록합니다. 소스 코드가 공개되어 있으므로 직접 백엔드를 추가할 수도 있습니다. 셀프 호스팅에서는 Qoder PAT와 Qoder Cloud Agents의 기존 에이전트를 사용하여 태스크 실행용 관리형 원격 런타임으로 Qoder Cloud Agents를 설정할 수 있습니다.",
+            "Multica는 Amp, Antigravity, Claude Code, CodeBuddy, CodeArts, Codex, Command Code, Copilot, Cursor, DeepSeek Harness, DevEco Code, Devin CLI, Dim, Factory Droid, Grok, Hermes, Kimi, Kiro CLI, MiniMax Code, Muse Code, Oh-My-Pi, OpenClaw, OpenCode, Pi, Qoder, Qoder CN, Qwen Code, QwenPaw, Reasonix, Trae CLI, ZeroClaw, ZCode 등 32개 코딩 도구를 기본 지원합니다. 데몬이 이미 설치된 CLI를 자동으로 찾아 각각 런타임으로 등록합니다. 소스 코드가 공개되어 있으므로 직접 백엔드를 추가할 수도 있습니다. 셀프 호스팅에서는 Qoder PAT와 Qoder Cloud Agents의 기존 에이전트를 사용하여 태스크 실행용 관리형 원격 런타임으로 Qoder Cloud Agents를 설정할 수 있습니다.",
         },
         {
           question: "셀프 호스팅만 가능한가요, 클라우드 버전도 있나요?",

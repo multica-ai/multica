@@ -936,9 +936,21 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 // writeSkills keeps native discovery's names-only index, except for TRAE:
 // its task-local skills need descriptions and file-loading instructions when
 // the runtime does not discover them.
+//
+// commandcode gets no section at all. Its CLI discovers .commandcode/skills/
+// itself with progressive disclosure — only each skill's name and description
+// reach the model, and SKILL.md is read when the skill is invoked. A names-only
+// index here would therefore add every skill's name to the cached brief on
+// every task and buy nothing: the description the model needs to choose a
+// skill is already on disk, and the bare name is not what it matches on. That
+// matters most for an agent bound to a dozen skills, where the brief is resent
+// on every turn.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	skills := modelVisibleSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
+		return
+	}
+	if provider == "commandcode" {
 		return
 	}
 	b.WriteString("## Skills\n\n")

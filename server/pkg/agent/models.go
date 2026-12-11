@@ -374,6 +374,17 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// model selection to consume one. An empty list keeps manual entry
 		// available without spawning anything.
 		return Catalog{Models: []Model{}}, nil
+	case "commandcode":
+		// cmdc publishes no catalog command, but it does read a live one over
+		// HTTP: `/provider/v1/models?view=client`, the same endpoint its own
+		// `/model` and `--effort` UI is built from. Each entry carries
+		// `reasoningEfforts`, which is the per-model effort list — so discovery
+		// here is what makes the effort picker appear for the models that
+		// actually accept an `--effort` value. Any failure degrades to the empty
+		// catalog, keeping manual entry available (see discoverCommandCodeModels).
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discoverCommandCodeModels(callCtx, runtimeCmd)
+		})
 	case "zcode":
 		// ZCode has no model-catalog command or RPC — the catalog lives only
 		// inside a running session's snapshot (settings.model.available,

@@ -7308,18 +7308,19 @@ func taskRootDirParams(workspacesRoot string, task Task) execenv.RootDirParams {
 // this map at init so their display names stay in lockstep with the
 // descriptor.
 var runtimeDisplayNameOverrides = map[string]string{
-	"codearts":   "CodeArts",
-	"dsh":        "DeepSeek Harness",
-	"traecli":    "Trae",
-	"grok":       "Grok",
-	"qoderclicn": "Qoder CN",
-	"qwen":       "Qwen Code",
-	"qwenpaw":    "QwenPaw",
-	"mcode":      "MiniMax Code",
-	"muse":       "Muse Code",
-	"museapp":    "Muse app",
-	"zcode":      "ZCode",
-	"zeroclaw":   "ZeroClaw",
+	"codearts":    "CodeArts",
+	"commandcode": "Command Code",
+	"dsh":         "DeepSeek Harness",
+	"traecli":     "Trae",
+	"grok":        "Grok",
+	"qoderclicn":  "Qoder CN",
+	"qwen":        "Qwen Code",
+	"qwenpaw":     "QwenPaw",
+	"mcode":       "MiniMax Code",
+	"muse":        "Muse Code",
+	"museapp":     "Muse app",
+	"zcode":       "ZCode",
+	"zeroclaw":    "ZeroClaw",
 }
 
 func init() {
@@ -7370,6 +7371,8 @@ func providerDisplayName(name string) string {
 // was run for 1.5.2.
 func providerNeedsInlineSystemPrompt(provider string) bool {
 	switch provider {
+	// cmdc is deliberately absent: it reads AGENTS.md itself, so adding it here
+	// would deliver the same brief twice on every turn.
 	case "openclaw", "kimi", "traecli", "qwenpaw":
 		return true
 	default:

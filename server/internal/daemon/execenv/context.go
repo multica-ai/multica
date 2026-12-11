@@ -152,6 +152,7 @@ func writeWorkspacesRootMarkerAtomic(path string, data []byte) error {
 // MiniMax Code: skills → {workDir}/.minimax/skills/{name}/SKILL.md  (native project-level discovery)
 // Muse Code:   skills → {workDir}/.agents/skills/{name}/SKILL.md  (native project-level discovery)
 // Antigravity: skills → {workDir}/.agents/skills/{name}/SKILL.md  (native discovery — see https://antigravity.google/docs/gcli-migration "Workspace skills")
+// CommandCode: skills → {workDir}/.commandcode/skills/{name}/SKILL.md  (native discovery, progressive disclosure)
 // Default:     skills → {workDir}/.agent_context/skills/{name}/SKILL.md
 //
 // manifest, when non-nil, is populated with every file we created and every
@@ -453,6 +454,13 @@ func skillsDirPath(workDir, provider string) string {
 		// (and also scans .agents/skills/). Prefer the native .grok tree.
 		// See Grok user-guide skills.md.
 		return filepath.Join(workDir, ".grok", "skills")
+	case "commandcode":
+		// cmdc discovers project skills from .commandcode/skills/ with
+		// progressive disclosure: only each skill's name and description load
+		// up front, and SKILL.md is read when the skill is invoked. Writing the
+		// full bundle here is therefore what keeps an agent's skill set from
+		// costing context on every turn.
+		return filepath.Join(workDir, ".commandcode", "skills")
 	default:
 		// Fallback: write to .agent_context/skills/ (referenced by meta config).
 		return filepath.Join(workDir, ".agent_context", "skills")
