@@ -172,6 +172,12 @@ func TestSquadOperatingProtocolOwnsNoActionRule(t *testing.T) {
 			// one comment, not two — the fallback must not collide with the
 			// one-comment-per-turn rule
 			"never post a second comment",
+			// GH #12221: an empty final reply fails the turn on some
+			// runtimes (Qoder: "Empty assistant completion"), and the failure
+			// re-wakes the leader. The server already drops the final text
+			// once no_action is recorded, so silence is about comments only.
+			"Silent does not mean an empty final reply",
+			"the server never posts that line",
 		} {
 			if !strings.Contains(compact, want) {
 				t.Errorf("ownsParentStatus=%v: protocol missing %q\n--- protocol ---\n%s", ownsParentStatus, want, protocol)
