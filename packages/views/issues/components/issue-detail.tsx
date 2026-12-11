@@ -77,7 +77,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
+import type { AgentTask, Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
@@ -1410,6 +1410,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => landingAtMount);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
   const reduceMotion = useReducedMotion();
+  const steerComposerRef = useRef<(task: AgentTask, agentName: string) => void>(null);
+  const focusRunComposer = useCallback((task: AgentTask, agentName: string) => {
+    steerComposerRef.current?.(task, agentName);
+    composerRef.current?.scrollIntoView({
+      block: "nearest",
+      behavior: reduceMotion ? "instant" : "smooth",
+    });
+  }, [reduceMotion]);
   const pendingInboxTransition = useInboxSelectionStore((s) =>
     wsId ? s.transitionByWorkspace[wsId] : undefined,
   );
@@ -3801,6 +3809,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         {reply?.resolved_at && !expandedResolved.has(reply.id) ? <ResolvedThreadBar
           entry={reply} replies={runReplies}
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
+          onSteer={guest || landingChromeHeld ? undefined : focusRunComposer}
           highlightedId={highlightedId}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
@@ -4898,6 +4907,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {!landingChromeHeld && (
               <CommentInput
                 key={id}
+                steerRef={steerComposerRef}
                 issueId={id}
                 onSubmit={submitComment}
                 optimistic

@@ -1,9 +1,9 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { createRef, forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
-import type { AgentSkillSummary, Attachment } from "@multica/core/types";
+import type { AgentSkillSummary, AgentTask, Attachment } from "@multica/core/types";
 import type { Editor } from "@tiptap/core";
 import { useCommentComposerStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { issueKeys } from "@multica/core/issues/queries";
@@ -739,6 +739,40 @@ describe("comment composers", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("and keep desktop as is", undefined, undefined,
       ["turn-1"]), { timeout: 5000 });
   }, 15_000);
+
+  it.each([false, true])("targets the selected standalone turn and preserves the draft (replaced: %s)", async (replaced) => {
+    useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    const turn: AgentTask = {
+      id: "turn-1", runtime_id: "runtime", agent_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", issue_id: "issue-1",
+      status: "running", priority: 0, created_at: "2026-09-23T00:00:00Z",
+      dispatched_at: null, started_at: null, completed_at: null, result: null, error: null,
+      supplement_capability: "task-supplement-v1", can_supplement: true,
+    };
+    apiListTasksByIssue.mockResolvedValue([replaced ? { ...turn, id: "turn-2" } : turn]);
+    apiPreviewCommentTriggers.mockResolvedValue({ agents: [
+      { id: turn.agent_id, name: "Lambda", source: "mention_agent", reason: "" },
+    ] });
+    useCommentDraftStore.getState().setDraft("new:issue-1", "Keep the tests");
+    const steerRef = createRef<(task: AgentTask, name: string) => void>();
+    const submit = vi.fn().mockResolvedValue(true);
+    const { container } = renderWithProviders(<CommentInput issueId="issue-1" steerRef={steerRef} onSubmit={submit} />);
+    act(() => steerRef.current!(turn, "Lambda"));
+    const draft = `Keep the tests\n\n[@Lambda](mention://agent/${turn.agent_id})`;
+    await waitFor(() => expect(screen.getByTestId("editor")).toHaveValue(draft));
+    act(() => steerRef.current!(turn, "Lambda"));
+    expect(insertMarkdownSpy).toHaveBeenCalledTimes(1);
+    expect(focusCalls.focused).toBeGreaterThan(0);
+    await screen.findByRole("button", {
+      name: replaced ? "Lambda trigger: Start after this run" : "Lambda trigger: Add to current run",
+    });
+    fireEvent.click(getSubmitButton(container));
+    if (replaced) {
+      expect(submit).not.toHaveBeenCalled();
+      expect(screen.getByTestId("editor")).toHaveValue(draft);
+    } else {
+      await waitFor(() => expect(submit).toHaveBeenCalledWith(draft, undefined, undefined, [turn.id]));
+    }
+  });
 
   it("steers every running recipient the message addresses", async () => {
     const turn = (id: string, agentId: string) => ({

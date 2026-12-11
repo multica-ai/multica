@@ -9,6 +9,7 @@ import { useTraceIssueLabels } from "../../common/task-transcript/use-trace-issu
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useTaskMessages } from "@multica/core/chat/queries";
 import { useCancelIssueRun, useRetryIssueRun } from "@multica/core/issues/mutations";
+import { isSteerableTask } from "@multica/core/issues/run-steering";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { agentTaskSnapshotOptions, deriveAgentPresenceDetail } from "@multica/core/agents";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
@@ -142,6 +143,7 @@ interface InlineCommentRunProps {
   className?: string;
   viewState?: InlineCommentRunState;
   showIdentity?: boolean;
+  onSteer?: (task: AgentTask, agentName: string) => void;
   presentation?: "inline" | "header" | "quiet-row";
   /** The input this run answers, under its identity like a reply's. */
   replyTo?: ReactNode;
@@ -209,7 +211,7 @@ function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
       </div> : undefined} />;
 }
 
-function InlineCommentRunBody({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: InlineCommentRunProps) {
+function InlineCommentRunBody({ run, className, viewState, onSteer, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: InlineCommentRunProps) {
   const { task, hasReply } = run;
   const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
@@ -406,6 +408,12 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
           <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
         </button>
         <span className={cn("shrink-0 whitespace-nowrap text-label tabular-nums text-muted-foreground", showIdentity && !active && "@max-[32rem]/run:hidden")}>{elapsed}</span>
+        {onSteer && !task.trigger_comment_id && isSteerableTask(task) && (
+          <Button type="button" size="xs" variant="outline" onClick={() => onSteer(task, name)}
+            className="@max-[32rem]/run:size-6 @max-[32rem]/run:p-0">
+            <MessageSquare /><span className="@max-[32rem]/run:sr-only">{t(($) => $.comment.recipient_steer)}</span>
+          </Button>
+        )}
         {task.status === "queued" && <SwitchQueuedAgentPicker task={task} issueId={task.issue_id} variant="button" compactOnNarrow={showIdentity} />}
         {hasTranscript && fullLogButton}
         {stopButton}

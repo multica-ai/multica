@@ -1,6 +1,9 @@
 "use client";
 
-import { useRef, useState, useEffect, useMemo } from "react";
+import { useRef, useState, useEffect, useMemo, useImperativeHandle, type Ref } from "react";
+import { toast } from "sonner";
+import { parseMentions } from "@multica/core/issues/comment-trigger-outcomes";
+import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
 import { cn } from "@multica/ui/lib/utils";
 import { Info } from "@multica/ui/icons";
 import { useCurrentWorkspace } from "@multica/core/paths";
@@ -40,6 +43,7 @@ import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { registerComposerFocus } from "./composer-focus";
 
 interface CommentInputProps {
+  steerRef?: Ref<(task: AgentTask, agentName: string) => void>;
   issueId: string;
   /** Resolves the created comment id (or true) on success, false on failure.
    *  When `optimistic` is false (default), the composer holds the draft until
@@ -74,6 +78,7 @@ function steerTopLevelByDefault(task: AgentTask): boolean {
 }
 
 function CommentInput({
+  steerRef,
   issueId,
   onSubmit,
   onAccepted,
@@ -117,13 +122,19 @@ function CommentInput({
   // composer reopened over a still-in-flight upload cannot send past it.
   const { attachments: pendingAttachments, handleUpload, gate, storageRefusal, dismissStorageRefusal } =
     useCommentUploads(draftKey, { issueId }, uploadGate, editorRef);
-  const { recipients, routing, setAction, reset: resetRecipients } = useRecipientActions({
+  const [steerTarget, setSteerTarget] = useState<{ task: AgentTask; name: string } | null>(null);
+  const { recipients, routing, setAction: chooseAction, reset: resetRecipients } = useRecipientActions({
     issueId,
     agents: triggerPreview.agents,
     allowSteer: true,
     steerByDefault: steerTopLevelByDefault,
+    selectedSteerTaskId: steerTarget?.task.id,
     resetKey: issueId,
   });
+  const setAction: typeof chooseAction = (agentId, action) => {
+    if (agentId === steerTarget?.task.agent_id) setSteerTarget(null);
+    chooseAction(agentId, action);
+  };
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
 
   // Readonly-first: the composer renders as a same-looking static shell until
@@ -136,6 +147,27 @@ function CommentInput({
       useCommentDraftStore.getState().getUploads(draftKey).length > 0,
     editorRef,
   });
+  const { activate } = lazy;
+  useImperativeHandle(steerRef, () => (task, name) => {
+    setSteerTarget({ task, name });
+    activate();
+  }, [activate]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!lazy.ready || !steerTarget || !editor) return;
+    // Mention nodes mount React views synchronously in Tiptap. Insert after
+    // React has finished revealing the lazy editor, and cancel on unmount.
+    const frame = requestAnimationFrame(() => {
+      const { task, name } = steerTarget;
+      if (!parseMentions(editor.getMarkdown()).some((m) => m.type === "agent" && m.id === task.agent_id)) {
+        editor.insertMarkdownAtEnd(`[@${escapeMarkdownLabel(name)}](mention://agent/${task.agent_id})`);
+      }
+      editor.focus("end");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [lazy.ready, steerTarget]);
+
   const activateRef = useRef(lazy.activate);
   activateRef.current = lazy.activate;
   useEffect(() => registerComposerFocus(issueId, () => activateRef.current()), [issueId]);
@@ -221,6 +253,11 @@ function CommentInput({
       // A preview still catching up with an edited @mention can name a
       // recipient this comment no longer addresses: never stop a run on it.
       const previewMatches = triggerPreview.isCurrent && commentTriggerPreviewSignature(content) === commentTriggerPreviewSignature(composedContent);
+      if (steerTarget && (!previewMatches || !steerTaskIds.includes(steerTarget.task.id))) {
+        toast.error(t(($) => $.comment.review_recipient));
+        setSteerTarget(null);
+        return false;
+      }
       const restartTaskIds = previewMatches ? routing.restartTaskIds : [];
       if (!(await stopRunsBeforeSend(restartTaskIds))) return false;
       // Flush the editor's pending debounce before snapshotting — a late flush
@@ -302,6 +339,7 @@ function CommentInput({
       editorRef.current?.clearContent();
       setContent("");
       setIsEmpty(true);
+      setSteerTarget(null);
       resetRecipients();
       editorScrubbedRef.current = true;
       if (optimistic) {
