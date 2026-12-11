@@ -427,10 +427,7 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		} else {
 			select {
 			case pr := <-promptDone:
-				if pr.stopReason == "cancelled" {
-					finalStatus = "aborted"
-					finalError = "kimi cancelled the prompt"
-				}
+				finalStatus, finalError = classifyKimiPromptStopReason(pr.stopReason)
 				// kimi-code 0.33.0 sends no usage at all on this path,
 				// so this is inert today; it exists so a future
 				// kimi that does populate the ACP result is billed
@@ -556,6 +553,27 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 	}()
 
 	return &Session{Messages: msgCh, Result: resCh}, nil
+}
+
+// classifyKimiPromptStopReason maps the ACP PromptResponse stopReason to the
+// task outcome so truncated or refused turns (for example max_turn_requests or
+// max_tokens) surface as failures instead of publishing interim narration as a
+// completed delivery. Mirrors opencode_acp.go.
+func classifyKimiPromptStopReason(stopReason string) (status, errMsg string) {
+	switch strings.TrimSpace(stopReason) {
+	case "", "end_turn":
+		return "completed", ""
+	case "cancelled":
+		return "aborted", "kimi cancelled the prompt"
+	case "max_turn_requests":
+		return "failed", "kimi stopped: turn reached maximum requests"
+	case "max_tokens":
+		return "failed", "kimi stopped: the model hit its output length limit"
+	case "refusal":
+		return "failed", "kimi stopped: the provider refused the request"
+	default:
+		return "failed", "kimi stopped: " + strings.TrimSpace(stopReason)
+	}
 }
 
 // kimiToolNameFromTitle normalises tool names emitted by Kimi's ACP

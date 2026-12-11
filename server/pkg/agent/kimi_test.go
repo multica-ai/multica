@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -1951,5 +1953,155 @@ func TestKimiBackendWireTurnFailurePastOversizedRecord(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timeout waiting for result")
+	}
+}
+
+func TestKimiACPStopReasonHelperProcess(t *testing.T) {
+	if os.Getenv("KIMI_ACP_STOP_REASON_HELPER") != "1" {
+		return
+	}
+	stopReason := os.Getenv("KIMI_ACP_STOP_REASON")
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &req) != nil {
+			continue
+		}
+		switch req.Method {
+		case "initialize":
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}`+"\n", string(req.ID))
+		case "session/new":
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses_stop_reason"}}`+"\n", string(req.ID))
+		case "session/prompt":
+			fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_stop_reason","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working through the repository..."}}}}`)
+			encoded, _ := json.Marshal(stopReason)
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%s}}`+"\n", string(req.ID), string(encoded))
+			os.Exit(0)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestClassifyKimiPromptStopReason(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		stopReason string
+		wantStatus string
+		wantErr    string
+	}{
+		{stopReason: "", wantStatus: "completed", wantErr: ""},
+		{stopReason: "end_turn", wantStatus: "completed", wantErr: ""},
+		{stopReason: "  end_turn  ", wantStatus: "completed", wantErr: ""},
+		{stopReason: "cancelled", wantStatus: "aborted", wantErr: "kimi cancelled the prompt"},
+		{stopReason: "max_turn_requests", wantStatus: "failed", wantErr: "kimi stopped: turn reached maximum requests"},
+		{stopReason: "max_tokens", wantStatus: "failed", wantErr: "kimi stopped: the model hit its output length limit"},
+		{stopReason: "refusal", wantStatus: "failed", wantErr: "kimi stopped: the provider refused the request"},
+		{stopReason: "error", wantStatus: "failed", wantErr: "kimi stopped: error"},
+	}
+
+	for _, tc := range cases {
+		status, errMsg := classifyKimiPromptStopReason(tc.stopReason)
+		if status != tc.wantStatus || errMsg != tc.wantErr {
+			t.Errorf("classifyKimiPromptStopReason(%q) = (%q, %q), want (%q, %q)",
+				tc.stopReason, status, errMsg, tc.wantStatus, tc.wantErr)
+		}
+	}
+}
+
+func TestKimiBackendFailsAbnormalStopReason(t *testing.T) {
+	t.Parallel()
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name       string
+		stopReason string
+		wantStatus string
+		wantErr    string
+	}{
+		{
+			name:       "max_turn_requests",
+			stopReason: "max_turn_requests",
+			wantStatus: "failed",
+			wantErr:    "kimi stopped: turn reached maximum requests",
+		},
+		{
+			name:       "max_tokens",
+			stopReason: "max_tokens",
+			wantStatus: "failed",
+			wantErr:    "kimi stopped: the model hit its output length limit",
+		},
+		{
+			name:       "refusal",
+			stopReason: "refusal",
+			wantStatus: "failed",
+			wantErr:    "kimi stopped: the provider refused the request",
+		},
+		{
+			name:       "unknown",
+			stopReason: "error",
+			wantStatus: "failed",
+			wantErr:    "kimi stopped: error",
+		},
+		{
+			name:       "cancelled",
+			stopReason: "cancelled",
+			wantStatus: "aborted",
+			wantErr:    "kimi cancelled the prompt",
+		},
+		{
+			name:       "end_turn",
+			stopReason: "end_turn",
+			wantStatus: "completed",
+			wantErr:    "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			backend, err := New("kimi", Config{
+				ExecutablePath: executable,
+				LaunchPrefix:   []string{"-test.run=^TestKimiACPStopReasonHelperProcess$", "--"},
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Env: map[string]string{
+					"KIMI_CODE_HOME":              t.TempDir(),
+					"KIMI_ACP_STOP_REASON_HELPER": "1",
+					"KIMI_ACP_STOP_REASON":        tc.stopReason,
+				},
+			})
+			if err != nil {
+				t.Fatalf("new kimi backend: %v", err)
+			}
+
+			session, err := backend.Execute(context.Background(), "summarize status", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			go func() {
+				for range session.Messages {
+				}
+			}()
+
+			select {
+			case result, ok := <-session.Result:
+				if !ok {
+					t.Fatal("result channel closed without a value")
+				}
+				if result.Status != tc.wantStatus || result.Error != tc.wantErr {
+					t.Fatalf("status=%q error=%q, want (%q, %q)", result.Status, result.Error, tc.wantStatus, tc.wantErr)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("timeout waiting for result")
+			}
+		})
 	}
 }
