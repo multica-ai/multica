@@ -192,7 +192,7 @@ test("a colleague's write merges into a doc open for live editing", async ({ pag
 
 test("create a nested doc, edit Markdown, and delete it with confirmation", async ({page}) => {
   await page.goto(`/${slug}/docs`);
-  await page.getByRole("button", {name: "New", exact: true}).click();
+  await page.getByRole("button", {name: "New in Workspace", exact: true}).click();
   await page.getByRole("menuitem", {name: "New folder", exact: true}).click();
   const folderInput = page.getByRole("textbox", {name: "New folder", exact: true});
   await folderInput.fill("Product");
@@ -504,8 +504,9 @@ test("create a personal doc, publish it to a workspace folder, and reclaim it", 
   const folder = await api.createDocFolder("Product");
   await page.goto(`/${slug}/docs`);
 
-  // Create a personal doc from the "Only me" section '+' action.
-  await page.getByRole("button", { name: "New personal doc", exact: true }).click();
+  // Create a personal doc from the "Only me" section '+' menu.
+  await page.getByRole("button", { name: "New in Only me", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New doc", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
   const docId = page.url().split("/").at(-1)!;
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toBeFocused();
