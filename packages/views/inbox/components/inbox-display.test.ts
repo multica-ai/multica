@@ -200,6 +200,11 @@ describe("quick-create failure display", () => {
       "an active issue already exists: JKY-30",
     );
     expect(getQuickCreateFailureReason(failed("timeout; stderr: line one\nline two"))).toBe("");
+    // The daemon joins a one-line stderr tail onto the message; still raw output.
+    expect(
+      getQuickCreateFailureReason(failed("codex app-server no progress timeout after 1m0s; codex stderr: ERROR boom")),
+    ).toBe("");
+    expect(getQuickCreateFailureReason(failed("openclaw exited (stderr: config lock held)"))).toBe("");
     expect(getQuickCreateFailureReason(failed("x".repeat(QUICK_CREATE_REASON_MAX)))).toBe(
       "x".repeat(QUICK_CREATE_REASON_MAX),
     );

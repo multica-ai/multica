@@ -17,11 +17,10 @@ vi.mock("../../i18n", () => ({
 
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 
-// A runtime failure with its stderr tail: multi-line output that belongs
-// under "Technical details", not in the body.
+// A real runtime failure: the daemon joins the stderr tail onto one short
+// line, which still belongs under "Technical details", not in the body.
 const rawError =
-  "codex app-server no progress timeout after 1m0s; codex stderr: 2026-12-10T02:03:22Z ERROR codex_app_server:\n" +
-  "`[features].multi_agent` is deprecated.";
+  "codex app-server no progress timeout after 1m0s; codex stderr: 2026-12-10T02:03:22Z ERROR codex_app_server: `[features].multi_agent` is deprecated.";
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
   return {
@@ -85,6 +84,14 @@ describe("QuickCreateFailedNotice", () => {
   it("falls back to the body when details carry no error", () => {
     render(<QuickCreateFailedNotice item={item({ details: {}, body: "agent is offline" })} />);
     expect(screen.getByTestId("quick-create-failed-reason").textContent).toBe("agent is offline");
+  });
+
+  it("folds a multi-line error instead of showing it as the reason", () => {
+    const multi = "agent crashed\npanic: boom";
+    render(<QuickCreateFailedNotice item={item({ details: { error: multi } })} />);
+    expect(screen.queryByTestId("quick-create-failed-reason")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: en.detail.technical_details }));
+    expect(screen.getByText(/panic: boom/)).toBeTruthy();
   });
 
   it("folds a long single-line error instead of showing it as the reason", () => {

@@ -1000,7 +1000,7 @@ describe("InboxPage", () => {
         id: "plain-failure",
         issue_id: null,
         type: "quick_create_failed",
-        body: "codex app-server no progress timeout after 1m0s; codex stderr:\nERROR codex_app_server: boom",
+        body: "codex app-server no progress timeout after 1m0s; codex stderr: ERROR codex_app_server: boom",
         details: { task_id: "task-1", agent_id: "agent-1", original_prompt: prompt, source_context_id: "" },
       }),
     ];

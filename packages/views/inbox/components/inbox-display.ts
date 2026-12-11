@@ -80,12 +80,14 @@ export const QUICK_CREATE_REASON_MAX = 160;
 
 /**
  * The failure reason when it is one short line a person can read, such as
- * "an active issue already exists: JKY-30". Multi-line or long output (stderr
- * tails, stack traces) returns "" and stays folded under "Technical details".
+ * "an active issue already exists: JKY-30". Multi-line or long output (stack
+ * traces) returns "" and stays folded under "Technical details", as does any
+ * error carrying a stderr tail: the daemon joins one onto a single line
+ * ("…; codex stderr: …"), so length alone does not catch it.
  */
 export function getQuickCreateFailureReason(item: InboxItem): string {
   const detail = getQuickCreateFailureTechnicalDetail(item);
-  if (!detail || /[\r\n]/.test(detail)) return "";
+  if (!detail || /[\r\n]/.test(detail) || /\bstderr:/i.test(detail)) return "";
   return Array.from(detail).length <= QUICK_CREATE_REASON_MAX ? detail : "";
 }
 
