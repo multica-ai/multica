@@ -407,6 +407,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
+	// A workspace-bound PAT uploads only into its own workspace: not into
+	// another one, and not as a user-level file outside any workspace.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+		return
+	}
 
 	err := parseUploadForm(w, r)
 	if r.MultipartForm != nil {
@@ -955,6 +961,11 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 	// that workspace into X-Workspace-ID. Membership alone is not enough:
 	// the task's user may belong to the attachment's other workspace too.
 	if r.Header.Get("X-Actor-Source") == "task_token" && r.Header.Get("X-Workspace-ID") != workspaceID {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return db.Attachment{}, false
+	}
+	// A workspace-bound PAT likewise reads only its own workspace's files.
+	if patBoundToOtherWorkspace(r, workspaceID) {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
