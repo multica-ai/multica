@@ -364,6 +364,8 @@ multica autopilot create --title "주간 매출 보고" --agent "운영 도우�
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Seoul
 ```
 
+`project create --workflow <id|name|default>`로 생성 시 워크플로를 선택합니다. ID 접두사나 정확한 이름도 사용할 수 있습니다. 생략하거나 `default`를 지정하면 워크스페이스 기본값을 사용합니다. 잘못되거나 모호한 참조는 프로젝트를 만들기 전에 거부합니다.
+
 - `--lead`에는 멤버나 에이전트의 이름을 씁니다. `--default-branch-hint`는 저장소의 기본 브랜치를 에이전트에게 알려 줄 뿐 브랜치를 바꾸지는 않습니다.
 - 워크스페이스의 `--context`는 워크스페이스의 모든 에이전트에게 제공됩니다. `--slug`는 만든 뒤 바꿀 수 없습니다. `--issue-prefix`는 대문자로 바뀌며, 변경하면 기존 태스크 번호가 모두 다시 매겨져 외부에서 참조하던 예전 번호는 더 이상 연결되지 않습니다.
 - `--issue-title-template`은 `{{date}}`(UTC, `YYYY-MM-DD`)만 치환하며 다른 `{{...}}`는 거부합니다. 일정 트리거의 `--timezone` 기본값은 UTC입니다.
@@ -519,7 +521,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `usage <issue-id>` | 집계 token 사용량 확인 | |
 | | `rerun-task <run-id>` | 원래 에이전트와 트리거 컨텍스트로 지정한 실행을 재시도 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 진행 중 또는 큐 대기 중인 실행 취소 | `--issue` |
-| `project` | `get/create/update/delete` | 프로젝트 관리 | `create`: `--title`(필수), `--lead`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo`(반복 가능), `--visibility`(`workspace` 또는 `private`), `--member`(반복 가능, `--visibility private`와 함께); `update`: `--visibility`, `--member`(프로젝트를 비공개로 바꿀 때나 이미 비공개일 때 모두 목록에 추가) |
+| `project` | `get/create/update/delete` | 프로젝트 관리 | `create`: `--title`(필수), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo`(반복 가능), `--visibility`(`workspace` 또는 `private`), `--member`(반복 가능, `--visibility private`와 함께); `update`: `--visibility`, `--member`(프로젝트를 비공개로 바꿀 때나 이미 비공개일 때 모두 목록에 추가) |
 | | `list` | 프로젝트 목록 조회 및 필터링 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 프로젝트 정보, 진행률, 리소스, 실행 중인 에이전트, 최근 활동을 한 번에 조회 | `--output`(기본 `json`, 또는 `table`) |
 | | `progress <id>` | 프로젝트 진행률, 주간 추이, 완료 예상일, 분포 확인 | `--history`, `--by`(`assignee` 또는 `label`), `--output`(`table` 또는 `json`) |

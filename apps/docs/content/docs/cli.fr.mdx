@@ -364,6 +364,8 @@ multica autopilot create --title "Rapport de ventes hebdomadaire" --agent "Assis
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/Paris
 ```
 
+`project create --workflow <id|name|default>` choisit le workflow dès la création. Un préfixe d’ID ou un nom exact est accepté ; sans ce paramètre, ou avec `default`, le projet utilise le workflow par défaut de l’espace de travail. Une référence invalide ou ambiguë est refusée avant la création du projet.
+
 - `--lead` prend le nom d'un membre ou d'un agent. `--default-branch-hint` indique seulement à l'agent la branche par défaut du dépôt ; il ne change pas de branche.
 - Le `--context` d'un espace de travail est fourni à tous ses agents. `--slug` ne peut plus être modifié après la création. `--issue-prefix` est mis en majuscules ; le changer renumérote toutes les tâches existantes, et les anciens identifiants cités ailleurs ne mènent plus nulle part.
 - `--issue-title-template` ne remplace que `{{date}}` (UTC, `YYYY-MM-DD`) et refuse tout autre `{{...}}`. Le `--timezone` d'un déclencheur planifié vaut UTC par défaut.
@@ -527,7 +529,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `usage <issue-id>` | Afficher la consommation de tokens agrégée | |
 | | `rerun-task <run-id>` | Relancer une exécution précise avec son agent et son contexte de déclenchement d’origine | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Annuler une exécution en cours ou en file d'attente | `--issue` |
-| `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà) |
+| `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà) |
 | | `list` | Lister et filtrer les projets | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Renvoyer en une lecture le projet, son avancement, ses ressources, les agents actifs et l'activité récente | `--output` (`json` par défaut, ou `table`) |
 | | `progress <id>` | Afficher l'avancement du projet, l'historique hebdomadaire, la prévision et la répartition | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
