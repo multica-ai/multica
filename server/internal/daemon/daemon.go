@@ -7111,7 +7111,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 		// synthetic failure: a temporary auth/config skew can make a 4xx recover
 		// after restart just as a transport outage can make a 5xx recover, and the
 		// user's successful output must remain authoritative in both cases.
-		taskLog.Error("complete task callback not acknowledged; durable report remains queued", "error", err)
+		taskLog.Error("complete task callback not acknowledged", "error", err)
 	default:
 		failureReason := result.FailureReason
 		if failureReason == "" {

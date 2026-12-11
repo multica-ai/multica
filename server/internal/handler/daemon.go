@@ -5459,16 +5459,20 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// missing continuity-gap flag.
 	task, transitioned, err := h.TaskService.CompleteTaskWithTransition(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir)
 	if err != nil {
-		// A CompleteTask error is an infrastructure failure (transaction /
-		// assistant-outcome write), not a bad request: an already-finalized
-		// callback is treated as idempotent success and returns no error. Return
-		// 5xx so the daemon retries the terminal callback and the completion —
-		// including the single chat outcome row — lands exactly once (MUL-4351).
+		// Return 5xx for infrastructure failures so the daemon retries the
+		// terminal callback and the completion, including the single chat
+		// outcome row, lands exactly once (MUL-4351).
 		slog.Warn("complete task failed", "task_id", taskID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to complete task")
 		return
 	}
 	if !transitioned {
+		// An offline failure won the status transition. An OK would acknowledge
+		// a completion the server never stored and remove the daemon's copy.
+		if task.Status == "failed" && task.FailureReason.Valid && task.FailureReason.String == taskfailure.ReasonRuntimeOffline.String() {
+			writeErrorCode(w, http.StatusConflict, protocol.TaskCompletionRuntimeOfflineConflictCode, "task already failed while runtime was offline")
+			return
+		}
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}

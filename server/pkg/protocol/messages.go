@@ -255,6 +255,10 @@ type TaskUsageUpdatedPayload struct {
 	DocID         string `json:"doc_id,omitempty"`
 }
 
+// TaskCompletionRuntimeOfflineConflictCode identifies a refused completion
+// after the server already failed the task because its runtime went offline.
+const TaskCompletionRuntimeOfflineConflictCode = "task_completion_runtime_offline"
+
 // TaskFailRequest reports the terminal failure of a daemon task.
 type TaskFailRequest struct {
 	Error          string `json:"error"`
