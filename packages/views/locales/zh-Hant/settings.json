@@ -2309,7 +2309,7 @@
       "manage_scopes": "管理授權域",
       "granted_domains_summary": "已授權 {{count}} 個業務域",
       "team_coming_soon_badge": "即將推出",
-      "team_coming_soon_hint": "團隊共享帳號將於後續階段推出，目前可直接使用個人帳號。",
+      "team_coming_soon_hint": "飛書 / Lark 目前僅支援個人帳號。",
       "capabilities_note": "同時受飛書 / Lark 授權域與 Multica 代理規則約束。支援直接讀寫工作區本地檔案；預設停用事件長連線與本地設定指令。",
       "grant_scopes_cta": "補充授權",
       "domains": {

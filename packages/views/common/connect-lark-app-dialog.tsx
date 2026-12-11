@@ -8,11 +8,11 @@ import {
   ArrowUpRight,
   Bot,
   Check,
-  ChevronDown,
   ChevronRight,
   Clock,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
 } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -25,7 +25,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { Input } from "@multica/ui/components/ui/input";
+import { Spinner } from "@multica/ui/components/ui/spinner";
+import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -356,13 +359,15 @@ export function ConnectLarkAppDialog({
     return labels[key] ?? key;
   };
 
+  const verificationUrl = step === "register" ? registerSession?.verification_url : authSession?.verification_url;
+
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="grid-cols-1 wrap-anywhere sm:max-w-lg">
         {step === "disclosure" && (
           <>
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
+              <DialogTitle className="flex items-center gap-2 pr-6 leading-snug">
                 <ComposioToolkitLogo slug="feishu" name={name} className="size-5" />
                 {t(($) => $.connected_apps.disclosure.title, { app: name })}
               </DialogTitle>
@@ -371,30 +376,23 @@ export function ConnectLarkAppDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-caption font-medium">{t(($) => $.connected_apps.lark_connect.region_label)}</span>
-              <div className="inline-flex rounded-lg border bg-muted p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setBrand("feishu")}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-caption font-medium transition-colors",
-                    brand === "feishu" ? "bg-background text-foreground shadow-surface" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t(($) => $.connected_apps.lark_connect.region_feishu)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBrand("lark")}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-caption font-medium transition-colors",
-                    brand === "lark" ? "bg-background text-foreground shadow-surface" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t(($) => $.connected_apps.lark_connect.region_lark)}
-                </button>
-              </div>
+              <Tabs
+                value={brand}
+                onValueChange={(region) => {
+                  if (region === "feishu" || region === "lark") setBrand(region);
+                }}
+              >
+                <TabsList aria-label={t(($) => $.connected_apps.lark_connect.region_label)}>
+                  <TabsTrigger value="feishu" className="px-2 text-caption">
+                    {t(($) => $.connected_apps.lark_connect.region_feishu)}
+                  </TabsTrigger>
+                  <TabsTrigger value="lark" className="px-2 text-caption">
+                    {t(($) => $.connected_apps.lark_connect.region_lark)}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
             <div className="space-y-2 rounded-lg bg-muted/60 p-3">
@@ -402,7 +400,7 @@ export function ConnectLarkAppDialog({
               <ul className="space-y-1">
                 {CLASSES.map((c) => (
                   <li key={c} className="flex items-start gap-2 text-body">
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-success" />
+                    <Check className="mt-0.5 size-4 shrink-0 text-success" />
                     <span>
                       {t(($) => $.connected_apps.classes[c].label)}
                       <span className="text-muted-foreground"> · {t(($) => $.connected_apps.classes[c].description)}</span>
@@ -415,7 +413,7 @@ export function ConnectLarkAppDialog({
 
             <ul className="space-y-1.5 text-body">
               <li className="flex items-start gap-2">
-                <Bot className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                <Bot className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <span>
                   {agentNames.length > 0
                     ? t(($) => $.connected_apps.disclosure.used_by, { agents: agentNames.join(", "), app: name })
@@ -423,25 +421,27 @@ export function ConnectLarkAppDialog({
                 </span>
               </li>
               <li className="flex items-start gap-2">
-                <Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <span>{t(($) => $.connected_apps.disclosure.visibility_personal)}</span>
               </li>
             </ul>
 
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setManualOpen((v) => !v);
-                  setErrorMsg(null);
-                }}
-                className="inline-flex items-center gap-1 text-caption text-muted-foreground hover:text-foreground"
-              >
-                {manualOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+            <Collapsible
+              open={manualOpen}
+              onOpenChange={(next) => {
+                setManualOpen(next);
+                setErrorMsg(null);
+              }}
+            >
+              <CollapsibleTrigger className="flex items-center gap-1 text-left text-caption text-muted-foreground hover:text-foreground">
+                <ChevronRight className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
+                  manualOpen && "rotate-90",
+                )} />
                 {t(($) => $.connected_apps.lark_connect.manual_toggle)}
-              </button>
-              {manualOpen && (
-                <div className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3 sm:grid-cols-2">
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
                   <Input
                     value={manualAppId}
                     onChange={(e) => setManualAppId(e.target.value)}
@@ -456,10 +456,10 @@ export function ConnectLarkAppDialog({
                     aria-label={t(($) => $.connected_apps.lark_connect.manual_app_secret_label)}
                   />
                 </div>
-              )}
-            </div>
+              </CollapsibleContent>
+            </Collapsible>
 
-            {errorMsg && <p className="text-caption text-destructive">{errorMsg}</p>}
+            {errorMsg && <p role="alert" className="text-caption text-destructive">{errorMsg}</p>}
 
             <DialogFooter>
               <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
@@ -476,7 +476,7 @@ export function ConnectLarkAppDialog({
         {step === "register" && (
           <>
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
+              <DialogTitle className="flex items-center gap-2 pr-6 leading-snug">
                 <ComposioToolkitLogo slug="feishu" name={name} className="size-5" />
                 {brand === "lark"
                   ? t(($) => $.connected_apps.lark_connect.register_title_lark)
@@ -487,40 +487,26 @@ export function ConnectLarkAppDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-caption">
-              <span className="inline-flex size-4.5 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-brand-foreground">1</span>
-              <span className="font-medium">{t(($) => $.connected_apps.lark_connect.step_create_app)}</span>
-              <span className="h-px flex-1 bg-border" />
-              <span className="inline-flex size-4.5 items-center justify-center rounded-full border bg-background text-[11px] font-semibold text-muted-foreground">2</span>
-              <span className="text-muted-foreground">{t(($) => $.connected_apps.lark_connect.step_authorize)}</span>
-            </div>
+            <LarkSteps step="register" />
 
-            <div className="flex flex-col items-center gap-3 py-2">
-              {registerSession ? (
-                <>
-                  <div className="rounded-lg border bg-white p-3">
-                    <QRCode value={registerSession.verification_url} size={172} />
-                  </div>
-                  <p className="text-label font-medium">{t(($) => $.connected_apps.lark_connect.scan_create_hint)}</p>
-                  <p className="text-center text-caption text-muted-foreground">
-                    {t(($) => $.connected_apps.lark_connect.cross_brand_hint)}
-                  </p>
-                  <a
-                    href={registerSession.verification_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-caption text-brand underline"
-                  >
-                    {t(($) => $.connected_apps.lark_connect.open_in_browser)}
-                  </a>
-                </>
-              ) : (
-                <p className="py-8 text-body text-muted-foreground">{t(($) => $.connected_apps.loading)}</p>
-              )}
+            <div className="flex flex-col items-center gap-3 py-2 text-center">
+              <LarkQRCode step="register" url={verificationUrl} error={!!errorMsg} />
+              <p className="text-label font-medium">{t(($) => $.connected_apps.lark_connect.scan_create_hint)}</p>
+              <p className="text-caption text-balance text-muted-foreground">
+                {t(($) => $.connected_apps.lark_connect.cross_brand_hint)}
+              </p>
+              <a
+                href={verificationUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn("text-caption text-brand underline underline-offset-2", !verificationUrl && "invisible")}
+              >
+                {t(($) => $.connected_apps.lark_connect.open_in_browser)}
+              </a>
             </div>
 
             {errorMsg ? (
-              <p className="text-center text-caption text-destructive">{errorMsg}</p>
+              <p role="alert" className="text-center text-caption text-destructive">{errorMsg}</p>
             ) : (
               <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-caption text-muted-foreground">
                 <Clock className="size-3.5 shrink-0 text-brand" />
@@ -543,27 +529,21 @@ export function ConnectLarkAppDialog({
         {step === "auth" && (
           <>
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
+              <DialogTitle className="flex items-center gap-2 pr-6 leading-snug">
                 <ComposioToolkitLogo slug="feishu" name={name} className="size-5" />
                 {t(($) => $.connected_apps.lark_connect.auth_title)}
               </DialogTitle>
               <DialogDescription>
-                {t(($) => $.connected_apps.lark_connect.auth_description, { appId: existingAppId ?? "" })}
+                {existingAppId
+                  ? t(($) => $.connected_apps.lark_connect.auth_description, { appId: existingAppId })
+                  : t(($) => $.connected_apps.loading)}
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-caption">
-              <span className="inline-flex size-4.5 items-center justify-center rounded-full bg-success text-[11px] font-semibold text-white">
-                <Check className="size-3" />
-              </span>
-              <span className="text-muted-foreground">{t(($) => $.connected_apps.lark_connect.step_create_app)}</span>
-              <span className="h-px flex-1 bg-border" />
-              <span className="inline-flex size-4.5 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-brand-foreground">2</span>
-              <span className="font-medium">{t(($) => $.connected_apps.lark_connect.step_authorize)}</span>
-            </div>
+            <LarkSteps step="auth" />
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-caption font-medium">
                   {t(($) => $.connected_apps.lark_connect.selected_domains, { count: selectedDomains.length })}
                 </span>
@@ -573,67 +553,52 @@ export function ConnectLarkAppDialog({
                   </Badge>
                 )}
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-x-1 gap-y-1.5">
                 {domainsCatalog.map((d) => {
                   const active = selectedDomains.includes(d.key);
                   return (
-                    <button
+                    <Button
                       key={d.key}
-                      type="button"
+                      size="xs"
+                      variant={active ? "brandSubtle" : "outline"}
+                      aria-pressed={active}
                       disabled={busy}
                       onClick={() => toggleDomain(d.key)}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-micro font-medium transition-colors",
-                        active
-                          ? "border-brand/40 bg-brand/10 text-foreground"
-                          : "border-dashed border-border bg-card text-muted-foreground hover:text-foreground",
-                      )}
+                      className={cn("gap-1 px-1.5 text-micro", !active && "border-dashed text-muted-foreground")}
                     >
-                      {active && <Check className="size-3 text-brand" />}
-                      {!active && <span>+</span>}
-                      <span>{domainLabel(d.key)}</span>
-                    </button>
+                      {active ? <Check className="size-3 text-brand" /> : <Plus className="size-3" />}
+                      {domainLabel(d.key)}
+                    </Button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="flex items-center gap-4 rounded-lg border bg-card p-3">
-              {authSession ? (
-                <>
-                  <div className="shrink-0 rounded-md border bg-white p-1.5">
-                    <QRCode value={authSession.verification_url} size={96} />
-                  </div>
-                  <div className="min-w-0 space-y-1.5">
-                    <p className="text-label font-medium">{t(($) => $.connected_apps.lark_connect.scan_auth_hint)}</p>
-                    <p className="text-caption text-muted-foreground">
-                      {t(($) => $.connected_apps.lark_connect.token_managed_note)}
-                    </p>
-                    <a
-                      href={authSession.verification_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-block text-caption text-brand underline"
-                    >
-                      {t(($) => $.connected_apps.lark_connect.open_in_browser)}
-                    </a>
-                  </div>
-                </>
-              ) : (
-                <div className="flex w-full items-center justify-center gap-2 py-6 text-caption text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-                  <span>{t(($) => $.connected_apps.loading)}</span>
-                </div>
-              )}
+            <div className="flex flex-col items-center gap-4 rounded-lg border bg-card p-3 text-center min-[400px]:flex-row min-[400px]:text-left">
+              <LarkQRCode step="auth" url={verificationUrl} error={!!errorMsg} />
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <p className="text-label font-medium">{t(($) => $.connected_apps.lark_connect.scan_auth_hint)}</p>
+                <p className="text-caption text-muted-foreground">
+                  {t(($) => $.connected_apps.lark_connect.token_managed_note)}
+                </p>
+                <a
+                  href={verificationUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn("text-caption text-brand underline underline-offset-2", !verificationUrl && "invisible")}
+                >
+                  {t(($) => $.connected_apps.lark_connect.open_in_browser)}
+                </a>
+              </div>
             </div>
 
-            {errorMsg && <p className="text-caption text-destructive">{errorMsg}</p>}
+            {errorMsg && <p role="alert" className="text-caption text-destructive">{errorMsg}</p>}
 
-            <DialogFooter className="sm:justify-between">
-              <span className="text-micro text-muted-foreground">
+            <DialogFooter className="flex-row flex-wrap items-center gap-x-3">
+              <span className="flex-1 basis-48 text-micro text-pretty text-muted-foreground">
                 {t(($) => $.connected_apps.lark_connect.auto_resume_note)}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <Button variant="outline" size="sm" disabled={busy} onClick={() => void startAuthSession(selectedDomains, requestedScopes)}>
                   <RefreshCw className="size-3.5" />
                   {t(($) => $.connected_apps.lark_connect.refresh_qr)}
@@ -647,5 +612,47 @@ export function ConnectLarkAppDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function LarkQRCode({ step, url, error }: { step: "register" | "auth"; url?: string; error: boolean }) {
+  const { t } = useT("settings");
+  const large = step === "register";
+  return (
+    <div className={cn(
+      "grid shrink-0 place-items-center rounded-lg border",
+      large ? "size-50" : "size-28",
+      url ? "bg-white" : "bg-muted",
+    )}>
+      {url ? (
+        <QRCode value={url} size={large ? 172 : 96} />
+      ) : error ? (
+        <RefreshCw className="size-5 text-muted-foreground" />
+      ) : (
+        <Spinner className="size-5 text-muted-foreground" aria-label={t(($) => $.connected_apps.loading)} />
+      )}
+    </div>
+  );
+}
+
+function LarkSteps({ step }: { step: "register" | "auth" }) {
+  const { t } = useT("settings");
+  const creating = step === "register";
+  const marker = "inline-flex size-4.5 shrink-0 items-center justify-center rounded-full text-micro font-semibold";
+  const active = "bg-brand text-brand-foreground";
+  return (
+    <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-caption">
+      <span className={cn(marker, creating ? active : "bg-success text-white")}>
+        {creating ? "1" : <Check className="size-3" />}
+      </span>
+      <span className={creating ? "font-medium" : "text-muted-foreground"}>
+        {t(($) => $.connected_apps.lark_connect.step_create_app)}
+      </span>
+      <span className="h-px flex-1 bg-border" />
+      <span className={cn(marker, creating ? "border bg-background text-muted-foreground" : active)}>2</span>
+      <span className={creating ? "text-muted-foreground" : "font-medium"}>
+        {t(($) => $.connected_apps.lark_connect.step_authorize)}
+      </span>
+    </div>
   );
 }

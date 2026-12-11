@@ -2309,7 +2309,7 @@
       "manage_scopes": "ドメイン管理",
       "granted_domains_summary": "{{count}} 件のドメインを許可済み",
       "team_coming_soon_badge": "近日対応",
-      "team_coming_soon_hint": "チーム共有アカウントは次期フェーズで対応予定です。個人アカウントは今すぐ利用できます。",
+      "team_coming_soon_hint": "現在、Feishu / Lark では個人アカウントのみ利用できます。",
       "capabilities_note": "Feishu / Lark の許可スコープと Multica プロキシポリシーの両方で制限されます。ローカルファイルの送受信に対応し、常時接続イベント購読とローカル設定コマンドは無効です。",
       "grant_scopes_cta": "権限を追加",
       "domains": {

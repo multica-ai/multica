@@ -2331,7 +2331,7 @@
       "manage_scopes": "Manage domains",
       "granted_domains_summary": "{{count}} domains authorized",
       "team_coming_soon_badge": "Coming soon",
-      "team_coming_soon_hint": "Shared workspace accounts will be added in a follow-up phase. Personal accounts are ready to use.",
+      "team_coming_soon_hint": "Feishu / Lark currently supports personal accounts only.",
       "capabilities_note": "Constrained by both Feishu / Lark granted scopes and Multica proxy policy rules. Local file upload and download work directly in the task workspace; long-lived event subscriptions and local config commands are disabled.",
       "grant_scopes_cta": "Grant permissions",
       "domains": {

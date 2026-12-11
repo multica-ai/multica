@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
-import { Building2 } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type { AppAccountScope, AppConnection, AppsOverview } from "@multica/core/types";
 import { accountFor } from "../../common/app-status";
@@ -38,32 +38,28 @@ export function AppAccountsSection({
   };
 
   const isLarkCLI = slug.trim().toLowerCase() === "feishu";
-  const personalAccount = accountFor(overview, "personal", slug);
-  const larkMeta = isLarkCLI ? personalAccount?.metadata : undefined;
+  const personalAccount = isLarkCLI ? accountFor(overview, "personal", slug) : undefined;
+  const larkMeta = personalAccount?.metadata;
   const grantedDomainCount = larkMeta?.granted_domains?.length ?? 0;
-  const personalTitle = isLarkCLI && larkMeta?.brand ? (
-    <span className="inline-flex items-center gap-1.5">
+  const accountName = personalAccount?.status === "active" && larkMeta?.account_name;
+  const personalTitle = isLarkCLI ? (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 whitespace-normal">
       <span>{t(($) => $.connected_apps.owner.personal)}</span>
-      <Badge variant="outline" className="text-micro font-normal">
-        {larkMeta.brand === "lark"
-          ? t(($) => $.connected_apps.lark_connect.region_lark)
-          : t(($) => $.connected_apps.lark_connect.region_feishu)}
-      </Badge>
+      {accountName && <span className="font-normal wrap-anywhere text-muted-foreground">· {accountName}</span>}
+      {larkMeta?.brand && (
+        <Badge variant="outline" className="text-micro font-normal">
+          {larkMeta.brand === "lark"
+            ? t(($) => $.connected_apps.lark_connect.region_lark)
+            : t(($) => $.connected_apps.lark_connect.region_feishu)}
+        </Badge>
+      )}
     </span>
   ) : (
     t(($) => $.connected_apps.owner.personal)
   );
-  const personalSubtitleText = isLarkCLI && personalAccount?.status === "active"
-    ? [
-        larkMeta?.account_name,
-        grantedDomainCount > 0
-          ? t(($) => $.connected_apps.lark_connect.granted_domains_summary, { count: grantedDomainCount })
-          : null,
-        t(($) => $.connected_apps.app_page.your_account_hint),
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : t(($) => $.connected_apps.app_page.your_account_hint);
+  const domainSummary = personalAccount?.status === "active" && grantedDomainCount > 0
+    ? t(($) => $.connected_apps.lark_connect.granted_domains_summary, { count: grantedDomainCount })
+    : null;
 
   return (
     <ObjectSection title={t(($) => $.connected_apps.app_page.accounts_title)}>
@@ -72,19 +68,16 @@ export function AppAccountsSection({
       </p>
       <ObjectSectionCard>
         {isLarkCLI ? (
-          <div className="flex items-center gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="flex items-center gap-1.5 truncate text-body font-medium">
-                <Building2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span>{t(($) => $.connected_apps.owner.team)}</span>
-                <Badge variant="secondary" className="text-micro font-normal">
-                  {t(($) => $.connected_apps.lark_connect.team_coming_soon_badge)}
-                </Badge>
-              </div>
-              <p className="text-caption text-muted-foreground">
-                {t(($) => $.connected_apps.lark_connect.team_coming_soon_hint)}
-              </p>
+          <div className="space-y-0.5 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium">
+              {t(($) => $.connected_apps.owner.team)}
+              <Badge variant="secondary" className="text-micro font-normal">
+                {t(($) => $.connected_apps.lark_connect.team_coming_soon_badge)}
+              </Badge>
             </div>
+            <p className="text-caption text-muted-foreground">
+              {t(($) => $.connected_apps.lark_connect.team_coming_soon_hint)}
+            </p>
           </div>
         ) : (
           <AccountRow
@@ -101,31 +94,29 @@ export function AppAccountsSection({
             on={on}
           />
         )}
-        <div className="relative">
-          <AccountRow
-            scope="personal"
-            slug={slug}
-            name={name}
-            overview={overview}
-            title={personalTitle}
-            subtitle={
-              <div className="flex items-center gap-2">
-                <p className="truncate text-caption text-muted-foreground">{personalSubtitleText}</p>
-                {isLarkCLI && personalAccount?.status === "active" && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={() => setConnecting({ scope: "personal", initialStep: "auth" })}
-                  >
-                    {t(($) => $.connected_apps.lark_connect.manage_scopes)}
-                  </Button>
-                )}
-              </div>
-            }
-            on={on}
-          />
-        </div>
+        <AccountRow
+          scope="personal"
+          slug={slug}
+          name={name}
+          overview={overview}
+          title={personalTitle}
+          subtitle={
+            <p className={cn("text-caption text-muted-foreground", isLarkCLI ? "text-pretty" : "truncate")}>
+              {domainSummary && <>{domainSummary} · </>}
+              {t(($) => $.connected_apps.app_page.your_account_hint)}
+            </p>
+          }
+          connectedAction={isLarkCLI && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setConnecting({ scope: "personal", initialStep: "auth" })}
+            >
+              {t(($) => $.connected_apps.lark_connect.manage_scopes)}
+            </Button>
+          )}
+          on={on}
+        />
       </ObjectSectionCard>
 
       {connecting && (

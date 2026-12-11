@@ -2331,7 +2331,7 @@
       "manage_scopes": "Gérer les domaines",
       "granted_domains_summary": "{{count}} domaines autorisés",
       "team_coming_soon_badge": "Bientôt",
-      "team_coming_soon_hint": "Les comptes d’équipe seront ajoutés ultérieurement. Les comptes personnels sont prêts.",
+      "team_coming_soon_hint": "Feishu / Lark accepte uniquement les comptes personnels pour le moment.",
       "capabilities_note": "Encadré par les droits Feishu / Lark et les règles du proxy Multica. Les fichiers locaux fonctionnent directement ; les abonnements permanents et commandes locales de configuration sont désactivés.",
       "grant_scopes_cta": "Accorder les permissions",
       "domains": {

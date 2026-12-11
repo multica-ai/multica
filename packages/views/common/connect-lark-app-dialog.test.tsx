@@ -102,8 +102,14 @@ describe("ConnectLarkAppDialog", () => {
     });
 
     renderDialog();
-    fireEvent.click(screen.getByText("Lark (Global)"));
-    fireEvent.click(screen.getByText(/Already have a custom app/i));
+    fireEvent.click(screen.getByRole("tab", { name: "Lark (Global)", selected: false }));
+    expect(screen.getByRole("tab", { name: "Lark (Global)", selected: true })).toBeVisible();
+    const manual = screen.getByRole("button", { name: /Already have a custom app/i });
+    fireEvent.click(manual);
+    expect(manual).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Please enter both App ID and App Secret.");
+    expect(mockApi.saveLarkManualApp).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("App ID"), { target: { value: "cli_manual_1" } });
     fireEvent.change(screen.getByLabelText("App Secret"), { target: { value: "sec_manual_1" } });
     fireEvent.click(screen.getByRole("button", { name: /continue/i }));
@@ -176,10 +182,22 @@ describe("ConnectLarkAppDialog", () => {
     });
 
     renderDialog({ initialStep: "auth" });
-    await screen.findByText("Authorize Feishu / Lark permissions");
+    const link = { name: /Open confirmation page/i };
+    expect(await screen.findByRole("link", link)).toHaveAttribute("href", expect.stringContaining("AUTH3"));
     mockApi.beginLarkAppAuth.mockClear();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    mockApi.beginLarkAppAuth.mockImplementationOnce(async () => {
+      await pending;
+      return { session_token: "tok-auth-4", verification_url: "https://example.com/verify", app_id: "cli_existing_1" };
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: /Mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Mail", pressed: true }));
+    expect(screen.getByRole("button", { name: "Mail", pressed: false })).toBeDisabled();
+    expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: /Loading apps/ })).toBeVisible();
+    finish();
+    expect(await screen.findByRole("link", link)).toHaveAttribute("href", "https://example.com/verify");
 
     await waitFor(() => {
       expect(mockApi.beginLarkAppAuth).toHaveBeenCalledWith("personal", {
