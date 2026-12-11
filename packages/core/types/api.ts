@@ -396,7 +396,7 @@ export interface IssueTableQuerySpec {
   };
 }
 
-export type IssueTableGroupSpec =
+export type IssueTableGroupSpec = { follow_parent?: boolean } & (
   | { kind: "none" }
   | { kind: "status" }
   /**
@@ -426,7 +426,8 @@ export type IssueTableGroupSpec =
        * returns `total` for that complete visible result set. */
       secondary_values?: IssueStatus[] | IssueStatusCategory[];
     }
-  | { kind: "property"; property_id: string; include_empty?: boolean };
+  | { kind: "property"; property_id: string; include_empty?: boolean }
+);
 
 /** Response-side actor reference. Kept open for forward compatibility: an
  * installed desktop client may receive a new actor kind from a newer server. */

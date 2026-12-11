@@ -401,6 +401,7 @@
     "value_unavailable": "Valeur indisponible",
     "group_property_unavailable": "La propriété de regroupement n'est plus disponible. Le regroupement a été supprimé.",
     "hierarchy": "Hiérarchie",
+    "follow_parent_group": "Garder les sous-tâches dans le groupe du parent",
     "hierarchy_description": "Imbriquer les sous-tâches sous leur parent",
     "group_label": "Regrouper",
     "group_none": "Aucun regroupement",

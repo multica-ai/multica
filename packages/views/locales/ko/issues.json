@@ -394,6 +394,7 @@
     "value_unavailable": "사용할 수 없는 값",
     "group_property_unavailable": "그룹화에 사용한 속성을 더 이상 사용할 수 없어 그룹화를 해제했습니다.",
     "hierarchy": "계층",
+    "follow_parent_group": "하위 작업을 상위 작업 그룹에 표시",
     "hierarchy_description": "하위 태스크를 상위 태스크 아래에 중첩해 표시",
     "group_label": "그룹",
     "group_none": "그룹화 안 함",

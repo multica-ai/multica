@@ -391,6 +391,7 @@
     "value_unavailable": "Valor no disponible",
     "group_property_unavailable": "La propiedad agrupada ya no está disponible. Se limpió la agrupación.",
     "hierarchy": "Jerarquía",
+    "follow_parent_group": "Mantener las subtareas en el grupo de su tarea principal",
     "hierarchy_description": "Anida las subtareas bajo sus principales",
     "group_label": "Agrupar",
     "group_none": "Sin agrupación",
