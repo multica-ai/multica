@@ -440,8 +440,7 @@ var issueCommentPinCmd = &cobra.Command{
 	Use:   "pin <comment-id>",
 	Short: "Pin a comment to the top of its issue",
 	Long: "Pin a comment so it is listed above the issue's activity and returned as pinned_comments " +
-		"by `issue get`. Use it for the comment that holds the current conclusion. An issue can have " +
-		"at most 3 pinned comments.",
+		"by `issue get`. Use it for comments that hold important conclusions or decisions.",
 	Args: exactArgs(1),
 	RunE: runIssueCommentPin,
 }

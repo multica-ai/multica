@@ -311,14 +311,20 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | 設為 `false` 或 `0` 關閉整個清理迴圈 |
 | `MULTICA_GC_INTERVAL` | `2h` | 兩輪清理之間的間隔；守護程序啟動約 30 秒後先清理一次 |
-| `MULTICA_GC_TTL` | `24h` | 任務進入 `done` 或 `closed` 分類、或聊天會話歸檔後，再過多久刪除對應執行目錄 |
+| `MULTICA_GC_TTL` | `24h` | 任務進入 `done` 或 `closed` 分類、聊天會話歸檔、或未關閉任務的乾淨分支已合入遠端預設分支後，再過多久刪除對應執行目錄 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 執行完成後多久刪除受管任務目錄；本地目錄執行只刪除 `codex-home`，保留 daemon 日誌、輸出和外部會話儲存，仍有本地會話記錄的 home 不刪除。`0` 表示關閉此到期清理 |
+| `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未關閉任務中乾淨且無改動的唯讀 `workdir/<repo>` 檢出完成後多久回收（僅清程式碼目錄，保留 `logs/` 與 `output/`）；`0` 表示關閉 |
+| `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | 活躍聊天會話中乾淨且已推送的 `workdir/<repo>` 檢出閒置多久後回收（保留聊天中繼資料與歷史）；`0` 表示保留 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 找不到歸屬的目錄多久沒有改動後刪除 |
-| `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則適用於未關閉的任務，以及使用受管理工作目錄的未歸檔聊天。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
-| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | 按目錄名匹配的可再生成內容，逗號分隔。設定後**替換**預設列表，要保留預設項就一併寫上；含 `/` 或 `\` 的項會被忽略 |
+| `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則僅作用於未關閉任務與使用受管工作目錄之未歸檔聊天的 `workdir/` 下。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | 按目錄名匹配 `workdir/` 下可再生成內容，逗號分隔。保留被 Git 追蹤的檔案、巢狀倉庫與符號連結；`dist`、`build`、`out`、`target`、`venv`、`coverage` 等通用名稱還須在 Git 檢出內經 `.gitignore` 確認。設定後**替換**預設列表；含 `/` 或 `\` 的項會被忽略 |
+| `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作區根目錄的軟磁碟配額上限（支援位元組數或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限時按安全優先級 LRU 驅逐（終態目錄 → 建置產物 → 乾淨無改動/已合入檢出 → 乾淨已推送檢出）；`0` 表示關閉 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也沒有 worktree 的裸倉庫快取，多久沒有檢出後刪除；`0` 表示不刪 |
-| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 刪掉過期的 AI 代理分支後，是否對倉庫快取執行 `git reflog expire` 和 `git gc`；設為 `false` 只關掉這一步 |
+| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 刪掉過期的 AI 代理分支後，是否對閒置倉庫快取執行 `git reflog expire` 和 `git gc`；設為 `false` 只關掉這一步 |
+| `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸倉庫維護執行 `git reflog expire` 和 `git gc --prune` 時使用的過期視窗 |
+| `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新建裸倉庫快取是否預設使用 `--filter=blob:none` 部分克隆（遠端不支援時自動回退完整克隆） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Codex 會話記錄多久未使用後刪除；`0` 表示不刪 |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 對應 Multica 任務目錄已刪除的 Claude Code 孤立專案記錄（`~/.claude/projects/` 或 `$CLAUDE_CONFIG_DIR/projects/`）多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 會話記錄多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 記憶多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響 |
@@ -438,6 +444,7 @@ multica config show
 | `disable_auto_update` | 跟隨環境 | `true` 關閉自動更新；`false` 清除本地覆蓋，回到環境變數或預設 |
 | `auto_update_check_interval` | `6h` | 檢查更新的間隔 |
 | `disable_auto_reload` | 跟隨環境 | `true` 讓守護程序不再跟隨磁碟上被替換的二進位制；`false` 清除本地覆蓋。與 `disable_auto_update` 分開解析 |
+| `disable_tls_mlkem` | `false` | `true` 讓 TLS 握手不再攜帶後量子金鑰交換，用於會丟棄較大握手封包的網路；參見[疑難排解](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout)。設定了 `tlsmlkem` 的 `GODEBUG` 優先於它 |
 | `daemon_log_max_size_mb` | `20` | `daemon.log` 達到多少 MB 時輪轉，見[守護程序日誌](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | 最多保留幾個輪轉檔案 |
 | `daemon_log_max_age_days` | `30` | 輪轉檔案保留的天數 |

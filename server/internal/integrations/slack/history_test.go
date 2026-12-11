@@ -41,19 +41,23 @@ func (f *fakeHistoryQueries) ListChannelOutboundMessagesByIDs(context.Context, d
 }
 
 type fakeHistoryClient struct {
-	historyMsgs  []slack.Message
-	repliesMsgs  []slack.Message
-	users        []slack.User
-	historyCalls int
-	repliesCalls int
-	lastHistory  *slack.GetConversationHistoryParameters
-	lastReplies  *slack.GetConversationRepliesParameters
+	historyMsgs    []slack.Message
+	historyHasMore bool
+	historyCursor  string
+	repliesMsgs    []slack.Message
+	users          []slack.User
+	historyCalls   int
+	repliesCalls   int
+	lastHistory    *slack.GetConversationHistoryParameters
+	lastReplies    *slack.GetConversationRepliesParameters
 }
 
 func (f *fakeHistoryClient) GetConversationHistoryContext(_ context.Context, p *slack.GetConversationHistoryParameters) (*slack.GetConversationHistoryResponse, error) {
 	f.historyCalls++
 	f.lastHistory = p
-	return &slack.GetConversationHistoryResponse{Messages: f.historyMsgs}, nil
+	resp := &slack.GetConversationHistoryResponse{Messages: f.historyMsgs, HasMore: f.historyHasMore}
+	resp.ResponseMetaData.NextCursor = f.historyCursor
+	return resp, nil
 }
 
 func (f *fakeHistoryClient) GetConversationRepliesContext(_ context.Context, p *slack.GetConversationRepliesParameters) ([]slack.Message, bool, string, error) {
@@ -167,6 +171,72 @@ func TestChannelOverview(t *testing.T) {
 	}
 	if plain := findByTS(page.Messages, "101.000000"); plain == nil || plain.ThreadID != "" || plain.ReplyCount != 0 {
 		t.Fatalf("plain message should carry no thread metadata: %+v", plain)
+	}
+}
+
+func TestSlackShortChannelHistoryPage(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		hasMore        bool
+		providerCursor string
+		boundary       string
+		before         string
+		empty          bool
+		wantCursor     string
+	}{
+		{name: "has_more", hasMore: true, wantCursor: "102.000000"},
+		{name: "provider_cursor", providerCursor: "opaque-provider-cursor", wantCursor: "102.000000"},
+		{name: "exhausted"},
+		{name: "at_message_boundary", hasMore: true, boundary: "102.000000"},
+		{name: "empty", hasMore: true, empty: true},
+		{name: "does_not_advance", hasMore: true, before: "102.000000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []string{"overview", "dm"} {
+				t.Run(mode, func(t *testing.T) {
+					binding := groupBinding("100.000000")
+					if mode == "dm" {
+						binding = dmBinding()
+					}
+					q := &fakeHistoryQueries{binding: binding, inst: activeSlackInstall()}
+					fc := &fakeHistoryClient{
+						historyHasMore: tc.hasMore,
+						historyCursor:  tc.providerCursor,
+					}
+					if !tc.empty {
+						fc.historyMsgs = []slack.Message{msg("U1", "new", "103.000000"), msg("U1", "older", "102.000000")}
+					}
+					h := newTestHistory(q, fc)
+					read := func(opts channel.HistoryOptions) (channel.HistoryPage, error) {
+						if mode == "dm" {
+							return h.Thread(t.Context(), uid(9), "", opts)
+						}
+						return h.ChannelOverview(t.Context(), uid(9), opts)
+					}
+					opts := channel.HistoryOptions{Limit: 5, After: tc.boundary, Before: tc.before}
+					page, err := read(opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if page.NextCursor != tc.wantCursor {
+						t.Fatalf("next_cursor = %q, want %q", page.NextCursor, tc.wantCursor)
+					}
+					if tc.wantCursor != "" {
+						opts.Before = page.NextCursor
+						fc.historyMsgs = []slack.Message{msg("U1", "next page", "101.000000")}
+						fc.historyHasMore = false
+						fc.historyCursor = ""
+						next, err := read(opts)
+						if err != nil || len(next.Messages) != 1 || next.Messages[0].TS != "101.000000" || next.NextCursor != "" {
+							t.Fatalf("next page = %+v, err = %v", next, err)
+						}
+						if fc.lastHistory.Latest != "102.000000" || fc.lastHistory.Inclusive || fc.lastHistory.Cursor != "" {
+							t.Fatalf("continuation request = %+v, want exclusive latest=102.000000 and no provider cursor", fc.lastHistory)
+						}
+					}
+				})
+			}
+		})
 	}
 }
 

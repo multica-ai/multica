@@ -21,6 +21,7 @@ type DaemonWSCollector struct {
 	runtimeGoneErrors    *prometheus.Desc
 	runtimeGoneReceived  *prometheus.Desc
 	runtimeGoneDelivered *prometheus.Desc
+	heartbeatDropped     *prometheus.Desc
 }
 
 func NewDaemonWSCollector(m *daemonws.Metrics) *DaemonWSCollector {
@@ -39,6 +40,7 @@ func NewDaemonWSCollector(m *daemonws.Metrics) *DaemonWSCollector {
 		runtimeGoneErrors:    newDaemonWSDesc("runtime_gone_publish_errors_total", "Total runtime-gone Redis publish errors."),
 		runtimeGoneReceived:  newDaemonWSDesc("runtime_gone_received_total", "Total runtime-gone notifications received from the Redis relay."),
 		runtimeGoneDelivered: prometheus.NewDesc("multica_daemonws_runtime_gone_delivered_total", "Total runtime-gone local delivery attempts.", []string{"result"}, nil),
+		heartbeatDropped:     newDaemonWSDesc("heartbeat_dropped_total", "Total daemon WebSocket heartbeats dropped because the connection's heartbeat queue was full."),
 	}
 }
 
@@ -60,6 +62,7 @@ func (c *DaemonWSCollector) Describe(ch chan<- *prometheus.Desc) {
 		c.runtimeGoneErrors,
 		c.runtimeGoneReceived,
 		c.runtimeGoneDelivered,
+		c.heartbeatDropped,
 	} {
 		ch <- desc
 	}
@@ -84,4 +87,5 @@ func (c *DaemonWSCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.runtimeGoneReceived, prometheus.CounterValue, float64(m.RuntimeGoneReceivedTotal.Load()))
 	ch <- prometheus.MustNewConstMetric(c.runtimeGoneDelivered, prometheus.CounterValue, float64(m.RuntimeGoneDeliveredHit.Load()), "hit")
 	ch <- prometheus.MustNewConstMetric(c.runtimeGoneDelivered, prometheus.CounterValue, float64(m.RuntimeGoneDeliveredMiss.Load()), "miss")
+	ch <- prometheus.MustNewConstMetric(c.heartbeatDropped, prometheus.CounterValue, float64(m.HeartbeatDroppedTotal.Load()))
 }

@@ -26,7 +26,7 @@ Motion explains a change where it happens: where the selection went, what opened
 Dialog, AlertDialog, Sheet, Popover, DropdownMenu, ContextMenu, Select, HoverCard, Tooltip.
 
 - Enter: fade and scale from 95% toward the trigger (Sheet slides in from its edge), 100–150ms, `UI_EASE_OUT`. Exit: reverse, at most as long.
-- Use the components in `packages/ui/components/ui/` as they are. Dialog timing lives in the `--dialog-*` tokens (`dialog.md`); do not override an overlay's animation at a call site.
+- Use the components in `packages/ui/components/ui/` as they are. Dialog timing lives in the `--dialog-*` tokens (`packages/ui/styles/tokens.css`); do not override an overlay's animation at a call site.
 - Keep the content mounted until the exit finishes. Do not gate the popup's children with `{open && …}`, and do not unmount the root when it closes. Base UI's Portal unmounts after the exit. A host that renders one modal at a time keeps the last modal and its data until `onOpenChangeComplete(false)`.
 - Keep the content and its data unchanged during the exit, too. `open` turns false on the exit's first frame: do not pass it to a data hook, a query's `enabled`, or an effect that resets state, or the list empties and the panel shrinks while it fades. Use `open` only to stop input, such as key listeners. The palette in `packages/views/search/search-command.tsx` calls `useRootModel(…, { active: true })` and lets the Portal unmount it after the exit.
 - Tooltips that open instantly while the pointer moves across a toolbar skip their animation by zeroing its duration (`data-[instant]:animation-duration-0`). Never remove an exit animation while it plays (`animate-none` on a state that can turn on mid-exit): Base UI then never unmounts the popup, and it stays on screen.
@@ -123,9 +123,12 @@ These stay instant:
 
 | Need | Use | Where |
 | --- | --- | --- |
-| Durations and curves | `UI_MOTION_DURATION`, `UI_EASE_OUT`, `UI_EASE_IN`, `UI_INDICATOR_SPRING` (selected-state indicators) | `packages/ui/lib/motion.ts` |
+| Durations and curves | `UI_MOTION_DURATION`, `UI_EASE_OUT`, `UI_EASE_IN`, `UI_INDICATOR_SPRING`, `UI_SPRING_SNAPPY`, `UI_SPRING_PANEL`, `UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
+| Reduced motion inside `@multica/ui` | `ReducedMotionProvider`, `useUIReducedMotion` (wired by `MotionProvider`) | `packages/ui/lib/reduced-motion.tsx` |
 | Overlay enter and exit | The overlay components; Dialog's `--dialog-*` tokens | `packages/ui/components/ui/`, `packages/ui/styles/tokens.css` |
 | Expand and collapse inside a `Collapsible` | `CollapsibleContent` | `packages/ui/components/ui/collapsible.tsx` |
+| Expand and collapse inside an `Accordion` | `AccordionPanel` (`animated={false}` for virtualized lists) | `packages/ui/components/ui/accordion.tsx` |
+| Smooth container height (multi-step dialogs, async banners) | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | Expand and collapse driven by an `open` prop (panel sections, tree rows, object page groups) | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue drag lift and drop settle (board, list, swimlanes) | `ISSUE_DRAG_OVERLAY_CLASS`, `createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
 | motion container that clips only while it resizes, and leaves without taking input | `PanelDisclosure`, `ChatBarChip` | `packages/views/layout/panel-nav.tsx`, `packages/views/chat/components/chat-bar.tsx` |
@@ -139,6 +142,7 @@ These stay instant:
 | Next and previous detail | `.animate-inbox-enter-next`, `-prev`, `-fade` | `packages/ui/styles/base.css` |
 | Live arrivals in virtualized lists | `useNewRunIds`, `useRunCommentMotion`, `useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | Changing numbers | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
+| Circular progress | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | Copy confirmation | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
 | Spinning icon | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | Loading placeholder | `.animate-skeleton` | `packages/ui/styles/base.css` |

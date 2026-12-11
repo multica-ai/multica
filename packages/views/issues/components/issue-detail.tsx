@@ -9,7 +9,7 @@ import {
 import { IssueFlowCard } from "../../workflows/issue-flow-card";
 import { IssueAppRequests } from "../../common/app-requests";
 import { useStatusLabel } from "../utils/status-label";
-import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
+import { activityLabels, latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
@@ -80,7 +80,8 @@ import { PropertyIcon } from "../../common/property-icon";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { MAX_PINNED_COMMENTS, selectPinnedComments } from "@multica/core/issues/pinned-comments";
+import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
@@ -111,7 +112,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
-import { useCommentBodyFoldStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { isPendingCommentId, usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
 import { ActivityStreamBlock, ProcessActivityBlock } from "./process-activity-block";
@@ -127,6 +128,7 @@ import {
 } from "../utils/process-timeline";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
+import { AutopilotDescriptionBlock } from "./autopilot-description-block";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { CommentInput } from "./comment-input";
 import { useCommentAnnotations } from "./use-comment-annotations";
@@ -1616,12 +1618,52 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useMarkIssueReadWhileViewing(wsId, issue?.id ?? "");
   useMarkIssueInboxReadWhileViewing(wsId, issue?.id ?? "", readsInbox);
   const descriptionSourceId = `description:${id}`;
+  // Autopilot-generated issues default to a collapsed instruction block so the
+  // agent's timeline reply stays above the fold. Purely local UI state (never
+  // mutates Yjs/DB); resets when navigating between issues and auto-expands
+  // when a description annotation draft exists or Cmd+F / annotation click
+  // targets the description.
+  const [autopilotDescExpanded, setAutopilotDescExpanded] = useState(false);
+  const [autopilotDescInstantReveal, setAutopilotDescInstantReveal] = useState(false);
+  useEffect(() => {
+    setAutopilotDescExpanded(false);
+    setAutopilotDescInstantReveal(false);
+  }, [id]);
+  const revealAutopilotDescription = useCallback(() => {
+    setAutopilotDescInstantReveal(true);
+    setAutopilotDescExpanded(true);
+  }, []);
+  const handleAutopilotDescExpandedChange = useCallback((next: boolean) => {
+    setAutopilotDescInstantReveal(false);
+    setAutopilotDescExpanded(next);
+  }, []);
+  const hasDescriptionAnnotationDraft = useCommentDraftStore((s) => {
+    const draft = s.drafts[`new:${id}`];
+    if (!draft) return false;
+    if (draft.pendingAnnotation?.annotation.sourceCommentId === descriptionSourceId) {
+      return true;
+    }
+    return (draft.annotations ?? []).some(
+      (annotation) => annotation.sourceCommentId === descriptionSourceId,
+    );
+  });
+  useEffect(() => {
+    if (hasDescriptionAnnotationDraft && issue?.autopilot_origin) {
+      setAutopilotDescExpanded(true);
+    }
+  }, [hasDescriptionAnnotationDraft, issue?.autopilot_origin]);
+
   const descriptionAnnotations = useCommentAnnotations({
     issueId: id,
     draftKey: `new:${id}`,
     sources: [{ id: descriptionSourceId, name: "Description", revision: issue?.revision }],
     enabled: !!user && !!issue,
     editable: true,
+    onRevealCollapsed: (sourceId) => {
+      if (sourceId === descriptionSourceId) {
+        revealAutopilotDescription();
+      }
+    },
   });
   const canAnnotateDescription = !!user;
   const descriptionSelectionAction = useMemo(() => canAnnotateDescription ? {
@@ -1703,12 +1745,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (timelineLoading || commentTasksLoading) releaseLandingChrome();
   }, [timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
+  const { entries: normalizedTimeline, anchorRedirects } = useMemo(
+    () => normalizeDelegatedFailureTimeline(timeline),
+    [timeline],
+  );
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
   const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
-    const next = buildCommentRunView(commentTasks ?? [], timeline, previousCommentRuns.current);
+    const next = buildCommentRunView(
+      commentTasks ?? [],
+      normalizedTimeline,
+      previousCommentRuns.current,
+      anchorRedirects,
+    );
     previousCommentRuns.current = next.runs;
     return next;
-  }, [commentTasks, timeline]);
+  }, [commentTasks, normalizedTimeline, anchorRedirects]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -1753,8 +1804,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [clearResolvedExpand, toggleResolveComment],
   );
-  const pinnedComments = useMemo(() => selectPinnedComments(timeline), [timeline]);
-  const pinLimitReached = pinnedComments.length >= MAX_PINNED_COMMENTS;
+  const pinnedComments = useMemo(() => selectPinnedComments(normalizedTimeline), [normalizedTimeline]);
   const handlePinToggle = guest ? undefined : togglePinComment;
 
   // Memoized timeline grouping. Each render rebuilds the per-parent map from
@@ -1806,11 +1856,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
     const COALESCE_MS = 2 * 60 * 1000;
     const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed", "wakeup_checkin"]);
-    // Duplicate marks name a different issue on every row.
+    // Actions that name a distinct target or audit trail item must not overwrite each other.
     const NEVER_COALESCE_ACTIONS = new Set([
       "squad_leader_evaluated",
       "squad_handoff",
       "wakeup_created",
+      "wakeup_enabled",
+      "wakeup_disabled",
+      "wakeup_deleted",
       "wakeup_triggered",
       "wakeup_timed_out",
       "wakeup_paused",
@@ -1818,6 +1871,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       "duplicate_unmarked",
       "duplicate_added",
       "duplicate_removed",
+      "project_changed",
+      "parent_changed",
+      "stage_changed",
+      "blocker_added",
+      "blocker_removed",
+      "pr_linked",
+      "pr_unlinked",
+      "property_changed",
+      "task_cancelled",
+      "task_rerun",
+      "task_reassigned",
     ]);
     // Unanchored runs keep their enqueue-time slot while working, then use
     // the published reply's time or the run's end time.
@@ -1840,6 +1904,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
             Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
         ) {
+          if (entry.action === "label_added" || entry.action === "label_removed") {
+            const merged = [...activityLabels(prev)];
+            for (const item of activityLabels(entry)) {
+              const dup = merged.some((m) => (item.id && m.id ? m.id === item.id : m.name === item.name));
+              if (!dup) merged.push(item);
+            }
+            coalesced[coalesced.length - 1] = {
+              ...entry,
+              details: { ...(entry.details ?? {}), labels: merged },
+              coalesced_count: merged.length,
+            };
+            continue;
+          }
           coalesced[coalesced.length - 1] = { ...entry, coalesced_count: (prev.coalesced_count ?? 1) + 1 };
           continue;
         }
@@ -1868,6 +1945,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => flattenGroups(timelineView.groups, expandedResolved),
     [timelineView.groups, expandedResolved],
   );
+  const activityCommentEntries = useMemo(
+    () =>
+      displayTimeline.filter(
+        (entry) => entry.type === "comment" && !isDeletedComment(entry) && entry.comment_type !== "system",
+      ),
+    [displayTimeline],
+  );
   const { discussionCount, processEventCount } = useMemo(() => {
     let discussion = 0;
     let processEvents = 0;
@@ -1885,8 +1969,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     for (const item of allItems) {
       if (item.kind === "activity-group") events.push(...item.events);
     }
-    return buildActivityOnlyStream(events);
-  }, [allItems]);
+    return buildActivityOnlyStream(events, activityCommentEntries);
+  }, [allItems, activityCommentEntries]);
+  const activityTabCount = processEventCount + activityCommentEntries.length;
   const items = useMemo<TimelineItem[]>(() => {
     if (effectiveTimelineFilter === "all") return allItems;
     if (effectiveTimelineFilter === "comments") {
@@ -1915,14 +2000,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setFindReveal(request);
     return () => setFindReveal((current) => (current === request ? null : current));
   }, []);
-  const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
   const revealCollapsedCommentBody = useCallback((commentId: string) => {
+    if (commentId === descriptionSourceId) {
+      revealAutopilotDescription();
+      return;
+    }
     useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
-  }, []);
+  }, [descriptionSourceId, revealAutopilotDescription]);
   const find = useInPageFind({
     container: scrollContainerEl,
     contentKey: items.length,
-    enabled: !!issue && !readerOpen,
+    enabled: !!issue,
     onRevealCollapsed: revealCollapsedCommentBody,
     virtual: {
       root: () => virtualTimelineRef.current,
@@ -1936,11 +2024,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     closeFind();
   }, [id, closeFind]);
-  // Close the page FindBar when opening the comment reader so the reader's
-  // scoped Cmd/Ctrl+F does not overwrite or clear the page's shared highlights.
-  useEffect(() => {
-    if (readerOpen) closeFind();
-  }, [readerOpen, closeFind]);
 
   // ID of the trailing process block — ONLY when nothing (comment or active/
   // failed run) follows it.
@@ -2127,7 +2210,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
-  const newComments = useNewCommentsWhileAway(timeline, {
+  const newComments = useNewCommentsWhileAway(normalizedTimeline, {
     ready: !timelineLoading,
     away: jumpToLatest.away,
     userId: user?.id,
@@ -2536,7 +2619,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // calling `/api/attachments/{id}`.
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
-  const { data: issueAttachments } = useQuery(issueAttachmentsOptions(id));
+  const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -2574,10 +2657,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const childCountKnown = childIssuesLoaded && !childIssuesFetching;
   // Parent's children — used to render the "x/y" progress next to the
   // "Sub-issue of …" breadcrumb under the title.
-  const { data: parentChildIssues = [] } = useQuery({
+  const {
+    data: parentChildIssues = [],
+    isSuccess: parentChildIssuesLoaded,
+    isFetching: parentChildIssuesFetching,
+  } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
   });
+  const parentChildCountKnown = parentChildIssuesLoaded && !parentChildIssuesFetching;
   // Workspace-wide parent→(done/total) map; lets each sub-issue row show its
   // OWN nested progress ring without opening it. Same query the list
   // surfaces use, so it's usually already cached.
@@ -3720,7 +3808,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
-            onPinToggle: handlePinToggle, pinLimitReached,
+            onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
@@ -3768,7 +3856,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
             onPinToggle={handlePinToggle}
-            pinLimitReached={pinLimitReached}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
             onCollapseResolved={isResolved ? () => toggleResolvedExpand(item.id, false) : undefined}
@@ -3789,6 +3876,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onShowOlder={() => setShowOlderActivityStream(true)}
           expandedQuietStretches={expandedActivityIds}
           onToggleQuietStretch={toggleActivityBlock}
+          onJumpToComment={jumpToPinnedComment}
           highlightedId={highlightedId}
           getActorName={getActorName}
           resolveStatusLabel={resolveStatusLabel}
@@ -3874,6 +3962,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       onClick={onJumpToLatest}
       label={jumpToLatestLabel}
       count={newComments.ids.length}
+      animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
 
@@ -4189,7 +4278,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 const done = parentChildIssues.filter((c) => issueBehavesAs(c, "done")).length;
                 return (
                   <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 shrink-0">
-                    <ProgressRing done={done} total={parentChildIssues.length} size={11} />
+                    <ProgressRing done={done} total={parentChildIssues.length} size={11} animated={parentChildCountKnown} />
                     <span className="tabular-nums text-micro font-medium">
                       {done}/{parentChildIssues.length}
                     </span>
@@ -4227,123 +4316,149 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           )}
 
-          <div
-            {...(guest ? {} : descDropZoneProps)}
-            {...descriptionAnnotations.captureProps}
-            ref={descriptionAnnotations.cardRef}
-            className="relative mt-5 rounded-lg"
-            onFocusCapture={() => {
-              if (!descriptionEditingRef.current) {
-                descriptionEditingRef.current = true;
-              }
-              if (!showLiveDesc) setDescSoloHeld(true);
-            }}
-            onBlurCapture={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                descriptionEditingRef.current = false;
-                setDescSoloHeld(false);
-              }
-            }}
-          >
-            {descriptionAnnotations.popup}
-            <div ref={descContentRef} data-comment-content={descriptionSourceId}>
-              {guest ? (
-                <ReadonlyContent content={issue.description ?? ""} attachments={descEditorAttachments} />
-              ) : (
-              <>
-              {descLive?.ready && (
-                <div hidden={!showLiveDesc}>
+          {(() => {
+            const descriptionBody = (
+              <div
+                {...(guest ? {} : descDropZoneProps)}
+                {...descriptionAnnotations.captureProps}
+                ref={descriptionAnnotations.cardRef}
+                className={cn("relative rounded-lg", !issue.autopilot_origin && "mt-5")}
+                onFocusCapture={() => {
+                  if (!descriptionEditingRef.current) {
+                    descriptionEditingRef.current = true;
+                  }
+                  if (!showLiveDesc) setDescSoloHeld(true);
+                }}
+                onBlurCapture={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    descriptionEditingRef.current = false;
+                    setDescSoloHeld(false);
+                  }
+                }}
+              >
+                {descriptionAnnotations.popup}
+                <div ref={descContentRef} data-comment-content={descriptionSourceId}>
+                  {guest ? (
+                    <ReadonlyContent
+                      content={issue.description ?? ""}
+                      attachments={descEditorAttachments}
+                      attachmentsLoading={issueAttachmentsLoading}
+                    />
+                  ) : (
+                  <>
+                  {descLive?.ready && (
+                    <div hidden={!showLiveDesc}>
+                      <ContentEditor
+                        ref={showLiveDesc ? descEditorRef : undefined}
+                        key={`${id}:${descLive.generation}`}
+                        collaboration={descLive.collaboration}
+                        onReady={() => setDescLiveReadyFor(descLive.generation)}
+                        placeholder={t(($) => $.detail.desc_placeholder)}
+                        enableSlashCommands
+                        slashCommandMode="blocks"
+                        showBlockHandles={!isPeek}
+                        onUploadFile={handleDescriptionUpload}
+                        currentIssueId={id}
+                        selectionAction={descriptionSelectionAction}
+                        attachments={descEditorAttachments}
+                        attachmentsLoading={issueAttachmentsLoading}
+                      />
+                    </div>
+                  )}
+                  {!showLiveDesc && (
                   <ContentEditor
-                    ref={showLiveDesc ? descEditorRef : undefined}
-                    key={`${id}:${descLive.generation}`}
-                    collaboration={descLive.collaboration}
-                    onReady={() => setDescLiveReadyFor(descLive.generation)}
+                    ref={descEditorRef}
+                    key={id}
+                    value={issue.description ?? ""}
                     placeholder={t(($) => $.detail.desc_placeholder)}
                     enableSlashCommands
                     slashCommandMode="blocks"
                     showBlockHandles={!isPeek}
+                    onUpdate={(md, baseMarkdown) => {
+                      // Bind any pending uploads still referenced in the markdown
+                      // so they appear in `issueAttachments` after refresh and the
+                      // editor's text/code preview keeps working past reload.
+                      //
+                      // Match with `contentReferencesAttachment`, NOT `md.includes(a.url)`:
+                      // the editor persists the durable `markdownLink`
+                      // (`/api/attachments/<id>/download` / `markdown_url`) into the
+                      // body, never the raw storage `a.url`. A bare `md.includes(a.url)`
+                      // therefore never matches, so the upload is never linked via
+                      // `attachment_ids`. After reload it's absent from
+                      // `issueAttachments`, the renderer can't resolve it to a
+                      // freshly-signed `download_url`, and the persisted auth-gated
+                      // download endpoint fails to load as a native <img> on clients
+                      // whose origin isn't the API host (Desktop/Electron, mobile
+                      // webview) — while still working on web via the cookie/proxy.
+                      // This mirrors the comment/reply/chat composers, which already
+                      // bind via `contentReferencesAttachment` (MUL-3130 / MUL-3192).
+                      const ids = descPendingAttachmentsRef.current
+                        .filter((a) => contentReferencesAttachment(md, a))
+                        .map((a) => a.id);
+                      queueDescriptionSave({
+                        markdown: md,
+                        baseMarkdown,
+                        attachmentIds: ids,
+                      });
+                    }}
                     onUploadFile={handleDescriptionUpload}
+                    debounceMs={1500}
+                    // Closing the issue modal must save what the user last saw —
+                    // without the flush, a paste followed by a quick close loses
+                    // the image markdown and its attachment_ids bind (MUL-3254).
+                    flushPendingOnUnmount
                     currentIssueId={id}
                     selectionAction={descriptionSelectionAction}
                     attachments={descEditorAttachments}
+                    attachmentsLoading={issueAttachmentsLoading}
                   />
+                  )}
+                  </>
+                  )}
                 </div>
-              )}
-              {!showLiveDesc && (
-              <ContentEditor
-                ref={descEditorRef}
-                key={id}
-                value={issue.description ?? ""}
-                placeholder={t(($) => $.detail.desc_placeholder)}
-                enableSlashCommands
-                slashCommandMode="blocks"
-                showBlockHandles={!isPeek}
-                onUpdate={(md, baseMarkdown) => {
-                  // Bind any pending uploads still referenced in the markdown
-                  // so they appear in `issueAttachments` after refresh and the
-                  // editor's text/code preview keeps working past reload.
-                  //
-                  // Match with `contentReferencesAttachment`, NOT `md.includes(a.url)`:
-                  // the editor persists the durable `markdownLink`
-                  // (`/api/attachments/<id>/download` / `markdown_url`) into the
-                  // body, never the raw storage `a.url`. A bare `md.includes(a.url)`
-                  // therefore never matches, so the upload is never linked via
-                  // `attachment_ids`. After reload it's absent from
-                  // `issueAttachments`, the renderer can't resolve it to a
-                  // freshly-signed `download_url`, and the persisted auth-gated
-                  // download endpoint fails to load as a native <img> on clients
-                  // whose origin isn't the API host (Desktop/Electron, mobile
-                  // webview) — while still working on web via the cookie/proxy.
-                  // This mirrors the comment/reply/chat composers, which already
-                  // bind via `contentReferencesAttachment` (MUL-3130 / MUL-3192).
-                  const ids = descPendingAttachmentsRef.current
-                    .filter((a) => contentReferencesAttachment(md, a))
-                    .map((a) => a.id);
-                  queueDescriptionSave({
-                    markdown: md,
-                    baseMarkdown,
-                    attachmentIds: ids,
-                  });
-                }}
-                onUploadFile={handleDescriptionUpload}
-                debounceMs={1500}
-                // Closing the issue modal must save what the user last saw —
-                // without the flush, a paste followed by a quick close loses
-                // the image markdown and its attachment_ids bind (MUL-3254).
-                flushPendingOnUnmount
-                currentIssueId={id}
-                selectionAction={descriptionSelectionAction}
-                attachments={descEditorAttachments}
-              />
-              )}
-              </>
-              )}
-            </div>
-            {descStorageRefusal && (
-              <StorageLimitNotice
-                refusal={descStorageRefusal}
-                onDismiss={dismissDescStorageRefusal}
-                className="mt-2"
-              />
-            )}
+                {descStorageRefusal && (
+                  <StorageLimitNotice
+                    refusal={descStorageRefusal}
+                    onDismiss={dismissDescStorageRefusal}
+                    className="mt-2"
+                  />
+                )}
 
-            <div className="flex items-center gap-1 mt-3">
-              <ReactionBar
-                reactions={issueReactions}
-                currentUserId={user?.id}
-                onToggle={handleToggleIssueReaction}
-                getActorName={getActorName}
-              />
-              {!guest && (
-                <FileUploadButton
-                  size="sm"
-                  multiple
-                  onSelect={(file) => descEditorRef.current?.uploadFile(file)}
-                />
-              )}
-            </div>
-            {descDragOver && <FileDropOverlay />}
-          </div>
+                <div className="flex items-center gap-1 mt-3">
+                  <ReactionBar
+                    reactions={issueReactions}
+                    currentUserId={user?.id}
+                    onToggle={handleToggleIssueReaction}
+                    getActorName={getActorName}
+                  />
+                  {!guest && (
+                    <FileUploadButton
+                      size="sm"
+                      multiple
+                      onSelect={(file) => descEditorRef.current?.uploadFile(file)}
+                    />
+                  )}
+                </div>
+                {descDragOver && <FileDropOverlay />}
+              </div>
+            );
+
+            return issue.autopilot_origin ? (
+              <AutopilotDescriptionBlock
+                origin={issue.autopilot_origin}
+                description={issue.description}
+                expanded={autopilotDescExpanded}
+                instantReveal={autopilotDescInstantReveal}
+                onExpandedChange={handleAutopilotDescExpandedChange}
+                collapseRevealId={descriptionSourceId}
+                showAutopilotLink={!guest}
+              >
+                {descriptionBody}
+              </AutopilotDescriptionBlock>
+            ) : (
+              descriptionBody
+            );
+          })()}
 
           </div>
 
@@ -4383,7 +4498,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     <span>{t(($) => $.detail.sub_issues_label)}</span>
                   </button>
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
-                    <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
+                    <ProgressRing done={doneChildCount} total={childIssues.length} size={11} animated={childCountKnown} />
                     <span className="text-micro text-muted-foreground tabular-nums font-medium">
                       {doneChildCount}/{childIssues.length}
                     </span>
@@ -4491,7 +4606,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       [
                         { value: "all" as const, label: t(($) => $.timeline.filter_all), count: null },
                         { value: "comments" as const, label: t(($) => $.timeline.filter_comments), count: discussionCount },
-                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: processEventCount },
+                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: activityTabCount },
                       ] as const
                     ).map((tab) => {
                       const active = effectiveTimelineFilter === tab.value;
@@ -4511,7 +4626,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                         >
                           <span>{tab.label}</span>
                           {tab.count !== null && (
-                            <span className="text-micro tabular-nums text-muted-foreground">{tab.count}</span>
+                            <span className="text-micro tabular-nums text-muted-foreground">
+                              {tab.count}
+                            </span>
                           )}
                         </button>
                       );

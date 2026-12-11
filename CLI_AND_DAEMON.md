@@ -265,6 +265,17 @@ command says so and names the path it looked for, which is the fastest way to
 find out that the daemon you care about is running on a different profile —
 `multica daemon status --profile <name>` confirms which one is live.
 
+### Garbage Collection
+
+```bash
+multica daemon gc --dry-run                    # Preview what would be reclaimed
+multica daemon gc --artifacts-only             # Reclaim only regenerable caches
+multica daemon gc --max-bytes 20GiB            # Override quota ceiling for this pass
+multica daemon gc --output json
+```
+
+Reclaims disk space from daemon workspaces and repository caches on demand. When the daemon for the active profile is running (and `--workspaces-root` is not overridden to another root), the request is delegated to the live daemon so in-memory running-task and local-environment guards remain authoritative; when the daemon is stopped, GC runs directly against the workspaces root. `daemon gc` is unavailable inside a daemon-managed agent task.
+
 ### Supported Agents
 
 The daemon auto-detects these AI CLIs on your PATH:
@@ -398,13 +409,20 @@ Daemon behavior is configured via flags or environment variables:
 | Workspaces root | — | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` |
 | GC enabled | — | `MULTICA_GC_ENABLED` | `true` (set `false`/`0` to disable) |
 | GC scan interval | — | `MULTICA_GC_INTERVAL` | `2h` |
-| GC TTL (done/cancelled issues) | — | `MULTICA_GC_TTL` | `24h` |
+| GC TTL (done/cancelled issues, archived chats, merged branches) | — | `MULTICA_GC_TTL` | `24h` |
 | GC completed-task TTL (issue tasks) | — | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` (set `0` to disable) |
+| GC unchanged-checkout TTL (open issues) | — | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` (set `0` to disable) |
+| GC idle-chat-checkout TTL (active chats) | — | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` (set `0` to disable) |
 | GC orphan TTL (no `.gc_meta.json`) | — | `MULTICA_GC_ORPHAN_TTL` | `72h` |
 | GC artifact TTL (completed tasks) | — | `MULTICA_GC_ARTIFACT_TTL` | `12h` (set `0` to disable) |
-| GC artifact patterns | — | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` |
+| GC artifact patterns | — | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` |
+| GC disk quota ceiling (`WorkspacesRoot`) | — | `MULTICA_GC_MAX_BYTES` | `50GiB` (accepts bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`; `0` disables) |
 | GC repo cache TTL (`.repos`) | — | `MULTICA_GC_REPO_TTL` | `720h` (30d; set `0` to disable) |
 | GC repo maintenance | — | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` (set `false`/`0` to disable heavy Git maintenance only) |
+| GC repo maintenance prune age | — | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` |
+| Repo cache partial clone (`--filter=blob:none`) | — | `MULTICA_REPO_PARTIAL_CLONE` | `true` (auto-falls back to full clone when unsupported) |
+| GC Codex session TTL (`~/.codex/multica-sessions/`) | — | `MULTICA_GC_CODEX_SESSION_TTL` | `336h` (14d; set `0` to disable) |
+| GC Claude orphan transcript TTL (`~/.claude/projects/`) | — | `MULTICA_GC_CLAUDE_SESSION_TTL` | `336h` (14d; set `0` to disable) |
 | GC Hermes memory TTL (per-agent `memories/`) | — | `MULTICA_GC_HERMES_MEMORY_TTL` | `2160h` (90d; set `0` to disable) |
 | GC Hermes session TTL (per-conversation `state.db`) | — | `MULTICA_GC_HERMES_SESSION_TTL` | `336h` (14d; set `0` to disable) |
 | GC task temp legacy TTL (pre-lock `multica-task-*`) | — | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` (disabled; set a duration to opt in) |
@@ -414,23 +432,27 @@ Daemon behavior is configured via flags or environment variables:
 
 The daemon periodically scans `MULTICA_WORKSPACES_ROOT` for cleanup. The active-directory guard uses the resolved path so a symlink or Windows junction and its target share the same guard.
 
-- **Full task cleanup** — when an issue's status is `done` or `cancelled` and has been idle for `MULTICA_GC_TTL`, the entire task directory is removed.
+- **Full task cleanup** — when an issue's status is `done` or `cancelled`, a chat session is archived, or an open issue's clean branch is already merged into the remote default branch and has been idle for `MULTICA_GC_TTL`, the entire task directory is removed.
+- **Unchanged & idle checkout reclamation** — on open issues, clean read-only `workdir/<repo>` checkouts (no uncommitted edits, untracked non-ignored files, or unpushed commits) are removed after `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` (`24h` default) while keeping `logs/` and `output/`. For active chat sessions, clean pushed `workdir/<repo>` checkouts are removed after `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` (`7d` default) while preserving chat metadata and history; a subsequent turn re-checks out on demand.
 - **Completed-task retention bound** — `MULTICA_GC_COMPLETED_TASK_TTL` fully removes an inactive issue task once its `.gc_meta.json` `completed_at` age exceeds the configured duration, even while the parent issue remains open. Cleanup waits for a successful parent-issue status check, never removes an active environment, and never fully removes a `local_directory` environment. A later rerun provisions a fresh environment instead of resuming the removed checkout.
   - The default is `14d` on every server, Multica Cloud and self-host alike. Set the variable to change it; an explicit `0` disables the policy and keeps every completed environment until its issue becomes `done` or `cancelled`.
   - Removing an environment discards work an agent left uncommitted or unpushed on its branch, along with that task's `output/` and `logs/`. The per-issue Codex session store lives outside `MULTICA_WORKSPACES_ROOT` under its own TTL, so a later rerun still resumes the agent's prior session — it just starts from a fresh checkout. Size the TTL against that trade, and keep it comfortably above `MULTICA_GC_INTERVAL`: the active-root guard protects a task that is currently running, not one whose follow-up run is queued but unclaimed.
 - **Orphan cleanup** — task directories with no `.gc_meta.json` (e.g. left over from a daemon crash) are removed once they exceed `MULTICA_GC_ORPHAN_TTL`.
-- **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. The daemon also reclaims the exact managed path `codex-home/.sandbox-bin`; old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
-- **Managed-cache reclamation** — the exact managed path above is reclaimed for *every* task kind once the task has been completed for `MULTICA_GC_ARTIFACT_TTL`, not just for issue tasks whose issue is still open. It applies even while the parent record says the directory itself must stay — an active chat session, a still-running autopilot run — and even when the parent record could not be reached this cycle, because the contents are regenerable and the next run re-provisions them on demand. A task currently running on the directory is never touched. Set `MULTICA_GC_ARTIFACT_TTL=0` to disable this along with the rest of artifact cleanup.
+- **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs beneath `workdir/` whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. Tracked files, nested `.git` directories, and symlinks/junctions are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require positive `.gitignore` confirmation inside a Git checkout. The daemon also reclaims the exact managed paths under `codex-home` (`.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog`); old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
+- **Managed-cache reclamation** — the exact managed paths above are reclaimed for *every* task kind once the task has been completed for `MULTICA_GC_ARTIFACT_TTL`, not just for issue tasks whose issue is still open. It applies even while the parent record says the directory itself must stay — an active chat session, a still-running autopilot run — and even when the parent record could not be reached this cycle, because the contents are regenerable and the next run re-provisions them on demand. A task currently running on the directory is never touched. Set `MULTICA_GC_ARTIFACT_TTL=0` to disable this along with the rest of artifact cleanup.
+- **Disk quota LRU eviction** — when `MULTICA_WORKSPACES_ROOT` exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` default; `0` disables), the daemon evicts inactive entries oldest-first in strict safety priority order: (1) terminal task directories, (2) regenerable artifacts across inactive tasks, (3) clean unchanged/merged worktrees, and (4) oldest-idle inactive clean pushed worktrees. Running tasks, active local environments, `local_directory` record directories, and checkouts with uncommitted or unpushed work are never evicted.
 
-- **Repo cache eviction** — the bare git clones under `.repos/` are shared object stores: each task workdir is a `git worktree` off one of them rather than its own clone, so a task's `.git` is only a pointer file. They are evicted only when all of the following hold: the repo is no longer attached to any workspace this daemon watches, it has no worktrees left, and no task has created a worktree from it for `MULTICA_GC_REPO_TTL`. A cache created before this stamp existed is not treated as ancient — its clock starts at the first GC cycle that sees it, so upgrading does not wipe every cache. Evicting is safe by construction: the next task that needs the repo re-clones it on demand, so a wrong eviction costs a clone, not a failure.
+- **Repo cache eviction & maintenance** — the bare git clones under `.repos/` are shared object stores: each task workdir is a `git worktree` off one of them rather than its own clone, so a task's `.git` is only a pointer file. New bare caches use `--filter=blob:none` partial clones by default (`MULTICA_REPO_PARTIAL_CLONE`, falling back automatically to a full clone when unsupported), and fetches run `git fetch --prune origin` to prune deleted remote branches. Caches are evicted only when all of the following hold: the repo is no longer attached to any workspace this daemon watches, it has no worktrees left, and no task has created a worktree from it for `MULTICA_GC_REPO_TTL`. A cache created before this stamp existed is not treated as ancient — its clock starts at the first GC cycle that sees it, so upgrading does not wipe every cache. Evicting is safe by construction: the next task that needs the repo re-clones it on demand, so a wrong eviction costs a clone, not a failure.
 
-  Short worktree cleanup and eligible cache eviction continue on every GC cycle, including while agents are active. Heavy repo maintenance (`reflog expire` and `git gc`) starts only while the daemon is otherwise idle. A checkout or newly claimed task cancels it and takes priority; interrupted work remains pending for a later idle GC cycle. Operators can disable only these heavy commands with `MULTICA_GC_REPO_MAINTENANCE_ENABLED=false` without disabling worktree cleanup or cache eviction.
+  Short worktree cleanup and eligible cache eviction continue on every GC cycle, including while agents are active. Heavy repo maintenance (`git reflog expire` and `git gc --prune`, using `MULTICA_GC_REPO_PRUNE_AGE`, default `7d`) runs per repository whenever that repository has no active worktree or local environment; a foreground checkout or newly claimed task preempts it automatically and interrupted work remains pending for a later cycle. Operators can disable only these heavy commands with `MULTICA_GC_REPO_MAINTENANCE_ENABLED=false` without disabling worktree cleanup or cache eviction.
 
+- **Worktree dependency materialization** — repositories can declare gitignored paths in `.multica/worktree.toml` (`cow`, `shared`, and optional `copy_budget`) or `.worktreeinclude` (line-based compatibility list) so newly created worktrees reuse heavy dependencies without re-installing from scratch. `cow` entries clone via copy-on-write (`clonefile` on macOS APFS, `FICLONE` on Linux Btrfs/XFS) with a budget-bounded copy fallback (default `2 GiB` / `50,000` entries); `shared` entries create symlinks (or Windows directory junctions) that are safely unlinked before worktree deletion. Only relative, gitignored, untracked paths are accepted.
+- **Claude Code orphan transcript reclamation** — orphan Claude project transcript directories under `<CLAUDE_CONFIG_DIR|~/.claude>/projects/` whose Multica task workdir under `MULTICA_WORKSPACES_ROOT` no longer exists are removed once untouched for `MULTICA_GC_CLAUDE_SESSION_TTL` (`14d` default, `0` disables). Only paths strictly matching `MULTICA_WORKSPACES_ROOT` are eligible, so user projects outside Multica are never touched.
 - **Hermes session store reclamation** — a conversation's Hermes transcript (`state.db`) lives at `<profile dir>/hermes-sessions/<agent-id>/<hermes-profile>/<conversation>/`, outside any task directory, so a follow-up turn can resume it (see [Hermes agent memory](#hermes-agent-memory)). A store untouched for `MULTICA_GC_HERMES_SESSION_TTL` is removed. The default matches the Codex session store rather than the memory store above: these hold full transcripts, and reclaiming an idle one costs a thread that starts fresh (with a continuity notice), not an agent that forgot what it learned. A store a running task holds is never reclaimed.
 - **Hermes memory store reclamation** — a Hermes agent's long-term memory (`memories/`) lives at `<profile dir>/hermes-state/<agent-id>/<hermes-profile>/`, outside any task directory, so it survives across tasks and issues (see [Hermes agent memory](#hermes-agent-memory)). A store untouched for `MULTICA_GC_HERMES_MEMORY_TTL` is removed, giving a deleted agent's memory an eventual-reclamation guarantee. The default is deliberately long: these are a handful of markdown files, and reclaiming one is user-visible amnesia rather than a cache miss. A store a running task holds is never reclaimed.
 - **Task temp dir reclamation** — every task gets a private temp directory (`multica-task-*`) under the system temp base (`/tmp`, or `MULTICA_AGENT_TEMP_BASE`), exported to the agent as `TMPDIR`/`TMP`/`TEMP`. On Windows, every task instead inherits the daemon user's `TMP`/`TEMP`: Git Bash's `/tmp` mount is shared by all of the user's live Git Bash processes, whichever runtime started them, so it must never point at a task directory that will be deleted. `TMPDIR` stays task-local, and for Claude Code `CLAUDE_CODE_TMPDIR` defaults to that directory unless the user overrides it. It is removed when the run ends, but that removal never happens when the daemon is killed and does not succeed while a file inside is still open — common on Windows, where an open handle makes the delete fail outright. These directories live outside `MULTICA_WORKSPACES_ROOT`, so nothing else reclaimed them and whatever the end-of-run removal missed accumulated forever. Every GC cycle now sweeps the temp base. Liveness is decided by the directory's `.task_lock` — the same OS advisory lock an env root uses, which the kernel releases when the holding process dies — not by age: a directory still in use is never removed however old it is, including one owned by a different daemon sharing the same temp base, and a directory whose owner is gone is removed on the next cycle however new it is. Directories left by a daemon predating that lock carry no lock file, so nothing can be proven about them and age is the only signal available. Reclaiming those is an operator's explicit decision: `MULTICA_GC_TASK_TEMP_LEGACY_TTL` defaults to `0`, which leaves them in place. Set it to a duration only once you know no pre-lock daemon is still running tasks on this machine — a task may legitimately run for weeks (there is no default agent timeout), a daemon on another profile can still be on the old binary, and every daemon on the machine shares one temp base, so a TTL here can delete a `TMPDIR` that is still in use. Each GC cycle logs how many such directories it left alone. Even with a TTL set, a directory holding no task content is never reclaimed on age — an old empty leftover, or a shell left by a daemon that died between creating the directory and publishing its lock — because holding no content is exactly what a directory currently being published looks like, and deleting one of those would take the `TMPDIR` of a task that is starting. Those shells are a few bytes each. Only entries carrying the `multica-task-` prefix are ever considered — the temp base itself is usually shared with other programs — and a directory this sweep cannot read is never touched.
 
-Configured patterns are basename-only — entries containing `/` or `\` are silently dropped — and `.git` subtrees are never descended into. The managed Codex cache is matched by its exact relative path, so a repository's own `.sandbox-bin` is not removed unless an operator explicitly adds that basename to `MULTICA_GC_ARTIFACT_PATTERNS`. The default list (`node_modules`, `.next`, `.turbo`) is intentionally narrow; extend it per deployment if your repos consistently produce other regenerable directories (for example, `MULTICA_GC_ARTIFACT_PATTERNS=node_modules,.next,.turbo,target,__pycache__`). To disable artifact cleanup entirely, including the managed Codex cache, set `MULTICA_GC_ARTIFACT_TTL=0`.
+Configured patterns are basename-only — entries containing `/` or `\` are silently dropped — and `.git` subtrees are never descended into. The managed Codex cache is matched by its exact relative path, so a repository's own `.sandbox-bin` is not removed unless an operator explicitly adds that basename to `MULTICA_GC_ARTIFACT_PATTERNS`. Setting `MULTICA_GC_ARTIFACT_PATTERNS` **replaces** the built-in default list, so include any defaults you still want to keep. To disable artifact cleanup entirely, including the managed Codex cache, set `MULTICA_GC_ARTIFACT_TTL=0`.
 
 `multica daemon disk-usage` reports the `.repos` footprint on its own line rather than folding it into the per-task totals — every task in a workspace checks out from that shared cache, so attributing it to individual task directories would double-count it. In per-task output (`--by-task`), the `MODE` column marks runs that worked in place in a project's local directory as `in place` (`local_directory: true` in JSON when recorded in local metadata). Note that the repo cache is reclaimed on the schedule above and not by any per-issue status change, so it is normal for it to persist after every task directory is gone.
 
@@ -506,7 +528,7 @@ The daemon launches Qwen Code as `qwen -p <prompt> --output-format stream-json`.
 
 #### `mcp_config` on ACP runtimes
 
-ACP-family runtimes — Hermes, Kimi, Kiro, Grok, Qoder, Reasonix, Trae, QwenPaw, MiniMax Code, Dim, and any custom runtime profile whose `protocol_family` is one of them — receive MCP servers **over the ACP session protocol**, not through a config file. The daemon translates the agent's `mcp_config` into ACP's `McpServer` array and sends it with `session/new`, and again with that runtime's resume request (`session/resume` on Hermes, Kimi, Qoder and Reasonix; `session/load` on Kiro, Grok, Trae, QwenPaw and Dim) so a resumed task keeps the same tools. MiniMax Code 0.1.2 advertises no session-loading capability, so a later run falls back to a fresh session.
+ACP-family runtimes — Hermes, Kimi, Kiro, Grok, Qoder, Reasonix, Trae, QwenPaw, MiniMax Code, Dim, and any custom runtime profile whose `protocol_family` is one of them — receive MCP servers **over the ACP session protocol**, not through a config file. The daemon translates the agent's `mcp_config` into ACP's `McpServer` array and sends it with `session/new`, and again with that runtime's resume request (`session/resume` on Hermes, Kimi, Qoder and Reasonix; `session/load` on Kiro, Grok, Trae, QwenPaw, Dim and MiniMax Code) so a resumed task keeps the same tools. MiniMax Code loads the prior session with `session/load`; a CLI that advertises no session-loading capability falls back to a fresh session.
 
 Nothing is written to the runtime's own config file, and the runtime's own file is not read or merged. `~/.hermes/…`, `~/.jcode/mcp.json` and the like stay untouched; an agent's servers travel with its tasks instead of being installed per machine.
 
@@ -520,7 +542,7 @@ If a configured server produces no tools, check the daemon log for those warning
 
 The daemon launches QwenPaw as `qwenpaw acp --workspace <per-task dir>`. It writes the task brief to `AGENTS.md`, and materialises the run's bound skills into `<per-task dir>/skills/` plus a `skill.json` manifest, so QwenPaw discovers them through its own workspace skill discovery. `acp` and `--workspace` are reserved: `custom_args` cannot override them. QwenPaw is the one runtime with no `MULTICA_QWENPAW_MODEL`: its `session/set_model` writes to a shared, persistent agent config rather than the session, so Multica never sends it a model and leaves that choice to QwenPaw's own configuration.
 
-The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. The model picker lists the models and `thinkingEffort` levels reported by `mcode acp` (verified on 0.7.4; an older CLI that advertises neither leaves the picker empty) and applies the selected model and thinking level to the session. Run steering uses `mcode/session/steer` on MCode 0.7.4+. MCode still advertises `loadSession: false`, so a later run falls back to a fresh session.
+The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. The model picker lists the models and `thinkingEffort` levels reported by `mcode acp` (verified on 0.7.4; an older CLI that advertises neither leaves the picker empty) and applies the selected model and thinking level to the session. Run steering uses `mcode/session/steer` on MCode 0.7.4+. MCode advertises `loadSession` from 0.1.3, so a later run loads the prior session; a CLI that does not advertise it falls back to a fresh session.
 
 #### Hermes agent memory
 
@@ -640,6 +662,22 @@ Passing no `<workspace-id>` resolves to the current default workspace, so `multi
 ```bash
 multica workspace member list <workspace-id>
 ```
+
+### Repositories & Sparse Checkout
+
+```bash
+# Manage workspace repositories (optional cone-mode sparse checkout defaults)
+multica repo list
+multica repo add https://github.com/org/monorepo --sparse-paths apps/web,packages/ui
+multica repo add https://github.com/org/monorepo --clear-sparse-paths
+multica repo remove https://github.com/org/monorepo
+
+# Check out a repository inside an agent task (with optional sparse-checkout overrides)
+multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
+  [--sparse-paths apps/web,packages/ui | --no-sparse]
+```
+
+Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. Kept checkouts preserve their existing sparse state; expand on demand with `git -C <path> sparse-checkout add <dir>`.
 
 ## Issues
 
@@ -864,7 +902,7 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # issue, parent, content, steer flags, and attachments.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
-# Pin or unpin a comment (at most 3 per issue; returned as pinned_comments by issue get)
+# Pin or unpin a comment (returned as pinned_comments by issue get)
 multica issue comment pin <comment-id>
 multica issue comment unpin <comment-id>
 
@@ -1380,23 +1418,24 @@ Creating, updating, archiving, restoring, and deleting quick actions require a h
 
 ## Docs
 
-Manage workspace docs, folders, version history, and doc discussions:
+Manage workspace and personal (`Only me`) docs, folders, version history, and doc discussions:
 
 ```bash
 # List docs and folders, search titles and content, or read a doc
-multica doc list
-multica doc search "onboarding" --limit 20
+multica doc list [--scope workspace|private|all]
+multica doc search "onboarding" --limit 20 [--scope workspace|private|all]
 multica doc get <doc-id>
 multica doc get <doc-id> --output content     # Markdown body only
 
 # Create, replace quoted text (safe while people are editing), or update a full doc
-multica doc create --title "Runbook" --folder <folder-id> --content-file ./runbook.md --message "Initial draft"
+multica doc create --title "Runbook" --folder <folder-id> --visibility workspace|private \
+  --content-file ./runbook.md --message "Initial draft"
 multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
 multica doc update <doc-id> --base-revision <revision> --content-file ./runbook.md
 
-# Move a doc into a folder or back to the top level
-multica doc move <doc-id> --folder <folder-id>
-multica doc move <doc-id> --folder root
+# Move a doc into a folder, back to the top level, or switch visibility (publish / reclaim)
+multica doc move <doc-id> --folder <folder-id> [--visibility workspace|private]
+multica doc move <doc-id> --folder root [--visibility workspace|private]
 
 # Read version history or restore an earlier version (creates a new version)
 multica doc history <doc-id>
@@ -1408,13 +1447,13 @@ multica doc comment list <doc-id> [--thread <comment-id>] [--include-resolved]
 multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
 
 # Manage folders
-multica doc folder list
-multica doc folder create --title "Runbooks" [--parent <folder-id>|root]
+multica doc folder list [--scope workspace|private|all]
+multica doc folder create --title "Runbooks" [--parent <folder-id>|root] [--visibility workspace|private]
 multica doc folder update <folder-id> --title "Engineering Runbooks"
-multica doc folder move <folder-id> --parent <folder-id>|root
+multica doc folder move <folder-id> --parent <folder-id>|root [--visibility workspace|private]
 ```
 
-`doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
+`doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all` (agent runs default to `workspace` unless explicitly requesting `private` or `all`). `doc create`, `doc move`, `doc folder create`, and `doc folder move` accept `--visibility workspace|private` (changing visibility via `doc move` / `doc folder move` is human-only). `doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
 
 A workspace doc holds at most 65,536 characters (Unicode code points) across `doc create`, `doc update`, `doc edit`, and `doc restore`; longer writes are rejected with HTTP 413 (`field_too_long`). A longer doc saved before this limit can still be edited and shortened (not made longer), and bypasses live co-editing until it is under the limit.
 

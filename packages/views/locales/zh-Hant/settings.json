@@ -699,7 +699,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -986,6 +987,38 @@
         "submit": "永久刪除帳號",
         "deleting": "正在刪除..."
       }
+    },
+    "git_identity": {
+      "section_title": "Git 身分",
+      "section_description": "當智能體代你提交程式碼和建立 PR 時，用於將你標註為協作者並關聯 GitHub 帳號。",
+      "github_label": "GitHub",
+      "status_connected": "已關聯",
+      "status_not_connected": "未關聯",
+      "github_connect_hint": "關聯後自動同步使用者名稱與隱私信箱（noreply），PR 溯源可直達你的帳號並計入貢獻。",
+      "github_connect": "關聯 GitHub",
+      "github_connecting": "正在開啟...",
+      "github_sync": "同步",
+      "github_disconnect": "中斷",
+      "github_disconnecting": "中斷中...",
+      "co_author_label": "提交協作者署名",
+      "customize": "自訂",
+      "done_customizing": "完成",
+      "manual_label": "手動設定提交署名",
+      "manual_hint": "使用 GitLab、自建 Git 或暫不授權 GitHub 時，可手動填寫提交名稱與信箱。",
+      "manual_action": "填寫",
+      "git_name_label": "Git 提交名稱",
+      "git_name_hint": "寫入 Co-authored-by 的顯示名稱。",
+      "git_name_placeholder": "你的姓名",
+      "git_email_label": "Git 提交信箱",
+      "git_email_hint": "請填寫你在程式碼託管平台綁定的信箱（不會自動沿用 Multica 登入信箱）。",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "最終署名預覽",
+      "toast_connected": "已關聯 GitHub 身分",
+      "toast_disconnected": "已中斷 GitHub 身分",
+      "toast_connect_failed": "關聯 GitHub 身分失敗",
+      "toast_disconnect_failed": "中斷 GitHub 身分失敗",
+      "toast_not_configured": "目前部署未設定 GitHub 整合",
+      "toast_save_failed": "儲存 Git 身分失敗"
     }
   },
   "notifications": {
@@ -1237,7 +1270,8 @@
       "bad_workspace": "找不到此次連線的工作區。請開啟目標工作區，從設定 → 程式碼重試。",
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
       "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
-    }
+    },
+    "feature_co_author_bot_description": "託管 Bot 模式下智能體擔任 commit 主作者，自動附加觸發者的 Co-authored-by 署名（未綁定身分或無人值守任務時省略）。"
   },
   "vcs": {
     "section_title": "自託管 Git",
@@ -1561,6 +1595,8 @@
       "auto_start_description": "開啟 Multica 桌面端時自動啟動本機守護程序",
       "auto_stop_title": "退出應用時自動停止",
       "auto_stop_description": "關閉桌面端時停止守護程序。",
+      "show_tray_task_count_title": "在選單列顯示進行中任務數",
+      "show_tray_task_count_description": "開啟後，當本機有任務執行時，在選單列圖示旁顯示即時數量。",
       "cli_status": "CLI 狀態",
       "cli_checking": "檢查中...",
       "cli_installed": "multica CLI 已安裝，並可透過 PATH 呼叫。",
@@ -1634,6 +1670,48 @@
       "reload": "重新載入",
       "close_window": "關閉視窗",
       "unknown_route_error": "未知路由錯誤"
+    },
+    "storage": {
+      "title": "儲存空間",
+      "description": "Multica 會自動回收已完成的任務快取與閒置工作區。",
+      "description_with_quota": "Multica 會自動回收已完成的任務快取，並在佔用超過 {{quota}} 時自動清理閒置目錄。",
+      "refresh": "刷新",
+      "used_label": "已佔用",
+      "reclaimable_summary": "可安全释放 {{size}}，不影响进行中的任务或未提交代码",
+      "nothing_reclaimable": "当前没有需要清理的闲置缓存",
+      "clean_space": "清理空間 ({{size}})",
+      "clean_space_short": "清理空間",
+      "legend_in_use": "使用中与缓存 {{size}}",
+      "legend_cleanable": "可安全清理 {{size}}",
+      "auto_limit": "自动清理上限 {{quota}}",
+      "workspaces_title": "本地工作區",
+      "filter_all": "全部",
+      "filter_cleanable": "可清理",
+      "status_running": "執行中",
+      "status_dirty": "有未儲存變更",
+      "status_unpushed": "有未推送提交",
+      "active_now": "刚刚活跃",
+      "action_reveal": "在文件管理器中显示",
+      "action_delete": "刪除",
+      "empty_title": "暂无本地工作区",
+      "empty_desc": "本设备创建的本地任务目录将显示在这里。",
+      "offline_notice": "本地守护进程未运行，启动后可执行清理。",
+      "loading": "正在计算存储占用...",
+      "load_failed": "无法读取存储信息",
+      "retry": "重试",
+      "cleanup_title": "清理本地存储空间？",
+      "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
+      "cleanup_empty": "当前没有可安全清理的内容。",
+      "delete_title": "删除 {{name}}？",
+      "delete_desc": "将删除该本地工作区目录，预计释放约 {{size}}。",
+      "delete_dirty_warning": "该工作区存在未提交或未推送的改动，删除后无法恢复。",
+      "confirm_cancel": "取消",
+      "confirm_cleanup": "確認清理",
+      "confirm_delete": "刪除",
+      "confirm_force_delete": "仍要刪除",
+      "toast_cleaned": "已清理 {{count}} 项，释放 {{size}}",
+      "toast_cleaned_partial": "已清理 {{count}} 项并释放 {{size}}，另有 {{failed}} 项失败：{{error}}",
+      "toast_clean_failed": "清理失败：{{error}}"
     }
   },
   "members": {
@@ -1799,7 +1877,22 @@
   "code": {
     "hosting_title": "程式碼託管",
     "pr_linking_title": "PR 與任務聯動",
-    "github_actions": "GitHub 操作"
+    "github_actions": "GitHub 操作",
+    "agent_git_identity": {
+      "section_title": "智能體 Git 身分",
+      "section_description": "控制智能體推送程式碼與建立 PR 時使用的身分。既有工作區升級後預設保留相容模式，可隨時一鍵切換。",
+      "bot_label": "託管 Bot 身分（multica[bot]）",
+      "bot_badge": "推薦",
+      "bot_description": "已連接 GitHub App 的儲存庫在本機與雲端統一由 multica[bot] 推送與建立 PR；Commit 由智能體擔任主作者，觸發者寫入 Co-authored-by。",
+      "host_label": "沿用執行節點本機身分",
+      "host_badge": "相容模式",
+      "host_description": "維持既有行為，使用執行任務的本機 Git 設定與憑證。適合尚未調整儲存庫 CLA 或審查規則的團隊平滑過渡。",
+      "upgrade_title": "可升級至託管 Bot 身分",
+      "upgrade_description": "在本機與雲端統一由 multica[bot] 執行推送與 PR，避免共享節點跨人觸發時署名與憑證錯位，隨時可切回。",
+      "upgrade_action": "一鍵切換",
+      "toast_updated": "已更新智能體 Git 身分模式",
+      "toast_failed": "更新智能體 Git 身分模式失敗"
+    }
   },
   "channels": {
     "breadcrumb": "路徑",
@@ -2312,5 +2405,132 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "multica_mcp": {
+    "description": "將任意 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai 或自建 harness）連接到目前工作區。",
+    "connect_title": "連線用戶端",
+    "connected_title": "已連線的用戶端",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "通用 JSON"
+    },
+    "access_label": "權限",
+    "access": {
+      "rw": "讀寫",
+      "ro": "唯讀"
+    },
+    "connect_action": "產生設定",
+    "copy": "複製",
+    "copy_url": "複製 URL",
+    "copied": "已複製",
+    "add_to_cursor": "加入 Cursor",
+    "cli_note": "沿用本機 multica login 登入狀態，無需額外金鑰。",
+    "shown_once_note": "僅顯示一次，請立即複製；隨時可在下方中斷連線。",
+    "empty": "尚未連線外部用戶端。",
+    "load_failed": "無法載入已連線的用戶端，請重新整理頁面再試。",
+    "all_workspaces": "所有工作區",
+    "last_used_with_date": "最後使用於 {{date}}",
+    "last_used_never": "尚未使用",
+    "disconnect": "中斷連線",
+    "disconnect_dialog": {
+      "title": "中斷用戶端連線？",
+      "description": "{{name}} 將立即失去 Multica MCP 存取權限。",
+      "cancel": "取消",
+      "confirm": "中斷連線"
+    },
+    "toast_load_failed": "載入已連線的用戶端失敗",
+    "toast_connect_failed": "產生連線設定失敗",
+    "toast_disconnected": "已中斷連線",
+    "toast_disconnect_failed": "中斷連線失敗",
+    "connect_description": "支援標準 MCP OAuth 2.1，複製端點後在用戶端登入即可自動授權，無需管理靜態金鑰。",
+    "oauth_badge": "OAuth 2.1 免金鑰",
+    "oauth_hint": {
+      "claude": "在終端機執行後輸入 /mcp，瀏覽器將自動開啟 Multica 授權確認頁。",
+      "codex": "貼上至 ~/.codex/config.toml，首次連線時於瀏覽器完成授權。",
+      "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
+      "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
+      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。",
+      "json": "適用於 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支援標準 mcpServers JSON 的用戶端。"
+    },
+    "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
+    "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "靜態金鑰"
+    },
+    "views": {
+      "connect": "連線",
+      "logs": "呼叫日誌"
+    },
+    "logs": {
+      "filter_label": "篩選 MCP 日誌",
+      "filters": {
+        "all": "全部",
+        "write": "僅寫入",
+        "failed": "僅失敗"
+      },
+      "client_filter_label": "依用戶端篩選",
+      "all_clients": "全部用戶端",
+      "refresh": "重新整理",
+      "retry": "重試",
+      "load_more": "載入更多",
+      "empty": "目前工作區尚未記錄外部 MCP 呼叫。",
+      "load_failed": "無法載入 MCP 呼叫日誌，請重試。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "正在檢視評論 #{{id}} 對應的 MCP 呼叫日誌",
+      "show_all": "顯示全部",
+      "target_comment": "評論",
+      "target_comment_suffix": "· 評論",
+      "kind": {
+        "read": "唯讀",
+        "write": "寫入"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "權限拒絕"
+      },
+      "detail": {
+        "client": "呼叫用戶端與憑證",
+        "status": "執行狀態與耗時",
+        "target": "目標物件",
+        "idempotency_key": "冪等鍵",
+        "error": "錯誤訊息",
+        "summary": "呼叫摘要",
+        "comment_summary": "評論內容摘要",
+        "caller": "呼叫成員"
+      },
+      "tools": {
+        "list_workspaces": "列出工作區",
+        "search": "搜尋",
+        "get_project_context": "讀取專案內容",
+        "list_issues": "列出任務",
+        "get_issue": "讀取任務",
+        "list_docs": "列出文件",
+        "get_doc": "讀取文件",
+        "list_agents_and_squads": "列出智能體與小隊",
+        "create_issue": "建立任務",
+        "update_issue": "更新任務",
+        "add_comment": "寫入評論",
+        "create_doc": "建立文件",
+        "edit_doc": "編輯文件",
+        "resources_read": "讀取資源",
+        "resources_list": "列出資源"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "檢視範圍",
+      "scope_me": "我的",
+      "scope_workspace": "全工作區"
+    },
+    "endpoint_title": "通用 MCP 端點",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 免金鑰",
+    "endpoint_hint": "支援任意標準 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在瀏覽器完成免金鑰授權。",
+    "quick_setup_title": "用戶端快速設定"
   }
 }

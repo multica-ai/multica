@@ -699,7 +699,8 @@
       "code": "コード",
       "channels": "メッセージング",
       "workflows": "ワークフロー",
-      "voice_input": "音声入力"
+      "voice_input": "音声入力",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "個人",
@@ -986,6 +987,38 @@
         "submit": "アカウントを完全に削除",
         "deleting": "削除中..."
       }
+    },
+    "git_identity": {
+      "section_title": "Git ID",
+      "section_description": "エージェントが代わりにコミットや PR を作成する際、共同作成者としてあなたを記載し GitHub アカウントを紐づけるために使用します。",
+      "github_label": "GitHub",
+      "status_connected": "連携済み",
+      "status_not_connected": "未連携",
+      "github_connect_hint": "連携すると GitHub ユーザー名と noreply メールを自動同期し、コントリビューションに反映されます。",
+      "github_connect": "GitHub を連携",
+      "github_connecting": "開いています...",
+      "github_sync": "同期",
+      "github_disconnect": "連携解除",
+      "github_disconnecting": "解除中...",
+      "co_author_label": "Co-authored-by 署名",
+      "customize": "カスタマイズ",
+      "done_customizing": "完了",
+      "manual_label": "手動でコミット署名を設定",
+      "manual_hint": "GitLab やセルフホスト Git を利用する場合、名前とメールアドレスを手動で設定できます。",
+      "manual_action": "設定",
+      "git_name_label": "Git コミット名",
+      "git_name_hint": "Co-authored-by に記載される表示名です。",
+      "git_name_placeholder": "氏名",
+      "git_email_label": "Git コミットメール",
+      "git_email_hint": "Git ホストに登録されたメールアドレスを入力してください（Multica のログインメールは自動使用されません）。",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "署名プレビュー",
+      "toast_connected": "GitHub ID を連携しました",
+      "toast_disconnected": "GitHub ID の連携を解除しました",
+      "toast_connect_failed": "GitHub ID の連携に失敗しました",
+      "toast_disconnect_failed": "GitHub ID の解除に失敗しました",
+      "toast_not_configured": "この環境では GitHub 連携が設定されていません",
+      "toast_save_failed": "Git ID の保存に失敗しました"
     }
   },
   "notifications": {
@@ -1237,7 +1270,8 @@
       "bad_workspace": "接続先のワークスペースが見つかりません。対象のワークスペースを開き、設定 → コードから再試行してください。",
       "verification_failed": "GitHub インストールへの管理権限を確認できませんでした。再接続し、繰り返す場合は Multica の運用担当者に GitHub App の設定確認を依頼してください。",
       "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。"
-    }
+    },
+    "feature_co_author_bot_description": "マネージド Bot モードではエージェントが主作成者となり、トリガーした人を Co-authored-by に追記します（未連携や自動実行時は省略）。"
   },
   "vcs": {
     "section_title": "セルフホスト Git",
@@ -1561,6 +1595,8 @@
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
       "auto_stop_description": "デスクトップ版を閉じるとデーモンを停止します。",
+      "show_tray_task_count_title": "メニューバーに実行中タスク数を表示",
+      "show_tray_task_count_description": "有効にすると、ローカルタスクの実行中にメニューバーアイコンの横に件数を表示します。",
       "cli_status": "CLI の状態",
       "cli_checking": "確認中…",
       "cli_installed": "multica CLI はインストール済みで PATH から利用できます。",
@@ -1634,6 +1670,48 @@
       "reload": "再読み込み",
       "close_window": "ウィンドウを閉じる",
       "unknown_route_error": "不明なルートエラー"
+    },
+    "storage": {
+      "title": "ストレージ",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "更新",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "すべて",
+      "filter_cleanable": "削除可能",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "キャンセル",
+      "confirm_cleanup": "削除を実行",
+      "confirm_delete": "削除",
+      "confirm_force_delete": "強制削除",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -1799,7 +1877,22 @@
   "code": {
     "hosting_title": "コードホスティング",
     "pr_linking_title": "プルリクエストとタスク",
-    "github_actions": "GitHub の操作"
+    "github_actions": "GitHub の操作",
+    "agent_git_identity": {
+      "section_title": "エージェントの Git ID",
+      "section_description": "エージェントがコードのプッシュや PR 作成に使用する ID を選択します。既存ワークスペースは互換モードを維持します。",
+      "bot_label": "マネージド Bot ID（multica[bot]）",
+      "bot_badge": "推奨",
+      "bot_description": "接続済みリポジトリではローカル・クラウド共通で multica[bot] を使用し、コミット作成者をエージェント、トリガーした人を Co-authored-by に記録します。",
+      "host_label": "ランタイムホストの Git ID を使用",
+      "host_badge": "互換モード",
+      "host_description": "従来の動作を維持し、実行マシンのローカル Git 設定と認証情報を使用します。CLA やレビュー規則の移行期間に適しています。",
+      "upgrade_title": "マネージド Bot ID に切り替え",
+      "upgrade_description": "ローカルとクラウドの Git ID を multica[bot] に統一し、共有ランタイムでの帰属ずれを防ぎます。いつでも戻せます。",
+      "upgrade_action": "今すぐ切り替え",
+      "toast_updated": "エージェントの Git ID モードを更新しました",
+      "toast_failed": "エージェントの Git ID モードの更新に失敗しました"
+    }
   },
   "channels": {
     "breadcrumb": "パンくずリスト",
@@ -2312,5 +2405,132 @@
     "cancel": "キャンセル",
     "toast_joined": "{{title}} に参加しました",
     "toast_failed": "プロジェクトに参加できませんでした。"
+  },
+  "multica_mcp": {
+    "description": "任意の MCP クライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai など）をこのワークスペースに接続します。",
+    "connect_title": "接続",
+    "connected_title": "接続済みクライアント",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "汎用 JSON"
+    },
+    "access_label": "権限",
+    "access": {
+      "rw": "読み書き",
+      "ro": "読み取り専用"
+    },
+    "connect_action": "接続する",
+    "copy": "コピー",
+    "copy_url": "URL をコピー",
+    "copied": "コピーしました",
+    "add_to_cursor": "Cursor に追加",
+    "cli_note": "ローカルの multica login セッションを使用するためキーは不要です。",
+    "shown_once_note": "一度だけ表示されます。今すぐコピーするか、いつでも下で接続解除できます。",
+    "empty": "接続済みの外部クライアントはまだありません。",
+    "load_failed": "接続済みクライアントを読み込めませんでした。ページを再読み込みしてください。",
+    "all_workspaces": "すべてのワークスペース",
+    "last_used_with_date": "最終使用: {{date}}",
+    "last_used_never": "未使用",
+    "disconnect": "接続解除",
+    "disconnect_dialog": {
+      "title": "クライアントの接続を解除しますか？",
+      "description": "{{name}} は Multica MCP へのアクセス権を直ちに失います。",
+      "cancel": "キャンセル",
+      "confirm": "接続解除"
+    },
+    "toast_load_failed": "接続済みクライアントの読み込みに失敗しました",
+    "toast_connect_failed": "クライアントの接続に失敗しました",
+    "toast_disconnected": "接続を解除しました",
+    "toast_disconnect_failed": "接続解除に失敗しました",
+    "connect_description": "標準 MCP OAuth 2.1 に対応。初回接続時にブラウザで許可するだけで、静的キーは不要です。",
+    "oauth_badge": "OAuth 2.1・キー不要",
+    "oauth_hint": {
+      "claude": "追加後に /mcp を実行すると、ブラウザで Multica の認可画面が開きます。",
+      "codex": "~/.codex/config.toml に貼り付け、初回接続時にブラウザで認可します。",
+      "cursor": "「Cursor に追加」または mcp.json に追加後、ブラウザで認可します。",
+      "claude_ai": "Claude.ai → Settings → Connectors → Add custom connector にこの URL を貼り付けます。",
+      "http": "MCP OAuth 2.1 ディスカバリ対応クライアントでこの URL を使用できます。",
+      "json": "OpenCode、Windsurf、Cline、Cursor、Claude Desktop など、標準の mcpServers JSON に対応するクライアントで使用できます。"
+    },
+    "static_fallback_toggle": "ブラウザがない環境ですか？静的トークンを使う",
+    "static_fallback_note": "スクリプトや非対話クライアント向けにワークスペース限定の静的トークンを発行します。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "静的トークン"
+    },
+    "views": {
+      "connect": "接続",
+      "logs": "ログ"
+    },
+    "logs": {
+      "filter_label": "MCP ログを絞り込む",
+      "filters": {
+        "all": "すべて",
+        "write": "書き込み",
+        "failed": "失敗"
+      },
+      "client_filter_label": "クライアントで絞り込む",
+      "all_clients": "すべてのクライアント",
+      "refresh": "更新",
+      "retry": "再試行",
+      "load_more": "さらに読み込む",
+      "empty": "このワークスペースでは外部 MCP の呼び出しがまだ記録されていません。",
+      "load_failed": "MCP ログを読み込めませんでした。もう一度お試しください。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "コメント #{{id}} に対応する MCP ログを表示中",
+      "show_all": "すべて表示",
+      "target_comment": "コメント",
+      "target_comment_suffix": "· コメント",
+      "kind": {
+        "read": "読取",
+        "write": "書込"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "拒否"
+      },
+      "detail": {
+        "client": "クライアントと認証情報",
+        "status": "ステータスと所要時間",
+        "target": "対象",
+        "idempotency_key": "冪等キー",
+        "error": "エラー",
+        "summary": "概要",
+        "comment_summary": "コメント抜粋",
+        "caller": "実行ユーザー"
+      },
+      "tools": {
+        "list_workspaces": "ワークスペース一覧",
+        "search": "検索",
+        "get_project_context": "プロジェクト情報を取得",
+        "list_issues": "イシュー一覧",
+        "get_issue": "イシューを取得",
+        "list_docs": "ドキュメント一覧",
+        "get_doc": "ドキュメントを取得",
+        "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "create_issue": "イシューを作成",
+        "update_issue": "イシューを更新",
+        "add_comment": "コメントを追加",
+        "create_doc": "ドキュメントを作成",
+        "edit_doc": "ドキュメントを編集",
+        "resources_read": "リソース読み取り",
+        "resources_list": "リソース一覧"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "表示範囲",
+      "scope_me": "自分",
+      "scope_workspace": "ワークスペース全体"
+    },
+    "endpoint_title": "MCP サーバーエンドポイント",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · キー不要",
+    "endpoint_hint": "標準の MCP OAuth 2.1 に対応する任意のクライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline など）にこの URL を設定すると、ブラウザで認可できます。",
+    "quick_setup_title": "クライアント別クイック設定"
   }
 }

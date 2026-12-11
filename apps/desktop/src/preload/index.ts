@@ -47,6 +47,9 @@ import {
 import type {
   DaemonStatus,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResult,
+  StorageFetchResult,
 } from "../shared/daemon-types";
 import {
   VOICE_HISTORY_AUDIO_CHANNEL,
@@ -585,6 +588,12 @@ const daemonAPI = {
   },
   openLogFile: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:open-log-file"),
+  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }): Promise<StorageFetchResult> =>
+    ipcRenderer.invoke("daemon:get-storage", opts),
+  cleanStorage: (req: StorageCleanRequest): Promise<StorageCleanResult> =>
+    ipcRenderer.invoke("daemon:clean-storage", req),
+  revealStoragePath: (targetPath: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("daemon:reveal-storage-path", targetPath),
 };
 
 const updaterAPI = {

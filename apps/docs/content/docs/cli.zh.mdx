@@ -506,7 +506,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `pull-requests <id>` | 列出关联的 PR | |
 | | `pull-requests link <id> <pr-url>` | 关联一个已同步、但标题和分支里没有任务编号的 PR | 也能恢复用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除关联的 PR，之后不会再自动关联 | `<pr>` 可以是 PR 链接、编号或 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理评论 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：每个任务最多置顶 3 条评论 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理评论 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置顶或取消置顶任务评论 |
 | | `timeline <id>` | 按时间列出活动记录和评论 | `--action`（可重复）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任务唤醒，详见[任务唤醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理订阅者 | `--user`、`--user-id`（缺省为当前用户） |
@@ -525,7 +525,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `activity <id>` | 按时间倒序列出项目内任务的近期变更 | `--limit`、`--before`（JSON 输出的 `next_cursor`）、`--output`（`table` 或 `json`） |
 | | `status <id> <status>` | 修改项目状态 | |
 | | `archive/restore <id>` | 归档或恢复项目。已归档的项目不出现在 `list` 中、不再接受新任务，向它创建任务的自动化会被暂停 | `list --archived` 只列出已归档的项目 |
-| | `resource list/add/update/remove` | 管理项目附加资源 | `--type`、`--url`、`--default-branch-hint`、`--ref`、`--local-path`、`--daemon-id`、`--execution-mode`（本地目录的 `in_place` / `worktree`） |
+| | `resource list/add/update/remove` | 管理项目附加资源 | `--type`、`--url`、`--default-branch-hint`、`--ref`、`--sparse-paths`（`github_repo`）、`--clear-sparse-paths`（`update`，`github_repo`）、`--local-path`、`--daemon-id`、`--execution-mode`（本地目录的 `in_place` / `worktree`） |
 | | `member list/add/remove` | 查看、添加或移除私有项目的成员。只有名单里的 `owner`/`admin` 和项目的访问管理者能添加或移除；智能体不能修改访问权限 | `add <project-id> <member>...`、`remove <project-id> <member>`；成员可以是名称、邮箱或用户 ID |
 | | `workflow get/set <project-id>` | 查看项目当前生效的工作流，或切换工作流 | `set <project-id> <workflow\|default>`：`--map old=new`（可重复），`--dry-run` 打印状态迁移计划；切换不会重新分配任务，也不会启动运行。仅管理员和项目负责人可操作 |
 | `workflow` | `list/get/create/update/delete` | 管理工作流；`get` 等命令接受 ID、ID 前缀、完整名称或 `default`。工作流声明的状态属于工作区状态目录，用 `issue-status` 修改 | `create` / `update`：`--name`、`--description`、`--steps-file`（步骤的 JSON 数组，整体替换）；`update`：`--map old=new`（可重复）、`--dry-run`。编辑和删除仅限工作流所有者和工作区管理员；仍被项目使用的工作流不能删除 |
@@ -535,12 +535,12 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `property` | `list/get/create/update/archive/unarchive` | 管理工作区自定义属性 | `create`：`--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（可重复，仅 select 类型）；`list`：`--include-archived`；类型创建后不可修改 |
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | 管理并运行[快捷操作](/quick-actions)。接受 UUID、UUID 前缀或完整名称；创建/修改/归档/删除需由成员执行（`public` 需所有者或管理员权限） | `list`：`--include-archived`、`--full-id`；`create` / `update`：`--name`、`--description`、`--prompt` / `--prompt-file` / `--prompt-stdin`、`--agent` / `--squad`（`update` 支持 `--clear-target`）、`--visibility`（`private` 或 `public`，`create` 默认 `private`）、`--status`（`update`）；`run <action> <issue>`：`--dry-run` 仅预览不发送 |
 | `view` | `list/get/issues/create/update/duplicate/delete` | 读取你能打开的视图（自己的和工作区共享的）；`issues` 按视图保存的排序列出视图里的任务，视图保存的全部筛选条件都由服务端执行。`create`、`update`、`duplicate`、`delete` 按应用保存视图的同一格式写入，视图会出现在侧边栏并可继续在应用里编辑；`update` 只改传入的参数，视图在读取后被他人改过时拒绝覆盖。只有所有者（共享视图还包括工作区所有者和管理员）能修改或删除视图。在你自己的智能体的运行中，看到的视图和其中「我的」条件都属于你，不论运行时归谁；其他运行中，「我的」条件属于运行时的所有者，且只能看到共享视图 | `<view>` 接受 ID、ID 前缀或完整名称；`list`：`--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`：`--limit`（最多 100）、`--cursor`（上一页的 `next_cursor`）、`--today`（相对日期筛选按哪一天计算，默认今天）、`--timezone`（创建时间和更新时间筛选按哪个时区划分日期，默认本机）、`--fields`（仅 JSON）、`--full-id`；`create`：`--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` 筛选：`--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--property "Name=Value"`、`--negate <filter>`、`--created` / `--updated`（`today`、`last_3_days`、`last_7_days`、某一天或 `FROM..TO`）等；显示：`--view-mode`、`--grouping`、`--sort`、`--direction`、`--show-sub-issues` 等；`--definition-file`、`--clear-filters`、`--dry-run` |
-| `doc` | `list/search/get` | 列出文档和文件夹，按标题和正文搜索，或读取文档及其当前 revision。见[知识库](/workspace-docs) | `search`：`--limit`；`get`：`--output content`（只输出 Markdown） |
-| | `create/update/edit` | 创建文档、替换标题或整篇内容，或替换引用的文字。`edit` 不需要 revision，别人正在编辑时也能安全使用 | `create`：`--title`、`--folder`、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`：`--base-revision`（必填，来自 `doc get`）；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
-| | `move <doc-id>` | 把文档移到某个文件夹或最上层 | `--folder`（文件夹 ID 或 `root`） |
+| `doc` | `list/search/get` | 列出文档和文件夹，按标题和正文搜索，或读取文档及其当前 revision。见[知识库](/workspace-docs) | `list` / `search`：`--scope`（`workspace`、`private`、`all`；智能体运行默认 `workspace`）；`search`：`--limit`；`get`：`--output content`（只输出 Markdown） |
+| | `create/update/edit` | 创建文档、替换标题或整篇内容，或替换引用的文字。`edit` 不需要 revision，别人正在编辑时也能安全使用 | `create`：`--title`、`--folder`、`--visibility`（`workspace` 或 `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`：`--base-revision`（必填，来自 `doc get`）；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
+| | `move <doc-id>` | 把文档移到某个文件夹、最上层，或切换可见范围 | `--folder`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
 | | `history/restore <doc-id>` | 列出版本或查看某个版本；把早先的版本恢复为一个新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（均必填） |
 | | `comment list/add <doc-id>` | 读取文档讨论并在其中回复。开始、解决和删除讨论留给人来做 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
-| | `folder list/create/update/move` | 管理文档文件夹；`update` 用于重命名 | `create`：`--title`、`--parent`；`update`：`--title`；`move`：`--parent`（文件夹 ID 或 `root`） |
+| | `folder list/create/update/move` | 管理文档文件夹；`update` 用于重命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
 | `agent` | `list/get/create/update/archive/restore` | 管理智能体 | `--name`、`--runtime-id`（`create` 必填）、`--instructions`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（仅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（旧写法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 复制为新智能体，原智能体不受影响 | `--name`（默认为原名加 ` (copy)`）、`--runtime-id`（复制到其他运行时时必须同时指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等机密配置不会复制，需用与 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 查看智能体的运行 | |
@@ -555,7 +555,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `workspace` | `list/get/create/update/switch` | 管理工作区；`switch` 设置当前 profile 的默认工作区；智能体运行时 `list` 只返回所在工作区 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同类字段 |
 | | `mcp list/add/update/remove` | 管理工作区的 MCP 服务库 | 写操作需要 owner/admin。这里添加的服务不会分配给任何 agent——用 `multica agent mcp add` 分配给某个 agent。`list` 只列出名称与 transport；存储的条目是只写的，任何角色都读不回。`--server-config-file` / `--server-config-stdin` 避免 token 进入 shell 历史 |
 | | `member list/invite <email>` | 查看成员、发出邀请 | `invite`：`--role`（member 或 admin，默认 member） |
-| `repo` | `list/add/remove/checkout` | 管理工作区仓库并检出到本机 | `--url`（可重复）；`checkout`：`--ref` |
+| `repo` | `list/add/remove/checkout` | 管理工作区仓库并检出到本机 | `--url`（可重复）；`add`：`--sparse-paths`、`--clear-sparse-paths`；`checkout`：`--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（默认只返回元数据和 `revision`）；`update`：`--base-revision`（取自 `skill get`，内容已变更时返回 HTTP 409 拒绝覆盖） |
 | | `import` | 从 URL 或本地文件导入 skill | `--url` / `--file`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，默认 `fail`） |
 | | `search <query>` | 搜索 skill | |
@@ -584,6 +584,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `stop` / `status` / `restart` | 停止、查看状态、重启（`restart` 与 `start` 同一套 flag） | |
 | | `logs` | 查看守护进程日志 | `--follow`、`--lines` |
 | | `disk-usage` | 查看本机磁盘占用 | `--by-workspace`、`--by-task`、`--top` |
+| | `gc` | 手动清理守护进程工作区与仓库缓存（守护进程托管任务内不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
 | | `autostart enable/disable/status` | 登记或取消当前 profile 的开机自启 | `status`：`--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade`（解绑绑定的智能体、保留其数据并取消其运行） |
 | | `profile list/create/update/delete` | 管理自定义运行时 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或旧的 `--protocol-family`）、`--description`、`--fixed-args`（JSON 数组）；`update`：`--enabled`、`--fixed-args`（`'[]'` 清空） |

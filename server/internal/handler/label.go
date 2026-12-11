@@ -481,11 +481,18 @@ func (h *Handler) AttachLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := labelsToResponse(labels)
+	workspaceID := uuidToString(issue.WorkspaceID)
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if attached.Changed {
-		h.publish(protocol.EventIssueLabelsChanged, uuidToString(issue.WorkspaceID), "member", userID, map[string]any{
+		h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
 			"issue_id":       uuidToString(issue.ID),
 			"labels":         resp,
 			"issue_revision": attached.IssueRevision,
+		})
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
+			"label_id":    uuidToString(label.ID),
+			"label_name":  label.Name,
+			"label_color": label.Color,
 		})
 	}
 	payload := map[string]any{"labels": resp}
@@ -553,11 +560,18 @@ func (h *Handler) DetachLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := labelsToResponse(labels)
+	workspaceID := uuidToString(issue.WorkspaceID)
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if detached.Changed {
-		h.publish(protocol.EventIssueLabelsChanged, uuidToString(issue.WorkspaceID), "member", userID, map[string]any{
+		h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
 			"issue_id":       uuidToString(issue.ID),
 			"labels":         resp,
 			"issue_revision": detached.IssueRevision,
+		})
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
+			"label_id":    uuidToString(label.ID),
+			"label_name":  label.Name,
+			"label_color": label.Color,
 		})
 	}
 	payload := map[string]any{"labels": resp}

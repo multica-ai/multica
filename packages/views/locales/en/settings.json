@@ -705,7 +705,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -996,6 +997,38 @@
         "submit": "Permanently delete account",
         "deleting": "Deleting..."
       }
+    },
+    "git_identity": {
+      "section_title": "Git identity",
+      "section_description": "Used to attribute you as co-author and link your GitHub handle when agents commit code or open pull requests on your behalf.",
+      "github_label": "GitHub",
+      "status_connected": "Connected",
+      "status_not_connected": "Not connected",
+      "github_connect_hint": "Connect to sync your GitHub username and noreply email automatically so commits count toward your contributions.",
+      "github_connect": "Connect GitHub",
+      "github_connecting": "Opening...",
+      "github_sync": "Sync",
+      "github_disconnect": "Disconnect",
+      "github_disconnecting": "Disconnecting...",
+      "co_author_label": "Commit co-author trailer",
+      "customize": "Customize",
+      "done_customizing": "Done",
+      "manual_label": "Manual commit attribution",
+      "manual_hint": "Using GitLab, self-hosted Git, or prefer not to link GitHub? Enter a commit name and email.",
+      "manual_action": "Configure",
+      "git_name_label": "Git commit name",
+      "git_name_hint": "Display name written into Co-authored-by.",
+      "git_name_placeholder": "Your name",
+      "git_email_label": "Git commit email",
+      "git_email_hint": "Use an email linked to your Git host. Your Multica login email is never used automatically.",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "Attribution preview",
+      "toast_connected": "GitHub identity linked",
+      "toast_disconnected": "GitHub identity disconnected",
+      "toast_connect_failed": "Failed to connect GitHub identity",
+      "toast_disconnect_failed": "Failed to disconnect GitHub identity",
+      "toast_not_configured": "GitHub integration is not configured on this deployment",
+      "toast_save_failed": "Failed to save Git identity"
     }
   },
   "notifications": {
@@ -1247,7 +1280,8 @@
       "bad_workspace": "Could not find the workspace for this connection. Open the intended workspace and retry from Settings → Code.",
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
       "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
-    }
+    },
+    "feature_co_author_bot_description": "In Managed Bot mode, agents author commits and append the human triggerer as Co-authored-by (omitted when unlinked or on unattended runs)."
   },
   "vcs": {
     "section_title": "Self-hosted Git",
@@ -1573,6 +1607,8 @@
       "auto_start_description": "Start the daemon automatically when Desktop opens.",
       "auto_stop_title": "Auto-stop on quit",
       "auto_stop_description": "Stop the daemon when Desktop closes.",
+      "show_tray_task_count_title": "Show active task count in menu bar",
+      "show_tray_task_count_description": "Display the live count of running local tasks beside the menu bar icon.",
       "cli_status": "CLI status",
       "cli_checking": "Checking...",
       "cli_installed": "multica CLI is installed and available in PATH.",
@@ -1650,6 +1686,48 @@
       "reload": "Reload",
       "close_window": "Close window",
       "unknown_route_error": "Unknown route error"
+    },
+    "storage": {
+      "title": "Storage",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "Refresh",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "All",
+      "filter_cleanable": "Cleanable",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "Cancel",
+      "confirm_cleanup": "Clean up",
+      "confirm_delete": "Delete",
+      "confirm_force_delete": "Delete anyway",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -1815,7 +1893,22 @@
   "code": {
     "hosting_title": "Code hosting",
     "pr_linking_title": "Pull requests & issues",
-    "github_actions": "GitHub actions"
+    "github_actions": "GitHub actions",
+    "agent_git_identity": {
+      "section_title": "Agent Git identity",
+      "section_description": "Choose which identity agents use when pushing code and opening pull requests. Existing workspaces keep host compatibility mode until switched.",
+      "bot_label": "Managed Bot identity (multica[bot])",
+      "bot_badge": "Recommended",
+      "bot_description": "Connected repositories use multica[bot] across local and cloud runtimes. Agents author commits and add the human triggerer via Co-authored-by.",
+      "host_label": "Runtime host Git identity",
+      "host_badge": "Compatibility",
+      "host_description": "Keep legacy behavior using the local machine Git config and credentials. Useful while updating repository CLA or review rules.",
+      "upgrade_title": "Switch to Managed Bot identity",
+      "upgrade_description": "Unify local and cloud Git identity under multica[bot] to avoid attribution drift on shared runtimes. You can switch back anytime.",
+      "upgrade_action": "Switch now",
+      "toast_updated": "Agent Git identity mode updated",
+      "toast_failed": "Failed to update agent Git identity mode"
+    }
   },
   "channels": {
     "breadcrumb": "Breadcrumb",
@@ -2334,5 +2427,132 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "multica_mcp": {
+    "description": "Connect any MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, or custom harnesses) to this workspace.",
+    "connect_title": "Connect",
+    "connected_title": "Connected clients",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "Generic JSON"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Read & write",
+      "ro": "Read-only"
+    },
+    "connect_action": "Connect",
+    "copy": "Copy",
+    "copy_url": "Copy URL",
+    "copied": "Copied",
+    "add_to_cursor": "Add to Cursor",
+    "cli_note": "Uses your local multica login session — no key required.",
+    "shown_once_note": "Shown once — copy now, or disconnect below anytime.",
+    "empty": "No external clients connected yet.",
+    "load_failed": "Could not load connected clients. Reload the page to try again.",
+    "all_workspaces": "All workspaces",
+    "last_used_with_date": "Last used {{date}}",
+    "last_used_never": "Never used",
+    "disconnect": "Disconnect",
+    "disconnect_dialog": {
+      "title": "Disconnect client?",
+      "description": "{{name}} will immediately lose access to Multica MCP.",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
+    },
+    "toast_load_failed": "Failed to load connected clients",
+    "toast_connect_failed": "Failed to connect client",
+    "toast_disconnected": "Client disconnected",
+    "toast_disconnect_failed": "Failed to disconnect client",
+    "connect_description": "Connect with standard MCP OAuth 2.1 — sign in through your browser on first use, with no static key to paste.",
+    "oauth_badge": "OAuth 2.1 · No key",
+    "oauth_hint": {
+      "claude": "Run /mcp after adding — your browser will open Multica to authorize.",
+      "codex": "Paste into ~/.codex/config.toml and sign in via browser when prompted.",
+      "cursor": "Click Add to Cursor or add to mcp.json, then sign in via browser.",
+      "claude_ai": "Paste this URL in Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery.",
+      "json": "Works in OpenCode, Windsurf, Cline, Cursor, Claude Desktop, and any client accepting standard mcpServers JSON."
+    },
+    "static_fallback_toggle": "Headless or script environment? Use a static token",
+    "static_fallback_note": "Generates a workspace-scoped static Bearer token for non-interactive clients.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Static token"
+    },
+    "views": {
+      "connect": "Connections",
+      "logs": "Logs"
+    },
+    "logs": {
+      "filter_label": "Filter MCP logs",
+      "filters": {
+        "all": "All",
+        "write": "Writes",
+        "failed": "Failed"
+      },
+      "client_filter_label": "Filter by client",
+      "all_clients": "All clients",
+      "refresh": "Refresh",
+      "retry": "Try again",
+      "load_more": "Load more",
+      "empty": "No external MCP calls recorded in this workspace yet.",
+      "load_failed": "Could not load MCP logs. Try again.",
+      "unknown_client": "External MCP",
+      "focused_comment_notice": "Showing MCP log for comment #{{id}}",
+      "show_all": "Show all",
+      "target_comment": "Comment",
+      "target_comment_suffix": "· Comment",
+      "kind": {
+        "read": "Read",
+        "write": "Write"
+      },
+      "status": {
+        "ok": "Succeeded",
+        "error": "Failed",
+        "denied": "Denied"
+      },
+      "detail": {
+        "client": "Client & credential",
+        "status": "Status & duration",
+        "target": "Target",
+        "idempotency_key": "Idempotency key",
+        "error": "Error",
+        "summary": "Summary",
+        "comment_summary": "Comment excerpt",
+        "caller": "Caller"
+      },
+      "tools": {
+        "list_workspaces": "List workspaces",
+        "search": "Search",
+        "get_project_context": "Get project context",
+        "list_issues": "List issues",
+        "get_issue": "Get issue",
+        "list_docs": "List docs",
+        "get_doc": "Get doc",
+        "list_agents_and_squads": "List agents & squads",
+        "create_issue": "Create issue",
+        "update_issue": "Update issue",
+        "add_comment": "Add comment",
+        "create_doc": "Create doc",
+        "edit_doc": "Edit doc",
+        "resources_read": "Read resource",
+        "resources_list": "List resources"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Log scope",
+      "scope_me": "Mine",
+      "scope_workspace": "Workspace"
+    },
+    "endpoint_title": "MCP server endpoint",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
+    "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
+    "quick_setup_title": "Client quick setup"
   }
 }

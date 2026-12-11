@@ -114,10 +114,10 @@ func markIssueCommentSettled(ctx context.Context, pool *pgxpool.Pool, queries *d
 // settleCompletedTask runs on task:completed. Under the Turn-Boundary model
 // (MUL-10815), agent comments authored inside a task (without @member/@all)
 // stay silent while the issue still has autonomous work in flight (another
-// active task on an online runtime, delegated failure recovery, or an active
-// continuation wakeup). Once the last in-flight work finishes, this settles
-// the turn once and delivers the final deliverable comment to quiet-mode
-// subscribers.
+// active task on an online runtime, or an active continuation wakeup). Once
+// the last in-flight work finishes, this settles the turn once, delivers the
+// final deliverable comment to quiet-mode subscribers, and marks the issue
+// unread. One active-work check serves both (MUL-10967).
 func settleCompletedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, e events.Event) {
 	payload, ok := e.Payload.(map[string]any)
 	if !ok {
@@ -128,28 +128,45 @@ func settleCompletedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Qu
 	if err != nil {
 		return
 	}
+	taskID, _ := payload["task_id"].(string)
+	taskUUID := optionalUUID(taskID)
 
 	var completedTask *db.AgentTaskQueue
-	if taskID, _ := payload["task_id"].(string); taskID != "" {
-		if taskUUID, parseErr := util.ParseUUID(taskID); parseErr == nil {
-			if t, lookupErr := queries.GetAgentTask(ctx, taskUUID); lookupErr == nil {
-				completedTask = &t
-			}
+	if taskUUID.Valid {
+		if t, lookupErr := queries.GetAgentTask(ctx, taskUUID); lookupErr == nil {
+			completedTask = &t
 		}
 	}
 	if completedTask != nil && service.HasWakeupCheckin(*completedTask) {
 		return
 	}
 
-	if _, _, err := trySettleIssueTurn(ctx, pool, queries, bus, e.WorkspaceID, issueUUID, completedTask, false); err != nil {
-		slog.Warn("turn settlement: settle completed task failed",
+	// Primary, not the replica: the handoff task or wakeup a finishing agent
+	// created just before it exited must count as active work here.
+	active, err := queries.IssueHasActiveWork(ctx, db.IssueHasActiveWorkParams{
+		IssueID:       issueUUID,
+		ExcludeTaskID: taskUUID,
+	})
+	switch {
+	case err != nil:
+		// Settling blind could deliver a handoff as the final report; leave
+		// the turn pending for the sweeper. The unread dot stays fail-open.
+		slog.Warn("turn settlement: active-work check failed; leaving turn pending",
 			"issue_id", issueID, "error", err)
+	case active:
+		return
+	default:
+		if _, err := trySettleIssueTurn(ctx, pool, queries, bus, e.WorkspaceID, issueUUID, completedTask); err != nil {
+			slog.Warn("turn settlement: settle completed task failed",
+				"issue_id", issueID, "error", err)
+		}
 	}
+	markIssueUnreadForCompletedRun(ctx, bus, queries, e, issueUUID, completedTask, taskUUID)
 }
 
-// trySettleIssueTurn serializes settlement on issueID with a per-issue
-// advisory lock, checks whether autonomous work is still active (unless
-// forceOverdue is true for the max-silence fallback), advances
+// trySettleIssueTurn settles the issue's pending turn once the caller has
+// found no autonomous work still active (or the max-silence fallback applies).
+// It serializes settlement on issueID with a per-issue advisory lock, advances
 // issue_notify_cursor atomically, and publishes the settled final report
 // outside the transaction.
 func trySettleIssueTurn(
@@ -160,33 +177,13 @@ func trySettleIssueTurn(
 	workspaceID string,
 	issueID pgtype.UUID,
 	completedTask *db.AgentTaskQueue,
-	forceOverdue bool,
-) (settled *db.Comment, hadActiveWork bool, err error) {
+) (settled *db.Comment, err error) {
 	wsUUID, parseErr := util.ParseUUID(workspaceID)
 	if parseErr != nil {
-		return nil, false, parseErr
-	}
-
-	var excludeTaskID pgtype.UUID
-	if completedTask != nil && completedTask.ID.Valid {
-		excludeTaskID = completedTask.ID
+		return nil, parseErr
 	}
 
 	if err := withIssueNotifyLock(ctx, pool, queries, issueID, func(q *db.Queries) error {
-		if !forceOverdue {
-			active, activeErr := q.IssueHasActiveWork(ctx, db.IssueHasActiveWorkParams{
-				IssueID:       issueID,
-				ExcludeTaskID: excludeTaskID,
-			})
-			if activeErr != nil {
-				slog.Warn("turn settlement: active-work check failed; settling",
-					"issue_id", util.UUIDToString(issueID), "error", activeErr)
-			} else if active {
-				hadActiveWork = true
-				return nil
-			}
-		}
-
 		var cursor db.IssueNotifyCursor
 		hasCursor := false
 		if row, cursorErr := q.GetIssueNotifyCursor(ctx, issueID); cursorErr == nil {
@@ -247,16 +244,16 @@ func trySettleIssueTurn(
 		settled = &comment
 		return nil
 	}); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
-	if hadActiveWork || settled == nil {
-		return nil, hadActiveWork, nil
+	if settled == nil {
+		return nil, nil
 	}
 
 	issue, issueErr := queries.GetIssue(ctx, issueID)
 	if issueErr != nil {
-		return settled, false, issueErr
+		return settled, issueErr
 	}
 	commentID := util.UUIDToString(settled.ID)
 	details, _ := json.Marshal(map[string]string{
@@ -273,7 +270,7 @@ func trySettleIssueTurn(
 		nil, "new_comment", "info",
 		issue.Title, settled.Content,
 		details)
-	return settled, false, nil
+	return settled, nil
 }
 
 // commentCoveredByCursor reports whether candidate has already been settled or

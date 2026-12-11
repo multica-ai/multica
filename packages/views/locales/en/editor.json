@@ -300,5 +300,20 @@
   "toggle": {
     "expand": "Expand toggle",
     "collapse": "Collapse toggle"
+  },
+  "inline_create_issue": {
+    "trigger": "Create issue",
+    "dialog_label": "Create issue",
+    "title_label": "Issue title",
+    "title_placeholder": "Issue title...",
+    "full_form": "Full form",
+    "cancel": "Cancel",
+    "submit": "Create issue",
+    "submitting": "Creating...",
+    "retry": "Retry",
+    "long_selection_hint": "Long selection will be replaced by a chip. Use Full form to keep the full quote in the description.",
+    "created_from_doc": "Created from doc {{doc}}.",
+    "create_failed": "Failed to create issue. Please try again.",
+    "create_failed_with_reason": "Failed to create issue: {{reason}}"
   }
 }

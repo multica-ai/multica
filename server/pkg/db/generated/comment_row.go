@@ -24,6 +24,8 @@ func (r CreateCommentRow) Comment() Comment {
 		SourceTaskID:       r.SourceTaskID,
 		QuickActionID:      r.QuickActionID,
 		ViaPluginID:        r.ViaPluginID,
+		ActorSource:        r.ActorSource,
+		ActorSourceLabel:   r.ActorSourceLabel,
 		Revision:           r.Revision,
 		DeletedAt:          r.DeletedAt,
 		SuppressedAgentIds: r.SuppressedAgentIds,
@@ -53,8 +55,10 @@ func (r UpdateCommentRow) Comment() Comment {
 		PinnedByID:     r.PinnedByID,
 		SourceTaskID:   r.SourceTaskID,
 		QuickActionID:  r.QuickActionID,
-		ViaPluginID:    r.ViaPluginID,
-		Revision:       r.Revision,
+		ViaPluginID:      r.ViaPluginID,
+		ActorSource:      r.ActorSource,
+		ActorSourceLabel: r.ActorSourceLabel,
+		Revision:         r.Revision,
 		DeletedAt:      r.DeletedAt,
 	}
 }

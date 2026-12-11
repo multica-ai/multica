@@ -139,6 +139,19 @@
     "error_attachment_count_limit": "La fuente tiene {{count}} adjuntos; el límite es 100.",
     "error_attachment_size_limit": "Los adjuntos de origen suman {{size}} bytes; el límite es 500 MiB."
   },
+  "autopilot_origin": {
+    "triggered_by": "Activado por {{name}}",
+    "triggered_by_unknown": "Activado por automatización",
+    "source_schedule": "Programado",
+    "source_webhook": "Webhook",
+    "source_manual": "Manual",
+    "source_api": "API",
+    "approx_length": "~{{amount}} palabras",
+    "includes_webhook_payload": "incluye carga webhook",
+    "open_autopilot": "Automatización",
+    "expand": "Expandir",
+    "collapse": "Contraer"
+  },
   "revision": {
     "conflict": "La tarea o el comentario cambiaron. Se actualizó a la última versión; compárala antes de guardar de nuevo.",
     "compare_title": "El título se cambió al mismo tiempo. Compara ambas versiones.",
@@ -733,7 +746,47 @@
     "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó",
     "summary_status_to": "Estado: {{status}}",
     "summary_handed_off": "Entregado a {{name}}",
-    "summary_assigned_to": "Asignado a {{name}}"
+    "summary_assigned_to": "Asignado a {{name}}",
+    "project_moved": "movió al proyecto {{name}}",
+    "project_removed_from": "quitó del proyecto {{name}}",
+    "project_removed": "quitó del proyecto",
+    "project_changed": "cambió el proyecto",
+    "label_added": "añadió la etiqueta {{name}}",
+    "label_added_generic": "añadió una etiqueta",
+    "label_removed": "quitó la etiqueta {{name}}",
+    "label_removed_generic": "quitó una etiqueta",
+    "parent_set": "estableció la incidencia padre como {{identifier}}",
+    "parent_removed_from": "quitó la incidencia padre {{identifier}}",
+    "parent_removed": "quitó la incidencia padre",
+    "parent_changed": "cambió la incidencia padre",
+    "stage_set": "movió a la etapa {{stage}}",
+    "stage_removed": "quitó de la etapa",
+    "blocker_added": "añadió el bloqueo {{identifier}}",
+    "blocker_added_hidden": "añadió un bloqueo",
+    "blocker_removed": "quitó el bloqueo {{identifier}}",
+    "blocker_removed_hidden": "quitó un bloqueo",
+    "pr_linked": "vinculó el PR {{pr}}",
+    "pr_unlinked": "desvinculó el PR {{pr}}",
+    "property_set": "estableció {{name}} en {{value}}",
+    "property_cleared": "borró {{name}}",
+    "property_updated": "actualizó {{name}}",
+    "property_value_checked": "marcado",
+    "property_value_unchecked": "sin marcar",
+    "task_cancelled_agent": "detuvo la ejecución de {{name}}",
+    "task_cancelled": "detuvo una ejecución",
+    "task_rerun_agent": "volvió a ejecutar {{name}}",
+    "task_rerun": "volvió a ejecutar esta incidencia",
+    "task_reassigned": "cambió la ejecución en cola de {{from}} a {{to}}",
+    "wakeup_enabled": "activó la regla de activación: {{condition}} · activar a {{agent}}",
+    "wakeup_enabled_scheduled": "activó la regla para {{agent}}: {{condition}}",
+    "wakeup_disabled": "desactivó la regla de activación: {{condition}} · activar a {{agent}}",
+    "wakeup_disabled_scheduled": "desactivó la regla para {{agent}}: {{condition}}",
+    "wakeup_deleted": "eliminó la regla de activación: {{condition}} · activar a {{agent}}",
+    "wakeup_deleted_scheduled": "eliminó la regla para {{agent}}: {{condition}}",
+    "commented": "comentó",
+    "commented_preview": "comentó: {{preview}}",
+    "replied": "respondió",
+    "replied_preview": "respondió: {{preview}}"
   },
   "comment": {
     "add_reaction": "Añadir reacción",
@@ -820,11 +873,9 @@
     "pin": {
       "pin_action": "Fijar arriba",
       "unpin_action": "Desfijar",
-      "limit_action": "Límite de fijados ({{max}})",
       "pinned_marker": "Fijado",
       "pinned_by": "Fijado por {{name}}",
       "list_label": "Comentarios fijados",
-      "limit_reached": "Un issue puede tener como máximo {{max}} comentarios fijados. Desfija uno primero.",
       "pin_failed": "No se pudo fijar el comentario",
       "unpin_failed": "No se pudo desfijar el comentario"
     },
@@ -855,19 +906,16 @@
       "approx_chars": "~{{value}} caracteres",
       "approx_words": "~{{value}} palabras"
     },
-    "reader": {
-      "open_button": "Modo lectura",
-      "open_action": "Abrir en modo lectura",
-      "dialog_label": "Comentario de {{name}} — Modo lectura",
-      "reading_minutes": "~{{minutes}} min de lectura",
-      "go_to_reply": "Responder",
-      "find_action": "Buscar en el comentario",
-      "locate_action": "Ir al comentario",
-      "close_action": "Cerrar"
-    },
     "sending": "Enviando...",
     "retry_send": "Reintentar",
-    "discard_failed": "Descartar"
+    "discard_failed": "Descartar",
+    "mcp_source": {
+      "badge": "vía MCP",
+      "badge_with_client": "vía MCP · {{client}}",
+      "tooltip_title": "Publicado mediante MCP externo",
+      "tooltip_client": "Cliente: {{client}}",
+      "tooltip_view_log": "Ver registro MCP"
+    }
   },
   "reply": {
     "recipients_changed": "El destino de la respuesta ha cambiado. Revisa los destinatarios antes de volver a enviar.",

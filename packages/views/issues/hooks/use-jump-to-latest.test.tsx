@@ -41,11 +41,12 @@ function Harness({
   tailPending?: boolean;
 }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const { visible, away, jump } = useJumpToLatest(el, { nearTopOnly, tailPending });
+  const { visible, away, animateEnter, jump } = useJumpToLatest(el, { nearTopOnly, tailPending });
   return (
     <div
       data-testid="scroller"
       data-away={away}
+      data-animate-enter={animateEnter}
       ref={(node) => {
         if (node && node !== el) {
           defineMetrics(node, metrics);
@@ -253,5 +254,21 @@ describe("useJumpToLatest", () => {
     fireEvent.click(screen.getByRole("button", { name: "latest" }));
     flushFrame(JUMP_FOLLOW_MS);
     expect(remove).toHaveBeenCalledWith("keydown", expect.any(Function), true);
+  });
+
+  it("suppresses entrance animation on initial mount measurement and enables it after user interaction", () => {
+    render(<Harness metrics={{ scrollHeight: 2000, clientHeight: 500 }} />);
+    const scroller = screen.getByTestId("scroller");
+    expect(latestButton()).toBeTruthy();
+    expect(scroller.dataset.animateEnter).toBe("false");
+
+    // User scrolls to the bottom, hiding the button, then back up.
+    fireEvent.wheel(scroller);
+    scrollTo(scroller, 1300);
+    expect(latestButton()).toBeNull();
+
+    scrollTo(scroller, 800);
+    expect(latestButton()).toBeTruthy();
+    expect(scroller.dataset.animateEnter).toBe("true");
   });
 });

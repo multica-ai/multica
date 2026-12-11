@@ -369,6 +369,26 @@ describe("filterIssues", () => {
     expect(result).toHaveLength(4);
   });
 
+  // --- Assignee type filter ---
+  it("filters by assigneeTypeFilter (members vs agents including squads)", () => {
+    const typedIssues = [
+      makeIssue({ id: "m1", assignee_type: "member", assignee_id: "u1" }),
+      makeIssue({ id: "a1", assignee_type: "agent", assignee_id: "ag1" }),
+      makeIssue({ id: "s1", assignee_type: "squad", assignee_id: "sq1" }),
+      makeIssue({ id: "u0", assignee_type: null, assignee_id: null }),
+    ];
+
+    expect(
+      filterIssues(typedIssues, { ...NO_FILTER, assigneeTypeFilter: "members" }).map((i) => i.id),
+    ).toEqual(["m1"]);
+    expect(
+      filterIssues(typedIssues, { ...NO_FILTER, assigneeTypeFilter: "agents" }).map((i) => i.id),
+    ).toEqual(["a1", "s1"]);
+    expect(
+      filterIssues(typedIssues, { ...NO_FILTER, assigneeTypeFilter: "all" }).map((i) => i.id),
+    ).toEqual(["m1", "a1", "s1", "u0"]);
+  });
+
   it("applies workingOnly from activity context without treating queued issues as working", () => {
     const result = applyIssueFilters(
       issues,

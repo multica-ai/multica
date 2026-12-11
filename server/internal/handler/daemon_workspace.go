@@ -40,9 +40,16 @@ func (h *Handler) ListDaemonWorkspaces(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to list daemon workspaces")
 			return
 		}
-		resp = make([]DaemonWorkspaceResponse, len(rows))
-		for i, row := range rows {
-			resp[i] = daemonWorkspaceToResponse(row.ID, row.Name)
+		boundWorkspaceID := ""
+		if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
+			boundWorkspaceID = pat.WorkspaceID
+		}
+		resp = make([]DaemonWorkspaceResponse, 0, len(rows))
+		for _, row := range rows {
+			if boundWorkspaceID != "" && uuidToString(row.ID) != boundWorkspaceID {
+				continue
+			}
+			resp = append(resp, daemonWorkspaceToResponse(row.ID, row.Name))
 		}
 	} else {
 		workspaceID := middleware.DaemonWorkspaceIDFromContext(r.Context())

@@ -497,3 +497,42 @@ test("comment on selected text, reply, find it again after reload, resolve and r
   await expect(panel.getByRole("group", { name: selected! }).getByText("Yes, with CONCURRENTLY.", { exact: true })).toHaveCount(0);
   await expect(panel.getByRole("group", { name: selected! })).toContainText("1 reply");
 });
+
+test("create a personal doc, publish it to a workspace folder, and reclaim it", async ({
+  page,
+}) => {
+  const folder = await api.createDocFolder("Product");
+  await page.goto(`/${slug}/docs`);
+
+  // Create a personal doc from the "Only me" section '+' action.
+  await page.getByRole("button", { name: "New personal doc", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
+  const docId = page.url().split("/").at(-1)!;
+  await expect(page.getByRole("textbox", { name: "Title", exact: true })).toBeFocused();
+  await page.keyboard.type("Weekly scratchpad");
+  await expect.poll(async () => (await api.getDoc(docId)).title).toBe("Weekly scratchpad");
+  const created = await api.getDoc(docId);
+  expect(created.visibility).toBe("private");
+  expect(created.owner_id).toBeTruthy();
+
+  // Publish to the "Product" workspace folder via the header visibility popover.
+  const privateBadge = page.locator("header").getByRole("button", { name: "Only me", exact: true });
+  await expect(privateBadge).toBeVisible();
+  await privateBadge.click();
+  await page.getByRole("option", { name: "Product", exact: true }).click();
+  await page.getByRole("button", { name: 'Publish to "Product"', exact: true }).click();
+
+  await expect.poll(async () => (await api.getDoc(docId)).visibility).toBe("workspace");
+  expect((await api.getDoc(docId)).folder_id).toBe(folder.id);
+  await expect(page).toHaveURL(new RegExp(`/${slug}/docs/${docId}$`));
+  await expect(privateBadge).toHaveCount(0);
+
+  // Reclaim back to "Only me" via More -> Make private -> confirm.
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Make private", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Make private", exact: true }).click();
+
+  await expect.poll(async () => (await api.getDoc(docId)).visibility).toBe("private");
+  expect((await api.getDoc(docId)).folder_id).toBeNull();
+  await expect(privateBadge).toBeVisible();
+});

@@ -89,10 +89,9 @@ func TestMuseAppInfrastructureRecoveryPolicies(t *testing.T) {
 					dbfx.Exec(t, `UPDATE agent_runtime SET provider='codex' WHERE id=$1`, runtimeID)
 				}
 				if path != "restart" {
-					dbfx.Exec(t, `UPDATE agent_runtime SET last_seen_at=now()-interval '4 hours' WHERE id=$1`, runtimeID)
-					if path == "offline" {
-						dbfx.Exec(t, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, runtimeID)
-					}
+					// Gone past the grace: offline, last seen long ago. An online
+					// runtime protects its tasks regardless of last_seen_at.
+					dbfx.Exec(t, `UPDATE agent_runtime SET status='offline', last_seen_at=now()-interval '4 hours' WHERE id=$1`, runtimeID)
 				}
 				var rows []db.AgentTaskQueue
 				var err error
@@ -105,7 +104,7 @@ func TestMuseAppInfrastructureRecoveryPolicies(t *testing.T) {
 					rows, err = testHandler.TaskService.FailTasksForOfflineRuntimes(t.Context(), db.FailTasksForOfflineRuntimesParams{ReconnectGraceSecs: 60, MaxPerTick: 10000})
 				case "timeout":
 					wantReason = "timeout"
-					rows, err = testHandler.TaskService.FailStaleTasks(t.Context(), db.FailStaleTasksParams{DispatchTimeoutSecs: 60, RunningTimeoutSecs: 60, RuntimeStaleSecs: 60, RuntimeReconnectGraceSecs: 60})
+					rows, err = testHandler.TaskService.FailStaleTasks(t.Context(), db.FailStaleTasksParams{DispatchTimeoutSecs: 60, RunningTimeoutSecs: 60, RuntimeReconnectGraceSecs: 60})
 				}
 				if err != nil {
 					t.Fatal(err)

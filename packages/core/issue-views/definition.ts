@@ -16,6 +16,7 @@ import {
   sanitizeAdvancedFilter,
   simpleFromAdvancedFilter,
 } from "../issues/stores/filter-tree";
+import { actorKindForViewVariant } from "../issues/surface/scope";
 
 /** What a saved view stores: its filters, and the display it opens with. */
 export interface IssueViewDefinition {
@@ -131,7 +132,7 @@ export function sameFilterMeaning(
  * view saves: its values, or its "is" / "is not".
  */
 export function modifiedFilterDimensions(
-  view: Pick<IssueView, "query" | "display">,
+  view: Pick<IssueView, "query" | "display"> & Partial<Pick<IssueView, "scope_variant">>,
   state: IssueViewState,
 ): Set<string> {
   const seed = filterMeaning(issueViewSeedDefinition(view).query);
@@ -139,6 +140,9 @@ export function modifiedFilterDimensions(
   const seedNegated = new Set(seed.negatedFilters as NegatableFilterDimension[]);
   const liveNegated = new Set(live.negatedFilters as NegatableFilterDimension[]);
   const modified = new Set<string>();
+  if (actorKindForViewVariant(view.scope_variant) !== state.assigneeTypeFilter) {
+    modified.add("assigneeType");
+  }
   for (const dimension of NEGATABLE_FILTER_DIMENSIONS) {
     const fields = DIMENSION_FIELDS[dimension];
     const changed =
@@ -179,13 +183,15 @@ export function isIssueViewUndefined(
 
 /** Whether the live state drifted from what the view saves. */
 export function isIssueViewModified(
-  view: Pick<IssueView, "query" | "display">,
+  view: Pick<IssueView, "query" | "display"> & Partial<Pick<IssueView, "scope_variant">>,
   state: IssueViewState,
 ): { filters: boolean; display: boolean } {
   const seed = issueViewSeedDefinition(view);
   const live = issueViewDefinitionFromState(state);
   return {
-    filters: !sameFilterMeaning(seed.query, live.query),
+    filters:
+      actorKindForViewVariant(view.scope_variant) !== state.assigneeTypeFilter ||
+      !sameFilterMeaning(seed.query, live.query),
     display: stableStringify(seed.display) !== stableStringify(live.display),
   };
 }

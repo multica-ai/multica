@@ -18,6 +18,8 @@ func newRepoRegistryTestCmd(serverURL string) *cobra.Command {
 	cmd.Flags().String("profile", "", "")
 	cmd.Flags().StringArray("url", nil, "")
 	cmd.Flags().String("description", "", "")
+	cmd.Flags().StringSlice("sparse-paths", nil, "")
+	cmd.Flags().Bool("clear-sparse-paths", false, "")
 	cmd.Flags().String("output", "json", "")
 	_ = cmd.Flags().Set("server-url", serverURL)
 	_ = cmd.Flags().Set("workspace-id", "ws-1")
@@ -379,5 +381,148 @@ func TestRepoCheckoutRetryDelay(t *testing.T) {
 	}
 	if got := repoCheckoutRetryDelay("invalid", now); got != time.Second {
 		t.Fatalf("default delay = %s, want 1s", got)
+	}
+}
+
+func TestRunRepoAddSetsAndClearsSparsePaths(t *testing.T) {
+	currentRepos := []workspaceRepo{{URL: "https://git.example.com/mono.git"}}
+	var patched []workspaceRepo
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/workspaces/ws-1":
+			json.NewEncoder(w).Encode(repoWorkspaceResponse{ID: "ws-1", Repos: currentRepos})
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/workspaces/ws-1":
+			var body struct {
+				Repos []workspaceRepo `json:"repos"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode patch body: %v", err)
+			}
+			patched = body.Repos
+			currentRepos = body.Repos
+			json.NewEncoder(w).Encode(repoWorkspaceResponse{ID: "ws-1", Repos: body.Repos})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cmd := newRepoRegistryTestCmd(srv.URL)
+	if err := cmd.Flags().Set("sparse-paths", "services/api/,packages/shared"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRepoAdd(cmd, []string{"https://git.example.com/mono.git"}); err != nil {
+		t.Fatalf("runRepoAdd set sparse paths: %v", err)
+	}
+	if len(patched) != 1 || strings.Join(patched[0].SparsePaths, ",") != "services/api,packages/shared" {
+		t.Fatalf("patched sparse_paths = %+v", patched)
+	}
+
+	clearCmd := newRepoRegistryTestCmd(srv.URL)
+	if err := clearCmd.Flags().Set("clear-sparse-paths", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRepoAdd(clearCmd, []string{"https://git.example.com/mono.git"}); err != nil {
+		t.Fatalf("runRepoAdd clear sparse paths: %v", err)
+	}
+	if len(patched) != 1 || len(patched[0].SparsePaths) != 0 {
+		t.Fatalf("expected cleared sparse_paths, got %+v", patched)
+	}
+}
+
+func TestRunRepoCheckoutForwardsSparseOptionsAndRejectsInvalid(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode checkout body: %v", err)
+		}
+		json.NewEncoder(w).Encode(repoCheckoutResult{
+			Path:        "/work/mono",
+			BranchName:  "agent/test/task",
+			SparsePaths: []string{"services/api", "packages/shared"},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_AGENT_NAME", "Test Agent")
+	t.Setenv("MULTICA_TASK_ID", "task-1")
+	t.Setenv("MULTICA_TOKEN", "mat_repo_checkout_test")
+
+	prevSparse, prevNoSparse := repoCheckoutSparsePaths, repoCheckoutNoSparse
+	defer func() { repoCheckoutSparsePaths, repoCheckoutNoSparse = prevSparse, prevNoSparse }()
+
+	repoCheckoutSparsePaths = []string{"services/api/", "packages/shared"}
+	repoCheckoutNoSparse = false
+	if err := runRepoCheckout(&cobra.Command{}, []string{"https://github.com/org/mono.git"}); err != nil {
+		t.Fatalf("runRepoCheckout sparse: %v", err)
+	}
+	rawSparse, ok := body["sparse_paths"].([]any)
+	if !ok || len(rawSparse) != 2 || rawSparse[0] != "services/api" || rawSparse[1] != "packages/shared" {
+		t.Fatalf("sparse_paths body = %#v", body["sparse_paths"])
+	}
+
+	// Mutually exclusive flags fail locally before hitting daemon.
+	repoCheckoutSparsePaths = []string{"services/api"}
+	repoCheckoutNoSparse = true
+	if err := runRepoCheckout(&cobra.Command{}, []string{"https://github.com/org/mono.git"}); err == nil || !strings.Contains(err.Error(), "--no-sparse") {
+		t.Fatalf("expected mutual exclusion error, got %v", err)
+	}
+
+	// Invalid sparse path fails locally before hitting daemon.
+	repoCheckoutSparsePaths = []string{"../escape"}
+	repoCheckoutNoSparse = false
+	if err := runRepoCheckout(&cobra.Command{}, []string{"https://github.com/org/mono.git"}); err == nil || !strings.Contains(err.Error(), "invalid sparse checkout path") {
+		t.Fatalf("expected invalid path error, got %v", err)
+	}
+
+	// Explicitly passing empty --sparse-paths "" fails locally instead of silently falling back.
+	emptyFlagCmd := &cobra.Command{}
+	emptyFlagCmd.Flags().StringSliceVar(&repoCheckoutSparsePaths, "sparse-paths", nil, "")
+	if err := emptyFlagCmd.Flags().Set("sparse-paths", ""); err != nil {
+		t.Fatal(err)
+	}
+	repoCheckoutNoSparse = false
+	if err := runRepoCheckout(emptyFlagCmd, []string{"https://github.com/org/mono.git"}); err == nil || !strings.Contains(err.Error(), "--sparse-paths requires at least one directory") {
+		t.Fatalf("expected empty --sparse-paths error, got %v", err)
+	}
+}
+
+func TestRepoCheckoutSparseNotice(t *testing.T) {
+	t.Parallel()
+	const repoURL = "https://github.com/org/mono.git"
+
+	freshSparse := repoCheckoutSummaryWithOptions(repoURL, repoCheckoutResult{
+		Path:        "/work/mono",
+		BranchName:  "agent/test/task",
+		SparsePaths: []string{"services/api", "packages/shared"},
+	}, []string{"services/api", "packages/shared"}, false)
+	if !strings.Contains(freshSparse, "Sparse checkout (cone mode): materialized directories: services/api, packages/shared") {
+		t.Fatalf("missing sparse summary:\n%s", freshSparse)
+	}
+	if !strings.Contains(freshSparse, "git -C /work/mono sparse-checkout add <dir>") {
+		t.Fatalf("missing sparse expand hint:\n%s", freshSparse)
+	}
+
+	keptMismatch := repoCheckoutSummaryWithOptions(repoURL, repoCheckoutResult{
+		Path:        "/work/mono",
+		BranchName:  "agent/test/old",
+		Kept:        "local_work",
+		SparsePaths: []string{"services/api"},
+	}, []string{"apps/web"}, false)
+	if !strings.Contains(keptMismatch, "requested --sparse-paths (apps/web) was not applied") {
+		t.Fatalf("missing kept mismatch notice:\n%s", keptMismatch)
+	}
+
+	keptNoSparse := repoCheckoutSummaryWithOptions(repoURL, repoCheckoutResult{
+		Path:        "/work/mono",
+		BranchName:  "agent/test/old",
+		Kept:        "local_work",
+		SparsePaths: []string{"services/api"},
+	}, nil, true)
+	if !strings.Contains(keptNoSparse, "--no-sparse was not applied") {
+		t.Fatalf("missing kept --no-sparse notice:\n%s", keptNoSparse)
 	}
 }

@@ -42,6 +42,8 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 如果目標子目錄中已有其他儲存庫或殘留檔案，導致簽出時回報路徑衝突，請在同一任務工作目錄內換一個目錄執行 `multica repo checkout`。確認原目錄內是否有需要保留的工作成果之前，請保留原目錄。
 
+對於大型 monorepo，可選擇設定 Git cone 模式稀疏簽出（`sparse_paths`），讓 worktree 只檢出指定的儲存庫相對目錄（及根目錄檔案）。透過 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清除）設定工作區預設值，透過 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清除）設定專案覆寫，或在單次簽出時傳入 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。優先順序為：`--no-sparse` > CLI `--sparse-paths` > 專案 `github_repo.sparse_paths` > 工作區 `repos[].sparse_paths` > 完整簽出。保留既有簽出目錄時會維持原稀疏範圍，AI 代理可按需執行 `git -C <path> sparse-checkout add <dir>` 擴展目錄。
+
 ## 新增本地目錄
 
 新增本地目錄的介面只在 Desktop 中提供，因為瀏覽器不能選擇電腦上的資料夾。

@@ -146,6 +146,19 @@
     "error_attachment_count_limit": "参照元には {{count}} 件の添付ファイルがあります。上限は 100 件です。",
     "error_attachment_size_limit": "参照元の添付ファイルは合計 {{size}} バイトです。上限は 500 MiB です。"
   },
+  "autopilot_origin": {
+    "triggered_by": "自動化 {{name}} によりトリガー",
+    "triggered_by_unknown": "自動化によりトリガー",
+    "source_schedule": "スケジュール",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 文字",
+    "includes_webhook_payload": "Webhook ペイロードあり",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "折りたたむ"
+  },
   "revision": {
     "conflict": "タスクまたはコメントが変更されました。最新版に更新したので、比較してからもう一度保存してください。",
     "compare_title": "タイトルが同時に変更されました。両方の内容を比較してください。",
@@ -732,7 +745,47 @@
     "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました",
     "summary_status_to": "ステータスを {{status}} に変更",
     "summary_handed_off": "{{name}} に引き継ぎ",
-    "summary_assigned_to": "{{name}} に割り当て"
+    "summary_assigned_to": "{{name}} に割り当て",
+    "project_moved": "プロジェクト {{name}} に移動しました",
+    "project_removed_from": "プロジェクト {{name}} から外しました",
+    "project_removed": "プロジェクトから外しました",
+    "project_changed": "プロジェクトを変更しました",
+    "label_added": "ラベル {{name}} を追加しました",
+    "label_added_generic": "ラベルを追加しました",
+    "label_removed": "ラベル {{name}} を外しました",
+    "label_removed_generic": "ラベルを外しました",
+    "parent_set": "親イシューを {{identifier}} に設定しました",
+    "parent_removed_from": "親イシュー {{identifier}} を解除しました",
+    "parent_removed": "親イシューを解除しました",
+    "parent_changed": "親イシューを変更しました",
+    "stage_set": "ステージ {{stage}} に移動しました",
+    "stage_removed": "ステージから外しました",
+    "blocker_added": "ブロッカー {{identifier}} を追加しました",
+    "blocker_added_hidden": "ブロッカーを追加しました",
+    "blocker_removed": "ブロッカー {{identifier}} を解除しました",
+    "blocker_removed_hidden": "ブロッカーを解除しました",
+    "pr_linked": "PR {{pr}} をリンクしました",
+    "pr_unlinked": "PR {{pr}} のリンクを解除しました",
+    "property_set": "{{name}} を {{value}} に設定しました",
+    "property_cleared": "{{name}} をクリアしました",
+    "property_updated": "{{name}} を更新しました",
+    "property_value_checked": "オン",
+    "property_value_unchecked": "オフ",
+    "task_cancelled_agent": "{{name}} の実行を停止しました",
+    "task_cancelled": "実行を停止しました",
+    "task_rerun_agent": "{{name}} を再実行しました",
+    "task_rerun": "再実行を開始しました",
+    "task_reassigned": "待機中の実行を {{from}} から {{to}} に切り替えました",
+    "wakeup_enabled": "ウェイクアップを有効化しました：{{condition}} · {{agent}} を起動",
+    "wakeup_enabled_scheduled": "{{agent}} のウェイクアップを有効化しました：{{condition}}",
+    "wakeup_disabled": "ウェイクアップを無効化しました：{{condition}} · {{agent}} を起動",
+    "wakeup_disabled_scheduled": "{{agent}} のウェイクアップを無効化しました：{{condition}}",
+    "wakeup_deleted": "ウェイクアップを削除しました：{{condition}} · {{agent}} を起動",
+    "wakeup_deleted_scheduled": "{{agent}} のウェイクアップを削除しました：{{condition}}",
+    "commented": "コメントしました",
+    "commented_preview": "コメントしました：{{preview}}",
+    "replied": "返信しました",
+    "replied_preview": "返信しました：{{preview}}"
   },
   "comment": {
     "add_reaction": "リアクションを追加",
@@ -814,11 +867,9 @@
     "pin": {
       "pin_action": "ピン留め",
       "unpin_action": "ピン留めを解除",
-      "limit_action": "ピン留めは最大 {{max}} 件",
       "pinned_marker": "ピン留め中",
       "pinned_by": "{{name}} がピン留め",
       "list_label": "ピン留めされたコメント",
-      "limit_reached": "1 つの Issue にピン留めできるコメントは最大 {{max}} 件です。先にいずれかを解除してください。",
       "pin_failed": "コメントをピン留めできませんでした",
       "unpin_failed": "ピン留めを解除できませんでした"
     },
@@ -848,19 +899,16 @@
       "approx_chars": "約 {{value}} 文字",
       "approx_words": "約 {{value}} 語"
     },
-    "reader": {
-      "open_button": "リーダーモード",
-      "open_action": "リーダーモードで開く",
-      "dialog_label": "{{name}} のコメント · リーダーモード",
-      "reading_minutes": "約 {{minutes}} 分",
-      "go_to_reply": "返信する",
-      "find_action": "コメント内を検索",
-      "locate_action": "コメントへ移動",
-      "close_action": "閉じる"
-    },
     "sending": "送信中...",
     "retry_send": "再試行",
-    "discard_failed": "破棄"
+    "discard_failed": "破棄",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "外部 MCP 経由で投稿",
+      "tooltip_client": "クライアント: {{client}}",
+      "tooltip_view_log": "MCP ログを表示"
+    }
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",

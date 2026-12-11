@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -556,12 +558,12 @@ func TestValidateCapabilitiesPassThroughUnverifiedCatalog(t *testing.T) {
 		}
 	}
 
-	// A verified catalog still decides: a listed model without the value, or a
-	// model it does not list, drops the value without an error.
+	// A listed model still decides. An omitted Codex model has unknown effort
+	// capabilities even when the catalog otherwise looks verified.
 	verified := func() (Catalog, error) { return Catalog{Models: []Model{listed}}, nil }
 	for _, model := range []string{"listed", "unlisted"} {
-		if ok, err := ValidateThinkingLevelWith(verified, "codex", model, "high"); ok || err != nil {
-			t.Errorf("verified catalog, model %q thinking: got (%v, %v), want (false, nil)", model, ok, err)
+		if ok, err := ValidateThinkingLevelWith(verified, "codex", model, "high"); ok || errors.Is(err, errUnverifiedCatalog) != (model == "unlisted") {
+			t.Errorf("verified catalog, model %q thinking: got (%v, %v), want unknown only for an unlisted model", model, ok, err)
 		}
 		if ok, err := ValidateServiceTierWith(verified, "codex", model, "priority"); ok || err != nil {
 			t.Errorf("verified catalog, model %q tier: got (%v, %v), want (false, nil)", model, ok, err)
@@ -1077,23 +1079,14 @@ func TestValidateThinkingLevel_OpenCodeEmptyModelUsesAdvertisedVariants(t *testi
 
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "opencode")
-	script := `#!/bin/sh
-if [ "$1" = "models" ]; then
-  cat <<'EOF'
-opencode/deepseek-v4
-{
-  "id": "deepseek-v4",
-  "reasoning": true,
-  "variants": {
-    "high": {},
-    "max": {}
-  }
-}
-EOF
-  exit 0
-fi
-echo "opencode 9.9.9"
-`
+	endpoint := openCodeCatalogServer(t, `{"data":[{"providerID":"opencode","id":"deepseek-v4","variants":[{"id":"high"},{"id":"max"}]}]}`, http.StatusOK)
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+  --version) echo 'opencode v2.0.32' ;;
+  serve) echo '{"url":"%s"}'; cat >/dev/null ;;
+  *) exit 1 ;;
+esac
+`, endpoint)
 	writeTestExecutable(t, fake, []byte(script))
 
 	ctx := context.Background()
@@ -1590,6 +1583,31 @@ func TestValidateThinkingLevel_ClaudeFallbackPassesSavedLevelThrough(t *testing.
 		ok, err := ValidateThinkingLevel(ctx, "claude", Command{Path: fakeClaude}, model, "ultra")
 		if ok || err != nil {
 			t.Errorf("model %q, level outside --help: got (%v, %v), want (false, nil)", model, ok, err)
+		}
+	}
+}
+
+// Codex app-server pinned effort to a fixed enum until 0.138.0-alpha.4; from then on
+// any advertised value is accepted and validated by Codex per model.
+func TestCodexCLIThinkingLevelsByVersion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		version string
+		want    []string
+	}{
+		{version: "0.100.0", want: codexFixedEffortVocabulary},
+		{version: "0.137.0", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.1", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.3", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.4", want: nil},
+		{version: "codex-cli 0.138.0-alpha.10", want: nil},
+		{version: "codex-cli 0.138.0-beta.1", want: nil},
+		{version: "0.138.0", want: nil},
+		{version: "codex-cli 0.139.0-alpha.1", want: nil},
+		{version: "0.167.2", want: nil},
+	} {
+		if got := codexCLIThinkingLevels(tc.version); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("codexCLIThinkingLevels(%q) = %v, want %v", tc.version, got, tc.want)
 		}
 	}
 }

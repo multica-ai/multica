@@ -149,6 +149,19 @@
     "error_attachment_count_limit": "The source has {{count}} attachments; the limit is 100.",
     "error_attachment_size_limit": "The source attachments total {{size}} bytes; the limit is 500 MiB."
   },
+  "autopilot_origin": {
+    "triggered_by": "Triggered by {{name}}",
+    "triggered_by_unknown": "Triggered by automation",
+    "source_schedule": "Schedule",
+    "source_webhook": "Webhook",
+    "source_manual": "Manual",
+    "source_api": "API",
+    "approx_length": "~{{amount}} words",
+    "includes_webhook_payload": "includes webhook payload",
+    "open_autopilot": "Automation",
+    "expand": "Expand",
+    "collapse": "Collapse"
+  },
   "revision": {
     "conflict": "The issue or comment changed. The latest version was refreshed; compare it before saving again.",
     "compare_title": "The title was changed concurrently. Compare both versions.",
@@ -754,7 +767,47 @@
     "wakeup_child_done_stage_single": "Stage {{stage}}'s sub-issue finished",
     "summary_status_to": "Status: {{status}}",
     "summary_handed_off": "Handed off to {{name}}",
-    "summary_assigned_to": "Assigned to {{name}}"
+    "summary_assigned_to": "Assigned to {{name}}",
+    "project_moved": "moved to project {{name}}",
+    "project_removed_from": "removed from project {{name}}",
+    "project_removed": "removed from project",
+    "project_changed": "changed project",
+    "label_added": "added label {{name}}",
+    "label_added_generic": "added a label",
+    "label_removed": "removed label {{name}}",
+    "label_removed_generic": "removed a label",
+    "parent_set": "set parent issue to {{identifier}}",
+    "parent_removed_from": "removed parent issue {{identifier}}",
+    "parent_removed": "removed parent issue",
+    "parent_changed": "changed parent issue",
+    "stage_set": "moved to stage {{stage}}",
+    "stage_removed": "removed from stage",
+    "blocker_added": "added blocker {{identifier}}",
+    "blocker_added_hidden": "added a blocker",
+    "blocker_removed": "removed blocker {{identifier}}",
+    "blocker_removed_hidden": "removed a blocker",
+    "pr_linked": "linked PR {{pr}}",
+    "pr_unlinked": "unlinked PR {{pr}}",
+    "property_set": "set {{name}} to {{value}}",
+    "property_cleared": "cleared {{name}}",
+    "property_updated": "updated {{name}}",
+    "property_value_checked": "checked",
+    "property_value_unchecked": "unchecked",
+    "task_cancelled_agent": "stopped {{name}}’s run",
+    "task_cancelled": "stopped a run",
+    "task_rerun_agent": "reran {{name}}",
+    "task_rerun": "reran this issue",
+    "task_reassigned": "switched queued run from {{from}} to {{to}}",
+    "wakeup_enabled": "enabled wakeup: {{condition}} · wake {{agent}}",
+    "wakeup_enabled_scheduled": "enabled wakeup for {{agent}}: {{condition}}",
+    "wakeup_disabled": "disabled wakeup: {{condition}} · wake {{agent}}",
+    "wakeup_disabled_scheduled": "disabled wakeup for {{agent}}: {{condition}}",
+    "wakeup_deleted": "deleted wakeup: {{condition}} · wake {{agent}}",
+    "wakeup_deleted_scheduled": "deleted wakeup for {{agent}}: {{condition}}",
+    "commented": "commented",
+    "commented_preview": "commented: {{preview}}",
+    "replied": "replied",
+    "replied_preview": "replied: {{preview}}"
   },
   "comment": {
     "add_reaction": "Add reaction",
@@ -841,11 +894,9 @@
     "pin": {
       "pin_action": "Pin to top",
       "unpin_action": "Unpin",
-      "limit_action": "Pin limit reached ({{max}})",
       "pinned_marker": "Pinned",
       "pinned_by": "Pinned by {{name}}",
       "list_label": "Pinned comments",
-      "limit_reached": "An issue can have at most {{max}} pinned comments. Unpin one first.",
       "pin_failed": "Failed to pin comment",
       "unpin_failed": "Failed to unpin comment"
     },
@@ -876,19 +927,16 @@
       "approx_chars": "~{{value}} chars",
       "approx_words": "~{{value}} words"
     },
-    "reader": {
-      "open_button": "Reading mode",
-      "open_action": "Open in reading mode",
-      "dialog_label": "{{name}}’s comment — Reading mode",
-      "reading_minutes": "~{{minutes}} min read",
-      "go_to_reply": "Reply",
-      "find_action": "Find in comment",
-      "locate_action": "Jump to comment",
-      "close_action": "Close"
-    },
     "sending": "Sending...",
     "retry_send": "Retry",
-    "discard_failed": "Discard"
+    "discard_failed": "Discard",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "Posted via external MCP",
+      "tooltip_client": "Client: {{client}}",
+      "tooltip_view_log": "View MCP log"
+    }
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",
