@@ -134,30 +134,31 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
     leave(issueId, next, cleared);
   };
 
+  // On the request's promise: picking Mark read/unread closes and unmounts
+  // the dropdown menu before the request settles, and React Query skips
+  // per-call onError callbacks once the observer unmounts.
   const toggleReadItem = () => {
     if (!item) return;
+    const itemId = item.id;
     const store = useInboxSelectionStore.getState();
     if (item.read === true) {
-      store.markManualUnread(wsId, item.id);
-      markUnread.mutate(item.id, {
-        onError: (err) => {
-          store.clearManualUnread(wsId, item.id);
-          toast.error(
-            err instanceof Error && err.message
-              ? err.message
-              : t(($) => $.errors.mark_unread_failed),
-          );
-        },
+      store.markManualUnread(wsId, itemId);
+      void markUnread.mutateAsync(itemId).catch((err: unknown) => {
+        useInboxSelectionStore.getState().clearManualUnread(wsId, itemId);
+        toast.error(
+          err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.errors.mark_unread_failed),
+        );
       });
     } else {
-      store.clearManualUnread(wsId, item.id);
-      markRead.mutate(item.id, {
-        onError: (err) =>
-          toast.error(
-            err instanceof Error && err.message
-              ? err.message
-              : t(($) => $.errors.mark_read_failed),
-          ),
+      store.clearManualUnread(wsId, itemId);
+      void markRead.mutateAsync(itemId).catch((err: unknown) => {
+        toast.error(
+          err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.errors.mark_read_failed),
+        );
       });
     }
   };

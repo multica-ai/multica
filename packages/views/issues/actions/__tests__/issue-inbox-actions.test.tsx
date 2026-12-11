@@ -28,8 +28,8 @@ const state = vi.hoisted(() => ({
   archiveInbox: vi.fn(),
   unarchiveInbox: vi.fn(() => Promise.resolve()),
   unsubscribeArchive: vi.fn(),
-  markRead: vi.fn(),
-  markUnread: vi.fn(),
+  markRead: vi.fn(() => Promise.resolve()),
+  markUnread: vi.fn(() => Promise.resolve()),
   snooze: vi.fn(() => Promise.resolve()),
   unsnooze: vi.fn(() => Promise.resolve()),
 }));
@@ -50,8 +50,8 @@ vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
-  useMarkInboxRead: () => ({ mutate: state.markRead }),
-  useMarkInboxUnread: () => ({ mutate: state.markUnread }),
+  useMarkInboxRead: () => ({ mutateAsync: state.markRead }),
+  useMarkInboxUnread: () => ({ mutateAsync: state.markUnread }),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
   useUnsnoozeInbox: () => ({ mutateAsync: state.unsnooze }),
   cachedInboxSnoozedUntil: () => null,
@@ -338,15 +338,48 @@ describe("IssueInboxBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByText("Notification")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /^Mark as unread/ }));
-    expect(state.markUnread).toHaveBeenCalledWith("n-1", expect.any(Object));
+    expect(state.markUnread).toHaveBeenCalledWith("n-1");
     expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBe("n-1");
     cleanup();
 
     setup({ rows: [{ ...ROWS[0]!, read: false }, ROWS[1]!] });
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as read/ }));
-    expect(state.markRead).toHaveBeenCalledWith("n-1", expect.any(Object));
+    expect(state.markRead).toHaveBeenCalledWith("n-1");
     expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBeUndefined();
+  });
+
+  it("clears the manual-unread guard and reports error if mark-unread rejects after the dropdown closes", async () => {
+    let rejectUnread!: (err: Error) => void;
+    state.markUnread.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectUnread = reject; }),
+    );
+    useInboxSelectionStore.setState({ manualUnreadIdByWorkspace: {} });
+    setup();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as unread/ }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBe("n-1");
+
+    await act(async () => rejectUnread(new Error("Mark unread rejected")));
+    expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBeUndefined();
+    expect(toast.error).toHaveBeenCalledWith("Mark unread rejected");
+  });
+
+  it("reports error if mark-read rejects after the dropdown closes", async () => {
+    let rejectRead!: (err: Error) => void;
+    state.markRead.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectRead = reject; }),
+    );
+    setup({ rows: [{ ...ROWS[0]!, read: false }, ROWS[1]!] });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as read/ }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    await act(async () => rejectRead(new Error("Mark read rejected")));
+    expect(toast.error).toHaveBeenCalledWith("Mark read rejected");
   });
 
   it("snoozes and moves on to the next notification", async () => {
