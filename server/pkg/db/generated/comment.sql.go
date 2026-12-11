@@ -243,6 +243,64 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 	return count, err
 }
 
+const createAgentSuppliedComment = `-- name: CreateAgentSuppliedComment :one
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label FROM insert_agent_supplied_comment(
+    $1::uuid, $2::uuid, $3::uuid,
+    $4::uuid, $5::text, $6::uuid
+) c
+`
+
+type CreateAgentSuppliedCommentParams struct {
+	ID          pgtype.UUID `json:"id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AuthorID    pgtype.UUID `json:"author_id"`
+	Content     string      `json:"content"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+}
+
+// The caller holds the scoped issue lock. Do not touch issue activity or
+// revision: this insert is history only.
+func (q *Queries) CreateAgentSuppliedComment(ctx context.Context, arg CreateAgentSuppliedCommentParams) (Comment, error) {
+	row := q.db.QueryRow(ctx, createAgentSuppliedComment,
+		arg.ID,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.AuthorID,
+		arg.Content,
+		arg.ParentID,
+	)
+	var i Comment
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.Content,
+		&i.Type,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParentID,
+		&i.WorkspaceID,
+		&i.ResolvedAt,
+		&i.ResolvedByType,
+		&i.ResolvedByID,
+		&i.SourceTaskID,
+		&i.QuickActionID,
+		&i.ViaPluginID,
+		&i.Revision,
+		&i.RecoverySettledAt,
+		&i.DeletedAt,
+		&i.SuppressedAgentIds,
+		&i.PinnedAt,
+		&i.PinnedByType,
+		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
+	)
+	return i, err
+}
+
 const createComment = `-- name: CreateComment :one
 WITH touched_issue AS (
     UPDATE issue SET
@@ -627,6 +685,7 @@ const getLatestMemberCommentForIssueSince = `-- name: GetLatestMemberCommentForI
 SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label FROM comment
 WHERE issue_id = $1
   AND author_type = 'member'
+  AND actor_source IS DISTINCT FROM 'agent_supplied'
   AND created_at > $2
   AND deleted_at IS NULL
 ORDER BY created_at DESC
@@ -1570,6 +1629,7 @@ WHERE c.issue_id = $1
        )))
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
+  AND c.actor_source IS DISTINCT FROM 'agent_supplied'
   -- A member comment that steered this agent's running turn belongs to that
   -- turn, regardless of delivery status: failed delivery must not become an
   -- automatic new run, because the member sees the failure and can retry or
@@ -2219,6 +2279,69 @@ func (q *Queries) ListThreadMemberAuthors(ctx context.Context, arg ListThreadMem
 			return nil, err
 		}
 		items = append(items, author_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAgentSuppliedReplyThread = `-- name: LockAgentSuppliedReplyThread :many
+WITH RECURSIVE ancestors AS (
+    SELECT id, parent_id FROM comment
+    WHERE comment.id = $1::uuid
+      AND comment.issue_id = $2 AND comment.workspace_id = $3
+    UNION
+    SELECT p.id, p.parent_id FROM comment p JOIN ancestors a ON p.id = a.parent_id
+    WHERE p.issue_id = $2 AND p.workspace_id = $3
+), thread AS (
+    SELECT id FROM ancestors WHERE parent_id IS NULL
+    UNION
+    SELECT c.id FROM comment c JOIN thread t ON c.parent_id = t.id
+    WHERE c.issue_id = $2 AND c.workspace_id = $3
+)
+SELECT c.id, c.revision, c.resolved_at, c.deleted_at, c.parent_id
+FROM comment c JOIN thread t ON c.id = t.id
+ORDER BY c.id
+FOR SHARE OF c
+`
+
+type LockAgentSuppliedReplyThreadParams struct {
+	ParentID    pgtype.UUID `json:"parent_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type LockAgentSuppliedReplyThreadRow struct {
+	ID         pgtype.UUID        `json:"id"`
+	Revision   int64              `json:"revision"`
+	ResolvedAt pgtype.Timestamptz `json:"resolved_at"`
+	DeletedAt  pgtype.Timestamptz `json:"deleted_at"`
+	ParentID   pgtype.UUID        `json:"parent_id"`
+}
+
+// The issue write lock freezes insert/delete on this issue. Lock every row
+// in the thread because a resolution can live on any descendant. LockRows
+// returns the current row after waiting on an edit or resolution in flight.
+func (q *Queries) LockAgentSuppliedReplyThread(ctx context.Context, arg LockAgentSuppliedReplyThreadParams) ([]LockAgentSuppliedReplyThreadRow, error) {
+	rows, err := q.db.Query(ctx, lockAgentSuppliedReplyThread, arg.ParentID, arg.IssueID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockAgentSuppliedReplyThreadRow{}
+	for rows.Next() {
+		var i LockAgentSuppliedReplyThreadRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Revision,
+			&i.ResolvedAt,
+			&i.DeletedAt,
+			&i.ParentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

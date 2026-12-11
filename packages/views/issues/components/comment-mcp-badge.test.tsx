@@ -42,7 +42,7 @@ describe("CommentMcpBadge", () => {
     roleState.role = "member";
   });
 
-  it("renders nothing when actor_source is absent or not mcp", () => {
+  it("renders nothing for a direct comment", () => {
     const { container } = renderWithI18n(
       <CommentMcpBadge
         entry={{ id: "c-1", actor_type: "member", actor_id: "u-1" }}
@@ -50,6 +50,17 @@ describe("CommentMcpBadge", () => {
       />,
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it("identifies agent-supplied history without implying a verified agent", () => {
+    renderWithI18n(
+      <CommentMcpBadge
+        entry={{ id: "c-1", actor_type: "member", actor_id: "u-1", actor_source: "agent_supplied" }}
+        currentUserId="u-1"
+      />,
+    );
+    expect(screen.getByText("Agent-supplied")).toBeVisible();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("renders a clickable link to MCP logs for the comment author", () => {

@@ -153,6 +153,14 @@ If an open issue with the same title (case-insensitive, extra spaces ignored) al
 
 For sequential PR delivery, use `issue create --title "..." --pr-auto-complete off` or `issue update <id> --pr-auto-complete off` to keep that issue's status when PRs merge. Use `--pr-auto-complete on` to restore the workspace rule; this takes effect at the next PR event. `issue pull-requests <id>` shows the issue override, workspace setting, target status, and decision state, even with no linked PRs. When no PR can link to the workspace's issues, it adds an `Auto-link` line with the reason: no [GitHub App](/github-integration) or [self-hosted Git provider](/vcs-integration) is connected, or auto-linking is turned off in workspace settings. Supported servers save the creation override atomically; older servers receive a follow-up PUT. If that fails, the CLI reports the created issue ID and an update command to retry, so do not repeat the create.
 
+### Agent-supplied issue history
+
+Use `multica issue comment add-agent-supplied MUL-123 --request-id <uuid> --content-stdin` with a member session. The issue history identifies the source and the authenticated member. The comment does not start or steer runs, reopen the thread, or satisfy an approval wakeup. Reload the issue to see it in an already-open timeline.
+
+For a reply, add `--parent <uuid> --expected-parent-revision <revision>` using the current comment revision from `issue comment list --full --output json`. The parent must belong to the issue and its thread must be open. Add `--expected-issue-revision <revision>` to guard against a change to the issue itself. Retry with the same UUID, body and preconditions to recover the original comment ID. Reusing a UUID with changed inputs is rejected.
+
+This command requires a supporting server. On older servers it fails without falling back to `issue comment add`.
+
 ### Batch updates
 
 Apply the same change to several issues, or pass one issue key or UUID per line with `--ids-stdin`:

@@ -127,7 +127,11 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	if !bytes.Equal(receipt.RequestFingerprint, c.fingerprint) || uuidToString(receipt.IssueID) != uuidToString(c.issueID) {
-		writeError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used for a comment on a different issue, thread or type")
+		message := "Idempotency-Key was already used for a comment on a different issue, thread or type"
+		if c.key.ActorType == agentSuppliedCommentSource {
+			message = "Idempotency-Key was already used with a different agent-supplied comment request"
+		}
+		writeError(w, http.StatusUnprocessableEntity, message)
 		return true
 	}
 	comment, err := h.Queries.GetComment(r.Context(), receipt.CommentID)
@@ -144,7 +148,9 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 	}
 	grouped := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, grouped[uuidToString(comment.ID)])
-	resp.IssueRevision = c.issueRevision
+	if c.key.ActorType != agentSuppliedCommentSource {
+		resp.IssueRevision = c.issueRevision
+	}
 	slog.Info("comment create replayed", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", uuidToString(comment.IssueID))...)
 	w.Header().Set(commentIdempotencyReplayedHeader, "true")
 	writeJSON(w, http.StatusOK, resp)

@@ -902,6 +902,7 @@
     "sending": "전송 중...",
     "retry_send": "다시 시도",
     "discard_failed": "삭제",
+    "agent_supplied": "에이전트 제공",
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

@@ -902,6 +902,7 @@
     "sending": "发送中...",
     "retry_send": "重试",
     "discard_failed": "放弃",
+    "agent_supplied": "智能体提供",
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

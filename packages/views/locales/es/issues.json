@@ -909,6 +909,7 @@
     "sending": "Enviando...",
     "retry_send": "Reintentar",
     "discard_failed": "Descartar",
+    "agent_supplied": "Aportado por un agente",
     "mcp_source": {
       "badge": "vía MCP",
       "badge_with_client": "vía MCP · {{client}}",

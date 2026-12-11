@@ -153,6 +153,12 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 一个任务要依次提交多个 PR 时，用 `issue create --title "..." --pr-auto-complete off` 或 `issue update <id> --pr-auto-complete off`，让这个任务在 PR 合并后保持原状态。用 `--pr-auto-complete on` 恢复工作区规则，从下一次 PR 事件起生效。`issue pull-requests <id>` 会显示任务开关、工作区开关、目标状态和判断结果，没有关联 PR 时也会显示。如果 PR 无法关联到工作区的任务，会多一行 `Auto-link` 说明原因：既没有连接 [GitHub 集成](/github-integration)，也没有连接[自托管 Git 代码托管](/vcs-integration)，或者工作区设置里关闭了自动关联。支持该字段的服务端会在创建事务内保存开关；旧服务端会补调一次 PUT，失败时 CLI 会给出已创建的任务 ID 和重试用的 update 命令，请勿重复创建。
 
+### 智能体提供的评论
+
+使用成员会话运行 `multica issue comment add-agent-supplied MUL-123 --request-id <uuid> --content-stdin`。任务历史会显示评论来源和已认证的成员。评论不会启动或介入运行、重新打开讨论串，也不会解除审批等待。若历史已打开，请重新加载任务。
+
+回复时，从 `issue comment list --full --output json` 获取 `--parent <uuid> --expected-parent-revision <revision>`。父评论必须属于同一任务，且讨论串仍处于打开状态。可加上 `--expected-issue-revision` 检查任务版本。用同一 UUID 和输入重试会返回原评论 ID。旧版服务器会拒绝该操作，不会改用 `issue comment add`。
+
 ### 批量更新
 
 把相同修改应用到多条任务，也可用 `--ids-stdin` 从标准输入逐行读取任务编号或 UUID：

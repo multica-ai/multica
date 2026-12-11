@@ -689,6 +689,7 @@ func init() {
 
 	issueCommentCmd.AddCommand(issueCommentListCmd)
 	issueCommentCmd.AddCommand(issueCommentAddCmd)
+	issueCommentCmd.AddCommand(issueCommentAddAgentSuppliedCmd)
 	issueCommentCmd.AddCommand(issueCommentUpdateCmd)
 	issueCommentCmd.AddCommand(issueCommentDeleteCmd)
 	issueCommentCmd.AddCommand(issueCommentResolveCmd)
@@ -3055,10 +3056,14 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 		if parentID == "" {
 			parentID = "—"
 		}
+		author := actors.actor(strVal(c, "author_type"), strVal(c, "author_id"))
+		if strVal(c, "actor_source") == "agent_supplied" {
+			author += " (agent-supplied)"
+		}
 		rows = append(rows, []string{
 			strVal(c, "id"),
 			parentID,
-			actors.actor(strVal(c, "author_type"), strVal(c, "author_id")),
+			author,
 			strVal(c, "type"),
 			content,
 			created,

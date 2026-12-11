@@ -153,6 +153,12 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 여러 PR을 순서대로 만드는 태스크는 `issue create --title "..." --pr-auto-complete off` 또는 `issue update <id> --pr-auto-complete off`로 병합 후에도 상태를 유지할 수 있습니다. `--pr-auto-complete on`으로 워크스페이스 규칙을 복원하면 다음 PR 이벤트부터 적용됩니다. `issue pull-requests <id>`는 연결된 PR이 없어도 태스크 설정, 워크스페이스 설정, 대상 상태와 판단 결과를 표시합니다. PR을 워크스페이스의 태스크에 연결할 수 없으면 `Auto-link` 줄에 이유를 표시합니다. [GitHub 연동](/github-integration)과 [자체 호스팅 Git 코드 호스팅](/vcs-integration)이 모두 연결되지 않았거나, 워크스페이스 설정에서 자동 연결이 꺼진 경우입니다. 지원 서버는 생성 트랜잭션 안에서 설정을 저장하고, 이전 서버에는 추가 PUT을 보냅니다. 실패하면 생성된 태스크 ID와 재시도할 update 명령이 표시되므로 create를 반복하지 마세요.
 
+### 에이전트 제공 댓글
+
+멤버 세션에서 `multica issue comment add-agent-supplied MUL-123 --request-id <uuid> --content-stdin`을 사용합니다. 이슈 기록에는 출처와 인증된 멤버가 표시됩니다. 실행을 시작하거나 조정하지 않으며, 스레드를 다시 열거나 승인 대기를 충족하지 않습니다. 이미 열려 있는 기록에 표시하려면 이슈를 새로고침하세요.
+
+답글에는 `issue comment list --full --output json`에서 확인한 `--parent <uuid> --expected-parent-revision <revision>`이 필요합니다. 상위 댓글은 같은 이슈의 열린 스레드에 속해야 합니다. 이슈의 변경도 확인하려면 `--expected-issue-revision`을 추가하세요. 같은 UUID와 입력으로 다시 시도하면 원래 댓글 ID를 돌려줍니다. 이전 서버에서는 실패하며 `issue comment add`로 대체하지 않습니다.
+
 ### 일괄 업데이트
 
 여러 태스크에 같은 변경을 적용합니다. `--ids-stdin`을 사용하면 표준 입력에서 태스크 번호나 UUID를 한 줄씩 읽을 수 있습니다.

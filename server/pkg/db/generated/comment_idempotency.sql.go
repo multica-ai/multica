@@ -53,6 +53,7 @@ DELETE FROM comment_idempotency_receipt
 WHERE ctid = ANY(ARRAY(
     SELECT r.ctid FROM comment_idempotency_receipt r
     WHERE r.created_at < $1::timestamptz
+      AND r.actor_type <> 'agent_supplied'
     ORDER BY r.created_at
     LIMIT $2::int
 ))
@@ -63,8 +64,8 @@ type DeleteCommentIdempotencyReceiptsBeforeParams struct {
 	BatchSize int32              `json:"batch_size"`
 }
 
-// Bounded retention sweep. Receipts only need to outlive a client's retry
-// window, so old rows are deleted in batches instead of kept forever.
+// Ordinary receipts have a bounded retry window. Keep agent-supplied
+// receipts until workspace deletion, including for deleted comments.
 func (q *Queries) DeleteCommentIdempotencyReceiptsBefore(ctx context.Context, arg DeleteCommentIdempotencyReceiptsBeforeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteCommentIdempotencyReceiptsBefore, arg.Before, arg.BatchSize)
 	if err != nil {

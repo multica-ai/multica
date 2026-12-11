@@ -13,12 +13,13 @@ INSERT INTO comment_idempotency_receipt (
 ON CONFLICT (workspace_id, actor_type, actor_id, idempotency_key) DO NOTHING;
 
 -- name: DeleteCommentIdempotencyReceiptsBefore :execrows
--- Bounded retention sweep. Receipts only need to outlive a client's retry
--- window, so old rows are deleted in batches instead of kept forever.
+-- Ordinary receipts have a bounded retry window. Keep agent-supplied
+-- receipts until workspace deletion, including for deleted comments.
 DELETE FROM comment_idempotency_receipt
 WHERE ctid = ANY(ARRAY(
     SELECT r.ctid FROM comment_idempotency_receipt r
     WHERE r.created_at < sqlc.arg(before)::timestamptz
+      AND r.actor_type <> 'agent_supplied'
     ORDER BY r.created_at
     LIMIT sqlc.arg(batch_size)::int
 ));

@@ -985,6 +985,7 @@
     "sending": "Отправка...",
     "retry_send": "Повторить",
     "discard_failed": "Удалить",
+    "agent_supplied": "От агента",
     "mcp_source": {
       "badge": "через MCP",
       "badge_with_client": "через MCP · {{client}}",

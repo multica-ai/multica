@@ -27,8 +27,21 @@ type CommentMcpBadgeProps = {
  * author can also click through to the matching entry in Settings -> Multica MCP -> Logs.
  */
 export function CommentMcpBadge(props: CommentMcpBadgeProps) {
+  if (props.entry.actor_source === "agent_supplied") {
+    return <AgentSuppliedBadge className={props.className} />;
+  }
   if (props.entry.actor_source !== "mcp") return null;
   return <CommentMcpBadgeInner {...props} />;
+}
+
+function AgentSuppliedBadge({ className }: { className?: string }) {
+  const { t } = useT("issues");
+  return (
+    <span className={cn(BADGE_CLASS, className)}>
+      <Plug className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">{t(($) => $.comment.agent_supplied)}</span>
+    </span>
+  );
 }
 
 function CommentMcpBadgeInner({

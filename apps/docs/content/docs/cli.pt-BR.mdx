@@ -153,6 +153,12 @@ Se já existir uma tarefa aberta com o mesmo título (sem distinção entre mai�
 
 Para entrega sequencial de PRs, use `issue create --title "..." --pr-auto-complete off` ou `issue update <id> --pr-auto-complete off` para manter o status da tarefa quando PRs fizerem merge. Use `--pr-auto-complete on` para restaurar a regra do espaço de trabalho; a mudança vale no próximo evento de PR. `issue pull-requests <id>` exibe a substituição da tarefa, a configuração do espaço de trabalho, o status de destino e o estado da decisão, mesmo sem PRs vinculados. Quando nenhum PR pode se vincular às tarefas do espaço de trabalho, uma linha `Auto-link` informa o motivo: nenhuma [integração com GitHub](/github-integration) nem [provedor Git auto-hospedado](/vcs-integration) está conectado, ou a vinculação automática está desativada nas configurações do espaço de trabalho. Servidores suportados salvam a substituição na criação atomicamente; servidores mais antigos recebem um PUT em seguida. Se isso falhar, a CLI informa o ID da tarefa criada e um comando `update` para tentar novamente — portanto não repita o `create`.
 
+### Comentários fornecidos por agentes
+
+Em uma sessão de membro, use `multica issue comment add-agent-supplied MUL-123 --request-id <uuid> --content-stdin`. O histórico mostra a origem e o membro autenticado. O comentário não inicia nem direciona execuções, não reabre a conversa e não atende a uma espera de aprovação. Recarregue a tarefa para atualizar o histórico já aberto.
+
+Para responder, use `--parent <uuid> --expected-parent-revision <revisão>` com os dados de `issue comment list --full --output json`. O comentário pai deve pertencer à mesma tarefa e a conversa deve estar aberta. Use também `--expected-issue-revision` para verificar a revisão da tarefa. Repetir com o mesmo UUID e os mesmos dados retorna o ID original. Em servidores antigos, o comando falha sem recorrer a `issue comment add`.
+
 ### Atualizações em lote
 
 Aplique a mesma alteração a várias tarefas, ou passe uma chave de tarefa ou UUID por linha com `--ids-stdin`:

@@ -398,6 +398,7 @@ WHERE c.issue_id = @issue_id
 SELECT * FROM comment
 WHERE issue_id = @issue_id
   AND author_type = 'member'
+  AND actor_source IS DISTINCT FROM 'agent_supplied'
   AND created_at > @since
   AND deleted_at IS NULL
 ORDER BY created_at DESC
@@ -443,6 +444,7 @@ WHERE c.issue_id = @issue_id
        )))
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
+  AND c.actor_source IS DISTINCT FROM 'agent_supplied'
   -- A member comment that steered this agent's running turn belongs to that
   -- turn, regardless of delivery status: failed delivery must not become an
   -- automatic new run, because the member sees the failure and can retry or
@@ -552,6 +554,36 @@ SELECT inserted_comment.*, touched_issue.revision AS issue_revision,
        touched_issue.last_activity_at AS issue_last_activity_at
 FROM inserted_comment
 JOIN touched_issue ON touched_issue.id = inserted_comment.issue_id;
+
+-- name: CreateAgentSuppliedComment :one
+-- The caller holds the scoped issue lock. Do not touch issue activity or
+-- revision: this insert is history only.
+SELECT c.* FROM insert_agent_supplied_comment(
+    sqlc.arg(id)::uuid, sqlc.arg(issue_id)::uuid, sqlc.arg(workspace_id)::uuid,
+    sqlc.arg(author_id)::uuid, sqlc.arg(content)::text, sqlc.narg(parent_id)::uuid
+) c;
+
+-- name: LockAgentSuppliedReplyThread :many
+-- The issue write lock freezes insert/delete on this issue. Lock every row
+-- in the thread because a resolution can live on any descendant. LockRows
+-- returns the current row after waiting on an edit or resolution in flight.
+WITH RECURSIVE ancestors AS (
+    SELECT id, parent_id FROM comment
+    WHERE comment.id = sqlc.arg(parent_id)::uuid
+      AND comment.issue_id = sqlc.arg(issue_id) AND comment.workspace_id = sqlc.arg(workspace_id)
+    UNION
+    SELECT p.id, p.parent_id FROM comment p JOIN ancestors a ON p.id = a.parent_id
+    WHERE p.issue_id = sqlc.arg(issue_id) AND p.workspace_id = sqlc.arg(workspace_id)
+), thread AS (
+    SELECT id FROM ancestors WHERE parent_id IS NULL
+    UNION
+    SELECT c.id FROM comment c JOIN thread t ON c.parent_id = t.id
+    WHERE c.issue_id = sqlc.arg(issue_id) AND c.workspace_id = sqlc.arg(workspace_id)
+)
+SELECT c.id, c.revision, c.resolved_at, c.deleted_at, c.parent_id
+FROM comment c JOIN thread t ON c.id = t.id
+ORDER BY c.id
+FOR SHARE OF c;
 
 -- name: GetDelegatedFailureRecoveryComment :one
 -- The failed task row is locked by the caller before this lookup/insert pair,

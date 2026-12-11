@@ -3203,7 +3203,7 @@ func (h *Handler) routeThreadRootOwners(ctx context.Context, issue db.Issue, par
 }
 
 func (h *Handler) routeConversationOwnersForRoot(ctx context.Context, issue db.Issue, root db.Comment, memberID string, opts commentTriggerComputeOptions) ([]commentAgentTrigger, bool) {
-	if !root.ID.Valid || root.AuthorType != "member" {
+	if !root.ID.Valid || root.AuthorType != "member" || root.ActorSource.String == agentSuppliedCommentSource {
 		return nil, false
 	}
 	if trigger, hasExplicitOwner, ok := h.routeFirstExplicitRootMentionOwner(ctx, issue, root, memberID, opts); hasExplicitOwner {
@@ -3718,6 +3718,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	isAdmin := roleAllowed(member.Role, "owner", "admin")
 	if !isAuthor && !isAdmin {
 		writeError(w, http.StatusForbidden, "only comment author or admin can edit")
+		return
+	}
+	if existing.ActorSource.String == agentSuppliedCommentSource {
+		writeError(w, http.StatusConflict, "agent-supplied comments cannot be edited")
 		return
 	}
 

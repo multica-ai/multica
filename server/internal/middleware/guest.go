@@ -49,6 +49,7 @@ var guestRoutes = compileGuestRoutes([]string{
 
 	// Commenting, reacting and following.
 	"POST /api/issues/*/comments",
+	"POST /api/issues/*/comments/agent-supplied",
 	"POST /api/issues/*/reactions",
 	"DELETE /api/issues/*/reactions",
 	"POST /api/issues/*/subscribe",
