@@ -37,6 +37,7 @@ export function useRecipientActions({
   agents,
   allowSteer,
   steerByDefault: steerHere,
+  taskFilter,
   resetKey,
   selectedSteerTaskId,
 }: {
@@ -46,6 +47,9 @@ export function useRecipientActions({
   allowSteer: boolean;
   /** Whether a running turn takes the message by default from this composer. */
   steerByDefault: (task: AgentTask) => boolean;
+  /** Optional lane predicate (e.g. current thread or assignment lane) so
+   *  parallel threads on the same issue do not hijack each other's steer/restart controls. */
+  taskFilter?: (task: AgentTask) => boolean;
   /** Choices reset when the composer's context changes. */
   resetKey: string;
   selectedSteerTaskId?: string;
@@ -86,7 +90,7 @@ export function useRecipientActions({
   }, [agents]);
 
   const recipients = useMemo<RecipientEntry[]>(() => agents.map((agent) => {
-    const state = agentRunState(tasks, agent.id);
+    const state = agentRunState(tasks, agent.id, taskFilter);
     const opts = {
       canSteer: allowSteer,
       canRestart: allowSteer,
@@ -99,7 +103,7 @@ export function useRecipientActions({
         ? "steer" : chosen[agent.id], opts),
       actions: recipientActions(state, opts),
     };
-  }), [agents, tasks, chosen, allowSteer, steerByDefault, selectedSteerTaskId]);
+  }), [agents, tasks, taskFilter, chosen, allowSteer, steerByDefault, selectedSteerTaskId]);
 
   const setAction = useCallback((agentId: string, action: RecipientAction) => {
     setChosen((prev) => (prev[agentId] === action ? prev : { ...prev, [agentId]: action }));

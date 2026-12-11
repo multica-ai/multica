@@ -178,31 +178,56 @@ func (q *Queries) CommentHasReplies(ctx context.Context, arg CommentHasRepliesPa
 }
 
 const countNewCommentsSince = `-- name: CountNewCommentsSince :one
-SELECT count(*) FROM comment
-WHERE issue_id = $1
-  AND workspace_id = $2
-  AND created_at > $3
-  AND id <> $4
-  AND deleted_at IS NULL
-  AND NOT (author_type = 'agent' AND author_id = $5)
+SELECT count(*) FROM comment c
+WHERE c.issue_id = $1
+  AND c.workspace_id = $2
+  AND c.created_at > $3
+  AND c.id <> $4
+  AND c.deleted_at IS NULL
+  AND NOT (
+      c.author_type = 'agent'
+      AND c.author_id = $5
+      AND (
+          NOT $6::boolean
+          OR (
+              c.source_task_id IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM agent_task_queue src
+                  WHERE src.id = c.source_task_id
+                    AND src.comment_thread_id IS NOT DISTINCT FROM $7::uuid
+              )
+          )
+          OR (
+              c.source_task_id IS NULL
+              AND comment_thread_root_id(c.id) IS NOT DISTINCT FROM $7::uuid
+          )
+      )
+  )
 `
 
 type CountNewCommentsSinceParams struct {
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	AnchorID    pgtype.UUID        `json:"anchor_id"`
-	AuthorID    pgtype.UUID        `json:"author_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	Since           pgtype.Timestamptz `json:"since"`
+	AnchorID        pgtype.UUID        `json:"anchor_id"`
+	AuthorID        pgtype.UUID        `json:"author_id"`
+	ThreadScoped    bool               `json:"thread_scoped"`
+	CommentThreadID pgtype.UUID        `json:"comment_thread_id"`
 }
 
 // Counts comments on an issue created strictly after @since, ACROSS THE WHOLE
 // ISSUE (every thread, not just the triggering one). Excludes the triggering
 // comment itself (@anchor_id — its body is already injected into the prompt)
-// and any authored by the given agent (@author_id), so a chatty agent does not
-// inflate its own new-comment count. The agent is steered to read the
-// triggering thread first (see BuildNewCommentsHint), but the count is
-// issue-wide so it knows the full catch-up volume. Feeds the daemon claim
-// response without shipping comment bodies.
+// and own-agent comments already known to the resumed session:
+//   - Legacy mode (@thread_scoped = false): excludes every comment authored by
+//     @author_id on the issue.
+//   - Thread-concurrent mode (@thread_scoped = true, MUL-11008): excludes only
+//     comments produced by the SAME execution lane (matching source_task_id's
+//     comment_thread_id, or comment_thread_root_id when source_task_id is NULL)
+//     so replies the same agent posted in a concurrent sibling thread still
+//     register in the issue-wide delta.
+//
+// Feeds the daemon claim response without shipping comment bodies.
 func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewCommentsSinceParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countNewCommentsSince,
 		arg.IssueID,
@@ -210,6 +235,8 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 		arg.Since,
 		arg.AnchorID,
 		arg.AuthorID,
+		arg.ThreadScoped,
+		arg.CommentThreadID,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -223,14 +250,16 @@ WITH touched_issue AS (
         revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE issue.id = $1 AND issue.workspace_id = $2
-    RETURNING issue.id, issue.workspace_id, issue.revision
+    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, id)
     SELECT ti.id, ti.workspace_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid[], COALESCE($14::uuid, gen_random_uuid())
     FROM touched_issue ti
     RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
 )
-SELECT inserted_comment.id, inserted_comment.issue_id, inserted_comment.author_type, inserted_comment.author_id, inserted_comment.content, inserted_comment.type, inserted_comment.created_at, inserted_comment.updated_at, inserted_comment.parent_id, inserted_comment.workspace_id, inserted_comment.resolved_at, inserted_comment.resolved_by_type, inserted_comment.resolved_by_id, inserted_comment.source_task_id, inserted_comment.quick_action_id, inserted_comment.via_plugin_id, inserted_comment.revision, inserted_comment.recovery_settled_at, inserted_comment.deleted_at, inserted_comment.suppressed_agent_ids, inserted_comment.pinned_at, inserted_comment.pinned_by_type, inserted_comment.pinned_by_id, inserted_comment.actor_source, inserted_comment.actor_source_label, touched_issue.revision AS issue_revision
+SELECT inserted_comment.id, inserted_comment.issue_id, inserted_comment.author_type, inserted_comment.author_id, inserted_comment.content, inserted_comment.type, inserted_comment.created_at, inserted_comment.updated_at, inserted_comment.parent_id, inserted_comment.workspace_id, inserted_comment.resolved_at, inserted_comment.resolved_by_type, inserted_comment.resolved_by_id, inserted_comment.source_task_id, inserted_comment.quick_action_id, inserted_comment.via_plugin_id, inserted_comment.revision, inserted_comment.recovery_settled_at, inserted_comment.deleted_at, inserted_comment.suppressed_agent_ids, inserted_comment.pinned_at, inserted_comment.pinned_by_type, inserted_comment.pinned_by_id, inserted_comment.actor_source, inserted_comment.actor_source_label, touched_issue.revision AS issue_revision,
+       touched_issue.updated_at AS issue_updated_at,
+       touched_issue.last_activity_at AS issue_last_activity_at
 FROM inserted_comment
 JOIN touched_issue ON touched_issue.id = inserted_comment.issue_id
 `
@@ -253,32 +282,34 @@ type CreateCommentParams struct {
 }
 
 type CreateCommentRow struct {
-	ID                 pgtype.UUID        `json:"id"`
-	IssueID            pgtype.UUID        `json:"issue_id"`
-	AuthorType         string             `json:"author_type"`
-	AuthorID           pgtype.UUID        `json:"author_id"`
-	Content            string             `json:"content"`
-	Type               string             `json:"type"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
-	ParentID           pgtype.UUID        `json:"parent_id"`
-	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
-	ResolvedAt         pgtype.Timestamptz `json:"resolved_at"`
-	ResolvedByType     pgtype.Text        `json:"resolved_by_type"`
-	ResolvedByID       pgtype.UUID        `json:"resolved_by_id"`
-	SourceTaskID       pgtype.UUID        `json:"source_task_id"`
-	QuickActionID      pgtype.UUID        `json:"quick_action_id"`
-	ViaPluginID        pgtype.UUID        `json:"via_plugin_id"`
-	Revision           int64              `json:"revision"`
-	RecoverySettledAt  pgtype.Timestamptz `json:"recovery_settled_at"`
-	DeletedAt          pgtype.Timestamptz `json:"deleted_at"`
-	SuppressedAgentIds []pgtype.UUID      `json:"suppressed_agent_ids"`
-	PinnedAt           pgtype.Timestamptz `json:"pinned_at"`
-	PinnedByType       pgtype.Text        `json:"pinned_by_type"`
-	PinnedByID         pgtype.UUID        `json:"pinned_by_id"`
-	ActorSource        pgtype.Text        `json:"actor_source"`
-	ActorSourceLabel   pgtype.Text        `json:"actor_source_label"`
-	IssueRevision      int64              `json:"issue_revision"`
+	ID                  pgtype.UUID        `json:"id"`
+	IssueID             pgtype.UUID        `json:"issue_id"`
+	AuthorType          string             `json:"author_type"`
+	AuthorID            pgtype.UUID        `json:"author_id"`
+	Content             string             `json:"content"`
+	Type                string             `json:"type"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	ParentID            pgtype.UUID        `json:"parent_id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	ResolvedAt          pgtype.Timestamptz `json:"resolved_at"`
+	ResolvedByType      pgtype.Text        `json:"resolved_by_type"`
+	ResolvedByID        pgtype.UUID        `json:"resolved_by_id"`
+	SourceTaskID        pgtype.UUID        `json:"source_task_id"`
+	QuickActionID       pgtype.UUID        `json:"quick_action_id"`
+	ViaPluginID         pgtype.UUID        `json:"via_plugin_id"`
+	Revision            int64              `json:"revision"`
+	RecoverySettledAt   pgtype.Timestamptz `json:"recovery_settled_at"`
+	DeletedAt           pgtype.Timestamptz `json:"deleted_at"`
+	SuppressedAgentIds  []pgtype.UUID      `json:"suppressed_agent_ids"`
+	PinnedAt            pgtype.Timestamptz `json:"pinned_at"`
+	PinnedByType        pgtype.Text        `json:"pinned_by_type"`
+	PinnedByID          pgtype.UUID        `json:"pinned_by_id"`
+	ActorSource         pgtype.Text        `json:"actor_source"`
+	ActorSourceLabel    pgtype.Text        `json:"actor_source_label"`
+	IssueRevision       int64              `json:"issue_revision"`
+	IssueUpdatedAt      pgtype.Timestamptz `json:"issue_updated_at"`
+	IssueLastActivityAt pgtype.Timestamptz `json:"issue_last_activity_at"`
 }
 
 // A new comment counts as activity on its issue, so the same statement bumps
@@ -342,6 +373,8 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (C
 		&i.ActorSource,
 		&i.ActorSourceLabel,
 		&i.IssueRevision,
+		&i.IssueUpdatedAt,
+		&i.IssueLastActivityAt,
 	)
 	return i, err
 }
@@ -2552,7 +2585,7 @@ UPDATE issue
 SET revision = revision + 1,
     last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
 WHERE id = $1 AND workspace_id = $2
-RETURNING revision
+RETURNING revision, updated_at, last_activity_at
 `
 
 type TouchIssueForCommentDeleteParams struct {
@@ -2560,14 +2593,20 @@ type TouchIssueForCommentDeleteParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+type TouchIssueForCommentDeleteRow struct {
+	Revision       int64              `json:"revision"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	LastActivityAt pgtype.Timestamptz `json:"last_activity_at"`
+}
+
 // A delete counts as activity on its issue, like CreateComment and
 // UpdateComment. Runs inside the delete transaction after the comment rows
 // changed, so a delete that lost its race never touches the issue.
-func (q *Queries) TouchIssueForCommentDelete(ctx context.Context, arg TouchIssueForCommentDeleteParams) (int64, error) {
+func (q *Queries) TouchIssueForCommentDelete(ctx context.Context, arg TouchIssueForCommentDeleteParams) (TouchIssueForCommentDeleteRow, error) {
 	row := q.db.QueryRow(ctx, touchIssueForCommentDelete, arg.IssueID, arg.WorkspaceID)
-	var revision int64
-	err := row.Scan(&revision)
-	return revision, err
+	var i TouchIssueForCommentDeleteRow
+	err := row.Scan(&i.Revision, &i.UpdatedAt, &i.LastActivityAt)
+	return i, err
 }
 
 const unpinComment = `-- name: UnpinComment :one
@@ -2722,7 +2761,7 @@ WITH locked_issue AS MATERIALIZED (
     WHERE updated_comment.did_change
       AND issue.id = updated_comment.issue_id
       AND issue.workspace_id = updated_comment.workspace_id
-    RETURNING issue.id, issue.revision
+    RETURNING issue.id, issue.revision, issue.updated_at, issue.last_activity_at
 )
 SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type,
        updated_comment.author_id, updated_comment.content, updated_comment.type,
@@ -2733,7 +2772,9 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.source_task_id, updated_comment.quick_action_id,
        updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
        updated_comment.deleted_at,
-       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision
+       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
+       (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
+       (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
 FROM updated_comment
 `
 
@@ -2747,30 +2788,32 @@ type UpdateCommentParams struct {
 }
 
 type UpdateCommentRow struct {
-	ID               pgtype.UUID        `json:"id"`
-	IssueID          pgtype.UUID        `json:"issue_id"`
-	AuthorType       string             `json:"author_type"`
-	AuthorID         pgtype.UUID        `json:"author_id"`
-	Content          string             `json:"content"`
-	Type             string             `json:"type"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-	ParentID         pgtype.UUID        `json:"parent_id"`
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	ResolvedAt       pgtype.Timestamptz `json:"resolved_at"`
-	ResolvedByType   pgtype.Text        `json:"resolved_by_type"`
-	ResolvedByID     pgtype.UUID        `json:"resolved_by_id"`
-	PinnedAt         pgtype.Timestamptz `json:"pinned_at"`
-	PinnedByType     pgtype.Text        `json:"pinned_by_type"`
-	PinnedByID       pgtype.UUID        `json:"pinned_by_id"`
-	SourceTaskID     pgtype.UUID        `json:"source_task_id"`
-	QuickActionID    pgtype.UUID        `json:"quick_action_id"`
-	ViaPluginID      pgtype.UUID        `json:"via_plugin_id"`
-	ActorSource      pgtype.Text        `json:"actor_source"`
-	ActorSourceLabel pgtype.Text        `json:"actor_source_label"`
-	Revision         int64              `json:"revision"`
-	DeletedAt        pgtype.Timestamptz `json:"deleted_at"`
-	IssueRevision    int64              `json:"issue_revision"`
+	ID                  pgtype.UUID        `json:"id"`
+	IssueID             pgtype.UUID        `json:"issue_id"`
+	AuthorType          string             `json:"author_type"`
+	AuthorID            pgtype.UUID        `json:"author_id"`
+	Content             string             `json:"content"`
+	Type                string             `json:"type"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	ParentID            pgtype.UUID        `json:"parent_id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	ResolvedAt          pgtype.Timestamptz `json:"resolved_at"`
+	ResolvedByType      pgtype.Text        `json:"resolved_by_type"`
+	ResolvedByID        pgtype.UUID        `json:"resolved_by_id"`
+	PinnedAt            pgtype.Timestamptz `json:"pinned_at"`
+	PinnedByType        pgtype.Text        `json:"pinned_by_type"`
+	PinnedByID          pgtype.UUID        `json:"pinned_by_id"`
+	SourceTaskID        pgtype.UUID        `json:"source_task_id"`
+	QuickActionID       pgtype.UUID        `json:"quick_action_id"`
+	ViaPluginID         pgtype.UUID        `json:"via_plugin_id"`
+	ActorSource         pgtype.Text        `json:"actor_source"`
+	ActorSourceLabel    pgtype.Text        `json:"actor_source_label"`
+	Revision            int64              `json:"revision"`
+	DeletedAt           pgtype.Timestamptz `json:"deleted_at"`
+	IssueRevision       int64              `json:"issue_revision"`
+	IssueUpdatedAt      pgtype.Timestamptz `json:"issue_updated_at"`
+	IssueLastActivityAt pgtype.Timestamptz `json:"issue_last_activity_at"`
 }
 
 func (q *Queries) UpdateComment(ctx context.Context, arg UpdateCommentParams) (UpdateCommentRow, error) {
@@ -2808,6 +2851,8 @@ func (q *Queries) UpdateComment(ctx context.Context, arg UpdateCommentParams) (U
 		&i.Revision,
 		&i.DeletedAt,
 		&i.IssueRevision,
+		&i.IssueUpdatedAt,
+		&i.IssueLastActivityAt,
 	)
 	return i, err
 }

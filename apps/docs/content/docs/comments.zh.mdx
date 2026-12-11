@@ -18,6 +18,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 回复某条评论会形成一条讨论。回复可以继续嵌套，但都归在同一条顶层讨论下。
 
+通过 [Multica MCP](/multica-mcp) 由外部客户端写入的评论会在时间线显示 `via MCP`（或 `via MCP · <client>`）标记。所有查看者都能看到来源标记与悬停提示；评论作者本人（非访客）点击该标记可直接跳转到 **设置 → Multica MCP → 调用日志** 中对应的日志条目。
+
 任务里有两条以上讨论时，Web 和 Desktop 的任务详情页右侧会出现一列刻度：长刻度是一条讨论，短刻度是一条回复。鼠标移上去会展开所有讨论的提纲，点任意一项跳到对应评论，折叠起来的已解决讨论也能直接跳进去。
 
 ## 阅读长评论

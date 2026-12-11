@@ -137,6 +137,7 @@ type PrepareParams struct {
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
 	IssueID          string
+	CommentThreadID  string // root thread ID (or wakeup ID) scoping this task's execution lane (MUL-11008); empty for assignment-level tasks
 	TriggerCommentID string // comment that triggered this task (empty for on_assign)
 	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
@@ -668,11 +669,13 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// session), which must never block dispatching this task.
 	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
 		if err := WriteManagedEnvProvenance(envRoot, ManagedEnvProvenance{
-			WorkspaceID:   params.WorkspaceID,
-			IssueID:       params.Task.IssueID,
-			ChatSessionID: params.Task.ChatSessionID,
-			DocID:         params.Task.DocID,
-			AgentID:       params.Task.AgentID,
+			WorkspaceID:     params.WorkspaceID,
+			IssueID:         params.Task.IssueID,
+			CommentThreadID: params.Task.CommentThreadID,
+			ThreadScoped:    params.Task.IssueID != "",
+			ChatSessionID:   params.Task.ChatSessionID,
+			DocID:           params.Task.DocID,
+			AgentID:         params.Task.AgentID,
 		}); err != nil && logger != nil {
 			logger.Warn("execenv: write managed env provenance failed (non-fatal); a follow-up may start a fresh session", "error", err)
 		}
@@ -804,6 +807,7 @@ type ReuseParams struct {
 	// too — a marker removed while the daemon runs is restored before a reused
 	// task spawns, not only on the fresh-Prepare path.
 	WorkspacesRoot string
+	WorkspaceID    string
 	WorkDir        string
 	Provider       string
 	CodexVersion   string // only used when Provider == "codex"
@@ -906,6 +910,30 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		if err := os.Chmod(env.MulticaConfigRoot, 0o700); err != nil {
 			logger.Warn("execenv: restrict task-local Multica config directory failed; forcing fresh prepare", "error", err)
 			return nil
+		}
+		// Refresh managed-env provenance on reuse so a pre-upgrade env is
+		// immediately pinned to the lane that claimed it (MUL-11008), preventing
+		// another thread or assignment lane from reusing the same directory.
+		if !params.LocalDirectory && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
+			wsID := params.WorkspaceID
+			if wsID == "" {
+				if existing, err := ReadManagedEnvProvenance(env.RootDir); err == nil && existing != nil {
+					wsID = existing.WorkspaceID
+				}
+			}
+			if wsID != "" {
+				if err := WriteManagedEnvProvenance(env.RootDir, ManagedEnvProvenance{
+					WorkspaceID:     wsID,
+					IssueID:         params.Task.IssueID,
+					CommentThreadID: params.Task.CommentThreadID,
+					ThreadScoped:    params.Task.IssueID != "",
+					ChatSessionID:   params.Task.ChatSessionID,
+					DocID:           params.Task.DocID,
+					AgentID:         params.Task.AgentID,
+				}); err != nil && logger != nil {
+					logger.Warn("execenv: refresh managed env provenance on reuse failed (non-fatal)", "error", err)
+				}
+			}
 		}
 	}
 
@@ -1275,12 +1303,14 @@ const ManagedEnvProvenanceManagedBy = "multica-daemon-managed-env"
 // chat envs, so its presence is itself the "safe to reuse, not a user
 // local_directory" assertion; see shouldReusePriorWorkdir.
 type ManagedEnvProvenance struct {
-	ManagedBy     string `json:"managed_by"`
-	WorkspaceID   string `json:"workspace_id"`
-	IssueID       string `json:"issue_id,omitempty"`
-	ChatSessionID string `json:"chat_session_id,omitempty"`
-	DocID         string `json:"doc_id,omitempty"`
-	AgentID       string `json:"agent_id"`
+	ManagedBy       string `json:"managed_by"`
+	WorkspaceID     string `json:"workspace_id"`
+	IssueID         string `json:"issue_id,omitempty"`
+	CommentThreadID string `json:"comment_thread_id,omitempty"`
+	ThreadScoped    bool   `json:"thread_scoped,omitempty"`
+	ChatSessionID   string `json:"chat_session_id,omitempty"`
+	DocID           string `json:"doc_id,omitempty"`
+	AgentID         string `json:"agent_id"`
 }
 
 // WriteManagedEnvProvenance persists the reuse-eligibility marker at the env

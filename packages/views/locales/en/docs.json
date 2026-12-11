@@ -13,11 +13,7 @@
     "history": "History",
     "more": "More",
     "copy_link": "Copy link",
-    "open_folder": "Open folder",
-    "new_workspace_doc": "New workspace doc",
-    "new_workspace_folder": "New workspace folder",
-    "new_private_doc": "New personal doc",
-    "new_private_folder": "New personal folder"
+    "open_folder": "Open folder"
   },
   "errors": {
     "move": "Couldn't move item",
@@ -62,8 +58,7 @@
     "section_workspace": "Workspace",
     "section_private": "Only me",
     "private_empty": "Private docs only you can see",
-    "new_workspace_doc": "New workspace doc",
-    "new_private_doc": "New personal doc"
+    "new_in_section": "New in {{section}}"
   },
   "editor": {
     "placeholder": "Write, or type / for commands...",

@@ -29,8 +29,12 @@ func (n *RelayNotifier) NotifyTaskSupplementAvailable(runtimeID, taskID string) 
 	n.notifyTask(protocol.EventDaemonTaskSupplementAvailable, runtimeID, taskID)
 }
 
+func (n *RelayNotifier) NotifyTaskTerminal(runtimeID, taskID string) {
+	n.notifyTask(protocol.EventDaemonTaskTerminal, runtimeID, taskID)
+}
+
 func (n *RelayNotifier) notifyTask(eventType, runtimeID, taskID string) {
-	if runtimeID == "" || (eventType == protocol.EventDaemonTaskSupplementAvailable && taskID == "") {
+	if runtimeID == "" || (taskWakeupNeedsTaskID(eventType) && taskID == "") {
 		return
 	}
 	eventID := ulid.Make().String()
