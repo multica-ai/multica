@@ -422,6 +422,13 @@ func TestPiSupplementStopOrderHelperProcess(t *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	_ = scanner.Scan()
 	fmt.Println(`{"type":"agent_start"}`)
+	if os.Getenv("PI_RPC_STOP_ORDER_MODE") == "eof-before-exit" {
+		// Wait for the in-flight steer command so the caller is blocked waiting
+		// for an ack, then close stdout while keeping the process alive.
+		_ = scanner.Scan()
+		_ = os.Stdout.Close()
+		time.Sleep(2 * time.Second)
+	}
 	os.Exit(0)
 }
 
@@ -485,5 +492,86 @@ func TestPiExecuteRPCStopsSupplementsBeforeResult(t *testing.T) {
 		for range session.Messages {
 		}
 		cancel()
+	}
+}
+
+// TestPiExecuteRPCStopsSupplementsAtStdoutEOF proves that steering stops as
+// soon as stdout reaches EOF rather than waiting for process exit, cleanup, or
+// Result publication — unblocking an in-flight Supplement call immediately and
+// flipping SupplementReady() to false while the process is still shutting down.
+func TestPiExecuteRPCStopsSupplementsAtStdoutEOF(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := New("pi", Config{
+		ExecutablePath: executable,
+		LaunchPrefix:   []string{"-test.run=^TestPiSupplementStopOrderHelperProcess$", "--"},
+		Env: map[string]string{
+			"PI_RPC_STOP_ORDER_HELPER": "1",
+			"PI_RPC_STOP_ORDER_MODE":   "eof-before-exit",
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, "initial", ExecOptions{
+		Cwd:                  t.TempDir(),
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	for !session.SupplementReady() {
+		select {
+		case result := <-session.Result:
+			t.Fatalf("ended before ready: %+v", result)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for SupplementReady")
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	// Send a steer; the helper closes stdout upon receiving it and then sleeps
+	// for 2s before exiting. The call must unblock well before process exit.
+	steerDone := make(chan error, 1)
+	go func() {
+		steerDone <- session.Supplement(ctx, "late steer")
+	}()
+
+	select {
+	case err := <-steerDone:
+		if err == nil || !strings.Contains(err.Error(), "ended before steering was consumed") {
+			t.Fatalf("Supplement() err = %v, want run-ended error", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("in-flight Supplement() did not unblock at stdout EOF while process was still exiting")
+	}
+
+	if session.SupplementReady() {
+		t.Fatal("SupplementReady() is still true after stdout EOF")
+	}
+	select {
+	case result := <-session.Result:
+		t.Fatalf("expected process to still be shutting down after stdout EOF, already got Result=%+v", result)
+	default:
+	}
+
+	// Now let the helper finish exiting and verify terminal cleanup.
+	select {
+	case result := <-session.Result:
+		if result.Status != "failed" || !strings.Contains(result.Error, "before agent_settled") {
+			t.Fatalf("result=%+v, want failed before agent_settled", result)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for final result")
+	}
+	for range session.Messages {
 	}
 }

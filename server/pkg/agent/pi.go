@@ -817,6 +817,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 			}
 		}
+		// stdout has ended, so Pi can no longer consume steering. Close it now
+		// rather than after process cleanup and Wait.
+		if rpcMode {
+			supplements.stop()
+		}
 		scanErr := scanner.Err()
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
 			finalStatus = "failed"
@@ -972,12 +977,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 
 		// Publish the terminal result only after the transcript is available to
-		// a follow-up run and steering is closed. The result channel is buffered,
-		// so relying on defers would let the receiver race ahead and observe the
-		// session as still busy or steerable after Pi had already exited.
-		if rpcMode {
-			supplements.stop()
-		}
+		// a follow-up run. The result channel is buffered, so relying on a defer
+		// would let the receiver race ahead and spuriously treat the session as
+		// still busy after Pi had already exited.
 		releaseSession()
 		resCh <- Result{
 			Status:     finalStatus,
