@@ -714,6 +714,25 @@ describe("ReadonlyContent file-card routing", () => {
     expect(img?.getAttribute("src")).toBe(fresh);
     expect(img?.getAttribute("alt")).toBe("shot.png");
   });
+
+  it("renders markdown after a list file card and keeps fenced file cards literal", () => {
+    const content = [
+      "- Deliverable:",
+      "  !file[prototype.html](/uploads/prototype.html)",
+      "  - **Screenshots**:",
+      "    ![state-1.png](/uploads/state-1.png)",
+      "",
+      "```md",
+      "!file[example.pdf](/uploads/example.pdf)",
+      "```",
+    ].join("\n");
+    const { container, getByText } = renderWithQuery(<ReadonlyContent content={content} />);
+    const parentItem = container.querySelector("ul > li");
+    expect(parentItem?.contains(getByText("prototype.html"))).toBe(true);
+    expect(parentItem?.querySelector("ul > li strong")?.textContent).toBe("Screenshots");
+    expect(parentItem?.querySelector("img")?.getAttribute("src")).toBe("/uploads/state-1.png");
+    expect(container.querySelector("pre code")?.textContent).toContain("!file[example.pdf](/uploads/example.pdf)");
+  });
 });
 
 describe("ReadonlyContent inline data-URI images", () => {
