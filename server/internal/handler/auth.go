@@ -463,7 +463,8 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.EmailService.SendVerificationCode(email, code); err != nil {
+	// The existing account lookup also supplies the recipient's saved language.
+	if err := h.EmailService.SendVerificationCode(email, code, existingUser.Language.String); err != nil {
 		slog.Error("failed to send verification code", "email", email, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to send verification code")
 		return
