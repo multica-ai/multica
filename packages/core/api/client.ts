@@ -549,6 +549,13 @@ import {
   AppActivityResponseSchema,
   AppCatalogResponseSchema,
   AppConnectInitSchema,
+  EMPTY_LARK_DOMAINS_RESPONSE,
+  LarkAuthBeginResponseSchema,
+  LarkAuthPollResponseSchema,
+  LarkDomainsResponseSchema,
+  LarkManualAppResponseSchema,
+  LarkRegisterBeginResponseSchema,
+  LarkRegisterPollResponseSchema,
   AppRequestListSchema,
   AppRequestSchema,
   AppRulesResponseSchema,
@@ -6494,27 +6501,38 @@ export class ApiClient {
 
   // Native Lark / Feishu CLI app connect flow (MUL-11014).
   async getLarkAppDomains(): Promise<LarkDomainsResponse> {
-    return this.fetch<LarkDomainsResponse>("/api/apps/lark/domains");
+    const raw = await this.fetch<unknown>("/api/apps/lark/domains");
+    return parseWithFallback<LarkDomainsResponse>(raw, LarkDomainsResponseSchema, EMPTY_LARK_DOMAINS_RESPONSE, {
+      endpoint: "GET /api/apps/lark/domains",
+    });
   }
 
   async beginLarkAppRegister(
     scope: AppAccountScope,
     brand: "feishu" | "lark",
   ): Promise<LarkRegisterBeginResponse> {
-    return this.fetch<LarkRegisterBeginResponse>("/api/apps/lark/register/begin", {
+    const raw = await this.fetch<unknown>("/api/apps/lark/register/begin", {
       method: "POST",
       body: JSON.stringify({ scope, brand }),
     });
+    const endpoint = "POST /api/apps/lark/register/begin";
+    const parsed = parseWithFallback<LarkRegisterBeginResponse | null>(raw, LarkRegisterBeginResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
   }
 
   async pollLarkAppRegister(
     scope: AppAccountScope,
     sessionToken: string,
   ): Promise<LarkRegisterPollResponse> {
-    return this.fetch<LarkRegisterPollResponse>("/api/apps/lark/register/poll", {
+    const raw = await this.fetch<unknown>("/api/apps/lark/register/poll", {
       method: "POST",
       body: JSON.stringify({ scope, session_token: sessionToken }),
     });
+    const endpoint = "POST /api/apps/lark/register/poll";
+    const parsed = parseWithFallback<LarkRegisterPollResponse | null>(raw, LarkRegisterPollResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
   }
 
   async saveLarkManualApp(
@@ -6523,17 +6541,21 @@ export class ApiClient {
     appId: string,
     appSecret: string,
   ): Promise<{ status: string; app_id: string; brand: string }> {
-    return this.fetch("/api/apps/lark/manual-app", {
+    const raw = await this.fetch<unknown>("/api/apps/lark/manual-app", {
       method: "POST",
       body: JSON.stringify({ scope, brand, app_id: appId, app_secret: appSecret }),
     });
+    const endpoint = "POST /api/apps/lark/manual-app";
+    const parsed = parseWithFallback<{ status: string; app_id: string; brand: string } | null>(raw, LarkManualAppResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
   }
 
   async beginLarkAppAuth(
     scope: AppAccountScope,
     options?: { domains?: string[]; scopes?: string[]; replaceScopes?: boolean },
   ): Promise<LarkAuthBeginResponse> {
-    return this.fetch<LarkAuthBeginResponse>("/api/apps/lark/auth/begin", {
+    const raw = await this.fetch<unknown>("/api/apps/lark/auth/begin", {
       method: "POST",
       body: JSON.stringify({
         scope,
@@ -6542,16 +6564,24 @@ export class ApiClient {
         ...(options?.replaceScopes ? { replace_scopes: true } : {}),
       }),
     });
+    const endpoint = "POST /api/apps/lark/auth/begin";
+    const parsed = parseWithFallback<LarkAuthBeginResponse | null>(raw, LarkAuthBeginResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
   }
 
   async pollLarkAppAuth(
     scope: AppAccountScope,
     sessionToken: string,
   ): Promise<LarkAuthPollResponse> {
-    return this.fetch<LarkAuthPollResponse>("/api/apps/lark/auth/poll", {
+    const raw = await this.fetch<unknown>("/api/apps/lark/auth/poll", {
       method: "POST",
       body: JSON.stringify({ scope, session_token: sessionToken }),
     });
+    const endpoint = "POST /api/apps/lark/auth/poll";
+    const parsed = parseWithFallback<LarkAuthPollResponse | null>(raw, LarkAuthPollResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
   }
 
   async getTeamAppImpact(toolkitSlug: string): Promise<TeamAppImpact> {

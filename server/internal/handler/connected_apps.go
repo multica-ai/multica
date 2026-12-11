@@ -1211,6 +1211,10 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid app")
 			return
 		}
+		if h.ConnectedApps.IsCLIApp(slug) && app.AccountScope == connectedapps.ScopeTeam {
+			writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
+			return
+		}
 		seen[slug] = true
 		prev, had := current[slug]
 		changed := !had || prev.AccountScope != app.AccountScope || prev.Level != app.Level

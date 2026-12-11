@@ -238,6 +238,7 @@ type LarkDeviceAuthBegin struct {
 
 // LarkTokenResponse is the upstream OAuth v3 token/refresh response.
 type LarkTokenResponse struct {
+	Code             int
 	AccessToken      string
 	RefreshToken     string
 	ExpiresIn        int
@@ -383,13 +384,16 @@ func (u *httpLarkUpstream) PollDeviceToken(ctx context.Context, brand, appID, ap
 }
 
 func (u *httpLarkUpstream) RefreshUserToken(ctx context.Context, brand, appID, appSecret, refreshToken string) (LarkTokenResponse, error) {
-	form := url.Values{}
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refreshToken)
-	form.Set("client_id", appID)
-	form.Set("client_secret", appSecret)
+	// Match upstream larksuite/cli/internal/auth/uat_client.go: refresh sends
+	// JSON to /oauth/v3/token and inspects both numeric `code` and OAuth `error`.
+	payload := map[string]string{
+		"grant_type":    "refresh_token",
+		"refresh_token": refreshToken,
+		"client_id":     appID,
+		"client_secret": appSecret,
+	}
 	endpoint := larkAccountsBase(brand) + larkTokenV3Path
-	return u.postTokenForm(ctx, endpoint, form)
+	return u.postTokenJSON(ctx, endpoint, payload)
 }
 
 func (u *httpLarkUpstream) postTokenForm(ctx context.Context, endpoint string, form url.Values) (LarkTokenResponse, error) {
@@ -397,7 +401,38 @@ func (u *httpLarkUpstream) postTokenForm(ctx context.Context, endpoint string, f
 	if err != nil {
 		return LarkTokenResponse{}, err
 	}
+	return parseLarkTokenMap(data), nil
+}
+
+func (u *httpLarkUpstream) postTokenJSON(ctx context.Context, endpoint string, payload any) (LarkTokenResponse, error) {
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return LarkTokenResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+	if err != nil {
+		return LarkTokenResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	resp, err := u.client.Do(req)
+	if err != nil {
+		return LarkTokenResponse{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return LarkTokenResponse{}, err
+	}
+	data := map[string]any{}
+	if len(body) > 0 {
+		_ = json.Unmarshal(body, &data)
+	}
+	return parseLarkTokenMap(data), nil
+}
+
+func parseLarkTokenMap(data map[string]any) LarkTokenResponse {
 	return LarkTokenResponse{
+		Code:             intVal(data, "code", 0),
 		AccessToken:      strVal(data, "access_token"),
 		RefreshToken:     strVal(data, "refresh_token"),
 		ExpiresIn:        intVal(data, "expires_in", 7200),
@@ -405,7 +440,7 @@ func (u *httpLarkUpstream) postTokenForm(ctx context.Context, endpoint string, f
 		Scope:            strVal(data, "scope"),
 		Error:            strVal(data, "error"),
 		ErrorDesc:        strVal(data, "error_description"),
-	}, nil
+	}
 }
 
 func (u *httpLarkUpstream) GetUserInfo(ctx context.Context, brand, accessToken string) (LarkUserInfo, error) {
@@ -1052,13 +1087,12 @@ func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale st
 	if err != nil {
 		return "", row, fmt.Errorf("connectedapps: lark refresh token: %w", err)
 	}
-	if tok.AccessToken == "" {
-		switch tok.Error {
-		case "invalid_grant", "expired_token", "invalid_client", "unauthorized_client", "access_denied":
-			return expire("refresh_rejected:" + tok.Error)
-		default:
-			return "", row, fmt.Errorf("connectedapps: lark refresh failed: %s", firstNonEmpty(tok.ErrorDesc, tok.Error, "empty access token"))
+	if tok.Code != 0 || tok.Error != "" || tok.AccessToken == "" {
+		if reason, terminal := larkRefreshTerminalReason(tok); terminal {
+			return expire(reason)
 		}
+		return "", row, fmt.Errorf("connectedapps: lark refresh failed: %s",
+			firstNonEmpty(tok.ErrorDesc, tok.Error, fmt.Sprintf("code %d", tok.Code)))
 	}
 	sealedAccess, err := s.lark.box.Seal([]byte(tok.AccessToken))
 	if err != nil {
@@ -1087,6 +1121,29 @@ func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale st
 		return "", row, err
 	}
 	return tok.AccessToken, row, nil
+}
+
+// larkRefreshTerminalReason identifies non-retryable OAuth/Feishu refresh
+// failures (matching larksuite/cli/internal/errclass/codemeta.go) so the
+// account transitions to `expired` rather than looping on 502.
+func larkRefreshTerminalReason(tok LarkTokenResponse) (string, bool) {
+	switch tok.Error {
+	case "invalid_grant", "expired_token", "invalid_client", "unauthorized_client", "access_denied":
+		return "refresh_rejected:" + tok.Error, true
+	}
+	switch tok.Code {
+	case 20026, // refresh_token v1 legacy / invalid
+		20037,    // refresh_token expired
+		20064,    // refresh_token revoked
+		20073,    // refresh_token already used
+		230027,   // user unauthorized
+		99991662, // app disabled
+		99991673, // app unavailable
+		99991543, // invalid client
+		10014:    // app secret invalid
+		return fmt.Sprintf("refresh_rejected_code:%d", tok.Code), true
+	}
+	return "", false
 }
 
 // ServeLarkProxy handles POST /api/apps/lark/proxy from the daemon's local
@@ -1185,13 +1242,15 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	if refusal := s.refuseCall(r.Context(), rn, agentApp, &call, policy); refusal != nil {
 		status := http.StatusForbidden
 		code := "policy_blocked"
-		if call.outcome == "rate_limited" {
+		msg := fmt.Sprintf("blocked by Multica policy: %s calls (%s) are not allowed on Feishu / Lark. Do not work around this.", class, toolSlug)
+		switch call.outcome {
+		case "rate_limited":
 			status = http.StatusTooManyRequests
 			code = "rate_limited"
-		}
-		msg := fmt.Sprintf("blocked by Multica policy: %s calls (%s) are not allowed on Feishu / Lark. Do not work around this.", class, toolSlug)
-		if call.outcome == "rate_limited" {
 			msg = fmt.Sprintf("rate limited: this Feishu / Lark account exceeded %d calls per minute", s.perMinute)
+		case "":
+			code = "run_unauthorized"
+			msg = "this run is no longer allowed to use this agent"
 		}
 		writeLarkProxyError(w, status, code, msg)
 		return

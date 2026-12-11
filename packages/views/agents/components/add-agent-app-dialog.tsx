@@ -97,7 +97,12 @@ export function AddAgentAppDialog({
           })),
           {
             toolkit_slug: app.slug,
-            account_scope: scopeForNewApp(overview.data, app.slug, app.recommended_scope, teamAccess.canAdd),
+            account_scope: scopeForNewApp(
+              overview.data,
+              app.slug,
+              app.recommended_scope,
+              teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
+            ),
             level: "write",
           },
         ],
@@ -114,7 +119,12 @@ export function AddAgentAppDialog({
   };
 
   const hint = (app: AppCatalogEntry) => {
-    const scope = scopeForNewApp(overview.data, app.slug, app.recommended_scope, teamAccess.canAdd);
+    const scope = scopeForNewApp(
+      overview.data,
+      app.slug,
+      app.recommended_scope,
+      teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
+    );
     const status = scope === "team"
       ? t(($) => $.add_app_dialog.team_connected)
       : statusLabel(appAccountStatus(overview.data, "personal", app.slug));

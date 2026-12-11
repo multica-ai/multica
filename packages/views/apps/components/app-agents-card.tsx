@@ -93,6 +93,7 @@ function AgentAppRow({
   const update = useUpdateAgentApps(agent.id);
   const teamAccess = useTeamAppAccess(overview);
   const paidFeatureError = usePaidFeatureErrorMessage();
+  const isCLI = entry?.provider === "multica_cli" || slug === "feishu";
   const current = overview.agent_apps.find((a) => a.agent_id === agent.id && a.toolkit_slug === slug);
   const teamLocked = current?.account_scope === "team" && !overview.can_manage;
   const disabled = !canEdit || update.isPending || teamLocked;
@@ -143,7 +144,7 @@ function AgentAppRow({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="team" disabled={!overview.can_manage || !teamAccess.canAdd}>
+              <SelectItem value="team" disabled={isCLI || !overview.can_manage || !teamAccess.canAdd}>
                 {sourceItems.team}
               </SelectItem>
               <SelectItem value="personal" disabled={teamLocked}>
@@ -163,7 +164,7 @@ function AgentAppRow({
       <Switch
         checked={!!current}
         disabled={disabled}
-        onCheckedChange={(on) => save(on ? scopeForNewApp(overview, slug, entry?.recommended_scope, teamAccess.canAdd) : null)}
+        onCheckedChange={(on) => save(on ? scopeForNewApp(overview, slug, entry?.recommended_scope, teamAccess.canAdd && !isCLI) : null)}
         aria-label={t(($) => $.connected_apps.app_page.enable, { agent: agent.name, app: appName })}
       />
     </div>

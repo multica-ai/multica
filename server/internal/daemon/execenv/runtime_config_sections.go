@@ -203,6 +203,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	gateway := ""
 	remote := false
 	hasCLI := false
+	hasMissingCLIBinary := false
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
 		toolkitSlug := sanitizeBriefCodeToken(app.ToolkitSlug)
@@ -230,6 +231,9 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		}
 		if app.Provider == "multica_cli" {
 			hasCLI = true
+			if app.CLIBinaryMissing {
+				hasMissingCLIBinary = true
+			}
 			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
@@ -258,6 +262,9 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		b.WriteString("For CLI apps (`lark-cli`), run the CLI directly in your shell — Multica pre-configures sidecar authentication and enforces workspace policies automatically (inspect built-in usage guides with `lark-cli skills list` / `lark-cli skills read <skill>`). " +
 			"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`. " +
 			"If the account shows `not connected`, sign-in expired, or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+		if hasMissingCLIBinary {
+			b.WriteString("Note: `lark-cli` was not detected on this runtime host. If `lark-cli` is unavailable or exits because it was not built with `-tags authsidecar`, inform the user to install a `-tags authsidecar` build of `lark-cli` (or set `MULTICA_LARK_CLI_PATH`).\n")
+		}
 	}
 	b.WriteString("\n")
 	return b.String()

@@ -5472,6 +5472,73 @@ export const IssueAppCallsResponseSchema = z.object({
 
 export const AppConnectInitSchema = z.object({ redirect_url: z.string().min(1) }).loose();
 
+export const LarkDomainPresetSchema = z.object({
+  key: z.string().min(1),
+  recommended: z.boolean().catch(false),
+  scopes: z.array(z.string()).catch([]),
+}).loose();
+
+export const LarkDomainsResponseSchema = z.object({
+  domains: z.array(LarkDomainPresetSchema).catch([]),
+  existing_app: z.object({
+    brand: z.string().catch("feishu"),
+    app_id: z.string().min(1),
+    status: z.string().catch("active"),
+    account_name: z.string().optional().catch(undefined),
+    granted_domains: z.array(z.string()).optional().catch(undefined),
+  }).loose().nullable().optional().transform((v) => v ?? null),
+}).loose();
+
+export const EMPTY_LARK_DOMAINS_RESPONSE = {
+  domains: [],
+  existing_app: null,
+};
+
+export const LarkRegisterBeginResponseSchema = z.object({
+  session_token: z.string().min(1),
+  verification_url: z.string().min(1),
+  user_code: z.string().optional().catch(undefined),
+  expires_in: z.number().catch(300),
+  interval: z.number().catch(5),
+  brand: z.string().catch("feishu"),
+}).loose();
+
+export const LarkRegisterPollResponseSchema = z.object({
+  status: z.enum(["pending", "ready", "expired", "denied", "error"]),
+  brand: z.string().optional().catch(undefined),
+  app_id: z.string().optional().catch(undefined),
+  session_token: z.string().optional().catch(undefined),
+  interval: z.number().optional().catch(undefined),
+  message: z.string().optional().catch(undefined),
+}).loose();
+
+export const LarkManualAppResponseSchema = z.object({
+  status: z.string().min(1),
+  app_id: z.string().min(1),
+  brand: z.string().min(1),
+}).loose();
+
+export const LarkAuthBeginResponseSchema = z.object({
+  session_token: z.string().min(1),
+  verification_url: z.string().min(1),
+  user_code: z.string().optional().catch(undefined),
+  expires_in: z.number().catch(300),
+  interval: z.number().catch(5),
+  brand: z.string().catch("feishu"),
+  app_id: z.string().min(1),
+}).loose();
+
+export const LarkAuthPollResponseSchema = z.object({
+  status: z.enum(["pending", "connected", "expired", "denied", "error"]),
+  brand: z.string().optional().catch(undefined),
+  app_id: z.string().optional().catch(undefined),
+  account_name: z.string().optional().catch(undefined),
+  granted_scopes: z.array(z.string()).optional().catch(undefined),
+  granted_domains: z.array(z.string()).optional().catch(undefined),
+  interval: z.number().optional().catch(undefined),
+  message: z.string().optional().catch(undefined),
+}).loose();
+
 export const EMPTY_APPS_OVERVIEW: AppsOverview = {
   catalog_mode: "curated",
   allowed_toolkits: [],

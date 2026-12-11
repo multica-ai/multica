@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -50,29 +51,57 @@ func AllowedLarkTarget(brand, rawTarget string) (string, error) {
 }
 
 // ValidateLarkProxyPath checks that a proxied path targets an allowed OpenAPI
-// or MCP endpoint and does not attempt path traversal, scheme smuggling, or
-// raw token minting under /open-apis/auth/.
+// or MCP endpoint and does not attempt path traversal, percent-encoding or
+// case bypasses, fragment/scheme smuggling, or raw token minting under
+// /open-apis/auth/.
 func ValidateLarkProxyPath(rawPath string) error {
 	if rawPath == "" {
 		return errors.New("connectedapps: empty lark proxy path")
 	}
-	if strings.ContainsAny(rawPath, "\r\n\x00\\") {
+	if hasUnsafeLarkPathChars(rawPath) {
 		return errors.New("connectedapps: invalid characters in lark proxy path")
+	}
+	if strings.ContainsRune(rawPath, '#') {
+		return errors.New("connectedapps: fragments are not allowed in lark proxy path")
 	}
 	pathOnly := rawPath
 	if idx := strings.IndexByte(pathOnly, '?'); idx >= 0 {
 		pathOnly = pathOnly[:idx]
 	}
+	if !strings.HasPrefix(pathOnly, "/") {
+		return fmt.Errorf("connectedapps: unsupported lark proxy path %q", pathOnly)
+	}
 	if strings.Contains(pathOnly, "..") || strings.Contains(pathOnly, "//") {
 		return errors.New("connectedapps: path traversal is not allowed")
 	}
-	if !strings.HasPrefix(pathOnly, "/open-apis/") && pathOnly != "/mcp" && !strings.HasPrefix(pathOnly, "/mcp/") {
+	decoded, err := url.PathUnescape(pathOnly)
+	if err != nil {
+		return errors.New("connectedapps: malformed percent-encoding in lark proxy path")
+	}
+	if hasUnsafeLarkPathChars(decoded) || strings.ContainsRune(decoded, '#') {
+		return errors.New("connectedapps: invalid characters in decoded lark proxy path")
+	}
+	if strings.Contains(decoded, "..") || strings.Contains(decoded, "//") {
+		return errors.New("connectedapps: path traversal is not allowed")
+	}
+	cleaned := strings.ToLower(path.Clean(decoded))
+	if cleaned != "/mcp" && !strings.HasPrefix(cleaned, "/mcp/") && !strings.HasPrefix(cleaned, "/open-apis/") {
 		return fmt.Errorf("connectedapps: unsupported lark proxy path %q", pathOnly)
 	}
-	if strings.HasPrefix(pathOnly, "/open-apis/auth/") {
+	if cleaned == "/open-apis/auth" || strings.HasPrefix(cleaned, "/open-apis/auth/") {
 		return errors.New("connectedapps: auth token endpoints are blocked on the proxy")
 	}
 	return nil
+}
+
+func hasUnsafeLarkPathChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return true
+		}
+	}
+	return false
 }
 
 // ClassifyLarkProxyRequest maps an upstream Feishu/Lark OpenAPI HTTP method
@@ -83,7 +112,10 @@ func ClassifyLarkProxyRequest(method, pathAndQuery string) (toolSlug string, act
 	if idx := strings.IndexByte(pathOnly, '?'); idx >= 0 {
 		pathOnly = pathOnly[:idx]
 	}
-	trimmed := strings.TrimPrefix(pathOnly, "/open-apis/")
+	if decoded, err := url.PathUnescape(pathOnly); err == nil {
+		pathOnly = path.Clean(decoded)
+	}
+	trimmed := strings.TrimPrefix(strings.ToLower(pathOnly), "/open-apis/")
 	segments := strings.Split(strings.Trim(trimmed, "/"), "/")
 
 	domain := "api"
@@ -108,7 +140,7 @@ func normalizeLarkDomainSegment(seg string) string {
 		return "base"
 	case "sheets":
 		return "sheets"
-	case "im":
+	case "im", "message":
 		return "im"
 	case "calendar":
 		return "calendar"
@@ -191,8 +223,12 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 	// Outward messaging, mail sending, calendar invites.
 	if strings.HasPrefix(lowerPath, "/open-apis/im/") &&
 		(strings.HasSuffix(lowerPath, "/messages") ||
-			lastSeg == "reply" || lastSeg == "forward" ||
+			lastSeg == "reply" || lastSeg == "forward" || lastSeg == "merge_forward" ||
 			strings.HasPrefix(lastSeg, "urgent")) {
+		return ClassSend
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/message/") &&
+		(lastSeg == "batch_send" || lastSeg == "send") {
 		return ClassSend
 	}
 	if strings.HasPrefix(lowerPath, "/open-apis/mail/") &&

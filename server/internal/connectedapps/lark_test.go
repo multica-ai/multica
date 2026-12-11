@@ -1,7 +1,10 @@
 package connectedapps
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -58,7 +61,14 @@ func TestValidateLarkProxyPath(t *testing.T) {
 		"",
 		"/open-apis/auth/v3/tenant_access_token/internal",
 		"/open-apis/auth/v3/app_access_token/internal",
+		"/open-apis/Auth/v3/tenant_access_token/internal",
+		"/open-apis/%61uth/v3/tenant_access_token/internal",
+		"/open-apis/auth",
 		"/open-apis/im/../auth/v3/tenant_access_token",
+		"/open-apis/im/%2e%2e/auth/v3/tenant_access_token",
+		"/open-apis/im/v1/messages#frag",
+		"/open-apis/im/v1/%zz",
+		"/open-apis/im\\v1/messages",
 		"//open.feishu.cn/open-apis/im/v1/messages",
 		"/oauth/v3/token",
 		"/open-apis/im/v1/messages\r\nX-Injected: 1",
@@ -82,6 +92,8 @@ func TestClassifyLarkProxyRequest(t *testing.T) {
 		{http.MethodPost, "/open-apis/drive/v1/medias/upload_all", "feishu_drive_upload_media", ClassWrite},
 		{http.MethodPost, "/open-apis/im/v1/messages?receive_id_type=chat_id", "feishu_im_send_message", ClassSend},
 		{http.MethodPost, "/open-apis/im/v1/messages/om_1/reply", "feishu_im_reply_message", ClassSend},
+		{http.MethodPost, "/open-apis/im/v1/messages/merge_forward", "feishu_im_send_message", ClassSend},
+		{http.MethodPost, "/open-apis/message/v4/batch_send", "feishu_im_send_message", ClassSend},
 		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/send", "feishu_mail_send_mail", ClassSend},
 		{http.MethodDelete, "/open-apis/task/v2/tasks/t1", "feishu_task_delete", ClassDelete},
 		{http.MethodPost, "/open-apis/docx/v1/documents/d1/blocks/b1/children/batch_delete", "feishu_docs_delete", ClassDelete},
@@ -132,5 +144,47 @@ func TestLarkErrorDetectors(t *testing.T) {
 	code, scopes, ok := ExtractLarkMissingScopes(body)
 	if !ok || code != 99991679 || len(scopes) != 1 || scopes[0] != "mail:user_mailbox.message:readonly" {
 		t.Fatalf("ExtractLarkMissingScopes = (%d, %v, %v)", code, scopes, ok)
+	}
+}
+
+func TestLarkRefreshTerminalReasonAndJSONEncoding(t *testing.T) {
+	if reason, terminal := larkRefreshTerminalReason(LarkTokenResponse{Code: 20037}); !terminal || !strings.Contains(reason, "20037") {
+		t.Fatalf("code 20037 = (%q, %v), want terminal", reason, terminal)
+	}
+	if reason, terminal := larkRefreshTerminalReason(LarkTokenResponse{Code: 20064}); !terminal || !strings.Contains(reason, "20064") {
+		t.Fatalf("code 20064 = (%q, %v), want terminal", reason, terminal)
+	}
+	if _, terminal := larkRefreshTerminalReason(LarkTokenResponse{Code: 20050}); terminal {
+		t.Fatal("code 20050 (transient refresh error) must remain retryable")
+	}
+
+	var gotCT string
+	var gotBody map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":20037,"error_description":"refresh token expired"}`))
+	}))
+	defer srv.Close()
+
+	up := &httpLarkUpstream{client: srv.Client()}
+	tok, err := up.postTokenJSON(context.Background(), srv.URL, map[string]string{
+		"grant_type":    "refresh_token",
+		"refresh_token": "rt_old",
+		"client_id":     "cli_1",
+		"client_secret": "sec_1",
+	})
+	if err != nil {
+		t.Fatalf("postTokenJSON: %v", err)
+	}
+	if !strings.HasPrefix(gotCT, "application/json") {
+		t.Fatalf("Content-Type = %q, want application/json", gotCT)
+	}
+	if gotBody["grant_type"] != "refresh_token" || gotBody["refresh_token"] != "rt_old" || gotBody["client_id"] != "cli_1" {
+		t.Fatalf("unexpected JSON body: %+v", gotBody)
+	}
+	if tok.Code != 20037 || tok.ErrorDesc != "refresh token expired" {
+		t.Fatalf("parsed token response = %+v, want code=20037", tok)
 	}
 }

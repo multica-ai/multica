@@ -20,9 +20,10 @@ type ConnectedApp struct {
 	AccountStatus string `json:"account_status,omitempty"`
 	// Non-secret CLI app hints (Provider == "multica_cli"). Credentials remain
 	// on the server and are injected through the daemon's local auth sidecar.
-	CLIBrand    string `json:"cli_brand,omitempty"`
-	CLIAppID    string `json:"cli_app_id,omitempty"`
-	CLIProxyURL string `json:"cli_proxy_url,omitempty"`
+	CLIBrand         string `json:"cli_brand,omitempty"`
+	CLIAppID         string `json:"cli_app_id,omitempty"`
+	CLIProxyURL      string `json:"cli_proxy_url,omitempty"`
+	CLIBinaryMissing bool   `json:"cli_binary_missing,omitempty"`
 }
 
 // MCPOverlayResult carries both the secret-bearing MCP config overlay and the

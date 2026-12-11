@@ -924,6 +924,18 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, block)
 		}
 	}
+	if strings.Contains(block, "was not detected on this runtime host") {
+		t.Errorf("unexpected missing-binary note when binary is present:\n%s", block)
+	}
+
+	missingBlock := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected",
+		CLIBrand: "feishu", CLIAppID: "cli_abc", CLIBinaryMissing: true,
+	}})
+	if !strings.Contains(missingBlock, "-tags authsidecar") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
+		t.Errorf("missing binary guidance absent:\n%s", missingBlock)
+	}
 }
 
 func TestConnectedAppsBlockRunsDirectly(t *testing.T) {

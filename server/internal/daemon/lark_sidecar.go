@@ -52,12 +52,13 @@ var allowedLarkSidecarHosts = map[string]bool{
 }
 
 type larkSidecarBroker struct {
-	server   *http.Server
-	listener net.Listener
-	proxyKey string
-	appID    string
-	brand    string
-	once     sync.Once
+	server    *http.Server
+	listener  net.Listener
+	proxyKey  string
+	appID     string
+	brand     string
+	cliBinary string
+	once      sync.Once
 }
 
 func (b *larkSidecarBroker) Close() {
@@ -84,10 +85,24 @@ func (b *larkSidecarBroker) EnvVars() map[string]string {
 		"LARKSUITE_CLI_STRICT_MODE": "user",
 		"LARKSUITE_CLI_DEFAULT_AS":  "user",
 	}
-	if bin := resolveLarkCLIBinary(); bin != "" {
-		env["LARK_CLI_PATH"] = bin
+	if b.cliBinary != "" {
+		env["LARK_CLI_PATH"] = b.cliBinary
 	}
 	return env
+}
+
+// AnnotateConnectedApps marks the Feishu / Lark CLI entry when lark-cli was not
+// found on the daemon host so the runtime brief surfaces an actionable hint.
+func (b *larkSidecarBroker) AnnotateConnectedApps(apps []runtimeapps.ConnectedApp) {
+	if b == nil || b.cliBinary != "" {
+		return
+	}
+	for i := range apps {
+		if apps[i].Provider == connectedapps.CLIProvider &&
+			strings.EqualFold(apps[i].ToolkitSlug, connectedapps.LarkAppSlug) {
+			apps[i].CLIBinaryMissing = true
+		}
+	}
 }
 
 // startTaskLarkSidecar starts a task-scoped loopback auth sidecar whenever the
@@ -147,13 +162,18 @@ func startTaskLarkSidecar(
 		logger:       logger,
 		now:          time.Now,
 	}
+	cliBinary := resolveLarkCLIBinary()
+	if cliBinary == "" && logger != nil {
+		logger.Warn("lark-cli binary not found on daemon host; install a -tags authsidecar build of lark-cli or set MULTICA_LARK_CLI_PATH", "task_id", taskID)
+	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	broker := &larkSidecarBroker{
-		server:   server,
-		listener: listener,
-		proxyKey: proxyKey,
-		appID:    strings.TrimSpace(larkApp.CLIAppID),
-		brand:    brand,
+		server:    server,
+		listener:  listener,
+		proxyKey:  proxyKey,
+		appID:     strings.TrimSpace(larkApp.CLIAppID),
+		brand:     brand,
+		cliBinary: cliBinary,
 	}
 	go func() {
 		if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && logger != nil {
@@ -185,7 +205,10 @@ func (h *larkSidecarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rawTarget := strings.TrimSpace(r.Header.Get(hdrLarkProxyTarget))
 	targetURL, err := url.Parse(rawTarget)
-	if err != nil || targetURL.Scheme != "https" || !allowedLarkSidecarHosts[strings.ToLower(targetURL.Host)] {
+	if err != nil || targetURL.Scheme != "https" || targetURL.User != nil ||
+		(targetURL.Path != "" && targetURL.Path != "/") ||
+		targetURL.RawQuery != "" || targetURL.Fragment != "" ||
+		!allowedLarkSidecarHosts[strings.ToLower(targetURL.Host)] {
 		http.Error(w, "target host not allowed", http.StatusForbidden)
 		return
 	}

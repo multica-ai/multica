@@ -146,8 +146,81 @@ describe("ConnectLarkAppDialog", () => {
       expect(mockApi.beginLarkAppAuth).toHaveBeenCalledWith("personal", {
         domains: ["docs"],
         scopes: ["mail:user_mailbox.message:readonly"],
+        replaceScopes: undefined,
       });
     });
     expect(await screen.findByText(/extra scopes/i)).toBeTruthy();
+  });
+
+  it("sends replaceScopes=true when removing a domain in Manage domains", async () => {
+    mockApi.getLarkAppDomains.mockResolvedValue({
+      domains: [
+        { key: "docs", recommended: true, scopes: ["docx:document"] },
+        { key: "mail", recommended: false, scopes: ["mail:user_mailbox.message:readonly"] },
+      ],
+      existing_app: {
+        app_id: "cli_existing_1",
+        brand: "feishu",
+        status: "active",
+        granted_domains: ["docs", "mail"],
+      },
+    });
+    mockApi.beginLarkAppAuth.mockResolvedValue({
+      session_token: "tok-auth-3",
+      verification_url: "https://accounts.feishu.cn/device?user_code=AUTH3",
+      user_code: "AUTH3",
+      expires_in: 240,
+      interval: 5,
+      brand: "feishu",
+      app_id: "cli_existing_1",
+    });
+
+    renderDialog({ initialStep: "auth" });
+    await screen.findByText("Authorize Feishu / Lark permissions");
+    mockApi.beginLarkAppAuth.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /Mail/i }));
+
+    await waitFor(() => {
+      expect(mockApi.beginLarkAppAuth).toHaveBeenCalledWith("personal", {
+        domains: ["docs"],
+        scopes: undefined,
+        replaceScopes: true,
+      });
+    });
+  });
+
+  it("re-runs registration instead of skipping to auth when switching region with an existing app", async () => {
+    mockApi.getLarkAppDomains.mockResolvedValue({
+      domains: [
+        { key: "docs", recommended: true, scopes: ["docx:document"] },
+      ],
+      existing_app: {
+        app_id: "cli_feishu_existing",
+        brand: "feishu",
+        status: "active",
+        granted_domains: ["docs"],
+      },
+    });
+    mockApi.beginLarkAppRegister.mockResolvedValue({
+      session_token: "tok-reg-lark",
+      verification_url: "https://open.larksuite.com/page/cli?user_code=LARK1",
+      user_code: "LARK1",
+      expires_in: 600,
+      interval: 5,
+      brand: "lark",
+    });
+
+    renderDialog();
+    await waitFor(() => {
+      expect(mockApi.getLarkAppDomains).toHaveBeenCalled();
+    });
+    fireEvent.click(screen.getByText("Lark (Global)"));
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(mockApi.beginLarkAppRegister).toHaveBeenCalledWith("personal", "lark");
+    });
+    expect(mockApi.beginLarkAppAuth).not.toHaveBeenCalled();
   });
 });

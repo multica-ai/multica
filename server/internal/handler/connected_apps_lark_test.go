@@ -269,7 +269,10 @@ func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
 	}
 	connID := authPoll.Connection.ID
 
-	// 4. Attach feishu to agent (read-only level) and verify task overlay metadata.
+	// 4. Reject Phase 1 team-scope attach for feishu; attach personal (read-only) and verify task overlay metadata.
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "team", "level": "read"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("put agent apps feishu+team = %d, want 400: %s", w.Code, w.Body.String())
+	}
 	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusOK {
 		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
 	}

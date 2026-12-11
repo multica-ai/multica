@@ -101,6 +101,7 @@ export function ConnectLarkAppDialog({
     DEFAULT_DOMAINS.filter((d) => d.recommended).map((d) => d.key),
   );
   const [existingAppId, setExistingAppId] = useState<string | null>(null);
+  const [existingAppBrand, setExistingAppBrand] = useState<"feishu" | "lark" | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -129,8 +130,10 @@ export function ConnectLarkAppDialog({
           setDomainsCatalog(info.domains);
         }
         if (info.existing_app?.app_id) {
+          const savedBrand = info.existing_app.brand === "lark" ? "lark" : "feishu";
           setExistingAppId(info.existing_app.app_id);
-          setBrand(info.existing_app.brand === "lark" ? "lark" : "feishu");
+          setExistingAppBrand(savedBrand);
+          setBrand(savedBrand);
           const granted = info.existing_app.granted_domains ?? [];
           if (granted.length > 0) {
             setSelectedDomains(granted);
@@ -141,8 +144,12 @@ export function ConnectLarkAppDialog({
               requestedScopes,
             );
           }
-        } else if (initialStep === "auth") {
-          setStep("disclosure");
+        } else {
+          setExistingAppId(null);
+          setExistingAppBrand(null);
+          if (initialStep === "auth") {
+            setStep("disclosure");
+          }
         }
       } catch {
         // Keep defaults if catalog query fails; errors surface on submit.
@@ -171,7 +178,11 @@ export function ConnectLarkAppDialog({
     }
   };
 
-  const startAuthSession = async (domains: string[], extraScopes?: string[]) => {
+  const startAuthSession = async (
+    domains: string[],
+    extraScopes?: string[],
+    replaceScopes?: boolean,
+  ) => {
     setBusy(true);
     setErrorMsg(null);
     setAuthSession(null);
@@ -179,11 +190,14 @@ export function ConnectLarkAppDialog({
       const res = await api.beginLarkAppAuth(scope, {
         domains,
         scopes: extraScopes && extraScopes.length > 0 ? extraScopes : undefined,
+        replaceScopes: replaceScopes ? true : undefined,
       });
       if (closedRef.current) return;
+      const nextBrand = res.brand === "lark" ? "lark" : "feishu";
       setAuthSession(res);
       setExistingAppId(res.app_id);
-      setBrand(res.brand === "lark" ? "lark" : "feishu");
+      setExistingAppBrand(nextBrand);
+      setBrand(nextBrand);
       setStep("auth");
     } catch (e) {
       if (closedRef.current) return;
@@ -205,6 +219,7 @@ export function ConnectLarkAppDialog({
         const saved = await api.saveLarkManualApp(scope, brand, manualAppId.trim(), manualAppSecret.trim());
         if (closedRef.current) return;
         setExistingAppId(saved.app_id);
+        setExistingAppBrand(saved.brand === "lark" ? "lark" : "feishu");
         await startAuthSession(selectedDomains, requestedScopes);
       } catch (e) {
         if (closedRef.current) return;
@@ -213,7 +228,7 @@ export function ConnectLarkAppDialog({
       }
       return;
     }
-    if (existingAppId) {
+    if (existingAppId && existingAppBrand === brand) {
       await startAuthSession(selectedDomains, requestedScopes);
       return;
     }
@@ -239,6 +254,9 @@ export function ConnectLarkAppDialog({
         }
         if (res.status === "ready" && res.app_id) {
           setExistingAppId(res.app_id);
+          if (res.brand === "lark" || res.brand === "feishu") {
+            setExistingAppBrand(res.brand);
+          }
           await startAuthSession(selectedDomains, requestedScopes);
           return;
         }
@@ -311,7 +329,11 @@ export function ConnectLarkAppDialog({
     if (next.length === 0) return;
     setSelectedDomains(next);
     if (step === "auth") {
-      void startAuthSession(next, requestedScopes);
+      // Replacing scopes lets users revoke domains via "Manage domains".
+      // When servicing an agent's incremental scope request, merge with existing
+      // grants so the requested extra scopes are additive.
+      const replaceScopes = !(requestedScopes && requestedScopes.length > 0);
+      void startAuthSession(next, requestedScopes, replaceScopes);
     }
   };
 
@@ -357,7 +379,7 @@ export function ConnectLarkAppDialog({
                   onClick={() => setBrand("feishu")}
                   className={cn(
                     "rounded-md px-2.5 py-1 text-caption font-medium transition-colors",
-                    brand === "feishu" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                    brand === "feishu" ? "bg-background text-foreground shadow-surface" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {t(($) => $.connected_apps.lark_connect.region_feishu)}
@@ -367,7 +389,7 @@ export function ConnectLarkAppDialog({
                   onClick={() => setBrand("lark")}
                   className={cn(
                     "rounded-md px-2.5 py-1 text-caption font-medium transition-colors",
-                    brand === "lark" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                    brand === "lark" ? "bg-background text-foreground shadow-surface" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {t(($) => $.connected_apps.lark_connect.region_lark)}

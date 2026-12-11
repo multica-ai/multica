@@ -9051,6 +9051,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if larkSidecar != nil {
 		defer larkSidecar.Close()
+		larkSidecar.AnnotateConnectedApps(task.ConnectedApps)
 	}
 	if len(pluginHookConfig) > 0 {
 		merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, pluginHookConfig)

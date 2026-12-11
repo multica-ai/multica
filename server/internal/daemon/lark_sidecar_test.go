@@ -117,16 +117,24 @@ func TestLarkSidecar_VerifyAndForward(t *testing.T) {
 		t.Fatalf("tampered signature status = %d, want 401", badResp.StatusCode)
 	}
 
-	// Negative check: non-allowlisted target host is rejected with 403.
-	ssrfReq, _ := http.NewRequest(http.MethodPost, env["LARKSUITE_CLI_AUTH_PROXY"]+pathAndQuery, bytes.NewReader(reqBody))
-	ssrfReq.Header = req.Header.Clone()
-	ssrfReq.Header.Set(hdrLarkProxyTarget, "https://evil.example")
-	ssrfResp, err := http.DefaultClient.Do(ssrfReq)
-	if err != nil {
-		t.Fatalf("ssrf request err: %v", err)
-	}
-	_ = ssrfResp.Body.Close()
-	if ssrfResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("ssrf target status = %d, want 403", ssrfResp.StatusCode)
+	// Negative checks: non-allowlisted target host or malformed target origin is rejected with 403.
+	for _, badTarget := range []string{
+		"https://evil.example",
+		"https://user:pass@open.feishu.cn",
+		"https://open.feishu.cn/open-apis/im/v1/messages",
+		"https://open.feishu.cn?x=1",
+		"https://open.feishu.cn#frag",
+	} {
+		ssrfReq, _ := http.NewRequest(http.MethodPost, env["LARKSUITE_CLI_AUTH_PROXY"]+pathAndQuery, bytes.NewReader(reqBody))
+		ssrfReq.Header = req.Header.Clone()
+		ssrfReq.Header.Set(hdrLarkProxyTarget, badTarget)
+		ssrfResp, err := http.DefaultClient.Do(ssrfReq)
+		if err != nil {
+			t.Fatalf("ssrf request (%s) err: %v", badTarget, err)
+		}
+		_ = ssrfResp.Body.Close()
+		if ssrfResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("target %q status = %d, want 403", badTarget, ssrfResp.StatusCode)
+		}
 	}
 }

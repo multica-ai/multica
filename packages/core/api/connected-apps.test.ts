@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client";
-import { EMPTY_APPS_OVERVIEW } from "./schemas";
+import { EMPTY_APPS_OVERVIEW, EMPTY_LARK_DOMAINS_RESPONSE } from "./schemas";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -136,5 +136,43 @@ describe("Connected Apps API parsing", () => {
     expect((await client.listIssueAppCalls("i1")).calls[0]).toMatchObject({ task_id: null, error: null, outcome: "rate_limited" });
     ({ client } = respondWith("oops"));
     expect(await client.listIssueAppCalls("i1")).toEqual({ calls: [] });
+  });
+
+  it("validates Feishu / Lark CLI app endpoints via parseWithFallback", async () => {
+    let { client } = respondWith({
+      domains: [{ key: "docs", recommended: true, scopes: ["docx:document"] }],
+      existing_app: { brand: "feishu", app_id: "cli_1", status: "active", granted_domains: ["docs"] },
+    });
+    expect(await client.getLarkAppDomains()).toMatchObject({
+      domains: [{ key: "docs", recommended: true }],
+      existing_app: { app_id: "cli_1", brand: "feishu" },
+    });
+    ({ client } = respondWith("bad-payload"));
+    expect(await client.getLarkAppDomains()).toEqual(EMPTY_LARK_DOMAINS_RESPONSE);
+
+    ({ client } = respondWith({ session_token: "s1", verification_url: "https://open.feishu.cn/qr", expires_in: 600, interval: 5, brand: "feishu" }));
+    expect(await client.beginLarkAppRegister("personal", "feishu")).toMatchObject({ session_token: "s1" });
+    ({ client } = respondWith({}));
+    await expect(client.beginLarkAppRegister("personal", "feishu")).rejects.toThrow(/malformed/i);
+
+    ({ client } = respondWith({ status: "ready", app_id: "cli_1", brand: "lark" }));
+    expect(await client.pollLarkAppRegister("personal", "s1")).toMatchObject({ status: "ready", app_id: "cli_1" });
+    ({ client } = respondWith({ status: "bogus" }));
+    await expect(client.pollLarkAppRegister("personal", "s1")).rejects.toThrow(/malformed/i);
+
+    ({ client } = respondWith({ status: "ready", app_id: "cli_m", brand: "feishu" }));
+    expect(await client.saveLarkManualApp("personal", "feishu", "cli_m", "sec_m")).toMatchObject({ app_id: "cli_m" });
+    ({ client } = respondWith({ status: "ready" }));
+    await expect(client.saveLarkManualApp("personal", "feishu", "cli_m", "sec_m")).rejects.toThrow(/malformed/i);
+
+    ({ client } = respondWith({ session_token: "a1", verification_url: "https://accounts.feishu.cn/device", expires_in: 240, interval: 5, brand: "feishu", app_id: "cli_1" }));
+    expect(await client.beginLarkAppAuth("personal", { domains: ["docs"], replaceScopes: true })).toMatchObject({ session_token: "a1", app_id: "cli_1" });
+    ({ client } = respondWith({ session_token: "a1" }));
+    await expect(client.beginLarkAppAuth("personal")).rejects.toThrow(/malformed/i);
+
+    ({ client } = respondWith({ status: "connected", app_id: "cli_1", account_name: "Jiayuan" }));
+    expect(await client.pollLarkAppAuth("personal", "a1")).toMatchObject({ status: "connected", account_name: "Jiayuan" });
+    ({ client } = respondWith({ status: "unknown" }));
+    await expect(client.pollLarkAppAuth("personal", "a1")).rejects.toThrow(/malformed/i);
   });
 });
