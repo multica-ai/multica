@@ -1575,6 +1575,7 @@
       "banner_title": "アップデートの準備ができました",
       "banner_body": "v{{version}} は次回の起動時に適用されます。",
       "banner_changelog": "変更履歴を見る",
+      "banner_later": "あとで",
       "banner_restart": "今すぐ再起動"
     },
     "daemon": {

@@ -1587,6 +1587,7 @@
       "banner_title": "Mise à jour prête",
       "banner_body": "La version v{{version}} sera appliquée au prochain lancement.",
       "banner_changelog": "Voir le journal des modifications",
+      "banner_later": "Plus tard",
       "banner_restart": "Redémarrer maintenant"
     },
     "daemon": {

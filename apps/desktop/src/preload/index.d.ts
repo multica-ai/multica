@@ -12,6 +12,7 @@ import type {
 } from "../shared/issue-window";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
   UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
@@ -288,6 +289,9 @@ interface DaemonAPI {
 
 interface UpdaterAPI {
   getDownloadState: () => Promise<UpdaterDownloadState>;
+  getPromptState: () => Promise<UpdatePromptState>;
+  onPromptState: (callback: (state: UpdatePromptState) => void) => () => void;
+  dismissPrompt: (version: string) => Promise<void>;
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => () => void;
   onUpdateAvailable: (callback: (info: { version: string; releaseNotes?: string }) => void) => () => void;
   onDownloadProgress: (callback: (progress: { percent: number }) => void) => () => void;

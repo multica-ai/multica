@@ -1411,6 +1411,7 @@
       "banner_title": "업데이트 준비 완료",
       "banner_body": "v{{version}}은(는) 다음 실행 시 적용됩니다.",
       "banner_changelog": "변경 로그 보기",
+      "banner_later": "나중에",
       "banner_restart": "지금 다시 시작"
     },
     "daemon": {

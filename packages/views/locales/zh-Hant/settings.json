@@ -1575,6 +1575,7 @@
       "banner_title": "更新已就緒",
       "banner_body": "v{{version}} 將在下次啟動時套用。",
       "banner_changelog": "查看更新日誌",
+      "banner_later": "稍後",
       "banner_restart": "立即重新啟動"
     },
     "daemon": {

@@ -1587,6 +1587,7 @@
       "banner_title": "Atualização pronta",
       "banner_body": "A v{{version}} será aplicada na próxima abertura.",
       "banner_changelog": "Ver registro de alterações",
+      "banner_later": "Mais tarde",
       "banner_restart": "Reiniciar agora"
     },
     "daemon": {
