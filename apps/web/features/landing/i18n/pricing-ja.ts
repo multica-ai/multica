@@ -7,7 +7,6 @@ export const jaPricingCopy: PricingDict = {
   launchOffer: { badge: "リリース特典", text: "{date}までに年払いで契約すると初年度 30% オフ" },
   billing: { label: "支払い周期", yearly: "年払い", monthly: "月払い", save: "20% お得" },
   recommended: "おすすめ",
-  soon: "近日公開",
   included: "含まれる",
   notIncluded: "含まれない",
   yearlyNote: "月払いの場合 {price}",
@@ -22,7 +21,7 @@ export const jaPricingCopy: PricingDict = {
       ctaNote: "クレジットカード不要",
       includes: "含まれるもの",
       features: [
-        { label: "メンバー 5 人まで" },
+        { label: "メンバー 2 人まで" },
         { label: "エージェント、ランタイム、スクワッド、スキルは無制限" },
         { label: "タスク、プロジェクト、実行履歴は無制限" },
         { label: "オートパイロットの実行 月 200 回" },
@@ -40,12 +39,10 @@ export const jaPricingCopy: PricingDict = {
       includes: "Free のすべてに加えて",
       features: [
         { label: "メンバー無制限" },
-        { label: "1 人あたり最大 5 人の無料ゲスト" },
         { label: "オートパイロットの実行 1 人あたり月 1,000 回" },
         { label: "アプリ呼び出し 1 人あたり月 500 回" },
         { label: "1 人あたり 10 GB のストレージ" },
         { label: "利用状況ダッシュボード 90 日分" },
-        { label: "Multica Cloud クレジット", soon: true },
       ],
     },
     business: {
@@ -58,6 +55,7 @@ export const jaPricingCopy: PricingDict = {
       includes: "Pro のすべてに加えて",
       features: [
         { label: "非公開プロジェクト" },
+        { label: "無料ゲスト最大 50 人" },
         { label: "エージェントとランタイムを特定のメンバーに共有" },
         { label: "チームのアプリアカウント" },
         { label: "オートパイロットの実行 1 人あたり月 3,000 回" },
@@ -85,10 +83,6 @@ export const jaPricingCopy: PricingDict = {
     },
   },
   customPrice: "要相談",
-  cloudCredits: {
-    title: "Multica Cloud クレジット",
-    body: "自分のマシンがなくても、ホストされたランタイムとモデルでエージェントを動かせます。クレジットは原価に近い価格で、ワークスペース内で共有されます。セルフホストのインスタンスでも購入できるようになります。",
-  },
   selfHost: {
     title: "Multica をセルフホストしますか？",
     body: "コミュニティ版は、組織内での利用なら無料です。Enterprise では SSO、監査ログ、独自のブランド、セルフホスト環境へのサポートが加わります。",
@@ -102,8 +96,8 @@ export const jaPricingCopy: PricingDict = {
       {
         title: "チーム",
         rows: [
-          { label: "メンバー", cells: ["5 人まで", "無制限", "無制限", "無制限"] },
-          { label: "ゲスト", hint: "閲覧とコメントのみ、無料、席を使わない", cells: [false, "1 人あたり 5 人", "1 人あたり 5 人", "要相談"] },
+          { label: "メンバー", cells: ["2 人まで", "無制限", "無制限", "無制限"] },
+          { label: "ゲスト", hint: "閲覧とコメントのみ、無料、席を使わない", cells: [false, false, "最大 50 人", "要相談"] },
           { label: "タスク、プロジェクト、実行履歴", cells: ["無制限", "無制限", "無制限", "無制限"] },
           { label: "ファイルストレージ", cells: ["1 GB", "1 人あたり 10 GB", "1 人あたり 100 GB", "要相談"] },
         ],
@@ -124,7 +118,6 @@ export const jaPricingCopy: PricingDict = {
             hint: "接続したアプリでエージェントが行う呼び出し",
             cells: ["月 100 回", "1 人あたり月 500 回", "1 人あたり月 1,500 回", "要相談"],
           },
-          { label: "Multica Cloud クレジット", soon: true, cells: [false, "込み", "さらに多く込み", "要相談"] },
         ],
       },
       {
@@ -178,7 +171,7 @@ export const jaPricingCopy: PricingDict = {
       {
         question: "ゲストとは誰ですか？",
         answer:
-          "進捗を追うだけの人です。ゲストは共有されたプロジェクトを閲覧してコメントでき、席を使いません。Pro と Business では、有料メンバー 1 人あたり最大 5 人まで無料で招待できます。",
+          "進捗を追うだけの人です。ゲストは共有されたプロジェクトを閲覧してコメントでき、席を使いません。Business では 1 ワークスペースあたり最大 50 人まで無料で招待できます。",
       },
       {
         question: "トライアルが終わるとどうなりますか？",

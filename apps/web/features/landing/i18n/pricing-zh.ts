@@ -7,7 +7,6 @@ export const zhPricingCopy: PricingDict = {
   launchOffer: { badge: "发布优惠", text: "{date}前订阅年付，首年 7 折" },
   billing: { label: "付费周期", yearly: "年付", monthly: "月付", save: "省 20%" },
   recommended: "推荐",
-  soon: "即将推出",
   included: "包含",
   notIncluded: "不包含",
   yearlyNote: "按月付费 {price}",
@@ -22,7 +21,7 @@ export const zhPricingCopy: PricingDict = {
       ctaNote: "不需要绑卡",
       includes: "包含",
       features: [
-        { label: "最多 5 位成员" },
+        { label: "最多 2 位成员" },
         { label: "智能体、运行时、小队和技能不限数量" },
         { label: "任务、项目和运行记录不限" },
         { label: "每月 200 次自动化运行" },
@@ -40,12 +39,10 @@ export const zhPricingCopy: PricingDict = {
       includes: "Free 的全部功能，以及",
       features: [
         { label: "成员不限" },
-        { label: "每人最多带 5 位免费访客" },
         { label: "每人每月 1,000 次自动化运行" },
         { label: "每人每月 500 次应用调用" },
         { label: "每人 10 GB 存储" },
         { label: "统计看板最近 90 天" },
-        { label: "Multica Cloud 额度", soon: true },
       ],
     },
     business: {
@@ -58,6 +55,7 @@ export const zhPricingCopy: PricingDict = {
       includes: "Pro 的全部功能，以及",
       features: [
         { label: "私有项目" },
+        { label: "最多 50 位免费访客" },
         { label: "按成员分配智能体和运行时" },
         { label: "团队应用账号" },
         { label: "每人每月 3,000 次自动化运行" },
@@ -85,10 +83,6 @@ export const zhPricingCopy: PricingDict = {
     },
   },
   customPrice: "定制",
-  cloudCredits: {
-    title: "Multica Cloud 额度",
-    body: "不用自己的电脑，也能在托管的运行时和模型上跑智能体。额度按接近成本的价格计费，在工作区内共享，自托管的实例以后也能购买。",
-  },
   selfHost: {
     title: "想自己部署 Multica？",
     body: "社区版在你的组织内部使用是免费的。Enterprise 额外提供单点登录、审计日志、自定义品牌和私有化部署支持。",
@@ -102,8 +96,8 @@ export const zhPricingCopy: PricingDict = {
       {
         title: "团队",
         rows: [
-          { label: "成员", cells: ["最多 5 位", "不限", "不限", "不限"] },
-          { label: "访客", hint: "可查看和评论，免费，不占席位", cells: [false, "每人 5 位", "每人 5 位", "定制"] },
+          { label: "成员", cells: ["最多 2 位", "不限", "不限", "不限"] },
+          { label: "访客", hint: "可查看和评论，免费，不占席位", cells: [false, false, "最多 50 位", "定制"] },
           { label: "任务、项目和运行记录", cells: ["不限", "不限", "不限", "不限"] },
           { label: "文件存储", cells: ["1 GB", "每人 10 GB", "每人 100 GB", "定制"] },
         ],
@@ -124,7 +118,6 @@ export const zhPricingCopy: PricingDict = {
             hint: "智能体在已连接应用中的调用",
             cells: ["每月 100 次", "每人每月 500 次", "每人每月 1,500 次", "定制"],
           },
-          { label: "Multica Cloud 额度", soon: true, cells: [false, "包含", "包含更多", "定制"] },
         ],
       },
       {
@@ -176,7 +169,7 @@ export const zhPricingCopy: PricingDict = {
       },
       {
         question: "访客是谁？",
-        answer: "只需要跟进进度的人。访客可以查看和评论分享给他们的项目，不占席位。Pro 和 Business 每个付费成员最多可以带 5 位免费访客。",
+        answer: "只需要跟进进度的人。访客可以查看和评论分享给他们的项目，不占席位。Business 每个工作区最多可免费添加 50 位访客。",
       },
       {
         question: "试用结束后会怎样？",

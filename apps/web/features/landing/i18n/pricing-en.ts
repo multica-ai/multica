@@ -7,7 +7,6 @@ export const enPricingCopy: PricingDict = {
   launchOffer: { badge: "Launch offer", text: "30% off your first year on annual plans, until {date}" },
   billing: { label: "Billing period", yearly: "Yearly", monthly: "Monthly", save: "Save 20%" },
   recommended: "Recommended",
-  soon: "Soon",
   included: "Included",
   notIncluded: "Not included",
   yearlyNote: "{price} if billed monthly",
@@ -22,7 +21,7 @@ export const enPricingCopy: PricingDict = {
       ctaNote: "No credit card required",
       includes: "Includes",
       features: [
-        { label: "Up to 5 members" },
+        { label: "Up to 2 members" },
         { label: "Unlimited agents, runtimes, squads, and skills" },
         { label: "Unlimited issues, projects, and run history" },
         { label: "200 autopilot runs / month" },
@@ -40,12 +39,10 @@ export const enPricingCopy: PricingDict = {
       includes: "Everything in Free, plus",
       features: [
         { label: "Unlimited members" },
-        { label: "Up to 5 free guests per member" },
         { label: "1,000 autopilot runs / member / month" },
         { label: "500 app calls / member / month" },
         { label: "10 GB storage per member" },
         { label: "90-day usage dashboard" },
-        { label: "Multica Cloud credits", soon: true },
       ],
     },
     business: {
@@ -58,6 +55,7 @@ export const enPricingCopy: PricingDict = {
       includes: "Everything in Pro, plus",
       features: [
         { label: "Private projects" },
+        { label: "Up to 50 free guests" },
         { label: "Agent and runtime access for specific members" },
         { label: "Team app accounts" },
         { label: "3,000 autopilot runs / member / month" },
@@ -85,10 +83,6 @@ export const enPricingCopy: PricingDict = {
     },
   },
   customPrice: "Custom",
-  cloudCredits: {
-    title: "Multica Cloud credits",
-    body: "Run agents on hosted runtimes and models without your own machine. Credits are priced close to cost, shared across the workspace, and self-hosted instances can buy them too.",
-  },
   selfHost: {
     title: "Self-hosting Multica?",
     body: "The Community edition is free for internal use in your organization. Enterprise adds SSO, audit log, custom branding, and support for your own deployment.",
@@ -102,8 +96,8 @@ export const enPricingCopy: PricingDict = {
       {
         title: "Team",
         rows: [
-          { label: "Members", cells: ["Up to 5", "Unlimited", "Unlimited", "Unlimited"] },
-          { label: "Guests", hint: "View and comment, free, no seat", cells: [false, "5 / member", "5 / member", "Custom"] },
+          { label: "Members", cells: ["Up to 2", "Unlimited", "Unlimited", "Unlimited"] },
+          { label: "Guests", hint: "View and comment, free, no seat", cells: [false, false, "Up to 50", "Custom"] },
           { label: "Issues, projects, and run history", cells: ["Unlimited", "Unlimited", "Unlimited", "Unlimited"] },
           { label: "File storage", cells: ["1 GB", "10 GB / member", "100 GB / member", "Custom"] },
         ],
@@ -124,7 +118,6 @@ export const enPricingCopy: PricingDict = {
             hint: "Calls agents make in connected apps",
             cells: ["100 / month", "500 / member / mo", "1,500 / member / mo", "Custom"],
           },
-          { label: "Multica Cloud credits", soon: true, cells: [false, "Included", "More included", "Custom"] },
         ],
       },
       {
@@ -178,7 +171,7 @@ export const enPricingCopy: PricingDict = {
       {
         question: "Who are guests?",
         answer:
-          "People who only need to follow along. Guests can view and comment on the projects you share with them and don't take a seat. Pro and Business include up to 5 free guests per paid member.",
+          "People who only need to follow along. Guests can view and comment on the projects you share with them and don't take a seat. Business includes up to 50 free guests per workspace.",
       },
       {
         question: "What happens when the trial ends?",

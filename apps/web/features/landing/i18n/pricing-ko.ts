@@ -7,7 +7,6 @@ export const koPricingCopy: PricingDict = {
   launchOffer: { badge: "출시 혜택", text: "{date}까지 연간 결제 시 첫해 30% 할인" },
   billing: { label: "결제 주기", yearly: "연간", monthly: "월간", save: "20% 절약" },
   recommended: "추천",
-  soon: "곧 출시",
   included: "포함",
   notIncluded: "미포함",
   yearlyNote: "월간 결제 시 {price}",
@@ -22,7 +21,7 @@ export const koPricingCopy: PricingDict = {
       ctaNote: "카드 등록 필요 없음",
       includes: "포함 항목",
       features: [
-        { label: "멤버 최대 5명" },
+        { label: "멤버 최대 2명" },
         { label: "에이전트, 런타임, 스쿼드, 스킬 무제한" },
         { label: "태스크, 프로젝트, 실행 기록 무제한" },
         { label: "오토파일럿 실행 월 200회" },
@@ -40,12 +39,10 @@ export const koPricingCopy: PricingDict = {
       includes: "Free의 모든 기능, 그리고",
       features: [
         { label: "멤버 무제한" },
-        { label: "멤버당 최대 5명의 무료 게스트" },
         { label: "오토파일럿 실행 멤버당 월 1,000회" },
         { label: "앱 호출 멤버당 월 500회" },
         { label: "멤버당 10 GB 저장 공간" },
         { label: "사용량 대시보드 90일" },
-        { label: "Multica Cloud 크레딧", soon: true },
       ],
     },
     business: {
@@ -58,6 +55,7 @@ export const koPricingCopy: PricingDict = {
       includes: "Pro의 모든 기능, 그리고",
       features: [
         { label: "비공개 프로젝트" },
+        { label: "무료 게스트 최대 50명" },
         { label: "특정 멤버에게 에이전트와 런타임 공유" },
         { label: "팀 앱 계정" },
         { label: "오토파일럿 실행 멤버당 월 3,000회" },
@@ -85,10 +83,6 @@ export const koPricingCopy: PricingDict = {
     },
   },
   customPrice: "맞춤 견적",
-  cloudCredits: {
-    title: "Multica Cloud 크레딧",
-    body: "내 컴퓨터 없이도 호스팅된 런타임과 모델에서 에이전트를 실행하세요. 크레딧은 원가에 가까운 가격이고 워크스페이스 안에서 공유되며, 셀프 호스팅 인스턴스에서도 구매할 수 있게 됩니다.",
-  },
   selfHost: {
     title: "Multica를 직접 호스팅하시나요?",
     body: "커뮤니티 에디션은 조직 내부에서 무료로 쓸 수 있습니다. Enterprise는 SSO, 감사 로그, 맞춤 브랜딩, 셀프 호스팅 배포 지원을 더합니다.",
@@ -102,8 +96,8 @@ export const koPricingCopy: PricingDict = {
       {
         title: "팀",
         rows: [
-          { label: "멤버", cells: ["최대 5명", "무제한", "무제한", "무제한"] },
-          { label: "게스트", hint: "보기와 댓글만, 무료, 좌석 미사용", cells: [false, "멤버당 5명", "멤버당 5명", "맞춤 견적"] },
+          { label: "멤버", cells: ["최대 2명", "무제한", "무제한", "무제한"] },
+          { label: "게스트", hint: "보기와 댓글만, 무료, 좌석 미사용", cells: [false, false, "최대 50명", "맞춤 견적"] },
           { label: "태스크, 프로젝트, 실행 기록", cells: ["무제한", "무제한", "무제한", "무제한"] },
           { label: "파일 저장 공간", cells: ["1 GB", "멤버당 10 GB", "멤버당 100 GB", "맞춤 견적"] },
         ],
@@ -124,7 +118,6 @@ export const koPricingCopy: PricingDict = {
             hint: "연결된 앱에서 에이전트가 하는 호출",
             cells: ["월 100회", "멤버당 월 500회", "멤버당 월 1,500회", "맞춤 견적"],
           },
-          { label: "Multica Cloud 크레딧", soon: true, cells: [false, "포함", "더 많이 포함", "맞춤 견적"] },
         ],
       },
       {
@@ -177,7 +170,7 @@ export const koPricingCopy: PricingDict = {
       {
         question: "게스트는 누구인가요?",
         answer:
-          "진행 상황만 따라가면 되는 사람입니다. 게스트는 공유받은 프로젝트를 보고 댓글을 달 수 있으며, 좌석을 쓰지 않습니다. Pro와 Business에서는 유료 멤버 1명당 최대 5명까지 무료로 초대할 수 있습니다.",
+          "진행 상황만 따라가면 되는 사람입니다. 게스트는 공유받은 프로젝트를 보고 댓글을 달 수 있으며, 좌석을 쓰지 않습니다. Business에서는 워크스페이스당 최대 50명까지 무료로 초대할 수 있습니다.",
       },
       {
         question: "체험이 끝나면 어떻게 되나요?",
