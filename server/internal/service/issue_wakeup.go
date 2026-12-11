@@ -72,9 +72,11 @@ func hasWakeupCondition(raw json.RawMessage) bool {
 
 const maxWakeupSeconds = 31536000
 
-// Expiry validates and resolves the rule's end. A single-time wakeup ends
-// when it fires, so it takes no deadline. Relative waits are stored as a
-// duration so enabling the rule again restarts the wait from "now".
+// Expiry validates and resolves the rule's end. A single-time rule takes a
+// deadline as well: without one, a chain that re-arms itself at each run is
+// unbounded by construction, because each generation is a new rule. Relative
+// waits are stored as a duration so enabling the rule again restarts the wait
+// from "now".
 func (s *IssueWakeupService) Expiry(in *WakeupInput, now time.Time) (pgtype.Timestamptz, pgtype.Int8, error) {
 	bad := func(msg string) (pgtype.Timestamptz, pgtype.Int8, error) {
 		return pgtype.Timestamptz{}, pgtype.Int8{}, fmt.Errorf("%w: %s", ErrWakeupInput, msg)
@@ -83,8 +85,6 @@ func (s *IssueWakeupService) Expiry(in *WakeupInput, now time.Time) (pgtype.Time
 	switch {
 	case in.OnTimeout != "" && in.OnTimeout != "end" && in.OnTimeout != "wake":
 		return bad("on_timeout must be end or wake")
-	case in.Kind == "at" && (hasExpiry || in.OnTimeout != ""):
-		return bad("a single-time wakeup ends when it fires; it takes no deadline")
 	case in.ExpiresAt != nil && in.ExpiresInSeconds != 0:
 		return bad("provide expires_at or expires_in_seconds, not both")
 	case !hasExpiry && in.OnTimeout != "":
@@ -1332,21 +1332,95 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			return commit()
 		}
+		// A fact this agent already answered on this card starts no second run,
+		// whichever rule holds it. Two rules watching the same run ending each
+		// receive the same fact, so the second firing is a replay of the first.
+		// The end of this agent's own review round on a card that is still In
+		// Review is settled the same way: the card waits on that review, not on
+		// another round of it. Only the settled inputs are dropped — a batch that
+		// carries a fresh fact alongside one of them hands the fresh one on like
+		// any other firing, instead of swallowing the whole batch.
+		answered, err := answeredWakeupFactKeys(ctx, q, w, receipts)
+		if err != nil {
+			return err
+		}
+		var replayed, settled, fresh []db.IssueWakeupReceipt
+		for _, r := range receipts {
+			covered := true
+			for _, key := range wakeupReceiptFactKeys(r) {
+				if !answered[key] {
+					covered = false
+					break
+				}
+			}
+			switch {
+			case covered:
+				replayed = append(replayed, r)
+			case reviewRoundAlreadyDelivered(ctx, q, w, issue, r):
+				settled = append(settled, r)
+			default:
+				fresh = append(fresh, r)
+			}
+		}
+		if len(replayed) > 0 || len(settled) > 0 {
+			closeInputs := func(batch []db.IssueWakeupReceipt, outcome string) error {
+				if len(batch) == 0 {
+					return nil
+				}
+				if err := q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: receiptIDs(batch)}); err != nil {
+					return err
+				}
+				details := wakeupTriggerDetails(db.AgentTaskQueue{}, batch)
+				details["outcome"] = outcome
+				delete(details, "task_id")
+				return note(wakeupActivityTriggered, details)
+			}
+			if err = closeInputs(replayed, wakeupOutcomeDuplicate); err != nil {
+				return err
+			}
+			if err = closeInputs(settled, wakeupOutcomeReviewSettled); err != nil {
+				return err
+			}
+			if len(fresh) == 0 {
+				if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+					return err
+				}
+				if timedOut {
+					if err = markTimedOut(); err != nil {
+						return err
+					}
+				}
+				return commit()
+			}
+			receipts = fresh
+			ids = receiptIDs(fresh)
+			manual = true
+			for _, r := range fresh {
+				manual = manual && r.EventType == wakeupManualEventType
+			}
+		}
 	}
 	var chain []string
 	if !taskExists {
+		// Runaway protection covers event-driven rules and the one-shot rules an
+		// agent arms for itself: a chain that mints a fresh rule for the same
+		// card and agent at each generation is the same runaway as a rule that
+		// repeats itself. Schedules a person asked for stay bounded by their own
+		// interval and deadline, and a person's "wake now" is exempt.
+		selfArmed, err := armedByItsOwnRun(ctx, q, w)
+		if err != nil {
+			return err
+		}
 		var loop bool
 		if chain, loop, err = wakeupChain(ctx, q, w, receipts); err != nil {
 			return err
 		}
-		// Runaway protection covers event-driven rules; schedules are bounded
-		// by their own interval and deadline. A person's "wake now" is exempt.
-		if !manual && w.Kind == "event" {
+		if !manual && (w.Kind == "event" || selfArmed) {
 			reason := ""
 			if loop {
 				reason = wakeupPausedLoop
 			} else {
-				recent, e := q.CountRecentWakeupTasks(ctx, db.CountRecentWakeupTasksParams{WakeupID: util.UUIDToString(w.ID), IssueID: w.IssueID, Since: pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}})
+				recent, e := q.CountRecentWakeupTasks(ctx, db.CountRecentWakeupTasksParams{IssueID: w.IssueID, AgentID: w.AgentID, Since: pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}})
 				if e != nil {
 					return e
 				}

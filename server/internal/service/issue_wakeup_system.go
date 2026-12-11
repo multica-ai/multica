@@ -721,7 +721,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if waiting {
 		return commit()
 	}
-	recent, err := q.CountRecentWakeupTasks(ctx, db.CountRecentWakeupTasksParams{WakeupID: util.UUIDToString(w.ID), IssueID: w.IssueID, Since: pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}})
+	recent, err := q.CountRecentWakeupTasks(ctx, db.CountRecentWakeupTasksParams{IssueID: w.IssueID, AgentID: agent.ID, Since: pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}})
 	if err != nil {
 		return err
 	}

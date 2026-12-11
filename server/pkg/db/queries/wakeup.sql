@@ -261,7 +261,33 @@ UPDATE issue_wakeup SET enabled=false,next_fire_at=NULL,paused_reason= @paused_r
 UPDATE issue_wakeup SET fire_count=fire_count+1 WHERE id= @id;
 
 -- name: CountRecentWakeupTasks :one
-SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'= @wakeup_id::text AND issue_id= @issue_id AND created_at> @since;
+-- The hourly ceiling is one allowance per card per agent, not per rule. A run
+-- that arms a fresh rule for the same card gets no new allowance, or a pile of
+-- one-shot rules gives the pair one ceiling each.
+-- A wake run is recognised by either stamp it can carry: the evidence kind both
+-- wake paths write today, or the rule its context names, which is the shape
+-- older rows and hand-built rows carry. Counting only the first would hand a
+-- pair that already spent its allowance a fresh one.
+SELECT count(*) FROM agent_task_queue WHERE issue_id= @issue_id AND agent_id= @agent_id
+ AND (trigger_evidence_kind='issue_wakeup' OR context->>'wakeup_id' IS NOT NULL)
+ AND created_at> @since;
+
+-- name: ListWakeupChainRuleAgents :many
+-- Which agent each rule of a trigger chain belongs to. A chain that reaches a
+-- firing through several distinct rules waking the same agent on the same card
+-- is a self-re-arming pile rather than a round between two agents: each
+-- generation mints a rule the loop detector has never seen.
+SELECT id, agent_id FROM issue_wakeup WHERE id= ANY(@ids::uuid[]);
+
+-- name: ListAnsweredWakeupEventKeys :many
+-- Which of the asked-about facts this agent already answered on this card. The
+-- answer is per fact, not per firing: a batch can carry one answered fact and
+-- one fresh one, and only the answered inputs may be dropped.
+SELECT DISTINCT r.event_key FROM issue_wakeup_receipt r
+JOIN agent_task_queue t ON t.id= r.task_id
+JOIN issue_wakeup w ON w.id= r.wakeup_id
+WHERE t.issue_id= @issue_id AND w.agent_id= @agent_id AND r.event_key= ANY(@event_keys::text[])
+ AND t.status<> 'cancelled';
 
 -- name: ListWakeupChains :many
 -- Rules whose runs produced the source events, including rules further up

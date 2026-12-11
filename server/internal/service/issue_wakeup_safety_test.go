@@ -54,6 +54,7 @@ func TestWakeupBurstPausesTheRule(t *testing.T) {
 		EventTypes: []string{"comment.created"}, Instruction: "Answer new comments"})
 	for range wakeupHourlyRunLimit {
 		f.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "completed", "context": `{"wakeup_id":"` + util.UUIDToString(w.ID) + `"}`,
+			"trigger_evidence_kind": "issue_wakeup", "trigger_evidence_ref_id": util.UUIDToString(w.ID),
 			"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')")})
 	}
 	f.Comment(t, util.UUIDToString(issue), "one more")
