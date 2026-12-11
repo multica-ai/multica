@@ -907,6 +907,25 @@ func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
 	}
 }
 
+func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
+	t.Parallel()
+	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected",
+		CLIBrand: "feishu", CLIAppID: "cli_abc",
+	}})
+	for _, want := range []string{
+		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
+		"lark-cli skills list",
+		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
+		"apps_request_connection",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("missing %q in\n%s", want, block)
+		}
+	}
+}
+
 func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 	t.Parallel()
 	for _, level := range []string{"write", "confirm_writes"} {
