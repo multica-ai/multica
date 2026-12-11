@@ -993,6 +993,29 @@
     "tool_details_hidden_toolbar": "Detalhes de ferramentas ocultos",
     "tool_details_restricted_toolbar": "Detalhes de ferramentas visíveis apenas para o proprietário e administradores"
   },
+  "code_changes": {
+    "title": "Alterações de código",
+    "open_tooltip": "Ver alterações de código",
+    "file_count_one": "{{count}} arquivo",
+    "file_count_other": "{{count}} arquivos",
+    "recorded": "Registrado {{when}}",
+    "close": "Fechar",
+    "load_failed": "Não foi possível carregar as alterações de código.",
+    "none": "Esta execução não alterou código.",
+    "not_recorded": "Nenhuma alteração de código registrada para esta execução. As alterações são registradas quando uma execução termina, para os repositórios git no diretório de trabalho dela.",
+    "file_list": "Arquivos alterados",
+    "files_truncated": "Mais arquivos foram alterados do que é possível listar.",
+    "repos_truncated": "Muitos repositórios foram alterados, então alguns não aparecem.",
+    "binary": "Arquivo binário, sem diff de texto.",
+    "patch_truncated": "O diff deste arquivo era grande demais para ser registrado.",
+    "no_content": "Sem alterações de conteúdo (apenas modo ou nome).",
+    "status": {
+      "added": "Adicionado",
+      "modified": "Modificado",
+      "deleted": "Excluído",
+      "renamed": "Renomeado"
+    }
+  },
   "task_failure": {
     "cancelled_by_system": "Cancelada pelo sistema",
     "cancelled_by_actor": "Cancelada por {{name}}",
