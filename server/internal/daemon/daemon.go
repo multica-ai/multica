@@ -517,6 +517,7 @@ type Daemon struct {
 	skillCache *SkillBundleCache
 	warmPool   *agent.WarmSessionPool
 	logger     *slog.Logger
+	taskAwake  taskAwake
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -906,6 +907,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
 		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
 		logger:                      logger,
+		taskAwake:                   newTaskAwake(),
 		terminalReports:             newTerminalReportStore(cfg),
 		terminalReportWakeup:        make(chan struct{}, 1),
 		terminalReportNow:           time.Now,
@@ -9636,6 +9638,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
 	}
+	defer d.taskAwake.acquire(taskLog)()
 	if taskSupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is

@@ -121,6 +121,8 @@ Na demonstração abaixo, uma execução atribuída enquanto o computador está 
 
 Os estados detalhados e as regras de nova tentativa estão em [Execuções](/tasks).
 
+No macOS, o daemon local impede que o sistema entre em repouso por inatividade enquanto houver uma tarefa em execução. O bloqueio termina quando a última tarefa acaba. A tela ainda pode apagar. Fechar a tampa ou selecionar Repouso ainda pode suspender o Mac.
+
 ## Limites de concorrência [#concurrency-limits]
 
 Um daemon executa no máximo 20 execuções ao mesmo tempo por padrão; cada agente, no máximo 6. A concorrência efetiva é o menor dos dois valores.
