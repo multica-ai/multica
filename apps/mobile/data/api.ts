@@ -175,6 +175,12 @@ const MAX_FILE_SIZE = 100 * 1024 * 1024;
  *  reasonable Multica payload size on cellular. */
 const FETCH_TIMEOUT_MS = 30_000;
 
+/** Uploads can be up to 100MB, so they get a longer ceiling than JSON requests.
+ *  uploadFile bypasses the private fetch helper (multipart must set its own
+ *  boundary), and without this it can hang forever when iOS suspends the
+ *  network task. */
+const UPLOAD_TIMEOUT_MS = 180_000;
+
 export class ApiError extends Error {
   readonly status: number;
   readonly body?: unknown;
@@ -1328,7 +1334,7 @@ class ApiClient {
    */
   async uploadFile(
     asset: FileAsset,
-    opts?: { issueId?: string; commentId?: string },
+    opts?: { issueId?: string; commentId?: string; signal?: AbortSignal },
   ): Promise<Attachment> {
     const rid = createRequestId();
     const start = Date.now();
@@ -1357,11 +1363,50 @@ class ApiClient {
 
     console.log(`[api] → POST ${path}`, { rid, filename: asset.name });
 
-    const res = await fetch(`${API_URL}${path}`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
+    // Same manual composition as the private fetch helper: Hermes has neither
+    // AbortSignal.timeout() nor AbortSignal.any().
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      controller.abort(new Error(`upload timed out after ${UPLOAD_TIMEOUT_MS}ms`));
+    }, UPLOAD_TIMEOUT_MS);
+    const callerSignal = opts?.signal;
+    const onCallerAbort = () => controller.abort(callerSignal?.reason);
+    if (callerSignal) {
+      if (callerSignal.aborted) controller.abort(callerSignal.reason);
+      else callerSignal.addEventListener("abort", onCallerAbort);
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}${path}`, {
+        method: "POST",
+        headers,
+        body: formData,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      clearTimeout(timeoutId);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+      if (
+        err instanceof Error &&
+        err.name === "AbortError" &&
+        !callerSignal?.aborted
+      ) {
+        const duration = Date.now() - start;
+        console.warn(`[api] ← TIMEOUT ${path}`, {
+          rid,
+          duration: `${duration}ms`,
+        });
+        throw new ApiError(
+          `Upload timed out after ${UPLOAD_TIMEOUT_MS}ms`,
+          0,
+          undefined,
+        );
+      }
+      throw err;
+    }
+    clearTimeout(timeoutId);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
     const duration = Date.now() - start;
 
     if (!res.ok) {
