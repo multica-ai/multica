@@ -69,6 +69,7 @@
     "bind_runtime": "绑定运行时",
     "edit": "编辑",
     "run_now": "立即运行",
+    "run_once_paused": "试跑一次，定时计划保持暂停。",
     "running": "运行中...",
     "toast_triggered": "已触发自动化",
     "toast_trigger_failed": "触发自动化失败",

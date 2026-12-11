@@ -69,6 +69,7 @@
     "bind_runtime": "繫結執行時",
     "edit": "編輯",
     "run_now": "立即執行",
+    "run_once_paused": "試跑一次，排程保持暫停。",
     "running": "執行中...",
     "toast_triggered": "已觸發自動化",
     "toast_trigger_failed": "觸發自動化失敗",

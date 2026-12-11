@@ -69,6 +69,7 @@
     "bind_runtime": "Bind runtime",
     "edit": "Edit",
     "run_now": "Run now",
+    "run_once_paused": "Run once and keep the schedule paused.",
     "running": "Running...",
     "toast_triggered": "Autopilot triggered",
     "toast_trigger_failed": "Failed to trigger autopilot",

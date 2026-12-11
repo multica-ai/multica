@@ -1191,7 +1191,8 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
             <Button
               size="sm"
               onClick={() => runNow(autopilotId)}
-              disabled={autopilot.status !== "active" || runNowPending}
+              disabled={autopilot.status === "archived" || runNowPending}
+              title={autopilot.status === "paused" ? t(($) => $.detail.run_once_paused) : undefined}
             >
               {runNowPending ? (
                 <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />

@@ -2487,7 +2487,23 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if autopilot.Status != "active" {
+	startedBy := service.ManualRunStartedByMember
+	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
+		startedBy = service.ManualRunStartedByAgent
+	}
+	switch autopilot.Status {
+	case "active":
+	case "paused":
+		if startedBy == service.ManualRunStartedByAgent {
+			writeError(w, http.StatusBadRequest, "autopilot is paused. Ask a member to run it once or resume it.")
+			return
+		}
+		// A trial run must respect the same project archive guard as a resume.
+		if h.projectIsArchived(r.Context(), h.Queries, autopilot.ProjectID, autopilot.WorkspaceID) {
+			writeProjectArchived(w)
+			return
+		}
+	default:
 		writeError(w, http.StatusBadRequest, "autopilot is not active")
 		return
 	}
@@ -2499,10 +2515,6 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	if idempotencyKey == "" {
 		idempotencyKey = service.NewRequestIdempotencyKey()
-	}
-	startedBy := service.ManualRunStartedByMember
-	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
-		startedBy = service.ManualRunStartedByAgent
 	}
 	run, reasonCode, err := h.AutopilotService.DispatchAutopilotManualWithKey(r.Context(), autopilot, pgtype.UUID{}, nil, invokerUserID, idempotencyKey, startedBy)
 	if err != nil {

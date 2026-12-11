@@ -216,16 +216,14 @@ export function useAutopilotCommandGroup(
     if (autopilot.status === "archived" || autopilot.can_write === false) return null;
     const active = autopilot.status === "active";
     const commands: PaletteCommand[] = [];
-    if (active) {
-      commands.push({
-        id: "autopilot-run-now",
-        label: t(($) => $.autopilot.run_now),
-        icon: Play,
-        keywords: ["run", "trigger", "now", "运行", "触发"],
-        run: () => void runNow(autopilot.id),
-        primary: true,
-      });
-    }
+    commands.push({
+      id: "autopilot-run-now",
+      label: t(($) => $.autopilot.run_now),
+      icon: Play,
+      keywords: ["run", "trigger", "now", "运行", "触发"],
+      run: () => void runNow(autopilot.id),
+      primary: true,
+    });
     commands.push({
       id: "autopilot-toggle",
       label: active ? t(($) => $.autopilot.pause) : t(($) => $.autopilot.resume),
