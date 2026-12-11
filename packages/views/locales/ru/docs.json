@@ -13,11 +13,7 @@
     "history": "История",
     "more": "Ещё",
     "copy_link": "Копировать ссылку",
-    "open_folder": "Открыть папку",
-    "new_workspace_doc": "Новый документ пространства",
-    "new_workspace_folder": "Новая папка пространства",
-    "new_private_doc": "Новый личный документ",
-    "new_private_folder": "Новая личная папка"
+    "open_folder": "Открыть папку"
   },
   "errors": {
     "move": "Не удалось переместить элемент",
@@ -62,8 +58,7 @@
     "section_workspace": "Пространство",
     "section_private": "Только я",
     "private_empty": "Личные документы, видимые только вам",
-    "new_workspace_doc": "Новый документ пространства",
-    "new_private_doc": "Новый личный документ"
+    "new_in_section": "Создать в «{{section}}»"
   },
   "editor": {
     "placeholder": "Введите текст или / для списка команд...",

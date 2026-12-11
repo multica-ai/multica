@@ -13,11 +13,7 @@
     "history": "履歴",
     "more": "その他",
     "copy_link": "リンクをコピー",
-    "open_folder": "フォルダーを開く",
-    "new_workspace_doc": "ワークスペースドキュメントを作成",
-    "new_workspace_folder": "ワークスペースフォルダを作成",
-    "new_private_doc": "個人ドキュメントを作成",
-    "new_private_folder": "個人フォルダを作成"
+    "open_folder": "フォルダーを開く"
   },
   "errors": {
     "move": "項目を移動できませんでした",
@@ -62,8 +58,7 @@
     "section_workspace": "ワークスペース",
     "section_private": "自分のみ",
     "private_empty": "自分だけが見られる非公開ドキュメント",
-    "new_workspace_doc": "ワークスペースドキュメントを作成",
-    "new_private_doc": "個人ドキュメントを作成"
+    "new_in_section": "「{{section}}」に新規作成"
   },
   "editor": {
     "placeholder": "入力するか / でコマンド...",

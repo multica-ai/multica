@@ -13,11 +13,7 @@
     "history": "기록",
     "more": "더 보기",
     "copy_link": "링크 복사",
-    "open_folder": "폴더 열기",
-    "new_workspace_doc": "워크스페이스 문서 만들기",
-    "new_workspace_folder": "워크스페이스 폴더 만들기",
-    "new_private_doc": "개인 문서 만들기",
-    "new_private_folder": "개인 폴더 만들기"
+    "open_folder": "폴더 열기"
   },
   "errors": {
     "move": "항목을 이동할 수 없습니다",
@@ -62,8 +58,7 @@
     "section_workspace": "워크스페이스",
     "section_private": "나만 보기",
     "private_empty": "나만 볼 수 있는 개인 문서",
-    "new_workspace_doc": "워크스페이스 문서 만들기",
-    "new_private_doc": "개인 문서 만들기"
+    "new_in_section": "'{{section}}'에 새로 만들기"
   },
   "editor": {
     "placeholder": "입력하거나 /로 명령어...",
