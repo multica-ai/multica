@@ -496,6 +496,13 @@ func (h *Hub) NotifyTaskSupplementAvailable(runtimeID, taskID string) {
 	h.notifyTask(protocol.EventDaemonTaskSupplementAvailable, runtimeID, taskID, "")
 }
 
+// NotifyTaskTerminal tells the daemon that owns runtimeID that taskID reached a
+// terminal state, so its cancellation watcher re-checks now instead of on its
+// next safety poll.
+func (h *Hub) NotifyTaskTerminal(runtimeID, taskID string) {
+	h.notifyTask(protocol.EventDaemonTaskTerminal, runtimeID, taskID, "")
+}
+
 // NotifyRuntimeProfilesChanged asks connected daemons in workspaceID to pull
 // runtime profiles after a create, update, disable, or delete.
 func (h *Hub) NotifyRuntimeProfilesChanged(workspaceID, profileID string) {
@@ -525,7 +532,7 @@ func (h *Hub) NotifyRuntimeGone(runtimeID string) {
 }
 
 func (h *Hub) notifyTask(eventType, runtimeID, taskID, eventID string) {
-	if h == nil || runtimeID == "" || (eventType == protocol.EventDaemonTaskSupplementAvailable && taskID == "") {
+	if h == nil || runtimeID == "" || (taskWakeupNeedsTaskID(eventType) && taskID == "") {
 		return
 	}
 	data, err := taskWakeupFrame(eventType, runtimeID, taskID)
@@ -657,9 +664,9 @@ func (h *Hub) DeliverDaemonRuntime(scopeID string, frame []byte, eventID string)
 		M.WakeupReceivedTotal.Add(1)
 	}
 	switch msg.Type {
-	case protocol.EventDaemonTaskAvailable, protocol.EventDaemonTaskSupplementAvailable:
+	case protocol.EventDaemonTaskAvailable, protocol.EventDaemonTaskSupplementAvailable, protocol.EventDaemonTaskTerminal:
 		var payload protocol.TaskAvailablePayload
-		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.RuntimeID == "" || (msg.Type == protocol.EventDaemonTaskSupplementAvailable && payload.TaskID == "") {
+		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.RuntimeID == "" || (taskWakeupNeedsTaskID(msg.Type) && payload.TaskID == "") {
 			slog.Debug("daemon websocket relay: invalid task wakeup payload", "type", msg.Type, "error", err, "scope_id", scopeID, "event_id", eventID)
 			M.WakeupDeliveredMiss.Add(1)
 			return
@@ -804,6 +811,13 @@ func (h *Hub) notifyUserFrame(userID string, data []byte, eventID string) (deliv
 		M.SlowEvictionsTotal.Add(int64(len(slow)))
 	}
 	return delivered, deduped
+}
+
+// taskWakeupNeedsTaskID reports whether a task-scoped hint is meaningless
+// without its task ID. Only daemon:task_available may omit it (a runtime-wide
+// "work may be claimable" nudge).
+func taskWakeupNeedsTaskID(eventType string) bool {
+	return eventType == protocol.EventDaemonTaskSupplementAvailable || eventType == protocol.EventDaemonTaskTerminal
 }
 
 func taskWakeupFrame(eventType, runtimeID, taskID string) ([]byte, error) {
