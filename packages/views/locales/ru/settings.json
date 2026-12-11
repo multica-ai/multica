@@ -1611,6 +1611,7 @@
       "banner_title": "Обновление готово",
       "banner_body": "Версия v{{version}} будет применена при следующем запуске.",
       "banner_changelog": "История изменений",
+      "banner_later": "Позже",
       "banner_restart": "Перезапустить сейчас"
     },
     "daemon": {
