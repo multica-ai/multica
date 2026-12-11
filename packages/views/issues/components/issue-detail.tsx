@@ -70,7 +70,7 @@ import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { COMPOSER_DOCK_GAP, ComposerDock, JumpToLatestButton } from "./composer-dock";
+import { ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -919,15 +919,16 @@ function SubIssueDisplayPopover({
 /** The Inbox page, hosting this detail for the notification it has open. */
 export interface IssueDetailInboxHost {
   /**
-   * The notification's group, floating over the end of the timeline, given
-   * the issue's own actions to keep in it.
+   * The notification's header actions (Snooze, Archive / Undo, Next /
+   * Restore), rendered inline in `BreadcrumbHeader`. Receives `openMoreMenu`
+   * so shortcuts needing a scope choice (`⇧E`) can open the header's unified
+   * `⋯` menu, and `guest` so guests' standalone menu owns `⇧E`.
    */
-  bar: (issueActions: ReactNode) => ReactNode;
-  /**
-   * Turned off in Settings: `bar` still mounts, unseen, for its shortcuts, so
-   * the header carries the issue's actions instead.
-   */
-  barHidden?: boolean;
+  bar: (controls?: { openMoreMenu?: () => void; guest?: boolean }) => ReactNode;
+  /** Notification items prepended to the header's unified `⋯` menu. */
+  menuItems?: () => ReactNode;
+  /** Standalone notification `⋯` menu for guests (who have no issue menu). */
+  guestMoreMenu?: () => ReactNode;
   /** The open notification, so a cold load shows its identifier at once. */
   item?: InboxItem;
 }
@@ -937,9 +938,9 @@ interface IssueDetailProps {
   onDelete?: () => void;
   /**
    * Set on the Inbox page: the breadcrumb is the issue alone (the Inbox's
-   * list is beside it, or a phone's back control names it), the
-   * notification's group floats above the composer, and the header offers
-   * the issue's own page.
+   * list is beside it, or a phone's back control names it), the notification's
+   * actions live inline in the header, and the header offers the issue's own
+   * page.
    */
   inbox?: IssueDetailInboxHost;
   defaultSidebarOpen?: boolean;
@@ -2283,11 +2284,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const scrollEnd = () => {
       if (cancelled) return;
       const composer = composerRef.current;
-      // The Inbox's group floats above the composer and covers the row too.
-      const group = composer?.parentElement?.querySelector("[data-inbox-bar]");
-      const offset =
-        (composer?.getBoundingClientRect().height ?? 0) +
-        (group ? group.getBoundingClientRect().height + COMPOSER_DOCK_GAP : 0);
+      const offset = composer?.getBoundingClientRect().height ?? 0;
       virtuosoRef.current?.scrollToIndex({ index, align: "end", offset });
     };
     const container = scrollContainerElRef.current;
@@ -3945,16 +3942,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // What the header names the issue: the identifier only in a peek, where the
   // title is right below it; identifier and title on the page.
   const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
-  const inboxIssueActions = guest ? undefined : (
-    <InboxIssueActions
-      issue={issue}
-      onUpdate={handleUpdateField}
-      onMarkDuplicate={actions.openMarkDuplicate}
-      isDuplicate={isDuplicateIssue(issue)}
-    />
-  );
-  const inboxBar = inbox?.bar(inbox.barHidden ? undefined : inboxIssueActions);
-  const inboxBarShown = !!inboxBar && !inbox?.barHidden;
+  const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
+  const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -3965,7 +3954,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !guest && (!inbox || inbox.barHidden) && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !guest && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -4034,22 +4023,34 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             )}
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
-                stay one click away. The Inbox's floating group already
-                carries them unless Settings hides it, and the peek shows
-                them as pills under the title. */}
+                stay one click away — on both the issue page and Inbox. */}
             {showHeaderIssueActions && (
               <div
                 data-testid="issue-header-actions"
                 className="flex min-w-0 items-center gap-0.5 after:ml-1 after:h-4 after:w-px after:bg-border"
               >
-                <IssueBarActions
-                  issue={issue}
-                  onUpdate={handleUpdateField}
-                  onMarkDuplicate={actions.openMarkDuplicate}
-                  isDuplicate={isDuplicateIssue(issue)}
-                  container="issue-header"
-                  side="bottom"
-                />
+                {inbox ? (
+                  <InboxIssueActions
+                    issue={issue}
+                    onUpdate={handleUpdateField}
+                    onMarkDuplicate={actions.openMarkDuplicate}
+                    isDuplicate={isDuplicateIssue(issue)}
+                  />
+                ) : (
+                  <IssueBarActions
+                    issue={issue}
+                    onUpdate={handleUpdateField}
+                    onMarkDuplicate={actions.openMarkDuplicate}
+                    isDuplicate={isDuplicateIssue(issue)}
+                    container="issue-header"
+                    side="bottom"
+                  />
+                )}
+              </div>
+            )}
+            {inboxBar && (
+              <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
+                {inboxBar}
               </div>
             )}
             {inbox && (
@@ -4063,26 +4064,31 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <ArrowUpRight />
               </IconButton>
             )}
-            {!guest && <IssueDetailActionsDropdown
-              issue={issue}
-              locateInSidebar={!isPeek}
-              align="end"
-              // When a parent passes `onDelete`, we detect deletion via effect
-              // above and skip navigation. Otherwise the modal takes us back
-              // to the list we came from, falling back to all issues.
-              onDeletedFallbackPath={onDelete ? undefined : paths.issues()}
-              archivedInboxItemId={archivedInboxItemId}
-              rowMenu={pageMenu.rowMenu}
-              trigger={
-                <IconButton
-                  label={tCommon(($) => $.more_actions)}
-                  tooltipSide="bottom"
-                  className="text-muted-foreground"
-                >
-                  <MoreHorizontal />
-                </IconButton>
-              }
-            />}
+            {!guest ? (
+              <IssueDetailActionsDropdown
+                issue={issue}
+                locateInSidebar={!isPeek}
+                align="end"
+                // When a parent passes `onDelete`, we detect deletion via effect
+                // above and skip navigation. Otherwise the modal takes us back
+                // to the list we came from, falling back to all issues.
+                onDeletedFallbackPath={onDelete ? undefined : paths.issues()}
+                archivedInboxItemId={archivedInboxItemId}
+                rowMenu={pageMenu.rowMenu}
+                leadingItems={inbox?.menuItems?.()}
+                trigger={
+                  <IconButton
+                    label={tCommon(($) => $.more_actions)}
+                    tooltipSide="bottom"
+                    className="text-muted-foreground"
+                  >
+                    <MoreHorizontal />
+                  </IconButton>
+                }
+              />
+            ) : (
+              inbox?.guestMoreMenu?.()
+            )}
             {isPeek ? (
               trailingActions
             ) : (
@@ -4858,28 +4864,24 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               card at the end of the scroll too — any padding left under a
               sticky box lifts it off its pinned spot over the last stretch
               of scroll. */}
-          {/* The composer dock: the Inbox's group and "Jump to latest"
-              (MUL-8324, MUL-8951) float just above the composer's top edge.
-              With the sticky composer the dock rides the composer itself;
-              without it, it rides a zero-height sticky anchor just above the
-              composer, which holds it off the viewport bottom (clear of a
-              phone's chat launcher) until the composer scrolls in. Either way
-              the Inbox's group gets its own room at the end of the timeline
-              (the anchor's or the composer's margin), so it never covers the
-              last comment for good. */}
+          {/* The composer dock: "Jump to latest" (MUL-8324, MUL-8951) floats
+              at the right edge just above the composer's top edge. With the
+              sticky composer it rides the composer itself; without it, it rides
+              a zero-height sticky anchor just above the composer, clear of a
+              phone's chat launcher. */}
           <IssueAppRequests issueId={id} highlightId={highlightAppRequestId} highlightToken={highlightRequestToken} />
           {stickyComposer ? (
             <div aria-hidden className="grow" />
           ) : (
-            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBarShown && "mt-14")}>
-              <ComposerDock className="bottom-0" inboxBar={inboxBar} jump={jumpToLatestButton} />
+            <div className="sticky bottom-6 z-10 h-0 max-md:above-chat-launcher">
+              <ComposerDock className="bottom-0" jump={jumpToLatestButton} />
             </div>
           )}
           <div
             ref={composerRef}
             data-comment-images={commentImageLayout}
             className={cn(
-              !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
+              "mt-4",
               stickyComposer &&
                 "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
               // Mirrors the column's bottom padding; the composer is never sticky below `md`.
@@ -4892,7 +4894,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" inboxBar={inboxBar} jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
             )}
             {!landingChromeHeld && (
               <CommentInput

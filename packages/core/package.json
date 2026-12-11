@@ -79,7 +79,6 @@
     "./inbox/retry": "./inbox/retry.ts",
     "./inbox/mutations": "./inbox/mutations.ts",
     "./inbox/filter-store": "./inbox/filter-store.ts",
-    "./inbox/bar-store": "./inbox/bar-store.ts",
     "./inbox/selection-store": "./inbox/selection-store.ts",
     "./inbox/open-row": "./inbox/open-row.ts",
     "./inbox/auto-archive": "./inbox/auto-archive.ts",

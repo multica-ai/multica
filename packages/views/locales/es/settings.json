@@ -181,11 +181,6 @@
       "hint": "Contrae los comentarios largos anteriores para mantener la línea de tiempo legible. El último comentario, los fijados y el comentario enlazado permanecen expandidos."
     },
     "comments_title": "Comentarios",
-    "inbox_title": "Bandeja de entrada",
-    "inbox_bar": {
-      "title": "Barra de acciones",
-      "hint": "Muestra estado, asignado, posponer y archivar bajo una tarea abierta en la bandeja de entrada. Si se desactiva, el estado y el asignado pasan al encabezado y los atajos siguen funcionando."
-    },
     "issue_fields": {
       "field": "Campo",
       "manual": "Creación manual",
