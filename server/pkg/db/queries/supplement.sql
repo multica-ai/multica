@@ -59,7 +59,7 @@ WITH locked_task AS MATERIALIZED (
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     FROM locked_task t
     WHERE i.id = t.issue_id AND i.workspace_id = @workspace_id
-    RETURNING i.id, i.workspace_id, i.revision
+    RETURNING i.id, i.workspace_id, i.revision, i.updated_at, i.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (
         issue_id, workspace_id, author_type, author_id, content, type, parent_id
@@ -82,6 +82,7 @@ WITH locked_task AS MATERIALIZED (
     RETURNING *
 )
 SELECT c.*, i.revision AS issue_revision,
+       i.updated_at AS issue_updated_at, i.last_activity_at AS issue_last_activity_at,
        s.task_id AS supplement_task_id, s.status AS supplement_status,
        s.failure_reason AS supplement_failure_reason,
        s.delivered_at AS supplement_delivered_at

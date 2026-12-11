@@ -240,6 +240,79 @@ func TestCommentMutationEventsCarryIssueRevision(t *testing.T) {
 	}
 }
 
+// A comment write changes only revision, updated_at and last_activity_at on
+// its issue, and its event carries all three. A client holding the issue one
+// revision behind writes them into its cache instead of refetching the issue
+// (MUL-11004), so each event must carry exactly what GET /api/issues/{id}
+// returns right after the write.
+func TestCommentEventsCarryIssueTouchMatchingIssueRead(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := dbfx.Issue(t, "comment event issue touch")
+
+	h := *testHandler
+	h.Bus = events.New()
+	var published []events.Event
+	for _, eventType := range []string{protocol.EventCommentCreated, protocol.EventCommentUpdated, protocol.EventCommentDeleted} {
+		h.Bus.Subscribe(eventType, func(event events.Event) {
+			published = append(published, event)
+		})
+	}
+
+	assertTouch := func(step, wantType string) {
+		t.Helper()
+		if len(published) == 0 || published[len(published)-1].Type != wantType {
+			t.Fatalf("%s: last published event = %+v, want %s", step, published, wantType)
+		}
+		payload, _ := published[len(published)-1].Payload.(map[string]any)
+		var issue IssueResponse
+		testutil.Call(t, h.GetIssue, withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID, nil), "id", issueID)).
+			Want(http.StatusOK).JSON(&issue)
+		if issue.LastActivityAt == nil {
+			t.Fatalf("%s: issue read has no last_activity_at", step)
+		}
+		if payload["issue_revision"] != issue.Revision ||
+			payload["issue_updated_at"] != issue.UpdatedAt ||
+			payload["issue_last_activity_at"] != *issue.LastActivityAt {
+			t.Fatalf("%s: event touch = (%v, %v, %v), issue read = (%d, %s, %s)", step,
+				payload["issue_revision"], payload["issue_updated_at"], payload["issue_last_activity_at"],
+				issue.Revision, issue.UpdatedAt, *issue.LastActivityAt)
+		}
+	}
+
+	create := httptest.NewRecorder()
+	h.CreateComment(create, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+		"content": "before",
+	}), "id", issueID))
+	if create.Code != http.StatusCreated {
+		t.Fatalf("CreateComment = %d: %s", create.Code, create.Body.String())
+	}
+	var created CommentResponse
+	if err := json.NewDecoder(create.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	assertTouch("create", protocol.EventCommentCreated)
+
+	// Second-precision updated_at would hide a clock that failed to move.
+	time.Sleep(1100 * time.Millisecond)
+	update := httptest.NewRecorder()
+	h.UpdateComment(update, withURLParam(newRequest(http.MethodPut, "/api/comments/"+created.ID, map[string]any{
+		"content": "after",
+	}), "commentId", created.ID))
+	if update.Code != http.StatusOK {
+		t.Fatalf("UpdateComment = %d: %s", update.Code, update.Body.String())
+	}
+	assertTouch("update", protocol.EventCommentUpdated)
+
+	deleted := httptest.NewRecorder()
+	h.DeleteComment(deleted, withURLParam(newRequest(http.MethodDelete, "/api/comments/"+created.ID, nil), "commentId", created.ID))
+	if deleted.Code != http.StatusNoContent {
+		t.Fatalf("DeleteComment = %d: %s", deleted.Code, deleted.Body.String())
+	}
+	assertTouch("delete", protocol.EventCommentDeleted)
+}
+
 // A conditional update that loses after waiting for the comment row must not
 // advance the parent issue. The old sibling CTEs could run the issue UPDATE
 // from a stale target snapshot even when the comment UPDATE later matched no
