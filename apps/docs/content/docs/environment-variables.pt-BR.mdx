@@ -88,6 +88,14 @@ Quando o frontend e a API rodam em hosts diferentes e o navegador fala diretamen
 Implantações self-hosted precisam definir `FRONTEND_ORIGIN`. Sem ela, links de convite, atributos de segurança de cookies e verificações de origem WebSocket podem divergir do seu domínio real.
 </Callout>
 
+## Importação de skills de registros
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_SKILL_REGISTRY_HOSTS` | vazio | Nomes de host exatos de registros (com `:port` opcional), separados por vírgula, permitidos como fontes adicionais compatíveis com ClawHub para importar e atualizar skills, por exemplo `registry.example.com`. Opcionalmente, defina uma origem de API por host: `registry.example.com=http://registry.example.com`. Defina no processo da API. |
+
+A importação por URL aceita `https://registry.example.com/skill`, `https://registry.example.com/owner/skill` ou uma URL web do registro como `https://registry.example.com/space/team/skill`. A URL web corresponde ao slug canônico `team--skill`; `/space/global/skill` corresponde a `skill`. A URL colada originalmente continua sendo a fonte de atualização. Sem uma origem de API definida, as requisições usam o esquema da URL: HTTPS é o padrão quando omitido, e HTTP exige digitar `http://` explicitamente (apenas para registros confiáveis em rede privada). Uma origem definida é usada para a descoberta e as chamadas de API, inclusive para verificar que redirecionamentos permanecem na mesma origem; use HTTP apenas em uma rede privada confiável. O servidor consulta `/.well-known/clawhub.json` em busca de um `apiBase` relativo e usa `/api/v1` se a descoberta falhar. Se um registro não permitir ler arquivos um a um, ele pode servir `/download?slug=...` como arquivo ZIP; os redirecionamentos precisam permanecer na origem de API selecionada. As importações existentes do ClawHub, do Skills.sh e do GitHub não mudam. Liste apenas hosts de registro confiáveis: importar uma skill executa as instruções dela nos fluxos de trabalho dos agentes.
+
 ## E-mail e login
 
 ### Resend
