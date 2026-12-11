@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, Check, Cloud, Minus, Server } from "@multica/ui/icons";
+import { Bot, Check, Minus, Server } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale } from "../i18n";
 import type { PricingCell, PricingDict, PricingPlanId } from "../i18n/types";
@@ -36,14 +36,6 @@ function usd(amount: number) {
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
-}
-
-function SoonBadge({ label }: { label: string }) {
-  return (
-    <span className="ml-1.5 inline-flex h-5 items-center rounded-full border border-site-line px-1.5 font-site-mono text-[0.625rem] leading-none tracking-wider text-site-muted uppercase">
-      {label}
-    </span>
-  );
 }
 
 function LaunchOffer({ t, date }: { t: PricingDict; date: string }) {
@@ -153,10 +145,7 @@ function PlanCard({ id, t, period }: { id: PricingPlanId; t: PricingDict; period
         {plan.features.map((feature) => (
           <li key={feature.label} className="flex items-start gap-2.5 text-site-small text-site-ink-secondary">
             <Check className="mt-0.5 size-4 shrink-0 text-site-ink" aria-hidden />
-            <span>
-              {feature.label}
-              {feature.soon ? <SoonBadge label={t.soon} /> : null}
-            </span>
+            <span>{feature.label}</span>
           </li>
         ))}
       </ul>
@@ -199,7 +188,6 @@ function ComparisonTable({ t }: { t: PricingDict }) {
               <tr key={row.label} className="border-b border-site-rule">
                 <th scope="row" className="py-3 text-site-small font-normal text-site-ink">
                   {row.label}
-                  {row.soon ? <SoonBadge label={t.soon} /> : null}
                   {row.hint ? <span className="block text-site-small text-site-faint">{row.hint}</span> : null}
                 </th>
                 {row.cells.map((cell, index) => (
@@ -245,31 +233,21 @@ export function PricingPage() {
             ))}
           </div>
 
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <div className="flex items-start gap-4 rounded-site-card border border-site-line bg-site-sunken p-6">
-              <Cloud className="mt-0.5 size-5 shrink-0 text-site-ink" aria-hidden />
-              <div>
-                <p className="text-site-body text-site-ink">
-                  {t.cloudCredits.title}
-                  <SoonBadge label={t.soon} />
-                </p>
-                <p className="mt-1.5 text-site-small text-site-muted text-pretty">{t.cloudCredits.body}</p>
-              </div>
-            </div>
-            <div className="flex items-start gap-4 rounded-site-card border border-site-line bg-site-sunken p-6">
+          <div className="mt-4 flex flex-col justify-between gap-4 rounded-site-card border border-site-line bg-site-sunken p-6 md:flex-row md:items-center">
+            <div className="flex items-start gap-4">
               <Server className="mt-0.5 size-5 shrink-0 text-site-ink" aria-hidden />
               <div>
                 <p className="text-site-body text-site-ink">{t.selfHost.title}</p>
-                <p className="mt-1.5 text-site-small text-site-muted text-pretty">{t.selfHost.body}</p>
-                <div className="mt-4 flex gap-2">
-                  <ActionLink href="/contact-sales" tone="secondary">
-                    {t.selfHost.contactSales}
-                  </ActionLink>
-                  <ActionLink href="/licensing" tone="ghost">
-                    {t.selfHost.licensing}
-                  </ActionLink>
-                </div>
+                <p className="mt-1.5 max-w-[42rem] text-site-small text-site-muted text-pretty">{t.selfHost.body}</p>
               </div>
+            </div>
+            <div className="flex shrink-0 gap-2 md:pl-4">
+              <ActionLink href="/contact-sales" tone="secondary">
+                {t.selfHost.contactSales}
+              </ActionLink>
+              <ActionLink href="/licensing" tone="ghost">
+                {t.selfHost.licensing}
+              </ActionLink>
             </div>
           </div>
         </Container>

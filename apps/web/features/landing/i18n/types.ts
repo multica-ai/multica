@@ -256,7 +256,6 @@ export type PricingDict = {
   launchOffer: { badge: string; text: string };
   billing: { label: string; yearly: string; monthly: string; save: string };
   recommended: string;
-  soon: string;
   included: string;
   notIncluded: string;
   yearlyNote: string;
@@ -272,18 +271,17 @@ export type PricingDict = {
       ctaNote: string;
       ctaNoteLink?: string;
       includes: string;
-      features: { label: string; soon?: boolean }[];
+      features: { label: string }[];
     }
   >;
   customPrice: string;
-  cloudCredits: { title: string; body: string };
   selfHost: { title: string; body: string; contactSales: string; licensing: string };
   compare: {
     title: string;
     lead: string;
     groups: {
       title: string;
-      rows: { label: string; hint?: string; soon?: boolean; cells: [PricingCell, PricingCell, PricingCell, PricingCell] }[];
+      rows: { label: string; hint?: string; cells: [PricingCell, PricingCell, PricingCell, PricingCell] }[];
     }[];
   };
   faq: { title: string; items: { question: string; answer: string }[] };
