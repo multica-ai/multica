@@ -106,8 +106,8 @@ Clients that support `@`-mentions or resource browsing can read Multica entities
 
 ## Connected clients and audit log
 
-- **Connected clients**: **Settings → Multica MCP → Connect** lists both OAuth 2.1 grants and MCP static tokens in one place. Clicking **Disconnect** immediately revokes the grant and all associated access and refresh tokens.
-- **Audit log**: **Settings → Multica MCP → Audit log** records external MCP tool calls and resource reads for the last 30 days. Every member can inspect their own invocations; workspace **Owners** and **Admins** can switch to the **Workspace** scope and filter by client or status (`ok`, `scope_denied`, `error`). Click any row to view diagnostic metadata; request payloads, response bodies, and credentials are never stored.
+- **Connected clients**: **Settings → Multica MCP → Connections** lists both OAuth 2.1 grants and MCP static tokens in one place. Clicking **Disconnect** immediately revokes the grant and all associated access and refresh tokens.
+- **Audit log**: **Settings → Multica MCP → Logs** records external MCP tool calls and resource reads for the last 30 days. Every member can inspect their own invocations and filter by **All**, **Writes**, or **Failed** (covering both `denied` and `error` outcomes) and by client; workspace **Owners** and **Admins** can also switch between **Mine** and **Workspace** scopes. Click any row to view diagnostic metadata and short summaries (such as titles or comment excerpts); full request payloads, response bodies, and credentials are never stored. Comments posted through `add_comment` also display a `via MCP` (or `via MCP · <client>`) badge in the issue timeline, linking the comment's non-guest author directly to the matching log entry.
 
 ## Next steps
 

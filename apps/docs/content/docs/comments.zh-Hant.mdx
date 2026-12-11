@@ -18,6 +18,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 回覆某條評論會形成一條討論。回覆可以繼續巢狀，但都歸在同一條頂層討論下。
 
+透過 [Multica MCP](/multica-mcp) 由外部用戶端寫入的評論會在時間軸顯示 `via MCP`（或 `via MCP · <client>`）標記。所有檢視者都能看到來源標記與懸停提示；評論作者本人（非訪客）點擊該標記可直接跳轉至 **設定 → Multica MCP → 呼叫日誌** 中對應的日誌項目。
+
 任務裡有兩條以上討論時，Web 和 Desktop 的任務詳情頁右側會出現一列刻度：長刻度是一條討論，短刻度是一條回覆。滑鼠移上去會展開所有討論的提綱，點任意一項跳到對應評論，摺疊起來的已解決討論也能直接跳進去。
 
 ## 閱讀長評論

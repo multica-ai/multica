@@ -42,7 +42,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 如果目标子目录中已有其他仓库或残留文件，导致检出时报告路径冲突，请在同一任务工作目录内换一个目录运行 `multica repo checkout`。确认原目录中是否有需要保留的工作成果之前，请保留原目录。
 
-对于大型 monorepo，可以可选配置 Git cone 模式稀疏检出（`sparse_paths`），让 worktree 只检出指定的仓库内相对目录（及根目录文件）。通过 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清空）设置工作区默认值，通过 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清空）设置项目级覆盖，或在单次检出时使用 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。优先级为：`--no-sparse` > CLI `--sparse-paths` > 项目 `github_repo.sparse_paths` > 工作区 `repos[].sparse_paths` > 全量检出。复用保留的检出目录时不会缩小其稀疏范围，智能体可按需运行 `git -C <path> sparse-checkout add <dir>` 扩展目录。
+对于大型 monorepo，可以可选配置 Git cone 模式稀疏检出（`sparse_paths`），让 worktree 只检出指定的仓库内相对目录（及根目录文件）。通过 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清空）设置工作区默认值，通过 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清空）设置项目级覆盖，或在单次检出时使用 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。优先级为：`--no-sparse` > CLI `--sparse-paths` > 项目 `github_repo.sparse_paths` > 工作区 `repos[].sparse_paths` > 全量检出。`--no-sparse` 仅对全新检出生效（例如任务中首次检出，或配合会丢弃未提交改动的 `--fresh`）；复用保留的检出目录时会维持其当前稀疏范围。智能体可在不丢弃改动的前提下按需运行 `git -C <path> sparse-checkout add <dir>` 扩展目录，或运行 `git -C <path> sparse-checkout disable` 展开完整仓库。
 
 ## 添加本地目录
 
