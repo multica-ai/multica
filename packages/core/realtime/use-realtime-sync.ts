@@ -1247,13 +1247,21 @@ export function useRealtimeSync(
     // subtree projection (a parent's log including sub-issues) refetches only
     // when it already lists a changed run. A queued run can be new to any of
     // them (a promoted deferred run is queued again), so it, like an event
-    // without a task id, still refetches them all (null).
-    const subtreeChanges = new Map<string, Set<string> | null>();
-    const noteRunChange = (issueId: string, taskId: string | null, newRun: boolean) => {
+    // without a task id, still refetches them all (null). A request in flight
+    // may have started before the run was queued and land without its new
+    // status, so a lifecycle change restarts it too; usage only moves a cost.
+    const subtreeChanges = new Map<string, { taskIds: Set<string>; lifecycle: boolean } | null>();
+    const noteRunChange = (issueId: string, taskId: string | null, type: string) => {
       const changed = subtreeChanges.get(issueId);
-      if (!taskId || newRun) subtreeChanges.set(issueId, null);
-      else if (changed) changed.add(taskId);
-      else if (changed === undefined) subtreeChanges.set(issueId, new Set([taskId]));
+      if (changed === null) return;
+      if (!taskId || type === "task:queued") {
+        subtreeChanges.set(issueId, null);
+        return;
+      }
+      const next = changed ?? { taskIds: new Set<string>(), lifecycle: false };
+      next.taskIds.add(taskId);
+      next.lifecycle ||= type !== "task:usage";
+      subtreeChanges.set(issueId, next);
     };
     const refreshIssueRuns = (issueId: string | null) => {
       debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
@@ -1263,7 +1271,11 @@ export function useRealtimeSync(
           subtreeChanges.delete(issueId);
           qc.invalidateQueries({
             queryKey: issueKeys.tasksAll(),
-            predicate: (q) => q.queryKey[3] === "subtree" && (!changed || listsAnyTask(q.state.data, changed)),
+            predicate: (q) => q.queryKey[3] === "subtree" && (
+              !changed ||
+              listsAnyTask(q.state.data, changed.taskIds) ||
+              (changed.lifecycle && q.state.fetchStatus === "fetching")
+            ),
           });
         }
         qc.invalidateQueries({ queryKey: issueId ? issueKeys.usage(issueId) : issueKeys.usageAll() });
@@ -1350,7 +1362,7 @@ export function useRealtimeSync(
             msg.type === "task:completed" ||
             msg.type === "task:failed" ||
             msg.type === "task:cancelled";
-          if (issueId) noteRunChange(issueId, taskId, msg.type === "task:queued");
+          if (issueId) noteRunChange(issueId, taskId, msg.type);
           if (msg.type === "task:usage") {
             refreshIssueRunsForUsage(issueId);
           } else {

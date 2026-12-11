@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -169,14 +169,57 @@ describe("useRealtimeSync — issue run refresh scope and rate (MUL-11005)", () 
     expect(invalidated(issueKeys.subtreeTasks("elsewhere"))).toBe(true);
   });
 
-  it("merges runs from events coalesced into one refresh", () => {
+  it("merges an issue's runs from events coalesced into one refresh", () => {
     seedSubtrees();
-    emit("task:running", { task_id: "run-9", issue_id: "other" });
+    qc.setQueryData(issueKeys.subtreeTasks("elsewhere"), [{ id: "run-2", issue_id: "child" }]);
+    emit("task:running", { task_id: "run-2", issue_id: "child" });
     emit("task:running", { task_id: "run-1", issue_id: "child" });
     vi.advanceTimersByTime(100);
 
     expect(invalidated(issueKeys.subtreeTasks("parent"))).toBe(true);
     expect(invalidated(issueKeys.subtreeTasks("elsewhere"))).toBe(true);
+  });
+
+  // The subtree request started by task:queued can still be in flight when the
+  // run is claimed; it was answered before the claim, so it must be restarted.
+  function observeSlowSubtree() {
+    const server = { status: "queued" };
+    const queryFn = vi.fn(async () => {
+      const status = server.status;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return [{ id: "run-1", issue_id: "child", status: "completed" }, { id: "run-2", issue_id: "child", status }];
+    });
+    qc.setQueryData(issueKeys.subtreeTasks("parent"), [{ id: "run-1", issue_id: "child", status: "completed" }]);
+    const observer = new QueryObserver(qc, { queryKey: issueKeys.subtreeTasks("parent"), queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+    return { server, queryFn, observer, unsubscribe };
+  }
+
+  it("restarts an in-flight subtree request for a lifecycle change of a run it does not list yet", async () => {
+    const { server, queryFn, observer, unsubscribe } = observeSlowSubtree();
+    emit("task:queued", { task_id: "run-2", issue_id: "child" });
+    await vi.advanceTimersByTimeAsync(110);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+
+    server.status = "failed";
+    emit("task:failed", { task_id: "run-2", issue_id: "child" });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(observer.getCurrentResult().data?.find((task) => task.id === "run-2")?.status).toBe("failed");
+    unsubscribe();
+  });
+
+  it("does not restart an in-flight subtree request for a usage report of a run it does not list", async () => {
+    const { queryFn, unsubscribe } = observeSlowSubtree();
+    emit("task:queued", { task_id: "run-2", issue_id: "child" });
+    await vi.advanceTimersByTimeAsync(110);
+
+    emit("task:usage", { task_id: "run-3", issue_id: "child" });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 
   function issueRunRefreshes(issueId: string) {
