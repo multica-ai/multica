@@ -674,10 +674,9 @@ function SubIssueRow({
           selected && "bg-accent/30",
         )}
       >
-        {/* Priority ⇄ checkbox slot, mirroring the main list rows: the
-            priority icon yields to the selection checkbox on hover/focus.
-            Opacity (not display) swap keeps the checkbox keyboard-tabbable. */}
-        <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+        {/* Priority yields on row hover or checkbox keyboard focus.
+            Opacity (not display) keeps the checkbox keyboard-tabbable. */}
+        <div className="group/selection relative flex h-4 w-4 shrink-0 items-center justify-center">
           {rowProps.priority && (
             <PriorityIcon
               priority={child.priority}
@@ -685,7 +684,7 @@ function SubIssueRow({
                 "transition-opacity",
                 selected
                   ? "opacity-0"
-                  : "group-hover/row:opacity-0 group-focus-within/row:opacity-0",
+                  : "group-hover/row:opacity-0 group-has-[:focus-visible]/selection:opacity-0",
               )}
             />
           )}
