@@ -61,6 +61,7 @@
     "download_failed": "Não foi possível obter um link de download. Tente novamente em instantes.",
     "preparing_download": "Preparando arquivo...",
     "download_ready": "{{filename}} está pronto",
+    "show_in_folder": "Mostrar na pasta",
     "save_file": "Salvar",
     "copy_contents": "Copiar conteúdo",
     "contents_copied": "Conteúdo copiado",

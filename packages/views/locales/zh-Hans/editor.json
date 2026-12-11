@@ -61,6 +61,7 @@
     "download_failed": "下载链接获取失败，请稍后重试。",
     "preparing_download": "准备文件中...",
     "download_ready": "{{filename}} 已准备好",
+    "show_in_folder": "在文件夹中显示",
     "save_file": "保存",
     "copy_contents": "复制全文",
     "contents_copied": "已复制全文",

@@ -1,3 +1,4 @@
+import type { CompletedDownload } from "../shared/saved-download";
 import { contextBridge, ipcRenderer } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
@@ -266,6 +267,12 @@ const desktopAPI = {
    *  avoids browser rendering of HTML files on Linux.
    *  On non-desktop platforms this property is undefined. */
   downloadURL: (url: string) => ipcRenderer.invoke("file:download-url", url),
+  onDownloadComplete: (listener: (download: CompletedDownload) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, download: CompletedDownload) => listener(download);
+    ipcRenderer.on("file:download-complete", handler);
+    return () => ipcRenderer.removeListener("file:download-complete", handler);
+  },
+  revealDownload: (id: string) => ipcRenderer.invoke("file:reveal-download", id),
   /** Toggle immersive mode — hide macOS traffic lights for full-screen modals */
   setImmersiveMode: (immersive: boolean) =>
     ipcRenderer.invoke("window:setImmersive", immersive),

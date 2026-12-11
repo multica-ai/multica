@@ -61,6 +61,7 @@
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
     "preparing_download": "ファイルを準備中…",
     "download_ready": "{{filename}} の準備ができました",
+    "show_in_folder": "フォルダーに表示",
     "save_file": "保存",
     "copy_contents": "内容をコピー",
     "contents_copied": "内容をコピーしました",
