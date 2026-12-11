@@ -7,6 +7,7 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
+import { COMMENT_PASTE_AS_FILE_THRESHOLD } from "../../editor/paste-as-file";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
@@ -378,6 +379,7 @@ function CommentInput({
           }}
           onSubmit={submit}
           onUploadFile={handleUpload}
+          pasteAsFileThreshold={COMMENT_PASTE_AS_FILE_THRESHOLD}
           onUploadingChange={uploadGate.onUploadingChange}
           debounceMs={100}
           currentIssueId={issueId}
