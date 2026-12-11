@@ -29,7 +29,7 @@ export const UPDATE_PROMPT_SETTLE_MS = 1000;
 /** Retry interval while the user is typing, reading a modal, or has the window hidden. */
 export const UPDATE_PROMPT_RETRY_MS = 5000;
 
-type OpenSource = "auto" | "manual" | null;
+type OpenSource = "auto" | "manual";
 
 // Downloads run silently in the background (main process has
 // autoDownload=true). Once downloaded, the prompt opens proactively once per
@@ -44,13 +44,15 @@ function UpdatePromptCardBody({
   label,
   titleId,
   inPopover,
-  onDismiss,
+  onClose,
+  onLater,
 }: {
   version: string;
   label: string;
   titleId?: string;
   inPopover: boolean;
-  onDismiss: () => void;
+  onClose: () => void;
+  onLater: () => void;
 }) {
   const { t } = useT("settings");
 
@@ -60,7 +62,7 @@ function UpdatePromptCardBody({
         variant="ghost"
         size="icon-xs"
         aria-label={t(($) => $.desktop.updates.banner_dismiss)}
-        onClick={onDismiss}
+        onClick={onClose}
         className="absolute top-2 right-2 text-muted-foreground"
       >
         <X />
@@ -102,7 +104,7 @@ function UpdatePromptCardBody({
           <ArrowUpRight aria-hidden="true" className="size-3" />
         </Button>
         <div className="flex items-center gap-1.5">
-          <Button variant="ghost" size="sm" onClick={onDismiss}>
+          <Button variant="ghost" size="sm" onClick={onLater}>
             {t(($) => $.desktop.updates.banner_later)}
           </Button>
           <Button
@@ -126,23 +128,25 @@ function CompactUpdatePrompt({
   version,
   label,
   prefersReducedMotion,
-  onDismiss,
+  onClose,
+  onLater,
 }: {
   version: string;
   label: string;
   prefersReducedMotion: boolean;
-  onDismiss: () => void;
+  onClose: () => void;
+  onLater: () => void;
 }) {
   const isPresent = useIsPresent();
   const titleId = useId();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onDismiss();
+      if (event.key === "Escape") onClose();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onDismiss]);
+  }, [onClose]);
 
   return (
     <motion.section
@@ -179,7 +183,8 @@ function CompactUpdatePrompt({
         label={label}
         titleId={titleId}
         inPopover={false}
-        onDismiss={onDismiss}
+        onClose={onClose}
+        onLater={onLater}
       />
     </motion.section>
   );
@@ -188,19 +193,21 @@ function CompactUpdatePrompt({
 function UpdateRailEntry({
   version,
   open,
-  openSource,
+  lastOpenSource,
   isCompact,
   prefersReducedMotion,
   onOpenChange,
-  onDismiss,
+  onClose,
+  onLater,
 }: {
   version: string;
   open: boolean;
-  openSource: OpenSource;
+  lastOpenSource: OpenSource;
   isCompact: boolean;
   prefersReducedMotion: boolean;
   onOpenChange: (nextOpen: boolean) => void;
-  onDismiss: () => void;
+  onClose: () => void;
+  onLater: () => void;
 }) {
   const { t } = useT("settings");
   const isPresent = useIsPresent();
@@ -253,8 +260,8 @@ function UpdateRailEntry({
             side="right"
             align="end"
             sideOffset={8}
-            initialFocus={openSource === "auto" ? false : undefined}
-            finalFocus={openSource === "auto" ? false : undefined}
+            initialFocus={lastOpenSource === "auto" ? false : undefined}
+            finalFocus={lastOpenSource === "auto" ? false : undefined}
             data-slot="update-notification"
             className="relative w-80 p-3.5 shadow-floating"
           >
@@ -262,7 +269,8 @@ function UpdateRailEntry({
               version={version}
               label={label}
               inPopover
-              onDismiss={onDismiss}
+              onClose={onClose}
+              onLater={onLater}
             />
           </PopoverContent>
         </Popover>
@@ -276,7 +284,8 @@ function UpdateRailEntry({
                 version={version}
                 label={label}
                 prefersReducedMotion={prefersReducedMotion}
-                onDismiss={onDismiss}
+                onClose={onClose}
+                onLater={onLater}
               />
             )}
           </AnimatePresence>,
@@ -293,9 +302,14 @@ export function UpdateNotification() {
     version: null,
     shouldAutoOpen: false,
   });
-  const [openSource, setOpenSource] = useState<OpenSource>(null);
-  const openSourceRef = useRef<OpenSource>(null);
-  openSourceRef.current = openSource;
+  const [open, setOpen] = useState(false);
+  // Kept separate from `open` so `finalFocus={false}` remains intact through
+  // Popover unmount/focus-return cleanup when an auto-opened prompt closes.
+  const [lastOpenSource, setLastOpenSource] = useState<OpenSource>("manual");
+  const openRef = useRef(false);
+  openRef.current = open;
+  const lastOpenSourceRef = useRef<OpenSource>("manual");
+  lastOpenSourceRef.current = lastOpenSource;
   const versionRef = useRef<string | null>(null);
   versionRef.current = promptState.version;
 
@@ -307,10 +321,11 @@ export function UpdateNotification() {
 
     const applyPromptState = (next: UpdatePromptState) => {
       if (
-        openSourceRef.current === "auto" &&
+        openRef.current &&
+        lastOpenSourceRef.current === "auto" &&
         (!next.shouldAutoOpen || versionRef.current !== next.version)
       ) {
-        setOpenSource(null);
+        setOpen(false);
       }
       setPromptState(next);
     };
@@ -372,7 +387,7 @@ export function UpdateNotification() {
     if (
       promptState.version === null ||
       !promptState.shouldAutoOpen ||
-      openSource !== null
+      open
     ) {
       return;
     }
@@ -382,7 +397,8 @@ export function UpdateNotification() {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (isQuietMoment()) {
-          setOpenSource("auto");
+          setLastOpenSource("auto");
+          setOpen(true);
         } else {
           schedule(UPDATE_PROMPT_RETRY_MS);
         }
@@ -401,28 +417,38 @@ export function UpdateNotification() {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [promptState.version, promptState.shouldAutoOpen, openSource]);
+  }, [promptState.version, promptState.shouldAutoOpen, open]);
 
-  const dismissPrompt = useCallback(() => {
-    setOpenSource(null);
-    if (promptState.version !== null && promptState.shouldAutoOpen) {
-      const version = promptState.version;
-      setPromptState({ version, shouldAutoOpen: false });
-      void window.updater?.dismissPrompt?.(version)?.catch(() => {
-        // Already folded into the rail locally; ignore transient IPC errors.
-      });
-    }
-  }, [promptState.version, promptState.shouldAutoOpen]);
+  const closePrompt = useCallback(
+    (forceDismiss: boolean) => {
+      setOpen(false);
+      if (
+        promptState.version !== null &&
+        (forceDismiss || promptState.shouldAutoOpen)
+      ) {
+        const version = promptState.version;
+        setPromptState({ version, shouldAutoOpen: false });
+        void window.updater?.dismissPrompt?.(version)?.catch(() => {
+          // Already folded into the rail locally; ignore transient IPC errors.
+        });
+      }
+    },
+    [promptState.version, promptState.shouldAutoOpen],
+  );
+
+  const handleClose = useCallback(() => closePrompt(false), [closePrompt]);
+  const handleLater = useCallback(() => closePrompt(true), [closePrompt]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
       if (nextOpen) {
-        setOpenSource("manual");
+        setLastOpenSource("manual");
+        setOpen(true);
       } else {
-        dismissPrompt();
+        closePrompt(false);
       }
     },
-    [dismissPrompt],
+    [closePrompt],
   );
 
   return (
@@ -431,12 +457,13 @@ export function UpdateNotification() {
         <UpdateRailEntry
           key="update-notification"
           version={promptState.version}
-          open={openSource !== null}
-          openSource={openSource}
+          open={open}
+          lastOpenSource={lastOpenSource}
           isCompact={isCompact}
           prefersReducedMotion={prefersReducedMotion}
           onOpenChange={handleOpenChange}
-          onDismiss={dismissPrompt}
+          onClose={handleClose}
+          onLater={handleLater}
         />
       )}
     </AnimatePresence>

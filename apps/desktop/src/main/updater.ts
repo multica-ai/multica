@@ -294,19 +294,20 @@ export function setupAutoUpdater(
   const persistPreferences = (
     overrides?: Partial<UpdaterPreferences>,
   ): Promise<UpdaterPreferences> => {
-    const run = preferencesWriteChain
-      .catch(() => {
-        // Keep the serialization chain alive after an earlier disk error.
-      })
-      .then(async () => {
-        const snapshot = currentPreferences(overrides);
-        await saveUpdaterPreferences(preferencesFilePath, snapshot);
-        if (overrides?.automaticUpdates !== undefined) {
-          automaticUpdatesEnabled = overrides.automaticUpdates;
-        }
-        return snapshot;
-      });
-    preferencesWriteChain = run.then(() => undefined);
+    const run = preferencesWriteChain.then(async () => {
+      const snapshot = currentPreferences(overrides);
+      await saveUpdaterPreferences(preferencesFilePath, snapshot);
+      if (overrides?.automaticUpdates !== undefined) {
+        automaticUpdatesEnabled = overrides.automaticUpdates;
+      }
+      return snapshot;
+    });
+    // Swallow rejection on the internal serialization tail so callers observe
+    // disk failures via `run` without leaking an unhandledRejection in Node/Electron.
+    preferencesWriteChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   };
 
@@ -526,8 +527,10 @@ export function setupAutoUpdater(
       if (typeof version !== "string" || version.trim().length === 0) {
         throw new TypeError("version must be a non-empty string");
       }
+      const normalized = version.trim();
       await preferencesReady;
-      dismissedVersion = version.trim();
+      if (dismissedVersion === normalized && promptWindow === null) return;
+      dismissedVersion = normalized;
       promptWindow = null;
       broadcastPromptState();
       await persistPreferences();

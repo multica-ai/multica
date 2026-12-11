@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserWindow, WebContents } from "electron";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -389,6 +389,44 @@ describe("setupAutoUpdater", () => {
     await expect(invokeIpc("updater:dismiss-prompt", "   ")).rejects.toThrow(
       TypeError,
     );
+  });
+
+  it("recovers cleanly after a preference write failure without leaking an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const prefsPath = updaterPreferencesPath(ctx.userDataPath);
+      setupAutoUpdater(() => []);
+      await invokeIpc("updater:get-preferences");
+
+      // Block atomic rename onto updater-preferences.json with a directory.
+      mkdirSync(prefsPath);
+      await expect(
+        invokeIpc("updater:set-automatic-updates", false),
+      ).rejects.toThrow();
+
+      // Flush microtasks/macrotasks to prove preferencesWriteChain did not leak.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(unhandled).toEqual([]);
+      // In-memory state stays rolled back when disk write failed.
+      await expect(invokeIpc("updater:get-preferences")).resolves.toEqual({
+        automaticUpdates: true,
+      });
+
+      // Removing the directory lets the next serialized write succeed cleanly.
+      rmSync(prefsPath, { recursive: true, force: true });
+      await expect(
+        invokeIpc("updater:set-automatic-updates", false),
+      ).resolves.toEqual({ automaticUpdates: false });
+      expect(
+        JSON.parse(readFileSync(prefsPath, "utf-8")),
+      ).toEqual({ automaticUpdates: false });
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 
   it("still allows an explicit manual check when automatic updates are disabled", async () => {

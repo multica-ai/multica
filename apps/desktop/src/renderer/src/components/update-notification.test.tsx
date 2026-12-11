@@ -126,12 +126,15 @@ describe("UpdateNotification", () => {
       "https://multica.ai/changelog#release-0-4-27",
     );
 
+    laterButton.focus();
     fireEvent.click(laterButton);
     expect(mocks.dismissPrompt).toHaveBeenCalledExactlyOnceWith("0.4.27");
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
     expect(
       screen.getByRole("button", { name: "Update ready" }),
     ).toBeInTheDocument();
+    // Auto-opened prompt must not yank focus back onto the rail trigger on close.
+    expect(document.activeElement).not.toBe(trigger);
 
     // Manually clicking the rail icon re-opens without dismissing again on close.
     fireEvent.click(trigger);
@@ -257,7 +260,7 @@ describe("UpdateNotification", () => {
     expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument();
   });
 
-  it("closes an auto-opened popover on Escape while dismissing and keeping the rail entry", async () => {
+  it("closes an auto-opened popover on Escape without moving focus to the rail trigger", async () => {
     renderWithLocale();
     act(() =>
       promptStateListener({ version: "0.4.27", shouldAutoOpen: true }),
@@ -269,12 +272,27 @@ describe("UpdateNotification", () => {
       screen.getByRole("button", { name: "Restart now" }),
     ).toBeInTheDocument();
 
+    const trigger = screen.getByRole("button", { name: "Update ready" });
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(mocks.dismissPrompt).toHaveBeenCalledExactlyOnceWith("0.4.27");
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Update ready" }),
-    ).toBeInTheDocument();
+    expect(trigger).toBeInTheDocument();
+    expect(document.activeElement).not.toBe(trigger);
+  });
+
+  it("syncs dismissal when clicking Later from a manually opened secondary window", async () => {
+    vi.useRealTimers();
+    mocks.getPromptState.mockResolvedValue({
+      version: "0.14.3",
+      shouldAutoOpen: false,
+    });
+    renderWithLocale();
+
+    const trigger = await screen.findByRole("button", { name: "Update ready" });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+
+    expect(mocks.dismissPrompt).toHaveBeenCalledExactlyOnceWith("0.14.3");
   });
 });
