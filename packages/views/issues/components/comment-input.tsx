@@ -9,6 +9,7 @@ import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
+import { isTopLevelLaneTask } from "@multica/core/issues/run-steering";
 import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -68,12 +69,7 @@ interface CommentInputProps {
 }
 
 // A top-level comment starts a new thread lane (MUL-11008), so it only shares
-// steer/restart state with an assignment-level run (no thread of its own).
-// Active runs in existing comment threads run concurrently and are not blocked.
-function isTopLevelLaneTask(task: AgentTask): boolean {
-  return !task.comment_thread_id && !task.trigger_comment_id;
-}
-
+// steer/restart state with an assignment-level run (or top-level wakeup run).
 function steerTopLevelByDefault(task: AgentTask): boolean {
   return isTopLevelLaneTask(task);
 }

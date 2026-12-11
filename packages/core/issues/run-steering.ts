@@ -75,6 +75,30 @@ export function isSteerableTask(task: AgentTask): boolean {
     && task.can_supplement === true;
 }
 
+/**
+ * Whether an active task belongs to a specific comment thread's execution lane
+ * (MUL-11008). Wakeup tasks store wakeup_id in comment_thread_id (migration
+ * 516), so projected thread runs are checked first and direct comment_thread_id
+ * matching applies only to non-wakeup tasks.
+ */
+export function matchesThreadLaneTask(
+  task: AgentTask,
+  threadRootId: string,
+  projectedTaskIds?: readonly string[],
+): boolean {
+  if (projectedTaskIds?.includes(task.id)) return true;
+  return !task.wakeup_id && !!task.comment_thread_id && task.comment_thread_id === threadRootId;
+}
+
+/**
+ * Whether an active task belongs to the top-level / assignment lane (not bound
+ * to a specific comment thread). Includes top-level wakeup runs that have no
+ * trigger comment.
+ */
+export function isTopLevelLaneTask(task: AgentTask): boolean {
+  return !task.trigger_comment_id && (!task.comment_thread_id || !!task.wakeup_id);
+}
+
 export function agentRunState(
   tasks: readonly AgentTask[],
   agentId: string,

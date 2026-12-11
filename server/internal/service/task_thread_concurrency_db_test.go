@@ -245,5 +245,153 @@ func TestThreadScopedSessionAndSiblingQueries(t *testing.T) {
 	if err != nil || util.UUIDToString(pickedB) != runB {
 		t.Fatalf("expected Thread B comment to pick runB (%s), got %s (err=%v)", runB, util.UUIDToString(pickedB), err)
 	}
+
+	// Must-fix #1: CountNewCommentsSince in thread-scoped mode counts same-agent
+	// comments from OTHER threads while still excluding same-agent comments from
+	// the resumed thread's own lane.
+	var sinceAnchor pgtype.Timestamptz
+	if err := f.pool.QueryRow(ctx, `SELECT now() + interval '1 millisecond'`).Scan(&sinceAnchor); err != nil {
+		t.Fatalf("sample db anchor: %v", err)
+	}
+	agentReplyInA := f.fx.Comment(t, f.issueID, "Lambda reply in A", testutil.Cols{
+		"parent_id":      commentA,
+		"author_type":    "agent",
+		"author_id":      util.UUIDToString(f.agentID),
+		"source_task_id": runA,
+		"created_at":     testutil.Raw("now() + interval '10 milliseconds'"),
+	})
+	agentReplyInB := f.fx.Comment(t, f.issueID, "Lambda conclusion in B", testutil.Cols{
+		"parent_id":      commentB,
+		"author_type":    "agent",
+		"author_id":      util.UUIDToString(f.agentID),
+		"source_task_id": runB,
+		"created_at":     testutil.Raw("now() + interval '20 milliseconds'"),
+	})
+	_ = agentReplyInA
+	_ = agentReplyInB
+	userFollowUpA := f.fx.Comment(t, f.issueID, "Follow up in A", testutil.Cols{
+		"parent_id":  commentA,
+		"created_at": testutil.Raw("now() + interval '30 milliseconds'"),
+	})
+
+	cntThreadScoped, err := q.CountNewCommentsSince(ctx, db.CountNewCommentsSinceParams{
+		IssueID:         issueUUID,
+		WorkspaceID:     wsUUID,
+		Since:           sinceAnchor,
+		AnchorID:        util.MustParseUUID(userFollowUpA),
+		AuthorID:        f.agentID,
+		ThreadScoped:    true,
+		CommentThreadID: threadAUUID,
+	})
+	if err != nil || cntThreadScoped != 1 {
+		t.Fatalf("expected thread-scoped CountNewCommentsSince to count Thread B same-agent comment (1), got %d (err=%v)", cntThreadScoped, err)
+	}
+	cntLegacy, err := q.CountNewCommentsSince(ctx, db.CountNewCommentsSinceParams{
+		IssueID:     issueUUID,
+		WorkspaceID: wsUUID,
+		Since:       sinceAnchor,
+		AnchorID:    util.MustParseUUID(userFollowUpA),
+		AuthorID:    f.agentID,
+	})
+	if err != nil || cntLegacy != 0 {
+		t.Fatalf("expected legacy CountNewCommentsSince to exclude all own-agent comments (0), got %d (err=%v)", cntLegacy, err)
+	}
+
+	// Must-fix #2: ListActiveIssueSiblingTasks resolves a wakeup task's real
+	// comment thread root from trigger_comment_id instead of exposing wakeup_id
+	// as comment_thread_id.
+	wakeupThreadID := "11111111-1111-7111-8111-111111111111"
+	wakeupTopID := "22222222-2222-7222-8222-222222222222"
+	wakeupThreadRun := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f.runtimeID),
+		"issue_id":           f.issueID,
+		"status":             "running",
+		"trigger_comment_id": replyA,
+		"trigger_summary":    "Wakeup: monitor Thread A",
+		"context":            fmt.Sprintf(`{"wakeup_id":%q}`, wakeupThreadID),
+		"started_at":         testutil.Raw("now()"),
+	})
+	wakeupTopRun := f.fx.Task(t, util.UUIDToString(f.agentID), testutil.Cols{
+		"runtime_id":      util.UUIDToString(f.runtimeID),
+		"issue_id":        f.issueID,
+		"status":          "running",
+		"trigger_summary": "Wakeup: monitor issue",
+		"context":         fmt.Sprintf(`{"wakeup_id":%q}`, wakeupTopID),
+		"started_at":      testutil.Raw("now()"),
+	})
+	siblingsWithWakeups, err := q.ListActiveIssueSiblingTasks(ctx, db.ListActiveIssueSiblingTasksParams{
+		IssueID:       issueUUID,
+		ExcludeTaskID: util.MustParseUUID(runB),
+		WorkspaceID:   wsUUID,
+	})
+	if err != nil {
+		t.Fatalf("ListActiveIssueSiblingTasks with wakeups failed: %v", err)
+	}
+	foundWakeupThread, foundWakeupTop := false, false
+	for _, s := range siblingsWithWakeups {
+		switch util.UUIDToString(s.ID) {
+		case wakeupThreadRun:
+			foundWakeupThread = true
+			if s.WakeupID != wakeupThreadID {
+				t.Fatalf("expected wakeup_id=%s, got %q", wakeupThreadID, s.WakeupID)
+			}
+			if util.UUIDToString(s.CommentThreadID) != commentA {
+				t.Fatalf("expected thread-bound wakeup comment_thread_id=%s (not wakeup_id), got %q", commentA, util.UUIDToString(s.CommentThreadID))
+			}
+		case wakeupTopRun:
+			foundWakeupTop = true
+			if s.WakeupID != wakeupTopID {
+				t.Fatalf("expected wakeup_id=%s, got %q", wakeupTopID, s.WakeupID)
+			}
+			if s.CommentThreadID.Valid {
+				t.Fatalf("expected top-level wakeup comment_thread_id to be NULL, got %q", util.UUIDToString(s.CommentThreadID))
+			}
+		}
+	}
+	if !foundWakeupThread || !foundWakeupTop {
+		t.Fatalf("expected both wakeup sibling runs in results, foundThread=%v foundTop=%v", foundWakeupThread, foundWakeupTop)
+	}
+
+	// Must-fix #3: GetLastTaskSession excludes a pre-upgrade shared session
+	// when another lane that historically used it currently has an active task
+	// (even while dispatched before session_id is pinned).
+	f2 := newClaimDecisionFixture(t, 4)
+	issue2UUID := util.MustParseUUID(f2.issueID)
+	thread2A := f2.fx.Comment(t, f2.issueID, "Shared history thread A")
+	thread2AUUID := util.MustParseUUID(thread2A)
+	// Both assignment lane (NULL) and Thread A share historical session S1.
+	f2.fx.Task(t, util.UUIDToString(f2.agentID), testutil.Cols{
+		"runtime_id":   util.UUIDToString(f2.runtimeID),
+		"issue_id":     f2.issueID,
+		"status":       "completed",
+		"session_id":   "sess-shared-preupgrade",
+		"work_dir":     "/ws/shared/workdir",
+		"started_at":   testutil.Raw("now() - interval '10 minutes'"),
+		"completed_at": testutil.Raw("now() - interval '9 minutes'"),
+	})
+	f2.fx.Task(t, util.UUIDToString(f2.agentID), testutil.Cols{
+		"runtime_id":         util.UUIDToString(f2.runtimeID),
+		"issue_id":           f2.issueID,
+		"status":             "completed",
+		"session_id":         "sess-shared-preupgrade",
+		"work_dir":           "/ws/shared/workdir",
+		"trigger_comment_id": thread2A,
+		"started_at":         testutil.Raw("now() - interval '8 minutes'"),
+		"completed_at":       testutil.Raw("now() - interval '7 minutes'"),
+	})
+	// Assignment lane is now dispatched (session_id still NULL mid-startup).
+	f2.fx.Task(t, util.UUIDToString(f2.agentID), testutil.Cols{
+		"runtime_id": util.UUIDToString(f2.runtimeID),
+		"issue_id":   f2.issueID,
+		"status":     "dispatched",
+	})
+	if _, err := q.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
+		AgentID:         f2.agentID,
+		IssueID:         issue2UUID,
+		ThreadScoped:    true,
+		CommentThreadID: thread2AUUID,
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("expected shared session to be excluded while other lane is active, got err=%v", err)
+	}
 	_ = pgtype.UUID{}
 }

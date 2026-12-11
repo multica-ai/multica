@@ -113,7 +113,12 @@ func buildActiveSiblingRunsBlock(task Task) string {
 			who += " (same agent)"
 		}
 		lane := "assignment run"
-		if run.CommentThreadID != "" {
+		switch {
+		case run.WakeupID != "" && run.CommentThreadID != "":
+			lane = fmt.Sprintf("wakeup run in thread `%s`", run.CommentThreadID)
+		case run.WakeupID != "":
+			lane = "wakeup run"
+		case run.CommentThreadID != "":
 			lane = fmt.Sprintf("thread `%s`", run.CommentThreadID)
 		}
 		status := run.Status

@@ -4026,11 +4026,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// zero, and the anchor would only invite a read returning nothing.
 			if commentDeltaScope != nil {
 				if cnt, err := h.Queries.CountNewCommentsSince(r.Context(), db.CountNewCommentsSinceParams{
-					AnchorID:    commentDeltaScope.AnchorID,
-					IssueID:     commentDeltaScope.IssueID,
-					WorkspaceID: commentDeltaScope.WorkspaceID,
-					Since:       resumeAnchor.StartedAt,
-					AuthorID:    task.AgentID,
+					AnchorID:        commentDeltaScope.AnchorID,
+					IssueID:         commentDeltaScope.IssueID,
+					WorkspaceID:     commentDeltaScope.WorkspaceID,
+					Since:           resumeAnchor.StartedAt,
+					AuthorID:        task.AgentID,
+					ThreadScoped:    supportsThreadConcurrency,
+					CommentThreadID: task.CommentThreadID,
 				}); err == nil {
 					resp.NewCommentsDeltaKnown = true
 					if cnt > 0 {
@@ -4054,6 +4056,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 						AgentName:       s.AgentName,
 						Status:          s.Status,
 						CommentThreadID: uuidToString(s.CommentThreadID),
+						WakeupID:        s.WakeupID,
 						TriggerSummary:  s.TriggerSummary.String,
 					})
 				}

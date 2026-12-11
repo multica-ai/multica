@@ -188,7 +188,7 @@ A coluna `MODE` por execução marca execuções no local com `in place`. O JSON
 
 ### Diretórios de execução
 
-Cada execução recebe um diretório sob a raiz dos workspaces (padrão `~/multica_workspaces`) contendo o código clonado, saídas e logs; execuções posteriores na mesma tarefa o reutilizam.
+Cada execução recebe um diretório sob a raiz dos workspaces (padrão `~/multica_workspaces`) contendo o código clonado, saídas e logs; execuções posteriores no mesmo tópico de comentários (ou na linha de atribuição) o reutilizam, enquanto tópicos diferentes na mesma tarefa recebem seus próprios diretórios para poderem rodar em paralelo.
 
 A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execuções que trabalham diretamente no diretório local de um projeto mantêm seu diretório de registros separado, conforme descrito abaixo.
 

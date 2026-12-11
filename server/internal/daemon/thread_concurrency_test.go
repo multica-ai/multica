@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,23 @@ func TestBuildPromptActiveSiblingRuns(t *testing.T) {
 				Status:         "dispatched",
 				TriggerSummary: "Investigate release timeline",
 			},
+			{
+				TaskID:          "task-wakeup-thread",
+				AgentID:         "agent-lambda",
+				AgentName:       "Lambda",
+				Status:          "running",
+				CommentThreadID: "thread-c",
+				WakeupID:        "wakeup-uuid-1",
+				TriggerSummary:  "Wakeup: check CI",
+			},
+			{
+				TaskID:         "task-wakeup-top",
+				AgentID:        "agent-emacs",
+				AgentName:      "Emacs",
+				Status:         "running",
+				WakeupID:       "wakeup-uuid-2",
+				TriggerSummary: "Wakeup: daily summary",
+			},
 		},
 	}
 
@@ -46,6 +64,15 @@ func TestBuildPromptActiveSiblingRuns(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "**Emacs** · assignment run (dispatched): Investigate release timeline") {
 		t.Fatalf("expected other-agent assignment sibling line:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "**Lambda (same agent)** · wakeup run in thread `thread-c` (running): Wakeup: check CI") {
+		t.Fatalf("expected thread-bound wakeup sibling line using real thread id:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "**Emacs** · wakeup run (running): Wakeup: daily summary") {
+		t.Fatalf("expected top-level wakeup sibling line:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "wakeup-uuid-1") || strings.Contains(prompt, "wakeup-uuid-2") {
+		t.Fatalf("expected wakeup UUIDs never to be rendered as thread ids:\n%s", prompt)
 	}
 
 	// Empty sibling list renders nothing extra.
@@ -151,5 +178,34 @@ func TestShouldReusePriorWorkdirThreadIsolation(t *testing.T) {
 	}
 	if _, ok := shouldReusePriorWorkdir(taskB, nil, wsRoot); ok {
 		t.Fatal("expected pre-upgrade env stamped with marker thread-a to reject thread-b")
+	}
+
+	// 4. Reusing a pre-upgrade env for the assignment lane immediately refreshes
+	// .managed_env.json with ThreadScoped=true so Thread A cannot later reuse it.
+	writeEnv(execenv.ManagedEnvProvenance{
+		WorkspaceID: "ws-1",
+		IssueID:     "issue-1",
+		AgentID:     "agent-1",
+	}, "")
+	reused := execenv.Reuse(execenv.ReuseParams{
+		WorkspacesRoot: wsRoot,
+		WorkspaceID:    "ws-1",
+		WorkDir:        workDir,
+		Provider:       "claude",
+		Task: execenv.TaskContextForEnv{
+			IssueID:         "issue-1",
+			AgentID:         "agent-1",
+			AgentName:       "Lambda",
+			CommentThreadID: "",
+		},
+	}, slog.Default())
+	if reused == nil {
+		t.Fatal("expected execenv.Reuse to succeed")
+	}
+	if _, ok := shouldReusePriorWorkdir(taskAssign, nil, wsRoot); !ok {
+		t.Fatal("expected assignment lane to continue reusing its pinned env")
+	}
+	if _, ok := shouldReusePriorWorkdir(taskA, nil, wsRoot); ok {
+		t.Fatal("expected thread-a to be rejected after assignment lane reused pre-upgrade env")
 	}
 }

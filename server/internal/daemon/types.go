@@ -260,6 +260,7 @@ type ActiveSiblingRunData struct {
 	AgentName       string `json:"agent_name"`
 	Status          string `json:"status"`
 	CommentThreadID string `json:"comment_thread_id,omitempty"`
+	WakeupID        string `json:"wakeup_id,omitempty"`
 	TriggerSummary  string `json:"trigger_summary,omitempty"`
 }
 

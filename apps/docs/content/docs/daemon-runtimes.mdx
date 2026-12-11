@@ -188,7 +188,7 @@ The per-run `MODE` column marks in-place runs with `in place`. JSON reports thes
 
 ### Run directories
 
-Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs on the same issue reuse it.
+Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs in the same comment thread (or the assignment lane) reuse it, while separate threads on the same issue get their own directories so they can run concurrently.
 
 The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a project's local directory retain their separate record directory, as described below.
 
