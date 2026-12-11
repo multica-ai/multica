@@ -112,19 +112,19 @@
       "unit_price_year_monthly": "{{price}} per human seat / month, billed yearly",
       "unit_price_year": "{{price}} per human seat / year",
       "launch_discount_badge": "{{percent}}% off",
-      "launch_discount_first_year": "{{percent}}% off the first year when you subscribe before {{date}}",
-      "launch_discount_yearly": "{{percent}}% off when you subscribe before {{date}}",
+      "launch_discount_first_year": "{{discount}} the first year when you subscribe before {{date}}",
+      "launch_discount_yearly": "{{discount}} when you subscribe before {{date}}",
       "price_at_checkout": "Active human members and pending invitations are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
       "recommended": "Recommended",
       "features": {
         "pro_members": "Unlimited members",
-        "pro_guests": "Up to 5 guests per member",
         "pro_autopilots": "1,000 autopilot runs per member each month",
         "pro_app_calls": "500 app calls per member each month",
         "pro_storage": "10 GB of attachment storage per member",
         "pro_dashboard": "90 days of analytics history",
         "business_everything": "Everything in Pro",
         "business_access": "Private projects and member-level access",
+        "business_guests": "Up to 50 free guests",
         "business_apps": "Team app accounts",
         "business_autopilots": "3,000 autopilot runs per member each month",
         "business_app_calls": "1,500 app calls per member each month",
@@ -384,7 +384,7 @@
       },
       "guests": {
         "name": "Guests",
-        "after": "Existing guests keep their access after the trial. New guests need Pro or Business."
+        "after": "Existing guests keep their access after the trial. New guests need Business."
       },
       "toggle": "What happens after the trial?"
     }
@@ -400,8 +400,8 @@
     "unchanged_body": "This workspace works the same as before.",
     "enforced_title": "Free limits apply",
     "enforced_body": "Past a limit, upgrade to add more.",
-    "discount_title_first_year": "{{percent}}% off the first year",
-    "discount_title_yearly": "{{percent}}% off",
+    "discount_title_first_year": "{{discount}} the first year",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "On yearly plans, before {{date}}.",
     "view_plans": "View plans",
     "later": "Later",

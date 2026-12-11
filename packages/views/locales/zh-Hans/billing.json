@@ -111,19 +111,19 @@
       "unit_price_year_monthly": "每个成员席位每月 {{price}}，按年付费",
       "unit_price_year": "每个成员席位每年 {{price}}",
       "launch_discount_badge": "优惠 {{percent}}%",
-      "launch_discount_first_year": "{{date}}前订阅年付，首年优惠 {{percent}}%",
-      "launch_discount_yearly": "{{date}}前订阅年付，优惠 {{percent}}%",
+      "launch_discount_first_year": "{{date}}前订阅年付，首年享 {{discount}}",
+      "launch_discount_yearly": "{{date}}前订阅年付，享 {{discount}}",
       "price_at_checkout": "结账时会按当前成员数和待接受的邀请数重新核算，付款前可在 Stripe 页面确认最终单价和总额。",
       "recommended": "推荐",
       "features": {
         "pro_members": "成员不限",
-        "pro_guests": "每人最多 5 位访客",
         "pro_autopilots": "自动化每人每月 1,000 次",
         "pro_app_calls": "应用调用每人每月 500 次",
         "pro_storage": "每人 10 GB 附件存储",
         "pro_dashboard": "统计查看最近 90 天",
         "business_everything": "Pro 的全部功能",
         "business_access": "私有项目和按成员授权",
+        "business_guests": "最多 50 位免费访客",
         "business_apps": "团队应用账号",
         "business_autopilots": "自动化每人每月 3,000 次",
         "business_app_calls": "应用调用每人每月 1,500 次",
@@ -372,7 +372,7 @@
       },
       "guests": {
         "name": "访客",
-        "after": "到期后已有访客保留访问权限，邀请新访客需要 Pro 或 Business。"
+        "after": "到期后已有访客保留访问权限，邀请新访客需要 Business。"
       },
       "toggle": "到期后私有项目与访客说明"
     }
@@ -387,8 +387,8 @@
     "unchanged_body": "工作区的使用方式和以前一样。",
     "enforced_title": "Free 的限制已生效",
     "enforced_body": "超出限制后，升级才能继续新增。",
-    "discount_title_first_year": "首年优惠 {{percent}}%",
-    "discount_title_yearly": "优惠 {{percent}}%",
+    "discount_title_first_year": "首年享 {{discount}}",
+    "discount_title_yearly": "年付享 {{discount}}",
     "discount_body": "年付套餐，{{date}}前有效。",
     "view_plans": "查看套餐",
     "later": "以后再说",

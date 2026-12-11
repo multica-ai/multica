@@ -111,3 +111,23 @@ export function yearlyPriceMonthlyEquivalent(
   if (price.interval !== "year" || price.intervalCount !== 1) return null;
   return price.unitAmount % 12 === 0 ? price.unitAmount / 12 : null;
 }
+
+/**
+ * Applies a percent-off coupon to a minor-unit price. Returns null when the
+ * discount is out of range or would not reduce the amount.
+ */
+export function discountedMinorAmount(
+  amount: number,
+  percentOff: number,
+): number | null {
+  if (
+    !Number.isFinite(amount) ||
+    !Number.isFinite(percentOff) ||
+    percentOff <= 0 ||
+    percentOff >= 100
+  ) {
+    return null;
+  }
+  const discounted = Math.round((amount * (100 - percentOff)) / 100);
+  return discounted > 0 && discounted < amount ? discounted : null;
+}

@@ -31,10 +31,17 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
 import { PanelDisclosure } from "../../layout/panel-nav";
-import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
+import {
+  formatDiscountEnd,
+  formatLaunchDiscountLabel,
+  isFirstYearDiscount,
+} from "../../billing/launch-offer";
 import { formatStripeMinorAmount } from "./billing-format";
 import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
-import { yearlyPriceMonthlyEquivalent } from "./billing-state";
+import {
+  discountedMinorAmount,
+  yearlyPriceMonthlyEquivalent,
+} from "./billing-state";
 
 const PAID_PLANS = ["pro", "business"] as const;
 
@@ -48,8 +55,18 @@ export function BillingIntervalToggle({
   launchDiscount: WorkspaceLaunchDiscount | null;
 }) {
   const { t } = useT("billing");
+  const locale = useLocale();
   const indicatorId = useId();
   const reduceMotion = useReducedMotion();
+  const discountBadge = launchDiscount
+    ? formatLaunchDiscountLabel(
+        launchDiscount.percentOff,
+        locale,
+        t(($) => $.workspace.upgrade.launch_discount_badge, {
+          percent: launchDiscount.percentOff,
+        }),
+      )
+    : null;
   return (
     <div
       className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
@@ -84,14 +101,12 @@ export function BillingIntervalToggle({
               ) : (
                 <>
                   {t(($) => $.workspace.upgrade.yearly)}
-                  {launchDiscount ? (
+                  {discountBadge ? (
                     <Badge
                       variant="secondary"
                       className="bg-brand/10 text-brand tabular-nums"
                     >
-                      {t(($) => $.workspace.upgrade.launch_discount_badge, {
-                        percent: launchDiscount.percentOff,
-                      })}
+                      {discountBadge}
                     </Badge>
                   ) : null}
                 </>
@@ -141,22 +156,51 @@ export function BillingPlanCards({
       ? t(($) => $.workspace.plan.pro)
       : t(($) => $.workspace.plan.business);
 
-  const launchDiscountNote = launchDiscount
-    ? isFirstYearDiscount(launchDiscount)
-      ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+  const discountLabel = launchDiscount
+    ? formatLaunchDiscountLabel(
+        launchDiscount.percentOff,
+        locale,
+        t(($) => $.workspace.upgrade.launch_discount_badge, {
           percent: launchDiscount.percentOff,
-          date: formatDiscountEnd(launchDiscount, locale),
-        })
-      : t(($) => $.workspace.upgrade.launch_discount_yearly, {
-          percent: launchDiscount.percentOff,
-          date: formatDiscountEnd(launchDiscount, locale),
-        })
+        }),
+      )
     : null;
+
+  const launchDiscountNote =
+    launchDiscount && discountLabel
+      ? isFirstYearDiscount(launchDiscount)
+        ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+            discount: discountLabel,
+            date: formatDiscountEnd(launchDiscount, locale),
+          })
+        : t(($) => $.workspace.upgrade.launch_discount_yearly, {
+            discount: discountLabel,
+            date: formatDiscountEnd(launchDiscount, locale),
+          })
+      : null;
+
+  const applyYearlyDiscount =
+    mode === "checkout" && interval === "year" && launchDiscount !== null;
 
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
     const price = prices?.[plan][interval] ?? null;
     if (!price || price.intervalCount !== 1) return null;
     const pricePlaceholder = flowToken("price");
+    const withDiscount = (amount: number, template: string) => {
+      const discounted = applyYearlyDiscount
+        ? discountedMinorAmount(amount, launchDiscount.percentOff)
+        : null;
+      const regularFormatted =
+        discounted !== null
+          ? formatStripeMinorAmount(amount, price.currency, locale)
+          : null;
+      return {
+        amount: discounted ?? amount,
+        regularFormatted,
+        currency: price.currency,
+        template,
+      };
+    };
     if (price.interval === "year") {
       const monthly = yearlyPriceMonthlyEquivalent(price);
       if (monthly !== null) {
@@ -166,13 +210,12 @@ export function BillingPlanCards({
           locale,
         );
         if (formatted !== null) {
-          return {
-            amount: monthly,
-            currency: price.currency,
-            template: t(($) => $.workspace.upgrade.unit_price_year_monthly, {
+          return withDiscount(
+            monthly,
+            t(($) => $.workspace.upgrade.unit_price_year_monthly, {
               price: pricePlaceholder,
             }),
-          };
+          );
         }
       }
       const formatted = formatStripeMinorAmount(
@@ -182,13 +225,12 @@ export function BillingPlanCards({
       );
       return formatted === null
         ? null
-        : {
-            amount: price.unitAmount,
-            currency: price.currency,
-            template: t(($) => $.workspace.upgrade.unit_price_year, {
+        : withDiscount(
+            price.unitAmount,
+            t(($) => $.workspace.upgrade.unit_price_year, {
               price: pricePlaceholder,
             }),
-          };
+          );
     }
     const formatted = formatStripeMinorAmount(
       price.unitAmount,
@@ -199,6 +241,7 @@ export function BillingPlanCards({
       ? null
       : {
           amount: price.unitAmount,
+          regularFormatted: null,
           currency: price.currency,
           template: t(($) => $.workspace.upgrade.unit_price_month, {
             price: pricePlaceholder,
@@ -209,7 +252,6 @@ export function BillingPlanCards({
   const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
     pro: [
       t(($) => $.workspace.upgrade.features.pro_members),
-      t(($) => $.workspace.upgrade.features.pro_guests),
       t(($) => $.workspace.upgrade.features.pro_autopilots),
       t(($) => $.workspace.upgrade.features.pro_app_calls),
       t(($) => $.workspace.upgrade.features.pro_storage),
@@ -218,6 +260,7 @@ export function BillingPlanCards({
     business: [
       t(($) => $.workspace.upgrade.features.business_everything),
       t(($) => $.workspace.upgrade.features.business_access),
+      t(($) => $.workspace.upgrade.features.business_guests),
       t(($) => $.workspace.upgrade.features.business_apps),
       t(($) => $.workspace.upgrade.features.business_autopilots),
       t(($) => $.workspace.upgrade.features.business_app_calls),
@@ -272,11 +315,21 @@ export function BillingPlanCards({
                       text={unitPrice.template}
                       slots={{
                         price: (
-                          <StripeAmountFlow
-                            amount={unitPrice.amount}
-                            currency={unitPrice.currency}
-                            locale={locale}
-                          />
+                          <>
+                            <StripeAmountFlow
+                              amount={unitPrice.amount}
+                              currency={unitPrice.currency}
+                              locale={locale}
+                            />
+                            {unitPrice.regularFormatted ? (
+                              <s
+                                className="ml-1.5 font-normal text-muted-foreground"
+                                data-slot="regular-price"
+                              >
+                                {unitPrice.regularFormatted}
+                              </s>
+                            ) : null}
+                          </>
                         ),
                       }}
                     />

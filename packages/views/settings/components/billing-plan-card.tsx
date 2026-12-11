@@ -225,7 +225,7 @@ export function BillingPlanCard({
                   >
                     {t(($) => $.trial.card.badge, { count: trial.daysLeft })}
                   </Badge>
-                ) : (
+                ) : plan === "free" && status === "inactive" ? null : (
                   <Badge variant={badgeProps.variant} className={badgeProps.className}>
                     {statusDisplayName}
                   </Badge>

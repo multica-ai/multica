@@ -567,11 +567,26 @@ describe("BillingTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("hides the inactive status badge on Free while preserving paid and warning status badges", () => {
+    const { unmount } = renderWithI18n(<BillingTab />);
+    expect(screen.queryByText("Inactive")).not.toBeInTheDocument();
+    unmount();
+
+    Object.assign(mocks.entitlements, { plan: "free", status: "canceled" });
+    const { unmount: unmountCanceled } = renderWithI18n(<BillingTab />);
+    expect(screen.getByText("Cancelled")).toBeInTheDocument();
+    unmountCanceled();
+
+    Object.assign(mocks.entitlements, { plan: "pro", status: "active" });
+    renderWithI18n(<BillingTab />);
+    expect(screen.getByText("Active")).toBeInTheDocument();
+  });
+
   it("lists every quota each paid plan raises", () => {
     renderWithI18n(<BillingTab />);
 
     for (const feature of [
-      "Up to 5 guests per member",
+      "Up to 50 free guests",
       "500 app calls per member each month",
       "1,500 app calls per member each month",
       "100 GB of attachment storage per member",
@@ -604,6 +619,12 @@ describe("BillingTab", () => {
     expect(screen.queryByText(note)).not.toBeInTheDocument();
     await user.click(yearly);
     expect(screen.getAllByText(note)).toHaveLength(2);
+    expect(
+      screen.getByText(byTextContent("$9.60$12.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$19.20$24.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
     unmount();
 
     // A cached price list that outlives the window shows nothing.
