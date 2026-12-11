@@ -84,7 +84,7 @@ func (h *Handler) requireDaemonWorkspaceAccess(w http.ResponseWriter, r *http.Re
 	}
 
 	// Workspace-bound PAT: refuse any daemon route targeting a different workspace.
-	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" && pat.WorkspaceID != workspaceID {
+	if patBoundToOtherWorkspace(r, workspaceID) {
 		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
 		return false
 	}
@@ -317,6 +317,11 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 			return err == nil && allowed
 		}
 		return true
+	}
+	// Same workspace-bound PAT rule as requireDaemonWorkspaceAccess: batch
+	// claim and deregister skip another workspace's runtimes.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		return false
 	}
 	userID := requestUserID(r)
 	if userID == "" {

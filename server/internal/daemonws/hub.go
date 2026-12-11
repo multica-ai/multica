@@ -48,6 +48,20 @@ type ClientIdentity struct {
 	// Capabilities is the raw X-Client-Capabilities header captured at connect,
 	// so RPC handlers can honor the same capability gating as the HTTP path.
 	Capabilities string
+	// PersonalAccessToken is set when a mul_ personal access token
+	// authenticated the connection (nil for daemon tokens and sessions).
+	// RPCs replay it into each synthetic request, so a workspace-bound PAT
+	// stays bound to its workspace over WS as it is over HTTP (MUL-10994).
+	PersonalAccessToken *PersonalAccessToken
+}
+
+// PersonalAccessToken is the PAT metadata a connection keeps for its RPCs.
+type PersonalAccessToken struct {
+	TokenPrefix string
+	Scopes      []string
+	// WorkspaceID is the workspace the token is bound to; empty for a token
+	// that may reach every workspace its user belongs to.
+	WorkspaceID string
 }
 
 // RuntimeLease is the connection-scoped liveness state for one already
