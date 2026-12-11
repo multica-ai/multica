@@ -556,6 +556,7 @@ var launchPrefixBlockedArgs = map[string]map[string]blockedArgMode{
 	"devin":       devinBlockedArgs,
 	"zeroclaw":    zeroclawBlockedArgs,
 	"zcode":       zcodeBlockedArgs,
+	"freehand":    freehandBlockedArgs,
 }
 
 // ValidateCustomArgs rejects arguments that the runtime always discards at launch.
