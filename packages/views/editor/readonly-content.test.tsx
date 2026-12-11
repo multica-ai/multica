@@ -930,3 +930,51 @@ describe("ReadonlyContent task prefix issue chip", () => {
     expect(collapsed[0]?.textContent).toBe("MUL-1");
   });
 });
+
+describe("checklist alignment styles", () => {
+  it("centers editor task checkboxes inside 1lh and styles both tight and loose readonly task items", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const proseCss = fs.readFileSync(
+      path.resolve(__dirname, "./styles/prose.css"),
+      "utf8",
+    );
+    const transcriptCss = fs.readFileSync(
+      path.resolve(__dirname, "../common/task-transcript/task-transcript.css"),
+      "utf8",
+    );
+
+    // Editor checkbox column uses a 1lh flex box with zero margin instead of a
+    // fixed top margin over an inline line box.
+    expect(proseCss).toMatch(
+      /\.rich-text-editor ul\[data-type="taskList"\] > li > label\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*height:\s*1lh;[^}]*margin:\s*0;/s,
+    );
+
+    // Readonly task lists cover both tight (`li > input`) and loose
+    // (`li > p:first-child > input`) remark-gfm DOM structures.
+    expect(proseCss).toContain(
+      '.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"]',
+    );
+    expect(proseCss).toContain(
+      ".rich-text-editor li.task-list-item:has(> p:first-child > input:checked)",
+    );
+
+    // Transcript prose resets padding on task lists and scales checkbox size.
+    expect(transcriptCss).toMatch(
+      /\.rich-text-editor\.transcript-prose ul\.contains-task-list\s*\{[^}]*padding-inline:\s*0;/s,
+    );
+  });
+
+  it("renders loose task lists with inputs under p:first-child", () => {
+    const { container } = render(
+      <ReadonlyContent content={"- [ ] Loose unchecked\n\n- [x] Loose checked"} />,
+    );
+
+    const inputs = container.querySelectorAll(
+      '.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"]',
+    );
+    expect(inputs).toHaveLength(2);
+    expect((inputs[0] as HTMLInputElement).checked).toBe(false);
+    expect((inputs[1] as HTMLInputElement).checked).toBe(true);
+  });
+});

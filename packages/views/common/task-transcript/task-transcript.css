@@ -31,6 +31,15 @@
   padding-left: 1.25rem;
 }
 
+.rich-text-editor.transcript-prose ul.contains-task-list {
+  padding-inline: 0;
+  --checkbox-size: 0.8125rem;
+}
+
+.rich-text-editor.transcript-prose li.task-list-item .contains-task-list {
+  padding-inline-start: 1.3125rem;
+}
+
 .rich-text-editor.transcript-prose li {
   margin: 0.1rem 0;
 }
