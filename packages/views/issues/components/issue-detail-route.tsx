@@ -117,10 +117,11 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     const { paths, navigation } = latestNav.current;
     navigation.replace(paths.issueDetail(issueRef));
   }, [issueRef]);
-  // Closing a linked transcript drops the fragment, so a reload does not
-  // reopen it. A replace for the same reason as above. The dismissal is also
-  // kept here: on web a same-path replace that only drops the fragment is not
-  // guaranteed to re-render, and the dialog must close either way.
+  // Closing a linked transcript is remembered per run instead of rewriting the
+  // address, the same way a `#comment-…` landing leaves its fragment in place.
+  // On web a `replace` to the same path without the fragment is a no-op for
+  // Next.js, and after a fragment-only change it restores the fragment Next.js
+  // last navigated to, which would reopen an earlier transcript.
   const [dismissedTranscriptId, setDismissedTranscriptId] = useState<string | null>(null);
   const linkedTranscriptId = highlight.transcriptTaskId;
   useEffect(() => {
@@ -128,9 +129,6 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   }, [linkedTranscriptId]);
   const onLinkedTranscriptClose = useCallback(() => {
     setDismissedTranscriptId(linkedTranscriptId ?? null);
-    const { navigation } = latestNav.current;
-    const search = navigation.searchParams.toString();
-    navigation.replace(`${navigation.pathname}${search ? `?${search}` : ""}`);
   }, [linkedTranscriptId]);
 
   if (loadFailed) {

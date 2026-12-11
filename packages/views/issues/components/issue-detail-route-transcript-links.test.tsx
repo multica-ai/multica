@@ -53,7 +53,7 @@ describe("IssueDetailRoute transcript deep links", () => {
     qc.clear();
   });
 
-  function route(hash: string, routeId = "TRS-134", search = "") {
+  function route(hash: string, routeId = "TRS-134") {
     return (
       <QueryClientProvider client={qc}>
         <NavigationProvider
@@ -62,7 +62,7 @@ describe("IssueDetailRoute transcript deep links", () => {
             replace,
             back: vi.fn(),
             pathname: `/acme/issues/${routeId}`,
-            searchParams: new URLSearchParams(search),
+            searchParams: new URLSearchParams(),
             hash,
             getShareableUrl: (p: string) => `https://app.multica.com${p}`,
           }}
@@ -98,22 +98,31 @@ describe("IssueDetailRoute transcript deep links", () => {
     expect(lastDialogProps()).toMatchObject({ taskId: TASK_ID });
   });
 
-  it("drops the fragment and closes the dialog on close, keeping the query string", async () => {
-    const { rerender } = render(route(`#transcript-${TASK_ID}`, "TRS-134", "tab=activity"));
+  it("closes on close without rewriting the address, and reopens on a later visit", async () => {
+    const { rerender } = render(route(`#transcript-${TASK_ID}`));
     await waitFor(() => expect(LinkedTranscriptDialog).toHaveBeenCalled());
 
     const callsBeforeClose = vi.mocked(LinkedTranscriptDialog).mock.calls.length;
     act(() => lastDialogProps()?.onClose());
-    expect(replace).toHaveBeenCalledWith("/acme/issues/TRS-134?tab=activity");
+    expect(replace).not.toHaveBeenCalled();
 
-    // Even if the platform does not re-render with the fragment gone, the
-    // dialog stays closed.
-    rerender(route(`#transcript-${TASK_ID}`, "TRS-134", "tab=activity"));
+    // The fragment is still there, but this run stays closed.
+    rerender(route(`#transcript-${TASK_ID}`));
     expect(vi.mocked(LinkedTranscriptDialog).mock.calls.length).toBe(callsBeforeClose);
 
     // Following the same link again after the fragment cleared reopens it.
-    rerender(route("", "TRS-134", "tab=activity"));
-    rerender(route(`#transcript-${TASK_ID}`, "TRS-134", "tab=activity"));
+    rerender(route(""));
+    rerender(route(`#transcript-${TASK_ID}`));
     expect(vi.mocked(LinkedTranscriptDialog).mock.calls.length).toBeGreaterThan(callsBeforeClose);
+  });
+
+  it("opens another run linked after closing one", async () => {
+    const otherTask = "5c1d2e3f-4a5b-4c6d-8e7f-0123456789ab";
+    const { rerender } = render(route(`#transcript-${TASK_ID}`));
+    await waitFor(() => expect(LinkedTranscriptDialog).toHaveBeenCalled());
+    act(() => lastDialogProps()?.onClose());
+
+    rerender(route(`#transcript-${otherTask}`));
+    expect(lastDialogProps()).toMatchObject({ taskId: otherTask });
   });
 });
