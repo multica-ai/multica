@@ -391,7 +391,6 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     editAnnotation,
     addSelection,
     activeSourceCommentId: editing?.sourceCommentId ?? pendingSourceCommentId,
-    hasActiveOverlay: !!selection || !!editing,
     composer: editing ? { pending: editing, render: renderComposer } : undefined,
     captureProps: {
       "data-annotation-thread": draftKey,

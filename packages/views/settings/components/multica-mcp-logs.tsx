@@ -30,8 +30,10 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { SettingsCard } from "./settings-layout";
 
 type LogFilter = "all" | "write" | "failed";
+type LogScope = "me" | "workspace";
 
 const FILTER_OPTIONS: readonly LogFilter[] = ["all", "write", "failed"];
+const SCOPE_OPTIONS: readonly LogScope[] = ["me", "workspace"];
 const ALL_CLIENTS_VALUE = "__all__";
 const PAGE_SIZE = 50;
 
@@ -74,6 +76,14 @@ export function MulticaMcpLogs({
   const timeAgo = useTimeAgo();
   const workspace = useCurrentWorkspace();
 
+  const workspaceId = workspace?.id ?? null;
+
+  const [scopeState, setScopeState] = useState<{ workspaceId: string | null; scope: LogScope }>({
+    workspaceId,
+    scope: "me",
+  });
+  const scope: LogScope = scopeState.workspaceId === workspaceId ? scopeState.scope : "me";
+  const [canViewWorkspace, setCanViewWorkspace] = useState(false);
   const [filter, setFilter] = useState<LogFilter>("all");
   const [clientFilter, setClientFilter] = useState<string>(ALL_CLIENTS_VALUE);
   const [logs, setLogs] = useState<McpCallLog[]>([]);
@@ -89,6 +99,7 @@ export function MulticaMcpLogs({
   const buildParams = useCallback(
     (before?: string): ListMcpCallLogsParams => {
       const params: ListMcpCallLogsParams = { limit: PAGE_SIZE };
+      if (scope === "workspace") params.scope = "workspace";
       if (focusedCommentId) {
         params.comment_id = focusedCommentId;
       } else {
@@ -99,7 +110,7 @@ export function MulticaMcpLogs({
       if (before) params.before = before;
       return params;
     },
-    [clientFilter, filter, focusedCommentId],
+    [clientFilter, filter, focusedCommentId, scope],
   );
 
   const fetchLogs = useCallback(
@@ -118,6 +129,7 @@ export function MulticaMcpLogs({
         setClients(res.clients);
         setHasMore(res.has_more);
         setNextCursor(res.next_cursor);
+        setCanViewWorkspace(Boolean(res.can_view_workspace));
         setLoadFailed(false);
         if (!isLoadMore && focusedCommentId && res.logs.length > 0) {
           setExpandedIds(new Set([res.logs[0]!.id]));
@@ -163,6 +175,12 @@ export function MulticaMcpLogs({
 
   const toolDisplayName = useCallback(
     (toolName: string) => {
+      if (toolName === "resources/read") {
+        return t(($) => $.multica_mcp.logs.tools.resources_read);
+      }
+      if (toolName === "resources/list") {
+        return t(($) => $.multica_mcp.logs.tools.resources_list);
+      }
       if (KNOWN_TOOLS.has(toolName)) {
         return t(($) => $.multica_mcp.logs.tools[toolName as keyof typeof $.multica_mcp.logs.tools]);
       }
@@ -212,6 +230,12 @@ export function MulticaMcpLogs({
           href: wsPaths ? wsPaths.projectDetail(log.target_id) : null,
         };
       }
+      if (log.target_type === "resource" && log.target_id) {
+        return {
+          label: log.target_id,
+          href: null,
+        };
+      }
       return null;
     },
     [t, wsPaths],
@@ -241,30 +265,65 @@ export function MulticaMcpLogs({
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div
-            role="group"
-            aria-label={t(($) => $.multica_mcp.logs.filter_label)}
-            className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
-          >
-            {FILTER_OPTIONS.map((opt) => {
-              const active = filter === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setFilter(opt)}
-                  className={cn(
-                    "inline-flex h-6.5 items-center rounded-sm px-2.5 text-caption font-medium transition-colors",
-                    active
-                      ? "bg-surface text-foreground shadow-surface"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t(($) => $.multica_mcp.logs.filters[opt])}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2">
+            {canViewWorkspace ? (
+              <div
+                role="group"
+                aria-label={t(($) => $.multica_mcp.logs.scope_label)}
+                className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+              >
+                {SCOPE_OPTIONS.map((opt) => {
+                  const active = scope === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setScopeState({ workspaceId, scope: opt });
+                        setClientFilter(ALL_CLIENTS_VALUE);
+                      }}
+                      className={cn(
+                        "inline-flex h-6.5 items-center rounded-sm px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                        active
+                          ? "bg-surface text-foreground shadow-surface"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {opt === "me"
+                        ? t(($) => $.multica_mcp.logs.scope_me)
+                        : t(($) => $.multica_mcp.logs.scope_workspace)}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            <div
+              role="group"
+              aria-label={t(($) => $.multica_mcp.logs.filter_label)}
+              className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+            >
+              {FILTER_OPTIONS.map((opt) => {
+                const active = filter === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFilter(opt)}
+                    className={cn(
+                      "inline-flex h-6.5 items-center rounded-sm px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      active
+                        ? "bg-surface text-foreground shadow-surface"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t(($) => $.multica_mcp.logs.filters[opt])}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -415,6 +474,14 @@ export function MulticaMcpLogs({
                       ) : null}
 
                       <div className="ml-auto flex shrink-0 items-center gap-1.5 text-caption tabular-nums text-muted-foreground">
+                        {scope === "workspace" && log.user_name ? (
+                          <>
+                            <span className="max-w-28 truncate text-foreground">
+                              {log.user_name}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        ) : null}
                         <span className="max-w-44 truncate">{clientDisplay}</span>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -475,6 +542,17 @@ export function MulticaMcpLogs({
                             ].join(" · ")}
                           </div>
                         </div>
+
+                        {log.user_name ? (
+                          <div>
+                            <div className="text-micro text-muted-foreground">
+                              {t(($) => $.multica_mcp.logs.detail.caller)}
+                            </div>
+                            <div className="mt-0.5 font-medium text-foreground">
+                              {log.user_name}
+                            </div>
+                          </div>
+                        ) : null}
 
                         {target ? (
                           <div>

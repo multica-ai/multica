@@ -51,15 +51,19 @@ const (
 	maxClientNameLen = 100
 )
 
-var allowedNativeRedirectSchemes = map[string]bool{
-	"cursor":          true,
-	"claude":          true,
-	"vscode":          true,
-	"vscode-insiders": true,
-	"windsurf":        true,
-	"zed":             true,
-	"raycast":         true,
-	"antigravity":     true,
+// deniedRedirectSchemes blocks dangerous or non-callback URI schemes per
+// RFC 8252 §7.1 while allowing any valid native/desktop custom scheme
+// (e.g. cursor://, opencode://, com.example.app:/callback).
+var deniedRedirectSchemes = map[string]bool{
+	"javascript": true,
+	"data":       true,
+	"file":       true,
+	"vbscript":   true,
+	"blob":       true,
+	"about":      true,
+	"ftp":        true,
+	"mailto":     true,
+	"tel":        true,
 }
 
 // Config configures the MCP OAuth 2.1 service.
@@ -175,19 +179,39 @@ func (s *Service) HandleProtectedResourceMetadata(w http.ResponseWriter, r *http
 // /.well-known/oauth-authorization-server.
 func (s *Service) HandleAuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
 	issuer := s.PublicOrigin(r)
-	webOrigin := s.WebAppOrigin(r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                issuer,
-		"authorization_endpoint":                webOrigin + "/oauth/authorize",
-		"token_endpoint":                        issuer + "/oauth/token",
-		"registration_endpoint":                 issuer + "/oauth/register",
-		"revocation_endpoint":                   issuer + "/oauth/revoke",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
-		"scopes_supported":                      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
+		"issuer":                                         issuer,
+		"authorization_endpoint":                         issuer + "/oauth/authorize",
+		"token_endpoint":                                 issuer + "/oauth/token",
+		"registration_endpoint":                          issuer + "/oauth/register",
+		"revocation_endpoint":                            issuer + "/oauth/revoke",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_post", "client_secret_basic"},
+		"scopes_supported":                               []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
+		"authorization_response_iss_parameter_supported": true,
 	})
+}
+
+// HandleAuthorizeRedirect handles GET /oauth/authorize on the API origin and
+// forwards the browser to the web app's /oauth/authorize consent page with all
+// OAuth query parameters intact. Advertising authorization_endpoint on the same
+// origin as issuer keeps split-origin deployments (e.g. api.multica.ai +
+// multica.ai) compatible with strict OAuth 2.1 clients such as Codex.
+func (s *Service) HandleAuthorizeRedirect(w http.ResponseWriter, r *http.Request) {
+	webOrigin := s.WebAppOrigin(r)
+	issuer := s.PublicOrigin(r)
+	if webOrigin == "" || strings.EqualFold(webOrigin, issuer) {
+		writeJSONError(w, http.StatusNotFound, "oauth authorize page is served by the web app")
+		return
+	}
+	target := webOrigin + "/oauth/authorize"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 type dcrRequest struct {
@@ -504,7 +528,7 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirectTo, err := buildCallbackRedirectURL(req.RedirectURI, rawCode, req.State)
+	redirectTo, err := buildCallbackRedirectURL(req.RedirectURI, rawCode, req.State, s.PublicOrigin(r))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid redirect_uri")
 		return
@@ -1124,11 +1148,41 @@ func validateSingleRedirectURI(raw string) error {
 		}
 		return errors.New("http redirect_uri is only allowed for loopback hosts (localhost, 127.0.0.1, [::1])")
 	default:
-		if allowedNativeRedirectSchemes[scheme] {
-			return nil
+		if err := validateCustomRedirectScheme(u, scheme); err != nil {
+			return err
 		}
+		return nil
+	}
+}
+
+// validateCustomRedirectScheme validates RFC 8252 §7.1 private-use custom URI
+// schemes for native/desktop MCP clients. Schemes must follow RFC 3986 §3.1,
+// be at least 2 characters (excluding single-letter drive prefixes like "c:"),
+// not appear in deniedRedirectSchemes, omit userinfo, and carry a non-empty
+// host, path, or opaque target.
+func validateCustomRedirectScheme(u *url.URL, scheme string) error {
+	if len(scheme) < 2 || len(scheme) > 64 {
 		return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
 	}
+	if deniedRedirectSchemes[scheme] {
+		return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
+	}
+	if !(scheme[0] >= 'a' && scheme[0] <= 'z') {
+		return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
+	}
+	for i := 1; i < len(scheme); i++ {
+		c := scheme[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return fmt.Errorf("unsupported redirect_uri scheme %q", u.Scheme)
+		}
+	}
+	if u.User != nil {
+		return errors.New("redirect_uri must not contain userinfo")
+	}
+	if strings.TrimSpace(u.Host) == "" && strings.TrimSpace(u.Path) == "" && strings.TrimSpace(u.Opaque) == "" {
+		return errors.New("custom scheme redirect_uri must include a host or path")
+	}
+	return nil
 }
 
 func clientAllowsRedirectURI(rawJSON []byte, candidate string) bool {
@@ -1170,10 +1224,13 @@ func formatRedirectHost(raw string) string {
 	if err != nil {
 		return raw
 	}
-	if u.Scheme == "http" || u.Scheme == "https" {
+	if u.Host != "" {
 		return u.Scheme + "://" + u.Host + u.Path
 	}
-	return u.Scheme + "://" + u.Host + u.Path
+	if u.Opaque != "" {
+		return u.Scheme + ":" + u.Opaque
+	}
+	return u.Scheme + ":" + u.Path
 }
 
 func parseRequestedScopes(raw string) []string {
@@ -1222,7 +1279,7 @@ func verifyPKCES256(verifier, challenge string) bool {
 	return subtle.ConstantTimeCompare([]byte(computed), []byte(challenge)) == 1
 }
 
-func buildCallbackRedirectURL(redirectURI, code, state string) (string, error) {
+func buildCallbackRedirectURL(redirectURI, code, state, issuer string) (string, error) {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return "", err
@@ -1231,6 +1288,9 @@ func buildCallbackRedirectURL(redirectURI, code, state string) (string, error) {
 	q.Set("code", code)
 	if state != "" {
 		q.Set("state", state)
+	}
+	if issuer != "" {
+		q.Set("iss", issuer)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil

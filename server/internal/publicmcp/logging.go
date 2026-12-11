@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +22,15 @@ const (
 	maxErrorMessageRunes = 400
 	callLogWriteTimeout  = 3 * time.Second
 )
+
+var sensitiveTokenPattern = regexp.MustCompile(`(?i)\b(?:bearer\s+[^\s"']+|(?:moa|mor|mul|mat|mocd|mocs)_[A-Za-z0-9._-]+)`)
+
+func redactSensitiveText(s string) string {
+	if s == "" {
+		return ""
+	}
+	return sensitiveTokenPattern.ReplaceAllString(s, "[redacted]")
+}
 
 type callLogMeta struct {
 	TargetType      string
@@ -283,24 +293,52 @@ func (s *Service) resolveDeniedWorkspace(ctx context.Context, cc *callContext, a
 	if cc.pat.WorkspaceID != "" {
 		return workspaceSummary{ID: cc.pat.WorkspaceID, Slug: cc.urlWorkspace}
 	}
+	if s.queries == nil {
+		return workspaceSummary{}
+	}
+	userUUID := parseOptionalUUID(cc.pat.UserID)
+	if !userUUID.Valid {
+		return workspaceSummary{}
+	}
 	for _, selector := range []string{cc.urlWorkspace, argWorkspace, cc.headerWorkspace} {
 		selector = strings.TrimSpace(selector)
 		if selector == "" {
 			continue
 		}
+		var (
+			wsUUID pgtype.UUID
+			wsSlug string
+			wsName string
+		)
 		if isUUIDString(selector) {
-			return workspaceSummary{ID: selector}
-		}
-		if s.queries != nil {
+			wsUUID = parseOptionalUUID(selector)
+		} else {
 			lookupCtx, cancel := context.WithTimeout(ctx, callLogWriteTimeout)
 			ws, err := s.queries.GetWorkspaceBySlug(lookupCtx, selector)
 			cancel()
-			if err == nil && ws.ID.Valid {
-				id := uuid.UUID(ws.ID.Bytes).String()
-				return workspaceSummary{ID: id, Slug: ws.Slug, Name: ws.Name}
+			if err != nil || !ws.ID.Valid {
+				continue
 			}
+			wsUUID = ws.ID
+			wsSlug = ws.Slug
+			wsName = ws.Name
 		}
-		return workspaceSummary{Slug: selector}
+		// Verify membership so an unbound PAT cannot inject log entries into
+		// another tenant's workspace.
+		memberCtx, cancel := context.WithTimeout(ctx, callLogWriteTimeout)
+		member, err := s.queries.GetMemberByUserAndWorkspace(memberCtx, db.GetMemberByUserAndWorkspaceParams{
+			UserID:      userUUID,
+			WorkspaceID: wsUUID,
+		})
+		cancel()
+		if err != nil || member.Role == "guest" {
+			return workspaceSummary{}
+		}
+		return workspaceSummary{
+			ID:   uuid.UUID(wsUUID.Bytes).String(),
+			Slug: wsSlug,
+			Name: wsName,
+		}
 	}
 	return workspaceSummary{}
 }
@@ -341,7 +379,7 @@ func (s *Service) recordToolCall(
 		ToolName:        toolName,
 		ActionKind:      actionKind,
 		Status:          status,
-		ErrorMessage:    summarizeText(errMsg, maxErrorMessageRunes),
+		ErrorMessage:    summarizeText(redactSensitiveText(errMsg), maxErrorMessageRunes),
 		DurationMs:      int32(durationMS),
 		TargetType:      meta.TargetType,
 		TargetID:        meta.TargetID,
