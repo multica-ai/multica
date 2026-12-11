@@ -1782,7 +1782,7 @@ export function MembersTab() {
             inviteSeatPurchase?.phase === "waiting" ||
             inviteSeatPurchase?.phase === "inviting") && (
             <div className="flex items-center gap-2 text-body text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
               {inviteSeatPurchase.phase === "inviting"
                 ? inviteSeatPurchase.promote
                   ? t(($) => $.members.making_member)

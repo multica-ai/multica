@@ -1,0 +1,227 @@
+-- Record the ShareCRM origin widen under the filename this release ships.
+--
+-- Older releases used these full ledger keys for the same logical change.
+-- The runner does not delete them, and the files must not come back: a
+-- database that never recorded that exact string would execute them again,
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794/795/796/797/798/799/800/801/802/803/804/805/806/807
+-- are now different migrations.
+--   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
+--   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
+--   661_issue_origin_sharecrm_chat / 662_issue_origin_sharecrm_chat_validate
+--   665_issue_origin_sharecrm_chat / 666_issue_origin_sharecrm_chat_validate
+--   673_issue_origin_sharecrm_chat / 674_issue_origin_sharecrm_chat_validate
+--   681_issue_origin_sharecrm_chat / 682_issue_origin_sharecrm_chat_validate
+--   683_issue_origin_sharecrm_chat / 684_issue_origin_sharecrm_chat_validate
+--   685_issue_origin_sharecrm_chat / 686_issue_origin_sharecrm_chat_validate
+--   695_issue_origin_sharecrm_chat / 696_issue_origin_sharecrm_chat_validate
+--   697_issue_origin_sharecrm_chat / 698_issue_origin_sharecrm_chat_validate
+--   703_issue_origin_sharecrm_chat / 704_issue_origin_sharecrm_chat_validate
+--   711_issue_origin_sharecrm_chat / 712_issue_origin_sharecrm_chat_validate
+--   732_issue_origin_sharecrm_chat / 733_issue_origin_sharecrm_chat_validate
+--   735_issue_origin_sharecrm_chat / 736_issue_origin_sharecrm_chat_validate
+--   743_issue_origin_sharecrm_chat / 744_issue_origin_sharecrm_chat_validate
+--   754_issue_origin_sharecrm_chat / 755_issue_origin_sharecrm_chat_validate
+--   756_issue_origin_sharecrm_chat / 757_issue_origin_sharecrm_chat_validate
+--   757_issue_origin_sharecrm_chat / 758_issue_origin_sharecrm_chat_validate
+--   762_issue_origin_sharecrm_chat / 763_issue_origin_sharecrm_chat_validate
+--   763_issue_origin_sharecrm_chat / 764_issue_origin_sharecrm_chat_validate
+--   764_issue_origin_sharecrm_chat / 765_issue_origin_sharecrm_chat_validate
+--   779_issue_origin_sharecrm_chat / 780_issue_origin_sharecrm_chat_validate
+--   781_issue_origin_sharecrm_chat / 782_issue_origin_sharecrm_chat_validate
+--   782_issue_origin_sharecrm_chat / 783_issue_origin_sharecrm_chat_validate
+--   783_issue_origin_sharecrm_chat / 784_issue_origin_sharecrm_chat_validate
+--   786_issue_origin_sharecrm_chat / 787_issue_origin_sharecrm_chat_validate
+--   791_issue_origin_sharecrm_chat / 792_issue_origin_sharecrm_chat_validate
+--   795_issue_origin_sharecrm_chat / 796_issue_origin_sharecrm_chat_validate
+--   807_issue_origin_sharecrm_chat / 808_issue_origin_sharecrm_chat_validate
+--
+-- 681/682 on upstream are project_folder and its name index. 683/684 are
+-- entitlement_feature_attempt and its scope index. 685-694 are the docs
+-- tables and their keys. 695/696 are inbox_item.returned_at and
+-- idx_inbox_active_shown. 697/698 are autopilot_run.idempotency_key and
+-- uq_autopilot_run_idempotency_key. 699 widens member and invitation roles
+-- for guests. 700-702 are member_search_access and its primary key.
+-- 703-707 are doc_comment, its primary key, and its doc and workspace
+-- indexes. 708/709 build idx_attachment_workspace_size and drop
+-- idx_attachment_workspace. 710 adds
+-- autopilot_quota_period.rejection_notified_limit. 711/712 are
+-- dashboard_range_view and uq_dashboard_range_view_scope. 713-717 are doc
+-- collab state and revisions. 718 is the auto-archive prompt. 719-721 are
+-- remote_app_connection and its indexes. 722 is the auto-archive
+-- agent-trigger prompt. 723-727 are issue description collab. 728 is app
+-- account requests. 729/730 move the remote app connection index to
+-- workspace scope. 731 is skill_revision. 732-734 are
+-- comment_idempotency_receipt, uq_comment_idempotency_receipt_key, and
+-- idx_comment_idempotency_receipt_created. 735-742 add squad attribution on
+-- task_usage_hourly: squad_id columns, the squad unique indexes, the
+-- workspace/time index, the rollup pipeline, the legacy key drops, and the
+-- rollback merge. 743-746 are issue_blocker, its unique and reverse indexes,
+-- and the blocker rules. 747 is squad.handoff_mode. 748-751 are
+-- app_tool_call_quota_period, its scope index, the quota columns, and the
+-- workspace metered index. 752 records doc discussion runs. 753 builds
+-- idx_agent_task_queue_doc. 754 replaces record_issue_stage_blockers so a
+-- top-level insert skips the blocker graph. 755 recomputes
+-- rollup_task_usage_hourly_window per hour key. 756 records
+-- agent_task_queue.transcript_purged_at and transcript_purged_by. 757 stores
+-- verification-code hashes and lockout rows. 758 builds
+-- uq_verification_code_lockout_email concurrently. 759 adds sealed columns
+-- for agent env, args, and MCP config. 760 creates data_encryption_key.
+-- 761 adds agent.tool_details_visibility. 762 replaces
+-- effective_issue_blocker so a manual sibling edge already ordered by stage
+-- is the stage relation (762_issue_blocker_stage_covers_manual). 763 creates
+-- workspace_object_purge so a deleted workspace's stored objects can be
+-- removed after the delete commits (763_workspace_object_purge). 764
+-- creates account_deletion and records user.deleted_at
+-- (764_account_deletion). 765 builds uq_account_deletion_user. 766 builds
+-- idx_account_deletion_due. 767 builds idx_agent_task_queue_cancelled_by.
+-- 768 sets workspace.deletion_pending_at. 769 records
+-- agent_task_queue.first_dispatched_at. 770-778 build the per-user indexes
+-- account deletion uses: idx_task_token_user, idx_daemon_token_owner,
+-- idx_cloud_agent_connection_owner, idx_issue_unread_user,
+-- idx_pinned_item_user, idx_notification_preference_user,
+-- idx_member_search_access_user, idx_plugin_storage_user_scope, and
+-- idx_chat_pinned_agent_user. 779 adds comment.pinned_at, pinned_by_type,
+-- and pinned_by_id, plus comment_pinned_consistency NOT VALID
+-- (779_comment_pinned_at). 780 builds comment_issue_pinned_idx
+-- concurrently (780_comment_issue_pinned_idx). 781 validates
+-- comment_pinned_consistency (781_comment_pinned_at_validate). On a
+-- database that already ran the earlier single-file 779, that constraint
+-- is already valid and 781_comment_pinned_at_validate is a no-op. Those
+-- filenames are not the previous ShareCRM pairs
+-- 732_issue_origin_sharecrm_chat /
+-- 733_issue_origin_sharecrm_chat_validate,
+-- 735_issue_origin_sharecrm_chat /
+-- 736_issue_origin_sharecrm_chat_validate,
+-- 743_issue_origin_sharecrm_chat /
+-- 744_issue_origin_sharecrm_chat_validate,
+-- 754_issue_origin_sharecrm_chat /
+-- 755_issue_origin_sharecrm_chat_validate,
+-- 756_issue_origin_sharecrm_chat /
+-- 757_issue_origin_sharecrm_chat_validate,
+-- 757_issue_origin_sharecrm_chat /
+-- 758_issue_origin_sharecrm_chat_validate,
+-- 762_issue_origin_sharecrm_chat /
+-- 763_issue_origin_sharecrm_chat_validate,
+-- 763_issue_origin_sharecrm_chat /
+-- 764_issue_origin_sharecrm_chat_validate,
+-- 764_issue_origin_sharecrm_chat /
+-- 765_issue_origin_sharecrm_chat_validate,
+-- 779_issue_origin_sharecrm_chat /
+-- 780_issue_origin_sharecrm_chat_validate,
+-- 781_issue_origin_sharecrm_chat /
+-- 782_issue_origin_sharecrm_chat_validate,
+-- 782_issue_origin_sharecrm_chat /
+-- 783_issue_origin_sharecrm_chat_validate,
+-- 783_issue_origin_sharecrm_chat /
+-- 784_issue_origin_sharecrm_chat_validate,
+-- 786_issue_origin_sharecrm_chat /
+-- 787_issue_origin_sharecrm_chat_validate,
+-- 791_issue_origin_sharecrm_chat /
+-- 792_issue_origin_sharecrm_chat_validate,
+-- 795_issue_origin_sharecrm_chat /
+-- 796_issue_origin_sharecrm_chat_validate, or
+-- 807_issue_origin_sharecrm_chat /
+-- 808_issue_origin_sharecrm_chat_validate.
+-- A database that already recorded the ShareCRM filenames above still runs
+-- this file, and it still runs 732-778 plus 779_comment_pinned_at,
+-- 780_comment_issue_pinned_idx, 781_comment_pinned_at_validate,
+-- 782_doc_position, 783_project_folder_parent,
+-- 784_project_folder_parent_name_idx,
+-- 785_project_folder_drop_workspace_name_idx, 786_issue_notify_cursor,
+-- 787_issue_notify_cursor_pending_idx,
+-- 788_issue_notify_cursor_workspace_idx,
+-- 789_agent_task_queue_agent_active_index,
+-- 790_agent_task_queue_status_statistics, 791_doc_visibility,
+-- 792_doc_owner_idx, 793_doc_folder_owner_idx,
+-- 794_user_git_identity, 795_personal_access_token_scopes,
+-- 796_mcp_oauth_tables, 797_mcp_oauth_token_hash_idx,
+-- 798_mcp_oauth_token_grant_idx, 799_mcp_oauth_grant_user_idx,
+-- 800_mcp_oauth_grant_workspace_idx, 801_mcp_oauth_token_workspace_idx,
+-- 802_mcp_oauth_auth_code_expires_idx, 803_comment_actor_source,
+-- 804_mcp_call_log, 805_mcp_call_log_ws_user_created_idx,
+-- 806_mcp_call_log_created_at_idx, and
+-- 807_mcp_call_log_ws_created_idx: the ledger key is the whole
+-- filename, not the numeric prefix. The retired 779/780, 781/782, 782/783,
+-- 783/784, 786/787, 791/792, 795/796, and 807/808 ShareCRM files are not on disk, so they do not run
+-- again.
+-- 782_doc_position adds doc.position and doc_folder.position.
+-- 783_project_folder_parent adds project_folder.parent_id.
+-- 784_project_folder_parent_name_idx builds uq_project_folder_parent_name.
+-- 785_project_folder_drop_workspace_name_idx drops
+-- uq_project_folder_workspace_name. 786_issue_notify_cursor records
+-- per-issue agent turn notification settlement. 787 builds
+-- idx_issue_notify_cursor_pending_since. 788 builds
+-- idx_issue_notify_cursor_workspace_id. 789 builds
+-- idx_agent_task_queue_agent_active. 790 raises the ANALYZE sample on
+-- agent_task_queue. 791_doc_visibility adds doc and doc_folder visibility
+-- and owner_id. 792 builds doc_owner_private_idx. 793 builds
+-- doc_folder_owner_private_idx. 794 records user GitHub and git identity
+-- columns. 795_personal_access_token_scopes adds optional token scopes and
+-- workspace_id. 796_mcp_oauth_tables creates the MCP OAuth client, code,
+-- grant, and token tables. 797-802 build their token, grant, and auth-code
+-- indexes. 803_comment_actor_source adds comment.actor_source and
+-- actor_source_label. 804_mcp_call_log records MCP tool calls. 805 builds
+-- idx_mcp_call_log_ws_user_created. 806 builds idx_mcp_call_log_created_at.
+-- 807 builds idx_mcp_call_log_ws_created
+-- (807_mcp_call_log_ws_created_idx).
+-- Those filenames are not this pair, and they are not
+-- 786_issue_origin_sharecrm_chat /
+-- 787_issue_origin_sharecrm_chat_validate,
+-- 791_issue_origin_sharecrm_chat /
+-- 792_issue_origin_sharecrm_chat_validate,
+-- 795_issue_origin_sharecrm_chat /
+-- 796_issue_origin_sharecrm_chat_validate, or
+-- 807_issue_origin_sharecrm_chat /
+-- 808_issue_origin_sharecrm_chat_validate.
+-- When weixin_chat and sharecrm_chat are already allowed, including when a
+-- retired widen left the check NOT VALID, this file returns without another
+-- catalog swap. Migration 809 validates.
+--
+-- 667/668 on this fork already union sharecrm_chat in, including on a
+-- database whose 667 committed before that repair existed (668 reads the
+-- rows and puts the value back). This file is then a catalog no-op: it
+-- does not take ACCESS EXCLUSIVE and does not schedule another scan.
+-- A database that already validated upstream 667/668 (no sharecrm_chat)
+-- still widens here. No table scan in this file.
+DO $$
+DECLARE
+  def text;
+  members text[];
+  item text;
+  list text;
+  required text[] := ARRAY['weixin_chat', 'sharecrm_chat'];
+BEGIN
+  SELECT pg_get_constraintdef(c.oid)
+    INTO def
+  FROM pg_constraint c
+  WHERE c.conrelid = to_regclass('issue')
+    AND c.conname = 'issue_origin_type_check';
+  IF def IS NULL OR position('origin_type' IN def) = 0 THEN
+    RAISE EXCEPTION 'issue_origin_type_check missing or unexpected: %', def;
+  END IF;
+
+  SELECT COALESCE(array_agg(replace(m[1], '''''', '''') ORDER BY ord), ARRAY[]::text[])
+    INTO members
+  FROM regexp_matches(def, '''((?:[^'']|'''')*)''', 'g') WITH ORDINALITY AS match(m, ord);
+  IF members IS NULL OR cardinality(members) = 0 THEN
+    RAISE EXCEPTION 'could not read origin values from %', def;
+  END IF;
+
+  IF 'weixin_chat' = ANY(members) AND 'sharecrm_chat' = ANY(members) THEN
+    RAISE NOTICE 'migration report: origin check already allows weixin_chat and sharecrm_chat';
+    RETURN;
+  END IF;
+
+  FOREACH item IN ARRAY required LOOP
+    IF NOT item = ANY(members) THEN
+      members := array_append(members, item);
+    END IF;
+  END LOOP;
+
+  SELECT string_agg(quote_literal(v), ', ' ORDER BY ord)
+    INTO list
+  FROM unnest(members) WITH ORDINALITY AS u(v, ord);
+  EXECUTE 'ALTER TABLE issue DROP CONSTRAINT IF EXISTS issue_origin_type_check';
+  EXECUTE 'ALTER TABLE issue ADD CONSTRAINT issue_origin_type_check CHECK (origin_type IN (' || list || ')) NOT VALID';
+  RAISE NOTICE 'migration report: widened issue origin check without dropping existing origins';
+END $$;

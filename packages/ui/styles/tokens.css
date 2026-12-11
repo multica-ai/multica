@@ -66,6 +66,14 @@
     --radius-2xl: calc(var(--radius) * 2);
     --radius-3xl: calc(var(--radius) * 2.5);
     --radius-4xl: calc(var(--radius) * 3);
+    /* Elevation shadows mapped from the light/dark surface variables. */
+    --shadow-surface: var(--surface-shadow);
+    --shadow-menu: var(--menu-shadow);
+    --shadow-floating: var(--floating-shadow);
+    --shadow-tooltip: var(--tooltip-shadow);
+    /* Shared UI motion curves (motion.md: UI_EASE_OUT / UI_EASE_IN). */
+    --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-ui-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -146,6 +154,14 @@
        the curve starts soft instead of jumping. */
     --nav-panel-duration: 220ms;
     --nav-panel-easing: ease;
+    /* Layering scale (z-index) — keeps floating overlays, sticky chrome,
+       and popovers on a predictable ladder instead of ad-hoc z-[100] or
+       scattered inline zIndex values. */
+    --z-sticky: 10;
+    --z-chrome: 20;
+    --z-overlay: 40;
+    --z-popover: 50;
+    --z-devtools: 100;
 
     color-scheme: light;
     /* Button geometry. Text and icon-only buttons share the height ladder.
@@ -178,7 +194,7 @@
        so dark overlays actually dim the canvas and isolate focus. */
     --backdrop-scrim: oklch(0 0 0 / 18%);
     --surface-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
-    --floating-shadow: 0 16px 40px rgb(15 23 42 / 0.14), 0 3px 10px rgb(15 23 42 / 0.08);
+    --floating-shadow: 0 20px 50px -12px rgb(15 23 42 / 0.14), 0 4px 14px -2px rgb(15 23 42 / 0.06);
 
     /* Below `md` the chat launcher is an overlay pinned to the dashboard's
        bottom-right corner on every workspace page, so that corner is not
@@ -302,7 +318,7 @@
     --surface-border: oklch(1 0 0 / 9%);
     --backdrop-scrim: oklch(0 0 0 / 55%);
     --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.26);
-    --floating-shadow: 0 24px 56px -8px rgb(0 0 0 / 0.7), 0 8px 20px -4px rgb(0 0 0 / 0.44);
+    --floating-shadow: inset 0 1px 0 0 oklch(1 0 0 / 8%), 0 28px 64px -10px rgb(0 0 0 / 0.72), 0 8px 22px -4px rgb(0 0 0 / 0.44);
     --menu-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.54), 0 4px 10px -2px rgb(0 0 0 / 0.32);
     --tooltip: oklch(0.3 0.006 286.033);
     --tooltip-shadow: 0 0 0 1px oklch(1 0 0 / 10%), 0 8px 24px rgb(0 0 0 / 0.4);

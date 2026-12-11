@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -56,8 +57,13 @@ type CommentResponse struct {
 	// raw prompt body. It is NOT settable through this endpoint — there is no
 	// request field for it — which is exactly why the card keys off this id
 	// rather than a `type` value the client controls.
-	QuickActionID *string              `json:"quick_action_id,omitempty"`
-	Reactions     []ReactionResponse   `json:"reactions"`
+	QuickActionID *string `json:"quick_action_id,omitempty"`
+	// ActorSource records an unforgeable server-stamped write origin (e.g.
+	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
+	// external client name at write time (e.g. "Claude Code", "Codex").
+	ActorSource      *string              `json:"actor_source,omitempty"`
+	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
+	Reactions        []ReactionResponse   `json:"reactions"`
 	Attachments   []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
@@ -138,10 +144,12 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		PinnedAt:       timestampToPtr(c.PinnedAt),
 		PinnedByType:   textToPtr(c.PinnedByType),
 		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:   uuidToPtr(c.SourceTaskID),
-		DeletedAt:      timestampToPtr(c.DeletedAt),
-		QuickActionID:  uuidToPtr(c.QuickActionID),
-		Reactions:      reactions,
+		SourceTaskID:     uuidToPtr(c.SourceTaskID),
+		DeletedAt:        timestampToPtr(c.DeletedAt),
+		QuickActionID:    uuidToPtr(c.QuickActionID),
+		ActorSource:      textToPtr(c.ActorSource),
+		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
+		Reactions:        reactions,
 		Attachments:    attachments,
 	}
 }
@@ -590,6 +598,8 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	result.Comments = filterHiddenDelegatedFailureComments(result.Comments, result.RootStats, threadStr, rootsOnly)
+
 	// Apply the resolve-aware fold before anything keys off the comment set
 	// (reaction/attachment grouping, the response array): folding drops comments,
 	// and the dropped ones should not pay a reactions/attachments round-trip or
@@ -800,10 +810,12 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					PinnedAt:       r.PinnedAt,
 					PinnedByType:   r.PinnedByType,
 					PinnedByID:     r.PinnedByID,
-					SourceTaskID:   r.SourceTaskID,
-					QuickActionID:  r.QuickActionID,
-					Revision:       r.Revision,
-					DeletedAt:      r.DeletedAt,
+					SourceTaskID:     r.SourceTaskID,
+					QuickActionID:    r.QuickActionID,
+					ActorSource:      r.ActorSource,
+					ActorSourceLabel: r.ActorSourceLabel,
+					Revision:         r.Revision,
+					DeletedAt:        r.DeletedAt,
 				}
 				if !r.ParentID.Valid {
 					root := c
@@ -898,10 +910,12 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				PinnedAt:       r.PinnedAt,
 				PinnedByType:   r.PinnedByType,
 				PinnedByID:     r.PinnedByID,
-				SourceTaskID:   r.SourceTaskID,
-				QuickActionID:  r.QuickActionID,
-				Revision:       r.Revision,
-				DeletedAt:      r.DeletedAt,
+				SourceTaskID:     r.SourceTaskID,
+				QuickActionID:    r.QuickActionID,
+				ActorSource:      r.ActorSource,
+				ActorSourceLabel: r.ActorSourceLabel,
+				Revision:         r.Revision,
+				DeletedAt:        r.DeletedAt,
 			}
 			if !r.ParentID.Valid {
 				root := c
@@ -990,10 +1004,12 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				PinnedAt:       r.PinnedAt,
 				PinnedByType:   r.PinnedByType,
 				PinnedByID:     r.PinnedByID,
-				SourceTaskID:   r.SourceTaskID,
-				QuickActionID:  r.QuickActionID,
-				Revision:       r.Revision,
-				DeletedAt:      r.DeletedAt,
+				SourceTaskID:     r.SourceTaskID,
+				QuickActionID:    r.QuickActionID,
+				ActorSource:      r.ActorSource,
+				ActorSourceLabel: r.ActorSourceLabel,
+				Revision:         r.Revision,
+				DeletedAt:        r.DeletedAt,
 			})
 		}
 
@@ -1053,7 +1069,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
 					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, Revision: r.Revision,
+					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
 					DeletedAt: r.DeletedAt,
 				}
 				stats[uuidToString(r.ID)] = rootStat{
@@ -1095,7 +1111,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
 				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, Revision: r.Revision,
+				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
 				DeletedAt: r.DeletedAt,
 			}
 			stats[uuidToString(r.ID)] = rootStat{
@@ -1803,12 +1819,15 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A running turn receives text only, so a comment that carries files is
-	// always a normal trigger. A member's explicit skill selection is the
-	// same: the text-only channel cannot invoke a skill, so the comment
-	// needs a turn of its own.
+	// A member's explicit skill selection cannot ride the running-turn channel:
+	// the text-only injection cannot invoke a skill, so the comment needs a
+	// turn of its own. Attachments ride fine: the composer inlines each one's
+	// `/api/attachments/<id>/download` markdown into the content — the same
+	// reference shape the channel ingest uses — and the claim response carries
+	// structured metadata, so the running turn receives the references plus
+	// download instructions instead of silently losing files.
 	steer := commentSteerRequest{TaskIDs: steerTaskIDs, All: req.Steer}
-	if len(attachmentIDs) > 0 || (authorType == "member" && strings.Contains(req.Content, "](slash://skill/")) {
+	if authorType == "member" && strings.Contains(req.Content, "](slash://skill/") {
 		steer = commentSteerRequest{}
 	}
 
@@ -1923,16 +1942,26 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var actorSource, actorSourceLabel pgtype.Text
+	if r.Header.Get("X-Actor-Source") == "mcp" {
+		actorSource = pgtype.Text{String: "mcp", Valid: true}
+		if label := strings.TrimSpace(middleware.MCPClientLabelFromContext(r.Context())); label != "" {
+			actorSourceLabel = pgtype.Text{String: label, Valid: true}
+		}
+	}
+
 	createParams := db.CreateCommentParams{
-		ID:           dbid.NewV7(),
-		IssueID:      issue.ID,
-		WorkspaceID:  issue.WorkspaceID,
-		AuthorType:   authorType,
-		AuthorID:     parseUUID(authorID),
-		Content:      req.Content,
-		Type:         req.Type,
-		ParentID:     parentID,
-		SourceTaskID: sourceTaskID,
+		ID:               dbid.NewV7(),
+		IssueID:          issue.ID,
+		WorkspaceID:      issue.WorkspaceID,
+		AuthorType:       authorType,
+		AuthorID:         parseUUID(authorID),
+		Content:          req.Content,
+		Type:             req.Type,
+		ParentID:         parentID,
+		SourceTaskID:     sourceTaskID,
+		ActorSource:      actorSource,
+		ActorSourceLabel: actorSourceLabel,
 		// The author's "don't start" choices outlive this call: completion
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
@@ -4595,4 +4624,55 @@ func (h *Handler) UnresolveComment(w http.ResponseWriter, r *http.Request) {
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": resp})
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// filterHiddenDelegatedFailureComments omits childless platform recovery
+// outbox rows from comment list endpoints (such as `multica issue comment list`)
+// unless the caller explicitly anchored `--thread` on that row or the row has
+// legacy replies attached to it (MUL-10854).
+func filterHiddenDelegatedFailureComments(
+	comments []db.Comment,
+	rootStats map[string]rootStat,
+	threadAnchor string,
+	rootsOnly bool,
+) []db.Comment {
+	if len(comments) == 0 {
+		return comments
+	}
+	hasRecovery := false
+	for _, c := range comments {
+		if service.IsDelegatedFailureRecoveryComment(c) {
+			hasRecovery = true
+			break
+		}
+	}
+	if !hasRecovery {
+		return comments
+	}
+
+	hasChild := make(map[string]bool)
+	for _, c := range comments {
+		if c.ParentID.Valid {
+			hasChild[uuidToString(c.ParentID)] = true
+		}
+	}
+
+	filtered := make([]db.Comment, 0, len(comments))
+	for _, c := range comments {
+		if !service.IsDelegatedFailureRecoveryComment(c) {
+			filtered = append(filtered, c)
+			continue
+		}
+		cid := uuidToString(c.ID)
+		if (threadAnchor != "" && cid == threadAnchor) || hasChild[cid] {
+			filtered = append(filtered, c)
+			continue
+		}
+		if rootsOnly {
+			if st, ok := rootStats[cid]; ok && st.ReplyCount > 0 {
+				filtered = append(filtered, c)
+			}
+		}
+	}
+	return filtered
 }

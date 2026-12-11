@@ -109,7 +109,7 @@ export function DeleteAutopilotsDialog({
           >
             {deleting ? (
               <>
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+                <Loader2 className="mr-1 size-3.5 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.actions.delete_dialog.deleting)}
               </>
             ) : (

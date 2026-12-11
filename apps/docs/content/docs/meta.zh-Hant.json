@@ -54,6 +54,7 @@
     "sharecrm-bot-integration",
     "github-integration",
     "vcs-integration",
+    "multica-mcp",
     "---客戶端---",
     "desktop-app",
     "mobile-app",

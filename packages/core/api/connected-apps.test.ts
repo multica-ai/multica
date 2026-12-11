@@ -114,6 +114,16 @@ describe("Connected Apps API parsing", () => {
     client = ok.client;
     expect(await client.connectApp("personal", "gmail", "/ws/issues/1")).toEqual({ redirect_url: "https://connect.example.test" });
     expect(JSON.parse(String(ok.fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ toolkit_slug: "gmail", return_to: "/ws/issues/1" });
+
+    const desktopOk = respondWith({ redirect_url: "https://connect.example.test/desktop" });
+    expect(await desktopOk.client.connectApp("personal", "gmail", "/ws/apps", { desktop: true })).toEqual({
+      redirect_url: "https://connect.example.test/desktop",
+    });
+    expect(JSON.parse(String(desktopOk.fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      toolkit_slug: "gmail",
+      return_to: "/ws/apps",
+      desktop: true,
+    });
   });
 
   it("parses issue calls, dropping malformed pages", async () => {

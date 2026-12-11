@@ -35,7 +35,7 @@ import {
   useAppShell,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
-import { FloatingChat } from "@multica/views/chat";
+import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -55,7 +55,9 @@ import {
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
+import type { DaemonStatus } from "../../../shared/daemon-types";
 import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
+import { DaemonPanel } from "./daemon-panel";
 import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
@@ -104,7 +106,7 @@ function MainTopBar({ railMounted }: { railMounted: boolean }) {
       data-mc="tab-bar"
       data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className={cn(
-        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-ui-out motion-reduce:transition-none",
         TOP_BAR_HEIGHT_CLASS,
       )}
       style={{ paddingLeft: toolbarClearance }}
@@ -187,7 +189,7 @@ function MainCanvas({
       data-slot="main-canvas"
       data-mc="page"
       className={cn(
-        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-[var(--page-shadow,var(--surface-shadow))] ring-1 ring-page-border",
+        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-1 ring-page-border",
         railMounted && !isCompact ? "ml-0" : "ml-2",
         // In a workspace the bottom bar takes the place of the bottom margin
         // from `md` up.
@@ -286,7 +288,13 @@ function DesktopGuestRoleSync({
 }
 
 /** Routes native OS application menu commands into the active desktop shell. */
-function DesktopAppMenuBridge({ slug }: { slug: string }) {
+function DesktopAppMenuBridge({
+  slug,
+  onOpenDaemonLogs,
+}: {
+  slug: string;
+  onOpenDaemonLogs: () => void;
+}) {
   const { toggleSidebar } = useSidebar();
   const shell = useAppShell();
   const toggleNav = shell?.toggleNav ?? toggleSidebar;
@@ -296,8 +304,8 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
   if (!workspace?.id) guestRef.current = false;
   const workspacePaths = useMemo(() => paths.workspace(slug), [slug]);
 
-  const depsRef = useRef({ navigation, toggleNav, workspacePaths });
-  depsRef.current = { navigation, toggleNav, workspacePaths };
+  const depsRef = useRef({ navigation, toggleNav, workspacePaths, onOpenDaemonLogs });
+  depsRef.current = { navigation, toggleNav, workspacePaths, onOpenDaemonLogs };
 
   useEffect(() => {
     return window.desktopAPI.onAppMenuCommand?.((command: AppMenuCommand) => {
@@ -306,6 +314,7 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
         navigation: nav,
         toggleNav: toggle,
         workspacePaths: p,
+        onOpenDaemonLogs: openLogs,
       } = depsRef.current;
       const canUseFloatingChat = () => {
         if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
@@ -380,6 +389,9 @@ function DesktopAppMenuBridge({ slug }: { slug: string }) {
           return;
         case "open-daemon-panel":
           nav.push(`${p.settings()}?tab=daemon`);
+          return;
+        case "open-daemon-logs":
+          openLogs();
           return;
         case "open-updates-settings":
           nav.push(`${p.settings()}?tab=updates`);
@@ -462,10 +474,44 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
   return null;
 }
 
+function DesktopDaemonLogsDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
+
+  useEffect(() => {
+    if (!open) return;
+    let mounted = true;
+    void window.daemonAPI?.getStatus?.().then((s) => {
+      if (mounted) setStatus(s);
+    });
+    const unsub = window.daemonAPI?.onStatusChange?.((s) => setStatus(s));
+    return () => {
+      mounted = false;
+      unsub?.();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <DaemonPanel
+      open={open}
+      onOpenChange={onOpenChange}
+      status={status}
+      runtimeCount={status.agents?.length ?? 0}
+    />
+  );
+}
+
 export function DesktopShell() {
   useInternalLinkHandler();
   useNativeNavigationGestures();
   useNavigationInputBindings();
+  const [daemonLogsOpen, setDaemonLogsOpen] = useState(false);
 
   // Reactive read of current workspace slug from the platform singleton.
   // On first mount, it is null until WorkspaceRouteLayout (inside the tab
@@ -533,7 +579,12 @@ export function DesktopShell() {
             <AppShellProvider renderedPathname={renderedPathname}>
               <ShellRouteDataPrefetch>
                 {slug && <GlobalShortcuts />}
-                {slug && <DesktopAppMenuBridge slug={slug} />}
+                {slug && (
+                  <DesktopAppMenuBridge
+                    slug={slug}
+                    onOpenDaemonLogs={() => setDaemonLogsOpen(true)}
+                  />
+                )}
                 {slug && <DesktopTrayTasksBridge slug={slug} />}
                 {slug && <WindowToolbar />}
                 {slug && (
@@ -571,6 +622,10 @@ export function DesktopShell() {
         </div>
         {slug && <ModalRegistry />}
         {slug && <SearchCommand />}
+        <DesktopDaemonLogsDialog
+          open={daemonLogsOpen}
+          onOpenChange={setDaemonLogsOpen}
+        />
         <WindowOverlay />
       </WorkspaceSlugProvider>
     </DesktopNavigationProvider>

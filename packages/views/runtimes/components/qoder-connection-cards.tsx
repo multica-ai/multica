@@ -227,7 +227,7 @@ export function QoderConnectionCard({
               onClick={test}
             >
               {check.isPending && (
-                <Loader2 aria-hidden="true" className="animate-spin" />
+                <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.qoder.check)}
             </Button>
@@ -495,7 +495,7 @@ function EditConnectionDialog({
               >
                 <RefreshCw
                   aria-hidden="true"
-                  className={cn(environments.isPending && "animate-spin")}
+                  className={cn(environments.isPending && "animate-spin motion-reduce:animate-none")}
                 />
               </IconButton>
             </div>
@@ -528,7 +528,7 @@ function EditConnectionDialog({
               {t(($) => $.qoder.cancel)}
             </Button>
             <Button type="submit" disabled={!canSubmit} aria-busy={busy}>
-              {busy && <Loader2 aria-hidden="true" className="animate-spin" />}
+              {busy && <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
               {busy
                 ? t(($) => $.qoder.checking)
                 : t(($) => $.qoder.page.test_and_save)}
@@ -780,7 +780,7 @@ function RepositoryDialog({
               aria-busy={save.isPending}
             >
               {save.isPending && (
-                <Loader2 aria-hidden="true" className="animate-spin" />
+                <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.qoder.page.save)}
             </Button>
@@ -1017,7 +1017,7 @@ function LimitsDialog({
               aria-busy={save.isPending}
             >
               {save.isPending && (
-                <Loader2 aria-hidden="true" className="animate-spin" />
+                <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.qoder.page.save)}
             </Button>

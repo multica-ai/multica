@@ -240,7 +240,7 @@ describe("ApiClient pull-request response schema", () => {
 
     await expect(
       new ApiClient("https://api.example.test").listIssuePullRequests("issue-1"),
-    ).resolves.toEqual({ pull_requests: [], auto_complete: null });
+    ).resolves.toEqual({ pull_requests: [], auto_complete: null, auto_link: null });
   });
 
   function stubPullRequests(body: unknown) {
@@ -275,6 +275,34 @@ describe("ApiClient pull-request response schema", () => {
     stubPullRequests({ pull_requests: [validPR] });
     const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
     expect(result.auto_complete).toBeNull();
+    expect(result.pull_requests).toHaveLength(1);
+  });
+
+  it("parses the auto-link status", async () => {
+    stubPullRequests({
+      pull_requests: [],
+      auto_complete: { state: "none", pull_request_ids: [], issue_disabled: false, workspace_enabled: true },
+      auto_link: { active: false, reason: "no_integration" },
+    });
+    const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
+    expect(result.auto_link).toEqual({ active: false, reason: "no_integration" });
+  });
+
+  it("treats a missing auto-link block (older backend) as null", async () => {
+    stubPullRequests({ pull_requests: [validPR] });
+    const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
+    expect(result.auto_link).toBeNull();
+  });
+
+  it("keeps the PR list and auto-complete when only the auto-link block is malformed", async () => {
+    stubPullRequests({
+      pull_requests: [validPR],
+      auto_complete: { state: "none", pull_request_ids: [], issue_disabled: false, workspace_enabled: true },
+      auto_link: { active: "maybe" },
+    });
+    const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
+    expect(result.auto_link).toBeNull();
+    expect(result.auto_complete?.state).toBe("none");
     expect(result.pull_requests).toHaveLength(1);
   });
 
@@ -2089,6 +2117,26 @@ describe("ApiClient", () => {
         "https://api.example.test/api/tasks/task-1/cancel" +
           "?expected_status=queued&chat_session_id=session-1&queue_action=edit",
       );
+    });
+
+    it("forwards X-Workspace-ID when cancelling a task from another workspace", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(taskResponse), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      await client.cancelTaskById("task-cross-ws", {
+        workspace: { workspaceId: "ws-other" },
+      });
+
+      const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+      expect(init.headers["X-Workspace-ID"]).toBe("ws-other");
+      expect(init.headers["X-Workspace-Slug"]).toBe("");
+      expect(init.headers["X-Client-Capabilities"]).toBe(CHAT_DRAFT_RESTORE_CAPABILITY);
     });
 
     it("treats a null cancelled chat message as absent", async () => {

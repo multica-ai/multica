@@ -151,7 +151,7 @@ export function PrivateProjectsSection() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={join.isPending}>{t(($) => $.private_projects.cancel)}</AlertDialogCancel>
             <AlertDialogAction disabled={join.isPending} onClick={() => void confirmJoin()}>
-              {join.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              {join.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
               {t(($) => $.private_projects.join_confirm)}
             </AlertDialogAction>
           </AlertDialogFooter>

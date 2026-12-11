@@ -35,11 +35,17 @@ export function isZhLocale(locale: Locale): boolean {
 }
 
 // Long-form page copy. Paragraphs and bullets may embed `[label](href)`
-// links, rendered by InlineLinks.
-export type DocumentSection = {
-  heading: string;
+// links, rendered by InlineLinks. `closing` paragraphs follow the bullets.
+export type DocumentBlocks = {
   paragraphs?: string[];
   bullets?: string[];
+  closing?: string[];
+};
+
+export type DocumentSection = DocumentBlocks & {
+  heading: string;
+  /** Rendered after this section's own text, one heading level down. */
+  subsections?: DocumentSection[];
 };
 
 export type ContactSalesOption = { value: string; label: string };
@@ -69,6 +75,7 @@ export type SiteDict = {
     security: string;
     licensing: string;
     privacy: string;
+    terms: string;
   };
   header: {
     home: string;
@@ -208,7 +215,7 @@ export type DemoDict = {
 /** A page's title, search description, and the card shown when its link is shared. */
 export type PageMeta = { title: string; description: string; ogTitle: string; ogDescription: string };
 
-export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "download" | "licensing" | "privacy";
+export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "download" | "licensing" | "privacy" | "terms";
 
 /** Copy for the home page. */
 export type HomeDict = {

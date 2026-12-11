@@ -1,16 +1,11 @@
 /**
- * Thresholds and pure text metrics for long comment auto-folding & reader mode.
+ * Thresholds and pure text metrics for long comment auto-folding.
  *
  * Auto-folding uses a wide hysteresis band (trigger 1200px → clamp 600px on
  * desktop; 880px → 480px on mobile) so ordinary multi-paragraph replies and
  * single-screenshot comments are never cut short, while genuinely long reports
  * still leave roughly a full viewport of readable opening context when folded.
- *
- * Reading mode stays available at a lower threshold (`COMMENT_READER_TRIGGER_*`)
- * regardless of whether auto-folding is enabled.
  */
-export const COMMENT_READER_TRIGGER_PX = 640;
-export const COMMENT_READER_TRIGGER_MOBILE_PX = 560;
 export const COMMENT_FOLD_TRIGGER_PX = 1200;
 export const COMMENT_FOLD_HEIGHT_PX = 600;
 export const COMMENT_FOLD_TRIGGER_MOBILE_PX = 880;
@@ -26,8 +21,6 @@ export interface CommentBodyMetrics {
   roundedCount: number;
   /** True when CJK characters make up at least half of the counted units. */
   isCjkDominant: boolean;
-  /** Estimated reading time in minutes (at least 1 when count > 0). */
-  readingMinutes: number;
 }
 
 const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
@@ -54,7 +47,7 @@ export function looksLikeLongComment(markdown: string): boolean {
 }
 
 /**
- * Strip non-prose markdown syntax and estimate readable length + reading time.
+ * Strip non-prose markdown syntax and estimate readable length.
  * CJK characters count as 1 unit each; Latin/numeric words count as 1 unit each.
  */
 export function estimateCommentMetrics(markdown: string): CommentBodyMetrics {
@@ -78,14 +71,12 @@ export function estimateCommentMetrics(markdown: string): CommentBodyMetrics {
 
   const count = cjkCount + wordCount;
   if (count === 0) {
-    return { count: 0, roundedCount: 0, isCjkDominant: false, readingMinutes: 0 };
+    return { count: 0, roundedCount: 0, isCjkDominant: false };
   }
 
   const isCjkDominant = cjkCount >= wordCount;
   const roundedCount =
     count >= MIN_DISPLAY_COUNT ? Math.max(MIN_DISPLAY_COUNT, Math.round(count / 100) * 100) : 0;
-  const speed = isCjkDominant ? 400 : 220;
-  const readingMinutes = Math.max(1, Math.round(count / speed));
 
-  return { count, roundedCount, isCjkDominant, readingMinutes };
+  return { count, roundedCount, isCjkDominant };
 }

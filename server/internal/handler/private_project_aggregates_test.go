@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,4 +189,28 @@ func TestPrivateProjectSearchIndexManifestLeavesOutHiddenRows(t *testing.T) {
 	if owner.IssueCount != inside.IssueCount || owner.ProjectCount != inside.ProjectCount {
 		t.Errorf("owner counts %d/%d, want the member's %d/%d", owner.IssueCount, owner.ProjectCount, inside.IssueCount, inside.ProjectCount)
 	}
+}
+
+// An oversized unit in a private project declines the local index only for
+// those who can see it; everyone else still gets a copy without it.
+func TestPrivateProjectSearchIndexOversizedUnitDeclinesOnlyMembers(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	withSearchIndexSnapshotBounds(t, searchIndexSnapshotPageBytes, 256<<10)
+	dbfx.Comment(t, f.secretIssue, strings.Repeat("z", 300<<10))
+	call := func(handler http.HandlerFunc, path, userID string) *testutil.Response {
+		return testutil.Call(t, handler, asUser(searchIndexRequest(http.MethodGet, path, testWorkspaceID, nil), userID))
+	}
+	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.insider).Want(http.StatusNotFound)
+	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.outsider).Want(http.StatusOK)
+
+	// The fixture numbers the secret issue just before the public one.
+	var secretNumber int32
+	if err := testPool.QueryRow(context.Background(), `SELECT number FROM issue WHERE id = $1`, f.secretIssue).Scan(&secretNumber); err != nil {
+		t.Fatalf("read secret issue number: %v", err)
+	}
+	path := fmt.Sprintf("/api/search-index/snapshot?after_number=%d&limit=2", secretNumber-1)
+	call(testHandler.GetSearchIndexSnapshot, path, f.insider).Want(http.StatusNotFound)
+	var page SearchIndexSnapshotResponse
+	call(testHandler.GetSearchIndexSnapshot, path, f.outsider).Want(http.StatusOK).JSON(&page)
+	assertIDs(t, "outsider page issues", issueIDs(page.Issues), []string{f.publicIssue})
 }

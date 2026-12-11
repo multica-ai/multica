@@ -28,7 +28,6 @@ describe("estimateCommentMetrics", () => {
     const metrics = estimateCommentMetrics(md);
     expect(metrics.count).toBeGreaterThan(0);
     expect(metrics.roundedCount).toBe(0);
-    expect(metrics.readingMinutes).toBe(1);
   });
 
   it("counts CJK characters and rounds to the nearest 100", () => {
@@ -37,10 +36,9 @@ describe("estimateCommentMetrics", () => {
     expect(metrics.isCjkDominant).toBe(true);
     expect(metrics.count).toBe(258);
     expect(metrics.roundedCount).toBe(300);
-    expect(metrics.readingMinutes).toBe(1);
   });
 
-  it("counts Latin words, strips URLs/images/markdown syntax, and estimates reading time", () => {
+  it("counts Latin words and strips URLs/images/markdown syntax", () => {
     const md =
       "## Overview\n\n" +
       "[Link label](https://example.com/very/long/url/that/should/not/count) " +
@@ -50,7 +48,6 @@ describe("estimateCommentMetrics", () => {
     expect(metrics.isCjkDominant).toBe(false);
     expect(metrics.count).toBe(443); // Overview + Link + label + 440 words
     expect(metrics.roundedCount).toBe(400);
-    expect(metrics.readingMinutes).toBe(2);
   });
 
   it("handles empty markdown cleanly", () => {
@@ -58,7 +55,6 @@ describe("estimateCommentMetrics", () => {
       count: 0,
       roundedCount: 0,
       isCjkDominant: false,
-      readingMinutes: 0,
     });
   });
 });

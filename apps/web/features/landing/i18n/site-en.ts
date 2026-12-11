@@ -50,6 +50,12 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "Privacy Policy — Multica",
       ogDescription: "How Multica collects, uses, and protects personal information.",
     },
+    terms: {
+      title: "Terms of Service",
+      description: "The terms that govern your use of the hosted Multica service at multica.ai.",
+      ogTitle: "Terms of Service — Multica",
+      ogDescription: "The terms for using the hosted Multica service.",
+    },
   },
   site: {
     nav: {
@@ -72,6 +78,7 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       security: "Security",
       licensing: "Licensing",
       privacy: "Privacy",
+      terms: "Terms",
     },
     header: {
       home: "Multica home",

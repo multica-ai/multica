@@ -2043,6 +2043,23 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		// A run on a private doc belongs solely to its owner (or the task's
+		// originator if the doc was deleted): other members must not cancel it.
+		if task.DocID.Valid {
+			doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{
+				ID:          task.DocID,
+				WorkspaceID: wsUUID,
+			})
+			if err != nil {
+				if !isNotFound(err) || !task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != userID {
+					writeError(w, http.StatusNotFound, "task not found")
+					return
+				}
+			} else if doc.Visibility == docVisibilityPrivate && (!doc.OwnerID.Valid || uuidToString(doc.OwnerID) != userID) {
+				writeError(w, http.StatusNotFound, "task not found")
+				return
+			}
+		}
 		// A run on a private project is listed as restricted to members
 		// outside the project (MUL-8472); its id alone must not let them
 		// stop it.
@@ -2081,6 +2098,13 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+
+	if cancelled.Task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), wsUUID, cancelled.Task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(cancelled.Task.ID),
+			"agent_id": uuidToString(cancelled.Task.AgentID),
+		})
 	}
 
 	resp := CancelTaskByUserResponse{

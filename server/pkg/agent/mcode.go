@@ -31,11 +31,11 @@ var mcodeBlockedArgs = map[string]blockedArgMode{
 // MiniMax Code owns its Runtime, Session, permission, and questionnaire loops;
 // this adapter only maps the shared ACP stream into Multica's Backend contract.
 //
-// The current public ACP surface deliberately declares loadSession:false.
-// Resume therefore returns a typed rejection so the daemon can retry on a
-// fresh session. If a later version advertises loadSession, the standard
-// session/load path below begins working without a compatibility guess or a
-// version-string gate.
+// Resume follows the capability the backend advertises: MiniMax Code declares
+// agentCapabilities.loadSession, so a follow-up run attaches the prior Session
+// through session/load. A backend that omits the capability, or a session/load
+// that reports the Session is gone, returns a typed rejection so the daemon can
+// retry on a fresh session — no compatibility guess or version-string gate.
 type mcodeBackend struct {
 	cfg Config
 }

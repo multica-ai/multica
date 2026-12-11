@@ -79,16 +79,12 @@ func TestPercentBucketSeparator(t *testing.T) {
 }
 
 // TestPercentBucketCrossLanguageGolden pins concrete (key, identifier) ->
-// bucket values that the Go side MUST agree on with the TS side. The same
-// values are duplicated in packages/core/feature-flags/hash.test.ts; if
-// either side drifts, both tests fail and one must be brought back in
-// sync. This is the single source of truth for "same user, same bucket"
-// across the backend and the frontend.
+// bucket golden values so rollout bucketing stays stable across releases
+// and refactors.
 //
 // The non-ASCII cases (CJK, accented, emoji) exist on purpose: Go hashes
-// the UTF-8 byte representation of a string, and the TS side must do the
-// same. A regression that swaps charCodeAt for UTF-8 decoding on either
-// side would only be caught by these inputs.
+// the UTF-8 byte representation of a string, and any unintended change to
+// string encoding or hashing would be caught by these inputs.
 func TestPercentBucketCrossLanguageGolden(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -101,7 +97,7 @@ func TestPercentBucketCrossLanguageGolden(t *testing.T) {
 		{"checkout_algo", "u-7f8a", 11},
 		{"ws_rollout", "workspace-1", 62},
 		{"empty_id_flag", "", 83},
-		// Non-ASCII: enforces UTF-8 parity with TextEncoder on the TS side.
+		// Non-ASCII: verifies UTF-8 byte hashing stability.
 		{"flag", "é", 53},
 		{"flag", "🦄", 82},
 		{"实验", "user-1", 90},
@@ -112,8 +108,7 @@ func TestPercentBucketCrossLanguageGolden(t *testing.T) {
 		got := bucketFor(tc.key, tc.id)
 		if got != tc.want {
 			t.Fatalf(
-				"cross-language golden mismatch: bucketFor(%q, %q) = %d, want %d. "+
-					"If you changed the hash you MUST also update hash.test.ts.",
+				"golden mismatch: bucketFor(%q, %q) = %d, want %d",
 				tc.key, tc.id, got, tc.want,
 			)
 		}

@@ -139,4 +139,16 @@ describe("AutopilotAddonDialog", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Continue to payment" })).toBeDisabled();
   });
+
+  it("wraps async body in AnimatedHeight and updates CTA price via NumberFlow", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    const payButton = await screen.findByRole("button", { name: "Continue to pay $10.00" });
+    expect(document.querySelector("[data-slot='animated-height']")).not.toBeNull();
+    expect(payButton.querySelector("number-flow-react")).toHaveAttribute("aria-label", "$10.00");
+
+    await user.click(screen.getByRole("radio", { name: /3,000 runs/ }));
+    expect(payButton.querySelector("number-flow-react")).toHaveAttribute("aria-label", "$30.00");
+  });
 });

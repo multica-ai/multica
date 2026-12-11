@@ -129,7 +129,7 @@ export function StepWelcome({
                     disabled={pending !== null}
                   >
                     {pending === "next" && (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                     )}
                     {t(($) => $.welcome.continue_on_web)}
                     <ArrowRight className="h-4 w-4" />
@@ -142,7 +142,7 @@ export function StepWelcome({
                   disabled={pending !== null}
                 >
                   {pending === "next" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                   )}
                   {t(($) => $.welcome.start_exploring)}
                   <ArrowRight className="h-4 w-4" />
@@ -156,7 +156,7 @@ export function StepWelcome({
                   disabled={pending !== null}
                 >
                   {pending === "skip" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                   )}
                   {t(($) => $.welcome.skip_existing)}
                 </Button>
@@ -308,12 +308,12 @@ function MockActivityCard({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card px-4 py-3.5 shadow-sm",
+        "rounded-lg border bg-card px-4 py-3.5 shadow-surface",
         // Decorative hover: lift, straighten, deeper shadow. Cards aren't
         // clickable — this is ambient polish so the illustration feels like
         // real app UI rather than a flat screenshot.
         "transition-all duration-200 ease-out will-change-transform",
-        "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-md",
+        "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-menu",
         className,
       )}
     >
@@ -382,7 +382,7 @@ function StatusFooter({
           status={status}
           className={cn(
             "h-3.5 w-3.5",
-            status === "in_progress" && "animate-pulse",
+            status === "in_progress" && "animate-pulse motion-reduce:animate-none",
           )}
         />
         {t(($) => $.status[status])}

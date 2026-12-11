@@ -216,3 +216,69 @@ func TestRunIssuePullRequestsPRAutoCompleteOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestRunIssuePullRequestsAutoLinkOutput(t *testing.T) {
+	t.Chdir(t.TempDir())
+	autoComplete := map[string]any{"issue_disabled": false, "workspace_enabled": true, "state": "none", "target_status": "done"}
+	cases := []struct {
+		name     string
+		autoLink any // nil leaves the field out, as older servers do
+		want     string
+		wantNone bool
+	}{
+		{name: "no integration", autoLink: map[string]any{"active": false, "reason": "no_integration"}, want: "Auto-link: inactive (no GitHub App or Git host is connected to this workspace)"},
+		{name: "turned off in settings", autoLink: map[string]any{"active": false, "reason": "disabled"}, want: "Auto-link: off in workspace settings"},
+		{name: "unknown reason from a newer server", autoLink: map[string]any{"active": false, "reason": "paused"}, want: "Auto-link: inactive (paused)."},
+		{name: "active", autoLink: map[string]any{"active": true}, wantNone: true},
+		{name: "older server without the field", wantNone: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := map[string]any{"pull_requests": []any{}, "auto_complete": autoComplete}
+			if tc.autoLink != nil {
+				body["auto_link"] = tc.autoLink
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(body)
+			}))
+			defer srv.Close()
+			setCLITestServerEnv(t, srv.URL)
+
+			cmd := newIssuePullRequestsTestCmd()
+			out, err := captureStdout(t, func() error { return runIssuePullRequests(cmd, []string{prAutoCompleteTestIssueID}) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, "PR auto-complete: on | Workspace: on | Target: done | State: none") {
+				t.Fatalf("auto-complete line changed: %q", out)
+			}
+			if tc.wantNone {
+				if strings.Contains(out, "Auto-link:") {
+					t.Fatalf("unexpected auto-link line: %q", out)
+				}
+				return
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Fatalf("missing %q in %q", tc.want, out)
+			}
+		})
+	}
+
+	t.Run("JSON output keeps the field", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"pull_requests": []any{}, "auto_complete": autoComplete, "auto_link": map[string]any{"active": false, "reason": "no_integration"}})
+		}))
+		defer srv.Close()
+		setCLITestServerEnv(t, srv.URL)
+		cmd := newIssuePullRequestsTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		out, err := captureStdout(t, func() error { return runIssuePullRequests(cmd, []string{prAutoCompleteTestIssueID}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if json.Unmarshal([]byte(out), &result) != nil || result["auto_link"].(map[string]any)["reason"] != "no_integration" {
+			t.Fatalf("JSON output lost auto_link: %q", out)
+		}
+	})
+}

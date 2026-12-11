@@ -296,5 +296,20 @@
   "toggle": {
     "expand": "展開摺疊區塊",
     "collapse": "收合摺疊區塊"
+  },
+  "inline_create_issue": {
+    "trigger": "建立任務",
+    "dialog_label": "建立任務",
+    "title_label": "任務標題",
+    "title_placeholder": "任務標題...",
+    "full_form": "完整表單",
+    "cancel": "取消",
+    "submit": "建立任務",
+    "submitting": "建立中...",
+    "retry": "重試建立",
+    "long_selection_hint": "選取內容較長，將替換為任務標籤；如需在描述保留原文請點「完整表單」。",
+    "created_from_doc": "建立自文件 {{doc}}。",
+    "create_failed": "建立任務失敗，請重試。",
+    "create_failed_with_reason": "建立任務失敗：{{reason}}"
   }
 }

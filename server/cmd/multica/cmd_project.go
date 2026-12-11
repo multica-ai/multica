@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 var projectCmd = &cobra.Command{
@@ -280,6 +281,7 @@ func init() {
 	projectResourceAddCmd.Flags().String("type", "github_repo", "Resource type (e.g. github_repo, local_directory — see docs)")
 	projectResourceAddCmd.Flags().String("url", "", "Shortcut: the repo URL (only used when --type github_repo)")
 	projectResourceAddCmd.Flags().String("default-branch-hint", "", "Shortcut: optional default branch hint (only used when --type github_repo)")
+	projectResourceAddCmd.Flags().StringSlice("sparse-paths", nil, "Shortcut: optional cone-mode sparse-checkout directories, comma-separated or repeated (only used when --type github_repo)")
 	projectResourceAddCmd.Flags().String("local-path", "", "Shortcut: absolute path to the working directory (only used when --type local_directory)")
 	projectResourceAddCmd.Flags().String("daemon-id", "", "Shortcut: id of the daemon that owns the local path (only used when --type local_directory)")
 	projectResourceAddCmd.Flags().String("ref-label", "", "Shortcut: optional label embedded in resource_ref (only used when --type local_directory)")
@@ -292,6 +294,8 @@ func init() {
 	// optional so the caller can edit one thing at a time.
 	projectResourceUpdateCmd.Flags().String("url", "", "Shortcut: new repo URL (github_repo)")
 	projectResourceUpdateCmd.Flags().String("default-branch-hint", "", "Shortcut: new default branch hint (github_repo)")
+	projectResourceUpdateCmd.Flags().StringSlice("sparse-paths", nil, "Shortcut: new cone-mode sparse-checkout directories, comma-separated or repeated (github_repo)")
+	projectResourceUpdateCmd.Flags().Bool("clear-sparse-paths", false, "Shortcut: clear sparse-checkout directories back to full checkout (github_repo)")
 	projectResourceUpdateCmd.Flags().String("local-path", "", "Shortcut: new absolute local path (local_directory)")
 	projectResourceUpdateCmd.Flags().String("daemon-id", "", "Shortcut: new daemon id (local_directory)")
 	projectResourceUpdateCmd.Flags().String("ref-label", "", "Shortcut: new label embedded in resource_ref (local_directory)")
@@ -1138,12 +1142,18 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 		urlSet := cmd.Flags().Changed("url")
 		hintSet := cmd.Flags().Changed("default-branch-hint")
 		refSet := cmd.Flags().Changed("ref")
-		if !urlSet && !hintSet && !refSet {
+		sparseSet := cmd.Flags().Changed("sparse-paths")
+		clearSparse, _ := cmd.Flags().GetBool("clear-sparse-paths")
+		if !urlSet && !hintSet && !refSet && !sparseSet && !clearSparse {
 			return nil, false, nil
 		}
+		if sparseSet && clearSparse {
+			return nil, false, fmt.Errorf("--sparse-paths cannot be combined with --clear-sparse-paths")
+		}
 		ref := map[string]any{}
-		// Seed from the existing row so a `--default-branch-hint` edit doesn't
-		// clobber the `url` (server overwrites resource_ref wholesale).
+		// Seed from the existing row so a partial edit (e.g. --ref or
+		// --default-branch-hint) doesn't clobber url or sparse_paths (server
+		// overwrites resource_ref wholesale).
 		if existingRef != nil {
 			if u, ok := existingRef["url"].(string); ok && strings.TrimSpace(u) != "" {
 				ref["url"] = strings.TrimSpace(u)
@@ -1153,6 +1163,9 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 			}
 			if checkoutRef, ok := existingRef["ref"].(string); ok && strings.TrimSpace(checkoutRef) != "" {
 				ref["ref"] = strings.TrimSpace(checkoutRef)
+			}
+			if sp := existingStringSlice(existingRef, "sparse_paths"); len(sp) > 0 {
+				ref["sparse_paths"] = sp
 			}
 		}
 		if urlSet {
@@ -1178,6 +1191,20 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 			} else {
 				ref["ref"] = checkoutRef
 			}
+		}
+		if sparseSet {
+			rawSparse, _ := cmd.Flags().GetStringSlice("sparse-paths")
+			sparsePaths, err := util.NormalizeSparsePaths(rawSparse)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(sparsePaths) == 0 {
+				return nil, false, fmt.Errorf("--sparse-paths requires at least one directory (use --clear-sparse-paths to clear)")
+			}
+			ref["sparse_paths"] = sparsePaths
+		}
+		if clearSparse {
+			delete(ref, "sparse_paths")
 		}
 		if _, ok := ref["url"]; !ok {
 			return nil, false, fmt.Errorf("github_repo: --url is required (no existing url to merge with)")
@@ -1248,11 +1275,41 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 	default:
 		// Unknown type or empty (resource not found) — caller must use --ref.
 		if cmd.Flags().Changed("url") || cmd.Flags().Changed("default-branch-hint") ||
+			cmd.Flags().Changed("sparse-paths") || cmd.Flags().Changed("clear-sparse-paths") ||
 			cmd.Flags().Changed("local-path") || cmd.Flags().Changed("daemon-id") ||
 			cmd.Flags().Changed("ref-label") || cmd.Flags().Changed("execution-mode") {
 			return nil, false, fmt.Errorf("no built-in shortcut for resource type %q; pass the full payload via --ref '<json>'", resourceType)
 		}
 		return nil, false, nil
+	}
+}
+
+func existingStringSlice(m map[string]any, key string) []string {
+	raw, ok := m[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, s := range v {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
 	}
 }
 
