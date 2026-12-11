@@ -368,6 +368,10 @@
       "title": "Reducir movimiento",
       "description": "Desactiva animaciones y transiciones. Si está desactivado, se sigue aplicando el ajuste del sistema."
     },
+    "stable_status_colors": {
+      "title": "Mantener los colores predeterminados de los estados de las tareas al cambiar de tema",
+      "description": "Los estados integrados usan los colores del tema predeterminado. Los estados personalizados conservan sus colores."
+    },
     "high_contrast": {
       "title": "Aumentar contraste",
       "description": "Texto secundario más oscuro y bordes más marcados."

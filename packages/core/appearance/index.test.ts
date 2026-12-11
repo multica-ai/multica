@@ -40,6 +40,16 @@ describe("appearance store", () => {
     expect(saved.state).toMatchObject({ theme: "github", fontSize: 16, contentSize: 17 });
   });
 
+  it("keeps the status palette preference across themes and clears it on reset", () => {
+    useAppearanceStore.getState().set({ stableStatusColors: true, theme: "github" });
+    const prefs = sanitizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!).state);
+    for (const theme of BUILT_IN_THEMES) {
+      expect(appearanceThemeAttributes(theme, prefs)).toMatchObject({ "data-stable-status-colors": "on" });
+    }
+    useAppearanceStore.getState().reset();
+    expect(appearanceThemeAttributes(defaults, useAppearanceStore.getState())).not.toHaveProperty("data-stable-status-colors");
+  });
+
   it("keeps option values per theme", () => {
     const { setThemeOption } = useAppearanceStore.getState();
     setThemeOption("pop", "signal", "mint");
