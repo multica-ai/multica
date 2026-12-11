@@ -123,7 +123,8 @@
     "errors": {
       "save": "Não foi possível publicar o comentário",
       "delete": "Não foi possível excluir o comentário",
-      "resolve": "Não foi possível atualizar o comentário"
+      "resolve": "Não foi possível atualizar o comentário",
+      "quote_limit": "Selecione até {{count}} caracteres por vez."
     },
     "run_waiting_retry": "Aguardando nova tentativa"
   },

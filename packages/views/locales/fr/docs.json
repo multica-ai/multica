@@ -123,7 +123,8 @@
     "errors": {
       "save": "Impossible de publier le commentaire",
       "delete": "Impossible de supprimer le commentaire",
-      "resolve": "Impossible de mettre à jour le commentaire"
+      "resolve": "Impossible de mettre à jour le commentaire",
+      "quote_limit": "Sélectionnez au maximum {{count}} caractères à la fois."
     },
     "run_waiting_retry": "En attente d'une nouvelle tentative"
   },

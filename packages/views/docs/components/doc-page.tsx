@@ -67,7 +67,12 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
-import { captureDocAnchor, type DocAnchor } from "./doc-comment-anchors";
+import {
+  DOC_COMMENT_MAX_QUOTE,
+  captureDocAnchor,
+  docAnchorTooLong,
+  type DocAnchor,
+} from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
 import { MoveDialog } from "./move-dialog";
 import {
@@ -415,6 +420,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
         const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
         const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
         if (!anchor) return false;
+        // Say so before the comment is typed, not when it fails to post.
+        if (docAnchorTooLong(anchor)) {
+          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+          return false;
+        }
         setNewAnchor(anchor);
         setActiveThread(null);
         setCommentsOpen(true);
