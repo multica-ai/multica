@@ -40,7 +40,7 @@ export function InfiniteScrollSentinel({
     <div ref={sentinelRef} className={className} aria-hidden>
       {loading && (
         <>
-          <Loader2 className="size-3 animate-spin text-muted-foreground" />
+          <Loader2 className="size-3 animate-spin motion-reduce:animate-none text-muted-foreground" />
           {label && (
             <span className="text-caption text-muted-foreground">{label}</span>
           )}

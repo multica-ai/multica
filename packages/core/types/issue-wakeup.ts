@@ -157,6 +157,7 @@ export type WakeupPreview = Pick<
   | "cron_expression"
   | "timezone"
   | "next_fire_at"
+  | "expires_at"
   | "condition"
 >;
 export interface IssueWakeupSummaryRow extends WakeupPreview {

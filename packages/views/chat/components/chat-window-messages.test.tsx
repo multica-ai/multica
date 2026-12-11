@@ -12,7 +12,8 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useRegenerateChatQuickActions: () => ({ mutateAsync: vi.fn() }),
 }));
 const listProps = vi.hoisted(() => ({
-  current: null as null | { revealKey?: string | null; onRevealed?: () => void },
+  current: null as null | { revealKey?: string | null; onRevealed?: () => void;
+    enterTransition?: string | null },
 }));
 vi.mock("./chat-message-list", () => ({
   ChatMessageList: ({
@@ -20,13 +21,15 @@ vi.mock("./chat-message-list", () => ({
     messages,
     revealKey,
     onRevealed,
+    enterTransition,
   }: {
     active: boolean;
     messages: ChatMessage[];
     revealKey?: string | null;
     onRevealed?: () => void;
+    enterTransition?: string | null;
   }) => {
-    listProps.current = { revealKey, onRevealed };
+    listProps.current = { revealKey, onRevealed, enterTransition };
     return (
       <div data-testid="messages" data-active={active}>
         {messages.map((message) => <p key={message.id}>{message.content}</p>)}
@@ -36,9 +39,9 @@ vi.mock("./chat-message-list", () => ({
   ChatMessageSkeleton: () => <div data-testid="skeleton" />,
 }));
 
-function message(id: string): ChatMessage {
+function message(id: string, sessionId = "session-1"): ChatMessage {
   return {
-    id, chat_session_id: "session-1", role: "user", content: id,
+    id, chat_session_id: sessionId, role: "user", content: id,
     task_id: null, created_at: "2026-10-20T00:00:00Z",
   };
 }
@@ -83,6 +86,10 @@ function renderWindow(
     qc,
     key,
     setOpen: (isOpen: boolean) => view.rerender(content(isOpen)),
+    setSessionId: (next: string | null) => {
+      sessionId = next;
+      view.rerender(content(open));
+    },
     observers: () => qc.getQueryCache().find({ queryKey: key })?.getObserversCount() ?? 0,
   };
 }
@@ -178,5 +185,40 @@ describe("floating chat message lifetime", () => {
 
     expect(await screen.findByText("refetched after collection")).toBeInTheDocument();
     expect(fetchMessages).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("floating chat session reveal", () => {
+  it.each([null, "session-1"])("does not fade a new chat's first history after %s", (initialSession) => {
+    fetchMessages.mockReturnValue(new Promise(() => {}));
+    const view = renderWindow(true, { sessionId: initialSession });
+    if (initialSession !== null) view.setSessionId(null);
+    view.qc.setQueryData(chatKeys.messagesPage("session-2"), pages([message("target", "session-2")]));
+    view.setSessionId("session-2");
+    expect(listProps.current?.revealKey).toBe("session-2");
+    expect(listProps.current?.enterTransition).toBeNull();
+  });
+
+  it("fades a cached target without animating initial history", () => {
+    fetchMessages.mockReturnValue(new Promise(() => {}));
+    const view = renderWindow(true);
+    expect(listProps.current?.enterTransition).toBeNull();
+    view.qc.setQueryData(chatKeys.messagesPage("session-2"), pages([message("target", "session-2")]));
+    view.setSessionId("session-2");
+    expect(listProps.current?.revealKey).toBe("session-2");
+    expect(listProps.current?.enterTransition).toBe("fade");
+  });
+
+  it("retains the fade until an uncached target becomes visible", async () => {
+    let finish!: (value: { messages: ChatMessage[]; limit: number; has_more: boolean }) => void;
+    fetchMessages.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const view = renderWindow(true);
+    view.setSessionId("session-2");
+    expect(screen.getByTestId("skeleton")).toBeInTheDocument();
+    await act(async () => {
+      finish({ messages: [message("target", "session-2")], limit: 50, has_more: false });
+    });
+    await waitFor(() => expect(listProps.current?.revealKey).toBe("session-2"));
+    expect(listProps.current?.enterTransition).toBe("fade");
   });
 });

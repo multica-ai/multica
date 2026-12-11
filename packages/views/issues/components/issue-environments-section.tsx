@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -8,7 +8,6 @@ import {
   ArrowUpRight,
   Bot,
   ChevronRight,
-  Copy,
   ExternalLink,
   Globe,
   Laptop,
@@ -37,6 +36,7 @@ import type {
 } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   AlertDialog,
@@ -465,7 +465,7 @@ export function IssueEnvironmentsSection({
                 className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-micro text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
               >
                 {t(($) => $.environments.ended_count, { count: ended.length })}
-                <ChevronRight aria-hidden="true" className={cn("size-3 text-faint-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none", showEnded && "rotate-90")} />
+                <ChevronRight aria-hidden="true" className={cn("size-3 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none", showEnded && "rotate-90")} />
               </button>
               <IssueSidebarCollapsible open={showEnded}>
                 {endedGroups.map((group) => (
@@ -570,6 +570,9 @@ function EnvironmentRow({
   const timeAgo = useTimeAgo();
   const [logsOpen, setLogsOpen] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const live = isLive(env);
   const pending = pendingAction(env);
   const failure = pending ? null : recentFailure(env, Date.now());
@@ -712,12 +715,18 @@ function EnvironmentRow({
                 label={t(($) => $.environments.copy_url)}
                 onClick={() => {
                   void copyText(env.url).then((ok) => {
-                    if (ok) toast.success(t(($) => $.environments.copied));
-                    else toast.error(t(($) => $.environments.copy_failed));
+                    if (ok) {
+                      setCopiedUrl(true);
+                      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+                      copyTimerRef.current = setTimeout(() => setCopiedUrl(false), 1800);
+                      toast.success(t(($) => $.environments.copied));
+                    } else {
+                      toast.error(t(($) => $.environments.copy_failed));
+                    }
                   });
                 }}
               >
-                <Copy />
+                <CopyCheckIcon copied={copiedUrl} />
               </IconButton>
             </>
           )}

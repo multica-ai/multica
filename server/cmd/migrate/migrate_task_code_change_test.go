@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// 758-760 create task_code_change without foreign keys (teardown is
+// 808-810 create task_code_change without foreign keys (teardown is
 // application-owned) and build its two teardown indexes concurrently, one per
 // file. Up, down and up again must all apply cleanly.
 func TestTaskCodeChangeMigrationsUpDown(t *testing.T) {
@@ -18,7 +18,7 @@ func TestTaskCodeChangeMigrationsUpDown(t *testing.T) {
 	defer cancel()
 	schema := createScratchSchema(t, ctx, adminPool, "migrate_task_code_change_")
 	pool := openTestPoolWithSearchPath(t, schema)
-	versions := []string{"758_task_code_change", "759_task_code_change_workspace_idx", "760_task_code_change_issue_idx"}
+	versions := []string{"808_task_code_change", "809_task_code_change_workspace_idx", "810_task_code_change_issue_idx"}
 	reversed := []string{versions[2], versions[1], versions[0]}
 	options := runOptions{
 		SchemaMigrationsTable: schema + ".schema_migrations",

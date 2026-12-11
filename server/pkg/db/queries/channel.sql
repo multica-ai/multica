@@ -38,41 +38,6 @@ ON CONFLICT (workspace_id, agent_id, channel_type) DO UPDATE SET
     updated_at        = now()
 RETURNING *;
 
--- name: UpsertChannelInstallationByAppID :one
--- Team-keyed install / re-install for channels whose natural identity is the
--- platform workspace, not the (agent) pairing. Slack: one Slack workspace
--- (team_id, stored as config->>'app_id') maps to exactly one installation, so
--- re-connecting it — even to represent a DIFFERENT agent in the SAME Multica
--- workspace — UPDATES the existing row (moving agent_id) instead of colliding
--- with the (channel_type, app_id) unique index. Contrast UpsertChannelInstallation,
--- whose conflict key is (workspace_id, agent_id, channel_type): right for Feishu
--- (one app per agent), wrong for Slack.
---
--- The `WHERE channel_installation.workspace_id = EXCLUDED.workspace_id` fences
--- the conflict update to the SAME Multica workspace: a team already owned by a
--- DIFFERENT workspace updates no row and RETURNING is empty (pgx.ErrNoRows),
--- which the caller maps to ErrTeamOwnedByAnotherWorkspace. This is the ATOMIC
--- cross-workspace guard — a plain SELECT before the upsert cannot stop two
--- workspaces racing to OAuth the same team (both read no rows, then one inserts
--- and the other's conflict-update would silently steal it). A re-connect that
--- would move the team to an agent already holding a different Slack install in
--- the same workspace still trips the (workspace_id, agent_id, channel_type)
--- unique constraint — a genuine conflict the OAuth callback turns into a redirect.
-INSERT INTO channel_installation (
-    workspace_id, agent_id, channel_type, config, installer_user_id
-) VALUES (
-    $1, $2, $3, $4, $5
-)
-ON CONFLICT (channel_type, (config ->> 'app_id')) DO UPDATE SET
-    agent_id          = EXCLUDED.agent_id,
-    config            = EXCLUDED.config,
-    installer_user_id = EXCLUDED.installer_user_id,
-    status            = 'active',
-    installed_at      = now(),
-    updated_at        = now()
-WHERE channel_installation.workspace_id = EXCLUDED.workspace_id
-RETURNING *;
-
 -- name: GetChannelInstallation :one
 -- Scoped by channel_type: a per-channel caller (e.g. the Feishu store)
 -- must never resolve another channel's installation by guessing its UUID.
@@ -465,13 +430,6 @@ UPDATE channel_installation
 SET status = $2, updated_at = now()
 WHERE id = $1;
 
--- name: SetChannelInstallationConfig :exec
--- Replaces the whole config blob for one installation. Prefer field-level
--- patches for metadata that can change concurrently with receipt evidence.
-UPDATE channel_installation
-SET config = $2, updated_at = now()
-WHERE id = $1;
-
 -- name: BackfillChannelInstallationRegionToFeishuLark :execrows
 -- Operator repair, feishu-only: flip every feishu installation still
 -- carrying region='feishu' to 'lark'. Called only on deployments whose
@@ -626,22 +584,6 @@ LIMIT 1;
 -- workspace, across all installations in that workspace.
 DELETE FROM channel_user_binding
 WHERE workspace_id = $1 AND multica_user_id = $2;
-
--- name: DeleteChannelUserBindingsByInstallation :exec
--- Application-layer integrity (schema has no FK/cascade, MUL-3515 §4): drop
--- every member account link for an installation that is being hard-deleted.
--- Rebinding a Feishu bot to a DIFFERENT agent starts a fresh installation, so
--- old links do not follow — a different agent is a distinct connection and
--- members re-establish their link on first contact. The rows could never be
--- reused anyway (every Feishu identity lookup is installation_id-scoped, and
--- FindReusableChannelUserBinding is Slack-only), so removing them just keeps
--- dead rows from accumulating.
-DELETE FROM channel_user_binding
-WHERE installation_id = $1;
-
--- =====================
--- channel_chat_session_binding
--- =====================
 
 -- name: CreateChannelChatSessionBinding :one
 -- channel_chat_id is the session-isolation key (one chat_session per
@@ -906,37 +848,6 @@ WITH target AS (
 DELETE FROM channel_chat_context_generation AS generation
 WHERE generation.chat_session_id = sqlc.arg('chat_session_id');
 
--- name: DeleteChannelChatSessionBindingsByInstallation :exec
--- Retire every chat-session binding for an installation. Used when an
--- installation is re-pointed to a different agent (Slack re-connect): each
--- existing chat_session is permanently tied to the agent it was created under,
--- so reusing it would keep routing the conversation to the OLD agent. Dropping
--- the bindings forces the next inbound message to create a fresh session under
--- the new agent. The chat_session rows are preserved for history; only the
--- channel binding is removed. Context generations belong to the preserved Chat,
--- not to the retired binding: in-flight task history snapshots may still read
--- them after this statement commits.
-WITH cleared_deliveries AS (
-    DELETE FROM channel_task_delivery AS delivery
-    WHERE delivery.installation_id = sqlc.arg('installation_id')
-      AND delivery.channel_type = sqlc.arg('channel_type')
-), cleared_outbound AS (
-    DELETE FROM channel_outbound_message AS outbound
-    WHERE outbound.installation_id = sqlc.arg('installation_id')
-      AND outbound.channel_type = sqlc.arg('channel_type')
-), cleared_reply_deliveries AS (
-    DELETE FROM channel_reply_delivery AS reply
-    WHERE reply.installation_id = sqlc.arg('installation_id')
-      AND reply.channel_type = sqlc.arg('channel_type')
-)
-DELETE FROM channel_chat_session_binding AS binding
-WHERE binding.installation_id = sqlc.arg('installation_id')
-  AND binding.channel_type = sqlc.arg('channel_type');
-
--- =====================
--- channel_task_delivery
--- =====================
-
 -- name: CreateChannelTaskDeliveryFromSession :one
 -- Freezes one task's outbound delivery, from two different sources on purpose.
 --
@@ -1031,11 +942,6 @@ INSERT INTO channel_outbound_message (
 )
 ON CONFLICT (installation_id, channel_message_id) DO NOTHING;
 
--- name: ListChannelOutboundMessageIDsForBinding :many
-SELECT outbound.channel_message_id FROM channel_outbound_message AS outbound
-WHERE outbound.binding_id = $1
-ORDER BY outbound.created_at ASC;
-
 -- name: ListChannelOutboundMessagesByIDs :many
 SELECT outbound.* FROM channel_outbound_message AS outbound
 WHERE outbound.installation_id = @installation_id
@@ -1108,27 +1014,6 @@ INSERT INTO channel_inbound_audit (
     $3,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 );
-
--- name: ListChannelInboundAuditByInstallation :many
-SELECT * FROM channel_inbound_audit
-WHERE installation_id = $1
-ORDER BY received_at DESC
-LIMIT $2 OFFSET $3;
-
--- name: NullChannelInboundAuditInstallationID :exec
--- Application-layer stand-in for the old ON DELETE SET NULL (MUL-3515 §4,
--- migration 124 keeps installation_id nullable for exactly this): before an
--- installation row is hard-deleted, detach its inbound-audit rows by NULLing
--- installation_id. The drop-audit history is preserved (channel_type,
--- chat/message ids, drop_reason stay) without a dangling reference to a
--- removed installation.
-UPDATE channel_inbound_audit
-SET installation_id = NULL
-WHERE installation_id = $1;
-
--- =====================
--- channel_outbound_card_message
--- =====================
 
 -- name: CreateChannelOutboundCardMessage :one
 INSERT INTO channel_outbound_card_message (
@@ -1223,24 +1108,6 @@ WHERE token_hash = $1
   AND consumed_at IS NULL
   AND expires_at > now()
 RETURNING *;
-
--- name: PurgeExpiredChannelBindingTokens :exec
-DELETE FROM channel_binding_token
-WHERE expires_at < $1;
-
--- name: DeleteChannelBindingTokensByInstallation :exec
--- Application-layer integrity (schema has no FK/cascade, MUL-3515 §4): drop
--- every pending binding token for an installation that is being hard-deleted.
--- A token stays redeemable for up to 15 min; without this a user who clicks a
--- still-unexpired bind link right after the bot was rebound to another agent
--- would consume the token and get a "bound" result written against a deleted
--- installation — a link that never actually reaches the live bot.
-DELETE FROM channel_binding_token
-WHERE installation_id = $1;
-
--- =====================
--- channel_media_pending_object (media intent ledger)
--- =====================
 
 -- name: RecordChannelMediaPendingObject :one
 -- Records upload intent BEFORE the PUT. A redelivered attempt refreshes the

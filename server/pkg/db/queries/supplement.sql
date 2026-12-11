@@ -14,7 +14,7 @@ WITH candidate AS MATERIALIZED (
     SELECT id, workspace_id, issue_id, 'task-supplement-v1'
     FROM candidate
     WHERE @enable_task_supplement::boolean
-      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND (issue_id IS NOT NULL OR chat_session_id IS NOT NULL)
     ON CONFLICT DO NOTHING
     RETURNING task_id
@@ -50,7 +50,7 @@ WITH locked_task AS MATERIALIZED (
       AND r.workspace_id = @workspace_id
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
     FOR UPDATE OF t
 ), touched_issue AS (
     UPDATE issue i SET
@@ -129,7 +129,7 @@ WITH locked_task AS MATERIALIZED (
           OR (t.is_leader_task AND t.squad_id = sqlc.narg('required_leader_squad_id')::uuid)
       )
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND (@author_type::text <> 'agent' OR (
           (SELECT count(*) FROM task_supplement s
            JOIN comment c ON c.id = s.comment_id
@@ -155,11 +155,18 @@ FROM inserted
 JOIN locked_task ON locked_task.id = inserted.task_id;
 
 -- name: GetRunningTaskForAgentOnIssue :one
--- The turn a comment sent with steer=true is added to for one recipient. The
--- bind re-checks that it is still running and can take additional input.
-SELECT id FROM agent_task_queue
-WHERE issue_id = @issue_id AND agent_id = @agent_id AND status = 'running'
-ORDER BY started_at DESC NULLS LAST, id DESC
+-- The turn a comment sent with steer=true is added to for one recipient. It
+-- must still be running AND have negotiated the supplement capability: a turn
+-- that cannot take additional input (capabilities: [] at start) is not a steer
+-- target. Filtering here — not only in the bind statement — keeps turn
+-- discovery consistent with what the bind would decide.
+SELECT t.id FROM agent_task_queue t
+WHERE t.issue_id = @issue_id AND t.agent_id = @agent_id AND t.status = 'running'
+  AND EXISTS (
+      SELECT 1 FROM task_supplement_capability cap
+      WHERE cap.task_id = t.id AND cap.capability = 'task-supplement-v1'
+  )
+ORDER BY t.started_at DESC NULLS LAST, t.id DESC
 LIMIT 1;
 
 -- name: ListUndeliveredTaskSupplementCommentIDs :many

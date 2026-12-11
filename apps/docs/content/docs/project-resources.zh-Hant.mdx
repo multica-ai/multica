@@ -42,6 +42,8 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 如果目標子目錄中已有其他儲存庫或殘留檔案，導致簽出時回報路徑衝突，請在同一任務工作目錄內換一個目錄執行 `multica repo checkout`。確認原目錄內是否有需要保留的工作成果之前，請保留原目錄。
 
+對於大型 monorepo，可選擇設定 Git cone 模式稀疏簽出（`sparse_paths`），讓 worktree 只檢出指定的儲存庫相對目錄（及根目錄檔案）。透過 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清除）設定工作區預設值，透過 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清除）設定專案覆寫，或在單次簽出時傳入 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。優先順序為：`--no-sparse` > CLI `--sparse-paths` > 專案 `github_repo.sparse_paths` > 工作區 `repos[].sparse_paths` > 完整簽出。保留既有簽出目錄時會維持原稀疏範圍，AI 代理可按需執行 `git -C <path> sparse-checkout add <dir>` 擴展目錄。
+
 ## 新增本地目錄
 
 新增本地目錄的介面只在 Desktop 中提供，因為瀏覽器不能選擇電腦上的資料夾。
@@ -108,7 +110,7 @@ AI 代理直接在你的目錄裡工作，同一時間只進行一次執行。�
 </Tab>
 <Tab value="worktree（並行執行）" id="worktree">
 
-每次執行拿到你倉庫的一個獨立 [git worktree](https://git-scm.com/docs/git-worktree)，建在執行時自己的工作區目錄裡。同一目錄上的執行併發執行，誰都不用排隊，也都不會寫你的工作副本。
+每次執行拿到你倉庫的一個獨立 [git worktree](https://git-scm.com/docs/git-worktree)，建在執行時自己的工作區目錄裡。worktree 執行併發執行，都不會寫你的工作副本。如果同一目錄上正有 `in_place` 執行，擷取快照時會進入 `waiting_local_directory` 等待，等待期間釋放守護程序執行槽位，待目錄和執行容量都可用後繼續。
 
 這個目錄必須是至少有一次提交的 git 倉庫；不滿足時執行會明確報錯，不會悄悄退回序列。
 

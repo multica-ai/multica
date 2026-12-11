@@ -100,7 +100,7 @@ Lorsqu'une réponse adressée au bot cite un message contenant une photo ou un f
 
 ### Réponses et contenus pris en charge
 
-Le bot diffuse le texte en continu en publiant puis en modifiant un message Telegram, cite le message déclencheur, respecte les sujets de forum et découpe les longues réponses pour rester sous la limite de taille des messages Telegram. Pendant que l'agent travaille, le même message liste ses étapes en cours, comme l'exécution d'une commande ou la lecture d'un fichier, avec le temps écoulé. Une conversation privée montre sur quoi porte chaque étape ; un groupe ne montre que le type de travail. Définissez `MULTICA_TELEGRAM_TOOL_PROGRESS` sur `off`, `summary` ou `detail` pour changer ce comportement.
+Le bot diffuse le texte en continu en publiant puis en modifiant un message Telegram, cite le message déclencheur, respecte les sujets de forum et découpe les longues réponses pour rester sous la limite de taille des messages Telegram. Pendant que l'agent travaille, le même message liste ses étapes en cours, comme l'exécution d'une commande ou la lecture d'un fichier, avec le temps écoulé. Une conversation privée montre sur quoi porte chaque étape ; un groupe ne montre que le type de travail. Définissez `MULTICA_TELEGRAM_TOOL_PROGRESS` sur `off`, `summary` ou `detail` pour changer ce comportement. Lorsque l'agent active **Restreindre les détails des outils**, Telegram retire les arguments d'outils même en conversation privée ou avec `detail`, et n'affiche que le type de travail.
 
 Les photos, fichiers, vidéos, messages vocaux et audio parviennent à l'agent sous forme de pièces jointes dans la même conversation, la légende servant de texte du message ; les fichiers produits par l'agent sont renvoyés dans la conversation après sa réponse. Dans les deux sens, le serveur doit disposer d'un stockage objet (voir la section Configuration en auto-hébergement ci-dessous).
 
@@ -135,7 +135,7 @@ Définissez une clé de chiffrement stable de 32 octets avant de démarrer le se
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Générez-en une avec `openssl rand -base64 32`. Conservez-la durablement : la perdre ou la renouveler rend illisibles les jetons de bot existants et oblige à reconnecter chaque bot.
+Générez-en une avec `openssl rand -base64 32`. Conservez-la durablement : la perdre ou la remplacer directement rend illisibles les jetons de bot existants et oblige à reconnecter chaque bot. Pour la renouveler sans reconnecter chaque bot, déployez l'ancienne clé dans `MULTICA_TELEGRAM_SECRET_KEY_PREVIOUS` et rechiffrez les entrées stockées avec `server/cmd/rekey_secrets` ; voir [Variables d'environnement](/environment-variables#external-integrations).
 
 Les liens d'association utilisent `MULTICA_APP_URL`, ou à défaut `FRONTEND_ORIGIN`. L'adresse obtenue doit être accessible aux membres. Le réseau ou le proxy du serveur doit autoriser l'accès HTTPS à `api.telegram.org` ; Go respecte les variables d'environnement standard `HTTPS_PROXY` et `NO_PROXY`.
 

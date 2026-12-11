@@ -97,6 +97,14 @@ func (fakeAudienceQuerier) ListMembers(_ context.Context, ws pgtype.UUID) ([]db.
 	return append(out, db.Member{WorkspaceID: ws, UserID: ppUUID(ppGuest), Role: "guest"}), nil
 }
 
+func (fakeAudienceQuerier) ListProjects(_ context.Context, arg db.ListProjectsParams) ([]db.Project, error) {
+	return []db.Project{
+		{ID: ppUUID(ppPublic), WorkspaceID: arg.WorkspaceID, Title: "Public"},
+		{ID: ppUUID(ppPrivate), WorkspaceID: arg.WorkspaceID, Title: "Private"},
+		{ID: ppUUID(ppPrivate2), WorkspaceID: arg.WorkspaceID, Title: "Private 2"},
+	}, nil
+}
+
 func (fakeAudienceQuerier) GetCommentIssueProjectID(_ context.Context, id pgtype.UUID) (pgtype.UUID, error) {
 	if util.UUIDToString(id) == ppSecretComment {
 		return ppUUID(ppPrivate), nil

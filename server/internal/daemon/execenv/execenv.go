@@ -18,9 +18,10 @@ import (
 
 // RepoContextForEnv describes a workspace repo available for checkout.
 type RepoContextForEnv struct {
-	URL         string // remote URL
-	Description string // optional repo description
-	Ref         string // optional default checkout ref for this task
+	URL         string   // remote URL
+	Description string   // optional repo description
+	Ref         string   // optional default checkout ref for this task
+	SparsePaths []string // optional default cone-mode sparse-checkout directories
 }
 
 // ProjectResourceForEnv describes a single resource attached to the issue's
@@ -196,9 +197,10 @@ type TaskContextForEnv struct {
 	// TestBriefByteIdenticalAcrossRunsForEveryKind is what keeps this field out
 	// of the brief.
 	ChatChannelDeliversFiles bool
-	// DocsEnabled is the server's docs_v1 flag from the claim. The brief lists
-	// `multica doc` and mention://doc only when it is true, so agents are not
-	// sent to an API that answers 403 docs_disabled.
+	// DocsEnabled is whether the server serves Docs, from the claim. Current
+	// servers always say true; older ones gated Docs behind a flag. The brief
+	// lists `multica doc` and mention://doc only when it is true, so agents are
+	// not sent to an API that answers 403 docs_disabled.
 	DocsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks

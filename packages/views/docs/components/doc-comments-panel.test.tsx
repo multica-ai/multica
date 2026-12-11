@@ -108,6 +108,12 @@ it("folds a discussion that is not selected to its first message and a reply cou
   expect(screen.queryByText("body of c2")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull();
 
+  const replyRing = thread.querySelector<HTMLElement>(".ring-card");
+  expect(replyRing).not.toBeNull();
+  expect(replyRing?.className).toContain("inline-flex");
+  expect(replyRing?.className).toContain("rounded-full");
+  expect(replyRing?.parentElement?.className).toContain("items-center");
+
   fireEvent.click(thread);
   expect(onActivate).toHaveBeenCalledWith("c1");
 });
@@ -167,4 +173,11 @@ it("reopens a resolved discussion from its header", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
   await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: false }));
   await waitFor(() => expect(onActivate).toHaveBeenCalledWith("c1"));
+});
+
+it("does not clip thread card shadows or focus rings with overflow: hidden at rest", () => {
+  mount({ activeId: "c1" });
+  const thread = screen.getByRole("group", { name: QUOTE });
+  const presenceSlot = thread.parentElement as HTMLElement;
+  expect(presenceSlot.style.overflow).not.toBe("hidden");
 });

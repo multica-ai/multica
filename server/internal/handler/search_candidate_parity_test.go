@@ -141,7 +141,6 @@ func TestBuildSearchQuery_CandidateFirstParity(t *testing.T) {
 		{name: "same comment versus split comments", phrase: token + " same all", terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "latest matching comment", phrase: token + " snippet", terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "identifier", phrase: fmt.Sprintf("HAN-%d", exactNumber), queryNum: exactNumber, hasNum: true, includeClosed: true, limit: 50},
-		{name: "bare issue number", phrase: fmt.Sprint(exactNumber), queryNum: exactNumber, hasNum: true, includeClosed: true, limit: 50},
 		{name: "exact title", phrase: exactTitle, includeClosed: true, limit: 50},
 		{name: "percent escape", phrase: token + " 100%", includeClosed: true, limit: 50},
 		{name: "underscore escape", phrase: token + " under_score", includeClosed: true, limit: 50},

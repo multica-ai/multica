@@ -134,19 +134,6 @@ WHERE id = $1
   AND status = 'queued'
 RETURNING *;
 
--- name: UpdateWebhookDeliveryDispatched :one
--- Finalises a delivery that successfully created (or skipped to) an
--- autopilot_run. response_status is the HTTP status we returned, recorded
--- alongside so the operator can correlate logs.
-UPDATE webhook_delivery
-SET status = $2,
-    autopilot_run_id = sqlc.narg('autopilot_run_id'),
-    response_status = sqlc.narg('response_status'),
-    response_body = sqlc.narg('response_body'),
-    last_attempt_at = now()
-WHERE id = $1
-RETURNING *;
-
 -- name: UpdateWebhookDeliveryTerminal :one
 -- Finalises a delivery without an autopilot_run link — rejected, ignored,
 -- failed. Separate query so callers can't accidentally drop the run_id when

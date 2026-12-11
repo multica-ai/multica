@@ -1157,7 +1157,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
                 duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.fast,
                 ease: UI_EASE_OUT,
               }}
-              className="pointer-events-auto flex items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-lg"
+              className="pointer-events-auto flex items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-floating"
             >
               <div className="mr-1 flex items-center border-r pl-1 pr-2">
                 <span className="whitespace-nowrap text-caption text-muted-foreground">
@@ -1183,7 +1183,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
               >
                 {saving ? (
                   <>
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                     {t(($) => $.detail.save_bar.saving)}
                   </>
                 ) : (
@@ -1239,7 +1239,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
             >
               {deleting ? (
                 <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                   {t(($) => $.detail.delete_dialog.deleting)}
                 </>
               ) : (

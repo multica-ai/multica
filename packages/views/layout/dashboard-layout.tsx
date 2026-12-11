@@ -15,6 +15,7 @@ import { NavigationProgress } from "./navigation-progress";
 import { ShellRouteDataPrefetch } from "./route-data-prefetch";
 import { SpacePanel } from "./space-panel";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
+import { AppShellSkeleton } from "./workspace-loader";
 import { GlobalShortcuts } from "./global-shortcuts";
 
 interface DashboardLayoutProps {
@@ -33,7 +34,7 @@ interface DashboardLayoutProps {
  */
 export function AppShellCard({ children }: { children: ReactNode }) {
   return (
-    <main data-mc="page" className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:rounded-page md:shadow-[var(--page-shadow,var(--surface-shadow))] md:ring-1 md:ring-page-border">
+    <main data-mc="page" className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-1 md:ring-page-border">
       <SpacePanel />
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
     </main>
@@ -50,9 +51,13 @@ export function DashboardLayout({
       <AppearanceSync />
       <DashboardGuard
         loadingFallback={
-          <div className="flex h-svh items-center justify-center">
-            {loadingIndicator}
-          </div>
+          loadingIndicator ? (
+            <div className="flex h-svh items-center justify-center">
+              {loadingIndicator}
+            </div>
+          ) : (
+            <AppShellSkeleton />
+          )
         }
       >
         {/* Fills the screen with its content inside the safe area, so the

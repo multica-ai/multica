@@ -42,6 +42,8 @@ GitHub のブランチ URL（`https://github.com/owner/repo/tree/branch`）を�
 
 チェックアウト先のサブディレクトリに別のリポジトリや残存ファイルがあり、パスの競合が報告された場合は、同じタスクの作業ディレクトリ内にある別のディレクトリから `multica repo checkout` を実行してください。必要な作業内容が残っていないか確認するまでは、元のディレクトリを残してください。
 
+大規模なモノレポでは、オプションで Git の cone モードのスパースチェックアウト（`sparse_paths`）を設定し、指定したリポジトリ相対ディレクトリ（とルートファイル）のみを worktree に展開できます。ワークスペースの既定値は `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` で解除）、プロジェクト単位の上書きは `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` で解除）、チェックアウト単位の上書きは `multica repo checkout <url> --sparse-paths <dir1,dir2>` または `--no-sparse` で指定します。優先順位は `--no-sparse` > CLI `--sparse-paths` > プロジェクトの `github_repo.sparse_paths` > ワークスペースの `repos[].sparse_paths` > フルチェックアウトです。保持された既存のチェックアウトは現在のスパース設定を維持し、エージェントは必要に応じて `git -C <path> sparse-checkout add <dir>` でディレクトリを追加展開できます。
+
 ## ローカルディレクトリの追加
 
 ローカルディレクトリを追加する UI は Desktop でのみ提供されます。ブラウザからはコンピュータ上のフォルダを選択できないためです。
@@ -109,7 +111,7 @@ git 管理外の通常のディレクトリはこのモードしか使えませ�
 </Tab>
 <Tab value="worktree（並行）" id="worktree">
 
-各実行が、あなたのリポジトリの独立した [git ワークツリー](https://git-scm.com/docs/git-worktree) を受け取ります。ワークツリーはランタイム自身のワークスペースディレクトリ内に作成されます。同じディレクトリに対する実行は並行して進み、待機は発生しません。どの実行もあなたの作業コピーには書き込みません。
+各実行が、あなたのリポジトリの独立した [git ワークツリー](https://git-scm.com/docs/git-worktree) を受け取ります。ワークツリーはランタイム自身のワークスペースディレクトリ内に作成されます。ワークツリー実行同士は並行して進み、どの実行もあなたの作業コピーには書き込みません。ただし、同じディレクトリで `in_place` 実行が動いている場合、スナップショット作成は `waiting_local_directory` で待機し、待機中はデーモンの実行スロットを解放して、ディレクトリと実行容量の両方が利用可能になってから再開します。
 
 このモードには、コミットが 1 つ以上ある git リポジトリであることが必要です。そうでない場合、実行は黙って直列実行に戻らず、明示的なエラーで失敗します。
 

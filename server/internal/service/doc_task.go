@@ -75,7 +75,10 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 	if text := truncateForSummary(comment.Content, triggerSummaryMaxLen); text != "" {
 		summary = pgtype.Text{String: text, Valid: true}
 	}
-	overlay := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	overlay, err := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	if err != nil {
+		return db.AgentTaskQueue{}, false, err
+	}
 
 	err = s.runInTx(ctx, func(qtx *db.Queries) error {
 		// Agent row first, as on every enqueue path; holding it also
@@ -178,6 +181,17 @@ func (s *TaskService) CancelTasksForDoc(ctx context.Context, docID pgtype.UUID) 
 	})
 }
 
+// CancelTasksForDocExceptOriginator cancels every active run on a doc that was
+// not originated by ownerID (used when a workspace doc is reclaimed to private).
+func (s *TaskService) CancelTasksForDocExceptOriginator(ctx context.Context, docID, ownerID pgtype.UUID) error {
+	return s.cancelDocTasks(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
+		return qtx.CancelAgentTasksByDocExceptOriginator(ctx, db.CancelAgentTasksByDocExceptOriginatorParams{
+			DocID:   docID,
+			OwnerID: ownerID,
+		})
+	})
+}
+
 // CancelTasksForDocThread cancels every active run on a deleted discussion.
 func (s *TaskService) CancelTasksForDocThread(ctx context.Context, docID, threadID pgtype.UUID) error {
 	return s.cancelDocTasks(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
@@ -258,7 +272,7 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 		slog.Warn("doc comment task: fallback reply failed", "task_id", util.UUIDToString(task.ID), "error", err)
 		return
 	}
-	s.Bus.Publish(events.Event{
+	event := events.Event{
 		Type:        protocol.EventDocCommentChanged,
 		WorkspaceID: dc.WorkspaceID,
 		ActorType:   "agent",
@@ -266,6 +280,16 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 		Payload: map[string]any{
 			"doc_id": util.UUIDToString(task.DocID), "comment_id": util.UUIDToString(comment.ID),
 		},
-	})
+	}
+	if doc.Visibility == "private" {
+		if !doc.OwnerID.Valid {
+			slog.Warn("doc comment task: dropping private fallback reply event without owner", "doc_id", util.UUIDToString(doc.ID))
+		} else {
+			event.MemberPrivateUserID = util.UUIDToString(doc.OwnerID)
+			s.Bus.Publish(event)
+		}
+	} else {
+		s.Bus.Publish(event)
+	}
 	NotifyDocComment(ctx, s.Queries, s.Bus, doc, root, comment, "agent", util.UUIDToString(task.AgentID))
 }

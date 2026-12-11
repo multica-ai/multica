@@ -26,7 +26,9 @@ export type IssueWindowContext = IssueWindowRequest & {
  */
 export type MainWindowContext = { kind: "main"; workspaceSlug?: string };
 
-export type DesktopWindowContext = MainWindowContext | IssueWindowContext;
+export type DesktopWindowContext =
+  | MainWindowContext
+  | IssueWindowContext;
 
 /**
  * Validate renderer-controlled input before it can become a BrowserWindow

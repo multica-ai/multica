@@ -222,7 +222,7 @@ func TestBatchedHeartbeatScheduler_StopRecoveryUsesBoundedContextAndKnownWorkspa
 	}
 	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(context.Background(), db.MarkRuntimesOfflineByIDsParams{
 		Ids:          []pgtype.UUID{rt.ID},
-		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 	})
 	if err != nil {
 		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -293,7 +293,7 @@ func TestBatchedHeartbeatScheduler_RaceToOfflineSelfHeals(t *testing.T) {
 	// predicate is the fact receipt reconciliation is allowed to rely on.
 	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(context.Background(), db.MarkRuntimesOfflineByIDsParams{
 		Ids:          []pgtype.UUID{rt.ID},
-		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 	})
 	if err != nil {
 		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)

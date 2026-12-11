@@ -17,5 +17,9 @@ would form a cycle is rejected.
 Blockers never change issue status; use the manual `blocked` status for missing
 information or external conditions. Explicit mentions and replies still run.
 
+To wake a run on this issue when another issue reaches a state, without holding
+its assignee, use a `--until-issue` wakeup (Issue wakeups in
+`references/issues.md`) instead; do not register both for the same wait.
+
 To order sub-issues of one parent, use stages instead: earlier stages already
 appear as `via: stage` blockers. See `references/sub-issues.md`.
