@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import {
   createMemoryRouter,
   RouterProvider,
@@ -19,15 +19,22 @@ import { DragStrip, WindowTitleBarProvider } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
 import type { IssueWindowContext } from "../../../shared/issue-window";
 import { DesktopAuthRecoveryPage } from "../pages/auth-recovery";
+import { loadIssueDetailPage } from "../pages/page-loaders";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { DocumentTitleSync } from "./document-title-sync";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const IssueDetailPage = lazy(() =>
-  import("../pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })),
+  loadIssueDetailPage().then((m) => ({ default: m.IssueDetailPage })),
 );
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
+  // Start on the page's code while the workspace list is still resolving, so
+  // the page can render as soon as the workspace is known.
+  useEffect(() => {
+    loadIssueDetailPage().catch(() => undefined);
+  }, []);
+
   const router = useMemo(
     () =>
       createMemoryRouter(
