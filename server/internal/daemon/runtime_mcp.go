@@ -26,7 +26,9 @@ type runtimeLocalMcpServerSummary struct {
 }
 
 // mergeRuntimeAndAgentMcpConfig builds the task-local MCP configuration used
-// when an agent has MCP servers managed by Multica. Runtime servers are the
+// when an agent has MCP servers managed by Multica. customEnv is the agent's
+// sanitized custom_env, so provider config locations follow the same
+// overrides the task's CLI process sees. Runtime servers are the
 // base layer and the agent's entries win on a same-name collision. The merge
 // happens inside the local daemon so runtime URLs, headers, commands, and env
 // values never need to leave the machine.
@@ -35,13 +37,13 @@ type runtimeLocalMcpServerSummary struct {
 // A present config (including an empty mcpServers map) opts into the merged,
 // task-local config so adding one managed server no longer disables unrelated
 // runtime servers.
-func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json.RawMessage) (json.RawMessage, error) {
+func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json.RawMessage, customEnv map[string]string) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(agentConfig)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return agentConfig, nil
 	}
 
-	runtimeServers, supported, err := loadRuntimeMcpServerConfigs(provider, cliVersion)
+	runtimeServers, supported, err := loadRuntimeMcpServerConfigs(provider, cliVersion, customEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +80,29 @@ func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json
 		return nil, fmt.Errorf("marshal merged MCP config: %w", err)
 	}
 	return raw, nil
+}
+
+// claudeUserMcpConfigPaths returns the user config file holding Claude's
+// user-scope mcpServers and the config directory holding its plugins, as the
+// Claude child process would resolve them with customEnv layered over the
+// daemon environment. A CLAUDE_CONFIG_DIR override means Claude reads
+// $CLAUDE_CONFIG_DIR/.claude.json and never ~/.claude.json; without one it
+// reads ~/.claude.json and ~/.claude.
+//
+// ok is false for a relative override: Claude resolves it against the task
+// working directory, which these reads do not have. Falling back to the home
+// directory would copy servers the CLI itself never loads into the
+// task-local config, so callers read nothing instead.
+func claudeUserMcpConfigPaths(home string, customEnv map[string]string) (configFile, configDir string, ok bool) {
+	configured, set := agent.ClaudeConfigDirOverride(customEnv)
+	if !set {
+		return filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude"), true
+	}
+	if !filepath.IsAbs(configured) {
+		return "", "", false
+	}
+	configDir = filepath.Clean(configured)
+	return filepath.Join(configDir, ".claude.json"), configDir, true
 }
 
 // codeArtsUserConfigPath returns the first CodeArts user config file present,
@@ -261,16 +286,21 @@ func stripJSONC(raw []byte) ([]byte, error) {
 // for task-local merging. Callers must never send the result to the server or
 // logs; the public capabilities endpoint continues to use the redacted summary
 // type above.
-func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, bool, error) {
+func loadRuntimeMcpServerConfigs(provider, cliVersion string, customEnv map[string]string) (map[string]any, bool, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve user home: %w", err)
 	}
 
-	var path, key, format string
+	var path, key, format, claudeConfigDir string
 	switch provider {
 	case "claude":
-		path, key, format = filepath.Join(home, ".claude.json"), "mcpServers", "json"
+		var ok bool
+		path, claudeConfigDir, ok = claudeUserMcpConfigPaths(home, customEnv)
+		if !ok {
+			return map[string]any{}, true, nil
+		}
+		key, format = "mcpServers", "json"
 	case "codearts":
 		path, key, format = codeArtsUserConfigPath(home), "mcp", "jsonc"
 	// codebuddy is deliberately absent. CodeBuddy loads its own user, project
@@ -327,7 +357,7 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 	if provider == "claude" {
 		// User configuration has the same precedence Claude uses: plugin
 		// servers only fill names not already defined by the user.
-		for name, entry := range loadClaudePluginMcpServerConfigs(home) {
+		for name, entry := range loadClaudePluginMcpServerConfigs(claudeConfigDir) {
 			if _, exists := servers[name]; !exists {
 				servers[name] = entry
 			}
@@ -357,9 +387,9 @@ func normalizeRuntimeMcpEntry(provider string, value any) any {
 	return entry
 }
 
-func loadClaudePluginMcpServerConfigs(home string) map[string]any {
+func loadClaudePluginMcpServerConfigs(configDir string) map[string]any {
 	out := map[string]any{}
-	for _, plugin := range listEnabledClaudePlugins(filepath.Join(home, ".claude")) {
+	for _, plugin := range listEnabledClaudePlugins(configDir) {
 		manifest, _ := readClaudePluginManifest(plugin.InstallPath)
 		paths := claudePluginComponentPaths(
 			plugin.InstallPath,
@@ -395,11 +425,18 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 		return nil, false, fmt.Errorf("resolve user home: %w", err)
 	}
 
-	var path, key, source string
+	var path, key, source, claudeConfigDir string
 	var format string
 	switch provider {
 	case "claude":
-		path, key, source, format = filepath.Join(home, ".claude.json"), "mcpServers", "User config", "json"
+		// Inventory describes the runtime, so only the daemon environment
+		// applies; per-agent custom_env is honored by the task merge.
+		var ok bool
+		path, claudeConfigDir, ok = claudeUserMcpConfigPaths(home, nil)
+		if !ok {
+			return []runtimeLocalMcpServerSummary{}, true, nil
+		}
+		key, source, format = "mcpServers", "User config", "json"
 	case "codearts":
 		path, key, source, format = codeArtsUserConfigPath(home), "mcp", "User config", "jsonc"
 	case "codebuddy":
@@ -464,7 +501,7 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 	out := runtimeMcpSummaries(servers, source)
 
 	if provider == "claude" {
-		out = append(out, listClaudePluginMcpServers(home)...)
+		out = append(out, listClaudePluginMcpServers(claudeConfigDir)...)
 	}
 
 	// User configuration wins on a same-name collision. Plugin entries are
@@ -509,9 +546,9 @@ func runtimeMcpSummaries(servers map[string]any, source string) []runtimeLocalMc
 	return out
 }
 
-func listClaudePluginMcpServers(home string) []runtimeLocalMcpServerSummary {
+func listClaudePluginMcpServers(configDir string) []runtimeLocalMcpServerSummary {
 	out := make([]runtimeLocalMcpServerSummary, 0)
-	for _, plugin := range listEnabledClaudePlugins(filepath.Join(home, ".claude")) {
+	for _, plugin := range listEnabledClaudePlugins(configDir) {
 		manifest, _ := readClaudePluginManifest(plugin.InstallPath)
 		paths := claudePluginComponentPaths(
 			plugin.InstallPath,

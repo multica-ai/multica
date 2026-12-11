@@ -70,6 +70,10 @@
     "original_input": "Entrada original",
     "retry_with_context": "Tentar novamente com o contexto",
     "edit_advanced": "Abrir formulário completo",
+    "quick_create_failed_title": "Não foi possível criar a tarefa",
+    "quick_create_failed_body": "O agente não criou a tarefa desta vez. Seu texto está salvo abaixo, então você pode enviá-lo de novo.",
+    "technical_details": "Detalhes técnicos",
+    "resubmit": "Enviar novamente",
     "autopilot_quota_exceeded_body": "Este espaço de trabalho atingiu o limite de {{limit}} execuções de automação no período atual. Novas execuções de automação não serão iniciadas até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou compre mais execuções.",
     "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as {{limit}} chamadas de apps deste mês. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione licenças.",
     "app_tool_calls_quota_action": "Gerenciar faturamento",
@@ -133,7 +137,6 @@
     "reacted_to_comment": "Reagiu com {{emoji}} ao seu comentário",
     "commented": "Comentou",
     "created_with_agent": "Criada com agente: {{identifier}}",
-    "failed_with_detail": "Falhou: {{detail}}",
     "autopilot_quota_blocked": "Execução bloqueada porque o limite foi atingido",
     "app_tool_calls_quota_blocked": "Os agentes não podem mais executar ferramentas de apps neste mês",
     "children_done_stage": "Subtarefas da etapa {{stage}} concluídas"

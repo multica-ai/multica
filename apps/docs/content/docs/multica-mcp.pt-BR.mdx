@@ -104,10 +104,10 @@ Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades
 - `multica://w/{slug}/docs/{id}` — metadados e conteúdo Markdown completo do documento
 - `multica://w/{slug}/projects/{id}` — visão geral do projeto, documentos vinculados e issues ativas
 
-## Clientes conectados e registro de auditoria
+## Clientes conectados e logs
 
-- **Clientes conectados**: **Configurações → Multica MCP → Conectar** lista concessões OAuth 2.1 e tokens estáticos em um único lugar. Clicar em **Desconectar** revoga imediatamente a concessão e todos os tokens associados.
-- **Registro de auditoria**: **Configurações → Multica MCP → Registro de auditoria** registra chamadas de ferramentas e leituras de recursos MCP dos últimos 30 dias. Cada membro vê suas próprias chamadas; **Owners** e **Admins** podem alternar para o escopo **Workspace** e filtrar por cliente ou status. Clique em qualquer linha para ver o resumo de diagnóstico; payloads de requisição/resposta e credenciais nunca são armazenados.
+- **Clientes conectados**: **Configurações → Multica MCP → Conexões** lista concessões OAuth 2.1 e tokens estáticos em um único lugar. Clicar em **Desconectar** revoga imediatamente a concessão e todos os tokens associados.
+- **Logs**: **Configurações → Multica MCP → Logs** registra chamadas de ferramentas e leituras de recursos MCP externos dos últimos 30 dias. Cada membro pode inspecionar suas próprias chamadas e filtrar por **Todos**, **Escritas** ou **Falhas** (incluindo chamadas negadas e com erro) e por cliente; **Owners** e **Admins** também podem alternar entre os escopos **Meus** e **Workspace**. Clique em qualquer linha para ver metadados de diagnóstico e resumos curtos (como títulos ou trechos de comentários); payloads completos de requisição/resposta e credenciais nunca são armazenados. Comentários publicados via `add_comment` também exibem o selo `via MCP` (ou `via MCP · <client>`) na linha do tempo da tarefa, com link direto para a entrada do log para o autor não convidado.
 
 ## Próximos passos
 

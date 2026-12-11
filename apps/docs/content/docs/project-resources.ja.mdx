@@ -42,7 +42,7 @@ GitHub のブランチ URL（`https://github.com/owner/repo/tree/branch`）を�
 
 チェックアウト先のサブディレクトリに別のリポジトリや残存ファイルがあり、パスの競合が報告された場合は、同じタスクの作業ディレクトリ内にある別のディレクトリから `multica repo checkout` を実行してください。必要な作業内容が残っていないか確認するまでは、元のディレクトリを残してください。
 
-大規模なモノレポでは、オプションで Git の cone モードのスパースチェックアウト（`sparse_paths`）を設定し、指定したリポジトリ相対ディレクトリ（とルートファイル）のみを worktree に展開できます。ワークスペースの既定値は `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` で解除）、プロジェクト単位の上書きは `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` で解除）、チェックアウト単位の上書きは `multica repo checkout <url> --sparse-paths <dir1,dir2>` または `--no-sparse` で指定します。優先順位は `--no-sparse` > CLI `--sparse-paths` > プロジェクトの `github_repo.sparse_paths` > ワークスペースの `repos[].sparse_paths` > フルチェックアウトです。保持された既存のチェックアウトは現在のスパース設定を維持し、エージェントは必要に応じて `git -C <path> sparse-checkout add <dir>` でディレクトリを追加展開できます。
+大規模なモノレポでは、オプションで Git の cone モードのスパースチェックアウト（`sparse_paths`）を設定し、指定したリポジトリ相対ディレクトリ（とルートファイル）のみを worktree に展開できます。ワークスペースの既定値は `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` で解除）、プロジェクト単位の上書きは `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` で解除）、チェックアウト単位の上書きは `multica repo checkout <url> --sparse-paths <dir1,dir2>` または `--no-sparse` で指定します。優先順位は `--no-sparse` > CLI `--sparse-paths` > プロジェクトの `github_repo.sparse_paths` > ワークスペースの `repos[].sparse_paths` > フルチェックアウトです。`--no-sparse` は新規チェックアウト（タスク内の初回チェックアウトや、未コミットの変更を破棄する `--fresh` 指定時など）にのみ適用され、保持された既存のチェックアウトは現在のスパース設定を維持します。エージェントは変更を破棄せずに必要に応じて `git -C <path> sparse-checkout add <dir>` でディレクトリを追加展開するか、`git -C <path> sparse-checkout disable` でリポジトリ全体を展開できます。
 
 ## ローカルディレクトリの追加
 

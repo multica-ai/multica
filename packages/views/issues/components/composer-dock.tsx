@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
-import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
+import type { ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ArrowDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -9,62 +9,29 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 
-/** The gap between the dock and the composer's top edge, in px. */
-export const COMPOSER_DOCK_GAP = 12;
 const JUMP_COUNT_CAP = 9;
 
 /**
- * What floats over the end of the timeline, just above the composer: the
- * Inbox's group centred (`inboxBar`) and Jump to latest at the right edge,
- * on one line. Neither takes layout. The row is the `@container/inbox-bar`
- * the group's labels give way to, so they collapse before the two can meet.
+ * What floats over the end of the timeline, just above the composer: Jump to
+ * latest at the right edge. Takes no layout so the reading column never shifts
+ * when it appears or leaves.
  */
-function ComposerDockInboxSlot({ children }: { children: ReactNode }) {
-  const reduceMotion = useReducedMotion();
-  const isPresent = useIsPresent();
-  return (
-    <motion.div
-      inert={!isPresent || undefined}
-      exit={
-        reduceMotion
-          ? { opacity: 0, transition: { duration: 0 } }
-          : {
-              opacity: 0,
-              y: 6,
-              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-            }
-      }
-      className="flex min-w-0 max-w-[calc(100%-6rem)] justify-center"
-    >
-      {children}
-    </motion.div>
-  );
-}
-
 export function ComposerDock({
-  inboxBar,
   jump,
   className,
 }: {
-  inboxBar?: ReactNode;
   jump: ReactNode;
   /** Where the row sits: over the sticky composer, or pinned to the viewport bottom. */
   className: string;
 }) {
-  const dockLayoutId = useId();
   return (
     <div
       data-composer-dock=""
       className={cn(
-        "@container/inbox-bar pointer-events-none absolute inset-x-0 flex min-h-10 items-center justify-center",
+        "pointer-events-none absolute inset-x-0 flex min-h-10 items-center justify-end",
         className,
       )}
     >
-      <LayoutGroup id={dockLayoutId}>
-        <AnimatePresence initial={false}>
-          {inboxBar && <ComposerDockInboxSlot key="inbox-bar">{inboxBar}</ComposerDockInboxSlot>}
-        </AnimatePresence>
-      </LayoutGroup>
       <AnimatePresence initial={false}>{jump}</AnimatePresence>
     </div>
   );

@@ -19,6 +19,7 @@ func TestNotifyTaskAvailable(t *testing.T) {
 	for eventType, notify := range map[string]func(*Hub, string, string){
 		protocol.EventDaemonTaskAvailable:           (*Hub).NotifyTaskAvailable,
 		protocol.EventDaemonTaskSupplementAvailable: (*Hub).NotifyTaskSupplementAvailable,
+		protocol.EventDaemonTaskTerminal:            (*Hub).NotifyTaskTerminal,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			M.Reset()
@@ -239,6 +240,7 @@ func TestRelayNotifierPublishesDaemonRuntimeScope(t *testing.T) {
 	for eventType, notify := range map[string]func(*RelayNotifier, string, string){
 		protocol.EventDaemonTaskAvailable:           (*RelayNotifier).NotifyTaskAvailable,
 		protocol.EventDaemonTaskSupplementAvailable: (*RelayNotifier).NotifyTaskSupplementAvailable,
+		protocol.EventDaemonTaskTerminal:            (*RelayNotifier).NotifyTaskTerminal,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			M.Reset()
@@ -349,6 +351,7 @@ func TestRelayNotifierDedupsLocalRedisLoopback(t *testing.T) {
 	for eventType, notify := range map[string]func(*RelayNotifier, string, string){
 		protocol.EventDaemonTaskAvailable:           (*RelayNotifier).NotifyTaskAvailable,
 		protocol.EventDaemonTaskSupplementAvailable: (*RelayNotifier).NotifyTaskSupplementAvailable,
+		protocol.EventDaemonTaskTerminal:            (*RelayNotifier).NotifyTaskTerminal,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			M.Reset()

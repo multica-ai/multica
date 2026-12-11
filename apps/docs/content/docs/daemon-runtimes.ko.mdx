@@ -141,11 +141,11 @@ Claude Code와 Codex 런타임 페이지에는 **한도**도 표시됩니다. CL
 
 1. 에이전트 **MCP** 탭에서 Multica가 관리하거나 워크스페이스 MCP 라이브러리에서 할당한 서버
 2. 도구의 사용자 수준 설정 파일
-3. Claude Code만 해당: 활성화된 Claude Code 플러그인에 포함된 MCP 서버. 플러그인은 `~/.claude/settings.json`의 `enabledPlugins`에서 정해지며, 각 플러그인의 `.mcp.json`과 매니페스트에 선언된 MCP 파일을 읽습니다.
+3. Claude Code만 해당: 활성화된 Claude Code 플러그인에 포함된 MCP 서버. 플러그인은 `~/.claude/settings.json`(또는 `$CLAUDE_CONFIG_DIR/settings.json`)의 `enabledPlugins`에서 정해지며, 각 플러그인의 `.mcp.json`과 매니페스트에 선언된 MCP 파일을 읽습니다.
 
 | 도구 | 읽는 사용자 수준 설정 |
 |---|---|
-| Claude Code | `~/.claude.json`의 `mcpServers`와 활성화된 플러그인의 MCP 서버 |
+| Claude Code | `~/.claude.json`(데몬 환경이나 에이전트의 `custom_env`에 `CLAUDE_CONFIG_DIR`가 설정된 경우 `$CLAUDE_CONFIG_DIR/.claude.json`, 상대 경로 `CLAUDE_CONFIG_DIR`는 읽지 않음)의 `mcpServers`와 활성화된 플러그인의 MCP 서버 |
 | Codex | `$CODEX_HOME/config.toml`(기본값 `~/.codex/config.toml`)의 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json`의 `mcpServers` |
 | OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 및 같은 디렉터리의 `opencode.jsonc`에 있는 `mcp`(기본 경로: `~/.config/opencode/`). JSONC 파일이 우선합니다. |

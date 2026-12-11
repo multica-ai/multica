@@ -431,6 +431,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | 管理工作区仓库，并把仓库检出到本机 |
 | `daemon`、`runtime` | 启停本机守护进程，查看和管理运行时 |
 | `env` | 启动、停止和列出仓库声明的环境（只能在智能体的运行中使用） |
+| `mcp` | 运行指向 Multica 工作区的本地 stdio MCP 桥接服务 |
 | `attachment` | 上传或下载附件 |
 | `user profile` | 查看或更新当前用户资料 |
 | `auth`、`login`、`setup` | 登录、查看认证状态和初始化连接 |
@@ -590,6 +591,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `profile list/create/update/delete` | 管理自定义运行时 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或旧的 `--protocol-family`）、`--description`、`--fixed-args`（JSON 数组）；`update`：`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本机可执行文件路径（仅本地生效，不上传服务器） | |
 | `env` | `start <name>` / `stop <name>` / `list` | 启动、停止或列出这条任务的声明式环境；只能在智能体的运行中使用。见[环境](/environments) | `start`：`--wait`（默认 `true`）；全部：`--output`（`table` 或 `json`） |
+| `mcp` | — | 运行本地 stdio MCP 桥接服务，将 JSON-RPC 2.0 消息转发到 Multica 的 `/mcp` 或 `/w/<slug>/mcp` 端点。见 [Multica MCP](/multica-mcp) | `--workspace`（工作区 slug 或 UUID）、`--token`（`mul_...`；默认读取 `MULTICA_TOKEN` 或已登录 profile） |
 
 ### Additional
 
@@ -612,6 +614,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 
 ## 接下来
 
+- [Multica MCP](/multica-mcp) — 通过 OAuth 2.1、静态密钥或 `multica mcp` 连接外部 MCP 客户端。
 - [Multica CLI skill](https://github.com/multica-ai/multica-cli) — 在 Codex、Claude Code 或 Cursor 里操作 Multica。
 - [认证与令牌](/auth-tokens) — PAT 的创建、续期和吊销。
 - [故障排查](/troubleshooting) — 命令报错和运行不开始的排查路径。

@@ -141,11 +141,11 @@ Claude Code と Codex のランタイムのページには**利用上限**も表
 
 1. エージェントの **MCP** タブで Multica が管理しているサーバー、またはワークスペースの MCP ライブラリから割り当てたサーバー
 2. ツールのユーザーレベルの設定ファイル
-3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json` の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
+3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
 
 | ツール | 読み込むユーザーレベルの設定 |
 |---|---|
-| Claude Code | `~/.claude.json` の `mcpServers` と、有効なプラグインの MCP サーバー |
+| Claude Code | `~/.claude.json`（デーモンの環境またはエージェントの `custom_env` で `CLAUDE_CONFIG_DIR` が設定されている場合は `$CLAUDE_CONFIG_DIR/.claude.json`。相対パスの `CLAUDE_CONFIG_DIR` は読み込みません）の `mcpServers` と、有効なプラグインの MCP サーバー |
 | Codex | `$CODEX_HOME/config.toml`（既定は `~/.codex/config.toml`）の `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` の `mcpServers` |
 | OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` と、同じディレクトリの `opencode.jsonc` の `mcp`（既定は `~/.config/opencode/`）。JSONC ファイルが優先されます。 |

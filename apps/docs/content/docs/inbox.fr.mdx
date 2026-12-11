@@ -95,20 +95,18 @@ Cliquez sur une ligne pour ouvrir la notification sur la page Boîte de récepti
 
 <InboxDemo />
 
-Un groupe d'actions flotte au-dessus de la zone de commentaire, centré sur la tâche. Il propose ce qui règle d'habitude la notification, d'abord les actions de la tâche, puis celles de la notification, chacune avec son raccourci à côté :
+L'en-tête de la tâche regroupe sur une seule ligne les actions qui règlent la notification, sans masquer la discussion ni la zone de commentaire :
 
-- **Statut**, **Assigné à** et **Actions rapides** modifient la tâche elle-même, comme ses propriétés. Les actions rapides apparaissent dès que l'espace de travail en a.
+- **Statut**, **Assigné à** et **Actions rapides** apparaissent dans l'en-tête tant que le panneau des propriétés est fermé, comme sur la page de la tâche. Les actions rapides apparaissent dès que l'espace de travail en a.
 - **Reporter** (`H`) retire la tâche de votre boîte de réception jusqu'à l'heure choisie et ouvre la suivante. Voir « Reporter une tâche » ci-dessous.
 - **Archiver** (`E`), le bouton plein, archive la notification et ouvre la suivante. L'archivage ne modifie ni ne supprime la tâche. Pour clore la tâche, changez plutôt son statut ; par défaut, sa notification est archivée elle aussi (voir plus bas quand une notification quitte la boîte de réception).
-- **⋯**, toujours en dernier, regroupe les actions moins fréquentes :
+- **⋯** regroupe en haut du menu les actions de notification moins fréquentes, au-dessus des actions de la tâche :
   - **Marquer comme non lu / Marquer comme lu** (`U`) bascule l'état de lecture de la notification ouverte sans la fermer.
   - **Se désabonner et archiver** (`⇧E`) est proposé sur les tâches qui ne sont pas les vôtres : assignées ni à vous, ni à un agent qui vous appartient. L'action vous désabonne de la tâche, archive la notification et ouvre la suivante. Les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions, si. Sur une tâche avec des sous-tâches, le menu propose deux choix, cette tâche seulement ou cette tâche avec toutes ses sous-tâches, et `⇧E` l'ouvre directement sur ces choix. Pour cette tâche seulement, la confirmation propose **Annuler**, qui rétablit l'abonnement tel qu'il était. Le désabonnement des sous-tâches ne s'annule pas ici ; réabonnez-vous depuis la page de la tâche. La même action se trouve dans la carte au survol et dans le menu contextuel d'une ligne.
 
-Quand la fenêtre est étroite, les raccourcis s'effacent d'abord, puis les noms ; survolez un bouton pour voir les deux.
+Quand l'en-tête est étroit, les puces de la tâche et les libellés secondaires se réduisent à leurs icônes ; survolez un bouton pour voir son nom et son raccourci.
 
 La suivante est la ligne suivante que la section affiche avec ses filtres actuels : vous parcourez ainsi la boîte de réception sans revenir à la liste. Appuyez sur `J` et `K` pour passer à la notification suivante ou précédente dans l'onglet actif sans archiver.
-
-Pour masquer cette barre flottante sur l'appareil courant, désactivez **Barre d'actions** dans **Paramètres → Préférences → Boîte de réception** (activée par défaut). Une fois désactivée, le statut et l'assigné de la tâche passent dans l'en-tête et les raccourcis de la boîte de réception (`E`, `H`, `⇧E`, `U`, `Z`) restent actifs.
 
 Sur les onglets **Boîte de réception** et **Archivées**, **Filtrer**, dans le menu ⋯ de la section, restreint la liste par type de notification, date de réception et expéditeur, ou par statut et priorité de la tâche. Tant que des filtres sont actifs, un bouton de filtre avec leur nombre s'affiche dans l'en-tête de la section et permet de les rouvrir ; **Effacer les filtres** les réinitialise.
 
