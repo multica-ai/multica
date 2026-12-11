@@ -57,6 +57,21 @@ O daemon é executado em segundo plano por padrão. Comandos comuns:
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada.
 
+### Diretório local padrão de um agente [#agent-default-directory]
+
+Defina `MULTICA_AGENT_LOCAL_DIRECTORIES` no ambiente de inicialização do daemon para mapear os UUIDs completos dos agentes para diretórios absolutos neste computador:
+
+```bash
+export MULTICA_AGENT_LOCAL_DIRECTORIES='{"12ab5678-1234-4567-890a-123456789abc":"/path/to/workspace"}'
+multica daemon restart
+```
+
+O mapeamento se aplica a execuções de tarefas, chats, criação rápida e autopilotos sem um vínculo de projeto `local_directory`. Vínculos de projeto têm precedência, inclusive os de outro daemon. Coordenadores de squads mantêm seus diretórios de trabalho gerenciados. Agentes sem configuração mantêm o comportamento existente.
+
+As execuções usam o fluxo `in_place` existente: instruções locais, skills e configurações de ferramentas ficam disponíveis, e o agente pode alterar arquivos nesse diretório. Execuções de tarefas, criação rápida e autopilotos compartilham o bloqueio de caminho existente; turnos de chat mantêm a isenção desse bloqueio. O daemon não exclui o diretório do usuário durante a limpeza.
+
+JSON malformado, UUIDs de agentes inválidos e caminhos vazios ou relativos impedem a inicialização do daemon. O diretório precisa existir e permitir escrita quando uma execução começa. Reinicie o daemon após alterar seu ambiente de inicialização; o mapeamento não é uma configuração de agente no servidor.
+
 Na inicialização, o daemon detecta ferramentas de código com IA compatíveis no `PATH` e registra runtimes para os espaços de trabalho aos quais você tem permissão de conectar. Se uma ferramenta acabou de ser instalada ou autenticada, reinicie o daemon para detectá-la.
 
 O daemon precisa detectar pelo menos uma ferramenta de código com IA nativa compatível antes de iniciar. Os métodos de instalação e nomes dos executáveis estão em [Instalar ferramentas de código com IA](/install-agent-runtime).
