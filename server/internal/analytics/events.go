@@ -29,6 +29,12 @@ const (
 	EventContactSalesSubmitted         = "contact_sales_submitted"
 	EventSquadCreated                  = "squad_created"
 	EventAutopilotCreated              = "autopilot_created"
+	// Commercialization funnel events (MUL-10992). Shipped to BOTH PostHog
+	// and Prometheus so Stripe funnel conversion joins cleanly against
+	// frontend pricing_viewed / launch_offer_action / paywall_seen events.
+	EventTrialStarted      = "trial_started"
+	EventCheckoutStarted   = "checkout_started"
+	EventCheckoutCompleted = "checkout_completed"
 )
 
 const EventSchemaVersion = 2
@@ -790,6 +796,164 @@ func nonAgentUserID(distinct string) string {
 		return ""
 	}
 	return distinct
+}
+
+// HumanMemberBucket groups a workspace's active human members (excluding
+// guests) into coarse segmentation buckets ("1", "2-4", "5+") for SaaS
+// conversion funnels. Non-positive counts return "".
+func HumanMemberBucket(count int) string {
+	switch {
+	case count <= 0:
+		return ""
+	case count == 1:
+		return "1"
+	case count <= 4:
+		return "2-4"
+	default:
+		return "5+"
+	}
+}
+
+// TrialStarted fires when a workspace starts its 14-day Business trial, either
+// automatically on a new workspace ("new_workspace") or manually by an admin on
+// a pre-launch workspace ("existing_workspace"). $insert_id deduplicates at the
+// workspace boundary in PostHog.
+func TrialStarted(userID, workspaceID, plan, trialSource, clientType, triggerSource string, humanMembers int) Event {
+	distinct := userID
+	if distinct == "" && workspaceID != "" {
+		distinct = "workspace:" + workspaceID
+	}
+	props := map[string]any{
+		"plan":         plan,
+		"trial_source": trialSource,
+	}
+	if workspaceID != "" {
+		props["$insert_id"] = "trial_started:" + workspaceID
+	}
+	if clientType != "" {
+		props["client_type"] = clientType
+	}
+	if triggerSource != "" {
+		props["trigger_source"] = triggerSource
+	}
+	if bucket := HumanMemberBucket(humanMembers); bucket != "" {
+		props["human_member_bucket"] = bucket
+	}
+	return Event{
+		Name:        EventTrialStarted,
+		DistinctID:  distinct,
+		WorkspaceID: workspaceID,
+		Properties: withCoreProperties(props, CoreProperties{
+			UserID:      nonAgentUserID(userID),
+			WorkspaceID: workspaceID,
+			Source:      "billing",
+		}),
+	}
+}
+
+// CheckoutStarted fires when Multica successfully creates a Stripe Checkout
+// Session via Cloud for a workspace subscription or an autopilot add-on pack.
+func CheckoutStarted(userID, workspaceID, checkoutKind, plan, interval, addon, clientType, triggerSource string, humanMembers, packs, additionalSeats int) Event {
+	distinct := userID
+	if distinct == "" && workspaceID != "" {
+		distinct = "workspace:" + workspaceID
+	}
+	props := map[string]any{
+		"checkout_kind": checkoutKind,
+	}
+	if plan != "" {
+		props["plan"] = plan
+	}
+	if interval != "" {
+		props["interval"] = interval
+	}
+	if addon != "" {
+		props["addon"] = addon
+	}
+	if packs > 0 {
+		props["packs"] = packs
+	}
+	if additionalSeats > 0 {
+		props["additional_seats"] = additionalSeats
+	}
+	if clientType != "" {
+		props["client_type"] = clientType
+	}
+	if triggerSource != "" {
+		props["trigger_source"] = triggerSource
+	}
+	if bucket := HumanMemberBucket(humanMembers); bucket != "" {
+		props["human_member_bucket"] = bucket
+	}
+	return Event{
+		Name:        EventCheckoutStarted,
+		DistinctID:  distinct,
+		WorkspaceID: workspaceID,
+		Properties: withCoreProperties(props, CoreProperties{
+			UserID:      nonAgentUserID(userID),
+			WorkspaceID: workspaceID,
+			Source:      "billing",
+		}),
+	}
+}
+
+// CheckoutCompleted fires after Cloud verifies and processes a Stripe
+// checkout.session.completed webhook for a workspace subscription or autopilot
+// add-on pack. $insert_id pins the Stripe event ID so webhook retries never
+// inflate PostHog funnels.
+func CheckoutCompleted(payerUserID, workspaceID, stripeEventID, checkoutKind, plan, interval, addon, currency, paymentStatus string, humanMembers, seats, packs, runs int, amountTotal int64) Event {
+	distinct := payerUserID
+	if distinct == "" && workspaceID != "" {
+		distinct = "workspace:" + workspaceID
+	}
+	props := map[string]any{
+		"checkout_kind":  checkoutKind,
+		"client_type":    PlatformServer,
+		"trigger_source": "stripe_webhook",
+	}
+	if stripeEventID != "" {
+		props["$insert_id"] = "stripe:" + stripeEventID
+	}
+	if plan != "" {
+		props["plan"] = plan
+	}
+	if interval != "" {
+		props["interval"] = interval
+	}
+	if addon != "" {
+		props["addon"] = addon
+	}
+	if seats > 0 {
+		props["seats"] = seats
+	}
+	if packs > 0 {
+		props["packs"] = packs
+	}
+	if runs > 0 {
+		props["runs"] = runs
+	}
+	if amountTotal > 0 {
+		props["amount_total"] = amountTotal
+	}
+	if currency != "" {
+		props["currency"] = strings.ToLower(currency)
+	}
+	if paymentStatus != "" {
+		props["payment_status"] = paymentStatus
+	}
+	if bucket := HumanMemberBucket(humanMembers); bucket != "" {
+		props["human_member_bucket"] = bucket
+	}
+	return Event{
+		Name:        EventCheckoutCompleted,
+		DistinctID:  distinct,
+		WorkspaceID: workspaceID,
+		Properties: withCoreProperties(props, CoreProperties{
+			UserID:      nonAgentUserID(payerUserID),
+			WorkspaceID: workspaceID,
+			Source:      "billing",
+		}),
+	}
 }
 
 func feedbackLengthBucket(n int) string {

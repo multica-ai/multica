@@ -6,8 +6,15 @@ import type { MemberRole } from "@multica/core/types";
 import enBilling from "../locales/en/billing.json";
 import { PaidFeatureUpgradeBadge, type UpgradeBadgeFeature } from "./paid-feature-upgrade-badge";
 
-const member = vi.hoisted(() => ({ role: "member" as MemberRole | null }));
+const member = vi.hoisted(() => ({
+  role: "member" as MemberRole | null,
+  capturePaywallSeen: vi.fn(),
+}));
 
+vi.mock("@multica/core/billing", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  capturePaywallSeen: (...args: unknown[]) => member.capturePaywallSeen(...args),
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ userId: "user-1", role: member.role, member: null, isLoading: false }),
@@ -37,6 +44,7 @@ function renderBadge(feature: UpgradeBadgeFeature = "agent_invocation_members") 
 afterEach(() => {
   cleanup();
   member.role = "member";
+  member.capturePaywallSeen.mockReset();
 });
 
 describe("PaidFeatureUpgradeBadge", () => {
@@ -51,6 +59,14 @@ describe("PaidFeatureUpgradeBadge", () => {
     await user.click(renderBadge("runtime_member_sharing"));
     expect(await screen.findByText(card.runtime_member_sharing.title)).toBeVisible();
     expect(screen.getByText(card.runtime_member_sharing.description)).toBeVisible();
+    expect(member.capturePaywallSeen).toHaveBeenCalledTimes(1);
+    expect(member.capturePaywallSeen).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      gate: "runtime_member_sharing",
+      mode: "enforce",
+      state: "unavailable",
+      triggerSource: "runtime_member_sharing",
+    });
   });
 
   it.each(["{Enter}", " "])("opens the card from the keyboard (%s)", async (key) => {
@@ -68,7 +84,7 @@ describe("PaidFeatureUpgradeBadge", () => {
     const user = userEvent.setup();
     await user.click(renderBadge());
     const link = await screen.findByRole("link", { name: enBilling.paid_feature.upgrade_to_business });
-    expect(link).toHaveAttribute("href", "/acme/settings?tab=billing");
+    expect(link).toHaveAttribute("href", "/acme/settings?tab=billing&from=agent_invocation_members");
     expect(screen.queryByText(enBilling.paid_feature.ask_admin)).not.toBeInTheDocument();
   });
 

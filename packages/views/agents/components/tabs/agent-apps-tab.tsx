@@ -135,7 +135,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
 
       {canManageTeam && (teamAccess.state === "read_only" || teamAccess.state === "unavailable") &&
         (overview.data?.team ?? []).some((c) => c.status === "active") ? (
-        <PaidFeatureNotice state={teamAccess.state} />
+        <PaidFeatureNotice state={teamAccess.state} feature="team_app_accounts" workspaceId={wsId} />
       ) : null}
 
       {visibleSlugs.length === 0 ? (
@@ -241,7 +241,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
                   <div className="w-full">
                     <SavedAppRestriction
                       kind="agent"
-                      restoreUnavailable={!lockedTeam && !canRaiseLevel ? <PaidFeatureNotice state="read_only" /> : undefined}
+                      restoreUnavailable={!lockedTeam && !canRaiseLevel ? <PaidFeatureNotice state="read_only" feature="team_app_accounts" workspaceId={wsId} /> : undefined}
                       onRestore={lockedTeam || !canRaiseLevel ? undefined : () => update.mutateAsync({
                         apps: apps.map((a) => ({
                           toolkit_slug: a.toolkit_slug,

@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Sparkles } from "@multica/ui/icons";
+import { capturePaywallSeen } from "@multica/core/billing";
 import type { PaidFeature } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
@@ -63,6 +65,20 @@ function UpgradeCard({ feature }: { feature: UpgradeBadgeFeature }) {
   const paths = useWorkspacePaths();
   const { role } = useCurrentMember(wsId);
   const isManager = role === "owner" || role === "admin";
+  const trackedRef = useRef(false);
+
+  useEffect(() => {
+    if (trackedRef.current) return;
+    trackedRef.current = true;
+    capturePaywallSeen({
+      workspaceId: wsId || undefined,
+      gate: feature,
+      mode: "enforce",
+      state: "unavailable",
+      triggerSource: feature,
+    });
+  }, [feature, wsId]);
+
   return (
     <>
       <Badge variant="secondary">{t(($) => $.paid_feature.business)}</Badge>
@@ -74,7 +90,7 @@ function UpgradeCard({ feature }: { feature: UpgradeBadgeFeature }) {
       </p>
       {isManager ? (
         <AppLink
-          href={`${paths.settings()}?tab=billing`}
+          href={`${paths.settings()}?tab=billing&from=${feature}`}
           className={cn(buttonVariants({ size: "sm" }), "mt-1 self-start")}
         >
           {t(($) => $.paid_feature.upgrade_to_business)}

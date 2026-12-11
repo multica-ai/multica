@@ -359,7 +359,7 @@ export function AgentConfigurationPanel({
             })}
           </div>
           {invocationMembers.state === "unavailable" ? (
-            <PaidFeatureNotice state="unavailable" className="px-5 pb-3" />
+            <PaidFeatureNotice state="unavailable" feature="agent_invocation_members" workspaceId={wsId} className="px-5 pb-3" />
           ) : null}
           {draft.permissionScope === "members" ? (
             <div className="max-h-48 overflow-y-auto p-2">
