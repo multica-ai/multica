@@ -178,6 +178,18 @@ const chatWsLogger = createLogger("chat.ws");
  */
 const TASK_MESSAGE_FLUSH_MS = 100;
 
+/**
+ * Window over which `task:usage` reports refresh an issue's runs and usage at
+ * most once (MUL-11005). The daemon reports a running run's usage every 30s;
+ * only its displayed cost moves, so it may lag by up to this window.
+ */
+export const TASK_USAGE_REFRESH_WINDOW_MS = 60_000;
+
+function listsAnyTask(data: unknown, taskIds: ReadonlySet<string>): boolean {
+  return Array.isArray(data) && data.some((task: { id?: unknown } | null) =>
+    typeof task?.id === "string" && taskIds.has(task.id));
+}
+
 const logger = createLogger("realtime-sync");
 
 export function invalidateChatMessageQueries(
@@ -1231,6 +1243,68 @@ export function useRealtimeSync(
       refreshSystemWakeups(wsId, issueId);
     };
 
+    // An issue's runs and usage. Events do not carry the ancestor chain, so a
+    // subtree projection (a parent's log including sub-issues) refetches only
+    // when it already lists a changed run. A queued run can be new to any of
+    // them (a promoted deferred run is queued again), so it, like an event
+    // without a task id, still refetches them all (null).
+    const subtreeChanges = new Map<string, Set<string> | null>();
+    const noteRunChange = (issueId: string, taskId: string | null, newRun: boolean) => {
+      const changed = subtreeChanges.get(issueId);
+      if (!taskId || newRun) subtreeChanges.set(issueId, null);
+      else if (changed) changed.add(taskId);
+      else if (changed === undefined) subtreeChanges.set(issueId, new Set([taskId]));
+    };
+    const refreshIssueRuns = (issueId: string | null) => {
+      debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
+        qc.invalidateQueries({ queryKey: issueId ? issueKeys.tasks(issueId) : issueKeys.tasksAll() });
+        if (issueId) {
+          const changed = subtreeChanges.get(issueId);
+          subtreeChanges.delete(issueId);
+          qc.invalidateQueries({
+            queryKey: issueKeys.tasksAll(),
+            predicate: (q) => q.queryKey[3] === "subtree" && (!changed || listsAnyTask(q.state.data, changed)),
+          });
+        }
+        qc.invalidateQueries({ queryKey: issueId ? issueKeys.usage(issueId) : issueKeys.usageAll() });
+      });
+    };
+
+    // task:usage repeats for as long as a run lasts. Per issue, the first
+    // report refreshes at once and later ones together when the window ends.
+    // A lifecycle event refreshes anyway and closes the window, so a final
+    // report right after a run ends (e.g. a cancel) still shows at once.
+    const usageWindows = new Map<string, { timer: ReturnType<typeof setTimeout>; due: boolean; causes: SyncCauses }>();
+    const openUsageWindow = (issueId: string | null) => {
+      const key = issueId ?? "all";
+      const close = () => {
+        const pending = usageWindows.get(key);
+        if (!pending?.due) {
+          usageWindows.delete(key);
+          return;
+        }
+        usageWindows.set(key, { timer: setTimeout(close, TASK_USAGE_REFRESH_WINDOW_MS), due: false, causes: [] });
+        runWithSyncCauses(pending.causes, () => refreshIssueRuns(issueId));
+      };
+      usageWindows.set(key, { timer: setTimeout(close, TASK_USAGE_REFRESH_WINDOW_MS), due: false, causes: [] });
+    };
+    const refreshIssueRunsForUsage = (issueId: string | null) => {
+      const pending = usageWindows.get(issueId ?? "all");
+      if (pending) {
+        pending.due = true;
+        pending.causes = holdSyncCauses(pending.causes);
+        return;
+      }
+      openUsageWindow(issueId);
+      refreshIssueRuns(issueId);
+    };
+    const closeUsageWindow = (issueId: string | null) => {
+      const key = issueId ?? "all";
+      const pending = usageWindows.get(key);
+      if (pending) clearTimeout(pending.timer);
+      usageWindows.delete(key);
+    };
+
     // Event types handled by specific handlers below -- skip generic refresh
     const specificEvents = new Set([
       "workspace:updated",
@@ -1259,7 +1333,8 @@ export function useRealtimeSync(
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task" && msg.type !== "task:progress") {
-        const payload = msg.payload as { issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown };
+        const payload = msg.payload as { task_id?: unknown; issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown };
+        const taskId = typeof payload?.task_id === "string" && payload.task_id ? payload.task_id : null;
         const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
         const docId = typeof payload?.doc_id === "string" && payload.doc_id ? payload.doc_id : null;
         const chatSessionId = typeof payload?.chat_session_id === "string" && payload.chat_session_id ? payload.chat_session_id : null;
@@ -1275,12 +1350,13 @@ export function useRealtimeSync(
             msg.type === "task:completed" ||
             msg.type === "task:failed" ||
             msg.type === "task:cancelled";
-          debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
-            qc.invalidateQueries({ queryKey: issueId ? issueKeys.tasks(issueId) : issueKeys.tasksAll() });
-            // Events don't carry the ancestor chain needed to scope subtree projections.
-            if (issueId) qc.invalidateQueries({ queryKey: issueKeys.tasksAll(), predicate: (q) => q.queryKey[3] === "subtree" });
-            qc.invalidateQueries({ queryKey: issueId ? issueKeys.usage(issueId) : issueKeys.usageAll() });
-          });
+          if (issueId) noteRunChange(issueId, taskId, msg.type === "task:queued");
+          if (msg.type === "task:usage") {
+            refreshIssueRunsForUsage(issueId);
+          } else {
+            closeUsageWindow(issueId);
+            refreshIssueRuns(issueId);
+          }
           if (isTerminalTaskEvent && issueId) {
             // Reconcile the issue timeline and detail when a run terminates.
             // Task lifecycle events use workspace fanout, while comment:created
@@ -2317,6 +2393,8 @@ export function useRealtimeSync(
       if (aggregateRefreshTimer) clearTimeout(aggregateRefreshTimer);
       timers.forEach(clearTimeout);
       timers.clear();
+      usageWindows.forEach((pending) => clearTimeout(pending.timer));
+      usageWindows.clear();
       unsubCoalescedRefreshFocus();
       discardCoalescedRefreshes(qc);
       projectActivityTimers.forEach(clearTimeout);
