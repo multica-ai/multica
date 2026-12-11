@@ -4911,7 +4911,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 READING_COLUMN,
                 "@container/inbox-bar shrink-0",
                 // The hidden bar stays mounted as an anchor for shortcut menus.
-                inbox?.barHidden && "absolute inset-x-0 bottom-0",
+                inbox?.barHidden && "pointer-events-none absolute inset-x-0 bottom-0",
                 hideUnalignedLanding && "invisible",
               )}
             >

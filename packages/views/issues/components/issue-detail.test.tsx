@@ -1686,7 +1686,10 @@ describe("IssueDetail (shared)", () => {
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
       const bar = archive.closest<HTMLElement>("[data-inbox-bar]")!;
-      expect(bar.closest(".absolute.bottom-0")).not.toBeNull();
+      const hiddenFooter = bar.closest<HTMLElement>(".absolute.bottom-0");
+      expect(hiddenFooter).not.toBeNull();
+      // The hidden footer must not swallow clicks on the composer and content beneath it.
+      expect(hiddenFooter).toHaveClass("pointer-events-none");
       expect(within(bar).queryByText(enIssues.status.in_progress)).toBeNull();
       // The Inbox opens the detail with the properties sidebar closed.
       fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
