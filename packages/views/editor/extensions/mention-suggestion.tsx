@@ -13,6 +13,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import { getCurrentWsId } from "@multica/core/platform";
 import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
+import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { workspaceKeys } from "@multica/core/workspace/queries";
@@ -37,6 +38,7 @@ import type {
   Squad,
   DocSummary,
   DocTree,
+  SearchIssueResult,
 } from "@multica/core/types";
 import { FileText, ListTodo } from "@multica/ui/icons";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -72,6 +74,12 @@ import {
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
 import { blockedReasonLabel } from "../../issues/blocked-trigger-copy";
 import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
+import { scoreText } from "../../search/matching";
+import {
+  boostRecentlyVisitedIssues,
+  getRecentDocIdSet,
+  withRecentVisitBonus,
+} from "../../search/recent-boost";
 
 // Types
 
@@ -98,6 +106,8 @@ export interface MentionItem {
   projectStatus?: ProjectStatus;
   /** Archived projects stay mentionable; search ranks them last. */
   projectArchived?: boolean;
+  /** Where server/local issue search matched, used for recent-visit boost guardrails. */
+  matchSource?: SearchIssueResult["match_source"];
   /** Present when the target should remain discoverable but cannot be selected. */
   disabledReason?: "agent_runtime_required";
 }
@@ -119,6 +129,39 @@ export interface MentionListRef {
 interface MentionGroup {
   label: string;
   items: MentionItem[];
+}
+
+// Default and tie-break order across the four standard mention sections.
+// Empty queries use this order directly; non-empty queries rank by best match
+// score and fall back to this order on ties (MUL-11002).
+const STANDARD_GROUP_ORDER = ["Users", "Docs", "Projects", "Issues"] as const;
+const SERVER_ONLY_SCORE = 10;
+const TOP_GROUP_SCORE_SAMPLE = 3;
+
+function mentionItemScore(item: MentionItem, q: string): number {
+  if (!q) return 0;
+  if (item.type === "all") {
+    if (q === "all" || q === "all members") return 100;
+    if ("all".startsWith(q) || "all members".startsWith(q)) return 80;
+    return scoreText(item.label, q);
+  }
+  if (item.type === "issue") {
+    if (isIssueDirectHit({ identifier: item.label, title: item.description }, q)) return 100;
+    return Math.max(scoreText(item.description ?? "", q), SERVER_ONLY_SCORE);
+  }
+  if (item.type === "project") {
+    return Math.max(scoreText(item.label, q), SERVER_ONLY_SCORE);
+  }
+  return scoreText(item.label, q);
+}
+
+function groupTopScore(items: readonly MentionItem[], q: string, sampleLimit?: number): number {
+  const slice = sampleLimit !== undefined ? items.slice(0, sampleLimit) : items;
+  let best = 0;
+  for (const item of slice) {
+    best = Math.max(best, mentionItemScore(item, q));
+  }
+  return best;
 }
 
 function groupItems(items: MentionItem[], query: string): MentionGroup[] {
@@ -155,10 +198,28 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
   if (current.length > 0) groups.push({ label: "Current", items: current });
   if (recent.length > 0) groups.push({ label: "Recent", items: recent });
   if (search.length > 0) groups.push({ label: "Search", items: search });
-  if (users.length > 0) groups.push({ label: "Users", items: users });
-  if (issues.length > 0) groups.push({ label: "Issues", items: issues });
-  if (projects.length > 0) groups.push({ label: "Projects", items: projects });
-  if (docs.length > 0) groups.push({ label: "Docs", items: docs });
+
+  const q = query.trim().toLowerCase();
+  const standard: Array<{
+    label: (typeof STANDARD_GROUP_ORDER)[number];
+    items: MentionItem[];
+    score: number;
+  }> = [];
+  if (users.length > 0) standard.push({ label: "Users", items: users, score: groupTopScore(users, q) });
+  if (docs.length > 0) standard.push({ label: "Docs", items: docs, score: groupTopScore(docs, q, TOP_GROUP_SCORE_SAMPLE) });
+  if (projects.length > 0) standard.push({ label: "Projects", items: projects, score: groupTopScore(projects, q, TOP_GROUP_SCORE_SAMPLE) });
+  if (issues.length > 0) standard.push({ label: "Issues", items: issues, score: groupTopScore(issues, q, TOP_GROUP_SCORE_SAMPLE) });
+
+  if (q) {
+    standard.sort(
+      (a, b) =>
+        b.score - a.score ||
+        STANDARD_GROUP_ORDER.indexOf(a.label) - STANDARD_GROUP_ORDER.indexOf(b.label),
+    );
+  }
+  for (const group of standard) {
+    groups.push({ label: group.label, items: group.items });
+  }
   // Always last: no cancelled row of any type may precede a live one.
   if (cancelled.length > 0) groups.push({ label: "Cancelled", items: cancelled });
   return groups;
@@ -168,7 +229,7 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
 
 const MAX_ITEMS = 20;
 const RESERVED_PROJECT_SLOTS = 5;
-const RESERVED_DOC_SLOTS = 3;
+const RESERVED_DOC_SLOTS = 5;
 /** Docs offered before anything is typed: the most recently updated. */
 const RECENT_DOC_ITEMS = 5;
 const MATCHED_DOC_ITEMS = 8;
@@ -251,6 +312,9 @@ function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
   if (item.type === "project") {
     return isProjectDirectHit({ title: item.label }, query);
   }
+  if (item.type === "doc") {
+    return item.label.trim().toLowerCase() === query.trim().toLowerCase();
+  }
   return false;
 }
 
@@ -315,7 +379,13 @@ function truncateMentionItems(
 export const MentionList = forwardRef<MentionListRef, MentionListProps>(
   function MentionList({ items, query, command, contextSearch = false }, ref) {
     const { t } = useT("editor");
-    const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(getCurrentWsId() ?? "");
+    const wsId = getCurrentWsId() ?? "";
+    const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
+    const recentIssues = useRecentIssuesStore(selectRecentIssues(wsId || null));
+    const recentIssueIds = useMemo(
+      () => new Set(recentIssues.map((entry) => entry.id)),
+      [recentIssues],
+    );
     // Selection is tracked by item identity, NOT by a positional index. The
     // list is re-bucketed by groupItems() and grows asynchronously (server
     // search results), so a slot index is not a stable target — the row under
@@ -401,15 +471,44 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
 
     const displayItems = useMemo(() => {
       const currentServerItems = searchedQuery === normalizedQuery ? serverItems : [];
-      return truncateMentionItems(
-        demoteCancelledItems(
-          mergeMentionItems(items, currentServerItems),
+      if (!normalizedQuery) {
+        return truncateMentionItems(
+          demoteCancelledItems(items, normalizedQuery),
           normalizedQuery,
-        ),
-        normalizedQuery,
-        selectedKey,
+          selectedKey,
+        );
+      }
+
+      // Separate context/people/doc sync items from cached issue/project rows
+      // so ranked searchIssues / searchProjects results always lead over
+      // unranked list-cache fallbacks (MUL-11002).
+      const contextAndPeople: MentionItem[] = [];
+      const syncDocs: MentionItem[] = [];
+      const cachedResources: MentionItem[] = [];
+      for (const item of items) {
+        if (item.group === "current" || item.group === "recent") {
+          contextAndPeople.push(item);
+        } else if (item.type === "doc") {
+          syncDocs.push(contextSearch ? { ...item, group: "search" as const } : item);
+        } else if (item.type === "issue" || item.type === "project") {
+          cachedResources.push(item);
+        } else {
+          contextAndPeople.push(item);
+        }
+      }
+
+      const merged = mergeMentionItems(
+        contextAndPeople,
+        syncDocs,
+        currentServerItems,
+        cachedResources,
       );
-    }, [items, normalizedQuery, searchedQuery, selectedKey, serverItems]);
+
+      const demoted = demoteCancelledItems(merged, normalizedQuery);
+      // Apply lightweight client-side recent-visit boost to live non-context issues.
+      const boosted = boostMentionIssueRows(demoted, recentIssueIds, normalizedQuery);
+      return truncateMentionItems(boosted, normalizedQuery, selectedKey);
+    }, [contextSearch, items, normalizedQuery, recentIssueIds, searchedQuery, selectedKey, serverItems]);
 
     // The single index space for selection. groupItems() re-buckets displayItems
     // (current → recent → search → users → issues); orderedItems is exactly what
@@ -749,7 +848,9 @@ function MentionRow({
 // Suggestion config factory
 
 function issueToMention(
-  i: Pick<Issue, "id" | "identifier" | "title" | "status"> & Partial<Pick<Issue, "status_category">>,
+  i: Pick<Issue, "id" | "identifier" | "title" | "status"> &
+    Partial<Pick<Issue, "status_category">> &
+    Partial<Pick<SearchIssueResult, "match_source">>,
 ): MentionItem {
   return {
     id: i.id,
@@ -758,7 +859,45 @@ function issueToMention(
     description: i.title,
     status: i.status as IssueStatus,
     statusCategory: issueStatusCategory(i) ?? undefined,
+    matchSource: i.match_source,
   };
+}
+
+function boostMentionIssueRows(
+  items: MentionItem[],
+  recentIssueIds: ReadonlySet<string>,
+  query: string,
+): MentionItem[] {
+  if (recentIssueIds.size === 0 || !query) return items;
+  // Boost issue rows only within their own section (standard issues vs context
+  // search issues), leaving context/pinned/other types untouched.
+  const boostBucket = (predicate: (item: MentionItem) => boolean, list: MentionItem[]): MentionItem[] => {
+    const indexes: number[] = [];
+    const subset: MentionItem[] = [];
+    list.forEach((item, index) => {
+      if (predicate(item)) {
+        indexes.push(index);
+        subset.push(item);
+      }
+    });
+    if (subset.length <= 1) return list;
+    const boosted = boostRecentlyVisitedIssues(subset, recentIssueIds, query);
+    if (boosted === subset) return list;
+    const next = [...list];
+    indexes.forEach((slot, i) => {
+      next[slot] = boosted[i]!;
+    });
+    return next;
+  };
+  let out = boostBucket(
+    (item) => item.type === "issue" && !item.group && !isDemotedCancelled(item, query),
+    items,
+  );
+  out = boostBucket(
+    (item) => item.type === "issue" && item.group === "search" && !isDemotedCancelled(item, query),
+    out,
+  );
+  return out;
 }
 
 function projectToMention(p: {
@@ -789,6 +928,10 @@ function projectToMention(p: {
 export function matchDocMentions(
   docs: readonly Pick<DocSummary, "id" | "title" | "updatedAt" | "visibility">[],
   query: string,
+  options?: {
+    recency?: Record<string, number>;
+    recentDocIds?: ReadonlySet<string>;
+  },
 ): MentionItem[] {
   const q = query.trim().toLowerCase();
   const titled = docs.filter(
@@ -797,7 +940,22 @@ export function matchDocMentions(
   const picked = q
     ? titled
         .filter((d) => d.title.toLowerCase().includes(q) || matchesPinyin(d.title, q))
+        .map((d) => ({
+          doc: d,
+          score: withRecentVisitBonus(
+            scoreText(d.title, q),
+            options?.recentDocIds?.has(d.id) ?? false,
+          ),
+          mentionedAt: options?.recency?.[`doc:${d.id}`] ?? 0,
+        }))
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            b.mentionedAt - a.mentionedAt ||
+            b.doc.updatedAt.localeCompare(a.doc.updatedAt),
+        )
         .slice(0, MATCHED_DOC_ITEMS)
+        .map((entry) => entry.doc)
     : [...titled]
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, RECENT_DOC_ITEMS);
@@ -941,14 +1099,31 @@ export function createMentionSuggestion(
       recency,
     );
 
-    // Cached issues give an instant first paint; MentionList adds server
-    // matches for done/cancelled and any other issues not in this cache.
+    // Cached issues give an instant first paint; MentionList places ranked
+    // searchIssues results ahead of these once they arrive. Sort the cache
+    // snapshot by match relevance + semantic activity so even the first paint
+    // is not in arbitrary board-position order.
+    const trimmedQ = q.trim();
     const issueItems: MentionItem[] = cachedIssues
       .filter(
         (i) =>
-          i.identifier.toLowerCase().includes(q) ||
-          i.title.toLowerCase().includes(q),
+          !trimmedQ ||
+          i.identifier.toLowerCase().includes(trimmedQ) ||
+          i.title.toLowerCase().includes(trimmedQ) ||
+          matchesPinyin(i.title, trimmedQ),
       )
+      .sort((a, b) => {
+        if (trimmedQ) {
+          const directDiff =
+            Number(isIssueDirectHit(b, trimmedQ)) - Number(isIssueDirectHit(a, trimmedQ));
+          if (directDiff !== 0) return directDiff;
+          const scoreDiff = scoreText(b.title, trimmedQ) - scoreText(a.title, trimmedQ);
+          if (scoreDiff !== 0) return scoreDiff;
+        }
+        const aTime = a.last_activity_at ?? a.updated_at ?? "";
+        const bTime = b.last_activity_at ?? b.updated_at ?? "";
+        return bTime.localeCompare(aTime);
+      })
       .map(issueToMention);
 
     // Archived projects are left to the server search, which ranks them last.
@@ -966,9 +1141,10 @@ export function createMentionSuggestion(
     // Docs yet loads it on this first `@`; docs join from the next keystroke.
     const docTree = qc.getQueryData<DocTree>(docKeys.tree(wsId));
     if (!docTree) void qc.prefetchQuery(docTreeOptions(wsId));
-    const docItems = matchDocMentions(docTree?.docs ?? [], query);
+    const recentDocIds = getRecentDocIdSet(wsId);
+    const docItems = matchDocMentions(docTree?.docs ?? [], query, { recency, recentDocIds });
 
-    return [...allItem, ...userItems, ...issueItems, ...projectItems, ...docItems];
+    return [...allItem, ...userItems, ...docItems, ...projectItems, ...issueItems];
   }
 
   // Adds the cached docs matching `query` that `items` (computed at the last
@@ -978,7 +1154,10 @@ export function createMentionSuggestion(
     const docTree = wsId ? qc.getQueryData<DocTree>(docKeys.tree(wsId)) : undefined;
     if (!docTree) return items;
     const listed = new Set(items.filter((item) => item.type === "doc").map((item) => item.id));
-    const fresh = matchDocMentions(docTree.docs, query).filter((doc) => !listed.has(doc.id));
+    const fresh = matchDocMentions(docTree.docs, query, {
+      recency: getRecencyMap(wsId!),
+      recentDocIds: getRecentDocIdSet(wsId!),
+    }).filter((doc) => !listed.has(doc.id));
     return fresh.length > 0 ? [...items, ...fresh] : items;
   }
 
