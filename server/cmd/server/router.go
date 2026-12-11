@@ -754,6 +754,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				replier := lark.NewLarkOutcomeReplier(lark.OutcomeReplierConfig{
 					APIClient:   larkClient,
 					BindingSvc:  h.LarkBindingTokens,
+					IssueTopics: queries,
 					Credentials: installSvc,
 					Queries:     queries,
 					AppURL:      appURLFromEnv(),
@@ -762,6 +763,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				var resolverReplier lark.OutcomeReplier
 				if larkClient.IsConfigured() {
 					resolverReplier = replier
+					lark.RegisterIssueTopicReplies(bus, cs, installSvc, larkClient)
 				}
 
 				// Feishu adapter (MUL-3620): the WSLongConnConnector talks
