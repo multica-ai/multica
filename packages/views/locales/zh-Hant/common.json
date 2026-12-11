@@ -6,6 +6,7 @@
     "incomplete": "連線設定不完整。請聯絡管理員設定此服務的公開存取網址。"
   },
   "avatar_upload": {
+    "workspace_images": "工作區頭像",
     "change": "更換頭像",
     "remove": "移除",
     "select_image": "請選擇一張圖片檔案。",

@@ -130,6 +130,7 @@ export function AgentConfigurationPanel({
             <div className={cn(!compact && "sm:flex sm:justify-end")}>
               <AvatarUploadControl
                 variant="agent"
+                agentWorkspaceId={wsId}
                 value={draft.avatarUrl}
                 name={draft.name}
                 size={compact ? 52 : 56}

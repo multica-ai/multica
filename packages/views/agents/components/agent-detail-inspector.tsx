@@ -209,6 +209,7 @@ export function AgentDetailInspector({
                 <div className="flex justify-start sm:justify-end">
                   <AvatarUploadControl
                     variant="agent"
+                    agentWorkspaceId={agent.workspace_id}
                     value={agent.avatar_url ?? null}
                     name={agent.name}
                     size={56}

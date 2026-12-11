@@ -6,6 +6,7 @@
     "incomplete": "连接配置不完整。请联系管理员配置此服务的公开访问地址。"
   },
   "avatar_upload": {
+    "workspace_images": "工作区头像",
     "change": "更换头像",
     "remove": "移除",
     "select_image": "请选择一张图片文件。",

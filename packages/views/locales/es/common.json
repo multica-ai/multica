@@ -1,5 +1,6 @@
 {
   "avatar_upload": {
+    "workspace_images": "Avatares del espacio de trabajo",
     "change": "Cambiar avatar",
     "remove": "Quitar",
     "select_image": "Elige un archivo de imagen.",
