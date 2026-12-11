@@ -1015,7 +1015,7 @@
       "git_name_hint": "Nome exibido na linha Co-authored-by.",
       "git_name_placeholder": "Seu nome",
       "git_email_label": "E-mail de commit Git",
-      "git_email_hint": "Use um e-mail vinculado ao seu provedor Git. Seu e-mail de login na Multica nunca é usado automaticamente.",
+      "git_email_hint": "Use um e-mail vinculado ao seu provedor Git. Seu e-mail de login no Multica nunca é usado automaticamente.",
       "git_email_placeholder": "you@example.com",
       "preview_label": "Prévia da assinatura",
       "toast_connected": "Identidade do GitHub vinculada",
