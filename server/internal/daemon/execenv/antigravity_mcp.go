@@ -51,6 +51,10 @@ func prepareAntigravityMcpConfig(workDir, provider string, raw json.RawMessage, 
 		return fmt.Errorf("create antigravity managed plugin: %w", err)
 	}
 	created.Dirs = append(created.Dirs, pluginDir)
+	// Install the ignore rule before any credential-bearing file exists in the checkout.
+	if err := recordWriteFile(filepath.Join(pluginDir, ".gitignore"), []byte("*\n"), 0o600, created); err != nil {
+		return fmt.Errorf("write antigravity plugin gitignore: %w", err)
+	}
 	plugin := []byte("{\"name\":\"multica\",\"description\":\"Multica Managed Workspace MCP Bundle\"}\n")
 	if err := recordWriteFile(filepath.Join(pluginDir, "plugin.json"), plugin, 0o600, created); err != nil {
 		return fmt.Errorf("write antigravity plugin manifest: %w", err)

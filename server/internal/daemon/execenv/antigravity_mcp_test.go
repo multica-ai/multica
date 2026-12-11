@@ -46,7 +46,7 @@ func TestPrepareAntigravityMcpConfig(t *testing.T) {
 	if !reflect.DeepEqual(config.Servers["remote"]["headers"], original.Servers["remote"]["headers"]) {
 		t.Fatal("HTTP headers changed")
 	}
-	for _, name := range []string{"plugin.json", "mcp_config.json"} {
+	for _, name := range []string{".gitignore", "plugin.json", "mcp_config.json"} {
 		path := filepath.Join(pluginDir, name)
 		if !containsPath(manifest.Files, path) {
 			t.Fatalf("untracked file %s", path)
@@ -61,6 +61,35 @@ func TestPrepareAntigravityMcpConfig(t *testing.T) {
 	}
 	if !containsPath(manifest.Dirs, pluginDir) {
 		t.Fatal("plugin directory is untracked")
+	}
+}
+
+func TestAntigravityManagedPluginIsIgnoredByGit(t *testing.T) {
+	repo := newTestRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitRun(t, repo, "worktree", "add", "--detach", linked)
+
+	for _, checkout := range []struct{ name, path string }{{"in_place", repo}, {"linked", linked}} {
+		t.Run(checkout.name, func(t *testing.T) {
+			workDir := filepath.Join(checkout.path, "nested")
+			userRule := "nested/.agents/rules/project.md"
+			writeFile(t, filepath.Join(checkout.path, userRule), "user rule\n")
+			manifest := &sidecarManifest{}
+			raw := json.RawMessage(`{"mcpServers":{"local":{"command":"fixture","env":{"TOKEN":"test-secret"}}}}`)
+			if err := prepareAntigravityMcpConfig(workDir, "antigravity", raw, manifest); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, checkout.path, "add", "-A")
+			if staged := gitRun(t, checkout.path, "diff", "--cached", "--name-only"); staged != userRule {
+				t.Fatalf("staged files = %q, want %q", staged, userRule)
+			}
+			if err := rollBackPreparedSidecars(*manifest); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(workDir, ".agents", "plugins", "multica")); !os.IsNotExist(err) {
+				t.Fatalf("managed plugin after cleanup: %v", err)
+			}
+		})
 	}
 }
 

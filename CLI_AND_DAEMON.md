@@ -561,8 +561,9 @@ the field reports are not a guarantee for every later CLI version.
 Unset or JSON `null` MCP configuration writes no plugin and leaves native MCP
 discovery unchanged. An explicit empty object writes an empty server set for
 this plugin; it does **not** disable other workspace or global MCP servers.
-The daemon never edits `~/.gemini/config/mcp_config.json` and does not promise
-hermetic isolation from Antigravity's independently configured global plugins.
+The runtime inventory reads server summaries from `~/.gemini/config/mcp_config.json`.
+Antigravity loads the file directly. The daemon leaves it untouched and the
+inventory omits URLs, commands, headers, and environment values.
 Antigravity also persists user-level tool metadata under
 `~/.gemini/antigravity-cli/mcp/` and state under
 `~/.gemini/antigravity-cli/brain/`. Tasks running as the same OS user may read
@@ -578,7 +579,9 @@ preparation without overwriting user files. Separate task workdirs keep their
 generated configs independent; do not run multiple managed tasks in one workdir.
 
 Generated files use mode `0600` and newly created directories use `0700` on
-POSIX. Sidecar cleanup removes only daemon-created files and empty directories,
+POSIX. A `.gitignore` inside the managed plugin keeps its files out of ordinary
+Git staging. Multica also excludes the plugin from task snapshots. Sidecar
+cleanup removes daemon-created files and empty directories,
 preserving existing directories and sibling plugins. Resuming a managed task
 refreshes the server set, including removing stale config when MCP is unset.
 Local-directory and local-worktree teardown cleans sidecars after success or
