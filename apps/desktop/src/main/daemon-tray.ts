@@ -557,9 +557,16 @@ export function resolveTrayVisualState(
   platform: NodeJS.Platform,
   isDark: boolean,
   showTaskCount = false,
+  unreadInboxCount = 0,
 ): TrayVisualState {
   const activeCount = resolveEffectiveActiveCount(status, activeTasks);
   const isMac = platform === "darwin";
+  const title = isMac
+    ? [
+        showTaskCount && activeCount > 0 ? String(activeCount) : "",
+        unreadInboxCount > 0 && status.state !== "auth_expired" ? `✉︎ ${unreadInboxCount}` : "",
+      ].filter(Boolean).join(" · ")
+    : "";
 
   if (
     status.state === "auth_expired" ||
@@ -569,7 +576,7 @@ export function resolveTrayVisualState(
     return {
       iconFile: isDark ? "trayAlertDark.png" : "trayAlertLight.png",
       isTemplate: false,
-      title: "",
+      title,
       activeCount: 0,
     };
   }
@@ -582,7 +589,7 @@ export function resolveTrayVisualState(
           ? "trayDark.png"
           : "trayTemplate.png",
       isTemplate: isMac,
-      title: isMac && showTaskCount && activeCount > 0 ? String(activeCount) : "",
+      title,
       activeCount,
     };
   }
@@ -594,7 +601,7 @@ export function resolveTrayVisualState(
         ? "trayMutedDark.png"
         : "trayMutedTemplate.png",
     isTemplate: isMac,
-    title: "",
+    title,
     activeCount: 0,
   };
 }
@@ -1050,6 +1057,7 @@ export function setupDaemonTray(options: {
       platform,
       isDark,
       showTaskCount,
+      unreadInboxCount,
     );
     const iconKey = `${visual.iconFile}:${visual.isTemplate}`;
     if (iconKey !== lastIconKey) {
