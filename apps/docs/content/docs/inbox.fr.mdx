@@ -176,6 +176,14 @@ En dessous, **Me notifier pour** active ou désactive chaque type de notificatio
 
 Sous **Commentaires**, **Inclure les passations de squad** contrôle si les commentaires intermédiaires d'agents et de passation interne (ainsi que les échecs d'agents délégués déjà repris automatiquement par le chef) arrivent en direct pendant que le travail est en cours. Désactivé par défaut pour garder la tâche silencieuse pendant les passations, relances automatiques et attentes de réveil ; activez-le pour suivre chaque étape intermédiaire en direct. Les commentaires qui vous @-mentionnent ou mentionnent quelqu'un d'autre, les commentaires d'agent publiés hors tâche, les échecs non récupérés et le compte rendu final remis une fois le travail actif terminé arrivent toujours par défaut. Les changements de statut suivent l'interrupteur **Changements de statut**.
 
+## Notifications par e-mail [#email-notifications]
+
+Quand le serveur peut envoyer des e-mails, Multica vous envoie aussi chaque nouvelle notification de la boîte de réception par e-mail. **Paramètres → Notifications → Notifications par e-mail** désactive cet envoi pour l'espace de travail actuel ; il est activé par défaut.
+
+L'e-mail suit la boîte de réception : un type désactivé dans **Me notifier pour** n'envoie pas d'e-mail, pas plus qu'une notification arrivée pendant que sa tâche est reportée. Chaque e-mail indique ce qui s'est passé sur quelle tâche et renvoie vers elle. Seuls les membres actuels de l'espace de travail en reçoivent.
+
+Si aucun e-mail n'est configuré sur le serveur, l'interrupteur affiche **Indisponible**. Les serveurs auto-hébergés le configurent dans [Variables d'environnement](/environment-variables#email-notifications).
+
 ## Étapes suivantes
 
 - [Commentaires](/comments) — réponses, mentions et fils de discussion.

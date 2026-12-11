@@ -30,6 +30,7 @@ const PREFERENCE_DEFAULTS: { [K in PreferenceKey]-?: NonNullable<NotificationPre
   auto_archive_on_project: "muted",
   auto_archive_on_dates: "muted",
   auto_archive_on_labels: "muted",
+  email_notifications: "all",
   others_issues: "key_updates",
 };
 
