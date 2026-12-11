@@ -5310,6 +5310,14 @@ const AppActionClassSchema = z.enum(["read", "write", "send", "delete", "share"]
 const AppActionPolicySchema = z.enum(["allow", "confirm", "block"]).catch("confirm");
 const AppCatalogModeSchema = z.enum(["all", "curated", "custom"]).catch("curated");
 
+const AppConnectionMetadataSchema = z.object({
+  brand: z.string().optional().catch(undefined),
+  app_id: z.string().optional().catch(undefined),
+  account_name: z.string().optional().catch(undefined),
+  granted_domains: z.array(z.string()).optional().catch(undefined),
+  granted_scopes: z.array(z.string()).optional().catch(undefined),
+}).loose();
+
 const AppConnectionSchema = z.object({
   id: z.string(),
   toolkit_slug: z.string(),
@@ -5318,6 +5326,7 @@ const AppConnectionSchema = z.object({
   connected_at: z.string().default(""),
   last_used_at: appNullableString,
   actions_blocked: z.boolean().default(false).catch(false),
+  metadata: AppConnectionMetadataSchema.optional().catch(undefined),
 }).loose();
 
 const AgentAppSchema = z.object({
@@ -5363,6 +5372,7 @@ const AppCatalogEntrySchema = z.object({
   recommended_scope: AppAccountScopeSchema.optional(),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
+  provider: z.string().optional().catch(undefined),
 }).loose();
 
 export const AppCatalogResponseSchema = z.object({
