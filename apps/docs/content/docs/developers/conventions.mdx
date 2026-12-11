@@ -122,10 +122,10 @@ The Chinese pages under `apps/docs/content/docs/*.zh.mdx` are the de facto voice
 
 `issue` is the English product name for the thing a user files and an agent works on. In every other locale it is **the everyday word for "task"**:
 
-| Entity | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| the tracked unit of work (`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** |
-| one agent execution record (`task` in API / DB) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** |
+| Entity | en | zh-Hans | zh-Hant | ja | ko | fr | es | ru | pt-BR | de |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| the tracked unit of work (`issue`) | Issue | **任务** | **任務** | **タスク** | **태스크** | **Tâche** | **Tarea** | **Задача** | **Tarefa** | **Aufgabe** |
+| one agent execution record (`task` in API / DB) | **Run** | **运行** | **執行** | **実行** | **실행** | **Exécution** | **Ejecución** | **Запуск** | **Execução** | **Ausführung** |
 
 Both concepts are user-visible and they are **not** the same thing — an issue can carry many runs. Never let one locale spell both with the same word. `Task` is no longer a user-facing product noun for an agent run; it remains only as the established internal identifier.
 

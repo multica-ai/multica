@@ -1,0 +1,148 @@
+{
+  "daemon_setup": {
+    "loading": "Verbindungseinstellungen werden geladen...",
+    "error": "Verbindungseinstellungen konnten nicht geladen werden. Prüfe deine Verbindung. Der Versuch wird automatisch wiederholt.",
+    "unknown": "Dieser Server hat seine Verbindungseinstellungen nicht bestätigt. Bitte deinen Administrator, den Server zu aktualisieren.",
+    "incomplete": "Die Verbindungseinstellungen sind unvollständig. Bitte deinen Administrator, die öffentlichen URLs dieses Servers zu konfigurieren."
+  },
+  "avatar_upload": {
+    "change": "Profilbild ändern",
+    "remove": "Entfernen",
+    "select_image": "Bitte wähle eine Bilddatei.",
+    "updated": "Profilbild aktualisiert",
+    "failed": "Profilbild konnte nicht hochgeladen werden",
+    "upload_image": "Bild hochladen",
+    "emoji_label": "Emoji",
+    "more_emojis": "Weitere Emojis...",
+    "emoji_loading": "Wird geladen...",
+    "text_icon": "Textsymbol"
+  },
+  "avatar_crop": {
+    "title": "Profilbild bearbeiten",
+    "zoom": "Zoom",
+    "zoom_in": "Vergrößern",
+    "zoom_out": "Verkleinern",
+    "rotate": "Drehen",
+    "reset": "Zurücksetzen",
+    "cancel": "Abbrechen",
+    "apply": "Speichern",
+    "uploading": "Wird hochgeladen...",
+    "loading": "Wird geladen...",
+    "load_failed": "Bild konnte nicht geladen werden"
+  },
+  "text_avatar": {
+    "title": "Textsymbol",
+    "preview": "Vorschau",
+    "text_label": "Text",
+    "text_hint": "Bis zu 2 Zeichen (Buchstaben, Zahlen oder CJK-Zeichen). Weitere Zeichen werden abgeschnitten.",
+    "color_label": "Farbe",
+    "render_failed": "Das Symbol konnte nicht erstellt werden. Bitte versuche es erneut."
+  },
+  "color_picker": {
+    "saturation": "Sättigung und Helligkeit",
+    "hue": "Farbton",
+    "hex": "Hex-Farbe",
+    "eyedropper": "Farbe vom Bildschirm auswählen",
+    "presets": "Voreinstellungen",
+    "random": "Zufällig"
+  },
+  "save": "Speichern",
+  "cancel": "Abbrechen",
+  "delete": "Löschen",
+  "confirm": "Bestätigen",
+  "more_actions": "Weitere Aktionen",
+  "loading": "Wird geladen...",
+  "time": {
+    "just_now": "gerade eben",
+    "minutes_ago": "vor {{count}} Min.",
+    "hours_ago": "vor {{count}} Std.",
+    "days_ago": "vor {{count}} T."
+  },
+  "lark_bind": {
+    "page_title": "Dein Feishu / Lark-Konto verknüpfen",
+    "redeeming": "Dein Konto wird verknüpft...",
+    "needs_auth_description": "Melde dich an, um dein Feishu / Lark-Konto mit deinem Multica-Konto zu verknüpfen.",
+    "sign_in": "Anmelden",
+    "done_title": "Konto verknüpft",
+    "done_description": "Deine nächste Nachricht an den Bot in Feishu / Lark geht direkt an den Agenten. Du kannst diesen Tab schließen.",
+    "error_title": "Verknüpfung konnte nicht abgeschlossen werden",
+    "error_admin_hint": "Falls das Problem weiterhin auftritt, bitte den Administrator des Arbeitsbereichs, den Verknüpfungslink erneut aus Lark zu senden.",
+    "error_missing_token": "Dem Link fehlt der Verknüpfungstoken. Bitte den Bot in Lark, einen neuen Link zu senden.",
+    "error_expired": "Dieser Verknüpfungslink ist ungültig oder abgelaufen (Links sind 15 Minuten gültig). Bitte den Bot, einen neuen Link zu senden.",
+    "error_already_bound": "Dieses Feishu / Lark-Konto ist bereits mit einem anderen Multica-Konto verknüpft. Löse dort zuerst die Verknüpfung, bevor du es hier verknüpfst.",
+    "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
+    "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
+  },
+  "slack_bind": {
+    "page_title": "Dein Slack-Konto verknüpfen",
+    "redeeming": "Dein Konto wird verknüpft...",
+    "needs_auth_description": "Melde dich an, um dein Slack-Konto mit deinem Multica-Konto zu verknüpfen.",
+    "sign_in": "Anmelden",
+    "done_title": "Konto verknüpft",
+    "done_description": "Deine nächste Nachricht an den Bot in Slack geht direkt an den Agenten. Du kannst diesen Tab schließen.",
+    "error_title": "Verknüpfung konnte nicht abgeschlossen werden",
+    "error_admin_hint": "Falls das Problem weiterhin auftritt, schreibe dem Bot erneut in Slack, um einen neuen Link zu erhalten.",
+    "error_missing_token": "Dem Link fehlt der Token. Schreibe dem Bot erneut in Slack, um einen neuen Link zu erhalten.",
+    "error_expired": "Dieser Link ist ungültig oder abgelaufen (Links sind 15 Minuten gültig). Schreibe dem Bot erneut, um einen neuen Link zu erhalten.",
+    "error_already_bound": "Dieses Slack-Konto ist bereits mit einem anderen Multica-Konto verknüpft. Löse dort zuerst die Verknüpfung, bevor du es hier verknüpfst.",
+    "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
+    "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
+  },
+  "dingtalk_bind": {
+    "page_title": "Dein DingTalk-Konto verknüpfen",
+    "redeeming": "Dein Konto wird verknüpft...",
+    "needs_auth_description": "Melde dich an, um dein DingTalk-Konto mit deinem Multica-Konto zu verknüpfen.",
+    "sign_in": "Anmelden",
+    "done_title": "Konto verknüpft",
+    "done_description": "Deine nächste Nachricht an den Bot in DingTalk geht direkt an den Agenten. Du kannst diesen Tab schließen.",
+    "error_title": "Verknüpfung konnte nicht abgeschlossen werden",
+    "error_admin_hint": "Falls das Problem weiterhin auftritt, schreibe dem Bot erneut in DingTalk, um einen neuen Link zu erhalten.",
+    "error_missing_token": "Dem Link fehlt der Token. Schreibe dem Bot erneut in DingTalk, um einen neuen Link zu erhalten.",
+    "error_expired": "Dieser Link ist ungültig oder abgelaufen (Links sind 15 Minuten gültig). Schreibe dem Bot erneut, um einen neuen Link zu erhalten.",
+    "error_already_bound": "Dieses DingTalk-Konto ist bereits mit einem anderen Multica-Konto verknüpft. Löse dort zuerst die Verknüpfung, bevor du es hier verknüpfst.",
+    "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
+    "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
+  },
+  "telegram_bind": {
+    "page_title": "Dein Telegram-Konto verknüpfen",
+    "redeeming": "Dein Konto wird verknüpft...",
+    "needs_auth_description": "Melde dich an, um dein Telegram-Konto mit deinem Multica-Konto zu verknüpfen.",
+    "sign_in": "Anmelden",
+    "done_title": "Konto verknüpft",
+    "done_description": "Deine nächste Nachricht an den Bot in Telegram geht direkt an den Agenten. Du kannst diesen Tab schließen.",
+    "error_title": "Verknüpfung konnte nicht abgeschlossen werden",
+    "error_admin_hint": "Falls das Problem weiterhin auftritt, schreibe dem Bot erneut in Telegram, um einen neuen Link zu erhalten.",
+    "error_missing_token": "Dem Link fehlt der Token. Schreibe dem Bot erneut in Telegram, um einen neuen Link zu erhalten.",
+    "error_expired": "Dieser Link ist ungültig oder abgelaufen (Links sind 15 Minuten gültig). Schreibe dem Bot erneut, um einen neuen Link zu erhalten.",
+    "error_already_bound": "Dieses Telegram-Konto ist bereits mit einem anderen Multica-Konto verknüpft. Löse dort zuerst die Verknüpfung, bevor du es hier verknüpfst.",
+    "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
+    "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
+  },
+  "expandable_description": {
+    "expand": "Mehr anzeigen",
+    "collapse": "Weniger anzeigen"
+  },
+  "wecom_bind": {
+    "page_title": "Dein WeCom-Konto verknüpfen",
+    "redeeming": "Dein Konto wird verknüpft...",
+    "needs_auth_description": "Melde dich an, um dein WeCom-Konto mit deinem Multica-Konto zu verknüpfen.",
+    "sign_in": "Anmelden",
+    "done_title": "Konto verknüpft",
+    "done_description": "Deine nächste Nachricht an den Bot in WeCom geht direkt an den Agenten. Du kannst diesen Tab schließen.",
+    "error_title": "Verknüpfung konnte nicht abgeschlossen werden",
+    "error_admin_hint": "Falls das Problem weiterhin auftritt, schreibe dem Bot erneut in WeCom, um einen neuen Link zu erhalten.",
+    "error_missing_token": "Dem Link fehlt der Token. Schreibe dem Bot erneut in WeCom, um einen neuen Link zu erhalten.",
+    "error_expired": "Dieser Link ist ungültig oder abgelaufen (Links sind 15 Minuten gültig). Schreibe dem Bot erneut, um einen neuen Link zu erhalten.",
+    "error_already_bound": "Dieses WeCom-Konto ist bereits mit einem anderen Multica-Konto verknüpft. Löse dort zuerst die Verknüpfung, bevor du es hier verknüpfst.",
+    "error_not_member": "Du bist mit einem Multica-Konto angemeldet, das kein Mitglied dieses Arbeitsbereichs ist.",
+    "error_unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn das Problem weiterhin auftritt, wende dich an den Administrator des Arbeitsbereichs."
+  },
+  "not_found": {
+    "title": "Seite nicht gefunden",
+    "description": "Die gesuchte Seite existiert nicht oder wurde verschoben.",
+    "back_to_multica": "Zurück zu Multica"
+  },
+  "navigation": {
+    "open_in_new_tab": "In neuem Tab öffnen"
+  }
+}

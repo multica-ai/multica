@@ -1,0 +1,161 @@
+{
+  "untitled": "Ohne Titel",
+  "version_number": "v{{number}}",
+  "kb": "Dokumente",
+  "actions": {
+    "new": "Neu",
+    "new_doc": "Neues Dokument",
+    "new_folder": "Neuer Ordner",
+    "rename": "Umbenennen",
+    "move": "Verschieben nach...",
+    "delete": "Löschen",
+    "cancel": "Abbrechen",
+    "history": "Verlauf",
+    "more": "Mehr",
+    "copy_link": "Link kopieren",
+    "open_folder": "Ordner öffnen"
+  },
+  "errors": {
+    "move": "Element konnte nicht verschoben werden",
+    "delete": "Element konnte nicht gelöscht werden",
+    "save": "Änderungen konnten nicht gespeichert werden"
+  },
+  "move": {
+    "title": "„{{title}}“ verschieben",
+    "destination": "Ziel",
+    "root": "Dokumente (oberste Ebene)",
+    "current": "Aktuell",
+    "confirm": "Verschieben"
+  },
+  "delete": {
+    "title": "Dieses Dokument löschen?",
+    "description": "„{{title}}“ und sein gesamter Verlauf werden gelöscht. Dies kann nicht rückgängig gemacht werden.",
+    "confirm": "Löschen",
+    "folder_title": "Diesen Ordner löschen?",
+    "folder_description": "„{{title}}“ löschen? Nur leere Ordner können gelöscht werden. Dies kann nicht rückgängig gemacht werden."
+  },
+  "tree": {
+    "more": "Weitere Aktionen für {{title}}",
+    "empty": "Noch keine Dokumente",
+    "new_doc_in": "Neues Dokument in {{title}}",
+    "empty_folder": "Leerer Ordner",
+    "settings": "Anzeigeeinstellungen",
+    "sort_label": "Reihenfolge",
+    "sort_manual": "Teamreihenfolge (manuell)",
+    "sort_name": "Name (A–Z)",
+    "sort_updated": "Zuletzt aktualisiert",
+    "sort_created": "Erstellungsdatum",
+    "show_count": "Anzahl der Dokumente anzeigen",
+    "collapse_all": "Alle einklappen",
+    "expand_all": "Alle ausklappen",
+    "folder_name_placeholder": "Ordnername..."
+  },
+  "editor": {
+    "placeholder": "Schreibe etwas oder gib / für Befehle ein...",
+    "title_label": "Titel",
+    "saving": "Wird gespeichert...",
+    "saved": "Gespeichert",
+    "save_failed": "Nicht gespeichert · Erneut versuchen",
+    "retry": "Erneut versuchen",
+    "conflict": "Von {{name}} aktualisiert. Dein Entwurf bleibt erhalten. Lade die Seite neu, um fortzufahren.",
+    "too_long": "Dokumente dürfen bis zu {{max}} Zeichen enthalten; dieses hat {{actual}}. Änderungen werden erst gespeichert, wenn du es kürzt.",
+    "too_long_uncounted": "Dokumente dürfen bis zu {{max}} Zeichen enthalten. Änderungen werden erst gespeichert, wenn du dieses Dokument kürzt.",
+    "reload": "Neueste Version laden",
+    "draft": "Dein gespeicherter Entwurf",
+    "unsaved_changes": "Ungespeicherte Änderungen",
+    "live": "Live",
+    "reconnecting": "Verbindung wird wiederhergestellt...",
+    "connecting": "Verbindung wird hergestellt...",
+    "title_save_failed": "Titel nicht gespeichert",
+    "editing_now": "Wird gerade bearbeitet"
+  },
+  "history": {
+    "title": "Verlauf",
+    "current": "Aktuell",
+    "restore": "Diese Version wiederherstellen",
+    "loading": "Wird geladen...",
+    "from_discussion": "Aus Kommentar: {{quote}}"
+  },
+  "not_found": {
+    "title": "Dokument nicht gefunden",
+    "description": "Es wurde möglicherweise gelöscht."
+  },
+  "edited": "Bearbeitet {{time}}",
+  "view_history": "Verlauf anzeigen",
+  "outline": "Gliederung",
+  "link_copied": "Link kopiert",
+  "comments": {
+    "title": "Kommentare",
+    "add": "Kommentieren",
+    "open": "Offen {{count}}",
+    "resolved": "Erledigt {{count}}",
+    "close": "Kommentare schließen",
+    "quote_missing": "Der kommentierte Text wurde geändert",
+    "quote_changed": "Text geändert",
+    "reply_placeholder": "Antworte oder erwähne jemanden mit @...",
+    "new_placeholder": "Schreibe einen Kommentar oder erwähne jemanden mit @...",
+    "submit": "Kommentieren",
+    "reply": "Antworten",
+    "cancel": "Abbrechen",
+    "resolve": "Als erledigt markieren",
+    "reopen": "Wieder öffnen",
+    "delete": "Kommentar löschen",
+    "resolved_by": "Von {{name}} als erledigt markiert",
+    "replies_one": "{{count}} Antwort",
+    "replies_other": "{{count}} Antworten",
+    "empty_open": "Keine offenen Kommentare. Wähle Text aus und klicke auf „Kommentieren“, um einen zu verfassen.",
+    "empty_resolved": "Keine erledigten Kommentare.",
+    "errors": {
+      "save": "Kommentar konnte nicht gesendet werden",
+      "delete": "Kommentar konnte nicht gelöscht werden",
+      "resolve": "Kommentar konnte nicht aktualisiert werden"
+    },
+    "run_waiting_retry": "Wartet auf erneuten Versuch"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Dieser Ordner ist leer",
+      "description": "Erstelle ein Dokument in „{{title}}“ oder ziehe eines aus der Seitenleiste hierher."
+    },
+    "folder_not_found": {
+      "title": "Ordner nicht gefunden",
+      "description": "Er wurde möglicherweise gelöscht."
+    },
+    "load_error": {
+      "title": "Dokumente konnten nicht geladen werden",
+      "fallback": "Etwas ist schiefgelaufen. Versuche es erneut."
+    }
+  },
+  "intro": {
+    "title": "Teamwissen gemeinsam mit deinen Agenten verwalten",
+    "description": "Speichere Einarbeitungschecklisten, Projektentscheidungen und Betriebsanleitungen in deinem Arbeitsbereich. Mitglieder und Agenten können sie lesen und bearbeiten. Jede Änderung lässt sich wiederherstellen.",
+    "slides": {
+      "library": {
+        "title": "Teamwissen an einem Ort",
+        "description": "Dokumente und Ordner gehören zum gesamten Arbeitsbereich. Jedes Mitglied kann sie öffnen und bearbeiten."
+      },
+      "agents": {
+        "title": "Erwähne einen Agenten mit @, damit er weiterschreibt",
+        "description": "Kommentiere eine Textstelle und erwähne einen Agenten mit @. Er antwortet in der Diskussion und kann das Dokument bearbeiten."
+      },
+      "history": {
+        "title": "Jede Änderung lässt sich wiederherstellen",
+        "description": "Der Verlauf speichert jede Version. So siehst du, wer was geändert hat, und kannst frühere Versionen wiederherstellen."
+      }
+    },
+    "art": {
+      "folder": "Team",
+      "doc_title": "Checkliste zur Einarbeitung",
+      "doc_meta": "Mia · vor 2 Stunden bearbeitet",
+      "heading": "Erste Woche",
+      "task_accounts": "GitHub- und Multica-Konten einrichten",
+      "task_guide": "Entwicklungsleitfaden lesen",
+      "task_issue": "Eine erste Aufgabe übernehmen",
+      "quote": "Stoppe vor dem Rollback die Worker und führe dann migrate down aus.",
+      "comment": "Ergänze die vollständigen Rollback-Schritte und einen Befehl zu ihrer Überprüfung",
+      "edited_doc": "hat das Dokument bearbeitet",
+      "change": "Betriebsanleitung · 4 Schritte hinzugefügt",
+      "from_comment": "Aus einem Kommentar"
+    }
+  }
+}

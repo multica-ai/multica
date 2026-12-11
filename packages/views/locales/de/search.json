@@ -1,0 +1,169 @@
+{
+  "title": "Befehlsleiste",
+  "description": "Suchen, Befehle ausführen oder Arbeit an einen Agenten übergeben",
+  "placeholder": "Suchen oder beschreiben, was zu tun ist...",
+  "page_placeholder": "Filtern...",
+  "breadcrumb_aria": "Aktuelles Menü",
+  "groups": {
+    "pages": "Seiten",
+    "views": "Ansichten",
+    "commands": "Befehle",
+    "members": "Mitglieder",
+    "agents": "Agenten",
+    "squads": "Agententeams",
+    "projects": "Projekte",
+    "issues": "Aufgaben",
+    "autopilots": "Automatisierungen",
+    "chats": "Chats",
+    "skills": "Skills",
+    "docs": "Dokumente",
+    "cancelled": "Abgebrochen",
+    "recent": "Zuletzt verwendet",
+    "workspaces": "Arbeitsbereiche",
+    "new": "Neu",
+    "best_match": "Beste Übereinstimmung",
+    "actions": "Aktionen"
+  },
+  "context": {
+    "current_issue": "Aktuelle Aufgabe",
+    "selected_issues_one": "{{count}} ausgewählte Aufgabe",
+    "selected_issues_other": "{{count}} ausgewählte Aufgaben",
+    "current_project": "Aktuelles Projekt",
+    "current_agent": "Aktueller Agent",
+    "current_autopilot": "Aktuelle Automatisierung",
+    "inbox": "Posteingang",
+    "current_chat": "Aktueller Chat"
+  },
+  "commands": {
+    "current_theme_aria": "Aktuelles Design",
+    "current_mode_aria": "Aktueller Modus",
+    "new_issue": "Neue Aufgabe",
+    "new_project": "Neues Projekt",
+    "new_autopilot": "Neue Automatisierung",
+    "chat_with_agent": "Mit einem Agenten chatten",
+    "change_theme": "Design ändern...",
+    "send_feedback": "Feedback senden",
+    "copy_issue_link": "Aufgabenlink kopieren",
+    "copy_identifier": "Kennung kopieren ({{identifier}})",
+    "fold_all_comments": "Alle Kommentare einklappen",
+    "unfold_all_comments": "Alle Kommentare ausklappen"
+  },
+  "issue": {
+    "change_status": "Status ändern...",
+    "assign_to": "Zuweisen an...",
+    "set_priority": "Priorität festlegen...",
+    "run_quick_action": "Schnellaktion ausführen...",
+    "quick_actions_available_one": "{{count}} verfügbar",
+    "quick_actions_available_other": "{{count}} verfügbar",
+    "add_label": "Label hinzufügen...",
+    "set_due_date": "Fälligkeitsdatum festlegen...",
+    "move_to_project": "In Projekt verschieben...",
+    "set_parent": "Übergeordnete Aufgabe festlegen...",
+    "cancel_run": "Aktuelle Ausführung abbrechen",
+    "retry_run": "Letzte Ausführung wiederholen",
+    "create_sub_issue": "Neue Unteraufgabe",
+    "subscribe": "Abonnieren",
+    "unsubscribe": "Abonnement beenden",
+    "delete": "Aufgabe löschen",
+    "delete_selected_one": "{{count}} Aufgabe löschen",
+    "delete_selected_other": "{{count}} Aufgaben löschen"
+  },
+  "project": {
+    "change_status": "Projektstatus ändern...",
+    "new_issue": "Neue Aufgabe in diesem Projekt",
+    "pin": "An Seitenleiste anheften",
+    "unpin": "Von Seitenleiste lösen",
+    "copy_link": "Projektlink kopieren"
+  },
+  "agent": {
+    "chat": "Mit {{name}} chatten",
+    "assign_issue": "{{name}} eine Aufgabe zuweisen...",
+    "new_issue": "Neue Aufgabe für {{name}}",
+    "pin_in_chat": "Im Chat anheften",
+    "unpin_in_chat": "Im Chat lösen",
+    "settings": "Agenteneinstellungen öffnen"
+  },
+  "autopilot": {
+    "run_now": "Jetzt einmal ausführen",
+    "pause": "Pausieren",
+    "resume": "Fortsetzen"
+  },
+  "inbox": {
+    "archive": "Archivieren",
+    "mark_unread": "Als ungelesen markieren",
+    "mark_all_read": "Alle Einträge im Posteingang als gelesen markieren",
+    "archive_all_read": "Alle gelesenen Einträge im Posteingang archivieren"
+  },
+  "chat": {
+    "link_project": "Mit Projekt verknüpfen...",
+    "pin": "Chat anheften",
+    "unpin": "Chat lösen",
+    "archive": "Chat archivieren"
+  },
+  "pages": {
+    "status": "Status",
+    "priority": "Priorität",
+    "assignee": "Zuständig",
+    "labels": "Labels",
+    "due_date": "Fälligkeitsdatum",
+    "project": "Projekt",
+    "parent": "Übergeordnete Aufgabe",
+    "quick_actions": "Schnellaktionen",
+    "project_status": "Projektstatus",
+    "no_project": "Kein Projekt",
+    "current": "Aktuell"
+  },
+  "theme": {
+    "light": "Hell",
+    "dark": "Dunkel",
+    "system": "System"
+  },
+  "toast": {
+    "link_copied": "Link kopiert",
+    "copied_identifier": "{{identifier}} kopiert",
+    "run_retried": "Ausführung neu gestartet",
+    "run_cancelled": "Ausführung abgebrochen",
+    "subscribed": "Abonniert",
+    "unsubscribed": "Abonnement beendet",
+    "label_added": "Label {{name}} hinzugefügt",
+    "label_removed": "Label {{name}} entfernt",
+    "update_failed": "Aktualisierung fehlgeschlagen",
+    "assigned": "{{identifier}} wurde {{name}} zugewiesen"
+  },
+  "empty": {
+    "no_results": "Keine Ergebnisse gefunden.",
+    "no_labels": "Keine Labels",
+    "type_to_find_issue": "Tippen, um eine Aufgabe zu finden",
+    "type_to_find_people": "Tippen, um Personen und Agenten zu finden"
+  },
+  "delegate": {
+    "row": "An Agenten übergeben: „{{prompt}}“",
+    "hint": "Mit Agent erstellen"
+  },
+  "best": {
+    "assign": "{{subject}} an {{name}} zuweisen",
+    "chat": "Mit {{name}} chatten",
+    "new_issue_in": "Neue Aufgabe in {{name}}"
+  },
+  "types": {
+    "issue": "Aufgabe",
+    "project": "Projekt",
+    "agent": "Agent",
+    "autopilot": "Automatisierung",
+    "squad": "Agententeam",
+    "member": "Mitglied"
+  },
+  "footer": {
+    "navigate": "Navigieren",
+    "select": "Auswählen",
+    "open_in_new_tab": "In neuem Tab öffnen",
+    "back": "Zurück",
+    "prefix_commands": "Befehle",
+    "prefix_issues": "Aufgaben",
+    "prefix_people": "Personen und Agenten"
+  },
+  "trigger": {
+    "label": "Suchen..."
+  },
+  "untitled_doc": "Ohne Titel"
+}

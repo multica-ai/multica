@@ -96,6 +96,14 @@ const BUSY_INSTALL_COPY: Record<
     detail: string;
   }
 > = {
+  de: {
+    title: "Update installieren",
+    installNow: "Jetzt installieren",
+    cancel: "Abbrechen",
+    message: (count) =>
+      `${count} ${count === 1 ? "Ausführung ist" : "Ausführungen sind"} auf diesem Gerät aktiv.`,
+    detail: "Die Installation stoppt den Daemon und unterbricht aktive Ausführungen.",
+  },
   en: {
     title: "Install update",
     installNow: "Install now",

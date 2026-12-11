@@ -7,7 +7,8 @@ export type DialogLocale =
   | "fr"
   | "es"
   | "ru"
-  | "pt-BR";
+  | "pt-BR"
+  | "de";
 
 let appLocaleOverride: string | null = null;
 
@@ -45,5 +46,6 @@ export function resolveDialogLocale(preferredLanguage: string): DialogLocale {
   if (lang === "es") return "es";
   if (lang === "ru") return "ru";
   if (lang === "pt") return "pt-BR";
+  if (lang === "de") return "de";
   return "en";
 }

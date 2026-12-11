@@ -11,6 +11,26 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
+func TestUpdateMeGermanLanguageRoundTrip(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	userID := dbfx.User(t, "German user", "lang-de@multica.ai", testutil.Cols{"language": "en"})
+	var updated UserResponse
+	testutil.Call(t, testHandler.UpdateMe, newPatchMeRequest(userID, `{"language":"de"}`)).Want(http.StatusOK).JSON(&updated)
+	if updated.Language == nil || *updated.Language != "de" {
+		t.Fatalf("updated language = %v, want de", updated.Language)
+	}
+
+	get := newRequest(http.MethodGet, "/api/me", nil)
+	get.Header.Set("X-User-ID", userID)
+	var reloaded UserResponse
+	testutil.Call(t, testHandler.GetMe, get).Want(http.StatusOK).JSON(&reloaded)
+	if reloaded.Language == nil || *reloaded.Language != "de" {
+		t.Fatalf("reloaded language = %v, want de", reloaded.Language)
+	}
+}
+
 func TestUpdateMeBrazilianPortugueseLanguageRoundTrip(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

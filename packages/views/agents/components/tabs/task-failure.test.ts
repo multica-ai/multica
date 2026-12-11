@@ -12,6 +12,7 @@ import zhHansAgents from "../../../locales/zh-Hans/agents.json";
 import ruAgents from "../../../locales/ru/agents.json";
 import zhHantAgents from "../../../locales/zh-Hant/agents.json";
 import ptBRAgents from "../../../locales/pt-BR/agents.json";
+import deAgents from "../../../locales/de/agents.json";
 // Generated from server/pkg/taskfailure AllReasons; the Go test
 // TestClientFailureReasonFixture keeps it in step with the backend.
 import serverFailureReasons from "./test-fixtures/server-failure-reasons.json";
@@ -36,6 +37,7 @@ const AGENT_RESOURCES = {
   es: esAgents,
   ru: ruAgents,
   "pt-BR": ptBRAgents,
+  de: deAgents,
 } as const;
 
 function fixedT(locale: SupportedLocale): TFunction<"agents"> {
@@ -152,6 +154,7 @@ describe("cancelReasonLabel", () => {
       es: "Cancelada por el sistema",
       ru: "Отменено системой",
       "pt-BR": "Cancelada pelo sistema",
+      de: "Vom System abgebrochen",
     };
 
     for (const locale of Object.keys(expected) as SupportedLocale[]) {

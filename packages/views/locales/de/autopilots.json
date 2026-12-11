@@ -1,0 +1,626 @@
+{
+  "page": {
+    "new_autopilot": "Neue Automatisierung",
+    "table": {
+      "name": "Name",
+      "agent": "Agent",
+      "created_by": "Erstellt von",
+      "mode": "Modus",
+      "status": "Status",
+      "last_run": "Letzte Ausführung",
+      "assignee": "Zuständig",
+      "trigger": "Auslöser",
+      "next_run": "Nächste Ausführung",
+      "created": "Erstellt"
+    },
+    "no_matches": "Keine passenden Automatisierungen",
+    "retry": "Erneut versuchen"
+  },
+  "status": {
+    "active": "Aktiv",
+    "paused": "Pausiert",
+    "paused_runtime_required": "Pausiert — der zuständige Agent benötigt eine Laufzeitumgebung",
+    "archived": "Archiviert",
+    "paused_project_archived": "Pausiert — das zugehörige Projekt ist archiviert"
+  },
+  "execution_mode": {
+    "create_issue": "Aufgabe erstellen",
+    "run_only": "Nur ausführen"
+  },
+  "relative_date": {
+    "today": "Heute",
+    "one_day_ago": "Vor 1 Tag",
+    "days_ago": "Vor {{count}} Tagen",
+    "months_ago": "Vor {{count}} Monaten"
+  },
+  "templates": {
+    "daily_news": {
+      "title": "Täglicher Nachrichtenüberblick",
+      "summary": "Heutige Nachrichten für das Team suchen und zusammenfassen"
+    },
+    "pr_review": {
+      "title": "Erinnerung an PR-Reviews",
+      "summary": "Auf ältere Pull Requests hinweisen, die ein Review benötigen"
+    },
+    "bug_triage": {
+      "title": "Fehlerbewertung",
+      "summary": "Neue Fehlermeldungen bewerten und priorisieren"
+    },
+    "weekly_progress": {
+      "title": "Wöchentlicher Fortschrittsbericht",
+      "summary": "Den Fortschritt des Teams wöchentlich zusammenfassen"
+    },
+    "dependency_audit": {
+      "title": "Abhängigkeiten prüfen",
+      "summary": "Nach Sicherheitslücken und veralteten Paketen suchen"
+    },
+    "documentation_check": {
+      "title": "Dokumentation prüfen",
+      "summary": "Letzte Änderungen auf Lücken in der Dokumentation prüfen"
+    }
+  },
+  "detail": {
+    "not_found": "Automatisierung nicht gefunden",
+    "not_found_description": "Sie wurde möglicherweise gelöscht oder du hast keinen Zugriff.",
+    "back_to_list": "Alle Automatisierungen",
+    "pause_aria": "Automatisierung pausieren",
+    "activate_aria": "Automatisierung aktivieren",
+    "paused_runtime_required": "Pausiert, weil der zuständige Agent seine Laufzeitumgebung verloren hat. Verknüpfe eine Laufzeitumgebung und aktiviere diese Automatisierung erneut.",
+    "bind_runtime": "Laufzeitumgebung verknüpfen",
+    "edit": "Bearbeiten",
+    "run_now": "Jetzt ausführen",
+    "running": "Wird ausgeführt...",
+    "toast_triggered": "Automatisierung ausgelöst",
+    "toast_trigger_failed": "Automatisierung konnte nicht ausgelöst werden",
+    "run_blocked_invocation_not_allowed": "Nicht ausgelöst — du hast keine Berechtigung, den Agenten dieser Automatisierung zu verwenden",
+    "run_blocked_runtime_offline": "Nicht ausgelöst — die Laufzeitumgebung des Agenten ist offline",
+    "run_blocked_agent_runtime_required": "Nicht ausgelöst — der Agent hat keine Laufzeitumgebung; verknüpfe eine, um ihn auszuführen",
+    "run_blocked_runtime_access_denied": "Nicht ausgelöst — die private Laufzeitumgebung dieses Agenten ist nicht zugänglich. Gib die Laufzeitumgebung öffentlich frei oder verknüpfe den Agenten mit einer zugänglichen Laufzeitumgebung.",
+    "run_blocked_target_unavailable": "Nicht ausgelöst — der Agent ist nicht verfügbar",
+    "run_blocked_attribution": "Nicht ausgelöst — kein aktives Mitglied ist verfügbar, um diese Automatisierung auszuführen.",
+    "run_blocked_already_active": "Nicht ausgelöst — eine Ausführung läuft bereits oder wurde gerade abgeschlossen.",
+    "run_blocked_quota_exceeded": "Nicht ausgelöst — das Ausführungslimit für diesen Zeitraum ist erreicht",
+    "run_blocked_generic": "Nicht ausgelöst — die Ausführung wurde blockiert",
+    "section_triggers": "Auslöser",
+    "section_run_history": "Ausführungsverlauf",
+    "field_agent": "Agent",
+    "field_created_by": "Erstellt von",
+    "field_output_mode": "Ausgabemodus",
+    "field_project": "Projekt",
+    "no_project": "Kein Projekt",
+    "project_unavailable": "Projekt nicht verfügbar",
+    "field_prompt": "Ablaufanleitung",
+    "field_subscribers": "Abonnenten",
+    "field_subscribers_none": "Keine",
+    "no_prompt": "Noch keine Ablaufanleitung.",
+    "copy_link": "Link kopieren",
+    "link_copied": "Link kopiert",
+    "link_copy_failed": "Link konnte nicht kopiert werden",
+    "open_project": "Projekt öffnen",
+    "summary": {
+      "create_issue": "{{agent}} erstellt bei jeder Ausführung eine Aufgabe",
+      "run_only": "{{agent}} führt sie aus, ohne eine Aufgabe zu erstellen",
+      "with_trigger": "{{trigger}} · {{action}}"
+    },
+    "add_trigger": "Auslöser hinzufügen",
+    "no_triggers": "Keine Auslöser eingerichtet. Füge einen Zeitplan oder Webhook hinzu, um die Automatisierung automatisch auszuführen.",
+    "no_runs": "Noch keine Ausführungen. Klicke auf „Jetzt ausführen“, um sie manuell auszulösen.",
+    "delete_button": "Automatisierung löschen",
+    "toast_deleted": "Automatisierung gelöscht",
+    "toast_delete_failed": "Automatisierung konnte nicht gelöscht werden",
+    "delete_dialog": {
+      "title": "Automatisierung löschen",
+      "description": "„{{title}}“ wird zusammen mit den Auslösern und dem Ausführungsverlauf endgültig gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
+      "cancel": "Abbrechen",
+      "confirm": "Löschen",
+      "deleting": "Wird gelöscht..."
+    },
+    "paused_project_archived": "Pausiert, weil das zugehörige Projekt archiviert wurde. Stelle das Projekt wieder her und aktiviere diese Automatisierung erneut."
+  },
+  "access": {
+    "title": "Zugriff verwalten",
+    "description": "Hinzugefügte Mitglieder können diese Automatisierung bearbeiten und ausführen sowie ihre Auslöser und Webhooks verwalten.",
+    "current_label": "Mit Zugriff",
+    "add": "Mitglied hinzufügen",
+    "search_placeholder": "Mitglieder suchen...",
+    "no_results": "Keine Mitglieder gefunden",
+    "remove_tooltip": "Zugriff entfernen",
+    "empty": "Bisher wurde niemandem Zugriff gewährt.",
+    "toast_granted": "Zugriff gewährt",
+    "toast_revoked": "Zugriff entfernt",
+    "toast_failed": "Zugriff konnte nicht aktualisiert werden",
+    "owner_note": "Der Ersteller und die Administratoren des Arbeitsbereichs haben immer Zugriff."
+  },
+  "run_status": {
+    "issue_created": "Aufgabe erstellt",
+    "running": "Wird ausgeführt",
+    "skipped": "Übersprungen",
+    "completed": "Abgeschlossen",
+    "failed": "Fehlgeschlagen"
+  },
+  "run_source": {
+    "schedule": "Zeitplan",
+    "manual": "Manuell",
+    "webhook": "Webhook",
+    "api": "API"
+  },
+  "run": {
+    "issue_linked": "Aufgabe verknüpft",
+    "view_log": "Ausführungsprotokoll anzeigen",
+    "stop": "Ausführung stoppen",
+    "stop_failed": "Ausführung konnte nicht gestoppt werden.",
+    "skipped_group": {
+      "label": "Übersprungen",
+      "summary": "{{count}} übersprungene Ausführungen"
+    }
+  },
+  "webhook_payload": {
+    "label": "Webhook-Ereignis:",
+    "unknown_event": "webhook.received",
+    "payload": "Nutzdaten",
+    "content_type": "Content-Type: {{type}}",
+    "copy": "Kopieren",
+    "copied": "Webhook-Nutzdaten kopiert",
+    "copied_short": "Kopiert",
+    "copy_failed": "Kopieren fehlgeschlagen",
+    "truncated_marker": "[gekürzt — klicke auf Kopieren, um die vollständigen Nutzdaten zu erhalten]"
+  },
+  "trigger_kind": {
+    "schedule": "Zeitplan",
+    "webhook": "Webhook",
+    "api": "API"
+  },
+  "trigger_row": {
+    "disabled_badge": "Deaktiviert",
+    "deprecated_badge": "Veraltet",
+    "next_label": "Nächste: {{date}}",
+    "webhook_url_label": "Webhook-URL",
+    "show_url": "URL anzeigen",
+    "hide_url": "URL ausblenden",
+    "hidden_url_aria": "Webhook-URL ausgeblendet — zum Anzeigen klicken",
+    "copy_url": "URL kopieren",
+    "url_copied": "Webhook-URL kopiert",
+    "url_copy_failed": "Kopieren fehlgeschlagen",
+    "edit_schedule": "Zeitplan bearbeiten",
+    "edit_webhook": "Webhook bearbeiten",
+    "event_filter_summary_all": "Akzeptiert alle Ereignisse",
+    "event_filter_summary_conditions_one": "{{count}} Bedingung",
+    "event_filter_summary_conditions_other": "{{count}} Bedingungen",
+    "rotate_url": "URL erneuern",
+    "rotate_confirm_title": "Webhook-URL erneuern",
+    "rotate_confirm_description": "Die aktuelle URL funktioniert danach sofort nicht mehr. Alle externen Systeme, die sie aufrufen, müssen auf die neue URL umgestellt werden. Fortfahren?",
+    "rotate_confirm_cancel": "Abbrechen",
+    "rotate_confirm_action": "URL erneuern",
+    "rotate_in_progress": "Wird erneuert...",
+    "toast_rotated": "Webhook-URL erneuert",
+    "toast_rotate_failed": "URL konnte nicht erneuert werden",
+    "toast_deleted": "Auslöser gelöscht",
+    "toast_delete_failed": "Auslöser konnte nicht gelöscht werden",
+    "delete_dialog": {
+      "title": "Auslöser löschen",
+      "description": "Dieser Auslöser wird entfernt und löst diese Automatisierung nicht mehr aus. Diese Aktion kann nicht rückgängig gemacht werden.",
+      "cancel": "Abbrechen",
+      "confirm": "Löschen",
+      "deleting": "Wird gelöscht..."
+    }
+  },
+  "deliveries": {
+    "section_title": "Webhook-Zustellungen",
+    "empty": "Noch keine Webhook-Zustellungen. Sende einen POST an die Webhook-URL, um hier Einträge zu sehen.",
+    "row": {
+      "attempts": "{{count}}× versucht",
+      "replay_badge": "Wiederholung"
+    },
+    "status": {
+      "queued": "In Warteschlange",
+      "dispatched": "Weitergeleitet",
+      "rejected": "Abgelehnt",
+      "ignored": "Ignoriert",
+      "failed": "Fehlgeschlagen"
+    },
+    "signature": {
+      "not_required": "Keine Signatur",
+      "valid": "Signatur gültig",
+      "invalid": "Signatur ungültig",
+      "missing": "Signatur fehlt"
+    },
+    "detail": {
+      "title": "Zustellung",
+      "received_at": "Empfangen",
+      "last_attempt_at": "Letzter Versuch",
+      "attempt_count": "Versuche",
+      "dispatch_attempts": "Weiterleitungsversuche",
+      "available_at": "Nächste Weiterleitung",
+      "response_status": "Antwort",
+      "dedupe_key": "Deduplizierungsschlüssel",
+      "dedupe_source": "Deduplizierungsquelle",
+      "content_type": "Content-Type",
+      "replayed_from": "Wiederholt von",
+      "error_label": "Fehler",
+      "raw_body": "Unverarbeiteter Inhalt",
+      "selected_headers": "Header",
+      "response_body": "Antwortinhalt"
+    },
+    "replay": {
+      "action": "Wiederholen",
+      "in_progress": "Wird wiederholt...",
+      "toast_success": "Zustellung wiederholt",
+      "toast_failed": "Wiederholung fehlgeschlagen",
+      "disabled_invalid_signature": "Wiederholung nicht möglich — die Signatur war ungültig",
+      "disabled_rejected": "Eine abgelehnte Zustellung kann nicht wiederholt werden",
+      "disabled_queued": "Eine Wiederholung ist bereits in der Warteschlange. Warte, bis sie abgeschlossen ist."
+    },
+    "ignore": {
+      "title": "Grund für das Ignorieren",
+      "payload_filtered": "Bedingungen für Nutzdaten nicht erfüllt",
+      "event_filtered": "Ereignis oder Aktion hat nicht übereingestimmt",
+      "trigger_disabled": "Auslöser deaktiviert",
+      "autopilot_paused": "Automatisierung pausiert",
+      "autopilot_archived": "Automatisierung archiviert",
+      "quota_exceeded": "Ausführungskontingent erreicht",
+      "actual_value": "Tatsächlicher Wert",
+      "missing": "Feld fehlt",
+      "truncated": "Vorschau gekürzt. Den vollständigen Wert findest du im unverarbeiteten Inhalt."
+    }
+  },
+  "add_trigger_dialog": {
+    "title": "Auslöser hinzufügen",
+    "type_label": "Typ",
+    "type_schedule": "Zeitplan",
+    "type_webhook": "Webhook",
+    "label_field": "Bezeichnung (optional)",
+    "label_placeholder": "z. B. Werktags morgens",
+    "webhook_help": "Multica erstellt nach dem Speichern eine Webhook-URL. Sende beliebige JSON-Daten per POST dorthin, um diese Automatisierung auszulösen.",
+    "submit": "Auslöser hinzufügen",
+    "submitting": "Wird hinzugefügt...",
+    "toast_added_schedule": "Zeitplanauslöser hinzugefügt",
+    "toast_added_webhook": "Webhook-Auslöser hinzugefügt",
+    "toast_add_failed": "Auslöser konnte nicht hinzugefügt werden"
+  },
+  "edit_trigger_dialog": {
+    "title": "Zeitplan bearbeiten",
+    "label_field": "Bezeichnung (optional)",
+    "label_placeholder": "z. B. Werktags morgens",
+    "enabled_label": "Aktiviert",
+    "submit": "Speichern",
+    "submitting": "Wird gespeichert...",
+    "toast_updated": "Zeitplan aktualisiert",
+    "toast_update_failed": "Zeitplan konnte nicht aktualisiert werden"
+  },
+  "edit_webhook_dialog": {
+    "title": "Webhook bearbeiten",
+    "label_placeholder": "z. B. GitHub-Pull-Requests",
+    "toast_updated": "Webhook aktualisiert",
+    "toast_update_failed": "Webhook konnte nicht aktualisiert werden"
+  },
+  "dialog": {
+    "sr_create": "Neue Automatisierung",
+    "sr_edit": "Automatisierung bearbeiten",
+    "header_create": "Neue Automatisierung",
+    "header_edit": "Automatisierung bearbeiten",
+    "subtitle": "KI-Arbeit nach Zeitplan oder per Webhook",
+    "expand": "Erweitern",
+    "collapse": "Einklappen",
+    "close": "Schließen",
+    "title_placeholder": "Name der Automatisierung",
+    "runbook_label": "Ablaufanleitung",
+    "runbook_hint": "Wird vom Agenten bei jeder Ausführung gelesen",
+    "description_placeholder": "# Ziel\nWas soll der Agent erreichen?\n\n# Kontext\nFür wen ist das gedacht? Gibt es Einschränkungen?\n\n# Schritte\n1. ...\n2. ...",
+    "auto_run_hint": "Läuft nach dem Speichern automatisch, bis sie pausiert wird.",
+    "cancel": "Abbrechen",
+    "create": "Automatisierung erstellen",
+    "save": "Speichern",
+    "creating": "Wird erstellt...",
+    "saving": "Wird gespeichert...",
+    "toast_created": "Automatisierung erstellt",
+    "toast_create_partial": "Automatisierung erstellt, aber der Zeitplan konnte nicht gespeichert werden",
+    "toast_create_partial_with_reason": "Automatisierung erstellt, aber der Zeitplan konnte nicht gespeichert werden: {{reason}}",
+    "toast_create_failed": "Automatisierung konnte nicht erstellt werden",
+    "toast_updated": "Automatisierung aktualisiert",
+    "toast_update_partial": "Automatisierung aktualisiert, aber der Zeitplan konnte nicht gespeichert werden",
+    "toast_update_partial_with_reason": "Automatisierung aktualisiert, aber der Zeitplan konnte nicht gespeichert werden: {{reason}}",
+    "toast_update_failed": "Automatisierung konnte nicht aktualisiert werden",
+    "section_assignee": "Zuständig",
+    "select_agent": "Agent auswählen",
+    "select_assignee": "Agent oder Agententeam auswählen",
+    "section_project": "Projekt",
+    "project_hint": "Legt auch den Ausführungsort fest — das Repository oder lokale Verzeichnis des Projekts",
+    "no_project": "Kein Projekt",
+    "section_output_mode": "Ausgabemodus",
+    "section_subscribers": "Abonnenten",
+    "subscribers_hint": "Abonnieren automatisch jede Aufgabe, die diese Automatisierung erstellt",
+    "subscribers_add": "Abonnent hinzufügen",
+    "subscribers_search_placeholder": "Mitglieder nach Namen suchen...",
+    "subscribers_remove_tooltip": "Entfernen",
+    "section_schedule": "Zeitplan",
+    "section_trigger_kind": "Auslöser",
+    "trigger_kind_schedule": "Zeitplan",
+    "trigger_kind_webhook": "Webhook",
+    "section_webhook": "Webhook",
+    "webhook_help_create": "Multica erstellt nach dem Anlegen dieser Automatisierung eine Webhook-URL. Sende beliebige JSON-Daten per POST an diese URL, um sie auszulösen.",
+    "webhook_help_edit": "Diese Automatisierung wird per Webhook ausgelöst. Auf ihrer Detailseite kannst du die URL kopieren oder erneuern.",
+    "webhook_created_title": "Webhook-Automatisierung bereit",
+    "webhook_created_description": "Sende beliebige JSON-Daten per POST an die URL unten, um die Automatisierung auszulösen. Kopiere sie jetzt — du kannst sie auch auf der Detailseite der Automatisierung finden und erneuern.",
+    "webhook_created_warning": "Behandle diese URL wie ein Passwort. Jeder, der sie kennt, kann die Automatisierung auslösen.",
+    "webhook_created_done": "Fertig",
+    "event_filter_label": "Ereignisfilter",
+    "event_filter_docs_link_label": "So funktionieren Ereignisfilter",
+    "event_filter_event_placeholder": "Ereignis, z. B. pull_request",
+    "event_filter_actions_placeholder": "Aktionen (optional)",
+    "event_filter_add_rule": "Regel hinzufügen",
+    "event_filter_event_label": "Ereignis",
+    "event_filter_actions_label": "Aktionen",
+    "event_filter_new_rule_label": "Neue Regel",
+    "event_filter_condition_label": "Bedingung",
+    "event_filter_error_event_required": "Gib einen Ereignisnamen ein.",
+    "event_filter_error_path_required": "Gib ein Nutzdatenfeld ein.",
+    "event_filter_error_path_invalid": "Trenne Feldnamen durch Punkte, maximal {{path}} Zeichen.",
+    "event_filter_error_value_required": "Gib einen Wert ein.",
+    "event_filter_error_too_many_values": "Bis zu {{values}} Werte.",
+    "event_filter_remove_label": "Regel entfernen",
+    "event_filter_hint": "Verarbeitet nur Ereignisse, die einer Regel und allen ihren Nutzdatenbedingungen entsprechen. Leer lassen, um alle Ereignisse zu akzeptieren.",
+    "event_filter_condition_remove_label": "Bedingung entfernen",
+    "event_filter_condition_add_label": "Bedingung hinzufügen",
+    "event_filter_condition_ops": {
+      "equals": "ist",
+      "not_equals": "ist nicht",
+      "contains": "enthält",
+      "in": "ist einer von",
+      "exists": "existiert"
+    },
+    "event_filter_condition_path_label": "Nutzdatenfeld",
+    "event_filter_condition_path_placeholder": "Nutzdatenfeld, z. B. pull_request.base.ref",
+    "event_filter_condition_op_label": "Operator",
+    "event_filter_condition_value_label": "Wert",
+    "event_filter_condition_value_placeholder": "z. B. main",
+    "event_filter_condition_values_placeholder": "main, release",
+    "event_filter_condition_ignore_case": "Groß-/Kleinschreibung ignorieren",
+    "schedule_multiple_notice": "Diese Automatisierung hat {{count}} Zeitpläne. Schließe diesen Dialog und bearbeite sie einzeln unten unter Auslöser.",
+    "webhook_multiple_notice": "Diese Automatisierung hat mehrere Webhooks. Schließe diesen Dialog und bearbeite sie einzeln unten unter Auslöser.",
+    "webhook_edit_filters": "Filter bearbeiten",
+    "webhook_filters_saved_separately": "Ereignisfilter werden sofort gespeichert — Abbrechen macht diese Änderungen nicht rückgängig.",
+    "schedule_empty": "Kein Zeitplan — diese Automatisierung läuft nur, wenn sie manuell ausgelöst wird.",
+    "schedule_add": "Zeitplan hinzufügen",
+    "error_title_required": "Gib einen Namen für diese Automatisierung ein.",
+    "error_assignee_required": "Wähle den Agenten oder das Agententeam aus, das diese Automatisierung ausführt.",
+    "output_modes": {
+      "create_issue": {
+        "label": "Aufgabe erstellen",
+        "description": "Jede Ausführung erstellt eine nachverfolgbare Aufgabe"
+      },
+      "run_only": {
+        "label": "Nur ausführen",
+        "description": "Ausführung im Hintergrund, ohne eine Aufgabe zu erstellen"
+      }
+    },
+    "event_filter_condition_all": "Und die Nutzdaten erfüllen alle Bedingungen"
+  },
+  "schedule_editor": {
+    "time_label": "Zeit",
+    "time_at": "Zu einer Uhrzeit",
+    "time_every": "In einem Intervall",
+    "every_prefix": "Alle",
+    "unit_hours": "Stunden",
+    "unit_minutes": "Minuten",
+    "days_label": "Tage",
+    "days_every": "Jeden Tag",
+    "days_weekly": "Wochentage",
+    "days_monthly": "Tag des Monats",
+    "monthly_short_month_hint": "Monate ohne Tag {{day}} werden übersprungen.",
+    "days_short": {
+      "sun": "So",
+      "mon": "Mo",
+      "tue": "Di",
+      "wed": "Mi",
+      "thu": "Do",
+      "fri": "Fr",
+      "sat": "Sa"
+    },
+    "timezone_label": "Zeitzone",
+    "cron_toggle": "Cron",
+    "cron_click_to_edit": "zum Bearbeiten klicken",
+    "cron_hint": "Standard-Cron mit 5 Feldern (Minute Stunde Monatstag Monat Wochentag)",
+    "cron_invalid": "Dieser Cron-Ausdruck ist ungültig.",
+    "timezone_invalid": "Diese Zeitzone wird vom Server nicht erkannt.",
+    "advanced_hint": "Dieser Ausdruck verwendet Funktionen, die der visuelle Editor nicht darstellen kann. Bearbeite den Cron-Text direkt oder vereinfache ihn, um die Steuerelemente wieder zu aktivieren.",
+    "advanced_unverified": "Der Server war zur Prüfung dieses Ausdrucks nicht erreichbar. Die Steuerelemente bleiben daher deaktiviert. Prüfe vor dem Speichern, ob der Cron-Text korrekt ist.",
+    "advanced_checking": "Der Ausdruck wird auf dem Server geprüft. Die Steuerelemente bleiben bis zur Antwort deaktiviert.",
+    "next_runs_label": "Nächste Ausführungen",
+    "next_in": "in {{countdown}}",
+    "preview_unavailable": "Nächste Ausführungen sind derzeit nicht verfügbar.",
+    "no_upcoming_runs": "Dieser Ausdruck hat keine zukünftigen Ausführungen.",
+    "describe": {
+      "days_every": "Jeden Tag",
+      "days_monthly": "Am {{day}}. des Monats",
+      "days_long": {
+        "sun": "So",
+        "mon": "Mo",
+        "tue": "Di",
+        "wed": "Mi",
+        "thu": "Do",
+        "fri": "Fr",
+        "sat": "Sa"
+      },
+      "days_range": "{{from}}–{{to}}",
+      "days_join": ", ",
+      "time_at": "Um {{time}}",
+      "time_every_hour": "Jede Stunde um :{{minute}}",
+      "time_every_hours": "Alle {{interval}} Stunden um :{{minute}}",
+      "time_every_hour_window": "Jede Stunde",
+      "time_every_hours_window": "Alle {{interval}} Stunden",
+      "time_every_minute": "Jede Minute",
+      "time_every_minutes": "Alle {{interval}} Minuten",
+      "window": "{{from}}–{{to}}"
+    },
+    "countdown": {
+      "days_hours": "{{days}} T {{hours}} Std {{minutes}} Min",
+      "hours_minutes": "{{hours}} Std {{minutes}} Min",
+      "minutes": "{{minutes}} Min",
+      "less_than_minute": "<1 Min"
+    },
+    "a11y": {
+      "fixed_hour": "Stunde",
+      "fixed_minute": "Minute",
+      "interval": "Intervall",
+      "interval_unit": "Intervalleinheit",
+      "window_start_hour": "Startstunde des Zeitfensters",
+      "window_start_minute": "Startminute des Zeitfensters",
+      "window_end_hour": "Endstunde des Zeitfensters",
+      "window_end_minute": "Endminute des Zeitfensters",
+      "day_pattern": "Tagesmuster",
+      "day_of_month": "Tag des Monats",
+      "timezone": "Zeitzone",
+      "days_full": {
+        "sun": "Sonntag",
+        "mon": "Montag",
+        "tue": "Dienstag",
+        "wed": "Mittwoch",
+        "thu": "Donnerstag",
+        "fri": "Freitag",
+        "sat": "Samstag"
+      }
+    }
+  },
+  "agent_picker": {
+    "filter_placeholder": "Agenten oder Agententeams filtern...",
+    "select_agent": "Agent auswählen",
+    "select_assignee": "Agent oder Agententeam auswählen",
+    "agents_group": "Agenten",
+    "squads_group": "Agententeams",
+    "agent_runtime_required": "Verknüpfe eine Laufzeitumgebung, bevor du diesen Agenten auswählst",
+    "squad_runtime_required": "Verknüpfe eine Laufzeitumgebung mit dem leitenden Agenten dieses Agententeams, bevor du es auswählst"
+  },
+  "timezone_picker": {
+    "search_placeholder": "Zeitzone suchen..."
+  },
+  "toolbar": {
+    "section_assignee": "Zuständig",
+    "section_mode": "Modus",
+    "section_trigger": "Auslöser",
+    "section_creator": "Erstellt von"
+  },
+  "actions": {
+    "row_menu": "Aktionen für Automatisierungen",
+    "pause": "Pausieren",
+    "resume": "Fortsetzen",
+    "delete": "Löschen",
+    "delete_dialog": {
+      "title": "Automatisierung löschen?",
+      "description_one": "„{{name}}“ und der zugehörige Ausführungsverlauf werden endgültig gelöscht.",
+      "description_other": "{{count}} Automatisierungen und ihre Ausführungsverläufe werden endgültig gelöscht.",
+      "warning": "Diese Aktion kann nicht rückgängig gemacht werden.",
+      "cancel": "Abbrechen",
+      "confirm": "Endgültig löschen",
+      "deleting": "Wird gelöscht...",
+      "title_multiple": "{{count}} Automatisierungen löschen?",
+      "description_single": "„{{name}}“ und der zugehörige Ausführungsverlauf werden endgültig gelöscht."
+    }
+  },
+  "wakeups": {
+    "title": "Aufgaben-Wiedervorlagen",
+    "issue": "Aufgabe",
+    "trigger": "Auslöser",
+    "enabled": "Aktiviert",
+    "all_triggers": "Alle Auslöser",
+    "event": "Ereignis",
+    "at": "Einmalig",
+    "recurring": "Wiederkehrend",
+    "all_agents": "Alle Agenten",
+    "running": "Wird ausgeführt",
+    "active_runs": "{{count}} aktive Ausführungen",
+    "issue_closed": "Aufgabe geschlossen",
+    "read_only": "Nur der Ersteller oder ein Administrator des Arbeitsbereichs kann diese Wiedervorlage verwalten",
+    "select_row": "{{issue}}, {{agent}} auswählen",
+    "select_page": "Alle aktivierten Wiedervorlagen auswählen",
+    "load_error": "Wiedervorlagen konnten nicht geladen werden",
+    "loading": "Wiedervorlagen werden geladen...",
+    "disable_selected": "Ausgewählte deaktivieren",
+    "confirm_title": "{{count}} Wiedervorlagen deaktivieren?",
+    "confirm_body": "Zukünftige Wiedervorlagen werden gestoppt. Ausführungen in der Warteschlange, die noch nicht begonnen haben, werden abgebrochen. Bereits laufende Ausführungen laufen weiter — du kannst sie im Ausführungsprotokoll stoppen.",
+    "cancel": "Abbrechen",
+    "confirm": "Deaktivieren",
+    "disabling": "Wird deaktiviert...",
+    "scopes": {
+      "active": "Wartend oder laufend",
+      "all": "Alle Wiedervorlagen",
+      "disabled": "Deaktiviert",
+      "ended": "Beendet",
+      "paused": "Pausiert"
+    },
+    "target_agent": "Agent aktivieren",
+    "empty_filtered": "Keine passenden Wiedervorlagen",
+    "batch_success": "{{count}} Wiedervorlageregeln deaktiviert",
+    "batch_partial": "{{succeeded}} deaktiviert; {{failed}} fehlgeschlagen. Fehlgeschlagene Einträge bleiben für einen erneuten Versuch ausgewählt.",
+    "source": "Quelle",
+    "sources": {
+      "all": "Alle Quellen",
+      "member": "Mitglieder",
+      "agent": "Agenten",
+      "system": "System"
+    },
+    "runs_7d": "Ausführungen (7 Tage)",
+    "ends": "Endet",
+    "until_issue_ends": "Bis die Aufgabe endet",
+    "fires_once": "Wird einmal ausgelöst",
+    "assignee_target": "Zuständig · {{name}}",
+    "no_target": "Kein zuständiger Agent",
+    "banner_one": "{{count}} Wiedervorlage wurde automatisch pausiert: {{issue}} „{{condition}}“ — {{reason}}",
+    "banner_other": "{{count}} Wiedervorlagen wurden automatisch pausiert. Zuletzt: {{issue}} „{{condition}}“ — {{reason}}",
+    "banner_view": "Anzeigen",
+    "create": "Neue Wiedervorlage",
+    "create_pick_issue": "Wähle die Aufgabe für die Wiedervorlage aus",
+    "create_pick_issue_description": "Die Wiedervorlage gehört zu dieser Aufgabe und endet mit ihr.",
+    "intro": {
+      "title": "Agenten im richtigen Moment wieder aktivieren",
+      "description": "Wiedervorlagen gehören zu Aufgaben: Wenn ein PR zusammengeführt wird, jemand antwortet oder der Zeitpunkt erreicht ist, setzt der Agent die Arbeit fort. Wenn die Aufgabe endet, enden auch ihre Wiedervorlagen.",
+      "slides": {
+        "event": {
+          "title": "Auf ein Ereignis warten",
+          "description": "Ein Agent muss während des Wartens nicht weiterlaufen. Sobald die Bedingung erfüllt ist, aktiviert Multica ihn wieder."
+        },
+        "time": {
+          "title": "Oder einen Zeitpunkt wählen",
+          "description": "Eine einmalige Wiedervorlage passt zu „morgen Nachmittag noch einmal prüfen“, eine wiederkehrende zu einer täglichen Prüfung."
+        },
+        "ends": {
+          "title": "Endet mit der Aufgabe",
+          "description": "Wiedervorlagen gehören zu ihrer Aufgabe. Sobald sie erledigt oder abgebrochen ist, werden sie deaktiviert. So bleiben keine verwaisten Regeln zurück."
+        }
+      },
+      "art": {
+        "issue_inbox": "Ansicht für leere Posteingangsgruppen",
+        "issue_board": "Board-Spalten mit verstellbarer Breite",
+        "issue_paste": "Bilder in Kommentare einfügen",
+        "reply": "„Der PR wurde zusammengeführt. Ich aktualisiere die Dokumentation und schließe die Aufgabe.“",
+        "event_examples": "PR zusammengeführt, neuer Kommentar"
+      }
+    },
+    "defaults": {
+      "title": "Wenn Unteraufgaben abgeschlossen werden",
+      "description": "Aktiviert den zuständigen Agenten der übergeordneten Aufgabe, wenn eine Phase endet und eine spätere Phase wartet, sowie erneut, wenn alle Unteraufgaben geschlossen sind. Ein zuständiges Mitglied erhält stattdessen eine Benachrichtigung im Posteingang.",
+      "badge": "Standard des Arbeitsbereichs",
+      "enabled": "Standardmäßig aktiviert",
+      "instruction": "Standardanweisung",
+      "instruction_hint": "Wird an den reaktivierten Agenten gesendet. Leer lassen, um die unten gezeigte integrierte Anweisung zu verwenden.",
+      "instruction_placeholder": "Leer lassen, um die integrierte Anweisung zu verwenden",
+      "builtin": "Integrierte Anweisung",
+      "instruction_invalid": "Die Anweisung darf höchstens 4.000 Bytes umfassen.",
+      "save": "Speichern",
+      "saving": "Wird gespeichert...",
+      "save_error": "Standardeinstellung konnte nicht gespeichert werden.",
+      "customized_one": "{{count}} offene Aufgabe hat eine eigene Einstellung und ignoriert diese Standardeinstellung.",
+      "customized_other": "{{count}} offene Aufgaben haben eigene Einstellungen und ignorieren diese Standardeinstellung.",
+      "admin_only": "Nur Inhaber und Administratoren können diese Standardeinstellungen ändern.",
+      "load_error": "Standardeinstellungen für Wiedervorlagen konnten nicht geladen werden.",
+      "edit_instruction": "Standardanweisung bearbeiten",
+      "view_instruction": "Standardanweisung anzeigen"
+    },
+    "banner_single": "1 Wiedervorlage wurde automatisch pausiert: {{issue}} „{{condition}}“ — {{reason}}"
+  },
+  "intro": {
+    "label": "Automatisierung",
+    "title": "Lass Agenten selbstständig mit der Arbeit beginnen",
+    "description": "Lege einen Zeitplan oder einen Webhook fest. Bei jeder Auslösung erstellt Multica eine Aufgabe für einen Agenten oder führt ihn direkt aus. Wähle eine Vorlage und passe sie an.",
+    "templates": "Mit einer Vorlage beginnen"
+  }
+}

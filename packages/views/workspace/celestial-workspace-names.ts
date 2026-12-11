@@ -10,6 +10,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "alpha-centauri",
     names: {
       en: "Alpha Centauri",
+      de: "Alpha Centauri",
       "zh-Hans": "南门二",
       "zh-Hant": "南門二",
       ja: "アルファ・ケンタウリ",
@@ -24,6 +25,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "andromeda",
     names: {
       en: "Andromeda",
+      de: "Andromeda",
       "zh-Hans": "仙女座星系",
       "zh-Hant": "仙女座星系",
       ja: "アンドロメダ銀河",
@@ -38,6 +40,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "antares",
     names: {
       en: "Antares",
+      de: "Antares",
       "zh-Hans": "心宿二",
       "zh-Hant": "心宿二",
       ja: "アンタレス",
@@ -52,6 +55,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "ariel",
     names: {
       en: "Ariel",
+      de: "Ariel",
       "zh-Hans": "天卫一",
       "zh-Hant": "天衛一",
       ja: "アリエル",
@@ -66,6 +70,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "betelgeuse",
     names: {
       en: "Betelgeuse",
+      de: "Beteigeuze",
       "zh-Hans": "参宿四",
       "zh-Hant": "參宿四",
       ja: "ベテルギウス",
@@ -80,6 +85,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "callisto",
     names: {
       en: "Callisto",
+      de: "Kallisto",
       "zh-Hans": "木卫四",
       "zh-Hant": "木衛四",
       ja: "カリスト",
@@ -94,6 +100,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "capella",
     names: {
       en: "Capella",
+      de: "Capella",
       "zh-Hans": "五车二",
       "zh-Hant": "五車二",
       ja: "カペラ",
@@ -108,6 +115,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "ceres",
     names: {
       en: "Ceres",
+      de: "Ceres",
       "zh-Hans": "谷神星",
       "zh-Hant": "穀神星",
       ja: "ケレス",
@@ -122,6 +130,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "deimos",
     names: {
       en: "Deimos",
+      de: "Deimos",
       "zh-Hans": "火卫二",
       "zh-Hant": "火衛二",
       ja: "ダイモス",
@@ -136,6 +145,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "deneb",
     names: {
       en: "Deneb",
+      de: "Deneb",
       "zh-Hans": "天津四",
       "zh-Hant": "天津四",
       ja: "デネブ",
@@ -150,6 +160,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "dione",
     names: {
       en: "Dione",
+      de: "Dione",
       "zh-Hans": "土卫四",
       "zh-Hant": "土衛四",
       ja: "ディオネ",
@@ -164,6 +175,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "enceladus",
     names: {
       en: "Enceladus",
+      de: "Enceladus",
       "zh-Hans": "土卫二",
       "zh-Hant": "土衛二",
       ja: "エンケラドゥス",
@@ -178,6 +190,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "eris",
     names: {
       en: "Eris",
+      de: "Eris",
       "zh-Hans": "阋神星",
       "zh-Hant": "鬩神星",
       ja: "エリス",
@@ -192,6 +205,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "europa",
     names: {
       en: "Europa",
+      de: "Europa",
       "zh-Hans": "木卫二",
       "zh-Hant": "木衛二",
       ja: "エウロパ",
@@ -206,6 +220,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "ganymede",
     names: {
       en: "Ganymede",
+      de: "Ganymed",
       "zh-Hans": "木卫三",
       "zh-Hant": "木衛三",
       ja: "ガニメデ",
@@ -220,6 +235,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "halley",
     names: {
       en: "Halley",
+      de: "Halley",
       "zh-Hans": "哈雷彗星",
       "zh-Hant": "哈雷彗星",
       ja: "ハレー彗星",
@@ -234,6 +250,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "hyperion",
     names: {
       en: "Hyperion",
+      de: "Hyperion",
       "zh-Hans": "土卫七",
       "zh-Hant": "土衛七",
       ja: "ヒペリオン",
@@ -248,6 +265,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "io",
     names: {
       en: "Io",
+      de: "Io",
       "zh-Hans": "木卫一",
       "zh-Hant": "木衛一",
       ja: "イオ",
@@ -262,6 +280,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "mars",
     names: {
       en: "Mars",
+      de: "Mars",
       "zh-Hans": "火星",
       "zh-Hant": "火星",
       ja: "火星",
@@ -276,6 +295,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "mercury",
     names: {
       en: "Mercury",
+      de: "Merkur",
       "zh-Hans": "水星",
       "zh-Hant": "水星",
       ja: "水星",
@@ -290,6 +310,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "mimas",
     names: {
       en: "Mimas",
+      de: "Mimas",
       "zh-Hans": "土卫一",
       "zh-Hant": "土衛一",
       ja: "ミマス",
@@ -304,6 +325,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "miranda",
     names: {
       en: "Miranda",
+      de: "Miranda",
       "zh-Hans": "天卫五",
       "zh-Hant": "天衛五",
       ja: "ミランダ",
@@ -318,6 +340,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "neptune",
     names: {
       en: "Neptune",
+      de: "Neptun",
       "zh-Hans": "海王星",
       "zh-Hant": "海王星",
       ja: "海王星",
@@ -332,6 +355,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "oberon",
     names: {
       en: "Oberon",
+      de: "Oberon",
       "zh-Hans": "天卫四",
       "zh-Hant": "天衛四",
       ja: "オベロン",
@@ -346,6 +370,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "orion-nebula",
     names: {
       en: "Orion Nebula",
+      de: "Orionnebel",
       "zh-Hans": "猎户座星云",
       "zh-Hant": "獵戶座星雲",
       ja: "オリオン大星雲",
@@ -360,6 +385,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "phobos",
     names: {
       en: "Phobos",
+      de: "Phobos",
       "zh-Hans": "火卫一",
       "zh-Hant": "火衛一",
       ja: "フォボス",
@@ -374,6 +400,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "pluto",
     names: {
       en: "Pluto",
+      de: "Pluto",
       "zh-Hans": "冥王星",
       "zh-Hant": "冥王星",
       ja: "冥王星",
@@ -388,6 +415,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "polaris",
     names: {
       en: "Polaris",
+      de: "Polaris",
       "zh-Hans": "北极星",
       "zh-Hant": "北極星",
       ja: "北極星",
@@ -402,6 +430,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "proxima-centauri",
     names: {
       en: "Proxima Centauri",
+      de: "Proxima Centauri",
       "zh-Hans": "比邻星",
       "zh-Hant": "比鄰星",
       ja: "プロキシマ・ケンタウリ",
@@ -416,6 +445,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "rhea",
     names: {
       en: "Rhea",
+      de: "Rhea",
       "zh-Hans": "土卫五",
       "zh-Hant": "土衛五",
       ja: "レア",
@@ -430,6 +460,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "rigel",
     names: {
       en: "Rigel",
+      de: "Rigel",
       "zh-Hans": "参宿七",
       "zh-Hant": "參宿七",
       ja: "リゲル",
@@ -444,6 +475,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "saturn",
     names: {
       en: "Saturn",
+      de: "Saturn",
       "zh-Hans": "土星",
       "zh-Hant": "土星",
       ja: "土星",
@@ -458,6 +490,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "sirius",
     names: {
       en: "Sirius",
+      de: "Sirius",
       "zh-Hans": "天狼星",
       "zh-Hant": "天狼星",
       ja: "シリウス",
@@ -472,6 +505,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "sombrero-galaxy",
     names: {
       en: "Sombrero Galaxy",
+      de: "Sombrerogalaxie",
       "zh-Hans": "草帽星系",
       "zh-Hant": "草帽星系",
       ja: "ソンブレロ銀河",
@@ -486,6 +520,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "titan",
     names: {
       en: "Titan",
+      de: "Titan",
       "zh-Hans": "土卫六",
       "zh-Hant": "土衛六",
       ja: "タイタン",
@@ -500,6 +535,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "titania",
     names: {
       en: "Titania",
+      de: "Titania",
       "zh-Hans": "天卫三",
       "zh-Hant": "天衛三",
       ja: "チタニア",
@@ -514,6 +550,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "triton",
     names: {
       en: "Triton",
+      de: "Triton",
       "zh-Hans": "海卫一",
       "zh-Hant": "海衛一",
       ja: "トリトン",
@@ -528,6 +565,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "vega",
     names: {
       en: "Vega",
+      de: "Wega",
       "zh-Hans": "织女星",
       "zh-Hant": "織女星",
       ja: "ベガ",
@@ -542,6 +580,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "venus",
     names: {
       en: "Venus",
+      de: "Venus",
       "zh-Hans": "金星",
       "zh-Hant": "金星",
       ja: "金星",
@@ -556,6 +595,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "vesta",
     names: {
       en: "Vesta",
+      de: "Vesta",
       "zh-Hans": "灶神星",
       "zh-Hant": "灶神星",
       ja: "ベスタ",
@@ -570,6 +610,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "achernar",
     names: {
       en: "Achernar",
+      de: "Achernar",
       "zh-Hans": "水委一",
       "zh-Hant": "水委一",
       ja: "アケルナル",
@@ -584,6 +625,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "acrux",
     names: {
       en: "Acrux",
+      de: "Acrux",
       "zh-Hans": "十字架二",
       "zh-Hant": "十字架二",
       ja: "アクルックス",
@@ -598,6 +640,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "adhara",
     names: {
       en: "Adhara",
+      de: "Adhara",
       "zh-Hans": "弧矢七",
       "zh-Hant": "弧矢七",
       ja: "アダラ",
@@ -612,6 +655,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "adrastea",
     names: {
       en: "Adrastea",
+      de: "Adrastea",
       "zh-Hans": "木卫十五",
       "zh-Hant": "木衛十五",
       ja: "アドラステア",
@@ -626,6 +670,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "alcyone",
     names: {
       en: "Alcyone",
+      de: "Alcyone",
       "zh-Hans": "昴宿六",
       "zh-Hant": "昴宿六",
       ja: "アルキオネ",
@@ -640,6 +685,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "aldebaran",
     names: {
       en: "Aldebaran",
+      de: "Aldebaran",
       "zh-Hans": "毕宿五",
       "zh-Hant": "畢宿五",
       ja: "アルデバラン",
@@ -654,6 +700,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "algol",
     names: {
       en: "Algol",
+      de: "Algol",
       "zh-Hans": "大陵五",
       "zh-Hant": "大陵五",
       ja: "アルゴル",
@@ -668,6 +715,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "alhena",
     names: {
       en: "Alhena",
+      de: "Alhena",
       "zh-Hans": "井宿三",
       "zh-Hant": "井宿三",
       ja: "アルヘナ",
@@ -682,6 +730,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "alnair",
     names: {
       en: "Alnair",
+      de: "Alnair",
       "zh-Hans": "鹤一",
       "zh-Hant": "鶴一",
       ja: "アルナイル",
@@ -696,6 +745,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "alnilam",
     names: {
       en: "Alnilam",
+      de: "Alnilam",
       "zh-Hans": "参宿二",
       "zh-Hant": "參宿二",
       ja: "アルニラム",
@@ -710,6 +760,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "alnitak",
     names: {
       en: "Alnitak",
+      de: "Alnitak",
       "zh-Hans": "参宿一",
       "zh-Hant": "參宿一",
       ja: "アルニタク",
@@ -724,6 +775,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "altair",
     names: {
       en: "Altair",
+      de: "Altair",
       "zh-Hans": "牛郎星",
       "zh-Hant": "牛郎星",
       ja: "アルタイル",
@@ -738,6 +790,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "amalthea",
     names: {
       en: "Amalthea",
+      de: "Amalthea",
       "zh-Hans": "木卫五",
       "zh-Hant": "木衛五",
       ja: "アマルテア",
@@ -752,6 +805,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "ananke",
     names: {
       en: "Ananke",
+      de: "Ananke",
       "zh-Hans": "木卫十二",
       "zh-Hant": "木衛十二",
       ja: "アナンケ",
@@ -766,6 +820,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "arcturus",
     names: {
       en: "Arcturus",
+      de: "Arktur",
       "zh-Hans": "大角星",
       "zh-Hant": "大角星",
       ja: "アルクトゥルス",
@@ -780,6 +835,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "bellatrix",
     names: {
       en: "Bellatrix",
+      de: "Bellatrix",
       "zh-Hans": "参宿五",
       "zh-Hant": "參宿五",
       ja: "ベラトリックス",
@@ -794,6 +850,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "bianca",
     names: {
       en: "Bianca",
+      de: "Bianca",
       "zh-Hans": "天卫八",
       "zh-Hant": "天衛八",
       ja: "ビアンカ",
@@ -808,6 +865,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "canopus",
     names: {
       en: "Canopus",
+      de: "Kanopus",
       "zh-Hans": "老人星",
       "zh-Hant": "老人星",
       ja: "カノープス",
@@ -822,6 +880,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "carme",
     names: {
       en: "Carme",
+      de: "Karme",
       "zh-Hans": "木卫十一",
       "zh-Hant": "木衛十一",
       ja: "カルメ",
@@ -836,6 +895,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "cartwheel-galaxy",
     names: {
       en: "Cartwheel Galaxy",
+      de: "Wagenradgalaxie",
       "zh-Hans": "车轮星系",
       "zh-Hant": "車輪星系",
       ja: "カートホイール銀河",
@@ -850,6 +910,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "castor",
     names: {
       en: "Castor",
+      de: "Kastor",
       "zh-Hans": "北河二",
       "zh-Hant": "北河二",
       ja: "カストル",
@@ -864,6 +925,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "charon",
     names: {
       en: "Charon",
+      de: "Charon",
       "zh-Hans": "冥卫一",
       "zh-Hant": "冥衛一",
       ja: "カロン",
@@ -878,6 +940,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "cordelia",
     names: {
       en: "Cordelia",
+      de: "Cordelia",
       "zh-Hans": "天卫六",
       "zh-Hant": "天衛六",
       ja: "コーディリア",
@@ -892,6 +955,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "crab-nebula",
     names: {
       en: "Crab Nebula",
+      de: "Krebsnebel",
       "zh-Hans": "蟹状星云",
       "zh-Hant": "蟹狀星雲",
       ja: "かに星雲",
@@ -906,6 +970,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "cygnus-x-1",
     names: {
       en: "Cygnus X-1",
+      de: "Cygnus X-1",
       "zh-Hans": "天鹅座 X-1",
       "zh-Hant": "天鵝座 X-1",
       ja: "はくちょう座X-1",
@@ -920,6 +985,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "despina",
     names: {
       en: "Despina",
+      de: "Despina",
       "zh-Hans": "海卫五",
       "zh-Hant": "海衛五",
       ja: "デスピナ",
@@ -934,6 +1000,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "elara",
     names: {
       en: "Elara",
+      de: "Elara",
       "zh-Hans": "木卫七",
       "zh-Hant": "木衛七",
       ja: "エララ",
@@ -948,6 +1015,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "electra",
     names: {
       en: "Electra",
+      de: "Elektra",
       "zh-Hans": "昴宿一",
       "zh-Hant": "昴宿一",
       ja: "エレクトラ",
@@ -962,6 +1030,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "fomalhaut",
     names: {
       en: "Fomalhaut",
+      de: "Fomalhaut",
       "zh-Hans": "北落师门",
       "zh-Hant": "北落師門",
       ja: "フォーマルハウト",
@@ -976,6 +1045,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "haumea",
     names: {
       en: "Haumea",
+      de: "Haumea",
       "zh-Hans": "妊神星",
       "zh-Hant": "妊神星",
       ja: "ハウメア",
@@ -990,6 +1060,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "helene",
     names: {
       en: "Helene",
+      de: "Helene",
       "zh-Hans": "土卫十二",
       "zh-Hant": "土衛十二",
       ja: "ヘレネ",
@@ -1004,6 +1075,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "iapetus",
     names: {
       en: "Iapetus",
+      de: "Iapetus",
       "zh-Hans": "土卫八",
       "zh-Hant": "土衛八",
       ja: "イアペトゥス",
@@ -1018,6 +1090,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "janus",
     names: {
       en: "Janus",
+      de: "Janus",
       "zh-Hans": "土卫十",
       "zh-Hant": "土衛十",
       ja: "ヤヌス",
@@ -1032,6 +1105,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "juliet",
     names: {
       en: "Juliet",
+      de: "Juliet",
       "zh-Hans": "天卫十一",
       "zh-Hant": "天衛十一",
       ja: "ジュリエット",
@@ -1046,6 +1120,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "larissa",
     names: {
       en: "Larissa",
+      de: "Larissa",
       "zh-Hans": "海卫七",
       "zh-Hant": "海衛七",
       ja: "ラリッサ",
@@ -1060,6 +1135,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "leda",
     names: {
       en: "Leda",
+      de: "Leda",
       "zh-Hans": "木卫十三",
       "zh-Hant": "木衛十三",
       ja: "レダ",
@@ -1074,6 +1150,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "makemake",
     names: {
       en: "Makemake",
+      de: "Makemake",
       "zh-Hans": "鸟神星",
       "zh-Hant": "鳥神星",
       ja: "マケマケ",
@@ -1088,6 +1165,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "merope",
     names: {
       en: "Merope",
+      de: "Merope",
       "zh-Hans": "昴宿五",
       "zh-Hant": "昴宿五",
       ja: "メローペ",
@@ -1102,6 +1180,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "metis",
     names: {
       en: "Metis",
+      de: "Metis",
       "zh-Hans": "木卫十六",
       "zh-Hant": "木衛十六",
       ja: "メティス",
@@ -1116,6 +1195,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "mintaka",
     names: {
       en: "Mintaka",
+      de: "Mintaka",
       "zh-Hans": "参宿三",
       "zh-Hant": "參宿三",
       ja: "ミンタカ",
@@ -1130,6 +1210,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "naiad",
     names: {
       en: "Naiad",
+      de: "Naiad",
       "zh-Hans": "海卫三",
       "zh-Hant": "海衛三",
       ja: "ナイアド",
@@ -1144,6 +1225,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "nereid",
     names: {
       en: "Nereid",
+      de: "Nereid",
       "zh-Hans": "海卫二",
       "zh-Hant": "海衛二",
       ja: "ネレイド",
@@ -1158,6 +1240,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "ophelia",
     names: {
       en: "Ophelia",
+      de: "Ophelia",
       "zh-Hans": "天卫七",
       "zh-Hant": "天衛七",
       ja: "オフィーリア",
@@ -1172,6 +1255,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "pan",
     names: {
       en: "Pan",
+      de: "Pan",
       "zh-Hans": "土卫十八",
       "zh-Hant": "土衛十八",
       ja: "パン",
@@ -1186,6 +1270,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "pandora",
     names: {
       en: "Pandora",
+      de: "Pandora",
       "zh-Hans": "土卫十七",
       "zh-Hant": "土衛十七",
       ja: "パンドラ",
@@ -1200,6 +1285,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "pasiphae",
     names: {
       en: "Pasiphae",
+      de: "Pasiphae",
       "zh-Hans": "木卫八",
       "zh-Hant": "木衛八",
       ja: "パシファエ",
@@ -1214,6 +1300,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "phoebe",
     names: {
       en: "Phoebe",
+      de: "Phoebe",
       "zh-Hans": "土卫九",
       "zh-Hant": "土衛九",
       ja: "フェーベ",
@@ -1228,6 +1315,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "pinwheel-galaxy",
     names: {
       en: "Pinwheel Galaxy",
+      de: "Feuerradgalaxie",
       "zh-Hans": "风车星系",
       "zh-Hant": "風車星系",
       ja: "回転花火銀河",
@@ -1242,6 +1330,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "pollux",
     names: {
       en: "Pollux",
+      de: "Pollux",
       "zh-Hans": "北河三",
       "zh-Hant": "北河三",
       ja: "ポルックス",
@@ -1256,6 +1345,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "portia",
     names: {
       en: "Portia",
+      de: "Portia",
       "zh-Hans": "天卫十二",
       "zh-Hant": "天衛十二",
       ja: "ポーシャ",
@@ -1270,6 +1360,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "proteus",
     names: {
       en: "Proteus",
+      de: "Proteus",
       "zh-Hans": "海卫八",
       "zh-Hant": "海衛八",
       ja: "プロテウス",
@@ -1284,6 +1375,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "puck",
     names: {
       en: "Puck",
+      de: "Puck",
       "zh-Hans": "天卫十五",
       "zh-Hant": "天衛十五",
       ja: "パック",
@@ -1298,6 +1390,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "regulus",
     names: {
       en: "Regulus",
+      de: "Regulus",
       "zh-Hans": "轩辕十四",
       "zh-Hant": "軒轅十四",
       ja: "レグルス",
@@ -1312,6 +1405,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "rosalind",
     names: {
       en: "Rosalind",
+      de: "Rosalind",
       "zh-Hans": "天卫十三",
       "zh-Hant": "天衛十三",
       ja: "ロザリンド",
@@ -1326,6 +1420,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "spica",
     names: {
       en: "Spica",
+      de: "Spica",
       "zh-Hans": "角宿一",
       "zh-Hant": "角宿一",
       ja: "スピカ",
@@ -1340,6 +1435,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "sycorax",
     names: {
       en: "Sycorax",
+      de: "Sycorax",
       "zh-Hans": "天卫十七",
       "zh-Hant": "天衛十七",
       ja: "シコラクス",
@@ -1354,6 +1450,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "telesto",
     names: {
       en: "Telesto",
+      de: "Telesto",
       "zh-Hans": "土卫十三",
       "zh-Hant": "土衛十三",
       ja: "テレスト",
@@ -1368,6 +1465,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "thebe",
     names: {
       en: "Thebe",
+      de: "Thebe",
       "zh-Hans": "木卫十四",
       "zh-Hant": "木衛十四",
       ja: "テーベ",
@@ -1382,6 +1480,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "umbriel",
     names: {
       en: "Umbriel",
+      de: "Umbriel",
       "zh-Hans": "天卫二",
       "zh-Hant": "天衛二",
       ja: "ウンブリエル",
@@ -1396,6 +1495,7 @@ export const CELESTIAL_WORKSPACE_NAMES = [
     slugBase: "whirlpool-galaxy",
     names: {
       en: "Whirlpool Galaxy",
+      de: "Whirlpoolgalaxie",
       "zh-Hans": "涡状星系",
       "zh-Hant": "渦狀星系",
       ja: "子持ち銀河",
