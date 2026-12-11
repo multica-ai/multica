@@ -21,7 +21,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 
 | ツール | 検出コマンド | セッション再開 | Multica による MCP 管理 | Multica でのモデル選択 | スキルの注入先 |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -143,7 +143,9 @@ Claude Code および組み込みの Qoder CLI ランタイムでは、ローカ
 
 ## MCP 設定
 
-Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
+Amp、Factory Droid、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
+
+Multica で MCP を管理する場合、Antigravity はセッションの開始時と再開時に ACP 経由で stdio と Streamable HTTP のサーバーを受け取ります。agy 1.5.25 で検証済みです。従来の SSE サーバーは読み込まず、警告ログを出力します。MCP 設定が保存されていない実行では、従来どおり Antigravity の print モードを使います。ACP セッションではエージェントの `--settings` に `agentMode` を指定できます。それ以外の設定を指定すると起動時にエラーになります。
 
 Pi への管理 MCP 設定の引き渡しには Pi 0.99.0 以降が必要です。それより古い Pi でも、MCP 設定のないエージェントは引き続き実行できます。
 

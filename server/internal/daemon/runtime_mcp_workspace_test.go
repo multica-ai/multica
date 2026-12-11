@@ -104,3 +104,36 @@ func TestWorkspaceResolveWithNoBindingsKeepsOnlyRuntimeServers(t *testing.T) {
 		t.Fatalf("effective set = %v, want the native path (no managed document)", servers)
 	}
 }
+
+func TestWorkspaceResolveThenRuntimeMergeAntigravityPrecedence(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	config := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(`{"mcpServers":{
+		"local":{"serverUrl":"https://local.example/mcp"},
+		"shared":{"serverUrl":"https://local-shared.example/mcp"},
+		"private":{"command":"local-command"}
+	}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	servers := effectiveServerNames(t, "antigravity", []handler.WorkspaceMcpBinding{
+		{Name: "shared", Config: json.RawMessage(`{"type":"http","url":"https://workspace.example/mcp"}`)},
+		{Name: "private", Config: json.RawMessage(`{"command":"workspace-command"}`)},
+	}, `{"mcpServers":{"private":{"command":"agent-command"}}}`)
+	if len(servers) != 3 {
+		t.Fatalf("effective config = %#v", servers)
+	}
+	for _, want := range []struct{ name, key, value string }{
+		{"local", "url", "https://local.example/mcp"},
+		{"shared", "url", "https://workspace.example/mcp"},
+		{"private", "command", "agent-command"},
+	} {
+		if entry, ok := servers[want.name].(map[string]any); !ok || entry[want.key] != want.value {
+			t.Errorf("effective %s = %#v, want %s = %q", want.name, servers[want.name], want.key, want.value)
+		}
+	}
+}

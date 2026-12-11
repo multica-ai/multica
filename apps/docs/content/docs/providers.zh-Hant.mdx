@@ -21,7 +21,7 @@ Multica 支援 31 款 AI 程式設計工具。它不替代你在用的工具：�
 
 | 工具 | 檢測命令 | 會話恢復 | Multica 管理 MCP | 在 Multica 選模型 | Skill 注入位置 |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -145,7 +145,9 @@ Multica 儲存工具返回的會話標識。下次在同一任務中繼續工作
 
 ## MCP 配置
 
-Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code 和 ZeroClaw 暫不讀取 AI 代理中的 MCP 配置，建立 AI 代理時不顯示這一項。
+Amp、Factory Droid、GitHub Copilot CLI、DevEco Code、Muse Code 和 ZeroClaw 暫不讀取 AI 代理中的 MCP 配置，建立 AI 代理時不顯示這一項。
+
+使用 Multica 管理的 MCP 時，Antigravity 在建立或續接工作階段時透過 ACP 接收 stdio 與 Streamable HTTP 伺服器。此行為已在 agy 1.5.25 驗證。Multica 會略過舊版 SSE 伺服器並記錄警告。未儲存 MCP 設定的執行繼續使用 Antigravity 原生的 print 模式。ACP 工作階段中，AI 代理的 `--settings` 支援 `agentMode`。指定其他設定會在啟動時報錯。
 
 向 Pi 下發受管 MCP 配置需要 Pi 0.99.0 或更高版本。舊版 Pi 仍可執行未配置 MCP 的 AI 代理。
 

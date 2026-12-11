@@ -1316,6 +1316,14 @@ func (c *hermesClient) request(ctx context.Context, method string, params any) (
 	return c.requestAndNotifySent(ctx, method, params, nil)
 }
 
+func (c *hermesClient) notify(method string, params any) error {
+	data, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+	if err != nil {
+		return err
+	}
+	return c.writeLine(append(data, '\n'))
+}
+
 // requestAndNotifySent runs afterWrite once the complete request has been
 // written to the provider. Callers that expose a concurrent operation tied to
 // that request use it to avoid advertising readiness before the provider has

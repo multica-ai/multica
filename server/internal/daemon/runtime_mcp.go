@@ -269,6 +269,8 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 
 	var path, key, format string
 	switch provider {
+	case "antigravity":
+		path, key, format = antigravityUserMcpConfigPath(home), "mcpServers", "json"
 	case "claude":
 		path, key, format = filepath.Join(home, ".claude.json"), "mcpServers", "json"
 	case "codearts":
@@ -338,7 +340,16 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 
 func normalizeRuntimeMcpEntry(provider string, value any) any {
 	entry, ok := value.(map[string]any)
-	if !ok || provider != "codex" {
+	if !ok {
+		return value
+	}
+	if provider == "antigravity" {
+		if url, ok := entry["serverUrl"].(string); ok && url != "" {
+			entry["url"] = url
+		}
+		return entry
+	}
+	if provider != "codex" {
 		return value
 	}
 	// Multica's canonical remote shape calls these `headers`; Codex stores
@@ -355,6 +366,10 @@ func normalizeRuntimeMcpEntry(provider string, value any) any {
 		}
 	}
 	return entry
+}
+
+func antigravityUserMcpConfigPath(home string) string {
+	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
 func loadClaudePluginMcpServerConfigs(home string) map[string]any {
@@ -398,6 +413,8 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 	var path, key, source string
 	var format string
 	switch provider {
+	case "antigravity":
+		path, key, source, format = antigravityUserMcpConfigPath(home), "mcpServers", "User config", "json"
 	case "claude":
 		path, key, source, format = filepath.Join(home, ".claude.json"), "mcpServers", "User config", "json"
 	case "codearts":
@@ -695,6 +712,9 @@ func runtimeMcpTransport(entry map[string]any) string {
 		return "stdio"
 	}
 	if _, ok := entry["url"]; ok {
+		return "http"
+	}
+	if _, ok := entry["serverUrl"]; ok {
 		return "http"
 	}
 	return "unknown"
