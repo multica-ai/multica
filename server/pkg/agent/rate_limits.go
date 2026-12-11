@@ -11,7 +11,9 @@ import (
 // RateLimitSnapshot is the subscription rate-limit state an agent CLI last
 // reported for the account it runs under: how much of each limit window is
 // used and when it resets. Backends observe it passively from the events the
-// CLI already emits while a task runs; nothing here calls the provider.
+// CLI already emits while a task runs, or, for a CLI that only answers when
+// asked, from its own usage command after the run (see
+// ReadAntigravityRateLimits); nothing here calls the provider.
 type RateLimitSnapshot struct {
 	// PlanType is the provider's plan identifier when it reports one (Codex:
 	// "plus", "pro", ...). Empty when unknown.
@@ -53,6 +55,12 @@ const (
 	RateLimitWindowWeeklyOpus   = "weekly_opus"
 	RateLimitWindowWeeklySonnet = "weekly_sonnet"
 	RateLimitWindowOther        = "other"
+	// Antigravity meters two model pools separately, each with its own 5-hour
+	// and weekly window: Gemini models, and the third-party models it offers.
+	RateLimitWindowSessionGemini     = "session_gemini"
+	RateLimitWindowWeeklyGemini      = "weekly_gemini"
+	RateLimitWindowSessionThirdParty = "session_third_party"
+	RateLimitWindowWeeklyThirdParty  = "weekly_third_party"
 )
 
 // Rate-limit statuses.

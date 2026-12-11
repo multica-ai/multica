@@ -15,8 +15,8 @@ import (
 
 // Runtime rate limits (MUL-9427). While a task runs, the daemon forwards the
 // subscription rate-limit state the agent CLI reports for its account (Claude
-// Code's 5-hour / weekly windows, Codex's primary / secondary windows) and the
-// server keeps the newest snapshot per runtime. Members who may read the
+// Code's 5-hour / weekly windows, Codex's primary / secondary windows,
+// Antigravity's 5-hour / weekly windows per model pool) and the server keeps the newest snapshot per runtime. Members who may read the
 // runtime see it on the runtime pages.
 
 const (
@@ -37,6 +37,11 @@ var rateLimitWindowKinds = map[string]bool{
 	"weekly_opus":   true,
 	"weekly_sonnet": true,
 	"other":         true,
+	// Antigravity's two model pools.
+	"session_gemini":      true,
+	"weekly_gemini":       true,
+	"session_third_party": true,
+	"weekly_third_party":  true,
 }
 
 var rateLimitStatuses = map[string]bool{
