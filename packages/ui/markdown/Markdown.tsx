@@ -323,13 +323,28 @@ function createComponents(
     // Rich paragraph spacing
     p: ({ children }) => <p className="my-3 leading-relaxed">{children}</p>,
     // Styled lists
-    ul: ({ children }) => (
-      <ul className="my-3 space-y-1.5 ps-4 pe-2 list-disc marker:text-muted-foreground">
-        {children}
-      </ul>
-    ),
+    ul: ({ className, children }) => {
+      const isTaskList = className?.split(/\s+/).includes('contains-task-list')
+      return (
+        <ul
+          className={cn(
+            'my-3 space-y-1.5 pe-2',
+            isTaskList ? 'contains-task-list list-none ps-0' : 'ps-4 list-disc marker:text-muted-foreground',
+          )}
+        >
+          {children}
+        </ul>
+      )
+    },
     ol: ({ children }) => <ol className="my-3 space-y-1.5 pl-6 list-decimal">{children}</ol>,
-    li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+    li: ({ className, children }) => {
+      const isTaskItem = className?.split(/\s+/).includes('task-list-item')
+      return (
+        <li className={cn('leading-relaxed', isTaskItem && 'task-list-item [&>.contains-task-list]:ps-6 [&>.contains-task-list]:my-1.5')}>
+          {children}
+        </li>
+      )
+    },
     // Beautiful tables
     table: ({ children }) => (
       <div className="my-4 overflow-x-auto rounded-md border">
@@ -363,7 +378,7 @@ function createComponents(
             readOnly
             tabIndex={-1}
             aria-hidden
-            className="pointer-events-none mr-2 inline-flex align-text-bottom"
+            className="pointer-events-none mr-2 inline-flex align-[-0.18em]"
           />
         )
       }
