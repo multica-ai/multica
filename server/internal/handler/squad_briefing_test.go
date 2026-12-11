@@ -368,9 +368,8 @@ func TestBuildSquadLeaderBriefing_MentionsRoundTrip(t *testing.T) {
 // returns the agent block of the response. Fails the test on non-200.
 func claimAndDecodeAgent(t *testing.T, runtimeID string) *TaskAgentData {
 	t.Helper()
-	// The shared TestMain runtime heartbeats only at suite start, and claims
-	// skip runtimes unseen for RuntimeClaimFreshnessSeconds (150s). This file
-	// runs late enough to cross that on a slow -race runner, so refresh first.
+	// Claims require an online runtime, and other tests may leave the shared
+	// TestMain runtime offline, so make sure it is online first.
 	if _, err := testPool.Exec(context.Background(),
 		`UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtimeID,
 	); err != nil {

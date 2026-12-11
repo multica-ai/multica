@@ -147,6 +147,36 @@ func BuildOnBehalfOfBlock(name, email string) string {
 	return b.String()
 }
 
+// BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
+// so commits and PRs follow the workspace's chosen identity model without
+// polluting the cached runtime brief prefix (MUL-10855).
+func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
+	if mode != "bot" {
+		return ""
+	}
+	safeAgent := sanitizeNameForBriefMarkdown(agentName)
+	if safeAgent == "" {
+		safeAgent = "Multica Agent"
+	}
+	var b strings.Builder
+	b.WriteString("## Managed Git Identity\n\n")
+	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
+	var parts []string
+	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
+	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: @%s", strings.TrimPrefix(login, "@")))
+	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
+	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
+	}
+	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
+		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
+	}
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	return b.String()
+}
+
 // writeWorkspaceContext emits the workspace-level system prompt configured
 // by the workspace owner. Trailing whitespace is stripped.
 func writeWorkspaceContext(b *strings.Builder, ctx TaskContextForEnv) {
@@ -325,7 +355,7 @@ func writeShellSafety(b *strings.Builder, kind taskKind) {
 	if kind == kindQuickCreate {
 		return
 	}
-	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
+	b.WriteString("Commits use the Git identity the checkout is configured with; keep it unless asked. A `## Managed Git Identity` block in the per-turn message overrides this rule. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
 	// refs/stash belongs to the shared repository cache, not to a worktree, so
 	// every agent checkout of one repo pushes and pops the same list (MUL-8989:
 	// a `git stash pop` applied another agent's edits).
@@ -485,6 +515,7 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Repositories\n\n")
 	b.WriteString("Available in this workspace — `multica repo checkout <url> [--ref <branch-or-sha>]` to fetch (creates a repository checkout on a dedicated branch).\n\n")
 	pinned := false
+	hasSparse := false
 	for _, repo := range ctx.Repos {
 		line := "- " + repo.URL
 		if repo.Description != "" {
@@ -499,7 +530,24 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 			pinned = true
 			line += fmt.Sprintf(" (starts from `%s`)", ref)
 		}
+		if len(repo.SparsePaths) > 0 {
+			quoted := make([]string, 0, len(repo.SparsePaths))
+			for _, p := range repo.SparsePaths {
+				if p = strings.TrimSpace(p); p != "" {
+					quoted = append(quoted, "`"+p+"`")
+				}
+			}
+			if len(quoted) > 0 {
+				hasSparse = true
+				line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
+			}
+		}
 		b.WriteString(line + "\n")
+	}
+	if hasSparse {
+		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
+		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
+		b.WriteString("`--no-sparse` only applies to a repository's first checkout in this task; re-running `multica repo checkout` on this task's branch keeps the checkout sparse.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull

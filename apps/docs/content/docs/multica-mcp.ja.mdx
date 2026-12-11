@@ -1,0 +1,116 @@
+---
+title: Multica MCP
+description: OAuth 2.1、厳選ツール、読み取り専用 Resources、呼び出し履歴を使って、外部の AI コーディングツールや任意の MCP クライアントを Multica ワークスペースに接続します。
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica は公開 **Streamable HTTP MCP サーバー** を提供しており、OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline、カスタム MCP クライアントなどの外部ツールからワークスペースの Issue、ドキュメント、プロジェクト、エージェント、スクワッドにアクセスできます。
+
+## エンドポイント URL
+
+ワークスペースの **設定 → Multica MCP** を開き、ワークスペース固定のエンドポイント URL をコピーします。
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` は接続を単一のワークスペースに固定します（推奨）。
+- `/mcp` はブラウザの認可画面でワークスペースを選択できます。
+- セルフホスト環境では `https://api.multica.ai` を公開 URL（`MULTICA_PUBLIC_URL` または単一ドメインの Web オリジン）に置き換えてください。
+
+## OAuth 2.1 で接続する（推奨）
+
+Multica は標準の MCP **OAuth 2.1**（RFC 9728 Protected Resource Metadata、RFC 8414 Authorization Server Metadata、RFC 7591 Dynamic Client Registration、PKCE `S256`、リフレッシュトークンローテーションおよび再利用検出）を実装しています。DCR では HTTPS、ループバック `http://127.0.0.1` / `localhost`、および RFC 8252 に準拠したカスタムネイティブスキームを受け付けます。初回接続時にブラウザで認可するだけで、静的キーを管理せずに接続できます。
+
+### 汎用 MCP JSON（OpenCode、Windsurf、Cline、Cursor、カスタムクライアント）
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+追加後に Claude Code 内で `/mcp` を実行すると、ブラウザの認可画面が開きます。
+
+### Codex
+
+`~/.codex/config.toml` に追記します。
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor と Claude.ai
+
+- **Cursor**：**設定 → Multica MCP** の **Cursor に追加** をクリックするか、汎用 JSON を `mcp.json` に追加します。
+- **Claude.ai**：**Settings → Connectors → Add custom connector** にエンドポイント URL を貼り付けます。
+
+### ローカル CLI（stdio）
+
+すでに `multica login` 済みの環境では、stdio 対応クライアントから追加キーなしで接続できます。
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+## 静的トークンのフォールバック（ヘッドレス・スクリプト向け）
+
+CI やスクリプトなどブラウザ認可が使えない環境では、**設定 → Multica MCP** の静的トークンセクションを展開し、ワークスペース限定の `mcp:read`（読み取り専用）または `mcp:read` + `mcp:write`（読み書き）の `mul_` トークンを発行できます。このトークンは一般の REST API や他ワークスペースにはアクセスできません。
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+静的 MCP トークンは発行時に一度だけ表示されます。リポジトリやログに含めないでください。漏洩の恐れがある場合は、すぐに **設定 → Multica MCP** から切断してください。
+</Callout>
+
+## ツールと読み取り専用 MCP Resources
+
+### 13 個の厳選ツール
+
+読み取りツール（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`。
+
+書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+
+すべての呼び出しでワークスペース権限、非公開プロジェクト・ドキュメントの ACL、マシン認証ガードが適用されます。読み取り専用権限では書き込みツールは一覧から除外され、呼び出しも拒否されます。
+
+### 読み取り専用 MCP Resources
+
+`@` メンションやリソース参照に対応したクライアントは、`resources/templates/list`、`resources/list`（直近のアクティブ 20 件）、`resources/read` 経由で Markdown として参照できます。
+
+- `multica://w/{slug}/issues/{identifier}` — Issue のメタデータ、本文、ピン留めコメント、最近の議論要約
+- `multica://w/{slug}/docs/{id}` — ドキュメントのメタデータと Markdown 本文
+- `multica://w/{slug}/projects/{id}` — プロジェクト概要、関連ドキュメント、アクティブな Issue
+
+## 接続済みクライアントとログ
+
+- **接続済みクライアント**：**設定 → Multica MCP → 接続** で OAuth 2.1 の認可と静的トークンを一元管理できます。**接続解除** を押すと即座にすべてのアクセストークン・リフレッシュトークンが無効化されます。
+- **ログ**：**設定 → Multica MCP → ログ** で直近 30 日間の外部 MCP ツール呼び出しとリソース読み取りを確認できます。すべてのメンバーが自分の呼び出しを **すべて**・**書き込み**・**失敗**（拒否とエラーを含む）やクライアントで絞り込めます。**Owner** と **Admin** はさらに **自分** と **ワークスペース全体** の範囲を切り替えられます。行をクリックすると診断メタデータと短い要約（タイトルやコメント抜粋など）を確認できますが、リクエスト・レスポンスの完全な本文や認証情報は保存されません。`add_comment` で投稿されたコメントにはタイムライン上に `via MCP`（または `via MCP · <client>`）バッジが表示され、投稿者本人（ゲストを除く）はクリックして該当ログへ直接移動できます。
+
+## 次のステップ
+
+- [認証とトークン](/auth-tokens) — セッション、PAT、マシン認証の仕組み。
+- [CLI の使い方](/cli) — ローカルログインと `multica mcp` の使い方。
+- [セキュリティモデル](/security-model) — ワークスペース境界と権限制御。

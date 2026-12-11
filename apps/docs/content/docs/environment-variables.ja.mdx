@@ -315,14 +315,20 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | `false` または `0` でクリーンアップ全体を止める |
 | `MULTICA_GC_INTERVAL` | `2h` | クリーンアップの間隔。デーモン起動の約 30 秒後に最初の 1 回を実行 |
-| `MULTICA_GC_TTL` | `24h` | タスクが `done` または `closed` カテゴリに入ってから、またはチャットセッションがアーカイブされてから、実行ディレクトリを削除するまでの時間 |
+| `MULTICA_GC_TTL` | `24h` | タスクが `done` または `closed` カテゴリに入ってから、チャットセッションがアーカイブされてから、または未完了タスクのクリーンなブランチがリモートのデフォルトブランチにマージされてから、実行ディレクトリを削除するまでの時間 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 実行完了後、管理対象のタスクディレクトリを削除するまでの時間。ローカルディレクトリ実行は `codex-home` のみ削除し、daemon ログ、出力、外部のセッションを保持。ローカル履歴を持つ home は保持。`0` で無効 |
+| `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未完了タスクの変更なし・読み取り専用 `workdir/<repo>` チェックアウトを回収するまでの時間（`logs/` と `output/` は保持）。`0` で無効 |
+| `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | アクティブなチャットセッションのクリーンでプッシュ済みの `workdir/<repo>` チェックアウトを回収するまでの待機時間（メタデータと履歴は保持）。`0` で保持 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 持ち主が見つからないディレクトリを、変更がないまま何時間経ったら削除するか |
-| `MULTICA_GC_ARTIFACT_TTL` | `12h` | 実行終了からデーモンが再生成できる内容を削除するまでの時間。次の行のパターンは、まだ閉じていないタスクと、管理対象の作業ディレクトリを使う未アーカイブのチャットに適用される。デーモンが管理する Codex キャッシュにも同じ時間が適用される。`0` でこれらのキャッシュを保持する |
-| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | 再生成できるとみなすディレクトリ名（カンマ区切り）。設定するとデフォルトの一覧を**置き換える**ため、デフォルトも残したいなら一緒に書く。`/` や `\` を含む項目は無視される |
+| `MULTICA_GC_ARTIFACT_TTL` | `12h` | 実行終了からデーモンが再生成できる内容を削除するまでの時間。次の行のパターンは、未完了タスクおよび管理対象の作業ディレクトリを使う未アーカイブチャットの `workdir/` 配下に適用される。デーモンが管理する Codex キャッシュにも同じ時間が適用される。`0` でこれらのキャッシュを保持する |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | `workdir/` 配下で再生成できるとみなすディレクトリ名（カンマ区切り）。Git 追跡ファイル・ネストした Git リポジトリ・リンクは保護され、`dist`/`build`/`out`/`target`/`venv`/`coverage` は Git チェックアウト内で `.gitignore` の一致も必須。設定するとデフォルト一覧を**置き換える**。`/` や `\` を含む項目は無視される |
+| `MULTICA_GC_MAX_BYTES` | `50GiB` | ワークスペースルートのソフトディスク上限（バイト数または `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超過時は安全な優先順（終了済みディレクトリ → ビルド成果物 → クリーンな未変更/マージ済みチェックアウト → クリーンなプッシュ済みチェックアウト）で古い順に削除。`0` で無効 |
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
-| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、リポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
+| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
+| `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |
+| `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新規ベアリポジトリキャッシュで `--filter=blob:none` の部分クローンを使うか（リモート非対応時はフルクローンへ自動フォールバック） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | 使われていない Codex セッション記録を削除するまでの時間。`0` で削除しない |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 対応する Multica タスクディレクトリが存在しなくなった Claude Code の孤立プロジェクト記録（`~/.claude/projects/` または `$CLAUDE_CONFIG_DIR/projects/`）を削除するまでの未使用時間。`0` で削除しない |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | 使われていない Hermes セッション記録を削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 使われていない Hermes メモリを削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない |
@@ -442,6 +448,7 @@ multica config show
 | `disable_auto_update` | 環境に従う | `true` で自動更新を無効化。`false` はローカルの上書きをクリアし、環境変数またはデフォルトに戻します |
 | `auto_update_check_interval` | `6h` | 更新チェックの間隔 |
 | `disable_auto_reload` | 環境に従う | `true` でディスク上の置き換えへの追従を停止。`false` はローカルの上書きをクリア。`disable_auto_update` とは別に解決されます |
+| `disable_tls_mlkem` | `false` | `true` で TLS ハンドシェイクにポスト量子鍵共有を含めない。大きなハンドシェイクを破棄するネットワーク向け。[トラブルシューティング](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout)を参照。`tlsmlkem` を設定した `GODEBUG` が優先されます |
 | `daemon_log_max_size_mb` | `20` | `daemon.log` をローテーションするサイズ（MB）。[デーモンのログ](#daemon-logs)を参照 |
 | `daemon_log_max_backups` | `5` | 残すローテーション済みファイルの最大数 |
 | `daemon_log_max_age_days` | `30` | ローテーション済みファイルを残す日数 |

@@ -50,7 +50,7 @@ O Desktop salva as abas por espaço de trabalho. Por exemplo, se você abrir tr�
 
 <DesktopTabsDemo />
 
-Um mesmo recurso abre apenas uma vez no espaço de trabalho atual. As abas podem ser reordenadas, fixadas e fechadas, e cada uma mantém seu próprio histórico de avançar/voltar e posição de rolagem. Abas fixadas ficam na extremidade esquerda e não têm botão de fechar; desfixe uma aba para fechá-la. Abrir outra página a partir de uma aba fixada abre uma nova aba, e a aba fixada permanece onde está. Clicar ou colar um link do aplicativo desta implantação abre o link diretamente em uma aba, em vez de saltar para o navegador.
+Um mesmo recurso abre apenas uma vez no espaço de trabalho atual. As abas podem ser reordenadas, fixadas e fechadas, e cada uma mantém seu próprio histórico de avançar/voltar e posição de rolagem. Abas fixadas ficam na extremidade esquerda e não têm botão de fechar; desfixe uma aba para fechá-la. Abrir outra página a partir de uma aba fixada abre uma nova aba, e a aba fixada permanece onde está. Clicar ou colar um link do aplicativo desta implantação abre o link diretamente em uma aba, em vez de saltar para o navegador. Use `⌘T` (`Ctrl+T`) para abrir uma nova aba, `⇧⌘T` (`Ctrl+Shift+T`) para reabrir a última aba fechada no espaço de trabalho atual e `⇧⌘N` (`Ctrl+Shift+N`) para abrir uma nova janela do espaço; o menu nativo do aplicativo reúne essas ações junto com navegação, configurações, atualizações e o monitor do daemon local.
 
 Alternar entre Quadro, Lista, Tabela, Raias e Gantt em uma aba também preserva a posição de rolagem mais recente de cada visualização, incluindo a posição horizontal do quadro e a rolagem dentro das colunas.
 
@@ -87,6 +87,12 @@ Após o login, o Desktop cria um perfil dedicado da CLI para o serviço do Multi
 Ele nunca lê nem sobrescreve o perfil padrão que você usa no terminal. Se você também iniciar outro daemon manualmente, o Multica exibirá ambos como runtimes separados.
 
 Você pode conferir o status e os logs do runtime nas configurações do Desktop. Se uma ferramenta não for detectada, confirme primeiro se ela roda em um terminal comum e está conectada, depois reinicie o daemon do Desktop.
+
+O Desktop também exibe um ícone do daemon local na barra de menus do macOS e na bandeja do sistema no Windows e no Linux. No macOS, a contagem de tarefas ativas ao lado do ícone vem desativada por padrão e pode ser ativada em **Configurações → Daemon**; clicar no ícone abre um menu nativo do macOS com detalhes das tarefas ativas (identificador, título, agente, runtime e abertura direta), submenu **Execuções recentes**, atalhos rápidos (Abrir Multica, Nova issue, Caixa de entrada não lida, Nova janela do espaço), acesso direto aos logs em tempo real e configurações, além dos controles para iniciar, reiniciar ou parar com confirmação nativa enquanto há tarefas ativas. No Windows e no Linux, clicar no ícone traz o Multica para frente e clicar com o botão direito abre o menu com tarefas ativas e controles do daemon local (respeitando daemons gerenciados externamente, como no WSL2).
+
+### Armazenamento local
+
+Abra **Configurações → Armazenamento** para inspecionar o espaço em disco usado pelos workspaces locais neste dispositivo e o limite de limpeza automática. A ação de liberar espaço pré-visualiza e limpa com segurança caches concluídos e diretórios ociosos sem afetar execuções ativas nem alterações não salvas. Na lista de diretórios locais, alterne entre **Tudo** e **Limpável**, identifique pastas com alterações não salvas ou commits não enviados, abra uma pasta no gerenciador de arquivos ou exclua um diretório individualmente (com aviso extra de confirmação antes de remover alterações não salvas ou não enviadas). Quando o daemon local está parado, o painel continua exibindo o uso em modo somente leitura e pede para iniciar o daemon antes de limpar.
 
 ## Atualizando o Desktop
 

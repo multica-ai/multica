@@ -578,7 +578,7 @@ describe("IssueSurface — table pagination ownership", () => {
     fireEvent.click(checkboxes[1]!);
 
     await waitFor(() => {
-      expect(container.querySelector(".fixed.bottom-6")).not.toBeNull();
+      expect(container.querySelector(".absolute.bottom-6")).not.toBeNull();
     });
   });
 
@@ -732,14 +732,14 @@ describe("IssueSurface — table pagination ownership", () => {
     await screen.findByText("Selected issue in collapsed group");
     fireEvent.click(screen.getAllByRole("checkbox")[1]!);
     await waitFor(() => {
-      expect(container.querySelector(".fixed.bottom-6")).not.toBeNull();
+      expect(container.querySelector(".absolute.bottom-6")).not.toBeNull();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "translated1" }));
     await waitFor(() => {
       expect(screen.queryByText("Selected issue in collapsed group")).toBeNull();
     });
-    expect(container.querySelector(".fixed.bottom-6")).not.toBeNull();
+    expect(container.querySelector(".absolute.bottom-6")).not.toBeNull();
   });
 });
 

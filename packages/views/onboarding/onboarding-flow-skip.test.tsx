@@ -11,9 +11,13 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enOnboarding from "../locales/en/onboarding.json";
 import enWorkspace from "../locales/en/workspace.json";
+import ruCommon from "../locales/ru/common.json";
+import ruOnboarding from "../locales/ru/onboarding.json";
+import ruWorkspace from "../locales/ru/workspace.json";
 
 const TEST_RESOURCES = {
   en: { common: enCommon, onboarding: enOnboarding, workspace: enWorkspace },
+  ru: { common: ruCommon, onboarding: ruOnboarding, workspace: ruWorkspace },
 };
 
 const { mockCreateIssue, mockCompleteOnboarding, mockToastError } = vi.hoisted(
@@ -88,10 +92,10 @@ vi.mock("./steps/step-runtime-connect", () => ({
 
 import { OnboardingFlow } from "./onboarding-flow";
 
-function renderAtRuntimeStep() {
+function renderAtRuntimeStep(locale: "en" | "ru" = "en") {
   const onComplete = vi.fn();
   render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <I18nProvider locale={locale} resources={TEST_RESOURCES}>
       <OnboardingFlow
         mode="new_workspace"
         onCancel={vi.fn()}
@@ -127,6 +131,25 @@ beforeEach(() => {
 });
 
 describe("OnboardingFlow — skipping runtime setup", () => {
+  it("creates the first-run guide in the active Russian interface language", async () => {
+    mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide", identifier: "NEW-2" });
+    mockCompleteOnboarding.mockResolvedValueOnce(undefined);
+    const { onComplete, skip } = renderAtRuntimeStep("ru");
+
+    fireEvent.click(skip);
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalled());
+    expect(mockCreateIssue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Подключите среду выполнения, чтобы начать работу с Mika",
+        description: expect.stringContaining("Добро пожаловать в Multica."),
+        assignee_type: "member",
+        assignee_id: "u-1",
+      }),
+      "new-ws",
+    );
+  });
+
   it("creates the guide issue in the new workspace, then opens it", async () => {
     mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide", identifier: "NEW-2" });
     mockCompleteOnboarding.mockResolvedValueOnce(undefined);

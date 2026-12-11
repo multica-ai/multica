@@ -337,6 +337,41 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
     });
     expect(malformed.issues[0]?.source_context).toBeUndefined();
   });
+
+  it("parses detail-only autopilot_origin and drops malformed payloads safely", () => {
+    const valid = ListIssuesResponseSchema.parse({
+      issues: [{
+        ...baseIssue,
+        autopilot_origin: {
+          autopilot_id: "ap-1",
+          autopilot_title: "PR risk patrol",
+          trigger_source: "webhook",
+          triggered_at: "2026-12-09T09:00:00Z",
+          webhook_event: "pull_request.opened",
+        },
+      }],
+      total: 1,
+    });
+    expect(valid.issues[0]?.autopilot_origin).toEqual({
+      autopilot_id: "ap-1",
+      autopilot_title: "PR risk patrol",
+      trigger_source: "webhook",
+      triggered_at: "2026-12-09T09:00:00Z",
+      webhook_event: "pull_request.opened",
+    });
+
+    const absent = ListIssuesResponseSchema.parse({
+      issues: [baseIssue],
+      total: 1,
+    });
+    expect("autopilot_origin" in (absent.issues[0] ?? {})).toBe(false);
+
+    const malformed = ListIssuesResponseSchema.parse({
+      issues: [{ ...baseIssue, autopilot_origin: { autopilot_id: 123 } }],
+      total: 1,
+    });
+    expect(malformed.issues[0]?.autopilot_origin).toBeUndefined();
+  });
   it("accepts null activity during backfill and rejects malformed activity", () => {
     const parsed = ListIssuesResponseSchema.parse({
       issues: [{ ...baseIssue, last_activity_at: null }],
@@ -2680,6 +2715,13 @@ describe("task usage credits", () => {
     });
     expect(parsed.usage).toHaveLength(1);
     expect(parsed.usage?.[0]?.credits_micros).toBeUndefined();
+  });
+
+  it("keeps string comment_thread_id and degrades malformed values to undefined", () => {
+    const valid = AgentTaskSchema.parse({ id: "run", comment_thread_id: "thread-1" });
+    expect(valid.comment_thread_id).toBe("thread-1");
+    const malformed = AgentTaskSchema.parse({ id: "run", comment_thread_id: 12345 });
+    expect(malformed.comment_thread_id).toBeUndefined();
   });
 });
 

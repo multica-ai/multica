@@ -142,7 +142,6 @@ func TestRuntimeAccessGatesQueuedTaskClaims(t *testing.T) {
 				AgentID:          fixture.agentID,
 				RuntimeID:        fixture.runtimeID,
 				PrepareLeaseSecs: 60,
-				RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 			})
 			if !tt.wantClaim {
 				if !errors.Is(err, pgx.ErrNoRows) {
@@ -199,7 +198,6 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				PrepareLeaseSecs:   60,
 				ClaimRecoverySecs:  30,
 				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-				RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			}
 			reclaimed, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, params)
 			if !tt.wantReclaim {
@@ -229,7 +227,6 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				PrepareLeaseSecs:   60,
 				ClaimRecoverySecs:  30,
 				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-				RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 				MaxTasks:           10,
 			})
 			if err != nil {

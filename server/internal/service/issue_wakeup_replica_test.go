@@ -107,8 +107,8 @@ func TestIssueWakeupDueScanFromLaggingReplicaDoesNotFireAgain(t *testing.T) {
 	if n := wakeupRuns(t, f, w); n != 1 {
 		t.Fatalf("runs after the primary pass = %d, want 1", n)
 	}
-	var nextFireAt, touchedBefore time.Time
-	f.QueryRow(t, "SELECT next_fire_at, updated_at FROM issue_wakeup WHERE id=$1", w.ID).Scan(&nextFireAt, &touchedBefore)
+	var nextFireAt time.Time
+	f.QueryRow(t, "SELECT next_fire_at FROM issue_wakeup WHERE id=$1", w.ID).Scan(&nextFireAt)
 	if !nextFireAt.After(time.Now()) {
 		t.Fatalf("next_fire_at = %v after firing, want a future time", nextFireAt)
 	}
@@ -118,15 +118,17 @@ func TestIssueWakeupDueScanFromLaggingReplicaDoesNotFireAgain(t *testing.T) {
 	}
 
 	s.Tasks.ReadSelector = dbreader.New(s.Tasks.Queries, replica, nil)
-	if err := s.TickWorkspaces(ctx, w.WorkspaceID); err != nil {
+	nominated := false
+	if err := s.tickWith(ctx, []pgtype.UUID{w.WorkspaceID}, tickLimits{beforeDispatch: func(candidate db.IssueWakeup) {
+		if candidate.ID == w.ID {
+			nominated = true
+		}
+	}}); err != nil {
 		t.Fatalf("lagging-replica tick: %v", err)
 	}
-	// The scan-order touch runs after dispatch, so a newer updated_at shows the
-	// stale nomination reached dispatch.
-	var touchedAfter time.Time
-	f.QueryRow(t, "SELECT updated_at FROM issue_wakeup WHERE id=$1", w.ID).Scan(&touchedAfter)
-	if !touchedAfter.After(touchedBefore) {
-		t.Fatalf("updated_at = %v, want later than %v: the lagging replica did not nominate the rule", touchedAfter, touchedBefore)
+	// Scan ordering is best-effort; observe nomination independently of its write.
+	if !nominated {
+		t.Fatal("lagging replica did not nominate the rule")
 	}
 	if n := wakeupRuns(t, f, w); n != 1 {
 		t.Fatalf("runs after the lagging-replica pass = %d, want 1", n)

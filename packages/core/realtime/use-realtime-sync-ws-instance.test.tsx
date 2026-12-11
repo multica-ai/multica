@@ -1,17 +1,22 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider, QueryObserver, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, useQuery, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { WSClient } from "../api/ws-client";
+import { replayRealtimeEvent } from "../api/realtime-observer";
+import { projectResourceKeys, projectResourcesOptions } from "../projects/resource-queries";
+import type { ProjectResource } from "../types/project";
+import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
+import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
+import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -232,7 +237,67 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(projectsKey)?.isInvalidated).toBe(false);
   });
 
-  it.each(["project:created", "project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
+  it("shows resources added by another client while the project stays open", async () => {
+    const ws = createMockWs();
+    const rows: ProjectResource[] = [];
+    const listProjectResources = vi.fn(async () => ({ resources: [...rows], total: rows.length }));
+    setApiInstance({ listProjectResources } as unknown as ApiClient);
+    const otherProject = projectResourceKeys.list("ws-1", "other-project");
+    qc.setQueryData(otherProject, { resources: [], total: 0 });
+
+    const { result } = renderHook(() => {
+      useRealtimeSync(ws, stores);
+      return useQuery({ ...projectResourcesOptions("ws-1", "project-1"), staleTime: Infinity });
+    }, { wrapper: createWrapper(qc) });
+    await waitFor(() => expect(result.current.data).toEqual([]));
+
+    act(() => {
+      for (const id of ["repo-a", "repo-b", "repo-c"]) {
+        const resource: ProjectResource = {
+          id, label: id, project_id: "project-1", workspace_id: "ws-1",
+          resource_type: "github_repo", resource_ref: { url: `https://example.org/org/${id}.git` },
+          position: rows.length, created_at: "2026-01-01T00:00:00Z", created_by: null,
+        };
+        rows.push(resource);
+        replayRealtimeEvent({
+          type: "project_resource:created",
+          actor_id: "u1", actor_type: "member",
+          payload: { project_id: resource.project_id, resource },
+        });
+      }
+    });
+
+    await waitFor(() => expect(result.current.data).toEqual(rows), { timeout: 3_000 });
+    expect(listProjectResources.mock.calls).toHaveLength(2);
+    expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    { type: "project_resource:updated", payload: { project_id: "project-1", resource: { id: "repo-a" } } },
+    { type: "project_resource:deleted", payload: { project_id: "project-1", resource_id: "repo-a" } },
+  ] as const)("refreshes only that project's resources after $type from another client", async ({ type, payload }) => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      const project = projectResourceKeys.list("ws-1", "project-1");
+      const otherProject = projectResourceKeys.list("ws-1", "other-project");
+      qc.setQueryData(project, { resources: [], total: 0 });
+      qc.setQueryData(otherProject, { resources: [], total: 0 });
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const handler = vi.mocked(ws.on).mock.calls.find(([name]) => name === type)?.[1];
+      expect(handler).toBeDefined();
+
+      handler!(payload);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+      expect(qc.getQueryState(project)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["project:created","project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
     vi.useFakeTimers();
     try {
       const ws = createMockWs();
@@ -677,7 +742,8 @@ describe("useRealtimeSync — comment folded into a queued run", () => {
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
     qc.setQueryData(issueKeys.tasks("issue-1"), []);
     qc.setQueryData(issueKeys.tasks("unrelated-issue"), []);
-    qc.setQueryData(issueKeys.subtreeTasks("parent"), []);
+    qc.setQueryData(issueKeys.subtreeTasks("parent"), [{ id: "task-1" }]);
+    qc.setQueryData(issueKeys.subtreeTasks("unrelated-parent"), [{ id: "other-task" }]);
 
     onAny({
       type: "task:coalesced",
@@ -688,6 +754,7 @@ describe("useRealtimeSync — comment folded into a queued run", () => {
     expect(qc.getQueryState(issueKeys.tasks("issue-1"))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(issueKeys.tasks("unrelated-issue"))?.isInvalidated).toBe(false);
     expect(qc.getQueryState(issueKeys.subtreeTasks("parent"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(issueKeys.subtreeTasks("unrelated-parent"))?.isInvalidated).toBe(false);
   });
 });
 
@@ -710,6 +777,20 @@ describe("useRealtimeSync — live usage", () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it("refreshes only the reporting run's transcript usage", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    qc.setQueryData(taskUsageKeys.detail("ws-1", "task-1"), []);
+    qc.setQueryData(taskUsageKeys.detail("ws-1", "task-2"), []);
+
+    onAny({ type: "task:usage", payload: { task_id: "task-1" } });
+
+    expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-1"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-2"))?.isInvalidated).toBe(false);
   });
 
   it("leaves working-agent membership and lifecycle aggregates alone", async () => {
@@ -1326,6 +1407,109 @@ describe("deliverable inventory freshness", () => {
     const listener = vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1];
     act(() => listener?.({ comment: { issue_id: "affected" }, issue_id: "affected" } as never));
     expect(qc.getQueryState(issueKeys.attachments("affected"))?.isInvalidated).toBe(false);
+    qc.clear();
+  });
+});
+
+describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
+  it("invalidates issue-wakeup-summaries on wakeup activity, issue_unread:changed, and terminal issue task events", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = (event: string) =>
+      vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const isStale = () => qc.getQueryState(key)?.isInvalidated;
+
+    qc.setQueryData(key, []);
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect(isStale()).toBe(false);
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } }));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.setQueryData(key, []);
+    act(() => handler("issue_unread:changed")({ workspace_id: "ws-1" }));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.setQueryData(key, []);
+    act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.clear();
+  });
+});
+
+describe("useRealtimeSync — per-issue wakeup freshness", () => {
+  const setup = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = (event: string) =>
+      vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const keys = (issueId: string) => [
+      issueWakeupsOptions("ws-1", issueId).queryKey,
+      issueSystemWakeupsOptions("ws-1", issueId).queryKey,
+    ];
+    const seed = (...issueIds: string[]) => {
+      for (const id of issueIds) for (const key of keys(id)) qc.setQueryData(key, []);
+    };
+    const stale = (key: QueryKey) => qc.getQueryState(key)?.isInvalidated;
+    return { qc, handler, onAny, keys, seed, stale };
+  };
+
+  it("refreshes only the affected issue's wakeups on wakeup activity", async () => {
+    const { qc, handler, keys, seed, stale } = setup();
+    seed("i-1", "i-2");
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect(keys("i-1").map(stale)).toEqual([false, false]);
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_disabled" } }));
+    await waitFor(() => expect(keys("i-1").map(stale)).toEqual([true, true]));
+    expect(keys("i-2").map(stale)).toEqual([false, false]);
+    qc.clear();
+  });
+
+  it("refreshes the issue's wakeups when one of its runs ends", async () => {
+    const { qc, onAny, keys, seed, stale } = setup();
+    seed("i-1");
+    act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
+    await waitFor(() => expect(keys("i-1").map(stale)).toEqual([true, true]));
+    qc.clear();
+  });
+
+  it("refreshes the parent's sub-issue rule when a sub-issue changes", async () => {
+    const { qc, handler, seed, stale } = setup();
+    const system = (id: string) => issueSystemWakeupsOptions("ws-1", id).queryKey;
+    const rules = (id: string) => issueWakeupsOptions("ws-1", id).queryKey;
+    seed("parent", "old-parent", "child");
+
+    act(() => handler("issue:updated")({ issue: { id: "child", parent_issue_id: "parent" }, title_changed: true }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect([system("parent"), system("child")].map(stale)).toEqual([false, false]);
+
+    act(() => handler("issue:updated")({ issue: { id: "child", parent_issue_id: "parent" }, status_changed: true }));
+    await waitFor(() => expect(stale(system("parent"))).toBe(true));
+    expect(stale(rules("parent"))).toBe(false);
+
+    seed("parent");
+    act(() =>
+      handler("issue:updated")({
+        issue: { id: "child", parent_issue_id: "parent" },
+        parent_changed: true,
+        prev_parent_issue_id: "old-parent",
+      }),
+    );
+    await waitFor(() => expect([system("parent"), system("old-parent")].map(stale)).toEqual([true, true]));
+
+    seed("parent");
+    act(() => handler("issue:created")({ issue: { id: "new-child", parent_issue_id: "parent" } }));
+    await waitFor(() => expect(stale(system("parent"))).toBe(true));
     qc.clear();
   });
 });

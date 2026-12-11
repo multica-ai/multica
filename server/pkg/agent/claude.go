@@ -728,6 +728,12 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 					trySend(ch, Message{Type: MessageThinking, Content: block.Thinking})
 				}
 			}
+		case "redacted_thinking":
+			// Anthropic emits this when thinking ran but the thinking text
+			// is withheld. It carries no model answer, so it is a silent
+			// block like an empty thinking event: leave understood true so
+			// a sibling or earlier text reply can still be the empty-result
+			// fallback (GH #11987).
 		case "tool_use":
 			toolUseCount++
 			var input map[string]any
@@ -1336,6 +1342,19 @@ func (s *claudeUsageSnapshot) appendedCostStateUsage() (map[string]TokenUsage, b
 // environment and task overrides as the backend's child process.
 func ClaudeConfigDir(extraEnv map[string]string, cwd string) (string, error) {
 	return claudeConfigDir(buildEnv(extraEnv), cwd)
+}
+
+// ClaudeConfigDirOverride returns the CLAUDE_CONFIG_DIR value the backend's
+// child process would see: the inherited environment layered with extraEnv,
+// using the same last-wins and Windows case-insensitive matching. An empty
+// value counts as unset, as in claudeConfigDir. The value is not resolved, so
+// callers without a working directory can tell a relative override apart.
+func ClaudeConfigDirOverride(extraEnv map[string]string) (string, bool) {
+	value, ok := lastAgentEnvValue(buildEnv(extraEnv), "CLAUDE_CONFIG_DIR")
+	if !ok || value == "" {
+		return "", false
+	}
+	return value, true
 }
 
 func claudeConfigDir(env []string, cwd string) (string, error) {

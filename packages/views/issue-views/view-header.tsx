@@ -68,11 +68,6 @@ import {
   myIssuesViewStore,
   type MyIssuesScope,
 } from "@multica/core/issues/stores/my-issues-view-store";
-import {
-  useIssuesScope,
-  useIssuesScopeStore,
-  type IssuesScope,
-} from "@multica/core/issues/stores/issues-scope-store";
 import { actorKindForViewVariant } from "@multica/core/issues/surface/scope";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import {
@@ -103,7 +98,6 @@ export type IssueViewHeaderBase =
   | { kind: "my" }
   | { kind: "project"; project: Project };
 
-const ASSIGNEE_TYPES: IssuesScope[] = ["all", "members", "agents"];
 const PROJECT_HIDDEN_FIELDS: NegatableFilterDimension[] = ["project"];
 const MY_RELATIONS: Exclude<MyIssuesScope, "agents">[] = ["assigned", "created", "all"];
 const MY_SAVE_VARIANT: Record<MyIssuesScope, NonNullable<CreateIssueViewRequest["scope_variant"]>> = {
@@ -168,16 +162,13 @@ export function IssueViewHeader({
     }
   }, [missing, setActive, t]);
 
-  const scopePage = base.kind === "project" ? (`project:${base.project.id}` as const) : "issues";
-  const assigneeType = useIssuesScope(scopePage);
-  const setAssigneeTypeForPage = useIssuesScopeStore((s) => s.setScope);
-  const setAssigneeType = (next: IssuesScope) => setAssigneeTypeForPage(scopePage, next);
   const myScope = useMyIssuesScope();
   const builtinLabel = useBuiltinViewLabel();
   const setMyScope = useStore(myIssuesViewStore, (s) => s.setScope);
 
   const storeApi = useViewStoreApi();
   const state = useViewStore((s) => s);
+  const assigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
   const dateFilter = useViewStore((s) => s.dateFilter);
   const setDateFilter = useViewStore((s) => s.setDateFilter);
   const agentRunningFilter = useViewStore((s) => s.agentRunningFilter);
@@ -232,18 +223,25 @@ export function IssueViewHeader({
   const renaming =
     !!activeView && renameTarget?.surface === "header" && renameTarget.viewId === activeView.id;
 
-  const scopeVariant: CreateIssueViewRequest["scope_variant"] = activeView
-    ? ((activeView.scope_variant ?? null) as CreateIssueViewRequest["scope_variant"])
-    : base.kind === "my"
-      ? MY_SAVE_VARIANT[myScope]
-      : assigneeType === "all"
+  const scopeVariant: CreateIssueViewRequest["scope_variant"] =
+    base.kind === "my"
+      ? activeView
+        ? ((activeView.scope_variant ?? null) as CreateIssueViewRequest["scope_variant"])
+        : MY_SAVE_VARIANT[myScope]
+      : assigneeTypeFilter === "all"
         ? null
-        : assigneeType;
+        : assigneeTypeFilter;
 
   const reset = () => {
     if (activeView) {
       const seed = issueViewSeedDefinition(activeView);
-      storeApi.setState({ ...seed.query, ...seed.display } as Partial<typeof state>);
+      storeApi.setState({
+        ...seed.query,
+        ...seed.display,
+        ...(base.kind !== "my"
+          ? { assigneeTypeFilter: actorKindForViewVariant(activeView.scope_variant) }
+          : {}),
+      } as Partial<typeof state>);
     } else {
       storeApi.getState().clearFilters();
     }
@@ -256,8 +254,6 @@ export function IssueViewHeader({
       renameIn: "header",
     });
 
-  const assigneeTypeLabel = (value: IssuesScope) =>
-    t(($) => $.save_view[value === "all" ? "variant_all" : value === "members" ? "variant_members" : "variant_agents"]);
   const myRelationLabel = (value: string) =>
     t(($) =>
       $.save_view[
@@ -271,34 +267,22 @@ export function IssueViewHeader({
       ],
     );
 
-  // The surface's scope axis heads the filter menu: who the issues are
-  // assigned to, or how they relate to me. A saved view fixes it, so there it
-  // is a read-only row.
+  // "My issues" keeps its own relation-to-me scope axis at the top of the
+  // filter menu (read-only inside a saved view). Workspace and project pages
+  // handle assignee type as a normal filter dimension inside IssueFilterMenu.
   let scopeSection: ReactNode = null;
-  let scopeCounts = false;
-  if (activeView) {
-    const variant = activeView.scope_variant;
-    const fixedScope =
-      base.kind === "my"
-        ? { label: t(($) => $.save_view.scope_label_my), value: myRelationLabel(variant ?? "any") }
-        : actorKindForViewVariant(variant) !== "all"
-          ? {
-              label: t(($) => $.save_view.scope_label_workspace),
-              value: assigneeTypeLabel(actorKindForViewVariant(variant)),
-            }
-          : null;
-    if (fixedScope) {
-      scopeCounts = base.kind !== "my";
+  if (base.kind === "my") {
+    if (activeView) {
       scopeSection = (
         <DropdownMenuItem disabled title={t(($) => $.views.set_by_view)}>
           <Users className="size-3.5" />
-          <span className="flex-1">{fixedScope.label}</span>
-          <span className="ml-3 text-caption font-medium text-muted-foreground">{fixedScope.value}</span>
+          <span className="flex-1">{t(($) => $.save_view.scope_label_my)}</span>
+          <span className="ml-3 text-caption font-medium text-muted-foreground">
+            {myRelationLabel(activeView.scope_variant ?? "any")}
+          </span>
         </DropdownMenuItem>
       );
-    }
-  } else if (base.kind === "my") {
-    if (myScope !== "agents") {
+    } else if (myScope !== "agents") {
       scopeSection = (
         <ScopeSub
           label={t(($) => $.save_view.scope_label_my)}
@@ -308,40 +292,29 @@ export function IssueViewHeader({
         />
       );
     }
-  } else {
-    scopeCounts = assigneeType !== "all";
-    scopeSection = (
-      <ScopeSub
-        label={t(($) => $.save_view.scope_label_workspace)}
-        value={assigneeType}
-        options={ASSIGNEE_TYPES.map((value) => ({ value, label: assigneeTypeLabel(value) }))}
-        onChange={setAssigneeType}
-        active={scopeCounts}
-      />
-    );
   }
 
-  // "My issues" is already a relation to me; a second one there is noise.
+  // "My issues" is already a relation to me; a second relation or assignee-type
+  // axis there is noise.
   const showRelation = base.kind !== "my";
+  const showAssigneeType = base.kind !== "my";
   const viewBaseline = useViewBaseline() ?? undefined;
   const { chips: allFilterChips } = useFilterChips(dateFilter, setDateFilter, viewBaseline);
-  const filterChips = showRelation
-    ? allFilterChips
-    : allFilterChips.filter((chip) => chip.key !== "relation");
+  const filterChips = allFilterChips.filter(
+    (chip) =>
+      (showRelation || chip.key !== "relation") &&
+      (showAssigneeType || chip.key !== "assigneeType"),
+  );
   // In advanced mode the trigger names the mode and counts its conditions.
   const advancedFilter = useViewStore((s) => s.advancedFilter);
   const advancedMode = advancedFilter !== null;
   const filterCount =
     filterChips.filter((chip) => chip.key !== "advanced").length +
-    countAdvancedConditions(advancedFilter) +
-    (scopeCounts ? 1 : 0);
+    countAdvancedConditions(advancedFilter);
   const filterLabel = advancedMode ? t(($) => $.filters.advanced_title) : t(($) => $.views.filter);
   // The trigger is an icon, so the tooltip is where the reader learns what
   // the count is made of without opening the menu.
-  const filterFields = [
-    ...(scopeCounts ? [t(($) => $.save_view.scope_label_workspace)] : []),
-    ...filterChips.map((chip) => chip.label),
-  ];
+  const filterFields = filterChips.map((chip) => chip.label);
   const filterTooltip =
     filterFields.length > 0
       ? `${filterLabel} · ${filterFields.join(t(($) => $.workflows.list_separator))}`
@@ -357,6 +330,7 @@ export function IssueViewHeader({
   const filterMenuProps = {
     viewBaseline,
     leadingSections: scopeSection,
+    showAssigneeType,
     showRelation,
     hiddenFields: base.kind === "project" ? PROJECT_HIDDEN_FIELDS : undefined,
     modifiedKeys,
@@ -369,7 +343,13 @@ export function IssueViewHeader({
     onDateFilterChange: setDateFilter,
   };
   const saveActive = () => {
-    if (activeView) actions.save(activeView, issueViewDefinitionFromState(storeApi.getState()));
+    if (!activeView) return;
+    const live = storeApi.getState();
+    const nextScopeVariant =
+      base.kind !== "my" && actorKindForViewVariant(activeView.scope_variant) !== live.assigneeTypeFilter
+        ? live.assigneeTypeFilter
+        : undefined;
+    actions.save(activeView, issueViewDefinitionFromState(live), nextScopeVariant);
   };
 
   const title = (
@@ -680,11 +660,15 @@ function ViewSetupBar({
   return (
     <div
       data-testid="view-setup-bar"
-      className="mx-4 my-2 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5"
+      className="relative mx-4 my-2 flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5"
     >
       {filterMenu}
       {chips.length > 0 ? (
-        chips.map((chip) => <ChipSpan key={chip.key} chip={chip} />)
+        <AnimatePresence initial={false} mode="popLayout">
+          {chips.map((chip) => (
+            <ChipSpan key={chip.key} chip={chip} />
+          ))}
+        </AnimatePresence>
       ) : (
         <span className="px-1 text-caption text-muted-foreground">{t(($) => $.views.setup_hint)}</span>
       )}

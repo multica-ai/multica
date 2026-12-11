@@ -301,6 +301,7 @@ assert_start_api() {
     stop_component() { printf 'stop %s\n' "$1" >> "$events"; }
     launch_detached() {
       printf 'launch %s\n' "$1" >> "$events"
+      printf '%s\n' "$*" > "$STATE_DIR/launch-args"
       printf '101\n' > "$(pid_file api)"
       TEST_COMMIT=bbb2222
     }
@@ -312,6 +313,10 @@ assert_start_api() {
     require_contains "$out" "$expected_output"
     [ "$(cat "$events")" = "$expected_events" ] \
       || fail "$case_name events = $(cat "$events"), want $expected_events"
+    # A non-dumpable api hides its socket from lsof and ss on Linux, so the
+    # ownership check could never pass.
+    [ ! -f "$STATE_DIR/launch-args" ] \
+      || require_contains "$STATE_DIR/launch-args" "MULTICA_ALLOW_PROCESS_DUMP=1"
     [ "$(cat "$(api_build_file)" 2>/dev/null)" = "$expected_build" ] \
       || fail "$case_name recorded api build = '$(cat "$(api_build_file)" 2>/dev/null)', want '$expected_build'"
   )
@@ -640,6 +645,23 @@ MULTICA_DEV_DESKTOP_CDP_URL=http://127.0.0.1:1 dev_env exec clean-env-903 -- sh 
 if bash -c 'source "$1"; api_started_after '\''{"status":"ok"}'\'' 1' _ "$root_dir/scripts/dev-env.sh"; then
   fail "legacy /health without started_at was accepted as current"
 fi
+
+# lsof before 4.94 skips processes whose name contains a space, such as Next's
+# "next-server (v…)", so an empty lsof answer falls back to ss on Linux.
+assert_port_listener_pid() {
+  local case_name=$1 lsof_out=$2 ss_out=$3 expected=$4
+  local bin="$tmp_dir/listener-$case_name"
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\nprintf %%s %q\n' "$lsof_out" > "$bin/lsof"
+  printf '#!/usr/bin/env bash\nprintf %%s %q\n' "$ss_out" > "$bin/ss"
+  chmod +x "$bin/lsof" "$bin/ss"
+  local got
+  got="$(PATH="$bin:$PATH" bash -c 'source "$1"; port_listener_pid 13000' _ "$root_dir/scripts/dev-env.sh")"
+  [ "$got" = "$expected" ] || fail "port_listener_pid $case_name = '$got', want '$expected'"
+}
+assert_port_listener_pid lsof $'200\n' 'LISTEN 0 511 *:13000 *:* users:(("node",pid=999,fd=22))' 200
+assert_port_listener_pid ss-fallback '' 'LISTEN 0 511 *:13000 *:* users:(("next-server (v1",pid=420,fd=22))' 420
+assert_port_listener_pid free '' '' ''
 
 # Listener ownership follows the process tree, not only the launcher's process
 # group. Turbo/pnpm can create a nested process group for Next while keeping the

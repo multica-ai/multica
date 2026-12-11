@@ -11,6 +11,7 @@ const apiMock = vi.hoisted(() => ({
   listDocTree: vi.fn(),
   listMembers: vi.fn(),
   listAgents: vi.fn(),
+  createDoc: vi.fn(),
   createDocFolder: vi.fn(),
   renameDocFolder: vi.fn(),
   updateDoc: vi.fn(),
@@ -284,4 +285,68 @@ it("settings popover switches sort order, doc counts, and expand/collapse all", 
   fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
   expect(screen.getByRole("button", { name: "Beta" }).getAttribute("aria-expanded")).toBe("false");
   expect(screen.getByRole("button", { name: "Alpha" }).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("omits the header New button and exposes New doc / New folder menus on each section", async () => {
+  apiMock.listDocTree.mockResolvedValue({
+    folders: [folder("specs", "Specs")],
+    docs: [doc("inside", "Inside", "specs"), doc("open", "Open"), doc("other", "Other")],
+  });
+  apiMock.createDoc.mockResolvedValue({ ...doc("created-doc", "", null), content: "", visibility: "workspace" });
+  apiMock.createDocFolder.mockImplementation(({ title, parentId, visibility }) =>
+    Promise.resolve(folder("created-folder", title, parentId ?? null, { visibility: visibility ?? "workspace" })),
+  );
+  renderTree();
+
+  // Header only keeps Display settings, not a redundant top-level New button.
+  expect(screen.queryByRole("button", { name: "New" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Display settings" })).toBeTruthy();
+
+  // Workspace section '+' menu creates a workspace doc or folder.
+  fireEvent.click(screen.getByRole("button", { name: "New in Workspace" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New doc" }));
+  await waitFor(() =>
+    expect(apiMock.createDoc).toHaveBeenCalledWith({
+      title: "",
+      folderId: null,
+      visibility: "workspace",
+    }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "New in Workspace" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+  const wsFolderInput = await screen.findByRole("textbox", { name: "New folder" });
+  fireEvent.change(wsFolderInput, { target: { value: "Design" } });
+  fireEvent.keyDown(wsFolderInput, { key: "Enter" });
+  await waitFor(() =>
+    expect(apiMock.createDocFolder).toHaveBeenCalledWith({
+      title: "Design",
+      parentId: null,
+      visibility: "workspace",
+    }),
+  );
+
+  // Only me section '+' menu creates a private doc or folder.
+  fireEvent.click(screen.getByRole("button", { name: "New in Only me" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New doc" }));
+  await waitFor(() =>
+    expect(apiMock.createDoc).toHaveBeenCalledWith({
+      title: "",
+      folderId: null,
+      visibility: "private",
+    }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "New in Only me" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+  const privateFolderInput = await screen.findByRole("textbox", { name: "New folder" });
+  fireEvent.change(privateFolderInput, { target: { value: "Scratch" } });
+  fireEvent.keyDown(privateFolderInput, { key: "Enter" });
+  await waitFor(() =>
+    expect(apiMock.createDocFolder).toHaveBeenCalledWith({
+      title: "Scratch",
+      parentId: null,
+      visibility: "private",
+    }),
+  );
 });

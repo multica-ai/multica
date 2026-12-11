@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import {
   createMemoryRouter,
   RouterProvider,
@@ -19,10 +19,13 @@ import { DragStrip, WindowTitleBarProvider } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
 import type { IssueWindowContext } from "../../../shared/issue-window";
 import { DesktopAuthRecoveryPage } from "../pages/auth-recovery";
-import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { DocumentTitleSync } from "./document-title-sync";
-import { TRAFFIC_LIGHT_CLEARANCE } from "./window-toolbar";
+import { useWindowChrome } from "@/hooks/use-window-chrome";
+
+const IssueDetailPage = lazy(() =>
+  import("../pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })),
+);
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -88,7 +91,9 @@ function IssueWindowRoute() {
         <WorkspacePresencePrefetch />
         <VoiceWorkspaceWords />
         <IssueWindowFrame pageOwnsTitleBar>
-          <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
+          <Suspense fallback={null}>
+            <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
+          </Suspense>
         </IssueWindowFrame>
         <ModalRegistry />
       </IssueWindowNavigationProvider>
@@ -96,11 +101,14 @@ function IssueWindowRoute() {
   );
 }
 
-const ISSUE_WINDOW_TITLE_BAR = { leadingInset: TRAFFIC_LIGHT_CLEARANCE };
-
-// The issue page's 48px header is the title bar: trafficLightPosition centres
-// the lights on it, so stacking a separate drag strip above it would leave
-// the lights alone in an empty row. States with no page header keep the strip.
+// On macOS (windowed), the issue page's 48px header doubles as the window's
+// title bar so traffic lights sit cleanly inside the left column's header.
+// On Windows (windowed), `titleBarOverlay` places native caption buttons at
+// the window's top-right corner — directly over the Properties sidebar's
+// settings button if there were no dedicated top band — so keep a full-width
+// 48px `<DragStrip />` matching `titleBarOverlay.height` and let `PageHeader`
+// stay a normal header. In native fullscreen or on Linux (native OS frame),
+// render neither an inset nor an extra drag strip.
 function IssueWindowFrame({
   children,
   pageOwnsTitleBar = false,
@@ -108,13 +116,29 @@ function IssueWindowFrame({
   children: React.ReactNode;
   pageOwnsTitleBar?: boolean;
 }) {
+  const {
+    hasTrafficLights,
+    hasTitleBarOverlay,
+    issueTitleBarLeadingInset,
+  } = useWindowChrome();
+  const titleBarValue = useMemo(
+    () =>
+      pageOwnsTitleBar && issueTitleBarLeadingInset !== null
+        ? { leadingInset: issueTitleBarLeadingInset }
+        : null,
+    [pageOwnsTitleBar, issueTitleBarLeadingInset],
+  );
+  const showDragStrip =
+    hasTitleBarOverlay || (!pageOwnsTitleBar && hasTrafficLights);
+
   return (
     <div
       data-dedicated-issue-window="true"
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className="flex h-screen min-h-0 flex-col bg-page-canvas text-foreground"
     >
-      {!pageOwnsTitleBar && <DragStrip />}
-      <WindowTitleBarProvider value={pageOwnsTitleBar ? ISSUE_WINDOW_TITLE_BAR : null}>
+      {showDragStrip && <DragStrip />}
+      <WindowTitleBarProvider value={titleBarValue}>
         <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
       </WindowTitleBarProvider>
     </div>

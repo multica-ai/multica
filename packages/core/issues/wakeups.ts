@@ -22,7 +22,10 @@ export function issueWakeupsOptions(workspaceId: string, issueId: string) {
     queryKey: ["issue-wakeups", workspaceId, issueId],
     queryFn: () => api.listIssueWakeups(issueId),
     enabled: !!workspaceId && !!issueId,
-    refetchInterval: 10_000,
+    // Realtime refreshes this on wakeup activity and when the issue's runs
+    // end; the slow poll only catches fields that change without either
+    // (e.g. a condition rule's last_error).
+    refetchInterval: 60_000,
   });
 }
 
@@ -31,7 +34,9 @@ export function issueSystemWakeupsOptions(workspaceId: string, issueId: string) 
     queryKey: ["issue-system-wakeups", workspaceId, issueId],
     queryFn: () => api.listIssueSystemWakeups(issueId),
     enabled: !!workspaceId && !!issueId,
-    refetchInterval: 10_000,
+    // Refreshed by realtime like issueWakeupsOptions, and when a sub-issue
+    // changes the counts this rule waits on.
+    refetchInterval: 60_000,
   });
 }
 

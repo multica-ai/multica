@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -273,7 +275,65 @@ const (
 	// Codex 0.133.0 is the first stable release containing the request-only
 	// `default` sentinel added by openai/codex#23537.
 	minCodexExplicitStandardServiceTierVersion = "0.133.0"
+	// Codex 0.138.0-alpha.4 is the first build whose app-server accepts any
+	// non-empty effort the model advertises. Earlier `turn/start` schemas,
+	// including 0.138.0-alpha.1 through alpha.3, pin effort to
+	// codexFixedEffortVocabulary and reject anything else.
+	minCodexDynamicEffortVersion    = "0.138.0"
+	minCodexDynamicEffortPrerelease = "alpha.4"
 )
+
+// codexFixedEffortVocabulary is the effort enum Codex app-server accepted
+// before 0.138.0-alpha.4 (see minCodexDynamicEffortVersion).
+var codexFixedEffortVocabulary = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
+
+// codexCLIThinkingLevels reports the effort vocabulary the installed Codex
+// binary enforces regardless of model: the fixed enum before
+// minCodexDynamicEffortVersion-minCodexDynamicEffortPrerelease, otherwise nil
+// (validated per model by Codex). parseSemver ignores pre-release suffixes, so
+// 0.138.0 pre-releases are ordered here per SemVer.
+func codexCLIThinkingLevels(version string) []string {
+	fixed := slices.Clone(codexFixedEffortVocabulary)
+	if !codexVersionAtLeast(version, minCodexDynamicEffortVersion) {
+		return fixed
+	}
+	if codexVersionAtLeast(version, "0.138.1") {
+		return nil
+	}
+	m := codexPrereleaseRe.FindStringSubmatch(version)
+	if m == nil || comparePrerelease(m[1], minCodexDynamicEffortPrerelease) >= 0 {
+		return nil
+	}
+	return fixed
+}
+
+var codexPrereleaseRe = regexp.MustCompile(`\d+\.\d+\.\d+-([0-9A-Za-z.-]+)`)
+
+// comparePrerelease orders two SemVer pre-release strings: identifiers are
+// compared left to right, numeric ones numerically and below alphanumeric
+// ones, and a shorter list sorts first when all shared identifiers match.
+func comparePrerelease(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		an, aErr := strconv.Atoi(as[i])
+		bn, bErr := strconv.Atoi(bs[i])
+		switch {
+		case aErr == nil && bErr == nil:
+			if c := cmp.Compare(an, bn); c != 0 {
+				return c
+			}
+		case aErr == nil:
+			return -1
+		case bErr == nil:
+			return 1
+		default:
+			if c := strings.Compare(as[i], bs[i]); c != 0 {
+				return c
+			}
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
+}
 
 // codexDebugModelsResponse mirrors the JSON shape emitted by
 // `codex debug models` (Codex 0.122.0+). Only the fields we
@@ -315,10 +375,12 @@ func discoverCodexCatalog(ctx context.Context, cmd Command) Catalog {
 		return Catalog{Models: codexStaticModels(), Fallback: true}
 	}
 	supportsExplicitStandard := codexSupportsExplicitStandardServiceTier(version)
+	cliLevels := codexCLIThinkingLevels(version)
 	if !codexSupportsDebugModels(version) {
 		return Catalog{
-			Models:   annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
-			Fallback: true,
+			Models:            annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
+			Fallback:          true,
+			CLIThinkingLevels: cliLevels,
 		}
 	}
 
@@ -328,7 +390,10 @@ func discoverCodexCatalog(ctx context.Context, cmd Command) Catalog {
 	if err == nil {
 		models, parseErr := parseCodexModelCatalog(raw)
 		if parseErr == nil && len(models) > 0 {
-			return Catalog{Models: annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard)}
+			return Catalog{
+				Models:            annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard),
+				CLIThinkingLevels: cliLevels,
+			}
 		}
 	}
 
@@ -337,14 +402,16 @@ func discoverCodexCatalog(ctx context.Context, cmd Command) Catalog {
 		models, parseErr := parseCodexModelCatalog(raw)
 		if parseErr == nil && len(models) > 0 {
 			return Catalog{
-				Models:   annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard),
-				Fallback: true,
+				Models:            annotateCodexExplicitStandardServiceTier(models, supportsExplicitStandard),
+				Fallback:          true,
+				CLIThinkingLevels: cliLevels,
 			}
 		}
 	}
 	return Catalog{
-		Models:   annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
-		Fallback: true,
+		Models:            annotateCodexExplicitStandardServiceTier(codexStaticModels(), supportsExplicitStandard),
+		Fallback:          true,
+		CLIThinkingLevels: cliLevels,
 	}
 }
 
@@ -791,6 +858,11 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 		}
 		return ThinkingLevelCheck{Reason: fmt.Sprintf("model %q does not support this thinking level", target)}, nil
 	}
+	// A successful Codex discovery can silently return its bundled catalog.
+	// Omission does not establish that an explicit model rejects the effort.
+	if providerType == "codex" {
+		return ThinkingLevelCheck{}, fmt.Errorf("%w for model %q; cannot validate codex thinking level %q", errUnverifiedCatalog, model, value)
+	}
 	// Claude's picker lists selected family versions, not every model --model
 	// accepts. An omitted explicit model therefore has unknown capabilities.
 	// Keep malformed context modifiers rejected rather than treating them as
@@ -802,8 +874,8 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 }
 
 // errUnverifiedCatalog means the catalog cannot establish the capability,
-// either because discovery failed or because Claude's picker omitted the
-// explicit model. The daemon passes the saved value through on this error.
+// either because discovery failed or because a Claude or Codex catalog omitted
+// the explicit model. The daemon passes the saved value through on this error.
 var errUnverifiedCatalog = errors.New("model discovery could not verify the capability")
 
 // ThinkingRequiresExplicitModel reports whether a provider refuses to carry an

@@ -3,8 +3,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -44,4 +46,26 @@ func TestNilWecomMetricsBecomesANilInterface(t *testing.T) {
 		t.Fatal("a real sink was dropped")
 	}
 	got.RecordAuthFailure() // must reach the counter, not a no-op
+}
+
+// A renamed route would silently drop out of the per-client split and be
+// counted as "other", so every allow-listed route must still be served.
+func TestClientRouteAllowListMatchesRouter(t *testing.T) {
+	router := NewRouter(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil)
+
+	served := map[string]bool{}
+	err := chi.Walk(router, func(_, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// Walk reports a subrouter's index route with a trailing slash;
+		// RoutePattern, which the metric reads, trims it.
+		served[strings.TrimSuffix(pattern, "/")] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk router: %v", err)
+	}
+	for _, route := range obsmetrics.ClientRouteAllowList() {
+		if !served[route] {
+			t.Errorf("client route allow list names %q, which the router does not serve", route)
+		}
+	}
 }

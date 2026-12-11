@@ -343,6 +343,48 @@ describe("groupCommentRuns", () => {
   });
 });
 
+describe("run steers", () => {
+  const root = comment("root");
+  const run = task("run", { trigger_comment_id: root.id, delivered_comment_ids: [root.id] });
+  const steer = (id: string, overrides: Partial<TimelineEntry> = {}) => comment(id, {
+    parent_id: root.id,
+    content: `steer ${id}`,
+    supplements: [{ task_id: run.id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }],
+    ...overrides,
+  });
+
+  it("collects only delivered messages for each run, in timeline order", () => {
+    const first = steer("first");
+    const pending = steer("pending", { supplements: [{ task_id: run.id, agent_id: "agent", status: "pending" }] });
+    const other = steer("other", { supplements: [{ task_id: "other-run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }] });
+    const second = steer("second", { actor_type: "agent", actor_id: "lead" });
+    const [placed] = groupCommentRuns([run], [root, first, pending, other, second]).get(root.id)!;
+    expect(placed!.steers).toEqual([
+      { id: "first", actorType: "member", actorId: "user", content: "steer first", deliveredAt: "2026-09-07T00:01:00Z" },
+      { id: "second", actorType: "agent", actorId: "lead", content: "steer second", deliveredAt: "2026-09-07T00:01:00Z" },
+    ]);
+  });
+
+  it("keeps a thread's runs when its steers are unchanged and replaces them when one is edited", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const unrelated = comment("unrelated", { created_at: "2026-09-07T00:05:00Z" });
+    expect(groupCommentRuns([run], [root, first, unrelated], previous).get(root.id)).toBe(previous.get(root.id));
+    const edited = groupCommentRuns([run], [root, { ...first, content: "edited" }], previous).get(root.id);
+    expect(edited).not.toBe(previous.get(root.id));
+    expect(edited?.[0]?.steers?.[0]?.content).toBe("edited");
+  });
+
+  it("removes a delivered message when its comment is deleted", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const deleted = { ...first, deleted_at: "2026-09-07T00:02:00Z" };
+    const next = groupCommentRuns([run], [root, deleted], previous).get(root.id);
+    expect(next).not.toBe(previous.get(root.id));
+    expect(next?.[0]?.steers).toBeUndefined();
+  });
+});
+
 describe("commentRunOutput", () => {
   it("only exposes the completed daemon deliverable and tolerates response drift", () => {
     expect(commentRunOutput(task("r", { status: "completed", result: { comment: "Done" } }))).toBe("Done");
@@ -584,5 +626,33 @@ describe("orderThreadWithRuns", () => {
     const run = asked("run", ask);
     const timeline = [root, ask, comment("kept", { parent_id: ask.id, created_at: at("10:02:00") }), answer("answer", run, at("10:05:00"))];
     expect(thread([run], timeline)).toEqual(["ask", "kept", "answer"]);
+  });
+
+  it("redirects recovery runs anchored on hidden delegated-failure signals", () => {
+    const root = comment("root", { created_at: at("10:00:00") });
+    const sameIssueRecovery = task("rec-same", {
+      status: "running",
+      created_at: at("10:02:00"),
+      trigger_comment_id: "signal-same",
+      delivered_comment_ids: ["signal-same"],
+    });
+    const crossIssueRecovery = task("rec-cross", {
+      status: "running",
+      created_at: at("10:03:00"),
+      trigger_comment_id: "signal-cross",
+      delivered_comment_ids: ["signal-cross"],
+    });
+    const redirects = new Map<string, string | null>([
+      ["signal-same", root.id],
+      ["signal-cross", null],
+    ]);
+    const view = buildCommentRunView(
+      [sameIssueRecovery, crossIssueRecovery],
+      [root],
+      new Map(),
+      redirects,
+    );
+    expect(view.runs.get(root.id)?.map((r) => r.task.id)).toEqual(["rec-same"]);
+    expect(view.standaloneRuns.map((r) => r.task.id)).toEqual(["rec-cross"]);
   });
 });

@@ -284,7 +284,6 @@ Rules:
   comment takes its normal trigger;
 - only runs that are running now and accept additional messages
   (`can_supplement: true` in `multica issue runs <issue-id> --active --output json`);
-- no attachments. The CLI refuses `--steer` with `--attachment`.
 - a CLI that answers `unknown flag: --steer` predates steering: post the
   comment without the flag.
 
