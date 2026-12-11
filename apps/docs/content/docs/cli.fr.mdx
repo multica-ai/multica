@@ -431,6 +431,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | Gérer les dépôts de l'espace de travail et les extraire localement |
 | `daemon`, `runtime` | Démarrer et arrêter le daemon local ; consulter et gérer les runtimes |
 | `env` | Démarrer, arrêter et lister les environnements déclarés par un dépôt (pendant l'exécution d'un agent uniquement) |
+| `mcp` | Exécuter un pont MCP stdio local vers votre espace de travail Multica |
 | `attachment` | Envoyer ou télécharger des pièces jointes |
 | `user profile` | Consulter ou mettre à jour le profil de l'utilisateur actuel |
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
@@ -598,6 +599,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `profile list/create/update/delete` | Gérer les profils de runtime personnalisés | `create` : `--display-name`, `--command-name` (tous deux obligatoires), `--runtime-type` (ou l'ancien `--protocol-family`), `--description`, `--fixed-args` (tableau JSON) ; `update` : `--enabled`, `--fixed-args` (`'[]'` les efface) |
 | | `profile set-path/unset-path <profile-id>` | Fixer le chemin d'un exécutable local (local uniquement, jamais envoyé au serveur) | |
 | `env` | `start <name>` / `stop <name>` / `list` | Démarrer, arrêter ou lister les environnements déclarés de cette tâche ; uniquement pendant l'exécution d'un agent. Voir [Environnements](/environments) | `start` : `--wait` (`true` par défaut) ; toutes : `--output` (`table` ou `json`) |
+| `mcp` | — | Exécuter un pont MCP stdio local transférant les messages JSON-RPC 2.0 vers `/mcp` ou `/w/<slug>/mcp`. Voir [Multica MCP](/multica-mcp) | `--workspace` (slug ou UUID d'espace de travail), `--token` (`mul_...` ; par défaut `MULTICA_TOKEN` ou votre profil connecté) |
 
 ### Additional
 
@@ -620,6 +622,7 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 
 ## Étapes suivantes
 
+- [Multica MCP](/multica-mcp) — connecter des clients MCP externes via OAuth 2.1, jetons statiques ou `multica mcp`.
 - [Skill Multica CLI](https://github.com/multica-ai/multica-cli) — piloter Multica depuis Codex, Claude Code ou Cursor.
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.

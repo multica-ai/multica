@@ -440,6 +440,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | Manage workspace repositories and check them out locally |
 | `daemon`, `runtime` | Start and stop the local daemon; view and manage runtimes |
 | `env` | Start, stop, and list the environments a repository declares (inside agent runs only) |
+| `mcp` | Run a local stdio MCP bridge to your Multica workspace |
 | `attachment` | Upload or download attachments |
 | `user profile` | View or update the current user's profile |
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
@@ -607,6 +608,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--description`, `--fixed-args` (JSON array); `update`: `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
+| `mcp` | — | Run a local stdio MCP bridge forwarding JSON-RPC 2.0 messages to Multica's `/mcp` or `/w/<slug>/mcp` endpoint. See [Multica MCP](/multica-mcp) | `--workspace` (workspace slug or UUID), `--token` (`mul_...`; defaults to `MULTICA_TOKEN` or your logged-in profile) |
 
 ### Additional
 
@@ -629,6 +631,7 @@ It runs entirely through your authenticated CLI and grants no access of its own 
 
 ## Next steps
 
+- [Multica MCP](/multica-mcp) — connect external MCP clients via OAuth 2.1, static tokens, or `multica mcp`.
 - [Multica CLI skill](https://github.com/multica-ai/multica-cli) — operate Multica from Codex, Claude Code, or Cursor.
 - [Authentication and tokens](/auth-tokens) — creating, renewing, and revoking PATs.
 - [Troubleshooting](/troubleshooting) — diagnosing command errors and runs that never start.
