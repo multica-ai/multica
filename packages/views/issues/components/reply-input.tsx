@@ -40,6 +40,7 @@ import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
 import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 import { registerReplyFocus } from "./composer-focus";
+import { useDraftSentElsewhere } from "./use-draft-sent-elsewhere";
 
 // Types
 
@@ -151,6 +152,12 @@ function ReplyInput({
     steerByDefault,
     taskFilter,
     resetKey: `${issueId}:${previewParentId}`,
+  });
+  useDraftSentElsewhere(draftKey, editorRef, () => {
+    editorRef.current?.clearContent();
+    setContent("");
+    setIsEmpty(true);
+    resetRecipients();
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
   // A pending annotation note previews recipients while the reply itself is

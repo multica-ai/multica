@@ -836,6 +836,37 @@ describe("comment composers", () => {
     expect(editorDefaultValues.values.at(-1)).toBeUndefined();
   });
 
+  // A run's file panel sends this same draft and clears it on success; the
+  // mounted box must not keep showing (and later resend) the posted text.
+  it.each([
+    ["reply box", "reply:issue-1:comment-1", "reply-composer-shell"],
+    ["comment box", "new:issue-1", "comment-composer-shell"],
+  ] as const)("clears the %s when its draft is sent from elsewhere", (_label, key, shell) => {
+    if (key === "new:issue-1") renderCommentInput();
+    else renderReplyInput({ draftKey: key });
+    activateComposer(shell);
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Please also add tests." } });
+    expect(useCommentDraftStore.getState().getDraft(key)).toBe("Please also add tests.");
+
+    act(() => useCommentDraftStore.getState().clearDraft(key));
+
+    expect(screen.getByTestId("editor")).toHaveValue("");
+  });
+
+  it("keeps text typed after the draft was saved when the draft is sent elsewhere", () => {
+    renderReplyInput({ draftKey: "reply:issue-1:comment-1" });
+    activateComposer("reply-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Sent text" } });
+    // Newer text the store has not seen yet: the store still holds "Sent text".
+    act(() => useCommentDraftStore.setState((s) => ({
+      drafts: { ...s.drafts, "reply:issue-1:comment-1": { ...s.drafts["reply:issue-1:comment-1"]!, content: "Older text" } },
+    })));
+
+    act(() => useCommentDraftStore.getState().clearDraft("reply:issue-1:comment-1"));
+
+    expect(screen.getByTestId("editor")).toHaveValue("Sent text");
+  });
+
   it("locks the editor while the send is in flight, then clears on success", async () => {
     let resolveSubmit: (ok: boolean) => void = () => {};
     const onSubmit = vi.fn(
