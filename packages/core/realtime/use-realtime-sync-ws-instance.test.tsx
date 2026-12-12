@@ -16,7 +16,7 @@ import { issueKeys } from "../issues/queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
+import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -770,7 +770,7 @@ describe("useRealtimeSync — live usage", () => {
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
-    const keys = [issueKeys.tasks("issue-1"), issueKeys.usage("issue-1"), agentTasksKeys.detail("ws-1", "agent-1")];
+    const keys = [issueKeys.tasks("issue-1"), issueKeys.usage("issue-1")];
     for (const key of keys) qc.setQueryData(key, []);
 
     onAny({ type: "task:usage", payload: { task_id: "task-1" } });
@@ -793,7 +793,7 @@ describe("useRealtimeSync — live usage", () => {
     expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-2"))?.isInvalidated).toBe(false);
   });
 
-  it("leaves working-agent membership and lifecycle aggregates alone", async () => {
+  it("leaves working-agent membership, run history and lifecycle aggregates alone", async () => {
     vi.useFakeTimers();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const ws = createMockWs();
@@ -804,13 +804,72 @@ describe("useRealtimeSync — live usage", () => {
       workspaceWorkingAgentsKeys.list("ws-1", "issue"),
       agentActivityKeys.last30d("ws-1"),
       agentRunCountsKeys.last30d("ws-1"),
+      // The agent Activity tab's run history shows no usage.
+      agentTasksOptions("ws-1", "agent-1").queryKey,
     ];
     for (const key of keys) qc.setQueryData(key, []);
 
-    onAny({ type: "task:usage", payload: { task_id: "task-1" } });
+    onAny({ type: "task:usage", payload: { task_id: "task-1", issue_id: "issue-1" } });
     await vi.advanceTimersByTimeAsync(2_000);
 
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("useRealtimeSync — agent run history", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  function mountRealtime() {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const history = (agentId: string) => agentTasksOptions("ws-1", agentId).queryKey;
+    qc.setQueryData(history("agent-1"), { pages: [], pageParams: [] });
+    qc.setQueryData(history("agent-2"), { pages: [], pageParams: [] });
+    const invalidated = (key: QueryKey) => qc.getQueryState(key)?.isInvalidated;
+    return { qc, onAny, history, invalidated };
+  }
+
+  it("refreshes only the history of the agent whose run changed", async () => {
+    const { onAny, history, invalidated } = mountRealtime();
+
+    onAny({
+      type: "task:completed",
+      payload: { task_id: "task-1", agent_id: "agent-1", issue_id: "issue-1", status: "completed" },
+    } as never);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(invalidated(history("agent-1"))).toBe(true);
+    expect(invalidated(history("agent-2"))).toBe(false);
+  });
+
+  it("refreshes every agent's history for an event without an agent id", async () => {
+    const { onAny, history, invalidated } = mountRealtime();
+
+    onAny({ type: "task:completed", payload: { task_id: "task-1", issue_id: "issue-1" } } as never);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(invalidated(history("agent-1"))).toBe(true);
+    expect(invalidated(history("agent-2"))).toBe(true);
+  });
+
+  it("refreshes neither history nor lifecycle aggregates on run progress", async () => {
+    const { qc, onAny, history, invalidated } = mountRealtime();
+    const aggregates = [agentActivityKeys.last30d("ws-1"), agentRunCountsKeys.last30d("ws-1")];
+    for (const key of aggregates) qc.setQueryData(key, []);
+
+    onAny({
+      type: "task:progress",
+      payload: { task_id: "task-1", summary: "Reading files", step: 1, total: 3 },
+    } as never);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    for (const key of [history("agent-1"), ...aggregates]) expect(invalidated(key)).toBe(false);
   });
 });
 
