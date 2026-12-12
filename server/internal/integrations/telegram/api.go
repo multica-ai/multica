@@ -347,6 +347,8 @@ type MessageEntity struct {
 	Type   string `json:"type"`
 	Offset int    `json:"offset"`
 	Length int    `json:"length"`
+	// URL is the target of a text_link, which the text itself does not show.
+	URL string `json:"url,omitempty"`
 }
 
 // Update is the getUpdates envelope entry. Only new messages are consumed;
