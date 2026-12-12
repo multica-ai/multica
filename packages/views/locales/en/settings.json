@@ -569,6 +569,10 @@
         "label": "Go to Settings",
         "description": "Open workspace settings."
       },
+      "jumpToIssueTop": {
+        "label": "Jump to top",
+        "description": "Scroll the issue in front of you to its first entry."
+      },
       "voiceInput": {
         "label": "Voice input",
         "description": "Dictate into the composer you used last. Hold to talk."

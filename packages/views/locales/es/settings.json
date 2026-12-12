@@ -569,6 +569,10 @@
         "label": "Ir a Configuración",
         "description": "Abre la configuración del espacio de trabajo."
       },
+      "jumpToIssueTop": {
+        "label": "Ir al principio",
+        "description": "Desplaza la tarea que tienes delante hasta la primera entrada."
+      },
       "voiceInput": {
         "label": "Entrada de voz",
         "description": "Dicta en el último editor que usaste. Mantén pulsado para hablar."
