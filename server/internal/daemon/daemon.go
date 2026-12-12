@@ -7601,10 +7601,10 @@ func copyFileAtomically(dst string, r io.Reader) error {
 	return os.Rename(tmp.Name(), dst)
 }
 
-func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool, taskLog *slog.Logger) bool {
+func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, checkRecordedSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool, taskLog *slog.Logger) bool {
 	var reachable bool
 	if providerUsesPiSessionFile(provider) {
-		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
+		reachable = piSessionResumable(task.PriorSessionID, checkRecordedSessionCwd)
 	} else if provider == "hermes" {
 		reachable = sessionHomeReachable
 	} else if provider == "antigravity" {
@@ -7622,8 +7622,11 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 		// session on every follow-up task in that installation.
 		reachable = task.PriorWorkDir != "" && sameExistingDir(envWorkDir, task.PriorWorkDir) && sessionHomeReachable
 	}
+	if reachable && provider == "claude" && checkRecordedSessionCwd && task.PriorSessionID != "" {
+		reachable = claudeSessionCwdPresent(task, envWorkDir)
+	}
 	if !reachable && task.PriorSessionID != "" {
-		taskLog.Info("dropping prior session: session store not reachable from this run",
+		taskLog.Info("dropping prior session: session or working directory unavailable from this run",
 			"provider", provider,
 			"session_id", task.PriorSessionID,
 			"prior_workdir", task.PriorWorkDir,
@@ -9688,10 +9691,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		transcriptMigrated = migrateWorktreeTranscript(store, env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, taskLog)
 	}
 	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
+	// Custom commands may not share the built-in Claude or Pi cwd behavior.
+	checkRecordedSessionCwd := provider == "claude" && !usesCustomProfileCommand ||
+		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
 		sessionHomeReachable(provider, env, envReused),
-		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
+		checkRecordedSessionCwd,
 		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
 		transcriptMigrated,
 		taskLog,
