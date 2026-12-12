@@ -52,6 +52,7 @@ vi.mock("./tokens-tab", stub("TokensTab"));
 vi.mock("./workspace-tab", stub("WorkspaceTab"));
 vi.mock("./members-tab", stub("MembersTab"));
 vi.mock("./code-tab", stub("CodeTab"));
+vi.mock("./google-drive-tab", stub("GoogleDriveTab"));
 vi.mock("./notifications-tab", stub("NotificationsTab"));
 vi.mock("./labels-tab", stub("LabelsTab"));
 vi.mock("../../workflows/workflows-tab", stub("WorkflowsTab"));
@@ -142,6 +143,7 @@ beforeEach(() => {
   shell.roleLoading = false;
   tabs.channelDetail = false;
   configStore.getState().setFeatureFlags({});
+  configStore.setState({ googleDriveAvailable: false });
   replace.mockClear();
   push.mockClear();
 });
@@ -193,6 +195,15 @@ describe("SettingsPage header", () => {
   function pageHeader() {
     return within(screen.getByRole("banner"));
   }
+
+  it("opens the Google Drive tab when workspace Drive is enabled", () => {
+    configStore.setState({ googleDriveAvailable: true });
+    navigationState.search = "tab=google-drive";
+    renderWithI18n(<SettingsPage />);
+
+    expect(pageHeader().getByRole("heading", { level: 2 })).toHaveTextContent("Google Drive");
+    expect(screen.getByText("GoogleDriveTab")).toBeInTheDocument();
+  });
 
   it.each([
     { search: "", label: "Profile" },

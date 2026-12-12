@@ -120,6 +120,17 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `GOOGLE_CLIENT_SECRET` | 空 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | 必须与 Google Console 中的回调地址完全一致 |
 
+### Google Drive [#google-drive]
+
+在后端设置这些变量，启用工作区的 Drive 连接。详见[自托管配置](/google-drive-integration#self-hosted-setup)。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_ID` | 空 | Google Web 应用的 OAuth 客户端 ID。 |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_SECRET` | 空 | OAuth 客户端密钥，存放在后端。 |
+| `MULTICA_GOOGLE_DRIVE_REDIRECT_URI` | 空 | 已注册的完整回调地址，例如 `https://app.example.com/oauth/drive`。 |
+| `MULTICA_GOOGLE_DRIVE_SECRET_KEY` | 空 | 用于加密 Drive 授权的 32 字节持久密钥，以 Base64 编码。使用 `openssl rand -base64 32` 生成。 |
+
 ### 注册范围
 
 | 变量 | 默认值 | 说明 |

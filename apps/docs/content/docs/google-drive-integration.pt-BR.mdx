@@ -1,0 +1,58 @@
+---
+title: Integração com o Google Drive
+description: Compartilhe arquivos de entrada, arquive resultados e passe o trabalho de um runtime para outro com o Google Drive.
+---
+
+Conecte uma pasta do Google Drive ao espaço de trabalho para compartilhar arquivos de projetos como pesquisas, auditorias e relatórios. Ao concluir uma execução com sucesso, o runtime que gerou os arquivos publica os resultados. Outro runtime pode baixá-los e continuar a mesma tarefa.
+
+## Conectar o espaço de trabalho
+
+1. Como proprietário ou administrador do espaço de trabalho, abra **Configurações → Conexões e extensões → Google Drive**.
+2. Informe a URL ou o ID da pasta compartilhada e clique em **Conectar ao Google Drive**. Escolha uma conta do Google que possa criar arquivos e pastas naquele local.
+3. Conclua a autorização do Google. O Multica mostra a conta conectada, a pasta e o status da conexão.
+
+No aplicativo para desktop, selecione **Gerenciar a conexão no navegador** e conclua a conexão na aba aberta.
+
+O endereço salvo fica oculto por padrão. Use o ícone de olho para exibi-lo, **Alterar pasta** para editá-lo ou **Reconectar ao Google Drive** para renovar o acesso à mesma pasta raiz.
+
+Em **Acesso da equipe**, você pode manter as permissões existentes, convidar membros atuais como editores usando os e-mails das contas do Multica ou liberar a edição a quem tiver o link, se a política do Google permitir. Os convites excluem convidados do espaço de trabalho. Cada pessoa abre os arquivos com suas próprias permissões do Google Drive. Na primeira conexão, a edição por qualquer pessoa com o link vem pré-selecionada. Para restringir o acesso, escolha outra opção antes de autorizar a conexão.
+
+## Adicionar uma pasta de projeto
+
+Ao criar um projeto visível para todo o espaço de trabalho, selecione **Arquivos do projeto → Google Drive**. Em um projeto existente, abra **Visão geral → Recursos → Adicionar** e escolha **Pasta do Google Drive**.
+
+O Multica cria uma subpasta de projeto na pasta raiz conectada. Abra a pasta em **Recursos**. Para disponibilizar arquivos de referência, crie uma pasta `inputs/` dentro da pasta do projeto e coloque os arquivos nela.
+
+## Publicar e continuar uma execução
+
+1. Use um [runtime](/daemon-runtimes) compatível com transferências do Drive. Ele prepara os arquivos de entrada e os resultados anteriores selecionados em seu diretório local antes de iniciar o agente.
+2. Peça ao agente que salve os resultados no diretório `output/` da execução. Quando a execução termina com sucesso, o Multica publica os arquivos no Drive, em uma pasta identificada pela tarefa.
+3. No painel **Google Drive** da tarefa, **Abrir no Drive** abre a pasta da tarefa. Clique no número de uma execução publicada para abrir a subpasta de mesmo número, como `Run - 2`. O ID completo da execução no Multica aparece em **Detalhes → Descrição** no Drive.
+4. Selecione **Continuar a partir desta execução** para que o próximo runtime baixe os arquivos antes de iniciar o agente. Quando um repasse entre membros de uma [Squad](/squads) identifica a execução de origem, a execução seguinte espera automaticamente pela publicação.
+
+### Nomes das pastas de arquivo [#archive-folder-names]
+
+A pasta do projeto usa o nome do projeto no momento do vínculo. O Multica organiza os arquivos pelo identificador da tarefa e pelo número da execução dentro dela. Uma nova tentativa usa o mesmo número. Nomes de arquivos e subdiretórios em `output/` são preservados no arquivo.
+
+```text
+Research / RES-12 / Run - 2 / reports / findings.csv
+```
+
+As pastas de arquivos mais antigos podem ter o ID completo da execução como nome. O link numerado no Multica abre a pasta correspondente.
+
+## Limites e nova tentativa
+
+Cada transferência comporta até 256 arquivos, 128 MiB no total e 5 MiB por arquivo. Use arquivos que possam ser baixados, como `.xlsx`, `.csv` e `.pdf`, na pasta `inputs/`. Exporte primeiro documentos do Google Docs e planilhas do Google Sheets.
+
+Se o painel mostrar **Falha na publicação**, escolha **Tentar publicar novamente** enquanto o runtime original ainda tiver os arquivos. A tentativa reutiliza a pasta da execução. As execuções seguintes acessam publicações concluídas. Se os arquivos tiverem sido perdidos, execute novamente o agente que os produziu.
+
+### Permissões da pasta no Drive [#drive-permissions]
+
+Se o Google Drive não conseguir abrir a pasta com acesso de gravação, confira a URL ou o ID. Dê à conta do Google conectada a permissão de **Editor**, ou uma função no drive compartilhado que permita criar arquivos naquela pasta, e reconecte. Se o acesso mudou após a configuração, restaure-o antes de tentar publicar novamente.
+
+## Ativar em uma instalação própria [#self-hosted-setup]
+
+1. Ative a API do Google Drive no projeto do Google Cloud. Crie um cliente OAuth do tipo **Aplicativo da Web** e registre a URL de callback exata, como `https://app.example.com/oauth/drive`.
+2. Configure a tela de consentimento em **Google Auth Platform → Branding**. O nome do aplicativo e o e-mail de suporte vêm do projeto ao qual o cliente OAuth pertence. A integração solicita o escopo restrito `https://www.googleapis.com/auth/drive`. Consulte os [escopos da API do Google Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
+3. Defina as quatro [variáveis de ambiente do Google Drive](/environment-variables#google-drive) no backend. Em uma implantação com Docker Compose, execute `docker compose -f docker-compose.selfhost.yml up -d backend`. Mantenha a chave de criptografia para que o backend consiga ler as autorizações salvas.
+4. Conecte a pasta nas configurações do espaço de trabalho.

@@ -138,6 +138,10 @@
     }
   },
   "resources": {
+    "add_drive": "Google Drive 폴더",
+    "add_drive_hint": "이슈 결과물을 Google Drive에 보관",
+    "empty_with_drive": "저장소, 로컬 폴더 또는 Google Drive 폴더를 추가하세요.",
+    "toast_drive_attached": "Google Drive 폴더가 추가되었습니다",
     "section_header": "리소스",
     "add": "추가",
     "add_repo": "GitHub 저장소",

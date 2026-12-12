@@ -1,0 +1,61 @@
+---
+title: Google Drive 整合
+description: 透過 Google Drive 共用專案輸入、封存執行產出，並在不同執行時之間交接。
+---
+
+替工作區連線至 Google Drive 資料夾，讓團隊和 AI 代理共用研究、稽核和報告等專案的檔案。執行成功後，產生檔案的執行時會發布產出。另一個執行時可以下載已發布的檔案，接續處理同一個任務。
+
+## 連線工作區
+
+1. 以工作區擁有者或管理員身分開啟 **設定 → 連線與擴充套件 → Google Drive**。
+2. 輸入共用資料夾的網址或 ID，點選 **連接 Google Drive**。選擇有權在該資料夾內建立檔案和子資料夾的 Google 帳號。
+3. 完成 Google 授權。設定頁會顯示已連線的帳號、資料夾和連線狀態。
+
+在桌面應用程式中，選擇 **在瀏覽器中管理連線**，然後在開啟的瀏覽器分頁完成連線。
+
+已儲存的資料夾網址預設隱藏。點選眼睛圖示可查看網址，使用 **更換資料夾** 可編輯網址，或用 **重新連接 Google Drive** 更新同一個根資料夾的授權。
+
+在 **團隊存取權限** 中，可以保留現有 Google Drive 權限、以 Multica 電子郵件邀請目前的成員編輯，或在 Google 政策允許時開啟連結編輯。邀請適用於目前的成員，訪客除外。成員依照自己的 Google Drive 權限開啟封存檔案。 首次連接時，預設允許知道連結的人編輯。如需限制存取範圍，請在授權前選取其他設定。
+
+## 新增專案資料夾
+
+工作區完成連線後，可見範圍設為 **整個工作區** 的專案就能使用 Google Drive。
+
+- 建立專案時，開啟 **專案檔案 → Google Drive**，再建立專案。
+- 在既有專案中，開啟 **概覽 → 資源 → 新增 → Google Drive 資料夾**。
+
+Multica 會在工作區的根資料夾下建立專案子資料夾，可從 **資源** 開啟。需要提供參考資料時，在該專案資料夾內建立一個 `inputs/` 資料夾，再將檔案放入。
+
+## 發布和接續執行
+
+1. 使用支援 Drive 檔案傳輸的[執行時](/daemon-runtimes)。AI 代理啟動前，執行時會將專案輸入與選定的上游產出準備到本機執行目錄。
+2. 讓 AI 代理將交付物寫入這次執行指定的 `output/` 目錄。執行成功後，檔案會發布到 Drive 內以任務編號命名的資料夾下。
+3. 在任務的 **Google Drive** 面板中，**在雲端硬碟中開啟** 會進入任務資料夾。點選已發布的執行編號，可開啟相同編號的子資料夾，例如 `Run - 2`。在 Drive 的 **詳細資料 → 說明** 中可查看完整的 Multica 執行 ID。
+4. 要交接指定執行的產出，選擇 **從這次執行繼續**。下游執行時會先下載這些檔案。Multica 能辨識上游執行的 [Squad 交接](/squads)會自動等待該次執行發布完成。
+
+### 封存命名 [#archive-folder-names]
+
+Multica 以綁定時的專案名稱建立專案資料夾，再按照任務編號和該任務內的執行編號封存。重試沿用原編號。`output/` 下的檔案名稱和子資料夾會保留。
+
+```text
+Research / RES-12 / Run - 2 / reports / findings.csv
+```
+
+較早的封存可能以完整執行 ID 命名。可以透過 Multica 的編號連結開啟相應的資料夾。
+
+## 檔案限制與重試
+
+每次傳輸最多 256 個檔案，總計 128 MiB，單一檔案最多 5 MiB。在 `inputs/` 中使用可以下載的檔案，例如 `.xlsx`、`.csv` 和 `.pdf`。Google 文件或試算表請先匯出。
+
+面板顯示 **發布失敗** 時，如果原執行時仍有產出，可選擇 **重試發布**。重試會沿用同一個執行資料夾。下游執行只會讀取已完成發布的檔案。若產出檔案已遺失，需重新執行產生檔案的 AI 代理。
+
+### Drive 資料夾權限 [#drive-permissions]
+
+如果提示無法以寫入權限開啟資料夾，先確認資料夾的網址或 ID。替已連接的 Google 帳號授予 **編輯者** 權限，或授予可以在該處建立檔案的共用雲端硬碟角色，再重新連接。若權限在連接後發生變更，恢復編輯權限後再重試發布。
+
+## 在自託管部署中啟用 [#self-hosted-setup]
+
+1. 在 Google Cloud 專案啟用 Google Drive API，建立 **網頁應用程式** 類型的 OAuth 用戶端，並註冊與網頁應用程式完全相符的回呼網址，例如 `https://app.example.com/oauth/drive`。
+2. 在 **Google Auth Platform → Branding** 設定授權畫面。應用程式名稱和支援電子郵件來自 OAuth 用戶端所屬的 Google Cloud 專案。整合會要求受限制的 `https://www.googleapis.com/auth/drive` 範圍，可參閱 [Google Drive 權限說明](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。
+3. 在後端設定四個 [Google Drive 環境變數](/environment-variables#google-drive)。若使用 Docker Compose，將變數加入部署環境，再執行 `docker compose -f docker-compose.selfhost.yml up -d backend`。保留加密金鑰，後端需要它讀取已儲存的授權。
+4. 在工作區設定中連線至資料夾。

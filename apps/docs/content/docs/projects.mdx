@@ -21,7 +21,7 @@ Work that a single issue can describe does not need a project. Projects fit a gr
 | **Access** | The entire workspace, or only the project's members. See [Private projects](#private-projects). |
 | **Start and target dates** | The project's planned time range. |
 | **Issues and progress** | The work in the project and how much of it is finished. |
-| **Resources** | Linked GitHub repositories or local directories on specific computers. |
+| **Resources** | Linked GitHub repositories, local directories on specific computers, or a Google Drive folder. |
 | **Workflow** | The steps its issues follow and who takes over at each step. |
 
 ## Browse projects
@@ -64,10 +64,11 @@ When an agent runs an issue inside a project, the project's name and description
 
 ## Add resources
 
-Project resources tell agents which code and working directories to use:
+Project resources give agents the code, working directories, and shared files they need.
 
 - **GitHub repositories**: provide a repo the runtime can check out, with an optional ref.
 - **Local directories**: let the runtime on a specific computer use an existing directory; the agent either edits it directly or works in an isolated git worktree of it.
+- [Google Drive folder](/google-drive-integration) — share project inputs and archive outputs from successful runs.
 
 See [Project resources](/project-resources) for how to choose and for the safety boundaries.
 
@@ -154,6 +155,6 @@ Deleting a project does not delete its issues: they detach and stay in the works
 
 ## Next steps
 
-- [Project resources](/project-resources) — link GitHub repositories or local directories.
+- [Project resources](/project-resources) — link repositories, local directories, and Google Drive folders.
 - [Issues](/issues) — create and organize the concrete work in a project.
 - [Agents](/agents) — learn about agent identity, configuration, and Access.

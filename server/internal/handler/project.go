@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/integrations/googledrive"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -233,16 +234,17 @@ func (h *Handler) loadProjectResourceCount(ctx context.Context, projectID pgtype
 }
 
 type CreateProjectRequest struct {
-	Title       string                                `json:"title"`
-	Description *string                               `json:"description"`
-	Icon        *string                               `json:"icon"`
-	Status      string                                `json:"status"`
-	Priority    string                                `json:"priority"`
-	LeadType    *string                               `json:"lead_type"`
-	LeadID      *string                               `json:"lead_id"`
-	StartDate   *string                               `json:"start_date"`
-	DueDate     *string                               `json:"due_date"`
-	Resources   []CreateProjectResourceRequestPayload `json:"resources,omitempty"`
+	Title                string                                `json:"title"`
+	Description          *string                               `json:"description"`
+	Icon                 *string                               `json:"icon"`
+	Status               string                                `json:"status"`
+	Priority             string                                `json:"priority"`
+	LeadType             *string                               `json:"lead_type"`
+	LeadID               *string                               `json:"lead_id"`
+	StartDate            *string                               `json:"start_date"`
+	DueDate              *string                               `json:"due_date"`
+	Resources            []CreateProjectResourceRequestPayload `json:"resources,omitempty"`
+	GoogleDriveRequestID string                                `json:"google_drive_request_id,omitempty"`
 	// Visibility "private" creates a private project (MUL-8472). MemberIDs seeds its member list; the creator is
 	// always added.
 	Visibility *string  `json:"visibility,omitempty"`
@@ -460,6 +462,20 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var driveRequestID pgtype.UUID
+	if req.GoogleDriveRequestID != "" {
+		driveRequestID, ok = parseUUIDOrBadRequest(w, req.GoogleDriveRequestID, "google_drive_request_id")
+		if !ok {
+			return
+		}
+		if len(req.Resources) > 0 || (req.Visibility != nil && *req.Visibility == projectaccess.VisibilityPrivate) {
+			writeError(w, http.StatusBadRequest, "select Google Drive as the only folder source for a workspace-visible project")
+			return
+		}
+		if !h.requireHumanProjectAccessActor(w, r, workspaceID) {
+			return
+		}
+	}
 	var workflowID pgtype.UUID
 	if req.WorkflowID != nil && *req.WorkflowID != "" {
 		id, ok := parseUUIDOrBadRequest(w, *req.WorkflowID, "workflow_id")
@@ -602,6 +618,30 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID:  workflowID,
 	}
 
+	var driveActorID pgtype.UUID
+	if driveRequestID.Valid {
+		driveActorID, ok = parseUUIDOrBadRequest(w, userID, "user ID")
+		if !ok {
+			return
+		}
+		if h.GoogleDrive == nil {
+			writeError(w, http.StatusServiceUnavailable, "Google Drive is unavailable on this deployment")
+			return
+		}
+		folder, err := h.GoogleDrive.PrepareProjectFolder(r.Context(), wsUUID, driveRequestID, driveActorID, req.Title)
+		if err != nil {
+			writeGoogleDriveError(w, err)
+			return
+		}
+		ref, err := json.Marshal(folder)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode the Google Drive project folder")
+			return
+		}
+		req.Resources = append(req.Resources, CreateProjectResourceRequestPayload{ResourceType: googledrive.ProjectResourceType})
+		normalizedRefs = append(normalizedRefs, ref)
+	}
+
 	// Without resources, keep the simple non-tx path.
 	if len(req.Resources) == 0 && !private {
 		project, err := h.Queries.CreateProject(r.Context(), createParams)
@@ -624,6 +664,39 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if driveRequestID.Valid {
+		priorProjectID, err := googledrive.LockProjectRequest(r.Context(), tx, wsUUID, driveRequestID, driveActorID)
+		if err != nil {
+			writeGoogleDriveError(w, err)
+			return
+		}
+		if priorProjectID.Valid {
+			priorProject, err := qtx.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+				ID: priorProjectID, WorkspaceID: wsUUID,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "the project for this Google Drive request was deleted")
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "could not load the created project")
+				return
+			}
+			if priorProject.Visibility == projectaccess.VisibilityPrivate {
+				writeError(w, http.StatusConflict, "the project for this Google Drive request is private")
+				return
+			}
+			rows, err := qtx.ListProjectResourcesInWorkspace(r.Context(), db.ListProjectResourcesInWorkspaceParams{
+				ProjectID: priorProjectID, WorkspaceID: wsUUID,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "could not load the created project resources")
+				return
+			}
+			writeProjectCreateResponse(w, priorProject, rows)
+			return
+		}
+	}
 	project, err := qtx.CreateProject(r.Context(), createParams)
 	if err != nil {
 		h.writeProjectWriteError(w, r, err, "create")
@@ -684,6 +757,12 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		resourceRows = append(resourceRows, row)
 	}
+	if driveRequestID.Valid {
+		if err := googledrive.AttachProjectRequest(r.Context(), tx, wsUUID, driveRequestID, project.ID); err != nil {
+			writeGoogleDriveError(w, err)
+			return
+		}
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
 		return
@@ -704,6 +783,16 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 			"project_id": resp.ID,
 		})
 	}
+	writeProjectCreateResponse(w, project, resourceRows)
+}
+
+func writeProjectCreateResponse(w http.ResponseWriter, project db.Project, rows []db.ProjectResource) {
+	resources := make([]ProjectResourceResponse, 0, len(rows))
+	for _, row := range rows {
+		resources = append(resources, projectResourceToResponse(row))
+	}
+	resp := projectToResponse(project)
+	resp.ResourceCount = int64(len(resources))
 	// One-shot create echo: the parent ProjectResponse fields plus the just-
 	// created resources. This is a transient creation echo, not a contract for
 	// reads — GET /projects/{id} stays metadata-only with resource_count.
@@ -712,7 +801,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		Resources []ProjectResourceResponse `json:"resources"`
 	}{
 		ProjectResponse: resp,
-		Resources:       resourceResp,
+		Resources:       resources,
 	})
 }
 

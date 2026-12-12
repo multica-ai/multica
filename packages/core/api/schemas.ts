@@ -1082,6 +1082,7 @@ export interface AppConfigResponse {
    * (self-host only; off on the managed cloud). Absent/false hides the whole
    * Settings → Integrations "Git providers" section. */
   vcs_integration_available?: boolean;
+  google_drive_available?: boolean;
   feature_flags?: Record<string, boolean>;
   /** Whether this server understands local_directory `execution_mode` and
    * gates worktree mode at save time. Absent on every server that predates this
@@ -1379,6 +1380,47 @@ export const EMPTY_REFRESH_SESSION_RESPONSE: RefreshSessionResponse = {
   check_again_in_seconds: 0,
 };
 
+export const GoogleDriveStatusSchema = z.object({
+  available: z.boolean(),
+  connected: z.boolean(),
+  root_folder_id: z.string().optional(),
+  root_folder_name: z.string().optional(),
+  account_email: z.string().optional(),
+});
+
+export const GoogleDriveSharingSchema = z.object({
+  granted: z.number().int().nonnegative(),
+  unchanged: z.number().int().nonnegative(),
+  failed: z.array(z.string()),
+});
+
+export type GoogleDriveStatus = z.infer<typeof GoogleDriveStatusSchema>;
+export type GoogleDriveSharingResult = z.infer<typeof GoogleDriveSharingSchema>;
+export type GoogleDriveSharingMode = "members" | "link";
+
+export const GoogleDriveAuthorizationSchema = z.object({
+  authorization_url: z.string(),
+});
+
+export const GoogleDrivePublicationsSchema = z.object({
+  attached: z.boolean(),
+  publications: z.array(z.object({
+    run_id: z.string(),
+    issue_folder_id: z.string(),
+    run_folder_id: z.string(),
+    run_number: z.number().int().positive().optional(),
+    state: z.string(),
+    retry_requested: z.boolean().default(false),
+    files: z.array(z.object({
+      path: z.string(),
+      drive_id: z.string(),
+      size: z.number(),
+    })),
+  })),
+});
+
+export type GoogleDrivePublications = z.infer<typeof GoogleDrivePublicationsSchema>;
+
 export const AppConfigSchema = z.object({
   cdn_domain: z.string().default(""),
   attachment_public_url: OptionalStringSchema,
@@ -1394,6 +1436,7 @@ export const AppConfigSchema = z.object({
   daemon_setup_target: z.enum(["cloud", "self_host", "unknown"]).optional().catch("unknown"),
   workspace_creation_disabled: BooleanWithDefaultSchema(false).optional(),
   vcs_integration_available: BooleanWithDefaultSchema(false).optional(),
+  google_drive_available: BooleanWithDefaultSchema(false).optional(),
   feature_flags: FeatureFlagsSchema,
   local_worktree_supported: BooleanWithDefaultSchema(false),
   agent_conversation_starters_supported: BooleanWithDefaultSchema(false),
@@ -1416,6 +1459,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   daemon_setup_target: "unknown",
   workspace_creation_disabled: false,
   vcs_integration_available: false,
+  google_drive_available: false,
   // Fail closed: an unreadable config must not look like a server that
   // validates execution_mode.
   local_worktree_supported: false,

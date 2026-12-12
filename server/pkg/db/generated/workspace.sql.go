@@ -195,6 +195,18 @@ cleared_vcs_prs AS (
 cleared_vcs_connections AS (
     DELETE FROM vcs_connection WHERE workspace_id = $1
 ),
+cleared_google_drive_connection AS (
+    DELETE FROM workspace_google_drive_connection WHERE workspace_id = $1
+),
+cleared_google_drive_project_requests AS (
+    DELETE FROM google_drive_project_request WHERE workspace_id = $1
+),
+cleared_google_drive_objects AS (
+    DELETE FROM google_drive_object WHERE workspace_id = $1
+),
+cleared_google_drive_run_publications AS (
+    DELETE FROM google_drive_run_publication WHERE workspace_id = $1
+),
 cleared_client_usage_workspace AS (
     UPDATE client_usage_daily SET workspace_id = NULL WHERE workspace_id = $1
 )

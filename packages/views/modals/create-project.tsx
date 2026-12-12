@@ -22,6 +22,8 @@ function GithubIcon({ className }: { className?: string }) {
   );
 }
 import { useQuery } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
+import { createSafeId } from "@multica/core/utils";
 import { useCreateProject } from "@multica/core/projects/mutations";
 import { useProjectDraftStore } from "@multica/core/projects";
 import {
@@ -160,11 +162,19 @@ export function CreateProjectModal({
   // The execution-mode copy lives in the projects namespace alongside the
   // resource panel's, so both entry points describe the choice identically.
   const { t: tProjects } = useT("projects");
+  const { t: tSettings } = useT("settings");
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name;
   const wsPaths = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const googleDriveAvailable = useConfigStore((state) => state.googleDriveAvailable);
+  const { data: driveStatus } = useQuery({
+    queryKey: ["google-drive", wsId],
+    queryFn: () => api.googleDriveStatus(wsId),
+    enabled: open && googleDriveAvailable && Boolean(wsId),
+  });
+  const driveConnected = googleDriveAvailable && driveStatus?.connected === true;
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { getActorName } = useActorName();
@@ -218,15 +228,13 @@ export function CreateProjectModal({
     repo.url.toLowerCase().includes(repoQuery),
   );
 
-  // A project's source is binary: either a set of GitHub repos OR a local
-  // working directory — never both. Mode is the source of truth for what
-  // gets persisted on submit; switching mode does NOT clear the other
-  // side's stash, so toggling back and forth restores the user's prior
-  // selection. Only the mode-matching side is sent to the API. Local mode
-  // is hidden entirely on web (no daemon to bind the path to).
+  // Submit only the selected source. Keep each mode's draft so switching
+  // back restores the user's selection. A local folder needs the desktop
+  // daemon, and Google Drive needs a connected workspace.
   const desktop = isDesktopShell();
   const daemonStatus = useLocalDaemonStatus();
-  const [sourceMode, setSourceMode] = useState<"repos" | "local">("repos");
+  const [sourceMode, setSourceMode] = useState<"repos" | "local" | "drive">("repos");
+  const driveRequest = useRef<{ title: string; id: string } | null>(null);
   const [selectedLocalPath, setSelectedLocalPath] = useState<string | null>(null);
   const [selectedLocalLabel, setSelectedLocalLabel] = useState<string | null>(null);
   const [localPickError, setLocalPickError] = useState<string | null>(null);
@@ -293,7 +301,7 @@ export function CreateProjectModal({
       ? "in_place"
       : (localMode ?? preselectedLocalMode);
 
-  const handleSourceModeChange = (mode: "repos" | "local") => {
+  const handleSourceModeChange = (mode: typeof sourceMode) => {
     setSourceMode(mode);
     setLocalPickError(null);
   };
@@ -371,7 +379,9 @@ export function CreateProjectModal({
   const leadLabel =
     leadType && leadId ? getActorName(leadType, leadId) : t(($) => $.create_project.lead);
   const hasLead = !!(leadType && leadId);
-  const hasSource = sourceMode === "local" ? !!selectedLocalPath : selectedRepos.length > 0;
+  const hasSource = sourceMode === "drive" || (sourceMode === "local" ? !!selectedLocalPath : selectedRepos.length > 0);
+  const showSourcePill = hasSource || driveConnected;
+  const driveBlocked = sourceMode === "drive" && (!driveConnected || visibility === "private");
 
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();
@@ -387,7 +397,8 @@ export function CreateProjectModal({
   const handleSubmit = async () => {
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
-    if (!titleRef.current.trim() || submitting) return;
+    const projectTitle = titleRef.current.trim();
+    if (!projectTitle || submitting || driveBlocked) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -424,8 +435,11 @@ export function CreateProjectModal({
     }
     setSubmitting(true);
     try {
+      if (sourceMode === "drive" && driveRequest.current?.title !== projectTitle) {
+        driveRequest.current = { title: projectTitle, id: createSafeId() };
+      }
       const project = await createProject.mutateAsync({
-        title: titleRef.current.trim(),
+        title: projectTitle,
         description: descEditorRef.current?.getMarkdown()?.trim() || undefined,
         icon,
         status,
@@ -437,6 +451,7 @@ export function CreateProjectModal({
         ...(workflowId ? { workflow_id: workflowId } : {}),
         // Server attaches these in the same transaction as the project.
         resources,
+        ...(sourceMode === "drive" ? { google_drive_request_id: driveRequest.current?.id } : {}),
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
@@ -800,11 +815,21 @@ export function CreateProjectModal({
               if (!v) setRepoSearch("");
             }}
           >
-            {(hasSource || repoPopoverOpen) && (
+            {(showSourcePill || repoPopoverOpen) && (
               <PopoverTrigger
                 render={
                   <PillButton>
-                    {sourceMode === "local" ? (
+                    {!hasSource && driveConnected ? (
+                      <>
+                        <FolderOpen className="size-3" />
+                        <span>{tSettings(($) => $.google_drive.project_files)}</span>
+                      </>
+                    ) : sourceMode === "drive" ? (
+                      <>
+                        <FolderOpen className="size-3" />
+                        <span>{tSettings(($) => $.google_drive.title)}</span>
+                      </>
+                    ) : sourceMode === "local" ? (
                       <>
                         <FolderOpen className="size-3" />
                         <span className="max-w-[12rem] truncate">
@@ -827,41 +852,41 @@ export function CreateProjectModal({
                 }
               />
             )}
-            <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2" finalFocus={hasSource ? undefined : moreOptionsRef}>
-              {/* Source mode is binary — repo OR local directory, never both.
-                  Local option is desktop-only because a local_directory
-                  resource has to be pinned to a daemon_id, which doesn't
-                  exist on the web. */}
-              {desktop && (
-                <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSourceModeChange("repos")}
-                    className={cn(
-                      "rounded-xs px-2 py-1 text-caption transition-colors",
-                      sourceMode === "repos"
-                        ? "bg-background shadow-surface font-medium"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t(($) => $.create_project.source_tab_repos)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSourceModeChange("local")}
-                    className={cn(
-                      "rounded-xs px-2 py-1 text-caption transition-colors",
-                      sourceMode === "local"
-                        ? "bg-background shadow-surface font-medium"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t(($) => $.create_project.source_tab_local)}
-                  </button>
+            <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2" finalFocus={showSourcePill ? undefined : moreOptionsRef}>
+              {(desktop || driveConnected || sourceMode === "drive") && (
+                <div className="flex gap-1 rounded-md bg-muted/60 p-0.5">
+                  {([
+                    { mode: "repos", label: t(($) => $.create_project.source_tab_repos), visible: true },
+                    { mode: "local", label: t(($) => $.create_project.source_tab_local), visible: desktop },
+                    { mode: "drive", label: tSettings(($) => $.google_drive.title), visible: driveConnected || sourceMode === "drive" },
+                  ] as const).filter(({ visible }) => visible).map(({ mode, label }) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => handleSourceModeChange(mode)}
+                      aria-pressed={sourceMode === mode}
+                      className={cn(
+                        "flex-1 rounded-xs px-2 py-1 text-caption transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                        sourceMode === mode
+                          ? "bg-background shadow-surface font-medium"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               )}
 
-              {sourceMode === "repos" ? (
+              {sourceMode === "drive" ? (
+                <p className="px-2 py-1 text-caption text-muted-foreground">
+                  {visibility === "private"
+                    ? tSettings(($) => $.google_drive.project_private)
+                    : driveConnected
+                      ? tSettings(($) => $.google_drive.project_folder, { name: driveStatus?.root_folder_name || tSettings(($) => $.google_drive.title) })
+                      : tSettings(($) => $.google_drive.unavailable)}
+                </p>
+              ) : sourceMode === "repos" ? (
                 <>
                   <div className="text-caption font-medium text-muted-foreground">
                     {t(($) => $.create_project.repos_heading)}
@@ -1149,7 +1174,7 @@ export function CreateProjectModal({
           </Popover>
 
           {/* Keep overflow last in the wrap flow while any property is unset. */}
-          {(!hasLead || !hasSource || !startDate || !dueDate) && (
+          {(!hasLead || !showSourcePill || !startDate || !dueDate) && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -1165,7 +1190,7 @@ export function CreateProjectModal({
                     {t(($) => $.create_project.lead)}
                   </DropdownMenuItem>
                 )}
-                {!hasSource && (
+                {!showSourcePill && (
                   <DropdownMenuItem onClick={() => setRepoPopoverOpen(true)}>
                     {sourceMode === "local" ? <FolderOpen className="size-3.5" /> : <GithubIcon className="size-3.5" />}
                     {sourceMode === "local" ? t(($) => $.create_project.source_pill_local) : t(($) => $.create_project.repos_pill)}
@@ -1197,6 +1222,7 @@ export function CreateProjectModal({
             disabled={
               !hasTitle ||
               submitting ||
+              driveBlocked ||
               (sourceMode === "repos" && hasRejectedRepoRef)
             }
             className="shrink-0"

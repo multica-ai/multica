@@ -4669,15 +4669,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// user asked to isolate. That is the exact outcome worktree mode exists to
 	// prevent, so it fails closed here, against the version of the runtime that
 	// is actually claiming.
-	if reason := worktreeClaimBlockReason(
+	reason := worktreeClaimBlockReason(
 		resp.ProjectResources,
 		runtime,
 		requestHasClientCapability(r, protocol.DaemonCapabilityLocalWorktreeV1),
-	); reason != "" {
-		slog.Error("task claim: runtime too old for worktree mode; cancelling rather than running in place",
+	)
+	gate, failureReason := "worktree", "local_directory_error"
+	if reason == "" && !requestHasClientCapability(r, protocol.DaemonCapabilityGoogleDriveV1) && hasGoogleDriveResource(resp.ProjectResources) {
+		reason = "Update this machine's Multica runtime to enable Google Drive file sync, then re-run this task."
+		gate, failureReason = "google_drive", taskfailure.ReasonEnvironmentPrepareFailed.String()
+	}
+	if reason != "" {
+		slog.Error("task claim: runtime is missing a project capability; cancelling task",
 			"task_id", uuidToString(task.ID),
 			"runtime_id", runtimeID,
 			"daemon_id", runtime.DaemonID.String,
+			"gate", gate,
 			"reason", reason,
 		)
 		// Cancel rather than leave it dispatched: the resource is pinned to this
@@ -4695,27 +4702,26 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// reconcile, the task:cancelled broadcast that clears live cards, and
 		// NotifyTaskFinished waking capacity/serial waiters. A direct query
 		// leaves all of those stale.
-		if _, cerr := h.TaskService.CancelTaskWithReason(r.Context(), task.ID, reason, "local_directory_error"); cerr != nil {
+		if _, cerr := h.TaskService.CancelTaskWithReason(r.Context(), task.ID, reason, failureReason); cerr != nil {
 			// The cancel did not commit, so the row is still claimed. The
 			// daemon is about to be refused, so left alone the task would
 			// strand in dispatched until stale reclaim, with no visible
 			// reason. Requeue it instead — the next claim re-runs this gate
 			// and retries the cancel — and report a 5xx so the daemon reads
 			// this as a transient server problem, not a claim refusal.
-			slog.Error("task claim: cancel after worktree version gate failed; requeueing so the gate can run again",
-				"task_id", uuidToString(task.ID), "error", cerr)
+			slog.Error("task claim: cancel after capability check failed; requeueing", "task_id", uuidToString(task.ID), "gate", gate, "error", cerr)
 			if _, rerr := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), *task); rerr != nil {
-				slog.Error("task claim: requeue after worktree-gate cancel failure failed; stale reclaim will recover it",
+				slog.Error("task claim: requeue after capability check failed; stale reclaim will recover it",
 					"task_id", uuidToString(task.ID), "error", rerr)
 			}
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
-				outcome: "error_worktree_gate_cancel",
+				outcome: "error_" + gate + "_gate_cancel",
 				status:  http.StatusInternalServerError,
-				message: "failed to cancel a worktree task blocked by daemon version; task requeued",
+				message: "failed to cancel a task blocked by a missing daemon capability; task requeued",
 			}
 		}
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
-			outcome: "error_worktree_daemon_version",
+			outcome: "error_" + gate + "_daemon_version",
 			status:  http.StatusUnprocessableEntity,
 			message: reason,
 		}

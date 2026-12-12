@@ -231,7 +231,7 @@ export function ProjectOverviewBody({
           />
         </ObjectSection>
 
-        <ProjectResourcesSection projectId={project.id} />
+        <ProjectResourcesSection projectId={project.id} privateProject={project.visibility === "private"} />
       </div>
     </div>
   );

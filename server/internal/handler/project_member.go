@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/integrations/googledrive"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -377,6 +378,21 @@ func (h *Handler) writeProjectUpdate(w http.ResponseWriter, r *http.Request, par
 		}
 	}
 	if access.visibility != "" {
+		if access.visibility == projectaccess.VisibilityPrivate {
+			resources, err := qtx.ListProjectResourcesInWorkspace(ctx, db.ListProjectResourcesInWorkspaceParams{
+				ProjectID: project.ID, WorkspaceID: project.WorkspaceID,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "could not check project folder access")
+				return db.Project{}, false
+			}
+			for _, resource := range resources {
+				if resource.ResourceType == googledrive.ProjectResourceType {
+					writeError(w, http.StatusConflict, "remove the shared Google Drive folder before making this project private")
+					return db.Project{}, false
+				}
+			}
+		}
 		project, err = qtx.UpdateProjectVisibility(ctx, db.UpdateProjectVisibilityParams{
 			ID:          project.ID,
 			WorkspaceID: project.WorkspaceID,

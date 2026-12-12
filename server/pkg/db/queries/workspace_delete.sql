@@ -751,6 +751,18 @@ DELETE FROM vcs_pull_request WHERE vcs_pull_request.workspace_id = $1;
 WITH deleted_github_installations AS (
     DELETE FROM github_installation
     WHERE github_installation.workspace_id = $1
+),
+deleted_google_drive_objects AS (
+    DELETE FROM google_drive_object WHERE google_drive_object.workspace_id = $1
+),
+deleted_google_drive_project_requests AS (
+    DELETE FROM google_drive_project_request WHERE google_drive_project_request.workspace_id = $1
+),
+deleted_google_drive_run_publications AS (
+    DELETE FROM google_drive_run_publication WHERE google_drive_run_publication.workspace_id = $1
+),
+deleted_google_drive_connection AS (
+    DELETE FROM workspace_google_drive_connection WHERE workspace_google_drive_connection.workspace_id = $1
 )
 DELETE FROM vcs_connection WHERE vcs_connection.workspace_id = $1;
 

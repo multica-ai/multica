@@ -1,0 +1,3 @@
+DROP TRIGGER google_drive_assign_run_number ON google_drive_run_publication;
+DROP FUNCTION assign_google_drive_run_number();
+ALTER TABLE google_drive_run_publication DROP COLUMN run_number;
