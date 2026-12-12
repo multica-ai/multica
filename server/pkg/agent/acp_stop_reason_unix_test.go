@@ -87,6 +87,8 @@ func TestACPBackendsFailAbnormalStopReason(t *testing.T) {
 						"ACP_CHUNK":       tc.chunk,
 						"HOME":            t.TempDir(),
 						"KIMI_CODE_HOME":  t.TempDir(),
+						// Pin OpenCode to ACP even if the host selects the run transport.
+						opencodeTransportEnv: "",
 					},
 				})
 				if err != nil {
