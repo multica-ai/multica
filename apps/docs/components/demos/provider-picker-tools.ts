@@ -32,6 +32,7 @@ export const TOOLS: { name: string; resume: boolean; mcp: boolean; model: boolea
   { name: "QwenPaw", resume: true, mcp: true, model: false },
   { name: "Amp", resume: true, mcp: false, model: true },
   { name: "Factory Droid", resume: true, mcp: false, model: true },
+  { name: "Tomcat", resume: true, mcp: true, model: true },
   { name: "Reasonix", resume: true, mcp: true, model: true },
   { name: "Trae CLI", resume: true, mcp: true, model: true },
   { name: "Dim", resume: true, mcp: true, model: true },

@@ -1170,6 +1170,7 @@ func TestInjectRuntimeConfigPreservesUserContent(t *testing.T) {
 		// covers its repository AGENTS.md.
 		{"museapp", "AGENTS.md"},
 		{"muse", "AGENTS.md"},
+		{"tomcat", "AGENTS.md"},
 		{"qwen", "QWEN.md"},
 	}
 	for _, tc := range cases {
@@ -1565,6 +1566,7 @@ func TestCleanupRuntimeConfigByProvider(t *testing.T) {
 		// covers its repository AGENTS.md.
 		{"museapp", "AGENTS.md"},
 		{"muse", "AGENTS.md"},
+		{"tomcat", "AGENTS.md"},
 		{"qwen", "QWEN.md"},
 	}
 	for _, tc := range cases {
