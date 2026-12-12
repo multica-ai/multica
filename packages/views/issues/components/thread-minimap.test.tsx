@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { TimelineEntry } from "@multica/core/types";
+import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
 import { renderWithI18n } from "../../test/i18n";
 import { MAX_RAIL_TICKS, ThreadMinimap, commentPreview, waveScale } from "./thread-minimap";
 
@@ -56,6 +57,16 @@ describe("commentPreview", () => {
     expect(title).toHaveLength(200);
     expect(body).toHaveLength(300);
   });
+
+  it("preserves encoded punctuation and decodes entities only once", () => {
+    expect(commentPreview("**sample/first&#46;ts**\n> &#35; &#42; &#96; &#62; &amp;#46; &lt;tag&gt; &#x1F600;"))
+      .toEqual({ title: "sample/first.ts", body: "# * ` > &#46; <tag> 😀" });
+  });
+
+  it("keeps literal code and escaped Markdown while flattening formatting", () => {
+    expect(commentPreview("**src/a_b.ts** and ~~old~~\n`&amp; * #` and \\*literal\\*"))
+      .toEqual({ title: "src/a_b.ts and old", body: "&amp; * # and *literal*" });
+  });
 });
 
 describe("waveScale", () => {
@@ -98,6 +109,28 @@ describe("ThreadMinimap", () => {
     ...comment(id, content),
     actor_name: actorName,
     created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+  });
+
+  it("shows a composed diff annotation's original path in the rail and outline", () => {
+    const content = composeAnnotatedReply("", [{
+      id: "annotation", sourceCommentId: "run", sourceActorName: "Worker",
+      quote: "const value = '<tag>';", note: "Check this line", start: 0, prefix: "", suffix: "",
+      diff: {
+        taskId: "12345678-task", collectionId: "collection", fileId: "file",
+        path: "sample/first.ts", start: { side: "after", line: 1 }, end: { side: "after", line: 1 },
+        after: [1, 1], bodySha256: "",
+      },
+    }]);
+    expect(content).toContain("sample/first&#46;ts");
+    renderWithI18n(
+      <ThreadMinimap description={description} threads={[thread(comment("annotation", content))]}
+        scrollContainerEl={null} onJump={vi.fn()} />,
+    );
+    const title = "sample/first.ts · line 1 (after) · run 12345678";
+    act(() => screen.getByRole("button", { name: title }).focus());
+    const row = within(screen.getByRole("list")).getByRole("button", { name: title });
+    expect(row).toHaveTextContent(title);
+    expect(screen.queryByText(/first&46;/)).not.toBeInTheDocument();
   });
 
   it("renders nothing when only the description exists", () => {

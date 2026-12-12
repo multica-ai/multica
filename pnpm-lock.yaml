@@ -1435,9 +1435,15 @@ importers:
       remark-math:
         specifier: 'catalog:'
         version: 6.0.0
+      remark-parse:
+        specifier: 'catalog:'
+        version: 11.0.0
       sonner:
         specifier: 'catalog:'
         version: 2.0.7(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      unified:
+        specifier: 'catalog:'
+        version: 11.0.5
       unist-util-visit:
         specifier: ^5.1.0
         version: 5.1.0
