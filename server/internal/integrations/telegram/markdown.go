@@ -338,6 +338,10 @@ func (sl *starLookup) query(stars []starRun, startIdx, endIdx, from, end, initSt
 	return 0, 0, 0, false
 }
 
+// snippetNameUnescaper undoes the escaping `multica attachment upload` applies
+// to the file name in the snippet it prints.
+var snippetNameUnescaper = strings.NewReplacer(`\\`, `\`, `\[`, `[`, `\]`, `]`, `\(`, `(`, `\)`, `)`)
+
 // inlineIndex precomputes delimiter matches for a single line in O(N) time so
 // unclosed markers never trigger repeated scans across the rest of the line.
 type inlineIndex struct {
@@ -513,6 +517,22 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			}
 			i = next
 			continue
+		case '!':
+			// Telegram cannot show an image or a file card inside text, so
+			// `![name](url)` and `!file[name](url)` become a link to it.
+			open := i + 1
+			if strings.HasPrefix(s[open:end], "file[") {
+				open += len("file")
+			}
+			if name, dest, next, ok := idx.parseLink(open, end); ok {
+				out.WriteString(`<a href="`)
+				out.WriteString(html.EscapeString(dest))
+				out.WriteString(`">`)
+				out.WriteString(html.EscapeString(snippetNameUnescaper.Replace(name)))
+				out.WriteString("</a>")
+				i = next
+				continue
+			}
 		case '[':
 			if idx.allowLink {
 				if label, dest, next, ok := idx.parseLink(i, end); ok {
@@ -617,7 +637,7 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 		needsEscape := false
 		for i < end {
 			c := s[i]
-			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~') {
+			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '!') {
 				break
 			}
 			if c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' {
