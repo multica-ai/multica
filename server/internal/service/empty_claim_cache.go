@@ -48,7 +48,8 @@ const EmptyClaimCacheTTL = 3 * time.Minute
 // a rarely-polled runtime doesn't reset to 0 between an enqueue's
 // INCR and the next claim's GET (which would let a stale tagged
 // empty key suddenly look valid again). Sliding TTL is renewed on
-// every Bump and every Get.
+// every Bump and every MarkEmpty, so a runtime that keeps polling idle
+// keeps its counter.
 const emptyClaimVersionTTL = 24 * time.Hour
 
 // emptyClaimRedisTimeout caps every Redis call from this cache. Enqueue
@@ -89,96 +90,162 @@ func (c *EmptyClaimCache) bounded(ctx context.Context) (context.Context, context
 	return context.WithTimeout(ctx, emptyClaimRedisTimeout)
 }
 
-// CurrentVersion returns the runtime's current invalidation version.
-// Callers MUST read this BEFORE the DB SELECT they are about to cache,
-// then pass it back to MarkEmpty so a concurrent Bump invalidates the
-// would-be cache write. Returns 0 (treated as "unknown") on cache miss
-// or any Redis error — the caller falls through to the DB path.
-//
-// The version key is read with a short Expire refresh so that a long
-// idle runtime does not let the counter expire and reset to 0 between
-// an enqueue's Bump and the next claim's MarkEmpty.
+// CurrentVersion is Probe for a single runtime's invalidation version.
+// Callers MUST read it BEFORE the DB SELECT they are about to cache, then
+// pass it back to MarkEmpty so a concurrent Bump invalidates the would-be
+// cache write. Returns 0 (treated as "unknown") on cache miss or any Redis
+// error — the caller falls through to the DB path.
 func (c *EmptyClaimCache) CurrentVersion(ctx context.Context, runtimeID string) int64 {
-	if c == nil || runtimeID == "" {
-		return 0
-	}
-	bctx, cancel := c.bounded(ctx)
-	defer cancel()
-	v, err := c.rdb.Get(bctx, emptyClaimVersion(runtimeID)).Int64()
-	if err != nil {
-		if !errors.Is(err, redis.Nil) {
-			slog.Warn("empty_claim_cache: version get failed; falling back to DB", "error", err)
-		}
-		return 0
-	}
-	// Refresh TTL so the counter doesn't expire and reset on a low-
-	// traffic runtime. Errors here are best-effort.
-	c.rdb.Expire(bctx, emptyClaimVersion(runtimeID), emptyClaimVersionTTL)
-	return v
+	return c.Probe(ctx, []string{runtimeID})[0].Version
 }
 
-// IsEmpty returns true only when (a) an empty verdict is cached AND
-// (b) it carries the runtime's current version. A stale verdict
-// written before a concurrent Bump returns false so the caller falls
-// through to the DB.
-func (c *EmptyClaimCache) IsEmpty(ctx context.Context, runtimeID string) bool {
-	if c == nil || runtimeID == "" {
-		return false
+// EmptyClaimProbe is what Probe read for one runtime.
+type EmptyClaimProbe struct {
+	// Empty is true only when (a) an empty verdict is cached AND (b) it
+	// carries the runtime's current version. A stale verdict written
+	// before a concurrent Bump reads as false so the caller falls through
+	// to the DB.
+	Empty bool
+	// Version is the runtime's current invalidation version, 0 when no
+	// enqueue has bumped it or on any Redis error. It is read before the
+	// caller's DB SELECT, so it is the value to pass to MarkEmpty /
+	// MarkEmptyMany when that SELECT finds the runtime idle.
+	Version int64
+}
+
+// Probe reads the empty verdict and the invalidation version of every
+// runtime in runtimeIDs on one pipelined round trip. The result is
+// index-aligned with runtimeIDs; an empty runtime ID, a nil cache, or a
+// Redis error reads as a miss with version 0, which sends the caller to
+// the DB.
+//
+// A claim that covers several runtimes (the daemon's batch claim) must
+// probe them together: one round trip per runtime is what this replaces.
+func (c *EmptyClaimCache) Probe(ctx context.Context, runtimeIDs []string) []EmptyClaimProbe {
+	probes := make([]EmptyClaimProbe, len(runtimeIDs))
+	if c == nil || len(runtimeIDs) == 0 {
+		return probes
 	}
+	type probeCmds struct {
+		empty, version *redis.StringCmd
+	}
+	cmds := make([]probeCmds, len(runtimeIDs))
 	bctx, cancel := c.bounded(ctx)
 	defer cancel()
 	// Keep the established key names so old and new replicas exchange the same
 	// invalidation signal during rolling deploys. They land in different Redis
-	// Cluster slots, so issue two GETs in one pipeline instead of using MGET.
-	// An atomic snapshot is unnecessary: versions only increase, and enqueue
-	// completes Bump before waking the daemon. A claim triggered by that wakeup
-	// therefore observes the new version regardless of GET execution order.
+	// Cluster slots, so issue plain GETs in one pipeline instead of using MGET;
+	// a cluster client splits the pipeline per node. An atomic snapshot is
+	// unnecessary: versions only increase, and enqueue completes Bump before
+	// waking the daemon. A claim triggered by that wakeup therefore observes
+	// the new version regardless of GET execution order.
 	pipe := c.rdb.Pipeline()
-	emptyCmd := pipe.Get(bctx, emptyClaimKey(runtimeID))
-	versionCmd := pipe.Get(bctx, emptyClaimVersion(runtimeID))
-	if _, err := pipe.Exec(bctx); err != nil && !errors.Is(err, redis.Nil) {
-		slog.Warn("empty_claim_cache: pipelined get failed; falling back to DB", "error", err)
-		return false
-	}
-	emptyVer, err := emptyCmd.Result()
-	if err != nil {
-		if !errors.Is(err, redis.Nil) {
-			slog.Warn("empty_claim_cache: empty verdict get failed; falling back to DB", "error", err)
+	queued := false
+	for i, runtimeID := range runtimeIDs {
+		if runtimeID == "" {
+			continue
 		}
-		return false
+		cmds[i] = probeCmds{
+			empty:   pipe.Get(bctx, emptyClaimKey(runtimeID)),
+			version: pipe.Get(bctx, emptyClaimVersion(runtimeID)),
+		}
+		queued = true
 	}
-	// A missing version key means "no enqueue has ever bumped this
-	// runtime", which is logically version 0 — i.e. the same value
-	// CurrentVersion returns on miss. A MarkEmpty written with v=0
-	// must match here, otherwise the fast path would never trigger
-	// for fresh runtimes.
-	curVer := "0"
-	if version, err := versionCmd.Result(); err == nil {
-		curVer = version
-	} else if !errors.Is(err, redis.Nil) {
-		slog.Warn("empty_claim_cache: version get failed; falling back to DB", "error", err)
-		return false
+	if !queued {
+		return probes
 	}
-	return emptyVer == curVer
+	// Exec reports the first failed command, and a missing key (redis.Nil)
+	// counts as one. Anything else (a connection error, a timeout) leaves the
+	// whole probe unknown: every runtime falls back to the DB.
+	if _, err := pipe.Exec(bctx); err != nil && !errors.Is(err, redis.Nil) {
+		slog.Warn("empty_claim_cache: probe failed; falling back to DB", "error", err, "runtimes", len(runtimeIDs))
+		return probes
+	}
+
+	var probeErr error
+	for i, cmd := range cmds {
+		if cmd.empty == nil {
+			continue
+		}
+		// A missing version key means "no enqueue has ever bumped this
+		// runtime", which is logically version 0. A verdict written with
+		// v=0 must match it, otherwise the fast path would never trigger
+		// for fresh runtimes.
+		curVer, err := cmd.version.Result()
+		switch {
+		case errors.Is(err, redis.Nil):
+			curVer = "0"
+		case err != nil:
+			probeErr = err
+			continue
+		default:
+			version, parseErr := strconv.ParseInt(curVer, 10, 64)
+			if parseErr != nil {
+				probeErr = parseErr
+				continue
+			}
+			probes[i].Version = version
+		}
+		emptyVer, err := cmd.empty.Result()
+		if err != nil {
+			if !errors.Is(err, redis.Nil) {
+				probeErr = err
+			}
+			continue
+		}
+		probes[i].Empty = emptyVer == curVer
+	}
+	if probeErr != nil {
+		slog.Warn("empty_claim_cache: probe failed; falling back to DB", "error", probeErr, "runtimes", len(runtimeIDs))
+	}
+	return probes
+}
+
+// IsEmpty is Probe for a single runtime: true only when a cached empty
+// verdict carries the runtime's current version.
+func (c *EmptyClaimCache) IsEmpty(ctx context.Context, runtimeID string) bool {
+	return c.Probe(ctx, []string{runtimeID})[0].Empty
 }
 
 // MarkEmpty stores the empty verdict tagged with observedVersion. The
 // verdict is later trusted only if observedVersion still equals the
-// current version (see IsEmpty). Pass the value returned by
-// CurrentVersion BEFORE the SELECT that confirmed the runtime was
-// empty; a concurrent Bump between the two will make the next reader
-// reject this entry, forcing a fresh DB check.
+// current version (see Probe). Pass the version read BEFORE the SELECT
+// that confirmed the runtime was empty; a concurrent Bump between the
+// two will make the next reader reject this entry, forcing a fresh DB
+// check.
 //
 // Errors are logged and swallowed — a cache write failure is not a
 // request failure.
 func (c *EmptyClaimCache) MarkEmpty(ctx context.Context, runtimeID string, observedVersion int64) {
-	if c == nil || runtimeID == "" {
+	c.MarkEmptyMany(ctx, map[string]int64{runtimeID: observedVersion})
+}
+
+// MarkEmptyMany is MarkEmpty for every runtime in observedVersions
+// (runtime ID -> version read before the SELECT), on one pipelined round
+// trip. It also renews each runtime's version TTL, so a runtime that
+// keeps polling idle never lets its counter expire and reset to 0.
+func (c *EmptyClaimCache) MarkEmptyMany(ctx context.Context, observedVersions map[string]int64) {
+	if c == nil || len(observedVersions) == 0 {
 		return
 	}
 	bctx, cancel := c.bounded(ctx)
 	defer cancel()
-	if err := c.rdb.Set(bctx, emptyClaimKey(runtimeID), strconv.FormatInt(observedVersion, 10), EmptyClaimCacheTTL).Err(); err != nil {
-		slog.Warn("empty_claim_cache: set failed", "error", err)
+	pipe := c.rdb.Pipeline()
+	queued := false
+	for runtimeID, observedVersion := range observedVersions {
+		if runtimeID == "" {
+			continue
+		}
+		pipe.Set(bctx, emptyClaimKey(runtimeID), strconv.FormatInt(observedVersion, 10), EmptyClaimCacheTTL)
+		// EXPIRE on a missing version key is a no-op: nothing to renew.
+		pipe.Expire(bctx, emptyClaimVersion(runtimeID), emptyClaimVersionTTL)
+		queued = true
+	}
+	if !queued {
+		return
+	}
+	if _, err := pipe.Exec(bctx); err != nil {
+		slog.Warn("empty_claim_cache: set failed", "error", err, "runtimes", len(observedVersions))
 	}
 }
 

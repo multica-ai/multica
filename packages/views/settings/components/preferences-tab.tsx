@@ -89,6 +89,7 @@ export function PreferencesTab() {
           <VimModeRow />
           <RunningAgentReplyRow />
           <CommentImageLayoutRow />
+          <AutoFoldLongCommentsRow />
           <FloatingChatRow />
           <QuickChatAgentRow />
         </SettingsCard>
@@ -263,6 +264,26 @@ function CommentImageLayoutRow() {
           ]}
         />
       </div>
+    </SettingsRow>
+  );
+}
+
+function AutoFoldLongCommentsRow() {
+  const { t } = useT("settings");
+  const autoFold = useCommentComposerStore((s) => s.autoFoldLongComments);
+  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldLongComments);
+  const label = t(($) => $.preferences.auto_fold_comments.title);
+  return (
+    <SettingsRow
+      anchor="auto-fold-comments"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_comments.hint)}
+    >
+      <Switch
+        checked={autoFold}
+        onCheckedChange={setAutoFold}
+        aria-label={label}
+      />
     </SettingsRow>
   );
 }
@@ -485,7 +506,7 @@ function TimezoneRow() {
           </span>
           <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 p-0">
+        <PopoverContent align="end" className="w-80 overflow-hidden rounded-menu p-0">
           {/* Plain substring matching: fuzzy ranking puts "Antarctica/Vostok"
               next to "Asia/Tokyo" for "tok", which reads as a wrong result. */}
           <Command

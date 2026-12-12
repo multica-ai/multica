@@ -282,9 +282,7 @@ func TestWarnTimelineTruncated(t *testing.T) {
 func TestRunIssueTimelineReportsTruncationOnStderr(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-6253"})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			w.Header().Set("X-Timeline-Truncated", "activity")
 			_ = json.NewEncoder(w).Encode(timelineFixture())
 		default:
@@ -332,9 +330,7 @@ func TestRunIssueTimelineReportsTruncationOnStderr(t *testing.T) {
 func TestRunIssueTimelineSilentWhenNotTruncated(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-6253"})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			_ = json.NewEncoder(w).Encode(timelineFixture())
 		default:
 			http.NotFound(w, r)
@@ -389,13 +385,7 @@ func TestRunIssueTimelineRequestsFlatShapeAndFilters(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPaths = append(gotPaths, r.URL.Path)
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-uuid",
-				"identifier": "MUL-6253",
-				"title":      "timeline CLI",
-			})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			gotRawQuery = r.URL.RawQuery
 			_ = json.NewEncoder(w).Encode(timelineFixture())
 		default:
@@ -428,8 +418,9 @@ func TestRunIssueTimelineRequestsFlatShapeAndFilters(t *testing.T) {
 	if gotRawQuery != "" {
 		t.Fatalf("timeline query = %q, want empty (any pagination param changes the response shape)", gotRawQuery)
 	}
-	want := []string{"/api/issues/MUL-6253", "/api/issues/issue-uuid/timeline"}
-	if len(gotPaths) != len(want) || gotPaths[0] != want[0] || gotPaths[1] != want[1] {
+	// The endpoint takes the key, so no resolve GET precedes it (MUL-11037).
+	want := []string{"/api/issues/MUL-6253/timeline"}
+	if strings.Join(gotPaths, ",") != strings.Join(want, ",") {
 		t.Fatalf("paths = %v, want %v", gotPaths, want)
 	}
 
@@ -445,9 +436,7 @@ func TestRunIssueTimelineRequestsFlatShapeAndFilters(t *testing.T) {
 func TestRunIssueTimelineEmptyResultPrintsEmptyJSONArray(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-6253":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-6253"})
-		case "/api/issues/issue-uuid/timeline":
+		case "/api/issues/MUL-6253/timeline":
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		default:
 			http.NotFound(w, r)

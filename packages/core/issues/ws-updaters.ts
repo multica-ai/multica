@@ -1,5 +1,5 @@
 import { issueStatusCategory } from "./status-category";
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
@@ -22,8 +22,10 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
+import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
 import type {
+  CommentIssueTouch,
   Issue,
   IssueLabelsResponse,
   IssueMetadata,
@@ -304,10 +306,14 @@ function invalidateIssueOwnerProjectionsWhere(
       invalidateExact(key);
     }
   }
+  const staleTablePages = new Set<string>();
   for (const [key, data] of tableRowEntries(qc, wsId)) {
     if (data.rows.some((row) => row.issue.id === issueId && shouldInvalidate(row.issue))) {
-      invalidateExact(key);
+      staleTablePages.add(hashKey(key));
     }
+  }
+  if (staleTablePages.size > 0) {
+    refreshIssueTableQueries(qc, wsId, (query) => staleTablePages.has(query.queryHash));
   }
   for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
     for (const [key, data] of issueArrayEntries(qc, prefix)) {
@@ -370,6 +376,86 @@ export function onIssueAuxiliaryRevision(
   invalidateStaleIssueOwnerProjections(qc, wsId, issueId, revision);
 }
 
+/**
+ * A comment write moves only `revision`, `updated_at` and `last_activity_at`
+ * on its issue, and a current server sends all three with the comment event.
+ * A cached snapshot exactly one revision behind takes those three and becomes
+ * the server's snapshot at `revision`, so it is advanced in place instead of
+ * refetched: otherwise every open detail, inbox row and activity row holding
+ * the issue refetches it on every comment (MUL-11004).
+ *
+ * A snapshot further behind may be missing some other write, and one whose
+ * fetch is in flight may be overwritten by an older response, so both are left
+ * to onIssueAuxiliaryRevision's refetch below, as is every snapshot when an
+ * older server sends no timestamps. A query already marked stale (a list
+ * sorted by these timestamps, re-sorted by the caller) is left alone too:
+ * writing it would clear that mark.
+ */
+export function onIssueCommentRevision(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  revision: number | undefined,
+  touch: CommentIssueTouch,
+) {
+  if (!revision || revision <= 0) return;
+  const { issue_updated_at: updatedAt, issue_last_activity_at: lastActivityAt } = touch;
+  if (typeof updatedAt === "string" && typeof lastActivityAt === "string") {
+    advanceIssueSnapshotsByOneRevision(qc, wsId, issueId, {
+      revision,
+      updated_at: updatedAt,
+      last_activity_at: lastActivityAt,
+    });
+  }
+  onIssueAuxiliaryRevision(qc, wsId, issueId, revision);
+}
+
+function advanceIssueSnapshotsByOneRevision(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  patch: Pick<Issue, "updated_at" | "last_activity_at"> & { revision: number },
+) {
+  const advances = (issue: Issue | undefined): issue is Issue =>
+    issue?.id === issueId && issue.revision === patch.revision - 1;
+  const advance = (issue: Issue) => (advances(issue) ? { ...issue, ...patch } : issue);
+  const patchable = (key: QueryKey) => {
+    const state = qc.getQueryState(key);
+    return state?.fetchStatus !== "fetching" && !state?.isInvalidated;
+  };
+
+  const detailKey = issueKeys.detail(wsId, issueId);
+  if (advances(qc.getQueryData<Issue>(detailKey)) && patchable(detailKey)) {
+    qc.setQueryData<Issue>(detailKey, (old) => old && advance(old));
+  }
+  for (const [key, data] of bucketedListEntries(qc, wsId)) {
+    if (advances(findIssueLocation(data, issueId)?.issue) && patchable(key)) {
+      qc.setQueryData<ListIssuesCache>(key, patchIssueInBuckets(data, issueId, patch));
+    }
+  }
+  for (const [key, data] of flatListEntries(qc, wsId)) {
+    if (data.pages.some((page) => page.issues.some(advances)) && patchable(key)) {
+      qc.setQueryData<IssueFlatCache>(key, {
+        ...data,
+        pages: data.pages.map((page) => ({ ...page, issues: page.issues.map(advance) })),
+      });
+    }
+  }
+  for (const [key, data] of tableRowEntries(qc, wsId)) {
+    if (data.rows.some((row) => advances(row.issue)) && patchable(key)) {
+      qc.setQueryData<IssueTableRowsResponse>(key, {
+        ...data,
+        rows: data.rows.map((row) => (advances(row.issue) ? { ...row, issue: advance(row.issue) } : row)),
+      });
+    }
+  }
+  for (const prefix of [issueKeys.childrenAll(wsId), issueKeys.projectGanttAll(wsId)]) {
+    for (const [key, data] of issueArrayEntries(qc, prefix)) {
+      if (data.some(advances) && patchable(key)) qc.setQueryData<Issue[]>(key, data.map(advance));
+    }
+  }
+}
+
 function findIssueInFlatCaches(
   qc: QueryClient,
   wsId: string,
@@ -404,9 +490,7 @@ export function onIssueCreated(
   }
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   if (issue.project_id) {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
   }
@@ -415,7 +499,7 @@ export function onIssueCreated(
   // because a fresh issue isn't necessarily scheduled yet; the active Gantt
   // page (if any) will refetch and pick it up if it qualifies.
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+  refreshSidebarIssueQueries(qc, wsId);
   if (issue.parent_issue_id) {
     qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issue.parent_issue_id) });
     qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
@@ -518,7 +602,7 @@ export function onIssueUpdated(
   invalidateSidebarListsForIssue(qc, wsId, issue.id, [oldProjectId, issue.project_id]);
   // Group counts, branch membership and hierarchy are server-owned. Never
   // guess deltas from a partial branch; refetch the active Table queries.
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
 
   // Invalidate old parent's children (issue was removed from it)
   if (oldParentId) {
@@ -637,9 +721,7 @@ export function invalidateIssueLabelDerivatives(qc: QueryClient, wsId: string) {
   // child lanes pick up the new label set.
   qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   qc.invalidateQueries({
     queryKey: issueKeys.flatAll(wsId),
     predicate: (query) =>
@@ -690,7 +772,7 @@ export function onIssueMetadataChanged(
   invalidateUpdatedAtSortedIssueLists(qc, wsId);
   // Server-backed Table counts, membership and cursor boundaries may also
   // depend on metadata-driven timestamps, so refresh its query graph too.
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
 }
 
 /**
@@ -714,12 +796,7 @@ export function onIssuePropertiesChanged(
   qc.invalidateQueries({ queryKey: issueKeys.childrenAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
-  // Plain assignee-group caches are never patched in place (their bucket
-  // shape differs) and would otherwise hold stale chips forever under
-  // staleTime:Infinity (clean-room review F2).
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   invalidatePropertyWindowQueries(qc, wsId);
   // A property write also bumps issue.updated_at server-side
   // (SetIssuePropertyValue / DeleteIssuePropertyValue). invalidatePropertyWindow
@@ -824,11 +901,30 @@ export function patchIssueReactions(
   onIssueAuxiliaryRevision(qc, wsId, issueId, revision, "reactions");
 }
 
-export function addReactionToList(reaction: IssueReaction) {
-  return (reactions: IssueReaction[]) =>
-    reactions.some((r) => r.id === reaction.id)
-      ? reactions
-      : [...reactions, reaction];
+export function addReactionToList(
+  reaction: IssueReaction,
+  replaceId?: string | null,
+) {
+  return (reactions: IssueReaction[]) => {
+    if (reactions.some((r) => r.id === reaction.id)) {
+      return replaceId && reactions.some((r) => r.id === replaceId)
+        ? reactions.filter((r) => r.id !== replaceId)
+        : reactions;
+    }
+    const replaceIdx = reactions.findIndex(
+      (r) =>
+        (replaceId != null && r.id === replaceId) ||
+        (r.emoji === reaction.emoji &&
+          r.actor_type === reaction.actor_type &&
+          r.actor_id === reaction.actor_id),
+    );
+    if (replaceIdx !== -1) {
+      const next = [...reactions];
+      next[replaceIdx] = reaction;
+      return next;
+    }
+    return [...reactions, reaction];
+  };
 }
 
 export function removeReactionFromList(
@@ -898,7 +994,5 @@ export function onIssueDeleted(
   cleanupDeletedIssueCaches(qc, wsId, issueId);
   // Deleting an original clears its duplicates' marks server-side.
   qc.invalidateQueries({ queryKey: issueKeys.duplicatesAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
   qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
 }

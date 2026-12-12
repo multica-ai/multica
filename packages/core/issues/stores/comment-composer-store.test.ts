@@ -23,7 +23,13 @@ beforeAll(() => {
 
 describe("comment composer store", () => {
   beforeEach(() => {
-    useCommentComposerStore.setState({ sticky: true, runningAgentReply: "steer", imageLayout: "thumbnails", vimMode: false });
+    useCommentComposerStore.setState({
+      sticky: true,
+      runningAgentReply: "steer",
+      imageLayout: "thumbnails",
+      vimMode: false,
+      autoFoldLongComments: false,
+    });
   });
 
   afterEach(() => {
@@ -45,10 +51,16 @@ describe("comment composer store", () => {
     expect(JSON.parse(localStorage.getItem("multica_comment_composer")!).state.runningAgentReply).toBe("after_run");
   });
 
-  it("keeps steering as the default for preferences saved before the option existed", async () => {
+  it("keeps defaults for preferences saved before newer options existed", async () => {
     localStorage.setItem("multica_comment_composer", JSON.stringify({ state: { sticky: false }, version: 0 }));
     await useCommentComposerStore.persist.rehydrate();
-    expect(useCommentComposerStore.getState()).toMatchObject({ sticky: false, runningAgentReply: "steer", imageLayout: "thumbnails", vimMode: false });
+    expect(useCommentComposerStore.getState()).toMatchObject({
+      sticky: false,
+      runningAgentReply: "steer",
+      imageLayout: "thumbnails",
+      vimMode: false,
+      autoFoldLongComments: false,
+    });
   });
 
   it("shows comment images as thumbnails by default and remembers full size", () => {
@@ -63,5 +75,12 @@ describe("comment composer store", () => {
     useCommentComposerStore.getState().setVimMode(true);
     expect(useCommentComposerStore.getState().vimMode).toBe(true);
     expect(JSON.parse(localStorage.getItem("multica_comment_composer")!).state.vimMode).toBe(true);
+  });
+
+  it("keeps auto-folding long comments off by default and persists enabling it", () => {
+    expect(useCommentComposerStore.getState().autoFoldLongComments).toBe(false);
+    useCommentComposerStore.getState().setAutoFoldLongComments(true);
+    expect(useCommentComposerStore.getState().autoFoldLongComments).toBe(true);
+    expect(JSON.parse(localStorage.getItem("multica_comment_composer")!).state.autoFoldLongComments).toBe(true);
   });
 });

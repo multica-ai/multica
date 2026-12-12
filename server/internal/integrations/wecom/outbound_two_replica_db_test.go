@@ -32,6 +32,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -988,6 +989,10 @@ func TestProvablyNotSent_Classification(t *testing.T) {
 // local retry nobody ever comes back — each replica reads a stream frame
 // exactly once. The bounded requeue is what rescues it: B's losing attempt
 // retries, finds the claim free, and delivers.
+//
+// The interleaving is forced rather than raced for: A holds the claim until B
+// has read its copy and lost, so every run takes the path only the retry can
+// finish.
 func TestRelay_LeaseMoveMidFlightIsRescuedByRetry(t *testing.T) {
 	t.Parallel()
 	relay, dedupe := &fanoutRelay{}, newSharedDedupe()
@@ -996,11 +1001,15 @@ func TestRelay_LeaseMoveMidFlightIsRescuedByRetry(t *testing.T) {
 	// Replica A: passes ownsSocket, then finds the sender gone at delivery —
 	// a handler whose ownership answer and whose delivery disagree, which is
 	// exactly what a lease moving between the two moments looks like.
+	a := newFlipHandler()
 	aRouter := NewRelayOutbound(relay, dedupe, RelayConfig{}, slog.Default())
 	actx, acancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { acancel(); aRouter.Wait() })
+	// Registered after the line above so it runs first: a failed run must not
+	// leave A's worker parked in its delivery while Wait waits for it.
+	t.Cleanup(a.letGo)
 	aRouter.Start(actx)
-	aRouter.Attach(&flipHandler{})
+	aRouter.Attach(a)
 
 	// Replica B: genuinely holds the socket throughout.
 	conn := &recordingConn{}
@@ -1019,11 +1028,23 @@ func TestRelay_LeaseMoveMidFlightIsRescuedByRetry(t *testing.T) {
 		Kind: relayKindReply, InstallationID: util.UUIDToString(instID),
 		ChatID: "CHAT_1", ChatType: chatTypeSingleInt, Content: "hello",
 	})
-	// Both replicas read the frame, as every replica does.
+	// Both replicas read the frame, as every replica does. A reads it first,
+	// wins the claim, and is inside its delivery when B reads its copy.
 	aRouter.DeliverWecomOutbound(util.UUIDToString(instID), body, "ev-move")
+	select {
+	case <-a.holding:
+	case <-time.After(8 * time.Second):
+		t.Fatal("timed out waiting for A to take the claim")
+	}
 	bRouter.DeliverWecomOutbound(util.UUIDToString(instID), body, "ev-move")
+	waitLong(t, "B to lose the claim to A", func() bool { return dedupe.claimCount() == 2 })
+	if got, want := dedupe.valueOf(dedupeKey("ev-move")), aRouter.tokenFor("ev-move"); got != want {
+		t.Fatalf("claim = %q, want A's %q", got, want)
+	}
 
-	// Whichever ordering the race takes, the retry must land the reply.
+	// A finds the sender gone and releases. B has already processed its copy,
+	// so only B's own retry can deliver the reply now.
+	a.letGo()
 	waitLong(t, "the reply to be rescued", func() bool { return conn.frameCount() == 1 })
 	time.Sleep(100 * time.Millisecond)
 	if got := conn.frameCount(); got != 1 {
@@ -1033,12 +1054,36 @@ func TestRelay_LeaseMoveMidFlightIsRescuedByRetry(t *testing.T) {
 
 // flipHandler owns the socket when asked and does not when delivering — the
 // deterministic shape of a lease that moved between the check and the send.
-type flipHandler struct{}
+// The move happens once: after that first delivery it no longer owns the
+// socket at all, as Outbound.ownsSocket answers once the sender has left its
+// registry. A handler that kept answering yes would re-take the claim on
+// every one of its own re-offers, which run on the same schedule as B's, so
+// B could lose the claim to it round after round until the chain ran out.
+//
+// The delivery holds the claim until letGo, so a test can have another
+// replica try for the claim inside that window.
+type flipHandler struct {
+	moved   atomic.Bool
+	holding chan struct{} // closed once the delivery holds the claim
+	release chan struct{} // closed by letGo
+	once    sync.Once
+}
 
-func (*flipHandler) ownsSocket(string) bool { return true }
-func (*flipHandler) deliverRelayed(context.Context, relayFrame) relayResult {
+func newFlipHandler() *flipHandler {
+	return &flipHandler{holding: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (h *flipHandler) ownsSocket(string) bool { return !h.moved.Load() }
+
+func (h *flipHandler) deliverRelayed(context.Context, relayFrame) relayResult {
+	if !h.moved.Swap(true) {
+		close(h.holding)
+		<-h.release
+	}
 	return relayResult{outcome: outcomeNotOurs}
 }
+
+func (h *flipHandler) letGo() { h.once.Do(func() { close(h.release) }) }
 
 // waitLong is waitFor with room for the retry backoff schedule.
 func waitLong(t *testing.T, what string, cond func() bool) {

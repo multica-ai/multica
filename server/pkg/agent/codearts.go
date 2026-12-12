@@ -803,7 +803,9 @@ func discoverCodeArtsModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	return models, nil
 }
 
-var ansiControlSequenceRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))`)
+// The OSC body excludes ESC so a sequence ended by ST (ESC \) stops at its own
+// terminator instead of running on to the last one in the string.
+var ansiControlSequenceRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
 
 func sanitizeCLIOutput(raw string) string {
 	raw = ansiControlSequenceRe.ReplaceAllString(raw, "")

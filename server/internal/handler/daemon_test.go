@@ -1471,6 +1471,24 @@ func TestCancelTask_SameIssue_Succeeds(t *testing.T) {
 	}
 }
 
+func TestCancelTask_InvalidTaskIDReturnsBadRequest(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	issueID := dbfx.Issue(t, "cancel-invalid-task-id", testutil.Cols{
+		"priority": "medium",
+		"number":   91004,
+	})
+
+	req := newRequest("POST", "/api/issues/"+issueID+"/tasks/not-a-uuid/cancel", nil)
+	req = withURLParams(req, "id", issueID, "taskId", "not-a-uuid")
+	body := testutil.Call(t, testHandler.CancelTask, req).Want(http.StatusBadRequest).Text()
+	if !strings.Contains(body, "task_id") {
+		t.Fatalf("expected task_id validation error, got %s", body)
+	}
+}
+
 // TestListTasksByIssue_CrossWorkspace_Returns404 verifies that task history
 // is not readable across workspaces via a bare issue UUID.
 func TestListTasksByIssue_CrossWorkspace_Returns404(t *testing.T) {

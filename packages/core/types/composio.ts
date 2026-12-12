@@ -2,8 +2,7 @@
  *
  * Wire shape mirrors `ComposioToolkitResponse` in
  * `server/internal/handler/integrations_composio.go`. New fields the backend
- * adds later MUST stay optional so older desktop builds keep parsing — see
- * CLAUDE.md → API Response Compatibility. */
+ * adds later MUST stay optional so older desktop builds keep parsing. */
 export interface ComposioToolkit {
   slug: string;
   name: string;

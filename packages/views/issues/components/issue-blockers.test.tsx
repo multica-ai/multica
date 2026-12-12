@@ -14,6 +14,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
 const relationMocks = vi.hoisted(() => ({
   removeBlocker: vi.fn(),
   removeBlocking: vi.fn(),
+  updateIssue: vi.fn(),
   openModal: vi.fn(),
   duplicates: [] as unknown[],
 }));
@@ -60,12 +61,15 @@ afterEach(() => {
   cleanup();
   relationMocks.removeBlocker.mockReset();
   relationMocks.removeBlocking.mockReset();
+  relationMocks.updateIssue.mockReset();
   relationMocks.openModal.mockReset();
   relationMocks.duplicates = [];
 });
 
-function renderSection(issue: Issue) {
-  return renderWithI18n(<QueryClientProvider client={new QueryClient()}><IssueRelationsSection issue={issue} /></QueryClientProvider>);
+function renderSection(issue: Issue, siblings: Issue[] = []) {
+  return renderWithI18n(<QueryClientProvider client={new QueryClient()}>
+    <IssueRelationsSection issue={issue} siblings={siblings} onUpdate={relationMocks.updateIssue} />
+  </QueryClientProvider>);
 }
 
 function waitingIssue(status: string): Issue {
@@ -119,9 +123,9 @@ describe("IssueRelationsSection", () => {
     expect(screen.getByText("1/3 ended")).toBeInTheDocument();
     expect(screen.getByText("Open prerequisite")).toBeInTheDocument();
     expect(screen.queryByText("Finished prerequisite")).not.toBeInTheDocument();
-    // A stage edge belongs to the parent's stages: tagged, and not removable here.
-    expect(screen.getByText("Stage")).toBeInTheDocument();
+    // A stage edge has no edge to delete: its row changes the stage instead.
     expect(screen.queryByRole("button", { name: "Remove T-3" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change stage" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove T-1" }));
     expect(relationMocks.removeBlocker).toHaveBeenCalledWith({ remove_blocked_by: ["t-1"] });
   });
@@ -139,6 +143,24 @@ describe("IssueRelationsSection", () => {
     expect(screen.queryByText("Finished dependent")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove D-1" }));
     expect(relationMocks.removeBlocking).toHaveBeenCalledWith({ dependentId: "d-1", remove: true });
+  });
+
+  it("ends a stage relation by changing this issue's stage", async () => {
+    const issue = {
+      id: "issue-1",
+      status: "todo",
+      parent_issue_id: "parent-1",
+      stage: 1,
+      blocked_count: 0,
+      blocked_by: [],
+      blocking: [ref("d-1", "Later stage", { via: "stage" })],
+    } as unknown as Issue;
+    renderSection(issue, [issue, { id: "d-1", stage: 2 } as unknown as Issue]);
+    fireEvent.click(screen.getByRole("button", { name: "Change stage" }));
+    // The header names the other issue's stage, so the reader knows where to move.
+    expect(await screen.findByText("D-1 is in Stage 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Stage 2"));
+    expect(relationMocks.updateIssue).toHaveBeenCalledWith({ stage: 2 });
   });
 
   it("lists duplicates", async () => {

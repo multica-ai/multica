@@ -35,7 +35,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `DATABASE_MAX_CONNS` | `25` | Maximum database connections per API process |
 | `DATABASE_MIN_CONNS` | `5` | Minimum connections each API process keeps |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | PostgreSQL `work_mem` ceiling in MB for each search plan node; set `1`-`64` to lower it or `0` to keep the database/session default |
-| `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, while businesses must explicitly opt into eventual-consistency reads in code |
+| `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, and eligible eventual-consistency read paths (issue lists/search/comments/blockers, inbox reads, agent/run history and presence, chat session lists, and selected background scans) route to the replica while other reads stay on primary |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Maximum replica connections per API process |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Minimum replica connections each API process keeps |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Container-level retry budget shared by migration and API startup; set to `0` for one fail-fast attempt per phase |
@@ -194,6 +194,30 @@ Deployments behind a reverse proxy must list their real proxy ranges. Do not bla
 
 Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
+## Live doc co-editing [#live-doc-co-editing]
+
+[Workspace docs](/workspace-docs) save through the API on their own. Run the optional `collab` service to let multiple people edit a doc together in real time.
+
+| Variable | Service | Default | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | empty | Shared secret that signs editor tickets and authenticates the backend and collab to each other (`openssl rand -hex 32`). In `docker-compose.selfhost.yml`, setting it also points the backend at `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | empty | Add `collab` (`COMPOSE_PROFILES=collab`) to start the collab service |
+| `COLLAB_INTERNAL_URL` | backend | empty (Compose derives `http://collab:8095` from `COLLAB_SECRET`) | Where the backend reaches collab; live co-editing is off whenever this or `COLLAB_SECRET` is empty |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Listen address for the backend's collab load/store callbacks. Keep it off published ports and reverse proxies; the public listener answers those paths with `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
+| `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
+| `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
+| `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Live connections one person or agent may hold across all docs; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Open docs one workspace may hold in memory at once; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Share of the Node heap limit past which collab loads no further docs; set the heap limit below the container memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 MiB) | Largest WebSocket message accepted, before authentication too |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Quiet period in milliseconds before a changed doc is written back |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Longest a continuously edited doc goes unsaved, in milliseconds |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Collab image repository; tag follows `MULTICA_IMAGE_TAG` |
+
+Run exactly one collab instance: each open doc lives in that process's memory. Keep both the collab service and `COLLAB_CALLBACK_ADDR` off public networks, and route `/collab` alongside `/ws` on your reverse proxy. For Compose and Helm setup details, see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
 ## External integrations [#external-integrations]
 
 | Integration | Variable | Description |
@@ -277,8 +301,9 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Whether to restart into a `multica` binary replaced on disk out of band (`brew upgrade`, a re-download, a local build). Independent of `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Root directory for run working directories |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS only. Parent directory for private per-run temp dirs; must be an existing, writable absolute directory, and an invalid value fails run startup instead of falling back to `/tmp`. Pick a short path — child tools may bind AF_UNIX sockets under it, and `sun_path` is limited to 108 bytes on Linux and 104 on macOS |
+| `MULTICA_CA_BUNDLE` | empty | PEM file of extra certificate authorities (CAs) that the CLI and daemon trust for API connections, in addition to the system certificate store; use it behind a TLS-intercepting proxy. On Windows and macOS, the CA file named in `SSL_CERT_FILE` is trusted too. The daemon passes this variable into runs. See [troubleshooting](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-For the internal context that the daemon injects into agent tasks, see [Task runtime environment](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` is one of these: the daemon sets it to `isolated` only for Codex runs on Linux and Windows, and it cannot be configured by hand. `MULTICA_*` variables in the daemon's own environment are not passed into runs.
+For the internal context that the daemon injects into agent tasks, see [Task runtime environment](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` is one of these: the daemon sets it to `isolated` only for Codex runs on Linux and Windows, and it cannot be configured by hand. `MULTICA_*` variables in the daemon's own environment are not passed into runs, except `MULTICA_CA_BUNDLE`.
 
 Precedence is command-line flag → environment variable → `~/.multica/config.json` → built-in default. For watchdog behavior, see [Daemon and runtimes](/daemon-runtimes).
 
@@ -296,14 +321,20 @@ The daemon periodically cleans up run directories, repository caches, session re
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | Set to `false` or `0` to turn the whole cleanup loop off |
 | `MULTICA_GC_INTERVAL` | `2h` | Time between cleanup passes; the first pass runs about 30 seconds after the daemon starts |
-| `MULTICA_GC_TTL` | `24h` | How long after an issue enters the `done` or `closed` category, or a chat session is archived, its run directories are removed |
+| `MULTICA_GC_TTL` | `24h` | How long after an issue enters the `done` or `closed` category, a chat session is archived, or an open issue's clean branch is merged into the remote default branch, its run directories are removed |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | How long after completion managed issue-run directories, or only `codex-home` for local-directory runs, are removed. Local runs retain daemon logs, output, and externally stored sessions; homes with local session history stay. `0` disables this expiry |
+| `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | How long after completion an open issue's clean, read-only `workdir/<repo>` checkout stays before only the checkout is removed (retaining `logs/` and `output/`); `0` disables this early cleanup |
+| `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | How long an active chat session's clean, pushed `workdir/<repo>` checkout stays idle before only the checkout is removed (retaining chat metadata and history); `0` keeps it |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | How long a directory with no owner found must go unchanged before it is removed |
-| `MULTICA_GC_ARTIFACT_TTL` | `12h` | How long after a run ends before the daemon cleans regenerable content. The patterns in the next row apply to open issues and to unarchived chats with managed work directories. The same duration applies to the daemon-managed Codex cache. `0` keeps these caches |
-| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | Directory names treated as regenerable, comma-separated. Setting it **replaces** the default list, so include the defaults if you still want them; entries containing `/` or `\` are ignored |
+| `MULTICA_GC_ARTIFACT_TTL` | `12h` | How long after a run ends before the daemon cleans regenerable content. The patterns in the next row apply beneath `workdir/` for open issues and unarchived chats with managed work directories. The same duration applies to the daemon-managed Codex cache. `0` keeps these caches |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | Directory names under `workdir/` treated as regenerable, comma-separated. Tracked files, nested Git repositories, and links are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require `.gitignore` confirmation inside a Git checkout. Setting it **replaces** the default list; entries containing `/` or `\` are ignored |
+| `MULTICA_GC_MAX_BYTES` | `50GiB` | Soft disk ceiling for the workspaces root (accepts plain bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`). When exceeded, inactive entries are evicted oldest-first by safety tier (terminal runs → artifacts → clean unchanged/merged checkouts → clean pushed checkouts); `0` disables quota eviction |
 | `MULTICA_GC_REPO_TTL` | `30d` | How long a bare repository cache that is no longer referenced and has no worktrees must go without a checkout before it is removed; `0` keeps it |
-| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Whether to run `git reflog expire` and `git gc` on a repository cache after stale agent branches are removed; `false` turns off only this step |
+| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Whether to run `git reflog expire` and `git gc` on an idle repository cache after stale agent branches are removed; `false` turns off only this step |
+| `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | Expiry horizon passed to `git reflog expire` and `git gc --prune` during bare repository maintenance |
+| `MULTICA_REPO_PARTIAL_CLONE` | `true` | Whether new bare repository caches clone with `--filter=blob:none` (falling back to a full clone when the remote does not support object filtering) |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | How long Codex session records stay unused before removal; `0` keeps them |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | How long orphan Claude Code project transcripts under `~/.claude/projects/` (or `$CLAUDE_CONFIG_DIR/projects/`) whose Multica task directory no longer exists stay unused before removal; `0` keeps them |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | How long Hermes session records stay unused before removal; `0` keeps them |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | How long Hermes memory stays unused before removal; `0` keeps it |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Only for temporary directories left by older daemons without a run lock: how long they must go unchanged before removal. `0` keeps them. Temporary directories with a run lock are removed when the run ends and are unaffected |
@@ -366,7 +397,7 @@ Every built-in tool has a path variable, `MULTICA_<PREFIX>_PATH`. When it is set
 </Accordion>
 </Accordions>
 
-QwenPaw and MiniMax Code have no model variable because Multica never sends them a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
+QwenPaw has no model variable because Multica never sends it a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
 
 Machine-wide default arguments via `MULTICA_<PREFIX>_ARGS` are currently supported for seven tools — Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid, and QwenPaw — through `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS`. For example:
 
@@ -423,6 +454,7 @@ Supported keys:
 | `disable_auto_update` | follows environment | `true` turns auto-update off; `false` clears the local override and returns to the env var or default |
 | `auto_update_check_interval` | `6h` | Update check interval |
 | `disable_auto_reload` | follows environment | `true` stops the daemon following a binary replaced on disk; `false` clears the local override. Resolved separately from `disable_auto_update` |
+| `disable_tls_mlkem` | `false` | `true` leaves the post-quantum key share out of TLS handshakes, for networks that drop large handshakes; see [Troubleshooting](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout). A `GODEBUG` that sets `tlsmlkem` overrides it |
 | `daemon_log_max_size_mb` | `20` | Size in MB at which `daemon.log` rotates; see [Daemon logs](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | Maximum number of rotated log files kept |
 | `daemon_log_max_age_days` | `30` | Days rotated log files are kept |

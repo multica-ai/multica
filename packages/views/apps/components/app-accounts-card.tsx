@@ -1,8 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { Badge } from "@multica/ui/components/ui/badge";
+import { Button } from "@multica/ui/components/ui/button";
+import { cn } from "@multica/ui/lib/utils";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type { AppAccountScope, AppConnection, AppsOverview } from "@multica/core/types";
+import { accountFor } from "../../common/app-status";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { ObjectSection, ObjectSectionCard } from "../../layout/object-page";
 import { useT } from "../../i18n";
@@ -24,14 +28,38 @@ export function AppAccountsSection({
 }) {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace()?.name ?? t(($) => $.page.workspace_fallback);
-  const [connecting, setConnecting] = useState<AppAccountScope | null>(null);
+  const [connecting, setConnecting] = useState<{ scope: AppAccountScope; initialStep?: "disclosure" | "auth" } | null>(null);
   const [activity, setActivity] = useState<AppAccountScope | null>(null);
   const [disconnecting, setDisconnecting] = useState<{ scope: AppAccountScope; connection: AppConnection } | null>(null);
   const on: AccountRowHandlers = {
-    connect: setConnecting,
+    connect: (scope) => setConnecting({ scope }),
     activity: setActivity,
     disconnect: (scope, connection) => setDisconnecting({ scope, connection }),
   };
+
+  const isLarkCLI = slug.trim().toLowerCase() === "feishu";
+  const personalAccount = isLarkCLI ? accountFor(overview, "personal", slug) : undefined;
+  const larkMeta = personalAccount?.metadata;
+  const grantedDomainCount = larkMeta?.granted_domains?.length ?? 0;
+  const accountName = personalAccount?.status === "active" && larkMeta?.account_name;
+  const personalTitle = isLarkCLI ? (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 whitespace-normal">
+      <span>{t(($) => $.connected_apps.owner.personal)}</span>
+      {accountName && <span className="font-normal wrap-anywhere text-muted-foreground">· {accountName}</span>}
+      {larkMeta?.brand && (
+        <Badge variant="outline" className="text-micro font-normal">
+          {larkMeta.brand === "lark"
+            ? t(($) => $.connected_apps.lark_connect.region_lark)
+            : t(($) => $.connected_apps.lark_connect.region_feishu)}
+        </Badge>
+      )}
+    </span>
+  ) : (
+    t(($) => $.connected_apps.owner.personal)
+  );
+  const domainSummary = personalAccount?.status === "active" && grantedDomainCount > 0
+    ? t(($) => $.connected_apps.lark_connect.granted_domains_summary, { count: grantedDomainCount })
+    : null;
 
   return (
     <ObjectSection title={t(($) => $.connected_apps.app_page.accounts_title)}>
@@ -39,30 +67,54 @@ export function AppAccountsSection({
         {t(($) => $.connected_apps.app_page.accounts_description, { app: name, workspace })}
       </p>
       <ObjectSectionCard>
-        <AccountRow
-          scope="team"
-          slug={slug}
-          name={name}
-          overview={overview}
-          title={t(($) => $.connected_apps.owner.team)}
-          subtitle={
-            <p className="truncate text-caption text-muted-foreground">
-              {t(($) => $.connected_apps.app_page.team_account_hint, { workspace })}
+        {isLarkCLI ? (
+          <div className="space-y-0.5 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium">
+              {t(($) => $.connected_apps.owner.team)}
+              <Badge variant="secondary" className="text-micro font-normal">
+                {t(($) => $.connected_apps.lark_connect.team_coming_soon_badge)}
+              </Badge>
+            </div>
+            <p className="text-caption text-muted-foreground">
+              {t(($) => $.connected_apps.lark_connect.team_coming_soon_hint)}
             </p>
-          }
-          on={on}
-        />
+          </div>
+        ) : (
+          <AccountRow
+            scope="team"
+            slug={slug}
+            name={name}
+            overview={overview}
+            title={t(($) => $.connected_apps.owner.team)}
+            subtitle={
+              <p className="truncate text-caption text-muted-foreground">
+                {t(($) => $.connected_apps.app_page.team_account_hint, { workspace })}
+              </p>
+            }
+            on={on}
+          />
+        )}
         <AccountRow
           scope="personal"
           slug={slug}
           name={name}
           overview={overview}
-          title={t(($) => $.connected_apps.owner.personal)}
+          title={personalTitle}
           subtitle={
-            <p className="truncate text-caption text-muted-foreground">
+            <p className={cn("text-caption text-muted-foreground", isLarkCLI ? "text-pretty" : "truncate")}>
+              {domainSummary && <>{domainSummary} · </>}
               {t(($) => $.connected_apps.app_page.your_account_hint)}
             </p>
           }
+          connectedAction={isLarkCLI && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setConnecting({ scope: "personal", initialStep: "auth" })}
+            >
+              {t(($) => $.connected_apps.lark_connect.manage_scopes)}
+            </Button>
+          )}
           on={on}
         />
       </ObjectSectionCard>
@@ -71,10 +123,11 @@ export function AppAccountsSection({
         <ConnectAppDialog
           open
           onOpenChange={(open) => { if (!open) setConnecting(null); }}
-          scope={connecting}
+          scope={connecting.scope}
           slug={slug}
           name={name}
           logo={logo}
+          initialStep={connecting.initialStep}
         />
       )}
       {activity && <AppAccountDialog scope={activity} slug={slug} name={name} onClose={() => setActivity(null)} />}

@@ -29,13 +29,14 @@ import (
 
 // AppConnectionResponse is one team or personal account.
 type AppConnectionResponse struct {
-	ID             string  `json:"id"`
-	ToolkitSlug    string  `json:"toolkit_slug"`
-	Status         string  `json:"status"`
-	ConnectedBy    *string `json:"connected_by,omitempty"`
-	ConnectedAt    string  `json:"connected_at"`
-	LastUsedAt     *string `json:"last_used_at"`
-	ActionsBlocked bool    `json:"actions_blocked"`
+	ID             string                 `json:"id"`
+	ToolkitSlug    string                 `json:"toolkit_slug"`
+	Status         string                 `json:"status"`
+	ConnectedBy    *string                `json:"connected_by,omitempty"`
+	ConnectedAt    string                 `json:"connected_at"`
+	LastUsedAt     *string                `json:"last_used_at"`
+	ActionsBlocked bool                   `json:"actions_blocked"`
+	Metadata       *AppConnectionMetadata `json:"metadata,omitempty"`
 }
 
 // AgentAppResponse is one app attached to an agent.
@@ -82,6 +83,8 @@ type AppCatalogEntry struct {
 	// ConnectMethod is "oauth" or "key" (the member enters an API key or
 	// token); empty for apps that are not Composio toolkits.
 	ConnectMethod string `json:"connect_method,omitempty"`
+	// Provider identifies non-Composio backends ("multica_remote", "multica_cli").
+	Provider string `json:"provider,omitempty"`
 	// Allowed is false only in the admin's full view (?view=all) for apps
 	// the workspace catalog leaves out.
 	Allowed bool `json:"allowed"`
@@ -257,6 +260,11 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list personal accounts")
 		return
 	}
+	larkPersonal, err := h.larkConnections(r, connectedapps.ScopePersonal, workspaceID, member.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list personal accounts")
+		return
+	}
 	agentApps, err := h.Queries.ListAgentAppsInWorkspace(ctx, workspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent apps")
@@ -274,12 +282,15 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 	for _, row := range remoteTeam {
 		teamRows = append(teamRows, connectionFromRemote(row))
 	}
-	personalRows := make([]AppConnectionResponse, 0, len(personal)+len(remotePersonal))
+	personalRows := make([]AppConnectionResponse, 0, len(personal)+len(remotePersonal)+len(larkPersonal))
 	for _, row := range personal {
 		personalRows = append(personalRows, connectionFromPersonal(row))
 	}
 	for _, row := range remotePersonal {
 		personalRows = append(personalRows, connectionFromRemote(row))
+	}
+	for _, row := range larkPersonal {
+		personalRows = append(personalRows, connectionFromLark(row))
 	}
 	slugs := make([]string, 0, len(teamRows)+len(personalRows))
 	for _, row := range teamRows {
@@ -374,13 +385,25 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	catalog := h.ConnectedApps.Catalog(r.Context(), workspaceID)
 	remoteApps := h.ConnectedApps.RemoteApps()
-	out := make([]AppCatalogEntry, 0, len(remoteApps)+len(toolkits))
+	cliApps := h.ConnectedApps.CLIApps()
+	out := make([]AppCatalogEntry, 0, len(remoteApps)+len(cliApps)+len(toolkits))
 	for _, app := range remoteApps {
 		allowed := catalog.Allows(app.Slug)
 		if !allowed && !viewAll {
 			continue
 		}
-		entry := AppCatalogEntry{Slug: app.Slug, Name: app.Name, Category: app.Category, Allowed: allowed}
+		entry := AppCatalogEntry{Slug: app.Slug, Name: app.Name, Category: app.Category, Provider: connectedapps.RemoteProvider, Allowed: allowed}
+		if curated, ok := connectedapps.Curated(app.Slug); ok {
+			entry.Curated, entry.RecommendedScope = true, curated.Scope
+		}
+		out = append(out, entry)
+	}
+	for _, app := range cliApps {
+		allowed := catalog.Allows(app.Slug)
+		if !allowed && !viewAll {
+			continue
+		}
+		entry := AppCatalogEntry{Slug: app.Slug, Name: app.Name, Category: app.Category, Provider: connectedapps.CLIProvider, Allowed: allowed}
 		if curated, ok := connectedapps.Curated(app.Slug); ok {
 			entry.Curated, entry.RecommendedScope = true, curated.Scope
 		}
@@ -389,6 +412,9 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 	for _, tk := range toolkits {
 		slug := connectedapps.NormalizeSlug(tk.Slug)
 		if _, remote := h.ConnectedApps.RemoteApp(slug); remote {
+			continue
+		}
+		if h.ConnectedApps.IsCLIApp(slug) {
 			continue
 		}
 		allowed := catalog.Allows(slug)
@@ -413,6 +439,10 @@ type appSlugRequest struct {
 	ToolkitSlug string `json:"toolkit_slug"`
 	// ReturnTo is the app path to come back to after the hosted flow.
 	ReturnTo string `json:"return_to"`
+	// Desktop is true when the flow started from the Desktop app and opened
+	// in the system browser, so the callback returns to Desktop instead of
+	// redirecting into the web app.
+	Desktop bool `json:"desktop,omitempty"`
 }
 
 func (h *Handler) decodeAppSlug(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID) (appSlugRequest, bool) {
@@ -478,12 +508,16 @@ func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
+		writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
+		return
+	}
 	var url string
 	var err error
 	if _, remote := h.ConnectedApps.RemoteApp(req.ToolkitSlug); remote {
-		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopeTeam, workspaceID, workspaceID, member.UserID, req.ReturnTo)
+		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopeTeam, workspaceID, workspaceID, member.UserID, req.ReturnTo, req.Desktop)
 	} else {
-		url, err = h.Composio.BeginTeamConnect(r.Context(), workspaceID, member.UserID, req.ToolkitSlug, req.ReturnTo)
+		url, err = h.Composio.BeginTeamConnect(r.Context(), workspaceID, member.UserID, req.ToolkitSlug, req.ReturnTo, req.Desktop)
 	}
 	if err != nil {
 		writeConnectError(w, r, err)
@@ -506,12 +540,16 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
+		writeError(w, http.StatusBadRequest, "Feishu / Lark connects through the /api/apps/lark/* device flow")
+		return
+	}
 	var url string
 	var err error
 	if _, remote := h.ConnectedApps.RemoteApp(req.ToolkitSlug); remote {
-		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopePersonal, workspaceID, member.UserID, member.UserID, req.ReturnTo)
+		url, err = h.ConnectedApps.BeginRemoteConnect(r.Context(), req.ToolkitSlug, connectedapps.ScopePersonal, workspaceID, member.UserID, member.UserID, req.ReturnTo, req.Desktop)
 	} else {
-		url, err = h.Composio.BeginConnectReturning(r.Context(), member.UserID, workspaceID, req.ToolkitSlug, req.ReturnTo)
+		url, err = h.Composio.BeginConnectReturning(r.Context(), member.UserID, workspaceID, req.ToolkitSlug, req.ReturnTo, req.Desktop)
 	}
 	if err != nil {
 		writeConnectError(w, r, err)
@@ -985,6 +1023,10 @@ func (h *Handler) ListAppTools(w http.ResponseWriter, r *http.Request) {
 		h.listRemoteAppTools(w, r, workspaceID, member.UserID, slug)
 		return
 	}
+	if h.ConnectedApps.IsCLIApp(slug) {
+		writeJSON(w, http.StatusOK, map[string]any{"tools": []AppToolResponse{}})
+		return
+	}
 	tools, err := h.Composio.ListToolkitTools(r.Context(), slug)
 	if err != nil {
 		slog.Warn("apps tools failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -1167,6 +1209,10 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 		slug := connectedapps.NormalizeSlug(app.ToolkitSlug)
 		if slug == "" || seen[slug] || !connectedapps.ValidScope(app.AccountScope) || !connectedapps.ValidLevel(app.Level) {
 			writeError(w, http.StatusBadRequest, "invalid app")
+			return
+		}
+		if h.ConnectedApps.IsCLIApp(slug) && app.AccountScope == connectedapps.ScopeTeam {
+			writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
 			return
 		}
 		seen[slug] = true

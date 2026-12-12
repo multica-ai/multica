@@ -81,7 +81,15 @@ function comment(
 function renderThread(
   root: TimelineEntry,
   replies: TimelineEntry[],
-  { resolvable = true, canCreateSubIssue = true }: { resolvable?: boolean; canCreateSubIssue?: boolean } = {},
+  {
+    resolvable = true,
+    canCreateSubIssue = true,
+    onPinToggle,
+  }: {
+    resolvable?: boolean;
+    canCreateSubIssue?: boolean;
+    onPinToggle?: (commentId: string, pinned: boolean) => void;
+  } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
@@ -98,6 +106,7 @@ function renderThread(
         onCopyLink={vi.fn()}
         onCreateSubIssue={canCreateSubIssue ? vi.fn() : undefined}
         onResolveToggle={resolvable ? vi.fn() : undefined}
+        onPinToggle={onPinToggle}
       />
     </QueryClientProvider>,
   );
@@ -272,5 +281,46 @@ describe("CommentCard — menus opened inside a comment", () => {
       "Add to reply",
       "Create sub-issue from selection",
     ]);
+  });
+});
+
+describe("CommentCard — pinning", () => {
+  it("puts Pin to top after Resolve and pins the row it was opened on", async () => {
+    const onPinToggle = vi.fn();
+    renderThread(comment("root", null, agentAuthor), [comment("reply", "root")], { onPinToggle });
+
+    expect(await openMenuLayout(1)).toEqual([
+      "Reply",
+      "Add reaction",
+      "Edit",
+      SEPARATOR,
+      "Resolve thread with comment",
+      "Pin to top",
+      "Create sub-issue from here",
+      SEPARATOR,
+      "Copy",
+      "Copy link",
+      SEPARATOR,
+      "Delete",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin to top" }));
+    expect(onPinToggle).toHaveBeenCalledWith("reply", true);
+  });
+
+  it("marks a pinned comment and offers Unpin", async () => {
+    const onPinToggle = vi.fn();
+    const pinned = { ...comment("root", null), pinned_at: "2026-09-11T08:00:00Z", pinned_by_type: "member" as const, pinned_by_id: "user-1" };
+    renderThread(pinned, [], { onPinToggle });
+
+    expect(screen.getByText("Pinned")).toBeTruthy();
+    await openMenuLayout(0);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+    expect(onPinToggle).toHaveBeenCalledWith("root", false);
+  });
+
+  it("offers no pinning without a handler (guests)", async () => {
+    renderThread(comment("root", null), []);
+    expect(await openMenuLayout(0)).not.toContain("Pin to top");
+    expect(screen.queryByText("Pinned")).toBeNull();
   });
 });

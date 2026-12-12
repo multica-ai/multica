@@ -221,6 +221,7 @@ vi.mock("@multica/core/paths", () => ({
 // real component and its click contract is what the test exercises.
 vi.mock("../navigation/context", () => ({
   useNavigation: () => ({ push: mockNavigationPush }),
+  useOptionalNavigation: () => ({ push: mockNavigationPush }),
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({

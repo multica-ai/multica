@@ -172,7 +172,8 @@ export function AllViewsPage() {
       align: "end",
       className: "tabular-nums",
       cell: (row) => {
-        const count = row.kind === "view" ? issueViewFilterCount(row.view.query) : 0;
+        const count =
+          row.kind === "view" ? issueViewFilterCount(row.view.query, row.view.scope_variant) : 0;
         return count > 0 ? count : <CollectionEmptyValue />;
       },
     },

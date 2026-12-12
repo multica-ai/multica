@@ -247,7 +247,7 @@ export function InboxEmptyState({
       >
         <div
           aria-hidden
-          className="mb-4 flex size-11 items-center justify-center rounded-xl border border-surface-border bg-surface text-success shadow-[var(--surface-shadow)]"
+          className="mb-4 flex size-11 items-center justify-center rounded-xl border border-surface-border bg-surface text-success shadow-surface"
         >
           <Check className="size-5" />
         </div>

@@ -66,3 +66,30 @@ func TestCollabListenersRevalidateOnRevocation(t *testing.T) {
 		t.Fatalf("issue moved: %+v", req)
 	}
 }
+
+// A deleted account's live editors are closed in every workspace it belonged
+// to as soon as the deletion commits.
+func TestCollabListenersRevalidateDeletedAccountEverywhere(t *testing.T) {
+	bus := events.New()
+	got := make(fakeRevalidator, 8)
+	registerCollabListeners(bus, got)
+	bus.Publish(events.Event{
+		Type: protocol.EventAccountDeleted, ActorType: "member", ActorID: "u-deleted",
+		Payload: map[string]any{"user_id": "u-deleted", "workspace_ids": []string{"ws-a", "ws-b"}},
+	})
+	seen := map[string]bool{}
+	for range 2 {
+		select {
+		case req := <-got:
+			if req.Actor == nil || req.Actor.ID != "u-deleted" || req.NotBefore == 0 || !req.Close {
+				t.Fatalf("revalidation = %+v, want the deleted account's connections closed and tickets refused", req)
+			}
+			seen[req.WorkspaceID] = true
+		case <-time.After(2 * time.Second):
+			t.Fatal("no revalidation")
+		}
+	}
+	if !seen["ws-a"] || !seen["ws-b"] {
+		t.Fatalf("revalidated workspaces = %v, want ws-a and ws-b", seen)
+	}
+}

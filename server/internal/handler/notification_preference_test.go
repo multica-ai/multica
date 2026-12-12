@@ -173,8 +173,8 @@ func TestNotificationPreferencesReportStatusChangesMutedByDefault(t *testing.T) 
 		return response.Preferences
 	}
 
-	if got := call(http.MethodGet, nil); len(got) != 1 || got["status_changes"] != "muted" {
-		t.Fatalf("GET without a row = %#v, want status_changes muted", got)
+	if got := call(http.MethodGet, nil); len(got) != 2 || got["status_changes"] != "muted" || got["squad_handoffs"] != "muted" {
+		t.Fatalf("GET without a row = %#v, want status_changes and squad_handoffs muted", got)
 	}
 
 	if got := call(http.MethodPatch, map[string]string{"comments": "muted"}); got["status_changes"] != "muted" || got["comments"] != "muted" {

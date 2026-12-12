@@ -82,6 +82,7 @@ vi.mock("@multica/core/types", () => ({}));
 // Import after mocks
 // ---------------------------------------------------------------------------
 
+import { configStore } from "@multica/core/config";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -119,6 +120,7 @@ describe("LoginPage", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
   });
 
   // -------------------------------------------------------------------------
@@ -159,6 +161,29 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue/i }),
     ).toBeInTheDocument();
   });
+
+  it("links the Terms of Service and Privacy Policy on the hosted service", () => {
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "cloud" });
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+    expect(screen.getByText(/by continuing, you agree to the/i)).toBeInTheDocument();
+    const terms = screen.getByRole("link", { name: "Terms of Service" });
+    expect(terms).toHaveAttribute("href", "https://multica.ai/terms");
+    expect(terms).toHaveAttribute("target", "_blank");
+    const privacy = screen.getByRole("link", { name: "Privacy Policy" });
+    expect(privacy).toHaveAttribute("href", "https://multica.ai/privacy");
+    expect(privacy).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["self_host", "unknown"] as const)(
+    "shows no Terms consent when the server is %s",
+    (daemonSetupTarget) => {
+      configStore.getState().setDaemonConfig({ daemonSetupTarget });
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      expect(screen.queryByText(/by continuing, you agree to the/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Terms of Service" })).not.toBeInTheDocument();
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Email validation
@@ -792,6 +817,46 @@ describe("LoginPage", () => {
     expect(
       screen.getByText(/sign in to multica/i),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the card mounted across steps and marks OTP slots invalid with shake before clearing", async () => {
+    mockSendCode.mockResolvedValueOnce(undefined);
+    mockVerifyCode.mockRejectedValueOnce(new Error("Invalid code"));
+
+    const { container } = renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const card = container.querySelector("[data-slot='login-card']");
+    expect(card).not.toBeNull();
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+    });
+    // Same outer Card instance persists so AnimatedHeight can morph smoothly.
+    expect(container.querySelector("[data-slot='login-card']")).toBe(card);
+    expect(screen.getByRole("button", { name: /resend in/i })).toHaveClass("tabular-nums");
+
+    await user.type(getOTPInput(), "000000");
+
+    await waitFor(() => {
+      expect(screen.getByText("Invalid code")).toBeInTheDocument();
+    });
+    const group = container.querySelector("[data-slot='input-otp-group']");
+    expect(group).toHaveAttribute("data-invalid", "true");
+    expect(group).toHaveAttribute("data-shaking", "true");
+    const slots = container.querySelectorAll("[data-slot='input-otp-slot']");
+    expect(slots).toHaveLength(6);
+    for (const slot of slots) {
+      expect(slot).toHaveAttribute("aria-invalid", "true");
+    }
+
+    // After the shake delay, the rejected digits clear so the user can retype.
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(getOTPInput()).toHaveValue("");
   });
 
 });

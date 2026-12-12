@@ -8,16 +8,77 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
 )
 
 type HTTPMetrics struct {
 	requests                    *prometheus.CounterVec
+	requestsByClient            *prometheus.CounterVec
 	duration                    *prometheus.HistogramVec
 	daemonWorkspaceResponseSize *prometheus.HistogramVec
 	inFlight                    prometheus.Gauge
 }
 
 const daemonWorkspaceRoutePattern = "/api/daemon/workspaces"
+
+// clientRouteOther is the route label for every route outside
+// clientRouteAllowList on multica_http_requests_by_client_total.
+const clientRouteOther = "other"
+
+// clientRouteAllowList names the high-volume routes that
+// multica_http_requests_by_client_total splits by calling client. Every other
+// route is counted under "other", so the series count stays at
+// platforms x methods x (len(list)+1) however many routes the server grows.
+// Add a route here when an API-volume investigation needs it split by client.
+var clientRouteAllowList = map[string]struct{}{
+	// Daemon polling and reporting.
+	"/api/daemon/heartbeat":                        {},
+	"/api/daemon/workspaces":                       {},
+	"/api/daemon/runtimes/{runtimeId}/tasks/claim": {},
+	"/api/daemon/tasks/{taskId}/status":            {},
+	"/api/daemon/tasks/{taskId}/messages":          {},
+	"/api/daemon/tasks/{taskId}/supplements/claim": {},
+	// Issue reads that realtime events and per-row queries refetch.
+	"/api/issues/{id}":                {},
+	"/api/issues/{id}/children":       {},
+	"/api/issues/{id}/comments":       {},
+	"/api/issues/{id}/timeline":       {},
+	"/api/issues/{id}/task-runs":      {},
+	"/api/issues/{id}/wakeups":        {},
+	"/api/issues/{id}/system-wakeups": {},
+	"/api/issues/table/rows":          {},
+}
+
+// ClientRouteAllowList returns the routes split by client on
+// multica_http_requests_by_client_total, so the router can verify each one
+// still exists.
+func ClientRouteAllowList() []string {
+	routes := make([]string, 0, len(clientRouteAllowList))
+	for route := range clientRouteAllowList {
+		routes = append(routes, route)
+	}
+	return routes
+}
+
+// clientMethodLabel keeps the method label bounded: net/http accepts any
+// token as a method.
+func clientMethodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	default:
+		return clientRouteOther
+	}
+}
+
+func clientRouteLabel(route string) string {
+	if _, ok := clientRouteAllowList[route]; ok {
+		return route
+	}
+	return clientRouteOther
+}
 
 func NewHTTPMetrics() *HTTPMetrics {
 	return &HTTPMetrics{
@@ -27,6 +88,12 @@ func NewHTTPMetrics() *HTTPMetrics {
 			Name:      "requests_total",
 			Help:      "Total HTTP requests served by the API server.",
 		}, []string{"method", "route", "status"}),
+		requestsByClient: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "http",
+			Name:      "requests_by_client_total",
+			Help:      "HTTP requests by calling client (X-Client-Platform) for a fixed set of high-volume routes; all other routes are counted as route=\"other\". task_bound is whether the request carried X-Task-ID, i.e. came from an agent task rather than a standalone script or app.",
+		}, []string{"platform", "method", "route", "task_bound"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica",
 			Subsystem: "http",
@@ -51,7 +118,7 @@ func NewHTTPMetrics() *HTTPMetrics {
 }
 
 func (m *HTTPMetrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.requests, m.duration, m.daemonWorkspaceResponseSize, m.inFlight}
+	return []prometheus.Collector{m.requests, m.requestsByClient, m.duration, m.daemonWorkspaceResponseSize, m.inFlight}
 }
 
 func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
@@ -66,6 +133,11 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 
 		m.inFlight.Inc()
 		defer m.inFlight.Dec()
+
+		// The CLI sends X-Task-ID while running inside an agent task. Read it
+		// before the handler chain: auth rewrites it on the shared header map.
+		// Presence only, so the label stays true/false.
+		taskBound := strconv.FormatBool(r.Header.Get("X-Task-ID") != "")
 
 		start := time.Now()
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
@@ -83,6 +155,14 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 			"status": statusLabel,
 		}
 		m.requests.With(labels).Inc()
+		// The header is read directly so the count does not depend on where
+		// the ClientMetadata middleware sits relative to this one.
+		m.requestsByClient.WithLabelValues(
+			NormalizePlatform(r.Header.Get(middleware.HeaderClientPlatform)),
+			clientMethodLabel(r.Method),
+			clientRouteLabel(route),
+			taskBound,
+		).Inc()
 		m.duration.With(labels).Observe(time.Since(start).Seconds())
 		if route == daemonWorkspaceRoutePattern {
 			m.daemonWorkspaceResponseSize.WithLabelValues(statusLabel).Observe(float64(ww.BytesWritten()))

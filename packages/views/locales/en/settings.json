@@ -180,6 +180,10 @@
       "full": "Full size",
       "hint": "Thumbnails keep long threads short; click an image to see it full size."
     },
+    "auto_fold_comments": {
+      "title": "Auto-fold long comments",
+      "hint": "Collapse older long comments to keep timelines scannable. The latest, pinned, and linked comments stay expanded."
+    },
     "comments_title": "Comments & chat",
     "region_title": "Language & region",
     "issue_fields_title": "Fields shown when creating issues",
@@ -497,6 +501,14 @@
         "label": "Reply",
         "description": "Focus the open issue's comment box."
       },
+      "copyIssueLink": {
+        "label": "Copy issue link",
+        "description": "Copy the shareable link to the issue."
+      },
+      "copyIssueId": {
+        "label": "Copy issue ID",
+        "description": "Copy the issue identifier (e.g. MUL-123)."
+      },
       "showShortcuts": {
         "label": "Show keyboard shortcuts",
         "description": "Open the list of shortcuts, with the current page's first."
@@ -611,6 +623,13 @@
         "list_clear": "Clear selection",
         "editor_leave": "Leave the field"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "Move down (list)",
+      "listMoveUp": "Move up (list)",
+      "listSelect": "Select (list)",
+      "listPeek": "Preview (list)",
+      "collectionSearch": "Filter list"
     }
   },
   "chat": {
@@ -693,7 +712,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Personal",
@@ -931,7 +951,92 @@
     "save": "Update profile",
     "saving": "Updating...",
     "toast_avatar_failed": "Failed to upload avatar",
-    "toast_profile_failed": "Failed to update profile"
+    "toast_profile_failed": "Failed to update profile",
+    "delete": {
+      "title": "Delete account",
+      "description": "Permanently delete your account and personal data.",
+      "button": "Delete account",
+      "toast_deleted": "Your account has been deleted",
+      "dialog": {
+        "title": "Delete account",
+        "description": "Deletion takes effect immediately and can't be undone.",
+        "loading": "Checking your account...",
+        "load_failed": "Couldn't check whether your account can be deleted.",
+        "retry": "Try again",
+        "list_changed": "The workspaces deleted with your account have changed. Review them and continue again.",
+        "blockers_title": "You can't delete your account yet",
+        "blocker": {
+          "sole_owner": "You're the only owner of {{workspace}}, and it has other members. Make another member an owner, or delete the workspace.",
+          "billing_payer": "You pay for the subscription of {{workspace}}, and it still renews. Cancel it first.",
+          "billing_payer_unavailable": "You pay for the subscription of a workspace you can't open anymore. Email support@multica.ai with its ID to cancel the subscription.",
+          "workspace_id": "Workspace ID",
+          "subscription_active": "{{workspace}} would be deleted with your account, but its subscription still renews. Cancel the subscription first.",
+          "billing_check_failed": "Couldn't check whether any of your workspace subscriptions still renews, and your account can't be deleted while one does. Cancel any that does in that workspace's Settings → Billing (one already set to cancel is fine), then check again. If the check keeps failing, email support@multica.ai.",
+          "check_again": "Check again",
+          "unknown": "Something is blocking the deletion. Try again later.",
+          "open_members": "Members",
+          "open_delete_workspace": "Delete workspace",
+          "open_billing": "Billing"
+        },
+        "to_delete_title": "Deleted with your account",
+        "to_delete_hint": "You're the only member of these workspaces.",
+        "to_leave_title": "Workspaces you'll leave",
+        "to_leave_hint": "What you wrote there stays, but no longer shows your name as the author.",
+        "private_data": "Your private chats, personal authorizations and tokens are deleted.",
+        "sign_out": "You're signed out on every device.",
+        "continue": "Continue",
+        "cancel": "Cancel",
+        "back": "Back",
+        "email_label_prefix": "Type",
+        "email_label_suffix": "to confirm",
+        "email_mismatch": "This isn't your account email.",
+        "code_label": "Verification code",
+        "send_code": "Send code",
+        "resend_code": "Resend code",
+        "resend_in": "Resend in {{seconds}}s",
+        "code_sent": "Code sent to {{email}}.",
+        "code_invalid": "Invalid or expired code.",
+        "send_rate_limited": "A code was sent less than a minute ago. Wait before requesting another.",
+        "too_many_attempts": "Too many wrong codes. Try again later.",
+        "too_many_attempts_until": "Too many wrong codes. Try again after {{time}}.",
+        "send_failed": "Couldn't send the code.",
+        "delete_failed": "Couldn't delete your account.",
+        "submit": "Permanently delete account",
+        "deleting": "Deleting..."
+      }
+    },
+    "git_identity": {
+      "section_title": "Git identity",
+      "section_description": "Used to attribute you as co-author and link your GitHub handle when agents commit code or open pull requests on your behalf.",
+      "github_label": "GitHub",
+      "status_connected": "Connected",
+      "status_not_connected": "Not connected",
+      "github_connect_hint": "Connect to sync your GitHub username and noreply email automatically so commits count toward your contributions.",
+      "github_connect": "Connect GitHub",
+      "github_connecting": "Opening...",
+      "github_sync": "Sync",
+      "github_disconnect": "Disconnect",
+      "github_disconnecting": "Disconnecting...",
+      "co_author_label": "Commit co-author trailer",
+      "customize": "Customize",
+      "done_customizing": "Done",
+      "manual_label": "Manual commit attribution",
+      "manual_hint": "Using GitLab, self-hosted Git, or prefer not to link GitHub? Enter a commit name and email.",
+      "manual_action": "Configure",
+      "git_name_label": "Git commit name",
+      "git_name_hint": "Display name written into Co-authored-by.",
+      "git_name_placeholder": "Your name",
+      "git_email_label": "Git commit email",
+      "git_email_hint": "Use an email linked to your Git host. Your Multica login email is never used automatically.",
+      "git_email_placeholder": "you@example.com",
+      "preview_label": "Attribution preview",
+      "toast_connected": "GitHub identity linked",
+      "toast_disconnected": "GitHub identity disconnected",
+      "toast_connect_failed": "Failed to connect GitHub identity",
+      "toast_disconnect_failed": "Failed to disconnect GitHub identity",
+      "toast_not_configured": "GitHub integration is not configured on this deployment",
+      "toast_save_failed": "Failed to save Git identity"
+    }
   },
   "notifications": {
     "title": "Inbox",
@@ -1115,6 +1220,7 @@
     "delete_button": "Delete workspace",
     "deleting": "Deleting...",
     "toast_delete_failed": "Failed to delete workspace",
+    "toast_delete_subscription_active": "Cancel this workspace's subscription in Billing before deleting it",
     "confirm_cancel": "Cancel",
     "confirm_action": "Leave workspace",
     "context_hint": "Given to every agent in this workspace on every run.",
@@ -1181,7 +1287,8 @@
       "bad_workspace": "Could not find the workspace for this connection. Open the intended workspace and retry from Settings → Code.",
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
       "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
-    }
+    },
+    "feature_co_author_bot_description": "In Managed Bot mode, agents author commits and append the human triggerer as Co-authored-by (omitted when unlinked or on unattended runs)."
   },
   "vcs": {
     "section_title": "Self-hosted Git",
@@ -1309,7 +1416,6 @@
     "deleted_agent": "Deleted Agent",
     "loading": "Loading...",
     "empty_title": "No bots connected yet",
-    "identity_label": "Linked staff ID: {{identity}}",
     "disconnect": "Disconnect",
     "disconnecting": "Disconnecting...",
     "disconnect_confirm_title": "Disconnect this DingTalk bot?",
@@ -1493,6 +1599,7 @@
       "banner_title": "Update ready",
       "banner_body": "v{{version}} will be applied on next launch.",
       "banner_changelog": "See changelog",
+      "banner_later": "Later",
       "banner_restart": "Restart now"
     },
     "daemon": {
@@ -1508,6 +1615,8 @@
       "auto_start_description": "Start the daemon automatically when Desktop opens.",
       "auto_stop_title": "Auto-stop on quit",
       "auto_stop_description": "Stop the daemon when Desktop closes.",
+      "show_tray_task_count_title": "Show active task count in menu bar",
+      "show_tray_task_count_description": "Display the live count of running local tasks beside the menu bar icon.",
       "cli_status": "CLI status",
       "cli_checking": "Checking...",
       "cli_installed": "multica CLI is installed and available in PATH.",
@@ -1585,6 +1694,48 @@
       "reload": "Reload",
       "close_window": "Close window",
       "unknown_route_error": "Unknown route error"
+    },
+    "storage": {
+      "title": "Storage",
+      "description": "Multica automatically clears completed task caches and idle workspaces.",
+      "description_with_quota": "Multica automatically clears completed task caches and frees idle workspaces above {{quota}}.",
+      "refresh": "Refresh",
+      "used_label": "used",
+      "reclaimable_summary": "{{size}} can be safely freed without affecting active tasks or uncommitted changes.",
+      "nothing_reclaimable": "No idle caches need cleanup right now.",
+      "clean_space": "Free up space ({{size}})",
+      "clean_space_short": "Free up space",
+      "legend_in_use": "In use & caches {{size}}",
+      "legend_cleanable": "Safe to clean {{size}}",
+      "auto_limit": "Auto-clean above {{quota}}",
+      "workspaces_title": "Local workspaces",
+      "filter_all": "All",
+      "filter_cleanable": "Cleanable",
+      "status_running": "Running",
+      "status_dirty": "Unsaved changes",
+      "status_unpushed": "Unpushed commits",
+      "active_now": "Active now",
+      "action_reveal": "Reveal in file manager",
+      "action_delete": "Delete workspace",
+      "empty_title": "No local workspaces",
+      "empty_desc": "Local task directories created on this device will appear here.",
+      "offline_notice": "Start the local daemon to clean up storage.",
+      "loading": "Checking local storage...",
+      "load_failed": "Unable to check storage",
+      "retry": "Retry",
+      "cleanup_title": "Free up local storage?",
+      "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
+      "cleanup_empty": "There is nothing to clean right now.",
+      "delete_title": "Delete {{name}}?",
+      "delete_desc": "This removes the local workspace directory and frees about {{size}}.",
+      "delete_dirty_warning": "This workspace has uncommitted or unpushed changes. Deleting it cannot be undone.",
+      "confirm_cancel": "Cancel",
+      "confirm_cleanup": "Clean up",
+      "confirm_delete": "Delete",
+      "confirm_force_delete": "Delete anyway",
+      "toast_cleaned": "Freed {{size}} across {{count}} items",
+      "toast_cleaned_partial": "Freed {{size}} across {{count}} items ({{failed}} skipped: {{error}})",
+      "toast_clean_failed": "Cleanup failed: {{error}}"
     }
   },
   "members": {
@@ -1614,6 +1765,7 @@
     "toast_member_remove_failed": "Failed to remove member",
     "remove_member_title": "Remove {{name}}?",
     "remove_member_description": "Remove {{name}} from {{workspace}}? They will lose access to this workspace.",
+    "remove_member_seat_note": "Their paid seat stays available to someone else until {{date}} and is no longer billed after that.",
     "confirm_cancel": "Cancel",
     "confirm_action": "Confirm",
     "change_role": "Change role",
@@ -1686,6 +1838,7 @@
     "member_limit_full_description_billing": "The workspace's subscription needs attention. Restore it in Billing to add members, or remove a member first.",
     "open_billing": "Open Billing",
     "guest_free_tag": "Free · no seat",
+    "guest_paid_tag": "Pro and Business",
     "guest_projects_label": "Projects they can access",
     "guest_projects_add": "Add project...",
     "guest_projects_remove": "Remove {{project}}",
@@ -1694,6 +1847,11 @@
     "all_label": "All",
     "guests_label": "Guests",
     "guest_count": "Guests: {{count}}",
+    "guest_limit_usage": "{{used}} / {{limit}} guests",
+    "guest_limit_full_title": "Guest limit reached",
+    "guest_limit_full_description": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Add seats or upgrade to invite more.",
+    "guest_limit_full_description_no_billing": "This workspace has reached its limit of {{limit}} guests, pending guest invitations included. Revoke a pending guest invitation or remove a guest to free a slot.",
+    "toast_guest_limit_reached": "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
     "list_separator": ", ",
     "takes_seat": "Takes 1 seat",
     "frees_seat": "Frees a seat",
@@ -1743,7 +1901,22 @@
   "code": {
     "hosting_title": "Code hosting",
     "pr_linking_title": "Pull requests & issues",
-    "github_actions": "GitHub actions"
+    "github_actions": "GitHub actions",
+    "agent_git_identity": {
+      "section_title": "Agent Git identity",
+      "section_description": "Choose which identity agents use when pushing code and opening pull requests. Existing workspaces keep host compatibility mode until switched.",
+      "bot_label": "Managed Bot identity (multica[bot])",
+      "bot_badge": "Recommended",
+      "bot_description": "Connected repositories use multica[bot] across local and cloud runtimes. Agents author commits and add the human triggerer via Co-authored-by.",
+      "host_label": "Runtime host Git identity",
+      "host_badge": "Compatibility",
+      "host_description": "Keep legacy behavior using the local machine Git config and credentials. Useful while updating repository CLA or review rules.",
+      "upgrade_title": "Switch to Managed Bot identity",
+      "upgrade_description": "Unify local and cloud Git identity under multica[bot] to avoid attribution drift on shared runtimes. You can switch back anytime.",
+      "upgrade_action": "Switch now",
+      "toast_updated": "Agent Git identity mode updated",
+      "toast_failed": "Failed to update agent Git identity mode"
+    }
   },
   "channels": {
     "breadcrumb": "Breadcrumb",
@@ -2141,6 +2314,57 @@
       "resumes": "Connecting it once answers every request here, and waiting runs pick up where they stopped.",
       "decline_all": "Decline all",
       "open_app": "Open app"
+    },
+    "lark_connect": {
+      "region_label": "Region",
+      "region_feishu": "Feishu (China)",
+      "region_lark": "Lark (Global)",
+      "manual_toggle": "Already have a custom app? Enter App ID / Secret",
+      "manual_required": "Please enter both App ID and App Secret.",
+      "register_title_feishu": "Connect Feishu (China)",
+      "register_title_lark": "Connect Lark (Global)",
+      "register_description": "First-time setup creates a personal helper app in your tenant (no IT approval required).",
+      "step_create_app": "Create app",
+      "step_authorize": "Authorize",
+      "scan_create_hint": "Scan with Feishu / Lark to create the app",
+      "cross_brand_hint": "Scanning with a Lark or Feishu account automatically switches to the matching region.",
+      "open_in_browser": "Open confirmation page in browser",
+      "waiting_scan": "Waiting for scan confirmation...",
+      "qr_expired": "QR code expired or authorization was cancelled. Refresh to try again.",
+      "back": "Back",
+      "refresh_qr": "Refresh QR",
+      "auth_title": "Authorize Feishu / Lark permissions",
+      "auth_description": "App ready ({{appId}}). Choose domains to authorize and scan to sign in.",
+      "selected_domains": "Selected domains ({{count}})",
+      "incremental_scopes_badge": "extra scopes",
+      "scan_auth_hint": "Scan to approve access",
+      "token_managed_note": "Tokens are encrypted on the Multica server and refreshed automatically. You can add domains later.",
+      "auto_resume_note": "Waiting agents resume automatically once connected.",
+      "manage_scopes": "Manage domains",
+      "granted_domains_summary": "{{count}} domains authorized",
+      "team_coming_soon_badge": "Coming soon",
+      "team_coming_soon_hint": "Feishu / Lark currently supports personal accounts only.",
+      "capabilities_note": "Constrained by both Feishu / Lark granted scopes and Multica proxy policy rules. Local file upload and download work directly in the task workspace; long-lived event subscriptions and local config commands are disabled.",
+      "grant_scopes_cta": "Grant permissions",
+      "domains": {
+        "docs": "Docs",
+        "drive": "Drive",
+        "calendar": "Calendar",
+        "im": "Messenger",
+        "base": "Base",
+        "sheets": "Sheets",
+        "task": "Tasks",
+        "wiki": "Wiki",
+        "contact": "Contacts",
+        "mail": "Mail",
+        "approval": "Approval",
+        "minutes": "Minutes",
+        "okr": "OKR"
+      },
+      "manual_app_id_label": "App ID",
+      "manual_app_id_placeholder": "App ID (cli_xxx)",
+      "manual_app_secret_label": "App Secret",
+      "manual_app_secret_placeholder": "App Secret"
     }
   },
   "voice_input": {
@@ -2262,5 +2486,132 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "multica_mcp": {
+    "description": "Connect any MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, or custom harnesses) to this workspace.",
+    "connect_title": "Connect",
+    "connected_title": "Connected clients",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "Generic JSON"
+    },
+    "access_label": "Permission",
+    "access": {
+      "rw": "Read & write",
+      "ro": "Read-only"
+    },
+    "connect_action": "Connect",
+    "copy": "Copy",
+    "copy_url": "Copy URL",
+    "copied": "Copied",
+    "add_to_cursor": "Add to Cursor",
+    "cli_note": "Uses your local multica login session — no key required.",
+    "shown_once_note": "Shown once — copy now, or disconnect below anytime.",
+    "empty": "No external clients connected yet.",
+    "load_failed": "Could not load connected clients. Reload the page to try again.",
+    "all_workspaces": "All workspaces",
+    "last_used_with_date": "Last used {{date}}",
+    "last_used_never": "Never used",
+    "disconnect": "Disconnect",
+    "disconnect_dialog": {
+      "title": "Disconnect client?",
+      "description": "{{name}} will immediately lose access to Multica MCP.",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
+    },
+    "toast_load_failed": "Failed to load connected clients",
+    "toast_connect_failed": "Failed to connect client",
+    "toast_disconnected": "Client disconnected",
+    "toast_disconnect_failed": "Failed to disconnect client",
+    "connect_description": "Connect with standard MCP OAuth 2.1 — sign in through your browser on first use, with no static key to paste.",
+    "oauth_badge": "OAuth 2.1 · No key",
+    "oauth_hint": {
+      "claude": "Run /mcp after adding — your browser will open Multica to authorize.",
+      "codex": "Paste into ~/.codex/config.toml and sign in via browser when prompted.",
+      "cursor": "Click Add to Cursor or add to mcp.json, then sign in via browser.",
+      "claude_ai": "Paste this URL in Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Use this URL in any MCP client supporting OAuth 2.1 discovery.",
+      "json": "Works in OpenCode, Windsurf, Cline, Cursor, Claude Desktop, and any client accepting standard mcpServers JSON."
+    },
+    "static_fallback_toggle": "Headless or script environment? Use a static token",
+    "static_fallback_note": "Generates a workspace-scoped static Bearer token for non-interactive clients.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Static token"
+    },
+    "views": {
+      "connect": "Connections",
+      "logs": "Logs"
+    },
+    "logs": {
+      "filter_label": "Filter MCP logs",
+      "filters": {
+        "all": "All",
+        "write": "Writes",
+        "failed": "Failed"
+      },
+      "client_filter_label": "Filter by client",
+      "all_clients": "All clients",
+      "refresh": "Refresh",
+      "retry": "Try again",
+      "load_more": "Load more",
+      "empty": "No external MCP calls recorded in this workspace yet.",
+      "load_failed": "Could not load MCP logs. Try again.",
+      "unknown_client": "External MCP",
+      "focused_comment_notice": "Showing MCP log for comment #{{id}}",
+      "show_all": "Show all",
+      "target_comment": "Comment",
+      "target_comment_suffix": "· Comment",
+      "kind": {
+        "read": "Read",
+        "write": "Write"
+      },
+      "status": {
+        "ok": "Succeeded",
+        "error": "Failed",
+        "denied": "Denied"
+      },
+      "detail": {
+        "client": "Client & credential",
+        "status": "Status & duration",
+        "target": "Target",
+        "idempotency_key": "Idempotency key",
+        "error": "Error",
+        "summary": "Summary",
+        "comment_summary": "Comment excerpt",
+        "caller": "Caller"
+      },
+      "tools": {
+        "list_workspaces": "List workspaces",
+        "search": "Search",
+        "get_project_context": "Get project context",
+        "list_issues": "List issues",
+        "get_issue": "Get issue",
+        "list_docs": "List docs",
+        "get_doc": "Get doc",
+        "list_agents_and_squads": "List agents & squads",
+        "create_issue": "Create issue",
+        "update_issue": "Update issue",
+        "add_comment": "Add comment",
+        "create_doc": "Create doc",
+        "edit_doc": "Edit doc",
+        "resources_read": "Read resource",
+        "resources_list": "List resources"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Log scope",
+      "scope_me": "Mine",
+      "scope_workspace": "Workspace"
+    },
+    "endpoint_title": "MCP server endpoint",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
+    "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
+    "quick_setup_title": "Client quick setup"
   }
 }

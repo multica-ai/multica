@@ -42,31 +42,16 @@ func (q *Queries) GetSearchIndexCurrentSnapshot(ctx context.Context) (string, er
 
 const getSearchIndexManifest = `-- name: GetSearchIndexManifest :one
 
-WITH ws AS (SELECT $1::uuid AS id, $2::uuid[] AS hidden),
-visible_issue AS (
-    SELECT i.id, i.title, i.description FROM issue i, ws
-    WHERE i.workspace_id = ws.id
-      AND (ws.hidden IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(ws.hidden)))
-),
-visible_comment AS (
-    SELECT c.content FROM comment c
-    JOIN visible_issue vi ON vi.id = c.issue_id, ws
-    WHERE c.workspace_id = ws.id AND c.deleted_at IS NULL
-),
-visible_project AS (
-    SELECT p.title, p.description FROM project p, ws
-    WHERE p.workspace_id = ws.id AND (ws.hidden IS NULL OR NOT (p.id = ANY(ws.hidden)))
+WITH visible_project AS (
+    SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0) AS bytes
+    FROM project p
+    WHERE p.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT (p.id = ANY($2::uuid[])))
 )
 SELECT
     pg_current_snapshot()::text AS snapshot,
-    (SELECT count(*) FROM visible_issue)::bigint AS issue_count,
-    (SELECT COALESCE(sum(octet_length(title) + COALESCE(octet_length(description), 0)), 0)
-        FROM visible_issue)::bigint AS issue_bytes,
-    (SELECT count(*) FROM visible_comment)::bigint AS comment_count,
-    (SELECT COALESCE(sum(octet_length(content)), 0) FROM visible_comment)::bigint AS comment_bytes,
     (SELECT count(*) FROM visible_project)::bigint AS project_count,
-    (SELECT COALESCE(sum(octet_length(title) + COALESCE(octet_length(description), 0)), 0)
-        FROM visible_project)::bigint AS project_bytes
+    (SELECT COALESCE(sum(bytes), 0) FROM visible_project)::bigint AS project_bytes
 `
 
 type GetSearchIndexManifestParams struct {
@@ -76,10 +61,6 @@ type GetSearchIndexManifestParams struct {
 
 type GetSearchIndexManifestRow struct {
 	Snapshot     string `json:"snapshot"`
-	IssueCount   int64  `json:"issue_count"`
-	IssueBytes   int64  `json:"issue_bytes"`
-	CommentCount int64  `json:"comment_count"`
-	CommentBytes int64  `json:"comment_bytes"`
 	ProjectCount int64  `json:"project_count"`
 	ProjectBytes int64  `json:"project_bytes"`
 }
@@ -88,37 +69,41 @@ type GetSearchIndexManifestRow struct {
 // and project text of a workspace, then catch up through search_index_change.
 // Snapshots are exchanged as pg_snapshot text; see migration 561.
 // Taken before any snapshot page, so every write the pages might miss is newer
-// than this snapshot and reaches the client through the change log. The byte
-// totals let the client reject a workspace too large for its memory budget
-// before downloading it; octet_length reads the stored length, so TOASTed
-// bodies are not decompressed. Rows in hidden_project_ids are left out, as
-// the snapshot leaves them out.
+// than this snapshot and reaches the client through the change log. Issue and
+// comment totals come from ListSearchIndexWorkspaceIssueSizes in the same
+// transaction. octet_length reads the stored length, so TOASTed bodies are
+// not decompressed. Projects in hidden_project_ids are left out, as the
+// snapshot leaves them out.
 func (q *Queries) GetSearchIndexManifest(ctx context.Context, arg GetSearchIndexManifestParams) (GetSearchIndexManifestRow, error) {
 	row := q.db.QueryRow(ctx, getSearchIndexManifest, arg.WorkspaceID, arg.HiddenProjectIds)
 	var i GetSearchIndexManifestRow
-	err := row.Scan(
-		&i.Snapshot,
-		&i.IssueCount,
-		&i.IssueBytes,
-		&i.CommentCount,
-		&i.CommentBytes,
-		&i.ProjectCount,
-		&i.ProjectBytes,
-	)
+	err := row.Scan(&i.Snapshot, &i.ProjectCount, &i.ProjectBytes)
 	return i, err
 }
 
 const listSearchIndexChanges = `-- name: ListSearchIndexChanges :many
-SELECT entity_type, entity_id, change_xid::text AS change_xid
-FROM search_index_change
-WHERE workspace_id = $1
-  AND change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
-  AND change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
-  AND NOT pg_visible_in_snapshot(change_xid, ($2::text)::pg_snapshot)
-  AND pg_visible_in_snapshot(change_xid, ($3::text)::pg_snapshot)
-  AND (change_xid, entity_type, entity_id)
+SELECT c.entity_type, c.entity_id, c.change_xid::text AS change_xid,
+       COALESCE(CASE c.entity_type
+           WHEN 'issue' THEN (
+               SELECT octet_length(i.title) + COALESCE(octet_length(i.description), 0)
+                    + COALESCE(pg_column_size(i.metadata), 0) + COALESCE(pg_column_size(i.properties), 0)
+               FROM issue i WHERE i.id = c.entity_id AND i.workspace_id = c.workspace_id)
+           WHEN 'comment' THEN (
+               SELECT octet_length(cm.content)
+               FROM comment cm WHERE cm.id = c.entity_id AND cm.workspace_id = c.workspace_id)
+           WHEN 'project' THEN (
+               SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0)
+               FROM project p WHERE p.id = c.entity_id AND p.workspace_id = c.workspace_id)
+       END, 0)::bigint AS stored_bytes
+FROM search_index_change c
+WHERE c.workspace_id = $1
+  AND c.change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
+  AND c.change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
+  AND NOT pg_visible_in_snapshot(c.change_xid, ($2::text)::pg_snapshot)
+  AND pg_visible_in_snapshot(c.change_xid, ($3::text)::pg_snapshot)
+  AND (c.change_xid, c.entity_type, c.entity_id)
       > (($4::text)::xid8, $5::text, $6::uuid)
-ORDER BY change_xid, entity_type, entity_id
+ORDER BY c.change_xid, c.entity_type, c.entity_id
 LIMIT $7
 `
 
@@ -133,14 +118,19 @@ type ListSearchIndexChangesParams struct {
 }
 
 type ListSearchIndexChangesRow struct {
-	EntityType string      `json:"entity_type"`
-	EntityID   pgtype.UUID `json:"entity_id"`
-	ChangeXid  string      `json:"change_xid"`
+	EntityType  string      `json:"entity_type"`
+	EntityID    pgtype.UUID `json:"entity_id"`
+	ChangeXid   string      `json:"change_xid"`
+	StoredBytes int64       `json:"stored_bytes"`
 }
 
 // Changes committed in the target snapshot but not in the since snapshot, in
 // keyset order. An entity rewritten after the target snapshot carries a newer
 // xid, drops out of this range, and is returned by the next catch-up instead.
+// stored_bytes sizes the entity's text so the caller can cut the page before
+// reading any body: octet_length reads the stored length without
+// decompressing TOAST, and jsonb columns count their stored size. A deleted
+// entity counts zero.
 func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchIndexChangesParams) ([]ListSearchIndexChangesRow, error) {
 	rows, err := q.db.Query(ctx, listSearchIndexChanges,
 		arg.WorkspaceID,
@@ -158,7 +148,12 @@ func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchInde
 	items := []ListSearchIndexChangesRow{}
 	for rows.Next() {
 		var i ListSearchIndexChangesRow
-		if err := rows.Scan(&i.EntityType, &i.EntityID, &i.ChangeXid); err != nil {
+		if err := rows.Scan(
+			&i.EntityType,
+			&i.EntityID,
+			&i.ChangeXid,
+			&i.StoredBytes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -260,6 +255,73 @@ func (q *Queries) ListSearchIndexCommentsByIssues(ctx context.Context, arg ListS
 	return items, nil
 }
 
+const listSearchIndexIssueSizes = `-- name: ListSearchIndexIssueSizes :many
+SELECT i.id, i.number, i.project_id,
+       (octet_length(i.title) + COALESCE(octet_length(i.description), 0))::bigint AS text_bytes,
+       (COALESCE(pg_column_size(i.metadata), 0) + COALESCE(pg_column_size(i.properties), 0))::bigint AS field_bytes,
+       c.comment_count, c.comment_bytes
+FROM issue i
+CROSS JOIN LATERAL (
+    SELECT count(*)::bigint AS comment_count,
+           COALESCE(sum(octet_length(cm.content)), 0)::bigint AS comment_bytes
+    FROM comment cm
+    WHERE cm.issue_id = i.id AND cm.deleted_at IS NULL
+) c
+WHERE i.workspace_id = $1 AND i.number > $2
+ORDER BY i.number
+LIMIT $3
+`
+
+type ListSearchIndexIssueSizesParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AfterNumber int32       `json:"after_number"`
+	PageLimit   int32       `json:"page_limit"`
+}
+
+type ListSearchIndexIssueSizesRow struct {
+	ID           pgtype.UUID `json:"id"`
+	Number       int32       `json:"number"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	TextBytes    int64       `json:"text_bytes"`
+	FieldBytes   int64       `json:"field_bytes"`
+	CommentCount int64       `json:"comment_count"`
+	CommentBytes int64       `json:"comment_bytes"`
+}
+
+// Sizes what a snapshot page would carry for each issue after after_number,
+// in the unique (workspace_id, number) order, without reading any body: the
+// issue's title and description, its jsonb fields, and the count and length
+// of its live comments. The comment lookup is by issue_id alone: adding
+// workspace_id lets the planner AND in the workspace index, which then scans
+// every comment of the workspace once per issue.
+func (q *Queries) ListSearchIndexIssueSizes(ctx context.Context, arg ListSearchIndexIssueSizesParams) ([]ListSearchIndexIssueSizesRow, error) {
+	rows, err := q.db.Query(ctx, listSearchIndexIssueSizes, arg.WorkspaceID, arg.AfterNumber, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSearchIndexIssueSizesRow{}
+	for rows.Next() {
+		var i ListSearchIndexIssueSizesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.ProjectID,
+			&i.TextBytes,
+			&i.FieldBytes,
+			&i.CommentCount,
+			&i.CommentBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSearchIndexIssuesByIDs = `-- name: ListSearchIndexIssuesByIDs :many
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
 WHERE workspace_id = $1 AND id = ANY($2::uuid[])
@@ -272,73 +334,6 @@ type ListSearchIndexIssuesByIDsParams struct {
 
 func (q *Queries) ListSearchIndexIssuesByIDs(ctx context.Context, arg ListSearchIndexIssuesByIDsParams) ([]Issue, error) {
 	rows, err := q.db.Query(ctx, listSearchIndexIssuesByIDs, arg.WorkspaceID, arg.Ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Issue{}
-	for rows.Next() {
-		var i Issue
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Title,
-			&i.Description,
-			&i.Status,
-			&i.Priority,
-			&i.AssigneeType,
-			&i.AssigneeID,
-			&i.CreatorType,
-			&i.CreatorID,
-			&i.ParentIssueID,
-			&i.AcceptanceCriteria,
-			&i.ContextRefs,
-			&i.Position,
-			&i.DueDate,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Number,
-			&i.ProjectID,
-			&i.OriginType,
-			&i.OriginID,
-			&i.FirstExecutedAt,
-			&i.StartDate,
-			&i.Metadata,
-			&i.Stage,
-			&i.Properties,
-			&i.Revision,
-			&i.LastActivityAt,
-			&i.TriageState,
-			&i.DuplicateOfIssueID,
-			&i.RequesterUserID,
-			&i.DescriptionRevision,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSearchIndexIssuesPage = `-- name: ListSearchIndexIssuesPage :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
-WHERE workspace_id = $1 AND number > $2
-ORDER BY number
-LIMIT $3
-`
-
-type ListSearchIndexIssuesPageParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AfterNumber int32       `json:"after_number"`
-	PageLimit   int32       `json:"page_limit"`
-}
-
-// Pages by the unique (workspace_id, number) index.
-func (q *Queries) ListSearchIndexIssuesPage(ctx context.Context, arg ListSearchIndexIssuesPageParams) ([]Issue, error) {
-	rows, err := q.db.Query(ctx, listSearchIndexIssuesPage, arg.WorkspaceID, arg.AfterNumber, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -479,6 +474,73 @@ func (q *Queries) ListSearchIndexProjectsByIDs(ctx context.Context, arg ListSear
 			&i.ArchivedByType,
 			&i.ArchivedByID,
 			&i.FolderID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSearchIndexWorkspaceIssueSizes = `-- name: ListSearchIndexWorkspaceIssueSizes :many
+SELECT i.id, i.number, i.project_id, i.text_bytes, i.field_bytes,
+       COALESCE(c.comment_count, 0)::bigint AS comment_count,
+       COALESCE(c.comment_bytes, 0)::bigint AS comment_bytes
+FROM (
+    SELECT iss.id, iss.number, iss.project_id,
+           (octet_length(iss.title) + COALESCE(octet_length(iss.description), 0))::bigint AS text_bytes,
+           (COALESCE(pg_column_size(iss.metadata), 0) + COALESCE(pg_column_size(iss.properties), 0))::bigint AS field_bytes
+    FROM issue iss
+    WHERE iss.workspace_id = $1
+    OFFSET 0
+) i
+LEFT JOIN (
+    SELECT issue_id, count(*)::bigint AS comment_count, sum(len)::bigint AS comment_bytes
+    FROM (
+        SELECT cm.issue_id, octet_length(cm.content) AS len
+        FROM comment cm
+        WHERE cm.workspace_id = $1 AND cm.deleted_at IS NULL
+        OFFSET 0
+    ) cl
+    GROUP BY issue_id
+) c ON c.issue_id = i.id
+`
+
+type ListSearchIndexWorkspaceIssueSizesRow struct {
+	ID           pgtype.UUID `json:"id"`
+	Number       int32       `json:"number"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+	TextBytes    int64       `json:"text_bytes"`
+	FieldBytes   int64       `json:"field_bytes"`
+	CommentCount int64       `json:"comment_count"`
+	CommentBytes int64       `json:"comment_bytes"`
+}
+
+// The sizes ListSearchIndexIssueSizes reports, for every issue of the
+// workspace at once (in no particular order): the workspace's live comments
+// are read in one pass and grouped by issue, instead of one lookup per issue.
+// Only lengths leave each scan (OFFSET 0 keeps them from being flattened
+// away), so the grouping never holds a body.
+func (q *Queries) ListSearchIndexWorkspaceIssueSizes(ctx context.Context, workspaceID pgtype.UUID) ([]ListSearchIndexWorkspaceIssueSizesRow, error) {
+	rows, err := q.db.Query(ctx, listSearchIndexWorkspaceIssueSizes, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSearchIndexWorkspaceIssueSizesRow{}
+	for rows.Next() {
+		var i ListSearchIndexWorkspaceIssueSizesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.ProjectID,
+			&i.TextBytes,
+			&i.FieldBytes,
+			&i.CommentCount,
+			&i.CommentBytes,
 		); err != nil {
 			return nil, err
 		}

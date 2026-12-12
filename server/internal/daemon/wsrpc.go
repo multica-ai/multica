@@ -89,7 +89,10 @@ type wsRPCClient struct {
 	// clears it before exposing a replacement sender so a claim that races a
 	// reconnect can never carry negotiation state across connections.
 	rpcV1Supported bool
-	generation     uint64
+	// taskTerminalHints records that the attached connection's server pushes
+	// daemon:task_terminal hints. Reset by attach, exactly like rpcV1Supported.
+	taskTerminalHints bool
+	generation        uint64
 	// grace is added to a call's server-side timeout budget to get how long the
 	// daemon waits for the response, so a claim that committed just before the
 	// server deadline still reports back before the daemon gives up (MUL-4257).
@@ -112,6 +115,7 @@ func (c *wsRPCClient) attach(sendFrame func([]byte) (*wsOutbound, error)) uint64
 	c.mu.Lock()
 	c.generation++
 	c.rpcV1Supported = false
+	c.taskTerminalHints = false
 	c.sendFrame = sendFrame
 	for id, ch := range c.pending {
 		close(ch)
@@ -134,6 +138,42 @@ func (c *wsRPCClient) markRPCV1Supported(generation uint64) {
 		c.rpcV1Supported = true
 	}
 	c.mu.Unlock()
+}
+
+// markTaskTerminalHintsSupported records, for the connection identified by
+// generation, that its server advertised protocol.DaemonCapabilityTaskTerminalHintV1.
+func (c *wsRPCClient) markTaskTerminalHintsSupported(generation uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sendFrame != nil && c.generation == generation {
+		c.taskTerminalHints = true
+	}
+	c.mu.Unlock()
+}
+
+// supportsTaskTerminalHints reports whether a live connection is attached and
+// its server pushes daemon:task_terminal. Cancellation watchers use it to pick
+// their safety-poll interval; it authorizes nothing else.
+func (c *wsRPCClient) supportsTaskTerminalHints() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil && c.taskTerminalHints
+}
+
+// connected reports whether a WebSocket connection is currently attached, so
+// server hints such as daemon:task_supplement_available can reach this daemon.
+func (c *wsRPCClient) connected() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil
 }
 
 func (c *wsRPCClient) currentGeneration() uint64 {
@@ -364,14 +404,36 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 			d.logger.Debug("previous ws claim outcome uncertain; using http fallback for this claim cycle")
 		}
 	}
+	// buildBody attaches held_task_ids while undelivered-claim recovery is
+	// pending (GH #12028). It is rebuilt per attempt so an HTTP fallback after a
+	// WS attempt that may have committed carries the recovery request too.
+	sentRecovery := false
+	buildBody := func() map[string]any {
+		body := claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...)
+		held, ok := d.claimRecoveryHeldTaskIDs()
+		sentRecovery = ok
+		if ok {
+			body["held_task_ids"] = held
+		}
+		return body
+	}
 	if !bypassWSOnce && d.wsRPC.supportsRPCV1() {
 		var resp claimTasksResult
 		// batchClaimRequestTimeout is the server-side execution budget; the
 		// daemon waits that plus the client's grace margin for the response.
-		_, err := d.wsRPC.CallIfRPCV1Supported(ctx, "tasks.claim", batchClaimRequestTimeout, claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...), &resp)
+		_, err := d.wsRPC.CallIfRPCV1Supported(ctx, "tasks.claim", batchClaimRequestTimeout, buildBody(), &resp)
 		if err == nil {
+			if sentRecovery {
+				d.finishClaimRecovery()
+			}
 			resp.ClaimedOverWS = true
 			return resp, nil
+		}
+		if !errors.Is(err, errWSRPCUnavailable) && ctx.Err() == nil {
+			// The frame left the writer, so the claim may have committed tasks
+			// this process will never see: a lost or late response, or one it
+			// could not decode. Have the next claim ask for them back.
+			d.markClaimRecoveryPending()
 		}
 		if errors.Is(err, errWSRPCUncertain) {
 			// The WS claim may have committed server-side; claiming the same
@@ -390,13 +452,16 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 				delay = 0
 			}
 			d.wsClaimHTTPFallbackAfter.Store(time.Now().Add(delay).UnixNano())
-			d.logger.Debug("ws claim outcome uncertain after disconnect; delaying http fallback", "retry_after", delay)
+			d.logger.Debug("ws claim outcome uncertain after timeout or disconnect; delaying http fallback", "retry_after", delay)
 			return claimTasksResult{ForceRecheckedRuntimeIDs: ackAll(forceRecheckIDs)}, nil
 		}
 		d.logger.Debug("ws claim failed; falling back to http", "error", err)
 	}
-	result, err := d.client.claimTasksWithHints(ctx, daemonID, runtimeIDs, maxTasks, forceRecheckIDs...)
+	result, err := d.client.claimTasksWithBody(ctx, buildBody())
 	if err == nil {
+		if sentRecovery {
+			d.finishClaimRecovery()
+		}
 		if bypassWSOnce {
 			d.logger.Debug("http claim after uncertain ws outcome completed", "runtime_count", len(runtimeIDs), "task_count", len(result.Tasks))
 		}
@@ -413,6 +478,10 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		// so report ABSENT (nil) and let the caller drop it (pre-#7452 behaviour)
 		// rather than re-force it forever.
 		return claimTasksResult{Tasks: tasks}, legacyErr
+	}
+	if ctx.Err() == nil {
+		// A timeout or dropped connection can follow the server's commit.
+		d.markClaimRecoveryPending()
 	}
 	return claimTasksResult{}, err
 }

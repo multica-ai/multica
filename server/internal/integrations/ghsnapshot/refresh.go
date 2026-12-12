@@ -211,6 +211,42 @@ func (m *Manager) Enqueue(installationID int64, owner, repo string, number int32
 	}
 }
 
+// EnqueueIfConsumed is the gated entry point for event-driven triggers (the
+// pull_request webhook and CI events), which fire for every PR the
+// installation can see. It enqueues only when the snapshot has a consumer: a
+// PR linked to an issue (which renders a snapshot card) or one watched by an
+// active chat "checks finished" wakeup (which matches by address, with no
+// issue link). Refreshing any other PR is pure installation quota spend.
+//
+// Triggers whose candidates are already consumer-scoped (page visit, wakeup
+// saves, the TTL and watch sweeps) keep calling Enqueue directly, so they do
+// not pay for this lookup.
+//
+// The gate reads primary: the pull_request webhook creates auto-links just
+// before calling it. On a gate-query failure the refresh is dropped, not
+// enqueued, so a database hiccup cannot release every unconsumed PR onto the
+// GitHub API; the sweeps re-arm consumed PRs on their next pass.
+func (m *Manager) EnqueueIfConsumed(ctx context.Context, installationID int64, owner, repo string, number int32) {
+	if !m.Enabled() || m.queries == nil {
+		return
+	}
+	consumed, err := m.queries.HasGitHubPRSnapshotConsumer(ctx, db.HasGitHubPRSnapshotConsumerParams{
+		InstallationID: installationID,
+		RepoOwner:      owner,
+		RepoName:       repo,
+		PrNumber:       number,
+	})
+	if err != nil {
+		slog.Warn("ghsnapshot: consumer gate query failed; dropping snapshot refresh",
+			"installation_id", installationID, "owner", owner, "repo", repo, "number", number, "err", err.Error())
+		return
+	}
+	if !consumed {
+		return
+	}
+	m.Enqueue(installationID, owner, repo, number)
+}
+
 // MaybeEnqueueOnView is the page-visit trigger: refresh only when the snapshot
 // is missing or older than the view TTL, so opening a card that already has
 // fresh data costs nothing.
@@ -639,14 +675,23 @@ func (m *Manager) sweepChecksWatched(ctx context.Context) {
 	after := m.checksWatchAfter
 	m.mu.Unlock()
 
-	rows, err := m.queries.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
+	// The sweep only nominates PRs to refresh, so it may lag primary. A lagging
+	// replica can nominate a PR refreshed moments ago, costing one extra fetch,
+	// or omit a newly watched PR until a sweep after the replica replays the
+	// watch. Each refresh writes its snapshot on primary against the current
+	// head SHA.
+	params := db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan:           tsFromTime(m.now().Add(-m.checksWatchTTL)),
 		AfterInstallationID: after.InstallationID,
 		AfterRepoOwner:      after.Owner,
 		AfterRepoName:       after.Repo,
 		AfterPrNumber:       after.Number,
 		MaxRows:             m.sweepMaxRows,
-	})
+	}
+	rows, err := dbreader.Read(ctx, m.readSelector, dbreader.BusinessGitHubPRChecksSweep, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListStaleChecksWatchedGitHubPRsRow, error) {
+			return q.ListStaleChecksWatchedGitHubPRs(ctx, params)
+		})
 	if err != nil {
 		slog.Warn("ghsnapshot: checks-watch sweep query failed", "err", err.Error())
 		return

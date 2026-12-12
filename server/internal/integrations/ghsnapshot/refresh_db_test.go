@@ -115,6 +115,27 @@ func checkRunCount(t *testing.T, pool *pgxpool.Pool, prID pgtype.UUID) int {
 	return n
 }
 
+// linkPRToIssue creates a minimal issue in the PR's workspace and links the PR
+// to it, so the sweep source and the event gate treat the PR as issue-linked.
+func linkPRToIssue(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest) {
+	t.Helper()
+	var issueID pgtype.UUID
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO issue (workspace_id, title, creator_type, creator_id)
+		 VALUES ($1, 'ghsnap test', 'agent', gen_random_uuid()) RETURNING id`,
+		pr.WorkspaceID).Scan(&issueID); err != nil {
+		t.Fatalf("seed issue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+	})
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`,
+		issueID, pr.ID); err != nil {
+		t.Fatalf("link PR to issue: %v", err)
+	}
+}
+
 func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T) {
 	pool := testDBPool(t)
 	q := db.New(pool)
@@ -133,13 +154,19 @@ func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T
 	oldest := seedPRAt(t, pool, q, firstInstallationID, "oldest", 2, "O")
 	running := seedPRAt(t, pool, q, secondInstallationID, "running", 3, "R")
 	newer := seedPRAt(t, pool, q, secondInstallationID, "newer", 4, "N")
-	prs := []db.GithubPullRequest{settled, oldest, running, newer}
+	unlinked := seedPRAt(t, pool, q, secondInstallationID, "unlinked", 5, "U")
+	prs := []db.GithubPullRequest{settled, oldest, running, newer, unlinked}
 	t.Cleanup(func() {
 		for _, pr := range prs {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 		}
 	})
+	// The sweep refreshes only issue-linked PRs: unlinked open PRs never show
+	// a snapshot card, so feeding them to the sweep is quota spend for nothing.
+	for _, pr := range []db.GithubPullRequest{settled, oldest, running, newer} {
+		linkPRToIssue(t, pool, pr)
+	}
 
 	setSnapshot := func(pr db.GithubPullRequest, fetchedAt time.Time, mergeable, rollup string) {
 		t.Helper()
@@ -182,12 +209,14 @@ func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T
 	if gotRepos["settled"] {
 		t.Fatal("decided snapshot remained in the periodic TTL sweep")
 	}
+	if gotRepos["unlinked"] {
+		t.Fatal("unlinked PR remained in the periodic TTL sweep")
+	}
 	for _, repo := range []string{"oldest", "running", "newer"} {
 		if !gotRepos[repo] {
 			t.Fatalf("undecided repo %q missing from TTL sweep: %+v", repo, rows)
 		}
 	}
-
 	first, err := q.ListStaleUndecidedGitHubPRs(ctx, db.ListStaleUndecidedGitHubPRsParams{
 		OlderThan:           tsFromTime(now.Add(-10 * time.Minute)),
 		AfterInstallationID: beforeFixtures,
@@ -420,6 +449,10 @@ func TestListStaleUndecidedGitHubPRsIncludesHeadMismatch(t *testing.T) {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 		}
 	})
+	// The sweep source selects only issue-linked PRs, so the PR the test
+	// expects swept needs a link; the unlinked exclusion is covered by the
+	// cursor test's unlinked fixture.
+	linkPRToIssue(t, pool, advanced)
 
 	for _, tc := range []struct {
 		pr           db.GithubPullRequest
@@ -588,6 +621,68 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	for n := range want {
 		if !seen[n] {
 			t.Fatalf("bounded checks-watch sweeps visited %v, missing PR %d", seen, n)
+		}
+	}
+}
+
+// TestEnqueueIfConsumedGatesEventTriggers covers the event-trigger gate: a PR
+// is refreshed only when something reads its snapshot — an issue link (in any
+// workspace mirroring the address) or an active chat "checks finished"
+// wakeup. Unlinked PRs, and PRs whose only chat wakeup has ended or watches
+// another event, are skipped.
+func TestEnqueueIfConsumedGatesEventTriggers(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	const installationID int64 = 7_313_000_005
+	repo := "gate-" + randHex(t)
+
+	seed := func(number int32) db.GithubPullRequest {
+		t.Helper()
+		pr := seedPRAt(t, pool, q, installationID, repo, number, fmt.Sprintf("h%d", number))
+		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID) })
+		return pr
+	}
+
+	linked := seed(1)
+	linkPRToIssue(t, pool, linked)
+	chatWatched := seed(2)
+	// Mixed case: chat wakeups match the repo case-insensitively.
+	watchPRInChat(t, pool, chatWatched, "O/"+repo, "checks_finished", "active")
+	_ = seed(3) // unlinked, unwatched
+	endedChat := seed(4)
+	watchPRInChat(t, pool, endedChat, "", "checks_finished", "fired")
+	otherEvent := seed(5)
+	watchPRInChat(t, pool, otherEvent, "", "merged", "active")
+	// Same address mirrored into two workspaces; only the second row is linked.
+	_ = seed(6)
+	linkPRToIssue(t, pool, seed(6))
+
+	want := map[int32]bool{1: true, 2: true, 3: false, 4: false, 5: false, 6: true}
+	for number, wantConsumed := range want {
+		got, err := q.HasGitHubPRSnapshotConsumer(ctx, db.HasGitHubPRSnapshotConsumerParams{
+			InstallationID: installationID, RepoOwner: "o", RepoName: repo, PrNumber: number,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != wantConsumed {
+			t.Fatalf("HasGitHubPRSnapshotConsumer(PR %d) = %v, want %v", number, got, wantConsumed)
+		}
+	}
+
+	m := NewManager(enabledClient(t), q, pool, nil)
+	for number := range want {
+		m.EnqueueIfConsumed(ctx, installationID, "o", repo, number)
+	}
+	enqueued := map[int32]bool{}
+	for len(m.queue) > 0 {
+		addr := <-m.queue
+		enqueued[addr.Number] = true
+	}
+	for number, wantConsumed := range want {
+		if enqueued[number] != wantConsumed {
+			t.Fatalf("EnqueueIfConsumed(PR %d) enqueued = %v, want %v (got %v)", number, enqueued[number], wantConsumed, enqueued)
 		}
 	}
 }

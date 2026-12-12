@@ -12,7 +12,7 @@ Une application Slack correspond à un agent Multica. Pour connecter plusieurs a
 
 ## Avant de commencer
 
-La connexion doit être effectuée par un propriétaire ou un administrateur de l'espace de travail, et se termine en collant deux identifiants dans Multica :
+Le propriétaire de l'agent ou un propriétaire/administrateur de l'espace de travail peut effectuer la connexion, qui se termine en collant deux identifiants dans Multica :
 
 - un Bot User OAuth Token (jeton du bot), commençant par `xoxb-` ;
 - un App-level Token (jeton d'application), commençant par `xapp-`.
@@ -126,7 +126,7 @@ Les deux jetons sont stockés chiffrés sur le serveur Multica. Les jetons sont 
 
 ## Première utilisation
 
-La première fois qu'un membre envoie un message direct au bot ou le @mentionne, il reçoit un lien d'association de compte. Connectez-vous avec le compte Multica de cet espace de travail, puis revenez dans Slack et renvoyez le message.
+La première fois qu'un membre envoie un message direct au bot ou le @mentionne, il reçoit un lien d'association de compte. Dans les canaux et discussions de groupe, ce lien est envoyé en privé sous forme de message éphémère visible uniquement par l'expéditeur (si Slack refuse le message éphémère, le bot publie un avis sans lien invitant à lui écrire en message direct). Connectez-vous avec le compte Multica de cet espace de travail, puis revenez dans Slack et renvoyez le message.
 
 Le lien est à usage unique et expire au bout de 15 minutes. Une fois qu'il a expiré, écrivez de nouveau au bot pour en obtenir un nouveau. Plusieurs bots d'un même espace de travail Multica peuvent généralement réutiliser une association existante s'ils proviennent du même espace de travail Slack.
 
@@ -182,7 +182,7 @@ Dans un canal ou un fil, envoyez `@Multica /clear [message]` dans le fil cible a
 
 ## Gérer les connexions
 
-Ouvrez **Paramètres → Messagerie** pour voir les agents connectés, regroupés par plateforme. Sélectionnez un agent pour ouvrir sa section **Messagerie**. Les propriétaires et administrateurs de l'espace de travail peuvent y déconnecter le bot depuis son menu de gestion.
+Ouvrez **Paramètres → Messagerie** pour voir les agents connectés, regroupés par plateforme. Sélectionnez un agent pour ouvrir sa section **Messagerie**. Le propriétaire de l'agent ainsi que les propriétaires et administrateurs de l'espace de travail peuvent y déconnecter le bot depuis son menu de gestion.
 
 Après la déconnexion, la connexion Socket Mode s'arrête et le bot ne reçoit plus de nouveaux messages. Les conversations et enregistrements d'audit existants ne sont pas supprimés.
 

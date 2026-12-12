@@ -11,7 +11,7 @@ import { AppDetailPage } from "./app-detail-page";
 vi.mock("@multica/core/api", () => ({ ApiError: class ApiError extends Error {}, api: {
   getAppsOverview: vi.fn(), listAppCatalog: vi.fn(), listAgents: vi.fn(), updateAgentApps: vi.fn(),
   listAppActivity: vi.fn(), getIssue: vi.fn(), requestTeamApp: vi.fn(), dismissTeamAppRequests: vi.fn(),
-  connectApp: vi.fn(),
+  connectApp: vi.fn(), getLarkAppDomains: vi.fn(), beginLarkAppAuth: vi.fn(),
 } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
@@ -85,16 +85,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderPage() {
+function renderPage(slug = "notion") {
   const adapter: NavigationAdapter = {
-    push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: "/acme/apps/notion",
+    push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: `/acme/apps/${slug}`,
     searchParams: new URLSearchParams(), hash: "", getShareableUrl: (p) => p,
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={client}>
       <NavigationProvider value={adapter}>
-        <AppDetailPage toolkitSlug="notion" />
+        <AppDetailPage toolkitSlug={slug} />
       </NavigationProvider>
     </QueryClientProvider>,
   );
@@ -103,6 +103,39 @@ function renderPage() {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("keeps domain management with the connected account actions and opens the saved app", async () => {
+    const user = userEvent.setup();
+    const metadata = { brand: "lark", account_name: "Alex", app_id: "cli_demo", granted_domains: ["docs", "wiki"] };
+    overview.personal = [{ id: "p1", toolkit_slug: "feishu", status: "active", connected_at: "", last_used_at: null, metadata }];
+    overview.agent_apps = [{ agent_id: "mine", toolkit_slug: "feishu", account_scope: "personal", level: "write" }];
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "feishu", name: "Feishu / Lark", curated: true, provider: "multica_cli" },
+    ] });
+    vi.mocked(api.getLarkAppDomains).mockResolvedValue({ domains: [], existing_app: { ...metadata, status: "active" } });
+    vi.mocked(api.beginLarkAppAuth).mockResolvedValue({
+      ...metadata, session_token: "test", verification_url: "https://example.com/verify",
+      user_code: "CODE", expires_in: 240, interval: 5, scopes: [], domains: metadata.granted_domains,
+    });
+    renderPage("feishu");
+    const manage = await screen.findByRole("button", { name: "Manage domains" });
+    expect(manage.parentElement).toContainElement(screen.getByRole("button", { name: "Feishu / Lark actions" }));
+    expect(screen.getByText("Lark (Global)").parentElement).toHaveTextContent("Alex");
+    expect(screen.getByText(/2 domains authorized/)).toHaveTextContent("Used only in runs you start");
+    expect(await screen.findByText("Whoever starts the run")).toBeVisible();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    await user.click(manage);
+    expect(await screen.findByRole("link", { name: /Open confirmation/ })).toHaveAttribute("href", "https://example.com/verify");
+    expect(api.beginLarkAppAuth).toHaveBeenCalledWith("personal", expect.objectContaining({ domains: ["docs", "wiki"] }));
+  });
+
+  it("offers reconnection instead of managing expired Feishu grants", async () => {
+    overview.personal = [{ id: "p1", toolkit_slug: "feishu", status: "expired", connected_at: "", last_used_at: null }];
+    renderPage("feishu");
+    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Manage domains" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask an admin" })).not.toBeInTheDocument();
+  });
+
   it("lists live agents with whose account each uses", async () => {
     renderPage();
     await waitFor(() => expect(agentSwitch("Mine")).toBeChecked());
