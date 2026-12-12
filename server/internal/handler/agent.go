@@ -675,9 +675,9 @@ type AgentTaskResponse struct {
 	// from its frozen delivery. Absent for other surfaces.
 	ChatFeishuSource *protocol.FeishuSource `json:"chat_feishu_source,omitempty"`
 
-	// Agent Git identity fields (MUL-10855). Omitted on legacy payloads and safe
+	// Agent Git identity fields (MUL-10855). RuntimeOwnerID is declared with
+	// the runtime fields above. Omitted on legacy payloads and safe
 	// for older daemons to ignore.
-	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
 	AccountableUserID    string `json:"accountable_user_id,omitempty"`
 	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
 	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
