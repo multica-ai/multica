@@ -9747,6 +9747,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
+	if issue := prefetchAssignment(ctx, d.cfg.ServerBaseURL, task, provider, usesCustomProfileCommand); issue != "" {
+		promptOptions = append(promptOptions, func(opts *promptOpts) { opts.assignmentIssue = issue })
+	}
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 
 	// Pass task-scoped auth credentials and context so the spawned agent CLI

@@ -693,3 +693,33 @@ func TestHTTPErrorKeepsLargeStructuredBody(t *testing.T) {
 		t.Fatalf("code = %q, required = %d; want the full plan", got.Code, len(got.Plan.Required))
 	}
 }
+
+func TestGetBoundedJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name, body    string
+		status        int
+		paged, wantOK bool
+	}{
+		{"exact limit", "[]", http.StatusOK, false, true},
+		{"extra byte", "[] ", http.StatusOK, false, false},
+		{"partial", "[]", http.StatusPartialContent, false, false},
+		{"page", "[]", http.StatusOK, true, false},
+		{"invalid", "[", http.StatusOK, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if tc.paged {
+					w.Header().Set("X-Multica-Next-Before", "cursor")
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			var items []string
+			err := NewAPIClient(server.URL, "", "").GetBoundedJSON(t.Context(), "/", 2, &items)
+			if (err == nil) != tc.wantOK {
+				t.Errorf("got %v, want success %t", err, tc.wantOK)
+			}
+		})
+	}
+}
