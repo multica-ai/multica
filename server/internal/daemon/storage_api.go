@@ -173,10 +173,6 @@ func classifyTaskStorageSafety(ctx context.Context, taskDir string) (gitState st
 		}
 	}
 
-	if len(checkouts) == 0 {
-		return "no_repo", "", true
-	}
-
 	worst := checkoutStateUnchanged
 	for _, c := range checkouts {
 		switch c.State {
@@ -199,6 +195,14 @@ func classifyTaskStorageSafety(ctx context.Context, taskDir string) (gitState st
 				worst = checkoutStateMerged
 			}
 		}
+	}
+
+	if worst != checkoutStateUnpushed && worst != checkoutStateUnknown &&
+		!taskWorkdirCheckoutsAreCleanAndPushed(ctx, taskDir) {
+		return "unknown", "git_state_unknown", false
+	}
+	if len(checkouts) == 0 {
+		return "no_repo", "", true
 	}
 
 	switch worst {

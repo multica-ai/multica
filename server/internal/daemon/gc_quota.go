@@ -374,6 +374,19 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 	if ctx.Err() != nil {
 		return 0, false
 	}
+	if !rc.dryRun {
+		release, ok := d.reserveEnvRootForGC(taskDir)
+		if !ok {
+			return 0, false
+		}
+		defer release()
+		if d.environments.servesFrom(taskDir) {
+			return 0, false
+		}
+	}
+	if !taskWorkdirCheckoutsAreCleanAndPushed(ctx, taskDir) {
+		return 0, false
+	}
 	if rc.dryRun {
 		size, err := dirSizeContext(ctx, taskDir)
 		if err != nil {
@@ -394,14 +407,6 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	release, ok := d.reserveEnvRootForGC(taskDir)
-	if !ok {
-		return 0, false
-	}
-	defer release()
-	if d.environments.servesFrom(taskDir) {
-		return 0, false
-	}
 	bytes, removed := d.cleanTaskDir(taskDir)
 	if !removed {
 		return 0, false
