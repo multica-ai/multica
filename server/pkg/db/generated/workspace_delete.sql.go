@@ -356,6 +356,10 @@ deleted_description_revisions AS (
 ),
 deleted_issues AS (
     DELETE FROM issue WHERE issue.workspace_id = $1
+    RETURNING issue.id
+),
+deleted_workflow_entries AS (
+    DELETE FROM issue_workflow_entry WHERE issue_id IN (SELECT id FROM deleted_issues)
 ),
 deleted_labels AS (
     DELETE FROM issue_label WHERE issue_label.workspace_id = $1

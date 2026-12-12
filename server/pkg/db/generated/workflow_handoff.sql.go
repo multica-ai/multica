@@ -11,6 +11,65 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const findDirectWorkflowHandoffRun = `-- name: FindDirectWorkflowHandoffRun :one
+SELECT id FROM agent_task_queue
+WHERE issue_id = $1 AND agent_id = $2 AND squad_id IS NULL
+  AND (context->>'workflow_handoff_revision')::bigint >= $3::bigint
+  AND NOT (status = 'cancelled' AND COALESCE(context ? 'comment_change_cancelled_task_id', FALSE))
+LIMIT 1
+`
+
+type FindDirectWorkflowHandoffRunParams struct {
+	IssueID       pgtype.UUID `json:"issue_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	IssueRevision int64       `json:"issue_revision"`
+}
+
+// An already admitted newer handoff also supersedes a late write.
+func (q *Queries) FindDirectWorkflowHandoffRun(ctx context.Context, arg FindDirectWorkflowHandoffRunParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, findDirectWorkflowHandoffRun, arg.IssueID, arg.AgentID, arg.IssueRevision)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const findQueuedDirectWorkflowHandoffRun = `-- name: FindQueuedDirectWorkflowHandoffRun :one
+SELECT id FROM agent_task_queue
+WHERE issue_id = $1
+  AND agent_id = $2
+  AND status = 'queued'
+  AND squad_id IS NULL
+  AND context->>'wakeup_id' IS NULL
+  AND (COALESCE($3::text, '') = '' OR context->>'head_sha' = $3::text)
+ORDER BY priority DESC, created_at ASC, id ASC
+LIMIT 1
+`
+
+type FindQueuedDirectWorkflowHandoffRunParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+	HeadSha pgtype.Text `json:"head_sha"`
+}
+
+// Match claim order. Wakeups and squad runs retain their own workflow binding.
+func (q *Queries) FindQueuedDirectWorkflowHandoffRun(ctx context.Context, arg FindQueuedDirectWorkflowHandoffRunParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, findQueuedDirectWorkflowHandoffRun, arg.IssueID, arg.AgentID, arg.HeadSha)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getIssueWorkflowEntryRevision = `-- name: GetIssueWorkflowEntryRevision :one
+SELECT COALESCE((SELECT revision FROM issue_workflow_entry WHERE issue_id = $1), 0)::bigint
+`
+
+func (q *Queries) GetIssueWorkflowEntryRevision(ctx context.Context, issueID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, getIssueWorkflowEntryRevision, issueID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getWorkflowSquadHandoffTask = `-- name: GetWorkflowSquadHandoffTask :one
 SELECT id FROM agent_task_queue
 WHERE issue_id = $1
@@ -97,6 +156,30 @@ func (q *Queries) ListAssigneeRunsForHandoff(ctx context.Context, arg ListAssign
 	return items, nil
 }
 
+const lockIssueForWorkflowHandoff = `-- name: LockIssueForWorkflowHandoff :one
+SELECT status, assignee_type, assignee_id, project_id FROM issue WHERE id = $1 FOR SHARE
+`
+
+type LockIssueForWorkflowHandoffRow struct {
+	Status       string      `json:"status"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+}
+
+// Prevent step changes until this handoff has been admitted.
+func (q *Queries) LockIssueForWorkflowHandoff(ctx context.Context, id pgtype.UUID) (LockIssueForWorkflowHandoffRow, error) {
+	row := q.db.QueryRow(ctx, lockIssueForWorkflowHandoff, id)
+	var i LockIssueForWorkflowHandoffRow
+	err := row.Scan(
+		&i.Status,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.ProjectID,
+	)
+	return i, err
+}
+
 const lockWorkflowSquadHandoff = `-- name: LockWorkflowSquadHandoff :one
 SELECT now()::timestamptz AS locked_at
 FROM (SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':workflow_squad_handoff', 0))) AS handoff_lock
@@ -111,4 +194,35 @@ func (q *Queries) LockWorkflowSquadHandoff(ctx context.Context, issueID pgtype.U
 	var locked_at pgtype.Timestamptz
 	err := row.Scan(&locked_at)
 	return locked_at, err
+}
+
+const rebindQueuedDirectWorkflowHandoffRun = `-- name: RebindQueuedDirectWorkflowHandoffRun :one
+UPDATE agent_task_queue
+SET workflow_step = $1,
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+        'workflow_handoff_revision', $2::bigint,
+        'workflow_handoff_actor_id', $3::uuid
+    )
+WHERE id = $4 AND status = 'queued'
+RETURNING id
+`
+
+type RebindQueuedDirectWorkflowHandoffRunParams struct {
+	WorkflowStep  pgtype.Text `json:"workflow_step"`
+	IssueRevision int64       `json:"issue_revision"`
+	ActorID       pgtype.UUID `json:"actor_id"`
+	ID            pgtype.UUID `json:"id"`
+}
+
+// If claim wins the row lock and dispatches the run, the update does nothing.
+func (q *Queries) RebindQueuedDirectWorkflowHandoffRun(ctx context.Context, arg RebindQueuedDirectWorkflowHandoffRunParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, rebindQueuedDirectWorkflowHandoffRun,
+		arg.WorkflowStep,
+		arg.IssueRevision,
+		arg.ActorID,
+		arg.ID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }

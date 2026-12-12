@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -215,7 +216,7 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
-		_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WorkflowHandoff)
 		if err == nil {
 			return DispatchQueued, ReasonQueued
 		}
@@ -351,6 +352,14 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 	appendTrigger := func(issue db.Issue, in service.IssueTriggerInput) {
 		probe := h.issueTriggerPreviewProbe(r, actorType, actorID, workspaceID, issue)
 		if trigger, ok := h.IssueService.WillEnqueueRun(r.Context(), in, probe); ok {
+			if trigger.WorkflowHandoff && trigger.AssigneeType == "agent" {
+				_, err := h.Queries.FindQueuedDirectWorkflowHandoffRun(r.Context(), db.FindQueuedDirectWorkflowHandoffRunParams{
+					IssueID: issue.ID, AgentID: trigger.AgentID, HeadSha: h.TaskService.ResolveIssueReviewSHAParam(r.Context(), issue.ID),
+				})
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return
+				}
+			}
 			resp.Triggers = append(resp.Triggers, IssueTriggerPreviewItem{
 				IssueID: uuidToString(trigger.IssueID),
 				AgentID: uuidToString(trigger.AgentID),
