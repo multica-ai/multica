@@ -26,6 +26,7 @@ import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { ChatAddMenu } from "./chat-add-menu";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
+import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
 import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
@@ -576,6 +577,7 @@ export function ChatInput({
       // activeSessionId synchronously, so reading it after onSend would point
       // at the new session and leave the old draft orphaned.
       const keyAtSend = draftKey;
+      const workspaceIdAtSend = getCurrentWsId();
       // Stale-submit guard (MUL-5181 P0): snapshot the sent draft's persisted
       // value, flushing the editor's pending debounce first so pre-submit
       // typing is inside the snapshot. A late success may only clear what it
@@ -590,6 +592,9 @@ export function ChatInput({
       const commitInput = (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => {
         if (committed) return;
         committed = true;
+        // The success fallback below also calls commitInput. Draft keys can
+        // match across workspaces even when the drafts have different owners.
+        if (getCurrentWsId() !== workspaceIdAtSend) return;
         // `clearEditor === false` means the owner sent fire-and-forget while the
         // user had already navigated to another session. The editor instance is
         // shared across sessions, so it now shows (and the user may be typing
