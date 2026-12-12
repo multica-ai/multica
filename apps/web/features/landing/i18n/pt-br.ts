@@ -2066,7 +2066,7 @@ export function createPtBrDict(): LandingDict {
           "Agora você pode atualizar as Skills importadas a partir da origem com um clique.",
           "Passar o cursor sobre a menção a uma tarefa agora mostra o título, o responsável e o progresso dela.",
           "Agora você pode configurar os agentes jcode para raciocinar mais a fundo ou mais rápido.",
-          "Em instalações com hospedagem própria, agora é possível guardar os arquivos temporários das tarefas em um disco maior.",
+          "Em instalações com hospedagem própria, agora é possível salvar os arquivos temporários das tarefas em um disco maior.",
         ],
         improvements: [
           "`multica daemon logs` agora informa onde fica o arquivo de log.",
