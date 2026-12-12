@@ -1,13 +1,19 @@
 package metrics
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/querycancel"
 )
 
 func TestHTTPMiddlewareUsesRoutePatternLabels(t *testing.T) {
@@ -197,3 +203,46 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPMiddlewareRecordsCanceledQueryErrorsAs499(t *testing.T) {
+	registry := NewRegistry(RegistryOptions{})
+
+	// Same order as the server router: the logger wraps the metrics
+	// middleware, and both must read the marker the inner handler's query
+	// set.
+	r := chi.NewRouter()
+	r.Use(middleware.RequestLogger)
+	r.Use(registry.HTTP.Middleware)
+	r.Get("/api/issues/{id}/children", func(w http.ResponseWriter, r *http.Request) {
+		cancel := r.Context().Value(cancelKey{}).(context.CancelFunc)
+		cancel()
+		querycancel.Tracer{}.TraceQueryEnd(r.Context(), nil, pgx.TraceQueryEndData{Err: context.Canceled})
+		status, _ := strconv.Atoi(r.URL.Query().Get("status"))
+		w.WriteHeader(status)
+	})
+
+	for _, status := range []string{"500", "200"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		ctx = context.WithValue(ctx, cancelKey{}, cancel)
+		req := httptest.NewRequest(http.MethodGet, "/api/issues/MUL-1/children?status="+status, nil).WithContext(ctx)
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	metricsRec := httptest.NewRecorder()
+	NewHandler(registry.Gatherer).ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := metricsRec.Body.String()
+	for _, want := range []string{
+		`multica_http_requests_total{method="GET",route="/api/issues/{id}/children",status="499"} 1`,
+		// A success written before the client left is not rewritten.
+		`multica_http_requests_total{method="GET",route="/api/issues/{id}/children",status="200"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics body missing %q\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `route="/api/issues/{id}/children",status="500"`) {
+		t.Fatalf("client-canceled request counted as 500\n%s", body)
+	}
+}
+
+type cancelKey struct{}

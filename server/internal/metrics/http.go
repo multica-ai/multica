@@ -139,6 +139,7 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 		// Presence only, so the label stays true/false.
 		taskBound := strconv.FormatBool(r.Header.Get("X-Task-ID") != "")
 
+		r = middleware.TrackQueryCancellation(r)
 		start := time.Now()
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
@@ -147,6 +148,7 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
+		status = middleware.RecordedStatus(r, status)
 		route := routePattern(r)
 		statusLabel := strconv.Itoa(status)
 		labels := prometheus.Labels{
