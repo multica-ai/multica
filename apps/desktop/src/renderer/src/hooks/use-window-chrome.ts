@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 export type DesktopOS = "macos" | "windows" | "linux" | "unknown";
 
@@ -79,4 +79,24 @@ export function useWindowChrome(): WindowChromeGeometry {
   }, []);
 
   return resolveWindowChromeGeometry(os, isFullScreen);
+}
+
+/**
+ * Marks `<html data-titlebar-overlay="true">` while Windows caption buttons
+ * overlay the window, so globals.css can publish their width as
+ * `--window-controls-inset-end`. Full-window overlays from shared views (the
+ * attachment viewer, the deliverables overview) portal to `<body>`, outside
+ * the tab bar and issue frame that carry their own marker, and pad their
+ * top-right controls by this inset. Mount once per window, at the App root.
+ */
+export function useWindowControlsRootMarker(): void {
+  const { hasTitleBarOverlay } = useWindowChrome();
+  useLayoutEffect(() => {
+    if (!hasTitleBarOverlay) return;
+    const root = document.documentElement;
+    root.dataset.titlebarOverlay = "true";
+    return () => {
+      delete root.dataset.titlebarOverlay;
+    };
+  }, [hasTitleBarOverlay]);
 }

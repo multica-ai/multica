@@ -998,7 +998,13 @@ function PreviewPanel({
   return (
     <>
       <header
-        className="dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground"
+        className={cn(
+          "dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground",
+          // The viewer covers the whole window, including the corner where a
+          // host draws native window controls (Windows caption buttons). The
+          // host publishes their width; it is unset, so 0, everywhere else.
+          surface === "viewer" && "pr-[calc(0.5rem+var(--window-controls-inset-end,0px))]",
+        )}
         style={surface === "viewer" ? DRAG : undefined}
       >
         <div className="flex min-w-0 items-center gap-2.5">

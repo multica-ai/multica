@@ -8,6 +8,7 @@ import {
   WINDOW_TOOLBAR_CLEARANCE,
   resolveWindowChromeGeometry,
   useWindowChrome,
+  useWindowControlsRootMarker,
 } from "./use-window-chrome";
 
 describe("resolveWindowChromeGeometry", () => {
@@ -100,6 +101,60 @@ describe("useWindowChrome", () => {
     render(<ChromeProbe />);
     expect(screen.getByTestId("chrome-probe")).toHaveAttribute("data-leading", "12");
     expect(screen.getByTestId("chrome-probe")).toHaveAttribute("data-width", "124");
+  });
+});
+
+describe("useWindowControlsRootMarker", () => {
+  afterEach(() => {
+    delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
+    delete document.documentElement.dataset.titlebarOverlay;
+  });
+
+  function stubDesktop(os: string, isFullScreen: boolean) {
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.3", os },
+        isFullScreen: () => isFullScreen,
+        onFullScreenChanged: () => () => {},
+      },
+    });
+  }
+
+  function Marker() {
+    useWindowControlsRootMarker();
+    return null;
+  }
+
+  // Full-window overlays portal to <body>, outside any element that marks
+  // the caption-button corner, so the marker has to live on <html>.
+  it("marks <html> while Windows caption buttons overlay the window", () => {
+    stubDesktop("windows", false);
+    const { unmount } = render(<Marker />);
+    expect(document.documentElement.dataset.titlebarOverlay).toBe("true");
+    unmount();
+    expect(document.documentElement.dataset.titlebarOverlay).toBeUndefined();
+  });
+
+  it("leaves <html> unmarked in Windows fullscreen and on macOS", () => {
+    stubDesktop("windows", true);
+    const { unmount } = render(<Marker />);
+    expect(document.documentElement.dataset.titlebarOverlay).toBeUndefined();
+    unmount();
+
+    stubDesktop("macos", false);
+    render(<Marker />);
+    expect(document.documentElement.dataset.titlebarOverlay).toBeUndefined();
+  });
+});
+
+describe("globals.css window-controls inset", () => {
+  const css = readFileSync(resolve(__dirname, "../globals.css"), "utf8");
+
+  it("publishes the caption-button width only while <html> is marked", () => {
+    const rule = css.match(/html\[data-titlebar-overlay="true"\]\s*\{([^}]*)\}/);
+    expect(rule?.[1]).toContain("--window-controls-inset-end:");
+    expect(rule?.[1]).toContain("env(titlebar-area-width");
   });
 });
 
