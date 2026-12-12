@@ -525,6 +525,27 @@ func TestFlattenSlackTextWithFiles(test *testing.T) {
 	}
 }
 
+func TestFlattenSlackTextSkipsDeletedFiles(test *testing.T) {
+	message := msg("U1", "", "50.000000")
+	message.Files = []slack.File{{Mode: "tombstone"}}
+	if got := flattenSlackText(message); got != "" {
+		test.Errorf("deleted file-only message = %q, want empty", got)
+	}
+	message.Text = "This message was deleted."
+	if got := flattenSlackText(message); got != "This message was deleted." {
+		test.Errorf("deleted message with tombstone = %q", got)
+	}
+	message.Text = "Updated figures"
+	message.Files = []slack.File{{Mode: "tombstone"}, {Mode: "hosted"}, {Mode: "TOMBSTONE"}, {Mode: "external"}}
+	if got := flattenSlackText(message); got != "Updated figures\n[2 files]" {
+		test.Errorf("mixed files = %q", got)
+	}
+	message.Files = []slack.File{{Mode: "tombstone"}, {Mode: "hosted"}}
+	if got := flattenSlackText(message); got != "Updated figures\n[file]" {
+		test.Errorf("one remaining file = %q", got)
+	}
+}
+
 // TestThreadRecoversBotAttachmentText covers alerting/webhook bots (Grafana
 // cards, incoming webhooks): the body lives in attachments with an empty
 // top-level Text. The root must be recovered, not dropped (MUL-3931 / #4803).

@@ -515,17 +515,31 @@ func flattenSlackText(message slack.Message) string {
 	if text == "" {
 		text = slackFallbackText(message.Attachments, message.Blocks)
 	}
-	if len(message.Files) == 0 {
+	files := countSharedFiles(message.Files)
+	if files == 0 {
 		return text
 	}
 	marker := "[file]"
-	if len(message.Files) > 1 {
-		marker = fmt.Sprintf("[%d files]", len(message.Files))
+	if files > 1 {
+		marker = fmt.Sprintf("[%d files]", files)
 	}
 	if text == "" {
 		return marker
 	}
 	return text + "\n" + marker
+}
+
+// countSharedFiles counts the uploads still present on a message. Slack keeps a
+// deleted file in files[] as an empty `mode: "tombstone"` stub, so those are
+// skipped: a deleted upload must not resurface as a file marker.
+func countSharedFiles(files []slack.File) int {
+	count := 0
+	for index := range files {
+		if !strings.EqualFold(files[index].Mode, "tombstone") {
+			count++
+		}
+	}
+	return count
 }
 
 // maxDerivedTextLen caps text recovered from attachments/blocks so a verbose
