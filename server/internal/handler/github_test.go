@@ -3752,6 +3752,9 @@ func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
 		{"MUL-2147483648", 0, false},
 		{"MUL-99999999999999999999", 0, false},
 		{"ABC-1", 0, false},
+		{"MUL-0", 0, false},
+		{"MUL-", 0, false},
+		{"MUL-+5", 0, false},
 	}
 	for _, tc := range cases {
 		got, ok := issueNumberForPrefix(tc.identifier, "MUL")
