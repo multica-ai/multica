@@ -106,7 +106,7 @@ API 서비스를 다시 시작한 뒤 에이전트의 **메신저** 페이지에
 
 `MULTICA_LARK_HTTP_BASE_URL`과 `MULTICA_LARK_CALLBACK_BASE_URL`은 프록시, 테스트 같은 특수한 배포에서만 사용하며 일반적으로 설정할 필요가 없습니다.
 
-Bot의 WebSocket 장기 연결이 특정 HTTP 프록시를 거쳐야 한다면 `MULTICA_LARK_WS_PROXY_URL`에 해당 프록시 URL을 설정하세요. 설정하지 않으면 연결은 표준 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 변수를 따릅니다. 자세한 내용은 [환경 변수](/environment-variables#external-integrations)를 참고하세요.
+Bot 롱 커넥션의 WebSocket 핸드셰이크가 특정 HTTP 프록시를 거쳐야 한다면 `MULTICA_LARK_WS_PROXY_URL`에 해당 프록시 URL을 설정하세요. 이 변수는 WebSocket 핸드셰이크에만 적용되며, 설정하지 않으면 핸드셰이크는 표준 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 변수를 따릅니다. 롱 커넥션 주소 조회, QR 코드 연결, 그 밖의 모든 Feishu/Lark 오픈 플랫폼 HTTP 요청은 항상 이 표준 변수를 사용하므로, 인터넷에 직접 연결할 수 없는 서버라면 이 변수들도 설정해야 합니다. 자세한 내용은 [환경 변수](/environment-variables#external-integrations)를 참고하세요.
 
 ## 자주 묻는 문제
 

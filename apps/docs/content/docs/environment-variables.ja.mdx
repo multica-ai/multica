@@ -229,7 +229,7 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | GitHub | `GITHUB_APP_ID` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
 | Lark | `MULTICA_LARK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
-| Lark | `MULTICA_LARK_WS_PROXY_URL` | 任意。Bot の WebSocket 長期接続に使う固定の HTTP CONNECT プロキシ URL。未設定の場合は標準の `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 変数に従います |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | 任意。Bot の WebSocket ハンドシェイクにのみ使う固定の HTTP CONNECT プロキシ URL。未設定の場合、ハンドシェイクは標準の `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 変数に従います。その他の Lark HTTP リクエストは常にこれらの標準変数を使います |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 エンコードされた 32 バイトの token 暗号化キー |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | base64 エンコードされた 32 バイトのスマートボットシークレット暗号化キー |

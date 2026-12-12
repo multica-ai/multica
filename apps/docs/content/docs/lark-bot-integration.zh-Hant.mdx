@@ -106,7 +106,7 @@ openssl rand -base64 32
 
 `MULTICA_LARK_HTTP_BASE_URL` 和 `MULTICA_LARK_CALLBACK_BASE_URL` 只用於代理、測試等特殊部署，正常情況下不需要設定。
 
-如果 Bot 的 WebSocket 長連線必須經過指定的 HTTP 代理，將 `MULTICA_LARK_WS_PROXY_URL` 設定為該代理的位址。未設定時，連線遵循標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數，詳見[環境變數](/environment-variables#external-integrations)。
+如果 Bot 長連線的 WebSocket 握手必須經過指定的 HTTP 代理，將 `MULTICA_LARK_WS_PROXY_URL` 設定為該代理的位址。這個變數只作用於 WebSocket 握手；未設定時，握手遵循標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數。取得長連線位址、掃碼繫結和其他所有飛書開放平臺 HTTP 請求始終使用這些標準變數，因此無法直連外網的伺服器還需要設定它們，詳見[環境變數](/environment-variables#external-integrations)。
 
 ## 常見問題
 

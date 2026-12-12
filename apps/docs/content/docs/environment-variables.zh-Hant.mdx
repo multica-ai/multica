@@ -225,7 +225,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | GitHub | `GITHUB_APP_ID` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
 | 飛書 | `MULTICA_LARK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
-| 飛書 | `MULTICA_LARK_WS_PROXY_URL` | 選填，Bot WebSocket 長連線使用的固定 HTTP CONNECT 代理位址。未設定時使用標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數 |
+| 飛書 | `MULTICA_LARK_WS_PROXY_URL` | 選填，僅用於 Bot WebSocket 握手的固定 HTTP CONNECT 代理位址。未設定時握手使用標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數；其他飛書 HTTP 請求始終使用這些標準變數 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 編碼的 32 位元組 token 加密金鑰 |
 | 釘釘 | `MULTICA_DINGTALK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
 | 企業微信 | `MULTICA_WECOM_SECRET_KEY` | base64 編碼的 32 位元組智慧機器人金鑰加密金鑰 |

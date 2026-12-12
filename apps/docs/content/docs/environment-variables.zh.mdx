@@ -229,7 +229,7 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | GitHub | `GITHUB_APP_ID` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
 | 飞书 | `MULTICA_LARK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
-| 飞书 | `MULTICA_LARK_WS_PROXY_URL` | 可选，Bot WebSocket 长连接使用的固定 HTTP CONNECT 代理地址。不设置时使用标准的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 变量 |
+| 飞书 | `MULTICA_LARK_WS_PROXY_URL` | 可选，仅用于 Bot WebSocket 握手的固定 HTTP CONNECT 代理地址。不设置时握手使用标准的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 变量；其他飞书 HTTP 请求始终使用这些标准变量 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 编码的 32 字节 token 加密密钥 |
 | 钉钉 | `MULTICA_DINGTALK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
 | 企业微信 | `MULTICA_WECOM_SECRET_KEY` | base64 编码的 32 字节智能机器人密钥加密密钥 |
