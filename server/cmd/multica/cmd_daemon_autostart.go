@@ -77,7 +77,7 @@ const (
 )
 
 // daemonSystemdHandoffExitStatus is what the foreground daemon exits with
-// when it hands a binary-update restart over to OUR OWN systemd unit
+// when it hands a binary-update restart over to a supervising systemd unit
 // instead of spawning a successor (see runDaemonForeground). The generated
 // unit carries RestartForceExitStatus=<this> so systemd restarts the new
 // binary; spawning + exit 0 under Type=simple would let cgroup cleanup kill
@@ -133,12 +133,12 @@ type autostartSpec struct {
 // without touching the developer's real registry, LaunchAgents, or systemd
 // user directory.
 var (
-	autostartSupported        = platformAutostartSupported
-	writeAutostart            = platformWriteAutostart
-	removeAutostart           = platformRemoveAutostart
-	readAutostart             = platformReadAutostart
-	autostartRefreshAllowed   = platformAutostartRefreshAllowed
-	daemonUnderOwnSystemdUnit = platformDaemonUnderOwnSystemdUnit
+	autostartSupported       = platformAutostartSupported
+	writeAutostart           = platformWriteAutostart
+	removeAutostart          = platformRemoveAutostart
+	readAutostart            = platformReadAutostart
+	autostartRefreshAllowed  = platformAutostartRefreshAllowed
+	daemonUsesSystemdHandoff = platformDaemonUsesSystemdHandoff
 )
 
 // syncDaemonAutostart is the `daemon start` hook: hint when nothing is

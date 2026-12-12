@@ -3,13 +3,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 func platformAutostartSupported() bool { return true }
@@ -30,23 +34,69 @@ func platformAutostartRefreshAllowed(profile string) bool {
 	return runningUnderOwnSystemdUnit(profile)
 }
 
-// platformDaemonUnderOwnSystemdUnit reports whether THIS process was started
-// by the user unit Multica itself generates. Used by the foreground daemon's
-// binary-update handoff: under our unit it exits with
-// daemonSystemdHandoffExitStatus instead of spawning a successor, because
-// systemd's cgroup cleanup would kill a successor spawned before a clean
-// exit 0 (see runDaemonForeground).
-func platformDaemonUnderOwnSystemdUnit(profile string) bool {
+// A generated service always restarts on our handoff status. For a custom
+// service, confirm that systemd supervises this process and will restart it.
+func platformDaemonUsesSystemdHandoff(profile string) bool {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return false
 	}
-	return runningUnderOwnSystemdUnit(profile)
+	if runningUnderOwnSystemdUnit(profile) {
+		return true
+	}
+	if os.Getenv("SYSTEMD_EXEC_PID") != strconv.Itoa(os.Getpid()) {
+		return false
+	}
+	data, err := os.ReadFile(procSelfCgroupPath)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 || (parts[1] != "" && parts[1] != "name=systemd") {
+			continue
+		}
+		unit := filepath.Base(parts[2])
+		if !strings.HasSuffix(unit, ".service") {
+			continue
+		}
+		manager := "--system"
+		if strings.Contains(parts[2], "/user@"+strconv.Itoa(os.Getuid())+".service/") {
+			manager = "--user"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "systemctl", manager, "show",
+			"--property=MainPID,Type,Restart,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus", "--", unit).Output()
+		return err == nil && customUnitRestartsDaemon(string(out), os.Getpid())
+	}
+	return false
+}
+
+func customUnitRestartsDaemon(output string, pid int) bool {
+	props := make(map[string]string)
+	for _, line := range strings.Split(output, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			props[key] = value
+		}
+	}
+	status := strconv.Itoa(daemonSystemdHandoffExitStatus)
+	if props["MainPID"] != strconv.Itoa(pid) || slices.Contains(strings.Fields(props["RestartPreventExitStatus"]), status) {
+		return false
+	}
+	success := slices.Contains(strings.Fields(props["SuccessExitStatus"]), status)
+	// systemd does not restart a oneshot service after a successful exit,
+	// even when the status is listed in RestartForceExitStatus.
+	if props["Type"] == "oneshot" && success {
+		return false
+	}
+	return slices.Contains(strings.Fields(props["RestartForceExitStatus"]), status) ||
+		props["Restart"] == "always" || (props["Restart"] == "on-failure" && !success)
 }
 
 // runningUnderOwnSystemdUnit matches the unit name against this process's
 // cgroup path — systemd puts the unit name there for user services, so a
-// daemon started by the user's own differently-named unit (INVOCATION_ID set,
-// unit not ours) reads false and keeps the portable spawn handoff.
+// daemon started by a differently named unit cannot rewrite its service file.
 func runningUnderOwnSystemdUnit(profile string) bool {
 	data, err := os.ReadFile(procSelfCgroupPath)
 	if err != nil {
