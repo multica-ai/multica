@@ -344,6 +344,20 @@ describe("selection to reply", () => {
     expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
   });
 
+  it("quotes through the last character when the drag ends on the surrounding padding", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source);
+    window.getSelection()!.setBaseAndExtent(text, 9, text, text.textContent!.length);
+    fireEvent.pointerUp(source.parentElement!);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Comment" }), { target: { value: "A note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toMatchObject([{ sourceCommentId: "root", quote: "text" }]);
+  });
+
   it("keeps the action open through the mouseup and click that finish a drag", async () => {
     const { container } = renderWithI18n(<Fixture />);
     selectText(container);

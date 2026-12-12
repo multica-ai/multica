@@ -326,6 +326,19 @@ test.describe("as a guest", () => {
     await expectClean(seen);
   });
 
+  test("a guest can annotate the last paragraph of a reply", async ({ page }) => {
+    const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.form.identifier}`);
+    const paragraph = page.getByText("Not on purpose. The second field goes away in the next build.", { exact: true });
+    await expect(paragraph).toBeVisible({ timeout: 30_000 });
+    await expectClean(seen);
+
+    // Chromium includes the paragraph break when triple-clicking the last line.
+    await paragraph.click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Add to reply" }).click();
+    await expect(page.locator("[data-reply-annotation-overlay] [contenteditable=true]")).toBeVisible();
+    await expectClean(seen);
+  });
+
   test("an issue's field shortcuts do nothing for a guest, while R still focuses the composer", async ({ page }) => {
     const issue = fixture.issues.review;
     const seen = await openAsGuest(page, `/${slug}/issues/${issue.identifier}`);

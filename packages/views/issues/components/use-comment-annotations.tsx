@@ -109,13 +109,14 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     const captured = captureCommentSelection(cardRef.current, window.getSelection(), editable);
     return captured && sourcesRef.current.some((source) => source.id === captured.sourceCommentId) ? captured : null;
   }, [enabled, editable]);
-  const capture = () => {
+  const capture = (target?: Element) => {
     const captured = readSelection();
-    if (captured) {
-      dismissedRef.current = true;
-      useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
-      setSelection(captured); setEditor(null); setError(false);
-    }
+    if (!captured) return;
+    // A drag through the last character can end on the padding around the source.
+    if (target && !captured.root.contains(target) && !target.contains(captured.root)) return;
+    dismissedRef.current = true;
+    useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
+    setSelection(captured); setEditor(null); setError(false);
   };
 
   // Reset local popup state when switching targets or disabling, without
@@ -395,8 +396,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     captureProps: {
       "data-annotation-thread": draftKey,
       onPointerUp: (event: React.PointerEvent) => {
-        if (!editable && event.target instanceof Element && event.target.closest("[data-comment-content]") &&
-          !event.target.closest("button, [contenteditable=true]")) capture();
+        if (!editable && event.target instanceof Element &&
+          !event.target.closest("button, [contenteditable=true]")) capture(event.target);
       },
       onKeyUp: (event: React.KeyboardEvent) => {
         if (!editable && event.shiftKey && event.key.startsWith("Arrow")) capture();
