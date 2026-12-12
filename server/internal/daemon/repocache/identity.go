@@ -235,8 +235,13 @@ func writeManagedCommitTrailer(gitDir, trailer string) error {
 func writeManagedCredentialHelper(gitDir, endpointURL string) error {
 	script := fmt.Sprintf(`#!/bin/sh
 # Multica managed Bot credential helper. Fetches a short-lived repository token
-# from the local daemon using MULTICA_TOKEN; no token is stored on disk.
+# from the local daemon using MULTICA_TOKEN; no repository token is stored on disk.
 [ "$1" = "get" ] || exit 0
+# A pooled session outlives its tasks, so the running task's MULTICA_TOKEN is in
+# this JSON file instead of the environment. The file wins, as in the CLI.
+if [ -n "$MULTICA_TASK_ENV_FILE" ]; then
+  MULTICA_TOKEN=$(sed -n 's/.*"MULTICA_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE" 2>/dev/null)
+fi
 [ -n "$MULTICA_TOKEN" ] || exit 0
 exec curl -fsS --max-time 10 -X POST \
   -H "Authorization: Bearer $MULTICA_TOKEN" \
