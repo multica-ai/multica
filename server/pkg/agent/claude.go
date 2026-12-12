@@ -484,6 +484,9 @@ type claudeTurn struct {
 	lastUsageResult          *claudeSDKMessage
 	lastRawModelUsage        map[string]TokenUsage
 	sawAsyncLaunch           bool
+	// toolLaunchIntents maps each tool_use call to its background intent so
+	// a tool_result text ack can be checked against what the call asked for.
+	toolLaunchIntents        map[string]*claudeToolLaunchIntent
 	usage                    map[string]TokenUsage
 	seenUsage                map[string]struct{}
 	eventCount               int
@@ -506,6 +509,12 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.assistantEventCount++
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
 		t.toolUseCount += turn.toolUses
+		for id, intent := range turn.launchIntents {
+			if t.toolLaunchIntents == nil {
+				t.toolLaunchIntents = make(map[string]*claudeToolLaunchIntent, 4)
+			}
+			t.toolLaunchIntents[id] = intent
+		}
 		if !turn.understood {
 			t.unreadableAssistantCount++
 		}
@@ -513,7 +522,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "user":
 		t.coalescer.flushAll()
-		if t.backend.handleUser(msg, t.msgCh) {
+		if t.backend.handleUser(msg, t.msgCh, t.toolLaunchIntents) {
 			t.sawAsyncLaunch = true
 		}
 		t.mu.Unlock()
@@ -621,8 +630,33 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		supplements := t.supplements
 		t.mu.Unlock()
 		var reply func(io.Writer) error
+		hookInput, hookCallbackID, isHookCallback := parseClaudeHookCallback(msg)
+		// Structural background guard: run_in_background skips the permission
+		// channel under bypassPermissions, so PreToolUse — which IS still
+		// delivered under bypassPermissions (verified against CLI 2.1.329,
+		// GH #11810) — is the one place a launch can be denied before it
+		// starts. Deny wins over supplement delivery at the same boundary;
+		// the pending supplement stays queued for the next one.
+		if isHookCallback &&
+			hookInput.Event == "PreToolUse" &&
+			hookCallbackID == claudeSupplementCallbackPrefix+"PreToolUse" &&
+			hookInput.AgentID == "" && msg.ParentToolUseID == "" &&
+			claudeToolInputRunsBackground(hookInput.ToolInput) {
+			t.backend.cfg.Logger.Warn("claude: denied background tool launch via PreToolUse hook",
+				"tool", hookInput.ToolName,
+			)
+			reply = claudeDenyBackgroundToolReply(msg.RequestID)
+		}
 		if reply == nil && supplements != nil {
 			reply, _ = supplements.prepareHook(msg)
+		}
+		if reply == nil && isHookCallback {
+			// A hook callback with no supplement session (or one this run did
+			// not register) still needs a HOOK-shaped reply. Falling through to
+			// handleControlRequest would answer with a permission payload the
+			// CLI reads as an invalid hook response and waits out its callback
+			// timeout on.
+			reply = claudeEmptyHookReply(msg.RequestID)
 		}
 		t.controlMu.Lock()
 		t.pendingControls++
@@ -760,6 +794,16 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 			if block.Input != nil {
 				_ = json.Unmarshal(block.Input, &input)
 			}
+			if turn.launchIntents == nil {
+				turn.launchIntents = make(map[string]*claudeToolLaunchIntent, 4)
+			}
+			intent := &claudeToolLaunchIntent{tool: block.Name}
+			if input != nil {
+				if bg, ok := input["run_in_background"].(bool); ok {
+					intent.runInBackground = &bg
+				}
+			}
+			turn.launchIntents[block.ID] = intent
 			trySend(ch, Message{
 				Type:   MessageToolUse,
 				Tool:   block.Name,
@@ -944,7 +988,7 @@ func (c *claudeStreamCoalescer) resetMessage() {
 	c.lastThinkFlush = time.Time{}
 }
 
-func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message) bool {
+func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message, launchIntents map[string]*claudeToolLaunchIntent) bool {
 	var content claudeMessageContent
 	if err := json.Unmarshal(msg.Message, &content); err != nil {
 		return false
@@ -956,7 +1000,7 @@ func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message) bool
 			resultStr := ""
 			if block.Content != nil {
 				resultStr = string(block.Content)
-				if claudeToolResultHasAsyncLaunch(block.Content) {
+				if claudeToolResultHasAsyncLaunch(block.Content, launchIntents[block.ToolUseID]) {
 					sawAsyncLaunch = true
 				}
 			}
@@ -1022,7 +1066,19 @@ func forceClaudeToolInputForeground(input map[string]any) bool {
 	return false
 }
 
-func claudeToolResultHasAsyncLaunch(raw json.RawMessage) bool {
+// claudeToolLaunchIntent records what one tool_use call asked for, keyed by
+// its tool_use_id. A plain-text launch ack is only trusted against this
+// intent: a foreground Bash merely ECHOING "Command running in background
+// with ID: …" (GH #11810) must not read as a launch.
+type claudeToolLaunchIntent struct {
+	tool string
+	// runInBackground is nil when the input omitted the field. The default
+	// differs per tool: Bash defaults to foreground, the Agent tool to
+	// background.
+	runInBackground *bool
+}
+
+func claudeToolResultHasAsyncLaunch(raw json.RawMessage, intent *claudeToolLaunchIntent) bool {
 	if len(raw) == 0 {
 		return false
 	}
@@ -1031,23 +1087,82 @@ func claudeToolResultHasAsyncLaunch(raw json.RawMessage) bool {
 		return false
 	}
 	switch v := value.(type) {
+	case string:
+		return claudeLaunchAckMatchesIntent(claudeAsyncLaunchAckKind(v), intent)
 	case map[string]any:
 		if claudeMapHasAsyncLaunchStatus(v) {
 			return true
 		}
 		if content, ok := v["content"].([]any); ok {
-			return claudeArrayHasAsyncLaunchStatus(content)
+			return claudeArrayHasAsyncLaunchStatus(content, intent)
 		}
 	case []any:
-		return claudeArrayHasAsyncLaunchStatus(v)
+		return claudeArrayHasAsyncLaunchStatus(v, intent)
 	}
 	return false
 }
 
-func claudeArrayHasAsyncLaunchStatus(values []any) bool {
+// claudeAsyncLaunchAckKind classifies plain tool-result text as one of the
+// CLI's background launch acks, verified against Claude Code 2.1.329: Bash
+// returns "Command running in background with ID: …" and the Agent tool
+// returns "Async agent launched successfully. …". It returns "" for anything
+// else — including a foreground command that merely PRINTS such a line, so
+// the text alone is never the verdict.
+func claudeAsyncLaunchAckKind(text string) string {
+	if strings.Contains(text, "Command running in background with ID") {
+		return "bash"
+	}
+	if strings.Contains(text, "Async agent launched successfully") {
+		return "agent"
+	}
+	return ""
+}
+
+// claudeLaunchAckMatchesIntent accepts a launch ack only when the recorded
+// tool_use intent agrees. With no recorded intent for the call (the
+// assistant tool_use event never reached us — protocol drift, a dropped
+// event) the ack alone decides fail-closed: missing a real launch is how a
+// GH #11810 run faked completion. A KNOWN-foreground intent is positive
+// evidence no task went background and exempts the result — Bash with
+// run_in_background absent or false, or a non-tool tool name (a Bash printf
+// carrying the Agent ack, and vice versa).
+func claudeLaunchAckMatchesIntent(kind string, intent *claudeToolLaunchIntent) bool {
+	if kind == "" {
+		return false
+	}
+	if intent == nil {
+		return true
+	}
+	switch kind {
+	case "bash":
+		if intent.tool != "" && intent.tool != "Bash" {
+			return false
+		}
+		// Bash runs foreground unless explicitly backgrounded.
+		return intent.runInBackground != nil && *intent.runInBackground
+	case "agent":
+		if intent.tool != "" && intent.tool != "Agent" && intent.tool != "Task" {
+			return false
+		}
+		// The Agent tool defaults to background; only an explicit opt-out
+		// makes its launch ack implausible.
+		return intent.runInBackground == nil || *intent.runInBackground
+	}
+	return false
+}
+
+func claudeArrayHasAsyncLaunchStatus(values []any, intent *claudeToolLaunchIntent) bool {
 	for _, value := range values {
-		if item, ok := value.(map[string]any); ok && claudeMapHasAsyncLaunchStatus(item) {
-			return true
+		if item, ok := value.(map[string]any); ok {
+			if claudeMapHasAsyncLaunchStatus(item) {
+				return true
+			}
+			if item["type"] == "text" {
+				if text, ok := item["text"].(string); ok &&
+					claudeLaunchAckMatchesIntent(claudeAsyncLaunchAckKind(text), intent) {
+					return true
+				}
+			}
 		}
 	}
 	return false

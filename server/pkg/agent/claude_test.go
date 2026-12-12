@@ -327,7 +327,7 @@ func TestClaudeHandleUserToolResult(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if b.handleUser(msg, ch, nil) {
 		t.Fatal("did not expect async launch in ordinary tool result")
 	}
 
@@ -452,7 +452,7 @@ func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 		}),
 	}
 
-	if !b.handleUser(msg, ch) {
+	if !b.handleUser(msg, ch, nil) {
 		t.Fatal("expected async launch to be detected")
 	}
 }
@@ -479,8 +479,142 @@ func TestClaudeHandleUserIgnoresAsyncLaunchedTextOutput(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if b.handleUser(msg, ch, nil) {
 		t.Fatal("did not expect async launch to be detected in ordinary text output")
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// Claude Code 2.1.329 reports launched background tasks as PLAIN TEXT — a
+// bare string for Bash, a text block inside an array for the Agent tool —
+// never as the legacy status:"async_launched" JSON (both captured from the
+// real CLI). The ack text alone is not the verdict: it is judged against the
+// tool_use intent recorded for the same call_id, so a foreground Bash merely
+// echoing the ack line does not read as a launch while real launches — Bash
+// explicitly backgrounded, or the Agent tool's background-by-default call —
+// still trip the guard.
+func TestClaudeHandleUserLaunchAckMatchesToolIntent(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	bashAck := "Command running in background with ID: b1abc123. You will be notified when it completes."
+	agentAck := "Async agent launched successfully. (internal metadata)\nagentId: abc123"
+
+	tests := []struct {
+		name     string
+		content  string
+		tool     string
+		bg       *bool
+		noIntent bool
+		want     bool
+	}{
+		{
+			name: "bash explicit background launch", content: bashAck, tool: "Bash", bg: boolPtr(true), want: true,
+		},
+		{
+			// The D1 regression: foreground printf of the ack line.
+			name: "foreground bash echoing the ack line", content: bashAck, tool: "Bash", bg: boolPtr(false), want: false,
+		},
+		{
+			name: "bash ack with the field absent (foreground default)", content: bashAck, tool: "Bash", bg: nil, want: false,
+		},
+		{
+			name: "bash ack with no recorded intent stays fail-closed", content: bashAck, noIntent: true, want: true,
+		},
+		{
+			name: "agent default-background launch (field absent)", content: agentAck, tool: "Agent", bg: nil, want: true,
+		},
+		{
+			name: "agent explicit background launch", content: agentAck, tool: "Agent", bg: boolPtr(true), want: true,
+		},
+		{
+			name: "agent explicit foreground opt-out", content: agentAck, tool: "Agent", bg: boolPtr(false), want: false,
+		},
+		{
+			name: "agent ack echoed by a bash call", content: agentAck, tool: "Bash", bg: boolPtr(false), want: false,
+		},
+		{
+			name: "bash ack echoed by an agent call", content: bashAck, tool: "Agent", bg: nil, want: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var intents map[string]*claudeToolLaunchIntent
+			if !tc.noIntent {
+				intents = map[string]*claudeToolLaunchIntent{
+					"call-1": {tool: tc.tool, runInBackground: tc.bg},
+				}
+			}
+			ch := make(chan Message, 10)
+			msg := claudeSDKMessage{
+				Type: "user",
+				Message: mustMarshal(t, claudeMessageContent{
+					Role: "user",
+					Content: []claudeContentBlock{
+						{Type: "tool_result", ToolUseID: "call-1", Content: mustMarshal(t, tc.content)},
+					},
+				}),
+			}
+			if got := b.handleUser(msg, ch, intents); got != tc.want {
+				t.Fatalf("handleUser = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The Agent tool's launch ack also arrives as an array text block; the same
+// intent check applies inside arrays.
+func TestClaudeHandleUserLaunchAckInArrayTextBlockMatchesIntent(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+
+	ch := make(chan Message, 10)
+	msg := claudeSDKMessage{
+		Type: "user",
+		Message: mustMarshal(t, claudeMessageContent{
+			Role: "user",
+			Content: []claudeContentBlock{
+				{
+					Type:      "tool_result",
+					ToolUseID: "call-1",
+					Content: mustMarshal(t, []map[string]any{
+						{"type": "text", "text": "Async agent launched successfully.\nagentId: abc123\nThe agent is working in the background."},
+					}),
+				},
+			},
+		}),
+	}
+	if !b.handleUser(msg, ch, map[string]*claudeToolLaunchIntent{
+		"call-1": {tool: "Agent", runInBackground: nil},
+	}) {
+		t.Fatal("expected the array-embedded agent launch ack to be detected")
+	}
+}
+
+func TestClaudeHandleUserIgnoresForegroundToolResult(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	ch := make(chan Message, 10)
+
+	msg := claudeSDKMessage{
+		Type: "user",
+		Message: mustMarshal(t, claudeMessageContent{
+			Role: "user",
+			Content: []claudeContentBlock{
+				{
+					Type:      "tool_result",
+					ToolUseID: "call-1",
+					Content:   mustMarshal(t, "foreground completed"),
+				},
+			},
+		}),
+	}
+
+	if b.handleUser(msg, ch, nil) {
+		t.Fatal("did not expect a foreground tool result to read as an async launch")
 	}
 }
 
