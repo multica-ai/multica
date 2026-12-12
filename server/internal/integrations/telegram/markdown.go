@@ -62,9 +62,9 @@ func formatLines(lines []string, allowQuote bool) string {
 			continue
 		}
 		if allowQuote {
-			if quoted, hasText := quotedLines(lines[i:]); len(quoted) > 0 {
-				if hasText {
-					out.WriteString("<blockquote>" + formatLines(quoted, false) + "</blockquote>\n")
+			if quoted := quotedLines(lines[i:]); len(quoted) > 0 {
+				if inner := formatLines(quoted, false); hasVisibleText(inner) {
+					out.WriteString("<blockquote>" + inner + "</blockquote>\n")
 				} else {
 					out.WriteString(html.EscapeString(strings.Join(lines[i:i+len(quoted)], "\n")) + "\n")
 				}
@@ -85,19 +85,36 @@ func formatLines(lines []string, allowQuote bool) string {
 }
 
 // quotedLines returns the block quote lines starts with, without the markers.
-// hasText is false when it holds only blanks or a code fence: that renders as an
-// empty quote, and Telegram refuses a message with nothing else in it.
-func quotedLines(lines []string) (quoted []string, hasText bool) {
+func quotedLines(lines []string) []string {
+	var quoted []string
 	for _, line := range lines {
 		marker := reQuote.FindString(line)
 		if marker == "" {
 			break
 		}
-		content := line[len(marker):]
-		quoted = append(quoted, content)
-		hasText = hasText || strings.Trim(content, " \t`~") != ""
+		quoted = append(quoted, line[len(marker):])
 	}
-	return quoted, hasText
+	return quoted
+}
+
+// hasVisibleText reports whether rendered HTML shows any text outside its
+// tags. A quote that renders to nothing visible (blank lines, an empty code
+// block, an empty heading) would leave Telegram an empty message, which it
+// refuses with an error the plain text fallback does not cover. Text "<" and
+// ">" are already escaped, so every "<" opens a tag.
+func hasVisibleText(rendered string) bool {
+	inTag := false
+	for _, r := range rendered {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag && !unicode.IsSpace(r):
+			return true
+		}
+	}
+	return false
 }
 
 func parseFenceOpen(trimmed string) (byte, int, string, bool) {

@@ -50,6 +50,26 @@ func TestFormatHTMLBlockQuotes(t *testing.T) {
 			want: "&gt; ```",
 		},
 		{
+			name: "quote with only a code fence and a language stays text",
+			in:   "> ```go",
+			want: "&gt; ```go",
+		},
+		{
+			name: "quote with an empty code block stays text",
+			in:   "> ```go\n> \n> ```",
+			want: "&gt; ```go\n&gt; \n&gt; ```",
+		},
+		{
+			name: "quote with an empty heading stays text",
+			in:   "> # ",
+			want: "&gt; # ",
+		},
+		{
+			name: "quote with a lone tilde is a quote",
+			in:   "> ~",
+			want: "<blockquote>~</blockquote>",
+		},
+		{
 			name: "marker inside a code block is code",
 			in:   "```\n> x\n```",
 			want: "<pre>&gt; x</pre>",
