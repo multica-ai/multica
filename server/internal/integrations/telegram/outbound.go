@@ -1161,7 +1161,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.chunks = chunkMessage(chatDoneContent(reply.event.Payload), maxMessageUnits)
+	reply.chunks = chunkMessage(layoutTables(chatDoneContent(reply.event.Payload)), maxMessageUnits)
 	if len(reply.chunks) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
