@@ -4,8 +4,9 @@ import { useChatSessionRealtime } from "./use-chat-session-realtime";
 import { chatKeys } from "@/data/queries/chat";
 import { useChatSessionsRealtime } from "./use-chat-sessions-realtime";
 
-const { invalidateQueries, subscriptionSetups } = vi.hoisted(() => ({
+const { invalidateQueries, cancelQueries, subscriptionSetups } = vi.hoisted(() => ({
   invalidateQueries: vi.fn(),
+  cancelQueries: vi.fn(async () => {}),
   subscriptionSetups: [] as ((ws: MockWS, wsId: string) => (() => void)[])[],
 }));
 
@@ -17,7 +18,7 @@ interface MockWS {
 }
 
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries }),
+  useQueryClient: () => ({ invalidateQueries, cancelQueries }),
 }));
 
 vi.mock("@/lib/use-ws-subscriptions", () => ({
@@ -32,6 +33,8 @@ vi.mock("@/data/api", () => ({ api: {} }));
 describe("useChatSessionsRealtime", () => {
   beforeEach(() => {
     invalidateQueries.mockReset();
+    cancelQueries.mockReset();
+    cancelQueries.mockResolvedValue(undefined);
     subscriptionSetups.length = 0;
   });
 
@@ -61,7 +64,7 @@ describe("useChatSessionsRealtime", () => {
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("workspace-1") });
   });
 
-  it("invalidates the workspace session list for channel-created chats", () => {
+  it("invalidates the workspace session list for channel-created chats", async () => {
     useChatSessionsRealtime();
     expect(subscriptionSetups).toHaveLength(1);
 
@@ -80,8 +83,10 @@ describe("useChatSessionsRealtime", () => {
       chat_session_id: "channel-session-1",
     });
 
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: chatKeys.sessions("workspace-1"),
+    await vi.waitFor(() => {
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: chatKeys.sessions("workspace-1"),
+      });
     });
 
     invalidateQueries.mockClear();
