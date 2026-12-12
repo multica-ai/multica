@@ -6500,6 +6500,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// deleted (404).
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
+	timing := &usageTiming{}
+	runCtx = context.WithValue(runCtx, usageTimingKey{}, timing)
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
 	// via direct field override; watchTaskCancellation stretches it while the
@@ -6549,6 +6551,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// runCtx is cancelled, so dropping this on the cancelled path silently
 	// under-reports billing.
 	if len(result.Usage) > 0 {
+		timing.attach(result.Usage)
 		if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage); usageErr != nil {
 			taskLog.Warn("report task usage failed", "error", usageErr)
 		}
@@ -10999,6 +11002,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	timing, _ := ctx.Value(usageTimingKey{}).(*usageTiming)
+	timing.begin(awakeclock.Now())
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -11247,7 +11252,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// slow downstream call (mu.Lock contention, batch resize)
 				// can't be misattributed to backend silence.
 				observedAt := time.Now().UTC()
-				lastActivityAt.Store(int64(awakeclock.Now()))
+				now := awakeclock.Now()
+				lastActivityAt.Store(int64(now))
+				timing.observe(msg, now)
 				switch msg.Type {
 				case agent.MessageStatus:
 					// Persist the session/work_dir as soon as the backend
