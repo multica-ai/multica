@@ -177,6 +177,7 @@ type Message struct {
 	Entities        []MessageEntity `json:"entities,omitempty"`
 	Caption         string          `json:"caption,omitempty"`
 	CaptionEntities []MessageEntity `json:"caption_entities,omitempty"`
+	RichMessage     richMessage     `json:"rich_message,omitempty"`
 	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
 	ExternalReply   *ExternalReply  `json:"external_reply,omitempty"`
 	Quote           *TextQuote      `json:"quote,omitempty"`
@@ -394,6 +395,9 @@ func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error)
 			return nil, ErrConflict
 		}
 		return nil, err
+	}
+	for i := range updates {
+		updates[i].Message.useRichText()
 	}
 	return updates, nil
 }
