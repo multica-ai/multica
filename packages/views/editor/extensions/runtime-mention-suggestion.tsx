@@ -701,7 +701,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     // above the scroll area or the fixed shell can overflow the viewport.
     const panelClassName = cn(
       "flex flex-col overflow-hidden border bg-popover pt-1",
-      "h-[min(420px,var(--suggestion-available-height,420px))] w-[clamp(360px,calc(100vw-24px),440px)] rounded-lg shadow-xl",
+      "h-[min(420px,var(--suggestion-available-height,420px))] w-[clamp(360px,calc(100vw-24px),440px)] rounded-lg shadow-menu",
     );
     const footerHints = (
       <div className="z-10 flex shrink-0 gap-3.5 border-t border-border bg-popover px-4 py-2 text-micro text-muted-foreground">

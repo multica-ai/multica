@@ -71,4 +71,3 @@ describe("matchesCallerFilter", () => {
     expect(matchesCallerFilter(t, "user-2")).toBe(false);
   });
 });
-

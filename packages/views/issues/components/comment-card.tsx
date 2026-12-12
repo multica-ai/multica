@@ -2099,9 +2099,9 @@ function CommentCardImpl({
                     // The popup can save the first annotation and submit in the same event.
                     const targetId = useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId ?? entry.id;
                     if (isReplyTargetMissing(targetId)) return Promise.resolve(false);
-                    return attachments?.length
+                    return attachments?.length || routingArgs.length
                       ? onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds, attachments, ...routingArgs)
-                      : onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds, ...routingArgs);
+                      : onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds);
                   }}
                   optimistic
                   onOptimisticSend={onReplyAccepted ? () => onReplyAccepted(entry.id) : undefined}

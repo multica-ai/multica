@@ -1032,6 +1032,8 @@ export function useCreateComment(issueId: string) {
       attachmentIds,
       suppressAgentIds,
       steerTaskIds,
+      requesterRuntimeAgentIds,
+      runtimeSourceTaskIds,
     }: CreateCommentVariables) =>
       api.createComment(
         issueId,
@@ -1041,8 +1043,8 @@ export function useCreateComment(issueId: string) {
         attachmentIds,
         suppressAgentIds,
         steerTaskIds,
-        ...(requesterRuntimeAgentIds ? [requesterRuntimeAgentIds] : []),
-        ...(runtimeSourceTaskIds ? [runtimeSourceTaskIds] : []),
+        requesterRuntimeAgentIds,
+        runtimeSourceTaskIds,
       ),
     onMutate: (vars) => {
       if (vars.optimistic === false) return { clientId: null as string | null };
@@ -1151,7 +1153,7 @@ export function useUpdateComment(issueId: string) {
       expectedRevision?: number;
       requesterRuntimeAgentIds?: string[];
       runtimeSourceTaskIds?: Record<string, string>;
-    }) => api.updateComment(commentId, content, attachmentIds, suppressAgentIds, contentBase, expectedRevision, ...(requesterRuntimeAgentIds ? [requesterRuntimeAgentIds] : []), ...(runtimeSourceTaskIds ? [runtimeSourceTaskIds] : [])),
+    }) => api.updateComment(commentId, content, attachmentIds, suppressAgentIds, contentBase, expectedRevision, requesterRuntimeAgentIds, runtimeSourceTaskIds),
     onMutate: async ({ commentId, content, attachmentIds }) => {
       await qc.cancelQueries({ queryKey: issueKeys.timeline(issueId) });
       const prev = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));

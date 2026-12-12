@@ -249,7 +249,7 @@ export function CurrentRuntimeConfigSection({
       <SettingsCard>
         {runtimeConfigQuery.isLoading && !currentConfig && (
           <div className="flex items-center gap-2 px-1 py-2 text-caption text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             {t(($) => $.runtime_config.loading)}
           </div>
         )}

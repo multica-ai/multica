@@ -278,6 +278,7 @@ function renderReplyInput({
     attachmentIds?: string[],
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
+    attachments?: import("@multica/core/types").Attachment[],
     ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
   ) => Promise<string | boolean>;
   onAccepted?: (commentId: string) => void;

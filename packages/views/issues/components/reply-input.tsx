@@ -271,6 +271,7 @@ function ReplyInput({
       const pendingBefore = optimistic
         ? usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId
         : undefined;
+      const runtimeArgs = runtimeOriginator.requestArgs(content);
       const request =
         optimistic && activeAttachments.length > 0
           ? onSubmit(
@@ -279,15 +280,23 @@ function ReplyInput({
               suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
               activeAttachments,
-              ...runtimeOriginator.requestArgs(content),
+              ...runtimeArgs,
             )
-          : onSubmit(
-              content,
-              activeIds.length > 0 ? activeIds : undefined,
-              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
-              steerTaskIds.length > 0 ? steerTaskIds : undefined,
-              ...runtimeOriginator.requestArgs(content),
-            );
+          : runtimeArgs.length > 0
+            ? onSubmit(
+                content,
+                activeIds.length > 0 ? activeIds : undefined,
+                suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+                steerTaskIds.length > 0 ? steerTaskIds : undefined,
+                undefined,
+                ...runtimeArgs,
+              )
+            : onSubmit(
+                content,
+                activeIds.length > 0 ? activeIds : undefined,
+                suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+                steerTaskIds.length > 0 ? steerTaskIds : undefined,
+              );
       if (optimistic) {
         const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
         const enqueuedPending = pendingAfter !== undefined && pendingAfter !== pendingBefore;

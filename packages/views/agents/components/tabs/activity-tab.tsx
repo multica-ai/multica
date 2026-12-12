@@ -303,7 +303,7 @@ export function AgentPerformanceSummary({
   if (callerId && callerPending) {
     return (
       <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+        <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
         {tCommon(($) => $.loading)}
       </p>
     );

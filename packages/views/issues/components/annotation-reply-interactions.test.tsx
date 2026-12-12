@@ -35,6 +35,7 @@ type Submit = (
   attachmentIds?: string[],
   suppressAgentIds?: string[],
   steerTaskIds?: string[],
+  attachments?: import("@multica/core/types").Attachment[],
   ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
 ) => Promise<string | boolean>;
 function Fixture({ deleted = false, description = false, onSubmit = async () => false }: {
