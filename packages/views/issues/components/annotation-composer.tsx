@@ -47,7 +47,7 @@ const SEND = createShortcutChord("Enter", { primary: true });
 
 export function AnnotationComposer({
   issueId, owner, annotation, existing, number, editorRef, controls,
-  sourceMissing, sourceChanged, canSave, onChange, onSave, onRemove, onBusyChange,
+  sourceMissing, sourceChanged, canSave, onChange, onSave, onRemove, onBusyChange, onCancel,
 }: {
   issueId?: string;
   owner: string;
@@ -63,6 +63,8 @@ export function AnnotationComposer({
   onSave: (note: string, close: boolean) => boolean;
   onRemove?: () => void;
   onBusyChange: (busy: boolean) => void;
+  /** Shows a Cancel button; the selection popover dismisses on its own instead. */
+  onCancel?: () => void;
 }) {
   const { t } = useT("issues");
   const [initialNote] = useState(annotation.note);
@@ -157,6 +159,9 @@ export function AnnotationComposer({
               disabled={sendDisabled} onClick={send} aria-busy={busy || undefined}>
               {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}
             </IconButton>)}
+          {onCancel && <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+            {t(($) => $.reply.annotations.cancel)}
+          </Button>}
           <Button size="sm" disabled={!annotation.note.trim() || !canSave || busy} onClick={save}
             aria-label={t(($) => existing ? $.reply.annotations.save : $.reply.annotations.confirm_add)}>
             {t(($) => existing ? $.reply.annotations.save_short : $.reply.annotations.confirm_add_short)}
