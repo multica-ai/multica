@@ -1,1 +1,6 @@
-export { telegramKeys, telegramInstallationsOptions } from "./queries";
+export {
+  telegramKeys,
+  telegramInstallationsOptions,
+  telegramMenuOptions,
+} from "./queries";
+export { telegramMenuErrors, type MenuError } from "./menu-validation";
