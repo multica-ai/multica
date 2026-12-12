@@ -41,6 +41,9 @@ type telegramChannel struct {
 	// (see album.go). A nil ledger keeps the record in memory for one loop.
 	installationID pgtype.UUID
 	albums         AlbumLedger
+	// groupSends holds, per group chat, the last send that addressed the bot
+	// (see split_send.go). Only the polling loop touches it.
+	groupSends map[int64]groupSend
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -266,6 +269,7 @@ func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp 
 	if !ok {
 		return msg, false, nil
 	}
+	c.addressRestOfSend(items[albumLead(items, c.botUsername)].Message, &msg)
 	for _, u := range items {
 		c.recordRecent(u.Message, msg)
 	}
