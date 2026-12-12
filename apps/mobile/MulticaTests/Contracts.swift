@@ -61,6 +61,72 @@ final class Contracts: XCTestCase {
     XCTAssertNil(steps.first?.detail)
   }
   #if os(iOS)
+    private final class RunHistory: URLProtocol {
+      override class func canInit(with request: URLRequest) -> Bool { true }
+      override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+      override func stopLoading() {}
+      override func startLoading() {
+        XCTAssertEqual(request.httpMethod, "GET", "Reconciliation must never repeat a control")
+        guard let url = request.url, url.path == "/api/issues/i/task-runs",
+          request.value(forHTTPHeaderField: "Authorization") != nil
+        else {
+          client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+          return
+        }
+        let response = HTTPURLResponse(
+          url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let body = #"""
+          [{"id":"source","agent_id":"a","issue_id":"i","status":"failed"},
+           {"id":"old","agent_id":"a","issue_id":"i","status":"cancelled","attribution":{"rerun_of_task_id":"source"}}]
+          """#
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+      }
+    }
+
+    @MainActor func testRerunUnlockRequiresCurrentEvidence() async throws {
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [RunHistory.self]
+      let session = URLSession(configuration: config)
+      defer { session.invalidateAndCancel() }
+      let space: Space = try decode(#"{"id":"w","name":"Workspace"}"#)
+      let user: Person = try decode(#"{"id":"receipt-test"}"#)
+      let ws = Workspace(api: Client(transport: session), space: space, user: user)
+      defer { ws.revoke("i") }
+      let model = Discussion(ws, "i")
+      let source: Run = try decode(
+        #"{"id":"source","agent_id":"a","issue_id":"i","status":"failed"}"#)
+      model.runs = [source]
+      model.open(source.id)
+      let key = model.runKey(source.id)
+      ws.set(key, Draft(text: "Keep", priorRuns: ["source", "old"], pending: "again"), save: true)
+      await model.reconcile(source)
+      model.unlock(source)
+      XCTAssertTrue(model.draft(source.id).locked, "A failed refresh cannot authorize unlock")
+
+      ws.api.token = "test"
+      await model.reconcile(source)
+      XCTAssertTrue(model.canUnlock(source), "An old rerun is not a receipt")
+      XCTAssertTrue(model.draft(source.id).locked)
+      model.runs.append(
+        try decode(
+          #"{"id":"new","agent_id":"a","issue_id":"i","status":"running","attribution":{"rerun_of_task_id":"source"}}"#
+        ))
+      model.unlock(source)
+      XCTAssertTrue(model.draft(source.id).locked, "A late match invalidates the unlock")
+      model.runs.removeLast()
+      model.open("old")
+      model.open(source.id)
+      XCTAssertFalse(model.canUnlock(source))
+      await model.reconcile(source)
+      model.unlock(source)
+      let restored = Workspace(api: ws.api, space: space, user: user).draft(key)
+      XCTAssertFalse(restored.locked)
+      XCTAssertNil(restored.priorRuns)
+      XCTAssertEqual(restored.text, "Keep")
+    }
+
     func testSessionAndQueryBoundaries() throws {
       let api = Client(token: "sample", workspace: "w")
       let req = try api.request("/api/issues", query: [Scope.created.rawValue: "me"])

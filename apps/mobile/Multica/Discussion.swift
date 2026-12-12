@@ -26,6 +26,8 @@ import SwiftUI
   private var first = true
   private var version = 0
   private var loadedOlder = false
+  // Only an explicit check in this run view can authorize a local unlock.
+  private var checkedControl: (task: String, action: String)?
   init(_ workspace: Workspace, _ id: String, reply: String? = nil) {
     self.workspace = workspace
     self.id = id
@@ -34,6 +36,8 @@ import SwiftUI
   var current: Run? { runs.first { $0.id == selected } }
   var live: [Run] { runs.filter { $0.active } }
   var parent: Comment? { comments.first { $0.id == reply && $0.deletedAt == nil } }
+  var canPostComment: Bool { reply == nil || parent != nil }
+  var retryComment: Bool { draft.pending == "retry" && canPostComment }
   var target: String { id + "/comment/" + (reply ?? "root") }
   func runKey(_ task: String) -> String { id + "/run/" + task }
   var draft: Draft { workspace.draft(target) }
@@ -46,6 +50,7 @@ import SwiftUI
   func available(_ run: Run) -> Bool { run.restricted != true && !noAccess.contains(run.id) }
   func open(_ task: String?) {
     version += 1
+    checkedControl = nil
     steps = []
     messages = []
     error = nil
@@ -142,7 +147,7 @@ import SwiftUI
           guard ticket == version else { return }
           upsert(thread)
         } catch let e as Failure where e.status == 404 {}
-        if parent == nil { self.reply = nil }
+        if parent == nil && !draft.locked { self.reply = nil }
       }
       if first {
         scrollTo = reply ?? (comments.count > 4 ? "end" : "start")
@@ -168,6 +173,7 @@ import SwiftUI
       if ticket == version { offline = false }
     } catch  where Task.isCancelled {} catch {
       guard ticket == version else { return }
+      checkedControl = nil
       if (error as? Failure)?.denied == true {
         do { _ = try await access() } catch { return }
       }
@@ -178,6 +184,7 @@ import SwiftUI
   private func begin() -> Bool {
     guard workspace.valid, !revoked, !busy, !offline else { return false }
     version += 1
+    checkedControl = nil
     busy = true
     error = nil
     return true
@@ -190,10 +197,12 @@ import SwiftUI
     return true
   }
   func sendComment() async {
-    guard !draft.text.clean.isEmpty, reply == nil || parent != nil, begin() else { return }
-    defer { busy = false }
     var data = draft
-    let checking = data.request != nil && data.pending != "retry"
+    let checking = data.request != nil && !retryComment
+    guard !data.text.clean.isEmpty, canPostComment || checking, begin() else {
+      return
+    }
+    defer { busy = false }
     data.pending = nil
     let key = data.request ?? UUID().uuidString
     data.request = key
@@ -216,8 +225,12 @@ import SwiftUI
     } catch {
       if checking, (error as? Failure)?.status == 404 {
         do { _ = try await access() } catch { return }
-        data.pending = "retry"
-        self.error = tr("No receipt yet. Retry with the original key.", "暂无回执，可用原请求重试。")
+        if !canPostComment {
+          self.error = tr("No receipt yet. The original comment was removed.", "暂无回执，原评论已删除。")
+        } else {
+          data.pending = "retry"
+          self.error = tr("No receipt yet. Retry with the original key.", "暂无回执，可用原请求重试。")
+        }
       } else if !checking && !error.unclear && (error as? Failure)?.status != 409 {
         data.request = nil
         self.error = error.feedback
@@ -301,6 +314,17 @@ import SwiftUI
     }
   }
 
+  private func clearPending(_ task: String) {
+    let original = draft(task)
+    var data = original
+    data.pending = nil
+    data.priorRuns = nil
+    if !workspace.set(runKey(task), data, save: true) {
+      workspace.set(runKey(task), original)
+      error = tr("Couldn’t save the result. Refresh again.", "无法保存核对结果，请重新刷新。")
+    }
+  }
+
   func control(_ run: Run, again: Bool) async {
     var data = draft(run.id)
     guard selected == run.id, available(run), !data.locked,
@@ -315,7 +339,9 @@ import SwiftUI
       do {
         let list = try await runList()
         apply(list)
-        guard let current, available(current), current.repeatable, others(current).isEmpty else {
+        guard let current, current.id == run.id, available(current), current.repeatable,
+          others(current).isEmpty
+        else {
           return
         }
         data.priorRuns = list.map(\.id)
@@ -338,15 +364,13 @@ import SwiftUI
       } else {
         try await api.write("/api/tasks/\(run.id)/cancel")
       }
-      data.pending = nil
-      workspace.set(key, data, save: true)
+      clearPending(run.id)
       workspace.changes += 1
       busy = false
       await refresh()
     } catch {
       if let failure = error as? Failure, !failure.ambiguous {
-        data.pending = nil
-        workspace.set(key, data, save: true)
+        clearPending(run.id)
         if again && (failure.status == 400 || failure.status == 403) {
           cannotRepeat.insert(run.id)
           self.error =
@@ -365,30 +389,52 @@ import SwiftUI
     }
   }
 
-  // Only read after a lost cancel/rerun response. A different agent's run or an
-  // unrelated invocation of this one is not evidence that the rerun succeeded.
+  private func matchingRerun(_ run: Run, _ data: Draft) -> Run? {
+    runs.first {
+      $0.attribution?.rerunOfTaskId == run.id && $0.agentId == run.agentId
+        && !(data.priorRuns ?? []).contains($0.id)
+    }
+  }
+
+  func canUnlock(_ run: Run) -> Bool {
+    guard let checkedControl, checkedControl.task == run.id, let source = current,
+      source.id == run.id, available(source), workspace.valid, !revoked
+    else { return false }
+    let data = draft(run.id)
+    guard data.pending == checkedControl.action else { return false }
+    // A later poll may already have confirmed the action.
+    switch checkedControl.action {
+    case "cancel": return source.active
+    case "again": return source.repeatable && matchingRerun(source, data) == nil
+    default: return false
+    }
+  }
+
+  func unlock(_ run: Run) {
+    guard canUnlock(run), begin() else { return }
+    clearPending(run.id)
+    busy = false
+  }
+
+  // Cancel and rerun have no idempotency key. Never replay them here.
   func reconcile(_ run: Run) async {
-    var data = draft(run.id)
-    guard let pending = data.pending, begin() else { return }
+    let data = draft(run.id)
+    guard selected == run.id, available(run), let pending = data.pending, begin() else { return }
     defer { busy = false }
     do {
       let list = try await runList()
+      guard selected == run.id, workspace.valid, !revoked else { return }
       apply(list)
       guard let source = current, available(source) else { return }
       if pending == "again" {
-        guard
-          let new = list.first(where: {
-            $0.attribution?.rerunOfTaskId == run.id && $0.agentId == run.agentId
-              && !(data.priorRuns ?? []).contains($0.id)
-          })
-        else {
-          self.error = tr("No confirmed rerun yet.", "还未查到对应的新运行。")
+        guard let new = matchingRerun(source, data) else {
+          checkedControl = (run.id, pending)
           return
         }
         open(new.id)
       } else if pending == "cancel" {
         guard !source.active else {
-          self.error = tr("Still active. Check again shortly.", "仍在执行，请稍后刷新。")
+          checkedControl = (run.id, pending)
           return
         }
       } else {
@@ -396,8 +442,7 @@ import SwiftUI
         upsert(thread)
         guard thread.first(where: { $0.id == pending })?.receipt(run.id) != nil else { return }
       }
-      data.pending = nil
-      workspace.set(runKey(run.id), data, save: true)
+      clearPending(run.id)
     } catch {
       self.error = error.feedback
       _ = try? await access()

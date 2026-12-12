@@ -271,14 +271,31 @@ struct RunView: View {
         .borderedProminent
       ).disabled(model.busy || model.offline).accessibilityIdentifier("verify")
     } else if let pending = draft.pending {
-      Text(tr("Result unconfirmed. Refresh before acting.", "结果待确认，请先刷新核对。")).font(.subheadline)
-      Button(
-        ["again", "cancel"].contains(pending)
-          ? tr("Refresh runs", "刷新执行记录") : tr("Check receipt", "刷新回执")
-      ) {
-        Task { await model.reconcile(run) }
-      }.buttonStyle(.borderedProminent).disabled(model.busy || model.offline)
-        .accessibilityIdentifier("verify")
+      let checked = model.canUnlock(run)
+      if checked {
+        Text(
+          pending == "cancel"
+            ? tr(
+              "Still running. Unlocking won’t send another stop request.", "本轮仍在运行。解锁不会再次发送停止请求。")
+            : tr(
+              "No new run found. Unlocking won’t resend the request. A delayed run may still start.",
+              "暂未查到对应的新运行。解锁不会重发，原请求仍可能稍后生效。")
+        ).font(.subheadline)
+      } else {
+        Text(tr("Result unconfirmed. Refresh before acting.", "结果待确认，请先刷新核对。")).font(.subheadline)
+      }
+      HStack {
+        Button(
+          ["again", "cancel"].contains(pending)
+            ? tr("Refresh runs", "刷新执行记录") : tr("Check receipt", "刷新回执")
+        ) {
+          Task { await model.reconcile(run) }
+        }.buttonStyle(.borderedProminent).accessibilityIdentifier("verify")
+        if checked {
+          Button(tr("Confirm unlock", "确认解锁")) { model.unlock(run) }
+            .buttonStyle(.bordered).accessibilityIdentifier("unlock")
+        }
+      }.disabled(model.busy || model.offline)
     } else if run.canAdd && !model.cannotAdd.contains(task) {
       Text(tr("Add to \(name)’s run · visible in discussion", "追加给 \(name) · 也会显示在任务讨论中")).font(
         .footnote
@@ -306,12 +323,17 @@ struct RunView: View {
         Text(draft.text).lineLimit(3).textSelection(.enabled)
       }
       let others = model.others(run)
+      let unconfirmed = !others.contains { $0.active }
       if run.status == "running" {
         Text(tr("This run can’t receive messages.", "本轮不可追加消息")).font(.footnote).foregroundStyle(
           .secondary)
       }
       if !others.isEmpty && !run.active {
-        Text(tr("This agent has another active run.", "该智能体已有其他运行")).font(.footnote)
+        Text(
+          unconfirmed
+            ? tr("Another rerun needs verification.", "该智能体有一次重跑待核对。")
+            : tr("This agent has another active run.", "该智能体已有其他运行")
+        ).font(.footnote)
           .foregroundStyle(.secondary)
       }
       HStack {
@@ -319,7 +341,7 @@ struct RunView: View {
           .accessibilityIdentifier("return")
         Spacer()
         if !others.isEmpty && !run.active {
-          Button(tr("View active run", "查看活动运行")) {
+          Button(unconfirmed ? tr("Check rerun", "核对重跑") : tr("View active run", "查看活动运行")) {
             if others.count == 1 {
               model.open(others.first?.id)
             } else {

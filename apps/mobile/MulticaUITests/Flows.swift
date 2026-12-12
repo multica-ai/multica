@@ -40,8 +40,8 @@ final class Flows: XCTestCase {
       tap("login")
       fill("code", live ? "888888" : "123456")
       tap("login")
-      if !live { tap("workspace-studio") }
     }
+    if !live { tap("workspace-studio") }
     wait(button("mine"))
   }
   func unwrapOrSkip(_ value: String?) throws -> String {
@@ -135,7 +135,9 @@ final class Flows: XCTestCase {
     tap("pick-Lin")
     fill("composer", "uncertain")
     tap("send")
+    wait(app.staticTexts["Original comment removed"])
     tap("Check receipt")
+    wait(app.descendants(matching: .any).matching(identifier: "composer").firstMatch)
     wait(app.staticTexts["@Lin uncertain"])
     tap("history")
     tap("run-b")
@@ -164,6 +166,50 @@ final class Flows: XCTestCase {
     wait(button("stop"))
     tap("back")
     wait(button("run-direct"))
+  }
+
+  func testMissingControlReceipts() throws {
+    try launch()
+    tap("note-4")
+    tap("run-unstopped")
+    fill("composer", "Keep the original draft")
+    tap("stop")
+    app.alerts.buttons["Stop run"].tap()
+    wait(button("verify"))
+    XCTAssertFalse(button("unlock").exists)
+    tap("verify")
+    wait(button("unlock"))
+    XCTAssertFalse(button("stop").exists)
+    shot("Stop-check")
+    tap("unlock")
+    wait(button("stop"))
+    XCTAssertTrue(wait(button("send")).isEnabled)
+
+    tap("history")
+    tap("run-original")
+    tap("again")
+    app.alerts.buttons["Run again"].tap()
+    tap("verify")
+    wait(button("unlock"))
+    app.terminate()
+    try launch(reset: false, language: "zh-Hans")
+    tap("note-4")
+    tap("history")
+    tap("run-sibling")
+    XCTAssertFalse(button("again").exists)
+    tap("active")
+    wait(button("verify"))
+    XCTAssertFalse(button("unlock").exists)
+    tap("verify")
+    wait(button("unlock"))
+    XCTAssertEqual(button("unlock").label, "确认解锁")
+    shot("Rerun-check")
+    tap("unlock")
+    wait(button("again"))
+    tap("back")
+    tap("run-sibling")
+    wait(button("again"))
+    shot("Rerun-restored")
   }
 
   func testRuntime() throws {

@@ -254,7 +254,7 @@ struct Detail: View {
         if model.draft.locked {
           Text(model.draft.commentBody.cleaned).lineLimit(3)
           Button(
-            model.draft.pending == "retry"
+            model.retryComment
               ? tr("Retry with original key", "用原请求重试") : tr("Check receipt", "核对回执")
           ) {
             Task { await model.sendComment() }
@@ -290,7 +290,7 @@ struct Detail: View {
                 workspace.set(model.target, d)
                 model.error = nil
               }),
-            disabled: model.busy || model.offline || (model.reply != nil && model.parent == nil),
+            disabled: model.busy || model.offline || !model.canPostComment,
             hint: tr("Write a comment…", "写评论…"), focus: $replyFocus, mention: { mention = true }
           ) {
             Task { await model.sendComment() }

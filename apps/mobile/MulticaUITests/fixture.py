@@ -298,6 +298,12 @@ class Server(BaseHTTPRequestHandler):
             task = path.split("/")[-2]
             if task == "denied":
                 return send({}, 403)
+            if task == "unstopped":
+                # A gateway failure before the write reaches the API.
+                if "stop-lost" in writes:
+                    return send({}, 403)
+                writes.add("stop-lost")
+                return send({}, 503)
             if task in writes:
                 return send({}, 409)
             writes.add(task)
@@ -317,6 +323,14 @@ class Server(BaseHTTPRequestHandler):
                 return send({}, 503)
             return send(row)
         if path.endswith("/task-runs"):
+            if issue == "i4":
+                return send(
+                    [
+                        dict(run("unstopped"), issue_id=issue),
+                        dict(run("original", "pico", "failed"), issue_id=issue),
+                        dict(run("sibling", "pico", "cancelled"), issue_id=issue),
+                    ]
+                )
             if issue == "i3":
                 return send(
                     [
@@ -348,6 +362,12 @@ class Server(BaseHTTPRequestHandler):
                 )
             return send(runs if issue == "i1" else [])
         if path.endswith("/rerun"):
+            if issue == "i4":
+                assert data["task_id"] == "original"
+                if "rerun-lost" in writes:
+                    return send({}, 403)
+                writes.add("rerun-lost")
+                return send({}, 503)
             if issue == "i2":
                 assert data["task_id"] == "source" and "direct" not in writes
                 writes.add("direct")
@@ -380,6 +400,7 @@ class Server(BaseHTTPRequestHandler):
             thread.append(value)
             requests[key] = value
             if "uncertain" in data["content"]:
+                next(c for c in thread if c["id"] == "c1")["deleted_at"] = ago(0)
                 return send({}, 503)
             return send(value, 201)
         if path.endswith("/idempotent"):
