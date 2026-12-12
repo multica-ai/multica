@@ -134,6 +134,13 @@
     "no_matching_language": "一致する言語がありません",
     "live_preview": "プレビュー"
   },
+  "alert": {
+    "note": "注記",
+    "tip": "ヒント",
+    "important": "重要",
+    "warning": "警告",
+    "caution": "注意"
+  },
   "dynamic_block": {
     "preview": "プレビュー",
     "source": "ソース",

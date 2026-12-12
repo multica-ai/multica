@@ -145,6 +145,13 @@
     "no_matching_language": "Aucun langage trouvé",
     "live_preview": "Aperçu"
   },
+  "alert": {
+    "note": "Remarque",
+    "tip": "Conseil",
+    "important": "Important",
+    "warning": "Avertissement",
+    "caution": "Attention"
+  },
   "dynamic_block": {
     "preview": "Aperçu",
     "source": "Source",
