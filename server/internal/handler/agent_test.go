@@ -922,10 +922,13 @@ func TestCreateAgent_AssignsAvatarDefault(t *testing.T) {
 		name       string
 		avatarURL  *string
 		wantAvatar string
-		wantEmoji  bool
+		wantRobot  bool
 	}{
-		{name: "omitted", wantEmoji: true},
-		{name: "empty", avatarURL: ptr(""), wantEmoji: true},
+		{name: "omitted", wantRobot: true},
+		{name: "empty", avatarURL: ptr(""), wantRobot: true},
+		{name: "blank", avatarURL: ptr("  "), wantRobot: true},
+		{name: "emoji", avatarURL: ptr("emoji:🚀"), wantAvatar: "emoji:🚀"},
+		{name: "preview", avatarURL: ptr(RobotAvatarPath + "24.png"), wantAvatar: RobotAvatarPath + "24.png"},
 		{
 			name:       "explicit",
 			avatarURL:  ptr("https://cdn.example.com/avatars/agent.png"),
@@ -964,9 +967,10 @@ func TestCreateAgent_AssignsAvatarDefault(t *testing.T) {
 			if response.AvatarURL == nil {
 				t.Fatal("CreateAgent: avatar_url is nil")
 			}
-			if tt.wantEmoji {
-				if !strings.HasPrefix(*response.AvatarURL, "emoji:") {
-					t.Fatalf("CreateAgent: avatar_url = %q, want emoji avatar", *response.AvatarURL)
+			if tt.wantRobot {
+				filename, found := strings.CutPrefix(*response.AvatarURL, RobotAvatarPath)
+				if _, ok := robotSeed(filename); !found || !ok {
+					t.Fatalf("CreateAgent: avatar_url = %q, want robot avatar", *response.AvatarURL)
 				}
 				return
 			}

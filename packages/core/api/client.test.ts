@@ -12,6 +12,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("ApiClient agent avatar suggestion", () => {
+  it("uses the server path and lets old or malformed servers default on create", async () => {
+    const url = "/api/agent-avatars/v1/25.png";
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ avatar_url: url }))
+      .mockResolvedValueOnce(Response.json({ avatar_url: 123 }))
+      .mockResolvedValueOnce(Response.json({ avatar_url: "/api/agent-avatars/invalid" }))
+      .mockResolvedValueOnce(new Response("", { status: 404 })));
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.suggestAgentAvatar()).toBe(url);
+    expect(await client.suggestAgentAvatar()).toBeNull();
+    expect(await client.suggestAgentAvatar()).toBeNull();
+    expect(await client.suggestAgentAvatar()).toBeNull();
+  });
+});
+
 describe("ApiClient status reorder", () => {
   it("opts into built-in ordering and tolerates malformed responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ statuses: "invalid" }), {
