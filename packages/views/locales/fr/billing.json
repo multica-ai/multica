@@ -112,19 +112,19 @@
       "unit_price_year_monthly": "{{price}} par siège humain / mois, facturé annuellement",
       "unit_price_year": "{{price}} par siège humain / an",
       "launch_discount_badge": "-{{percent}} %",
-      "launch_discount_first_year": "-{{percent}} % la première année pour un abonnement annuel souscrit avant le {{date}}",
-      "launch_discount_yearly": "-{{percent}} % pour un abonnement annuel souscrit avant le {{date}}",
+      "launch_discount_first_year": "{{discount}} la première année pour un abonnement annuel souscrit avant le {{date}}",
+      "launch_discount_yearly": "{{discount}} pour un abonnement annuel souscrit avant le {{date}}",
       "price_at_checkout": "Les membres humains actifs et les invitations en attente sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
       "recommended": "Recommandé",
       "features": {
         "pro_members": "Membres illimités",
-        "pro_guests": "Jusqu'à 5 invités par membre",
         "pro_autopilots": "1 000 exécutions d'automatisation par membre et par mois",
         "pro_app_calls": "500 appels d'apps par membre et par mois",
         "pro_storage": "10 Go de stockage de pièces jointes par membre",
         "pro_dashboard": "90 jours d'historique d'analyses",
         "business_everything": "Tout ce qui est inclus dans Pro",
         "business_access": "Projets privés et accès par membre",
+        "business_guests": "Jusqu'à 50 invités gratuits",
         "business_apps": "Comptes d'applications d'équipe",
         "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois",
         "business_app_calls": "1 500 appels d'apps par membre et par mois",
@@ -384,7 +384,7 @@
       },
       "guests": {
         "name": "Invités",
-        "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Pro ou Business."
+        "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Business."
       },
       "toggle": "Que se passe-t-il après l'essai ?"
     }
@@ -400,8 +400,8 @@
     "unchanged_body": "Cet espace de travail fonctionne comme avant.",
     "enforced_title": "Les limites de Free s’appliquent",
     "enforced_body": "Au-delà d’une limite, passez à une offre supérieure pour ajouter plus.",
-    "discount_title_first_year": "-{{percent}} % la première année",
-    "discount_title_yearly": "-{{percent}} %",
+    "discount_title_first_year": "{{discount}} la première année",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "Sur les offres annuelles, avant le {{date}}.",
     "view_plans": "Voir les offres",
     "later": "Plus tard",

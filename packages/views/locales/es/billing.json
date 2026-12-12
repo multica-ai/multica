@@ -112,19 +112,19 @@
       "unit_price_year_monthly": "{{price}} por puesto humano / mes, facturado anualmente",
       "unit_price_year": "{{price}} por puesto humano / año",
       "launch_discount_badge": "{{percent}} % de descuento",
-      "launch_discount_first_year": "{{percent}} % de descuento el primer año si te suscribes al plan anual antes del {{date}}",
-      "launch_discount_yearly": "{{percent}} % de descuento si te suscribes al plan anual antes del {{date}}",
+      "launch_discount_first_year": "{{discount}} el primer año si te suscribes al plan anual antes del {{date}}",
+      "launch_discount_yearly": "{{discount}} si te suscribes al plan anual antes del {{date}}",
       "price_at_checkout": "Los miembros humanos activos y las invitaciones pendientes se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Miembros ilimitados",
-        "pro_guests": "Hasta 5 invitados por miembro",
         "pro_autopilots": "1.000 ejecuciones de automatización por miembro al mes",
         "pro_app_calls": "500 llamadas a aplicaciones por miembro al mes",
         "pro_storage": "10 GB de almacenamiento de adjuntos por miembro",
         "pro_dashboard": "90 días de historial de analítica",
         "business_everything": "Todo lo incluido en Pro",
         "business_access": "Proyectos privados y acceso por miembro",
+        "business_guests": "Hasta 50 invitados gratis",
         "business_apps": "Cuentas de apps del equipo",
         "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes",
         "business_app_calls": "1.500 llamadas a aplicaciones por miembro al mes",
@@ -384,7 +384,7 @@
       },
       "guests": {
         "name": "Invitados",
-        "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Pro o Business."
+        "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Business."
       },
       "toggle": "¿Qué ocurre al finalizar la prueba?"
     }
@@ -400,8 +400,8 @@
     "unchanged_body": "Este espacio de trabajo funciona igual que antes.",
     "enforced_title": "Se aplican los límites de Free",
     "enforced_body": "Al superar un límite, cambia de plan para añadir más.",
-    "discount_title_first_year": "{{percent}} % de descuento el primer año",
-    "discount_title_yearly": "{{percent}} % de descuento",
+    "discount_title_first_year": "{{discount}} el primer año",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "En planes anuales, antes del {{date}}.",
     "view_plans": "Ver planes",
     "later": "Más tarde",
