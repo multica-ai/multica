@@ -5369,7 +5369,7 @@ describe("IssueDetail (shared)", () => {
 
     const rootRow = container.querySelector('[data-activity-comment-id="c-root"]');
     const replyRow = container.querySelector('[data-activity-comment-id="c-reply"]');
-    expect(rootRow).toHaveTextContent(/commented: Ship Option A with PR 12371/i);
+    expect(rootRow).toHaveTextContent(/commented: Ship Option A with PR #12371/i);
     expect(replyRow).toHaveTextContent(/replied: Implemented and pushed\./i);
     expect(container.querySelector('[data-activity-comment-id="c-deleted"]')).toBeNull();
     expect(container.querySelector('[data-activity-comment-id="c-sys"]')).toBeNull();

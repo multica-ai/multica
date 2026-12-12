@@ -108,6 +108,8 @@ vi.mock("@multica/core/agents", async (importOriginal) => ({
   useAgentPresenceDetail: () => "loading",
 }));
 
+const editorUpdate = vi.hoisted(() => ({ deferred: false }));
+
 vi.mock("../../editor", async () => ({
   // The lazy-mount controller is pure React (no Tiptap) — use the real one so
   // shell → activate → ready flows behave exactly as in production.
@@ -232,7 +234,7 @@ vi.mock("../../editor", async () => ({
         onChange={(event) => {
           valueRef.current = event.target.value;
           setEditorValue(event.target.value);
-          onUpdate?.(event.target.value);
+          if (!editorUpdate.deferred) onUpdate?.(event.target.value);
         }}
         onKeyDown={(event) => {
           // The editor's Mod+Enter submit shortcut — the path that skips the
@@ -857,14 +859,16 @@ describe("comment composers", () => {
     renderReplyInput({ draftKey: "reply:issue-1:comment-1" });
     activateComposer("reply-composer-shell");
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "Sent text" } });
-    // Newer text the store has not seen yet: the store still holds "Sent text".
-    act(() => useCommentDraftStore.setState((s) => ({
-      drafts: { ...s.drafts, "reply:issue-1:comment-1": { ...s.drafts["reply:issue-1:comment-1"]!, content: "Older text" } },
-    })));
-
-    act(() => useCommentDraftStore.getState().clearDraft("reply:issue-1:comment-1"));
-
-    expect(screen.getByTestId("editor")).toHaveValue("Sent text");
+    // The editor has newer text whose update has not reached the draft store.
+    editorUpdate.deferred = true;
+    try {
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "Newer unsaved text" } });
+      expect(useCommentDraftStore.getState().getDraft("reply:issue-1:comment-1")).toBe("Sent text");
+      act(() => useCommentDraftStore.getState().clearDraft("reply:issue-1:comment-1"));
+      expect(screen.getByTestId("editor")).toHaveValue("Newer unsaved text");
+    } finally {
+      editorUpdate.deferred = false;
+    }
   });
 
   it("locks the editor while the send is in flight, then clears on success", async () => {
