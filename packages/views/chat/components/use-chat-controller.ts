@@ -61,7 +61,7 @@ const apiLogger = createLogger("chat.api");
  * from? Decides whether to scrub the composer and open the sent session, or
  * treat the send as fire-and-forget (the reply surfaces as unread instead).
  *
- * The active session answers this on its own, deliberately. The new-chat
+ * Within one workspace the session alone answers this. The new-chat
  * composer is ONE box per workspace (see DRAFT_NEW_SESSION), so moving the
  * agent picker re-points where the next send goes without moving the view or
  * the draft slot — that is not "navigating away" (MUL-4864). Counting it as
@@ -433,7 +433,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
   }, [isActive, appForeground, activeSessionId, currentHasUnread]);
 
-  const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
+  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(
     async (): Promise<string | null> => {
       // Trust the current session id only when it's real: present in the
@@ -450,25 +450,24 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return activeSessionId;
       }
       if (!activeAgent) return null;
-      if (sessionPromiseRef.current) return sessionPromiseRef.current;
+      if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
 
-      const promise = (async () => {
-        try {
-          // Untitled on purpose: the server derives the title from the first
-          // message it accepts, the same rule for every client and channel.
-          const session = await createSession.mutateAsync({
-            agent_id: activeAgent.id,
-            project_id: activeProjectId,
-          });
-          return session.id;
-        } finally {
-          sessionPromiseRef.current = null;
-        }
-      })();
-      sessionPromiseRef.current = promise;
-      return promise;
+      // Untitled on purpose: the server derives the title from the first
+      // message it accepts, the same rule for every client and channel.
+      const promise = createSession.mutateAsync({
+        agent_id: activeAgent.id,
+        project_id: activeProjectId,
+      }).then((session) => session.id);
+      sessionPromiseRef.current = { wsId, promise };
+      try {
+        return await promise;
+      } finally {
+        // A retained controller may already be creating a different session.
+        if (sessionPromiseRef.current?.promise === promise) sessionPromiseRef.current = null;
+      }
     },
     [
+      wsId,
       activeSessionId,
       activeAgent,
       activeProjectId,
@@ -507,6 +506,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       draftAttachments: Attachment[] = [],
       options?: { queue?: boolean },
     ): Promise<boolean> => {
+      if (getCurrentWsId() !== wsId) return false;
       if (!activeAgent) {
         apiLogger.warn("sendChatMessage skipped: no active agent");
         return false;
@@ -578,6 +578,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return false;
       }
 
+      // The next request would use the newly active workspace's headers.
+      if (getCurrentWsId() !== wsId) return false;
+
       // Await-then-render: the composer keeps the user's text and attachments
       // in place (editor locked, button spinning via `submitting`) until the
       // server accepts the send. Nothing is written into the caches, and the
@@ -648,24 +651,24 @@ export function useChatController(opts?: { isActive?: boolean }) {
       if (sessionId !== activeSessionId) {
         void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
       }
-      // Cache primed → publish the new active session, but only if the user
-      // hasn't navigated away mid-send. See isStillOnComposeTarget. commitInput
-      // clears the sent draft, and scrubs the shared editor only when the user
-      // is still on the session they sent from.
-      const live = useChatStore.getState();
-      const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
-      if (stillOnSourceSession) {
-        setActiveSession(sessionId);
-      }
-      commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+      // Both workspaces can have a null session for a new chat. Only the
+      // source workspace can publish the session or consume its draft.
+      if (getCurrentWsId() === wsId) {
+        const live = useChatStore.getState();
+        const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+        if (stillOnSourceSession) {
+          setActiveSession(sessionId);
+        }
+        commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
 
-      if (stopRequestedBeforeTaskRef.current) {
-        stopRequestedBeforeTaskRef.current = false;
-        await cancelChatTask(result.task_id, sessionId, {
-          restoreDraftToInput: true,
-          source: "deferred-send",
-        });
-        return false;
+        if (stopRequestedBeforeTaskRef.current) {
+          stopRequestedBeforeTaskRef.current = false;
+          await cancelChatTask(result.task_id, sessionId, {
+            restoreDraftToInput: true,
+            source: "deferred-send",
+          });
+          return false;
+        }
       }
       if (attachmentIds && attachmentIds.length > 0 && result.attachment_ids) {
         const boundIds = new Set(result.attachment_ids);

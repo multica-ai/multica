@@ -69,6 +69,7 @@ const h = vi.hoisted(() => {
     createSessionMutate: vi.fn(async () => ({ id: "new-session" })),
     // Foreground gate for the auto mark-read effect; tests flip it.
     appForeground: { value: true },
+    currentWorkspaceId: "ws-1",
     consumeRestoreMutate: vi.fn(),
     setProjectMutate: vi.fn(),
     removeFromCaches: vi.fn(),
@@ -84,9 +85,9 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => h.currentWorkspaceId }));
 vi.mock("@multica/core/platform", () => ({
-  getCurrentWsId: () => "ws-1",
+  getCurrentWsId: () => h.currentWorkspaceId,
 }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
@@ -1275,6 +1276,10 @@ describe("useChatController.handleSend — compose target tracking", () => {
     } as unknown as Awaited<ReturnType<typeof api.sendChatMessage>>);
   });
 
+  afterEach(() => {
+    h.currentWorkspaceId = "ws-1";
+  });
+
   function sendFrom(activeSessionId: string | null, whileSending?: () => void) {
     h.store.activeSessionId = activeSessionId;
     h.store.selectedAgentId = "agent-a";
@@ -1320,6 +1325,58 @@ describe("useChatController.handleSend — compose target tracking", () => {
     ]);
     expect(commitInput).toHaveBeenCalled();
     expect(api.cancelTaskById).not.toHaveBeenCalled();
+  });
+
+  it("does not post a message after switching workspaces during session creation", async () => {
+    const { send, commitInput } = sendFrom(null, () => {
+      h.currentWorkspaceId = "ws-2";
+    });
+    await send();
+
+    expect(h.createSessionMutate).toHaveBeenCalledOnce();
+    expect(api.sendChatMessage).not.toHaveBeenCalled();
+    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+    expect(commitInput).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse another workspace's in-flight session when the controller stays mounted", async () => {
+    let finish!: (session: { id: string }) => void;
+    h.createSessionMutate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    h.store.activeSessionId = null;
+    h.store.selectedAgentId = "agent-a";
+    h.sessions = [];
+    h.agents = [agentA];
+    const { result, rerender } = renderHook(() => useChatController());
+    let source!: Promise<boolean>;
+    act(() => { source = result.current.handleSend("from source"); });
+    h.currentWorkspaceId = "ws-2";
+    rerender();
+    await act(async () => {
+      const target = result.current.handleSend("from target");
+      finish({ id: "source-session" });
+      await Promise.all([source, target]);
+    });
+
+    expect(h.createSessionMutate).toHaveBeenCalledTimes(2);
+    expect(api.sendChatMessage).toHaveBeenCalledOnce();
+    expect(api.sendChatMessage).toHaveBeenCalledWith("new-session", "from target", undefined);
+  });
+
+  it("caches an accepted message without selecting its session in another workspace", async () => {
+    const { send, commitInput } = sendFrom(null);
+    h.queryClient.setQueryData.mockClear();
+    vi.mocked(api.sendChatMessage).mockImplementationOnce(async () => {
+      // Both workspaces are composing a new chat, so both session IDs are null.
+      h.currentWorkspaceId = "ws-2";
+      return { message_id: "accepted", task_id: "task-1", created_at: new Date(0).toISOString() };
+    });
+    await send();
+
+    const cacheWrite = h.queryClient.setQueryData.mock.calls.find(([key]) =>
+      JSON.stringify(key) === JSON.stringify(chatKeys.messages("new-session")));
+    expect(cacheWrite?.[1](undefined)).toEqual([expect.objectContaining({ id: "accepted" })]);
+    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+    expect(commitInput).not.toHaveBeenCalled();
   });
 
   it("scrubs the composer after a new chat's first send", async () => {
