@@ -22,11 +22,15 @@ SELECT
     (SELECT count(*) FROM workspace),
     (SELECT count(DISTINCT user_id) FROM member),
     (SELECT count(*) FROM agent WHERE archived_at IS NULL),
+    -- A daemon counts when it was seen in the window. An online runtime's
+    -- last_seen_at may only record when it came online (Redis-authoritative
+    -- liveness, MUL-10946), so one that came online before the window end
+    -- and is still online counts too.
     (SELECT count(DISTINCT daemon_id)
        FROM agent_runtime
       WHERE daemon_id IS NOT NULL
-        AND last_seen_at >= $1
-        AND last_seen_at < $2),
+        AND last_seen_at < $2
+        AND (last_seen_at >= $1 OR status = 'online')),
     (SELECT count(*)
        FROM agent_task_queue
       WHERE started_at >= $1

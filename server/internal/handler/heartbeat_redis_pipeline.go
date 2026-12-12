@@ -47,7 +47,10 @@ type heartbeatProbe struct {
 // LivenessStore.Touch, and processHeartbeat consumes the probes in place of
 // calling each store's HasPending.
 type heartbeatRedisRound struct {
-	TouchErr         error
+	TouchErr error
+	// AliveBeat is this beat's write to the runtime alive set (MUL-10946),
+	// nil when the set is not on the shared client.
+	AliveBeat        *RuntimeAliveBeat
 	Update           heartbeatProbe
 	ModelList        heartbeatProbe
 	LocalSkillList   heartbeatProbe
@@ -100,6 +103,10 @@ func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendin
 	}
 	pipe := rdb.Pipeline()
 	touch := h.LivenessStore.(heartbeatPipelinedTouch).queueTouch(ctx, pipe, livenessID, runtimeLivenessTTL)
+	var aliveBeat *redis.Cmd
+	if h.RuntimeAlive.Available() && h.RuntimeAlive.rdb == rdb {
+		aliveBeat = h.RuntimeAlive.queueBeat(ctx, pipe, canonicalRuntimeID(livenessID))
+	}
 	update := h.UpdateStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
 	modelList := h.ModelListStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
 	localSkillList := h.LocalSkillListStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
@@ -116,6 +123,10 @@ func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendin
 	}
 	if err := touch.Err(); err != nil {
 		round.TouchErr = fmt.Errorf("liveness touch: %w", err)
+	}
+	if aliveBeat != nil {
+		beat := parseRuntimeAliveBeat(aliveBeat)
+		round.AliveBeat = &beat
 	}
 	return round
 }

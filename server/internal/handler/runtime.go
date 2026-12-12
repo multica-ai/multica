@@ -1359,6 +1359,7 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 	for i, rt := range runtimes {
 		resp[i] = runtimeToResponse(rt)
 	}
+	h.overlayRuntimeLastSeen(r.Context(), resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }

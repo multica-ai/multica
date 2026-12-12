@@ -274,10 +274,15 @@ type Handler struct {
 	// (MUL-6243)
 	IssueStatusCatalog issuestatus.Querier
 	LivenessStore      LivenessStore
-	HeartbeatScheduler HeartbeatScheduler
-	Storage            storage.Storage
-	CFSigner           *auth.CloudFrontSigner
-	Analytics          analytics.Client
+	// RuntimeAlive is the Redis sorted set of heartbeating runtimes (nil
+	// without Redis). RuntimeLivenessMode decides whether it is the only
+	// liveness authority; see runtime_alive_set.go (MUL-10946).
+	RuntimeAlive        *RuntimeAliveSet
+	RuntimeLivenessMode RuntimeLivenessMode
+	HeartbeatScheduler  HeartbeatScheduler
+	Storage             storage.Storage
+	CFSigner            *auth.CloudFrontSigner
+	Analytics           analytics.Client
 	// DaemonPendingWork pushes "heartbeat now" hints for queued
 	// heartbeat-carried requests (MUL-5444). Optional: when nil,
 	// requestDaemonPendingWork falls back to the local DaemonHub, which is the

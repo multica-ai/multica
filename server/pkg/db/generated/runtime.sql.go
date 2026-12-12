@@ -570,6 +570,32 @@ func (q *Queries) FailTasksForOfflineRuntimes(ctx context.Context, arg FailTasks
 	return items, nil
 }
 
+const filterOnlineRuntimeIDs = `-- name: FilterOnlineRuntimeIDs :many
+SELECT id FROM agent_runtime WHERE id = ANY($1::uuid[]) AND status = 'online'
+`
+
+// Liveness reconciliation: which of these runtimes the database believes are
+// online. Missing (deleted) and offline ones are omitted.
+func (q *Queries) FilterOnlineRuntimeIDs(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, filterOnlineRuntimeIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findLegacyRuntimesByDaemonID = `-- name: FindLegacyRuntimesByDaemonID :many
 SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks FROM agent_runtime
 WHERE workspace_id = $1
@@ -1284,6 +1310,31 @@ func (q *Queries) ListNonOwnerActiveTasksByRuntimeForUpdate(ctx context.Context,
 	return items, nil
 }
 
+const listOnlineRuntimeIDs = `-- name: ListOnlineRuntimeIDs :many
+SELECT id FROM agent_runtime WHERE status = 'online'
+`
+
+// Liveness reconciliation: every runtime the database believes is online.
+func (q *Queries) ListOnlineRuntimeIDs(ctx context.Context) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listOnlineRuntimeIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeOwnersByDaemon = `-- name: ListRuntimeOwnersByDaemon :many
 SELECT id, owner_id FROM agent_runtime
 WHERE workspace_id = $1 AND daemon_id = $2
@@ -1847,6 +1898,55 @@ func (q *Queries) MarkAgentRuntimeOnlineIfOffline(ctx context.Context, id pgtype
 	return result.RowsAffected(), nil
 }
 
+const markRuntimeOnlineEdge = `-- name: MarkRuntimeOnlineEdge :one
+WITH prev AS MATERIALIZED (
+    SELECT p.id, p.status FROM agent_runtime AS p WHERE p.id = $1::uuid
+    FOR NO KEY UPDATE
+), upd AS (
+    UPDATE agent_runtime AS r
+    SET status = 'online', last_seen_at = $2::timestamptz, updated_at = now()
+    WHERE r.id = $1::uuid
+      AND (r.last_seen_at IS NULL OR r.last_seen_at < $2::timestamptz)
+    RETURNING r.id
+)
+SELECT
+    EXISTS (SELECT 1 FROM prev) AS row_exists,
+    COALESCE((SELECT prev.status FROM prev), '')::text AS prev_status,
+    EXISTS (SELECT 1 FROM upd) AS applied
+`
+
+type MarkRuntimeOnlineEdgeParams struct {
+	RuntimeID pgtype.UUID        `json:"runtime_id"`
+	SeenAt    pgtype.Timestamptz `json:"seen_at"`
+}
+
+type MarkRuntimeOnlineEdgeRow struct {
+	RowExists  bool   `json:"row_exists"`
+	PrevStatus string `json:"prev_status"`
+	Applied    bool   `json:"applied"`
+}
+
+// Online edge of Redis-authoritative liveness (MUL-10946): the runtime just
+// (re)entered the Redis alive set at @seen_at (Redis clock). last_seen_at is
+// the version: the write only lands when it is newer than the stored value,
+// so a delayed sweeper offline write cannot overwrite a later revival and a
+// revival cannot overwrite a later offline transition. Already-online rows are
+// still stamped, which is what fences a delayed offline write. Reports whether
+// the row exists (heartbeat for a deleted runtime), its status before the
+// write, and whether the write applied.
+//
+// prev locks the row so that, when a concurrent offline write or DELETE holds
+// it, prev waits and reads the committed result instead of the statement
+// snapshot; otherwise a lost edge would still report the row online and
+// present. FOR NO KEY UPDATE is the lock the UPDATE takes anyway, so it does
+// not block the FOR KEY SHARE that task enqueue takes (MUL-9501).
+func (q *Queries) MarkRuntimeOnlineEdge(ctx context.Context, arg MarkRuntimeOnlineEdgeParams) (MarkRuntimeOnlineEdgeRow, error) {
+	row := q.db.QueryRow(ctx, markRuntimeOnlineEdge, arg.RuntimeID, arg.SeenAt)
+	var i MarkRuntimeOnlineEdgeRow
+	err := row.Scan(&i.RowExists, &i.PrevStatus, &i.Applied)
+	return i, err
+}
+
 const markRuntimesOfflineByIDs = `-- name: MarkRuntimesOfflineByIDs :many
 UPDATE agent_runtime
 SET status = 'offline', updated_at = now()
@@ -1889,6 +1989,70 @@ func (q *Queries) MarkRuntimesOfflineByIDs(ctx context.Context, arg MarkRuntimes
 	items := []MarkRuntimesOfflineByIDsRow{}
 	for rows.Next() {
 		var i MarkRuntimesOfflineByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.OwnerID,
+			&i.DaemonID,
+			&i.Provider,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markRuntimesOfflineEdge = `-- name: MarkRuntimesOfflineEdge :many
+UPDATE agent_runtime AS r
+SET status = 'offline', last_seen_at = v.seen_at, updated_at = now()
+FROM (
+    SELECT ($2::uuid[])[i] AS id, ($3::timestamptz[])[i] AS seen_at
+    FROM generate_subscripts($2::uuid[], 1) AS i
+) AS v
+WHERE r.id = v.id
+  AND r.status = 'online'
+  AND (
+    r.last_seen_at IS NULL
+    OR r.last_seen_at < v.seen_at + make_interval(secs => $1::double precision)
+  )
+RETURNING r.id, r.workspace_id, r.owner_id, r.daemon_id, r.provider
+`
+
+type MarkRuntimesOfflineEdgeParams struct {
+	FenceSecs float64              `json:"fence_secs"`
+	Ids       []pgtype.UUID        `json:"ids"`
+	SeenAts   []pgtype.Timestamptz `json:"seen_ats"`
+}
+
+type MarkRuntimesOfflineEdgeRow struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	DaemonID    pgtype.Text `json:"daemon_id"`
+	Provider    string      `json:"provider"`
+}
+
+// Offline edge of Redis-authoritative liveness (MUL-10946): the sweeper
+// removed these runtimes from the Redis alive set and passes the Redis time
+// of each one's last heartbeat, which becomes last_seen_at so reconnect grace
+// and GC count from the real last beat. The version check rejects the write
+// when the row was stamped by a later online edge. A revival edge is at least
+// one liveness TTL (90s) after the last beat, so @fence_secs (shorter than the
+// TTL) only absorbs clock skew and the legacy flush, which stamps database
+// time up to a batch tick after the beat.
+func (q *Queries) MarkRuntimesOfflineEdge(ctx context.Context, arg MarkRuntimesOfflineEdgeParams) ([]MarkRuntimesOfflineEdgeRow, error) {
+	rows, err := q.db.Query(ctx, markRuntimesOfflineEdge, arg.FenceSecs, arg.Ids, arg.SeenAts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkRuntimesOfflineEdgeRow{}
+	for rows.Next() {
+		var i MarkRuntimesOfflineEdgeRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,

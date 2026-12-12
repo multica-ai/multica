@@ -284,6 +284,68 @@ SET status = 'offline',
     updated_at = now()
 WHERE id = $1;
 
+-- name: MarkRuntimeOnlineEdge :one
+-- Online edge of Redis-authoritative liveness (MUL-10946): the runtime just
+-- (re)entered the Redis alive set at @seen_at (Redis clock). last_seen_at is
+-- the version: the write only lands when it is newer than the stored value,
+-- so a delayed sweeper offline write cannot overwrite a later revival and a
+-- revival cannot overwrite a later offline transition. Already-online rows are
+-- still stamped, which is what fences a delayed offline write. Reports whether
+-- the row exists (heartbeat for a deleted runtime), its status before the
+-- write, and whether the write applied.
+--
+-- prev locks the row so that, when a concurrent offline write or DELETE holds
+-- it, prev waits and reads the committed result instead of the statement
+-- snapshot; otherwise a lost edge would still report the row online and
+-- present. FOR NO KEY UPDATE is the lock the UPDATE takes anyway, so it does
+-- not block the FOR KEY SHARE that task enqueue takes (MUL-9501).
+WITH prev AS MATERIALIZED (
+    SELECT p.id, p.status FROM agent_runtime AS p WHERE p.id = @runtime_id::uuid
+    FOR NO KEY UPDATE
+), upd AS (
+    UPDATE agent_runtime AS r
+    SET status = 'online', last_seen_at = @seen_at::timestamptz, updated_at = now()
+    WHERE r.id = @runtime_id::uuid
+      AND (r.last_seen_at IS NULL OR r.last_seen_at < @seen_at::timestamptz)
+    RETURNING r.id
+)
+SELECT
+    EXISTS (SELECT 1 FROM prev) AS row_exists,
+    COALESCE((SELECT prev.status FROM prev), '')::text AS prev_status,
+    EXISTS (SELECT 1 FROM upd) AS applied;
+
+-- name: MarkRuntimesOfflineEdge :many
+-- Offline edge of Redis-authoritative liveness (MUL-10946): the sweeper
+-- removed these runtimes from the Redis alive set and passes the Redis time
+-- of each one's last heartbeat, which becomes last_seen_at so reconnect grace
+-- and GC count from the real last beat. The version check rejects the write
+-- when the row was stamped by a later online edge. A revival edge is at least
+-- one liveness TTL (90s) after the last beat, so @fence_secs (shorter than the
+-- TTL) only absorbs clock skew and the legacy flush, which stamps database
+-- time up to a batch tick after the beat.
+UPDATE agent_runtime AS r
+SET status = 'offline', last_seen_at = v.seen_at, updated_at = now()
+FROM (
+    SELECT (@ids::uuid[])[i] AS id, (@seen_ats::timestamptz[])[i] AS seen_at
+    FROM generate_subscripts(@ids::uuid[], 1) AS i
+) AS v
+WHERE r.id = v.id
+  AND r.status = 'online'
+  AND (
+    r.last_seen_at IS NULL
+    OR r.last_seen_at < v.seen_at + make_interval(secs => @fence_secs::double precision)
+  )
+RETURNING r.id, r.workspace_id, r.owner_id, r.daemon_id, r.provider;
+
+-- name: ListOnlineRuntimeIDs :many
+-- Liveness reconciliation: every runtime the database believes is online.
+SELECT id FROM agent_runtime WHERE status = 'online';
+
+-- name: FilterOnlineRuntimeIDs :many
+-- Liveness reconciliation: which of these runtimes the database believes are
+-- online. Missing (deleted) and offline ones are omitted.
+SELECT id FROM agent_runtime WHERE id = ANY(@ids::uuid[]) AND status = 'online';
+
 -- name: SelectStaleOnlineRuntimes :many
 -- Lists online runtimes whose last_seen_at exceeds the stale window. The
 -- sweeper uses this as a candidate set, then optionally filters via the
