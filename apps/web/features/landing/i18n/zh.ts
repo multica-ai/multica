@@ -12,12 +12,12 @@ export function createZhDict(): LandingDict {
       {
         question: "这和直接用编码智能体有什么区别？",
         answer:
-          "Antigravity、Claude Code、Codex 这类工具让个人写代码很快，但提示词、进度和上下文都锁在各自终端里，同事没法共用和交接。Multica 是面向研发团队的 Agent 工作台，把 31 款现有编码工具接入同一张共享任务看板，补齐多人协同、后台定时巡检、执行日志与人工验收，支持跑在自有机器或云端。",
+          "Antigravity、Claude Code、Codex 这类工具让个人写代码很快，但提示词、进度和上下文都锁在各自终端里，同事没法共用和交接。Multica 是面向研发团队的 Agent 工作台，把 32 款现有编码工具接入同一张共享任务看板，补齐多人协同、后台定时巡检、执行日志与人工验收，支持跑在自有机器或云端。",
       },
       {
         question: "Multica 支持哪些编码智能体？",
         answer:
-          "Multica 开箱即用支持 31 款 AI 编程工具：Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode。守护进程会自动检测本机已安装的 CLI 并为每款注册一个运行时。因为源码公开，你也可以自己添加后端。自托管部署还可以使用 Qoder PAT 和 Qoder Cloud Agents 中已有的智能体，将 Qoder Cloud Agents 配置为执行任务的托管远程运行时。",
+          "Multica 开箱即用支持 32 款 AI 编程工具：Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Doubao、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode。守护进程会自动检测本机已安装的 CLI 并为每款注册一个运行时。因为源码公开，你也可以自己添加后端。自托管部署还可以使用 Qoder PAT 和 Qoder Cloud Agents 中已有的智能体，将 Qoder Cloud Agents 配置为执行任务的托管远程运行时。",
       },
       {
         question: "需要自托管吗，还是有云版本？",
