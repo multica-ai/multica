@@ -33,6 +33,9 @@ type telegramChannel struct {
 	// stored (see ChannelDeps.AcceptsMedia). Without it media keeps getting
 	// the unsupported notice instead of a placeholder nothing stands behind.
 	acceptsMedia bool
+	// addressedAlbums holds, per group chat, the last album whose caption
+	// addressed the bot (see album.go). Only the polling loop touches it.
+	addressedAlbums map[int64]string
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -99,6 +102,7 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 			}
 			return fmt.Errorf("telegram: getUpdates: %w", err)
 		}
+		c.noteAddressedAlbums(updates)
 		for _, u := range updates {
 			if u.UpdateID >= offset {
 				offset = u.UpdateID + 1
@@ -126,6 +130,7 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 	if !ok {
 		return nil
 	}
+	c.addressAlbumItem(u.Message, &msg)
 	c.recordRecent(u.Message, msg)
 	if msg.Type != channel.MsgTypeText {
 		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
