@@ -533,6 +533,40 @@ func (q *Queries) ClearChannelInstallationBotScopedRows(ctx context.Context, ins
 	return i, err
 }
 
+const clearPreviousBotInboundDedup = `-- name: ClearPreviousBotInboundDedup :exec
+DELETE FROM channel_inbound_message_dedup AS dedup
+USING channel_installation AS installation
+WHERE dedup.installation_id = installation.id
+  AND installation.workspace_id = $1
+  AND installation.agent_id = $2
+  AND installation.channel_type = $3
+  AND installation.config ->> 'app_id' <> $4::text
+`
+
+type ClearPreviousBotInboundDedupParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	ChannelType string      `json:"channel_type"`
+	NewAppID    string      `json:"new_app_id"`
+}
+
+// Bot-swap cleanup for a platform whose message ids are numbered per bot
+// (Telegram private chats and basic groups). Connecting a different bot to an
+// agent keeps the installation row, so the previous bot's processed messages
+// would make the new bot's look like duplicates. Run it before the upsert: it
+// compares the stored app_id with the new one, and does nothing when the same
+// bot is connected again. User and chat bindings stay, because Telegram user
+// and chat ids are the same for every bot.
+func (q *Queries) ClearPreviousBotInboundDedup(ctx context.Context, arg ClearPreviousBotInboundDedupParams) error {
+	_, err := q.db.Exec(ctx, clearPreviousBotInboundDedup,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.ChannelType,
+		arg.NewAppID,
+	)
+	return err
+}
+
 const closeChannelReplyDeliveryTurn = `-- name: CloseChannelReplyDeliveryTurn :one
 INSERT INTO channel_reply_delivery (
     turn_id, task_id, attempt_depth, binding_id, installation_id, channel_type, chat_id,

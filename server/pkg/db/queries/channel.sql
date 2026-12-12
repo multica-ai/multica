@@ -308,6 +308,22 @@ SELECT
     (SELECT count(*) FROM cleared_task_deliveries)::bigint AS task_deliveries,
     (SELECT count(*) FROM cleared_outbound_messages)::bigint AS outbound_messages;
 
+-- name: ClearPreviousBotInboundDedup :exec
+-- Bot-swap cleanup for a platform whose message ids are numbered per bot
+-- (Telegram private chats and basic groups). Connecting a different bot to an
+-- agent keeps the installation row, so the previous bot's processed messages
+-- would make the new bot's look like duplicates. Run it before the upsert: it
+-- compares the stored app_id with the new one, and does nothing when the same
+-- bot is connected again. User and chat bindings stay, because Telegram user
+-- and chat ids are the same for every bot.
+DELETE FROM channel_inbound_message_dedup AS dedup
+USING channel_installation AS installation
+WHERE dedup.installation_id = installation.id
+  AND installation.workspace_id = @workspace_id
+  AND installation.agent_id = @agent_id
+  AND installation.channel_type = @channel_type
+  AND installation.config ->> 'app_id' <> @new_app_id::text;
+
 -- name: DeleteChannelInstallationsBySystemRuntimeAgents :exec
 -- Application-layer replacement for the (deliberately absent, MUL-3515 §4)
 -- workspace/agent ON DELETE CASCADE: on runtime teardown, before the system
