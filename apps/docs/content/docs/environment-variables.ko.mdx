@@ -147,6 +147,7 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `S3_BUCKET` | 비어 있음 | Bucket 이름. 전체 hostname을 입력하지 않음 |
+| `S3_KEY_PREFIX` | `""` | 모든 객체의 공통 접두사. 비어 있으면 버킷 루트 구조 유지 |
 | `S3_REGION` | `us-west-2` | Bucket region |
 | `AWS_ACCESS_KEY_ID` | SDK 기본 자격 증명 chain | 정적 access key |
 | `AWS_SECRET_ACCESS_KEY` | SDK 기본 자격 증명 chain | 정적 secret key |
@@ -158,6 +159,23 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 `AWS_ENDPOINT_URL`이 Google Cloud Storage를 가리키면 `Accept-Encoding`이 요청 서명에서 자동으로 제외됩니다.
 
 내부 네트워크의 MinIO처럼 브라우저에서 endpoint에 직접 접근할 수 없다면 `ATTACHMENT_DOWNLOAD_MODE=proxy`를 사용하세요.
+
+### 공유 버킷 접두사
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+앞뒤 슬래시를 정규화하며 중첩 접두사도 지원합니다. S3 업로드, 읽기, 미리보기, 서명 URL 및 워크스페이스 정리는 모두 이 범위에서 수행됩니다. 로컬 저장소에는 영향이 없습니다. 이 접두사로 제한된 자격 증명을 사용하고 내부 endpoint에서는 `ATTACHMENT_DOWNLOAD_MODE=proxy`를 유지하세요.
+
+객체 키는 접두사를 그대로 유지하고 URL에서는 예약 문자를 퍼센트 인코딩합니다. 접두사에 단독 `.` 또는 `..` 경로 요소가 있으면 API가 시작되지 않습니다.
+
+1. 설정을 바꾸기 전에 모든 Multica API 복제본과 worker를 중지한 뒤 데이터베이스와 객체를 백업합니다.
+2. 상대 키를 유지하여 기존 Multica 객체를 복사합니다. `workspaces/<id>/file`은 `multica-platform/workspaces/<id>/file`이 됩니다. 마이그레이션에는 이전 키를 읽을 수 있는 권한이 필요합니다.
+3. 정확한 이전 URL과 새 URL 대응표로 첨부·썸네일·아바타 메타데이터 및 본문과 기록의 직접 저장소 링크를 갱신합니다. 첨부 ID, `/api/attachments/...` 링크, 논리적 `storage_key` / `pending_object_keys` 값은 유지합니다. 객체나 참조를 자동으로 이전하지 않습니다.
+4. 접두사를 활성화하고 재시작한 뒤 업로드, 아바타, 미리보기, 다운로드를 확인합니다. 임시 워크스페이스에서 정리를 시험하고 다른 범위가 유지되는지 확인합니다. 검증이 끝날 때까지 이전 객체와 백업을 보관합니다. 참조 이전 전에 활성화하면 기존 객체에 접근할 수 없습니다.
 
 ### 로컬 디스크
 

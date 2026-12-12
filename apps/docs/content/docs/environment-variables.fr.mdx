@@ -147,6 +147,7 @@ Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.
 | Variable | Valeur par défaut | Description |
 |---|---|---|
 | `S3_BUCKET` | vide | Nom du bucket ; n'utilisez pas le nom d'hôte complet |
+| `S3_KEY_PREFIX` | `""` | Préfixe de tous les objets ; vide conserve les clés à la racine du bucket |
 | `S3_REGION` | `us-west-2` | Région où se trouve le bucket |
 | `AWS_ACCESS_KEY_ID` | chaîne d'identifiants par défaut du SDK | Clé d'accès statique |
 | `AWS_SECRET_ACCESS_KEY` | chaîne d'identifiants par défaut du SDK | Clé secrète statique |
@@ -158,6 +159,23 @@ Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.
 Lorsque `AWS_ENDPOINT_URL` pointe vers Google Cloud Storage, `Accept-Encoding` est automatiquement exclu de la signature des requêtes.
 
 Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un MinIO interne, par exemple — n'est pas accessible depuis le navigateur.
+
+### Préfixe dans un bucket partagé
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+Les barres initiales et finales sont normalisées ; les préfixes imbriqués sont acceptés. Envois S3, lectures, aperçus, URL signées et nettoyage des espaces restent dans ce préfixe. Le stockage local ne change pas. Limitez les droits à ce préfixe ; gardez `ATTACHMENT_DOWNLOAD_MODE=proxy` pour un endpoint interne.
+
+Les clés conservent le préfixe littéral ; les caractères réservés sont encodés dans les URL. Un segment `.` ou `..` dans le préfixe bloque le démarrage de l’API.
+
+1. Arrêtez toutes les instances API et tous les workers Multica, puis sauvegardez la base et les objets avant de modifier ce réglage.
+2. Copiez tous les objets Multica sous le préfixe en conservant leur clé relative : `workspaces/<id>/file` devient `multica-platform/workspaces/<id>/file`. La migration nécessite des droits de lecture sur les anciennes clés.
+3. Réécrivez les URL persistées avec une correspondance exacte ancienne URL → nouvelle URL : métadonnées des fichiers, miniatures et avatars, liens directs dans le contenu et son historique. Conservez les ID, les liens `/api/attachments/...` et les valeurs logiques `storage_key` / `pending_object_keys`. Aucun objet ni lien n’est migré automatiquement.
+4. Activez le préfixe, redémarrez et vérifiez envois, avatars, aperçus et téléchargements. Testez le nettoyage sur un espace jetable sans toucher aux autres préfixes. Gardez les anciens objets et la sauvegarde jusqu’à validation. Activer le préfixe avant de migrer les références rend les objets existants inaccessibles.
 
 ### Disque local
 

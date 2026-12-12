@@ -34,6 +34,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/scheduler"
 	"github.com/multica-ai/multica/server/internal/selfhosttelemetry"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/storage"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/llm"
@@ -325,6 +326,12 @@ func newMainHTTPServer(addr string, handler http.Handler) *http.Server {
 
 func main() {
 	logger.Init()
+	if os.Getenv("S3_BUCKET") != "" {
+		if err := storage.ValidateS3KeyPrefix(os.Getenv("S3_KEY_PREFIX")); err != nil {
+			slog.Error("refusing to start", "error", err)
+			os.Exit(1)
+		}
+	}
 	if res, err := processhardening.Apply(os.Getenv); err != nil {
 		slog.Error("refusing to start: " + err.Error() + "; set " + processhardening.EnvAllowDump + "=true to skip")
 		os.Exit(1)

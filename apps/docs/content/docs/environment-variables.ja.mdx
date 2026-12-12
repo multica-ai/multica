@@ -147,6 +147,7 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | 変数 | デフォルト | 説明 |
 |---|---|---|
 | `S3_BUCKET` | 空 | バケット名。完全な hostname は指定しないでください |
+| `S3_KEY_PREFIX` | `""` | 全オブジェクトの共通プレフィックス。空ならバケット直下の構成を維持 |
 | `S3_REGION` | `us-west-2` | バケットのあるリージョン |
 | `AWS_ACCESS_KEY_ID` | SDK デフォルトの資格情報チェーン | 静的な access key |
 | `AWS_SECRET_ACCESS_KEY` | SDK デフォルトの資格情報チェーン | 静的な secret key |
@@ -158,6 +159,23 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 `AWS_ENDPOINT_URL` が Google Cloud Storage を指す場合、`Accept-Encoding` はリクエスト署名から自動的に除外されます。
 
 内部ネットワークの MinIO など、ブラウザから endpoint に直接到達できない場合は `ATTACHMENT_DOWNLOAD_MODE=proxy` を使ってください。
+
+### 共有バケットのプレフィックス
+
+```dotenv
+S3_BUCKET=shared-services
+S3_KEY_PREFIX=multica-platform/
+ATTACHMENT_DOWNLOAD_MODE=proxy
+```
+
+先頭と末尾のスラッシュを正規化し、階層化したプレフィックスも使用できます。S3 のアップロード、読み取り、プレビュー、署名付き URL、ワークスペース削除はすべてこの範囲内で行います。ローカル保存には影響しません。この範囲だけを許可する認証情報を使用し、内部 endpoint では `ATTACHMENT_DOWNLOAD_MODE=proxy` を維持してください。
+
+オブジェクトキーはプレフィックスをそのまま保持し、URL では予約文字をパーセントエンコードします。プレフィックスに単独の `.` または `..` パス要素があると API の起動を停止します。
+
+1. 設定変更前に Multica の全 API レプリカとワーカーを停止し、その後データベースとオブジェクトをバックアップします。
+2. 相対キーを維持して全 Multica オブジェクトをコピーします。`workspaces/<id>/file` は `multica-platform/workspaces/<id>/file` になります。移行時には旧キーを読める認証情報が必要です。
+3. 旧 URL と新 URL の正確な対応表で、添付・サムネイル・アバターのメタデータ、および本文や履歴にある直接リンクを書き換えます。添付 ID、`/api/attachments/...` リンク、論理的な `storage_key` / `pending_object_keys` 値は変更しません。オブジェクトや参照の自動移行はありません。
+4. プレフィックスを有効にして再起動し、アップロード、アバター、プレビュー、ダウンロードを確認します。使い捨てワークスペースで削除を試し、他の範囲が残ることを確認します。検証完了まで旧オブジェクトとバックアップを保管します。参照の移行前に有効にすると既存オブジェクトへアクセスできなくなります。
 
 ### ローカルディスク
 
