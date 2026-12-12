@@ -140,6 +140,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"824_recent_agent_selection_key_index":                      "idx_recent_agent_selection_workspace_user",
+	"820_agent_user_runtime_config_user_idx":                    "idx_agent_user_runtime_config_user",
 	"815_lark_app_connection_owner_ws_idx":                      "uq_lark_app_connection_owner_ws",
 	"813_mcp_call_log_user_idx":                                 "idx_mcp_call_log_user",
 	"812_mcp_oauth_grant_user_id_idx":                           "idx_mcp_oauth_grant_user_id",

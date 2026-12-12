@@ -1,5 +1,6 @@
 "use client";
 
+import { useCommentRuntimeOriginator } from "./comment-runtime-originator";
 import { composeAnnotatedReply, EMPTY_REPLY_ANNOTATIONS, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
 import { annotationsWithPending, type AnnotationComposerSlot } from "./annotation-composer";
 import { ReplyAnnotations } from "./reply-annotations";
@@ -62,6 +63,7 @@ interface ReplyInputProps {
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
     attachments?: Attachment[],
+    ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
   ) => Promise<string | boolean>;
   /** Called after the server accepts the reply and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
@@ -112,6 +114,7 @@ function ReplyInput({
   const { t: tEditor } = useT("editor");
   const sendShortcut = useShortcut("send");
   const placeholderText = placeholder ?? t(($) => $.reply.placeholder);
+  const runtimeOriginator = useCommentRuntimeOriginator(draftKey);
   const editorRef = useRef<ContentEditorRef>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   // See CommentInput — replying mid-upload posts without the file.
@@ -268,6 +271,7 @@ function ReplyInput({
       const pendingBefore = optimistic
         ? usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId
         : undefined;
+      const runtimeArgs = runtimeOriginator.requestArgs(content);
       const request =
         optimistic && activeAttachments.length > 0
           ? onSubmit(
@@ -276,13 +280,23 @@ function ReplyInput({
               suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
               activeAttachments,
+              ...runtimeArgs,
             )
-          : onSubmit(
-              content,
-              activeIds.length > 0 ? activeIds : undefined,
-              suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
-              steerTaskIds.length > 0 ? steerTaskIds : undefined,
-            );
+          : runtimeArgs.length > 0
+            ? onSubmit(
+                content,
+                activeIds.length > 0 ? activeIds : undefined,
+                suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+                steerTaskIds.length > 0 ? steerTaskIds : undefined,
+                undefined,
+                ...runtimeArgs,
+              )
+            : onSubmit(
+                content,
+                activeIds.length > 0 ? activeIds : undefined,
+                suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
+                steerTaskIds.length > 0 ? steerTaskIds : undefined,
+              );
       if (optimistic) {
         const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
         const enqueuedPending = pendingAfter !== undefined && pendingAfter !== pendingBefore;
@@ -312,6 +326,7 @@ function ReplyInput({
       });
     },
     onAccepted: () => {
+      runtimeOriginator.clear();
       // Success may only consume the entry it submitted — see CommentInput.
       if (draftKey) {
         const lateMd = editorRef.current?.flushPendingUpdate?.();
@@ -401,6 +416,7 @@ function ReplyInput({
             onReady={lazy.onReady}
             placeholder={placeholderText}
             onUpdate={(md) => {
+            runtimeOriginator.prune(md);
               setContent(md);
               setIsEmpty(!md.trim());
               // setDraft keeps any pending attachments and drops the entry only
@@ -412,6 +428,8 @@ function ReplyInput({
             onUploadingChange={uploadGate.onUploadingChange}
             debounceMs={100}
             currentIssueId={issueId}
+            enableRuntimeAgentMentions
+          onMentionSelect={runtimeOriginator.select}
             attachments={pendingAttachments}
             enableSlashCommands
             slashCommandMode="command"

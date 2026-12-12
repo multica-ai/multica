@@ -18,8 +18,8 @@ export const workspaceKeys = {
   // Per-squad member status. Lives under the workspace key tree so
   // workspace switches naturally drop the cache, and so a broad
   // `["workspaces", wsId, "squads"]` invalidation covers it.
-  squadMemberStatus: (wsId: string, squadId: string) =>
-    ["workspaces", wsId, "squads", squadId, "members-status"] as const,
+  squadMemberStatus: (wsId: string, squadId: string, userId: string) =>
+    ["workspaces", wsId, "squads", squadId, "members-status", userId] as const,
   squadBriefs: (wsId: string, squadId: string) =>
     ["workspaces", wsId, "squads", squadId, "briefs"] as const,
   skills: (wsId: string) => ["workspaces", wsId, "skills"] as const,
@@ -124,12 +124,15 @@ export function involvedSquadIdsOptions(wsId: string) {
 // agent / runtime invalidation wired in use-realtime-sync (which broadly
 // invalidates `["workspaces", wsId, "squads"]`); the staleTime is a
 // tab-focus safety net.
-export function squadMemberStatusOptions(wsId: string, squadId: string) {
+export function squadMemberStatusOptions(wsId: string, squadId: string, userId: string) {
   return queryOptions({
-    queryKey: workspaceKeys.squadMemberStatus(wsId, squadId),
+    queryKey: workspaceKeys.squadMemberStatus(wsId, squadId, userId),
     queryFn: () => api.getSquadMemberStatus(squadId),
-    enabled: !!wsId && !!squadId,
+    enabled: !!wsId && !!squadId && !!userId,
     staleTime: 30 * 1000,
+    // Personal configuration can change without a workspace broadcast, and
+    // unstable heartbeats age offline even when no new event arrives.
+    refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });
 }
