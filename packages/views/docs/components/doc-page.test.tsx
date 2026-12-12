@@ -15,7 +15,9 @@ import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, live, collabState } = vi.hoisted(() => ({
+const { apiMock, live, collabState, editorProps, toastError } = vi.hoisted(() => ({
+  editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
+  toastError: vi.fn(),
   apiMock: {
     getDoc: vi.fn(), listDocTree: vi.fn(),
     listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
@@ -49,10 +51,23 @@ vi.mock("../../navigation", () => ({
     <a href={href} className={className}>{children}</a>
   ),
 }));
+vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock("../../editor", () => ({
-  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (value: string) => void }) => (
-    <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
-  ),
+  ContentEditor: ({ value, onUpdate, selectionAction }: {
+    value: string;
+    onUpdate: (value: string) => void;
+    selectionAction?: { onSelect: () => boolean | void };
+  }) => {
+    editorProps.selectionAction = selectionAction;
+    return (
+      <>
+        <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
+        <div className="ProseMirror" contentEditable suppressContentEditableWarning data-testid="prose">
+          <p>{value}</p>
+        </div>
+      </>
+    );
+  },
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="readonly">{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
@@ -111,6 +126,27 @@ function mount(content: string, children = <DocPage docId={doc.id} />) {
     </QueryClientProvider>,
   );
 }
+
+it("refuses to start a discussion on a selection longer than the server accepts", async () => {
+  collabState.value = { mode: "solo" };
+  mount(`Steps ${"x".repeat(4100)}`);
+  const paragraph = (await screen.findByTestId("prose")).querySelector("p")!;
+  const select = (length: number) => {
+    const range = document.createRange();
+    range.setStart(paragraph.firstChild!, 0);
+    range.setEnd(paragraph.firstChild!, length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    return editorProps.selectionAction!.onSelect();
+  };
+
+  expect(select(4001)).toBe(false);
+  expect(toastError).toHaveBeenCalledWith("Select up to 4000 characters at a time.");
+
+  toastError.mockClear();
+  expect(select(4000)).toBe(true);
+  expect(toastError).not.toHaveBeenCalled();
+});
 
 it("shows the doc readonly until its editor does", async () => {
   mount("Steps");

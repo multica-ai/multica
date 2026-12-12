@@ -117,7 +117,8 @@
     "errors": {
       "save": "評論送出失敗",
       "delete": "評論刪除失敗",
-      "resolve": "無法更新評論"
+      "resolve": "無法更新評論",
+      "quote_limit": "每次最多選擇 {{count}} 個字元。"
     },
     "run_waiting_retry": "等待重試"
   },

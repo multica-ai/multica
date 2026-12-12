@@ -118,7 +118,8 @@
     "errors": {
       "save": "Could not post the comment",
       "delete": "Could not delete the comment",
-      "resolve": "Could not update the comment"
+      "resolve": "Could not update the comment",
+      "quote_limit": "Select up to {{count}} characters at a time."
     },
     "run_waiting_retry": "Waiting to retry"
   },
