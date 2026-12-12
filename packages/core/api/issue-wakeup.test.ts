@@ -241,6 +241,38 @@ it("reads conditions, caps and pauses, and drops shapes it does not know", async
   expect(blocked!.condition).toEqual({ type: "other_issue", issue_id: "y", state: "blocked", identifier: "MUL-3" });
 });
 
+it("reads who turned a rule off, accepting older rows and unknown reasons", async () => {
+  const base = {
+    id: "w", issue_id: "i", agent_id: "a", agent_name: "Emacs", instruction: "go", kind: "at", mode: "once",
+    event_types: [], filter_agent_id: null, filter_task_id: null, interval_seconds: null,
+    cron_expression: null, timezone: "UTC", next_fire_at: null, enabled: false, disabled_at: "2026-12-03T20:05:29Z",
+    last_task_id: null, last_error: null,
+  };
+  const rows = [
+    { ...base, disabled_reason: "manual", disabled_by: "u", disabled_by_name: "Jiayuan",
+      disabled_by_task_id: "t", disabled_by_agent_id: "a", disabled_by_agent_name: "Emacs" },
+    { ...base, id: "w2", disabled_reason: "archived_by_robot", disabled_by: null },
+    { ...base, id: "w3" },
+  ];
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(rows))));
+  const [manual, unknown, legacy] = await client.listIssueWakeups("i");
+  expect(manual).toMatchObject({ disabled_reason: "manual", disabled_by_name: "Jiayuan", disabled_by_task_id: "t", disabled_by_agent_name: "Emacs" });
+  expect(unknown!.disabled_reason).toBeNull();
+  expect(legacy!.disabled_reason).toBeUndefined();
+  expect(legacy!.disabled_at).toBe(base.disabled_at);
+});
+
+it("rejects a malformed turn-off actor instead of guessing it", async () => {
+  const row = {
+    id: "w", issue_id: "i", agent_id: "a", agent_name: "Emacs", instruction: "go", kind: "at", mode: "once",
+    event_types: [], filter_agent_id: null, filter_task_id: null, interval_seconds: null,
+    cron_expression: null, timezone: "UTC", next_fire_at: null, enabled: false, disabled_at: "2026-12-03T20:05:29Z",
+    last_task_id: null, last_error: null, disabled_reason: "manual", disabled_by_name: 42,
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify([row]))));
+  await expect(client.listIssueWakeups("i")).rejects.toThrow("Could not load wakeups");
+});
+
 it("reads system rule rows in the workspace list", async () => {
   const page = {
     items: [{

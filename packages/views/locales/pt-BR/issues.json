@@ -1487,6 +1487,12 @@
     "expiry_title": "Termina",
     "expiry_at": "{{time}}",
     "expiry_timed_out": "Tempo esgotado às {{time}}",
+    "disabled_by_member": "Desativada por {{name}} às {{time}}",
+    "disabled_by_agent": "Desativada por {{agent}} em nome de {{name}} às {{time}}",
+    "disabled_agent_unknown": "um agente",
+    "disabled_issue_closed": "Desativada quando a tarefa terminou às {{time}}",
+    "disabled_creator_left": "Desativada quando quem a criou saiu do espaço de trabalho às {{time}}",
+    "disabled_access_lost": "Desativada às {{time}}: quem a criou não pode mais executar este agente aqui",
     "timeout_then_wake": "Depois, acionar {{agent}} para lidar com isso",
     "timeout_then_end": "Depois, encerrar sem executar",
     "create": {

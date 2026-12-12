@@ -1487,6 +1487,12 @@
     "expiry_title": "Fin",
     "expiry_at": "{{time}}",
     "expiry_timed_out": "Expirée le {{time}}",
+    "disabled_by_member": "Désactivée par {{name}} le {{time}}",
+    "disabled_by_agent": "Désactivée par {{agent}} pour {{name}} le {{time}}",
+    "disabled_agent_unknown": "un agent",
+    "disabled_issue_closed": "Désactivée à la fin de la tâche le {{time}}",
+    "disabled_creator_left": "Désactivée au départ de son créateur de l'espace de travail le {{time}}",
+    "disabled_access_lost": "Désactivée le {{time}} : son créateur ne peut plus lancer cet agent ici",
     "timeout_then_wake": "Puis réveiller {{agent}} pour s’en occuper",
     "timeout_then_end": "Puis terminer sans exécution",
     "create": {

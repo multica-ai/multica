@@ -66,10 +66,10 @@ func TestIssueWakeupAPIAndTrustedOrigin(t *testing.T) {
 		t.Fatalf("borrowed runtime owner permission: %d %s", rec.Code, rec.Body.String())
 	}
 	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
-	if _, err := svc.Disable(context.Background(), parseUUID(issue), result.ID, parseUUID(outsider)); err != service.ErrWakeupForbidden {
+	if _, err := svc.Disable(context.Background(), parseUUID(issue), result.ID, parseUUID(outsider), pgtype.UUID{}); err != service.ErrWakeupForbidden {
 		t.Fatalf("other member disabled: %v", err)
 	}
-	if _, err := svc.Disable(context.Background(), parseUUID(issue), result.ID, parseUUID(testUserID)); err != nil {
+	if _, err := svc.Disable(context.Background(), parseUUID(issue), result.ID, parseUUID(testUserID), pgtype.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -222,7 +222,7 @@ func TestWorkspaceWakeupSummariesScopeAndBounds(t *testing.T) {
 	if got := read(req, 200); len(got) != 0 {
 		t.Fatal("cross-workspace summary exposed")
 	}
-	if _, err := svc.Disable(context.Background(), parseUUID(issue), first.ID, parseUUID(testUserID)); err != nil {
+	if _, err := svc.Disable(context.Background(), parseUUID(issue), first.ID, parseUUID(testUserID), pgtype.UUID{}); err != nil {
 		t.Fatal(err)
 	}
 	rows = read(newRequest("GET", "/", nil), 200)
@@ -399,5 +399,48 @@ func TestIssueWakeupInstructionAPI(t *testing.T) {
 	} {
 		req := withURLParams(newRequest("PATCH", "/", tc.body), "id", issue, "wakeupID", tc.id)
 		testutil.Call(t, testHandler.EditIssueWakeupInstruction, req).Want(tc.want)
+	}
+}
+
+// An agent run that turns off a wakeup on another issue is named on the rule
+// (#12137); a task header the request cannot vouch for is not.
+func TestDisableIssueWakeupRecordsAgentRun(t *testing.T) {
+	issue := dbfx.Issue(t, "wake disable target")
+	other := dbfx.Issue(t, "wake disable batch")
+	agent := dbfx.Agent(t, "wake disable actor", testRuntimeID)
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN(SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	run := dbfx.Task(t, agent, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": other, "status": "running", "started_at": testutil.Raw("now()"), "originator_user_id": testUserID, "accountable_user_id": testUserID})
+	for _, trusted := range []bool{false, true} {
+		w, err := svc.Create(context.Background(), parseUUID(issue), parseUUID(testUserID), pgtype.UUID{}, service.WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 600, Instruction: "check"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := withURLParams(newRequest("POST", "/", map[string]any{}), "id", issue, "wakeupID", uuidToString(w.ID))
+		req.Header.Set("X-Task-ID", run)
+		if trusted {
+			req.Header.Set("X-Agent-ID", agent)
+			req.Header.Set("X-Actor-Source", "task_token")
+		}
+		rec := httptest.NewRecorder()
+		testHandler.DisableIssueWakeup(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("disable %d: %s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			DisabledReason   *string `json:"disabled_reason"`
+			DisabledBy       *string `json:"disabled_by"`
+			DisabledByTaskID *string `json:"disabled_by_task_id"`
+		}
+		if err = json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.DisabledReason == nil || *out.DisabledReason != "manual" || out.DisabledBy == nil || *out.DisabledBy != testUserID {
+			t.Fatalf("disabled record = %s", rec.Body.String())
+		}
+		if gotRun := out.DisabledByTaskID != nil && *out.DisabledByTaskID == run; gotRun != trusted {
+			t.Fatalf("trusted=%t recorded run %v", trusted, out.DisabledByTaskID)
+		}
 	}
 }

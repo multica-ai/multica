@@ -1428,6 +1428,12 @@
     "expiry_title": "有效期",
     "expiry_at": "{{time}} 结束",
     "expiry_timed_out": "已于 {{time}} 超时",
+    "disabled_by_member": "由 {{name}} 于 {{time}} 关闭",
+    "disabled_by_agent": "由 {{agent}}（代表 {{name}}）于 {{time}} 关闭",
+    "disabled_agent_unknown": "智能体",
+    "disabled_issue_closed": "任务结束，已于 {{time}} 关闭",
+    "disabled_creator_left": "创建者离开工作区，已于 {{time}} 关闭",
+    "disabled_access_lost": "创建者已无权在此运行该智能体，已于 {{time}} 关闭",
     "timeout_then_wake": "超时后唤醒 {{agent}} 处理",
     "timeout_then_end": "超时后直接结束",
     "create": {

@@ -1428,6 +1428,12 @@
     "expiry_title": "期限",
     "expiry_at": "{{time}} に終了",
     "expiry_timed_out": "{{time}} にタイムアウト",
+    "disabled_by_member": "{{name}} が {{time}} にオフにしました",
+    "disabled_by_agent": "{{agent}}（{{name}} の代理）が {{time}} にオフにしました",
+    "disabled_agent_unknown": "エージェント",
+    "disabled_issue_closed": "タスク終了により {{time}} にオフ",
+    "disabled_creator_left": "作成者がワークスペースを離れたため {{time}} にオフ",
+    "disabled_access_lost": "作成者がここでこのエージェントを実行できなくなったため {{time}} にオフ",
     "timeout_then_wake": "期限後に {{agent}} を起こして対応",
     "timeout_then_end": "期限後はそのまま終了",
     "create": {

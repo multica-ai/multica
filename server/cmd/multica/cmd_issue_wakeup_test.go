@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -227,5 +228,33 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 	}
 	if err := run("checkin", issue, "w1"); err == nil {
 		t.Error("check-in without a note accepted")
+	}
+}
+
+func TestIssueWakeupListShowsWhoTurnedRulesOff(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const issue = "a57c0511-1ebc-471d-a314-438ca16cc75d"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"id": "w1", "kind": "at", "mode": "once", "enabled": false, "disabled_reason": "manual",
+				"disabled_by_name": "Jiayuan", "disabled_by_task_id": "run-1", "disabled_by_agent_name": "Emacs"},
+			{"id": "w2", "kind": "at", "mode": "once", "enabled": false, "disabled_reason": "issue_closed"},
+			{"id": "w3", "kind": "at", "mode": "once", "enabled": true},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	cmd := newIssueWakeupCommand()
+	cmd.SetArgs([]string{"list", issue, "--output", "table"})
+	out, err := captureStdout(t, cmd.Execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"DISABLED", "manual: Emacs for Jiayuan (run run-1)", "issue_closed"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("table missing %q:\n%s", want, out)
+		}
 	}
 }

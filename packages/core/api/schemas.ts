@@ -5194,6 +5194,12 @@ export const IssueWakeupSchema = z.object({
   condition: WakeupConditionSchema.nullish().catch(null),
   max_fires: z.number().int().nullish(), fire_count: z.number().int().nonnegative().optional().catch(undefined),
   paused_reason: z.enum(["max_fires", "loop", "rate"]).nullish().catch(null),
+  // Who turned the rule off and why. Older servers omit these; a newer reason
+  // reads as unknown rather than failing the list.
+  disabled_reason: z.enum(["manual", "issue_closed", "creator_left", "platform_stopped", "access_lost"]).nullish().catch(null),
+  disabled_by: z.string().nullish(), disabled_by_task_id: z.string().nullish(),
+  disabled_by_name: z.string().nullish(),
+  disabled_by_agent_id: z.string().nullish(), disabled_by_agent_name: z.string().nullish(),
 });
 
 export const SystemWakeupSchema = z.object({
