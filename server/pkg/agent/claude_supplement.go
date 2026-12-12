@@ -272,6 +272,27 @@ func claudeEmptyHookReply(requestID string) func(io.Writer) error {
 	return func(w io.Writer) error { return writeClaudeFrame(w, frame) }
 }
 
+// claudeBlockOrphanPromptReply rejects a UserPromptSubmit callback that
+// arrived after the task's turn ended. "decision":"block" makes the CLI drop
+// the prompt AT ONCE (promptKept=false) instead of waiting out its callback
+// timeout — the 30-second hangs observed in production ("UserPromptSubmit
+// hook callback timed out") happened because a parked process had nobody to
+// answer this request.
+func claudeBlockOrphanPromptReply(requestID string) func(io.Writer) error {
+	frame := map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": requestID,
+			"response": map[string]any{
+				"decision": "block",
+				"reason":   "the Multica task has already finished; this input arrived after the turn ended and was dropped",
+			},
+		},
+	}
+	return func(w io.Writer) error { return writeClaudeFrame(w, frame) }
+}
+
 // prepareHook claims pending input synchronously, but leaves pipe I/O to the
 // caller's writer goroutine so stdout can keep draining under backpressure.
 func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Writer) error, bool) {
