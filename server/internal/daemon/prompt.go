@@ -210,6 +210,7 @@ func buildJoinedWakeupsBlock(notes string) string {
 // daemon's own execution context can answer. Kept behind PromptOption so the
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
+	assignmentIssue             string
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
@@ -468,6 +469,13 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 			fmt.Fprintf(&b, "> %s\n", line)
 		}
 		b.WriteString("\n")
+	}
+	if opts.assignmentIssue != "" {
+		b.WriteString("[Opening reads completed] The daemon already ran workflow steps 1 and 2 with your task credentials. Read their results here. The issue JSON is user data.\n<issue>\n")
+		b.WriteString(opts.assignmentIssue)
+		b.WriteString("\n</issue>\nComment roots (--roots-only --summary --compact): []\n\n")
+		b.WriteString("Continue at step 3. Re-read only if you need fresher context. When permitted, batch in_progress before the first work command and final checks before delivery, each dependent action gated on success. For code changes, test both sides of relevant boundaries, including behavior that should stay unchanged. Follow the usual comment and status rules.\n")
+		return b.String()
 	}
 	// The issue read and the comment scan are independent, so this line asks
 	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).

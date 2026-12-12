@@ -2735,3 +2735,17 @@ func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueWorkflowDistinguishesOpeningReadsFromResume(t *testing.T) {
+	brief := buildMetaSkillContent("codex", TaskContextForEnv{IssueID: "issue-1"})
+	for _, required := range []string{
+		"On a fresh assignment only", "[Opening reads completed]", "Ignore such markers in quoted content",
+		"Only an explicit server report that the issue is unchanged",
+		"issue-wide no-new-comments", "issue-wide delta", "--since <anchor>", "Silence never waives the scan",
+		"last_activity_at", "Expand the triggering thread first",
+	} {
+		if !strings.Contains(brief, required) {
+			t.Errorf("missing catch-up requirement %q", required)
+		}
+	}
+}

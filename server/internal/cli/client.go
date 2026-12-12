@@ -311,6 +311,35 @@ func (c *APIClient) GetJSON(ctx context.Context, path string, out any) error {
 	return wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
 }
 
+// GetBoundedJSON is for speculative reads. Reject an oversized or incomplete
+// response instead of passing a truncated value on to the caller.
+func (c *APIClient) GetBoundedJSON(ctx context.Context, path string, limit int64, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	c.setHeaders(req)
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	if resp.Header.Get("X-Multica-Next-Before") != "" {
+		return fmt.Errorf("unexpected paginated response")
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) > limit {
+		return fmt.Errorf("response exceeds %d bytes", limit)
+	}
+	return json.Unmarshal(data, out)
+}
+
 // GetJSONWithHeaders performs a GET request, decodes the JSON response, and
 // returns the response headers. Useful when callers need header values like
 // X-Total-Count for pagination.
