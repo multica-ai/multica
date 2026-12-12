@@ -57,7 +57,7 @@ func boundedPreview(body string) string {
 		return body
 	}
 	limit := quotePreviewByteBudget - len(suffix)
-	for !utf8.RuneStart(body[limit]) {
+	for limit > 0 && !utf8.RuneStart(body[limit]) {
 		limit--
 	}
 	// A partial web address can link to a different resource. Omit a URL that
@@ -170,8 +170,13 @@ func chunkMarkdownWithFirstBudget(body string, firstBudget, laterBudget int) []s
 	}
 
 	for _, line := range splitKeepNewline(body) {
-		// A single oversized line cannot fit a chunk; hard-split it.
-		if len(line) > contentByteBudget {
+		// A single oversized line cannot fit a chunk; hard-split it. When a code
+		// fence is open, a reopened chunk must also carry fenceInfo + "\n".
+		maxLineBytes := contentByteBudget
+		if fenceOpen {
+			maxLineBytes -= len(fenceInfo) + len("\n")
+		}
+		if len(line) > maxLineBytes {
 			flush(true)
 			quotePrefix := ""
 			if !fenceOpen && strings.HasPrefix(line, "> ") {
@@ -191,6 +196,9 @@ func chunkMarkdownWithFirstBudget(body string, firstBudget, laterBudget int) []s
 				if cut < len(line) {
 					for cut > 0 && !utf8.RuneStart(line[cut]) {
 						cut--
+					}
+					if cut == 0 {
+						cut = min(len(line), pieceBudget)
 					}
 				}
 				piece := line[:cut]
