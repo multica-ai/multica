@@ -127,6 +127,7 @@
   "scripts": [
     ".goreleaser.yml",
     ".github/workflows/release.yml",
+    ".github/workflows/candidate-release.yml",
     ".github/workflows/promote-release.yml",
     "scripts/promote-release.mjs",
     "scripts/promote-release.test.mjs",

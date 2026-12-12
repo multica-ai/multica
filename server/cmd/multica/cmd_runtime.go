@@ -101,7 +101,8 @@ func init() {
 	runtimeActivityCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// runtime update
-	runtimeUpdateCmd.Flags().String("target-version", "", "Target version to update to (required)")
+	runtimeUpdateCmd.Flags().String("target-version", "", "Target version to update to (required unless --channel is given)")
+	runtimeUpdateCmd.Flags().String("channel", string(cli.ReleaseChannelStable), "Release channel to install: stable (published release) or candidate (latest pre-release build)")
 	runtimeUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 	runtimeUpdateCmd.Flags().Bool("wait", false, "Wait for update to complete (poll until done)")
 
@@ -373,8 +374,21 @@ func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	targetVersion, _ := cmd.Flags().GetString("target-version")
-	if targetVersion == "" {
-		return fmt.Errorf("--target-version is required")
+	channelName, _ := cmd.Flags().GetString("channel")
+	channel, err := cli.ParseReleaseChannel(channelName)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(targetVersion) == "" {
+		if !cmd.Flags().Changed("channel") {
+			return fmt.Errorf("--target-version is required (or pass --channel to install the latest build of a channel)")
+		}
+		// The channel names the published build, so the request carries the
+		// resolved version rather than the channel name.
+		targetVersion, err = cli.ResolveUpdateTarget(channel, "")
+		if err != nil {
+			return fmt.Errorf("resolve %s release: %w", channel, err)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(150*time.Second))

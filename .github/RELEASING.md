@@ -49,6 +49,32 @@ unresolved reachable vulnerability.
 Every Go binary retains its compiler version in the standard Go build metadata;
 use `go version -m <binary>` when auditing a downloaded release artifact.
 
+## Candidate release
+
+A candidate is a pre-release build of the CLI published for the candidate
+channel, so a fix can be exercised on a real machine before it ships in a
+stable release. The Candidate release workflow
+(`.github/workflows/candidate-release.yml`) is the only entry point that
+publishes one:
+
+```bash
+gh workflow run candidate-release.yml --repo multica-ai/multica --ref main -f version=0.14.3
+```
+
+The workflow runs the Go tests and `govulncheck`, builds the CLI archives with
+GoReleaser, and publishes a GitHub **pre-release** tagged
+`v<version>-candidate.<run number>`. It never publishes a Homebrew formula,
+never publishes container images, and never marks a release as Latest, so the
+stable channel is unaffected. Candidate tags are excluded from the Release
+workflow, so a candidate tag is never released twice.
+
+Install a candidate with `multica update --channel candidate` or
+`multica runtime update <runtime-id> --channel candidate`. The channel
+resolves to the newest published pre-release; an explicit
+`--target-version` still wins. The Homebrew tap only serves published
+releases, so a Homebrew-managed CLI refuses a candidate build instead of
+silently installing the stable one.
+
 ## Stable release promotion
 
 GoReleaser publishes a public release with `make_latest: false`. Installed stable

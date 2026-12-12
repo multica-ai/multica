@@ -49,6 +49,27 @@ The metadata mirror must serve `/repos/multica-ai/multica/releases/latest` and
 `/<tag>/<asset-name>` and preserve the published `checksums.txt` contents.
 When these variables are unset, the GitHub defaults remain unchanged.
 
+`MULTICA_RELEASE_REPO` names the GitHub repository the update path reads
+releases from, as `owner/name`. It defaults to `multica-ai/multica`.
+
+### Candidate builds
+
+A candidate is a published pre-release, such as `v0.14.3-candidate.2`, cut with
+the Candidate release workflow so a fix can be exercised on a real machine
+before it ships in a stable release. A pre-release never becomes the latest
+release, so stable installs keep using stable builds.
+
+```bash
+multica update --channel candidate
+multica runtime update <runtime-id> --channel candidate --wait
+```
+
+`--channel` accepts `stable` (the default) and `candidate`. Without
+`--target-version`, the channel decides which published build is installed.
+An explicit `--target-version` always wins over the channel. A Homebrew
+install cannot take a candidate build, because the tap only serves published
+releases.
+
 ## Quick Start
 
 ```bash
