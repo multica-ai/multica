@@ -337,7 +337,7 @@ func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, err
 		_ = mw.WriteField("message_thread_id", strconv.FormatInt(p.MessageThreadID, 10))
 	}
 	header := textproto.MIMEHeader{}
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, p.Field, p.Filename))
+	header.Set("Content-Disposition", multipart.FileContentDisposition(p.Field, p.Filename))
 	if p.ContentType != "" {
 		header.Set("Content-Type", p.ContentType)
 	}
