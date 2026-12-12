@@ -11,21 +11,42 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 const assignmentIssueLimit = 16 << 10
+
+// Only send the full issue through stdin or a protocol message. DevEco,
+// OpenClaw and Antigravity put the prompt on argv, visible in process lists
+// and subject to command-line size limits. Check new transports before opt-in.
+func supportsAssignmentPrefetch(provider string) bool {
+	family, ok := agent.RuntimeProtocolFamily(provider)
+	if !ok {
+		return false
+	}
+	switch family {
+	case "claude", "codebuddy", "copilot", "opencode", "codearts", "pi", "cursor", "qwen", "droid", "amp",
+		"codex", "zcode", "dsh", "muse", "museapp",
+		"hermes", "kimi", "reasonix", "kiro", "qoder", "qoderclicn", "traecli", "grok", "qwenpaw",
+		"mcode", "dim", "devin", "zeroclaw":
+		return true
+	default:
+		return false
+	}
+}
 
 // Only the ordinary first assignment has a fixed opening pair of reads.
 // Other surfaces, follow-ups and collaborative runs have their own catch-up
 // contracts. Older servers without claim-time ownership data stay on the CLI.
 func canPrefetchAssignment(task Task, provider string, customCommand bool) bool {
-	return provider == "codex" && !customCommand &&
+	return !customCommand && supportsAssignmentPrefetch(provider) &&
 		task.ID != "" && task.WorkspaceID != "" && task.IssueID != "" &&
 		task.IssueStatus == "todo" && task.IssueAssigneeType == "agent" &&
 		task.AgentID != "" && task.IssueAssigneeID == task.AgentID &&
 		task.PriorSessionID == "" && task.PriorWorkDir == "" && !task.PriorSessionResumeUnavailable &&
-		task.TriggerCommentID == "" && task.CommentThreadID == "" && len(task.CoalescedCommentIDs) == 0 &&
-		task.WakeupID == "" && task.HandoffNote == "" &&
+		task.TriggerCommentID == "" && task.CommentThreadID == "" &&
+		len(task.CoalescedCommentIDs) == 0 && len(task.CoalescedComments) == 0 &&
+		task.WakeupID == "" && task.WakeupJoined == "" && task.HandoffNote == "" &&
 		task.ChatSessionID == "" && task.DocID == "" && task.QuickCreatePrompt == "" &&
 		task.AutopilotRunID == "" && task.SquadID == "" && !task.IsLeaderTask &&
 		task.ParentIssue == nil && task.ParentIssueID == "" && task.ProjectWorkflow == nil &&
@@ -35,7 +56,10 @@ func canPrefetchAssignment(task Task, provider string, customCommand bool) bool 
 // Run the same reads as issue get (including pins) and the root scan with
 // the task's own authority. Bound the startup delay and fall back to the
 // original prompt on any uncertainty, including incomplete history.
-func prefetchAssignment(ctx context.Context, baseURL string, task Task) string {
+func prefetchAssignment(ctx context.Context, baseURL string, task Task, provider string, customCommand bool) string {
+	if !canPrefetchAssignment(task, provider, customCommand) {
+		return ""
+	}
 	token, err := taskScopedAuthToken(task)
 	if err != nil {
 		return ""

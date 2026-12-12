@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 func freshAssignmentFixture() Task {
@@ -20,16 +23,19 @@ func freshAssignmentFixture() Task {
 
 func TestCanPrefetchAssignment(t *testing.T) {
 	base := freshAssignmentFixture()
-	if !canPrefetchAssignment(base, "codex", false) ||
-		canPrefetchAssignment(base, "codex", true) || canPrefetchAssignment(base, "claude", false) {
-		t.Fatal("expected only built-in Codex to prefetch")
+	if canPrefetchAssignment(base, "", false) || canPrefetchAssignment(base, "unknown", false) {
+		t.Fatal("unknown transports must not receive the issue")
 	}
 	for name, change := range map[string]func(*Task){
 		"comment":         func(task *Task) { task.TriggerCommentID = "comment" },
+		"thread":          func(task *Task) { task.CommentThreadID = "thread" },
+		"coalesced ids":   func(task *Task) { task.CoalescedCommentIDs = []string{"id"} },
+		"coalesced data":  func(task *Task) { task.CoalescedComments = []CoalescedCommentData{{}} },
 		"chat":            func(task *Task) { task.ChatSessionID = "chat" },
 		"doc":             func(task *Task) { task.DocID = "doc" },
 		"quick create":    func(task *Task) { task.QuickCreatePrompt = "create" },
 		"wakeup":          func(task *Task) { task.WakeupID = "wake" },
+		"joined wakeup":   func(task *Task) { task.WakeupJoined = "note" },
 		"autopilot":       func(task *Task) { task.AutopilotRunID = "run" },
 		"squad":           func(task *Task) { task.SquadID = "squad" },
 		"leader":          func(task *Task) { task.IsLeaderTask = true },
@@ -46,9 +52,65 @@ func TestCanPrefetchAssignment(t *testing.T) {
 	} {
 		task := base
 		change(&task)
-		if canPrefetchAssignment(task, "codex", false) {
-			t.Errorf("%s must keep its existing opening reads", name)
+		for _, provider := range []string{"codex", "claude", "traecli", "omp"} {
+			if canPrefetchAssignment(task, provider, false) {
+				t.Errorf("%s/%s must keep its existing opening reads", provider, name)
+			}
 		}
+	}
+}
+
+func TestAssignmentPrefetchProviders(t *testing.T) {
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if r.URL.Path == "/api/issues/issue" {
+			io.WriteString(w, assignmentIssueJSON)
+		} else {
+			io.WriteString(w, "[]")
+		}
+	}))
+	defer server.Close()
+
+	providers := append([]string(nil), agent.SupportedTypes...)
+	for _, desc := range agent.BuiltinRuntimes {
+		providers = append(providers, desc.ID)
+	}
+	task := freshAssignmentFixture()
+	for _, provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			reads.Store(0)
+			if s := prefetchAssignment(t.Context(), server.URL, task, provider, true); s != "" || reads.Load() != 0 {
+				t.Fatal("custom command inherited built-in prefetch")
+			}
+			plain, _ := buildRuntimePrompt(task, provider, nil)
+			if !strings.Contains(plain, "multica issue get issue") || !strings.Contains(plain, "--roots-only --summary --compact") {
+				t.Fatal("missing CLI fallback")
+			}
+			issue := prefetchAssignment(t.Context(), server.URL, task, provider, false)
+			switch provider {
+			case "deveco", "openclaw", "antigravity":
+				if issue != "" || reads.Load() != 0 {
+					t.Fatal("argv transport must keep the CLI path without reading issue data")
+				}
+				return
+			}
+			if issue == "" || reads.Load() != 3 {
+				t.Fatal("expected issue, pins and roots for built-in runtime")
+			}
+			brief, err := execenv.InjectRuntimeConfig(t.TempDir(), provider, execenv.TaskContextForEnv{IssueID: task.IssueID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(brief, "[Opening reads completed]") || strings.Contains(brief, issue) {
+				t.Fatal("reusable brief must contain only the rule")
+			}
+			prompt, invocation := buildRuntimePrompt(task, provider, nil, func(o *promptOpts) { o.assignmentIssue = issue })
+			if invocation != nil || strings.Count(prompt, issue) != 1 ||
+				!strings.Contains(prompt, "[Opening reads completed]") || strings.Contains(prompt, "multica issue get") {
+				t.Fatal("expected a single issue in the user turn without a duplicate read")
+			}
+		})
 	}
 }
 
@@ -83,7 +145,7 @@ func TestPrefetchAssignment(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	got := prefetchAssignment(t.Context(), server.URL, task)
+	got := prefetchAssignment(t.Context(), server.URL, task, "codex", false)
 	var issue map[string]json.RawMessage
 	if json.Unmarshal([]byte(got), &issue) != nil || string(issue["pinned_comments"]) != "[]" ||
 		string(issue["labels"]) != `["keep"]` || reads.Load() != 3 {
@@ -133,8 +195,8 @@ func TestPrefetchAssignmentFallback(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			got := prefetchAssignment(t.Context(), server.URL, task)
-			prompt := BuildPrompt(task, "codex", func(o *promptOpts) { o.assignmentIssue = got })
+			got := prefetchAssignment(t.Context(), server.URL, task, "claude", false)
+			prompt := BuildPrompt(task, "claude", func(o *promptOpts) { o.assignmentIssue = got })
 			if got != "" || !strings.Contains(prompt, "multica issue get issue") ||
 				!strings.Contains(prompt, "--roots-only --summary --compact") {
 				t.Fatal("failed prefetch must keep both CLI reads")
@@ -152,12 +214,12 @@ func TestPrefetchAssignmentRequiresTaskTokenAndHonorsCancellation(t *testing.T) 
 	defer server.Close()
 	task := freshAssignmentFixture()
 	task.AuthToken = "member"
-	if got := prefetchAssignment(t.Context(), server.URL, task); got != "" || calls.Load() != 0 {
+	if got := prefetchAssignment(t.Context(), server.URL, task, "codex", false); got != "" || calls.Load() != 0 {
 		t.Fatal("must not prefetch with member credentials")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if got := prefetchAssignment(ctx, server.URL, freshAssignmentFixture()); got != "" || ctx.Err() == nil {
+	if got := prefetchAssignment(ctx, server.URL, freshAssignmentFixture(), "codex", false); got != "" || ctx.Err() == nil {
 		t.Fatal("expected canceled reads to yield no snapshot")
 	}
 }
