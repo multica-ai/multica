@@ -614,7 +614,9 @@ html[data-resizing] [data-right-sidebar-panel] {
   [data-comment-actions],
   [data-right-sidebar-panel],
   [data-sb-fade],
-  [data-sb-active="true"] {
+  [data-sb-active="true"],
+  .transition-colors[data-sb-fade],
+  .transition-colors[data-sb-active="true"] {
     transition: none;
   }
 }
@@ -749,6 +751,39 @@ html[data-resizing] [data-right-sidebar-panel] {
     [contenteditable]:not([contenteditable="false"]) {
       /* iOS Safari zooms the page when focused editable text is below 16px. */
       font-size: 16px !important;
+    }
+  }
+}
+
+/* Preserve Tailwind's `transition-colors` on scroll containers that combine
+ * `overflow-*-auto` with `transition-colors` (e.g. Kanban columns, project
+ * boards, dialogs) while letting `--sb-thumb` fade independently. */
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    @layer utilities {
+      .transition-colors[data-sb-fade] {
+        transition:
+          color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          background-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          border-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          outline-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          text-decoration-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          fill var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          stroke var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          --sb-thumb 200ms var(--ease-ui-in);
+      }
+      .transition-colors[data-sb-active="true"] {
+        --sb-thumb: var(--scrollbar-thumb);
+        transition:
+          color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          background-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          border-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          outline-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          text-decoration-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          fill var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          stroke var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          --sb-thumb 100ms var(--ease-ui-out);
+      }
     }
   }
 }

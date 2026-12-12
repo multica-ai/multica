@@ -211,6 +211,53 @@ describe("installScrollbarActivityTracker", () => {
     expect(column.hasAttribute("data-sb-active")).toBe(false);
   });
 
+  it("clears stale edge hover when an outer scroller moves the target away from a stationary pointer", () => {
+    const board = document.createElement("div");
+    const column = document.createElement("div");
+    const card = document.createElement("div");
+    column.appendChild(card);
+    board.appendChild(column);
+    document.body.appendChild(board);
+
+    mockScrollBox(board, {
+      rect: { top: 0, left: 0, width: 800, height: 500 },
+      scrollWidth: 1600,
+      overflowX: "auto",
+      overflowY: "hidden",
+    });
+    mockScrollBox(column, {
+      rect: { top: 10, left: 10, width: 260, height: 460 },
+      scrollHeight: 1200,
+      overflowX: "hidden",
+      overflowY: "auto",
+    });
+
+    teardown = installScrollbarActivityTracker(document);
+
+    // Rest stationary pointer 15px inside column's right edge (270 - 15 = 255).
+    dispatchPointerMove(card, 255, 200);
+    flushRaf();
+    expect(column.getAttribute("data-sb-active")).toBe("true");
+
+    // Outer board scrolls horizontally by 200px without any pointermove:
+    // column shifts left by 200px so its right edge is now at x=70 (185px away from pointer).
+    mockScrollBox(column, {
+      rect: { top: 10, left: -190, width: 260, height: 460 },
+      scrollHeight: 1200,
+      overflowX: "hidden",
+      overflowY: "auto",
+    });
+    board.dispatchEvent(new Event("scroll"));
+
+    // Column must immediately clear active and clean up fade after exit transition,
+    // while outer board stays active for its scroll idle window.
+    expect(column.hasAttribute("data-sb-active")).toBe(false);
+    expect(board.getAttribute("data-sb-active")).toBe("true");
+
+    vi.advanceTimersByTime(SCROLLBAR_FADE_OUT_MS);
+    expect(column.hasAttribute("data-sb-fade")).toBe(false);
+  });
+
   it("ignores touch pointers and scrollers with scrollbar-width: none", () => {
     const hidden = document.createElement("div");
     document.body.appendChild(hidden);

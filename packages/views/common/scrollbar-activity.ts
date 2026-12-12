@@ -45,6 +45,44 @@ function getScrollBoxRect(
   return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
 }
 
+function isPointerOnElementEdge(
+  node: HTMLElement,
+  clientX: number,
+  clientY: number,
+  doc: Document,
+  win: Window,
+): boolean {
+  const scrollingRoot =
+    doc.scrollingElement instanceof HTMLElement
+      ? doc.scrollingElement
+      : doc.documentElement instanceof HTMLElement
+        ? doc.documentElement
+        : null;
+  const isRoot = node === scrollingRoot || node === doc.documentElement;
+  const canScrollY = node.scrollHeight > node.clientHeight + 1;
+  const canScrollX = node.scrollWidth > node.clientWidth + 1;
+  if (!canScrollY && !canScrollX) return false;
+
+  const rect = getScrollBoxRect(node, doc, win);
+  const withinY = clientY >= rect.top && clientY <= rect.bottom;
+  const withinX = clientX >= rect.left && clientX <= rect.right;
+
+  const nearRight = canScrollY && withinY && clientX >= rect.right - SCROLLBAR_EDGE_ZONE_PX && clientX <= rect.right;
+  const nearLeft = canScrollY && withinY && clientX >= rect.left && clientX <= rect.left + SCROLLBAR_EDGE_ZONE_PX;
+  const nearBottom = canScrollX && withinX && clientY >= rect.bottom - SCROLLBAR_EDGE_ZONE_PX && clientY <= rect.bottom;
+
+  if (!nearRight && !nearLeft && !nearBottom) return false;
+
+  const style = win.getComputedStyle(node);
+  if (style.scrollbarWidth === "none") return false;
+  const isRtl = style.direction === "rtl";
+  const nearVerticalEdge = isRtl ? nearLeft : nearRight;
+  const allowsY = isRoot ? isRootScrollableOverflow(style.overflowY) : isScrollableOverflow(style.overflowY);
+  const allowsX = isRoot ? isRootScrollableOverflow(style.overflowX) : isScrollableOverflow(style.overflowX);
+
+  return (nearVerticalEdge && allowsY) || (nearBottom && allowsX);
+}
+
 function findEdgeHoveredScroller(
   target: EventTarget | null,
   clientX: number,
@@ -59,42 +97,10 @@ function findEdgeHoveredScroller(
         ? target.parentElement
         : null;
 
-  const scrollingRoot =
-    doc.scrollingElement instanceof HTMLElement
-      ? doc.scrollingElement
-      : doc.documentElement instanceof HTMLElement
-        ? doc.documentElement
-        : null;
-
   while (node) {
-    const isRoot = node === scrollingRoot || node === doc.documentElement;
-    const canScrollY = node.scrollHeight > node.clientHeight + 1;
-    const canScrollX = node.scrollWidth > node.clientWidth + 1;
-
-    if (canScrollY || canScrollX) {
-      const rect = getScrollBoxRect(node, doc, win);
-      const withinY = clientY >= rect.top && clientY <= rect.bottom;
-      const withinX = clientX >= rect.left && clientX <= rect.right;
-
-      const nearRight = canScrollY && withinY && clientX >= rect.right - SCROLLBAR_EDGE_ZONE_PX && clientX <= rect.right;
-      const nearLeft = canScrollY && withinY && clientX >= rect.left && clientX <= rect.left + SCROLLBAR_EDGE_ZONE_PX;
-      const nearBottom = canScrollX && withinX && clientY >= rect.bottom - SCROLLBAR_EDGE_ZONE_PX && clientY <= rect.bottom;
-
-      if (nearRight || nearLeft || nearBottom) {
-        const style = win.getComputedStyle(node);
-        if (style.scrollbarWidth !== "none") {
-          const isRtl = style.direction === "rtl";
-          const nearVerticalEdge = isRtl ? nearLeft : nearRight;
-          const allowsY = isRoot ? isRootScrollableOverflow(style.overflowY) : isScrollableOverflow(style.overflowY);
-          const allowsX = isRoot ? isRootScrollableOverflow(style.overflowX) : isScrollableOverflow(style.overflowX);
-
-          if ((nearVerticalEdge && allowsY) || (nearBottom && allowsX)) {
-            return node;
-          }
-        }
-      }
+    if (isPointerOnElementEdge(node, clientX, clientY, doc, win)) {
+      return node;
     }
-
     if (node === doc.documentElement) break;
     node = node.parentElement;
   }
@@ -112,6 +118,7 @@ export function installScrollbarActivityTracker(doc: Document = document): () =>
 
   const states = new Map<HTMLElement, ElementState>();
   let hoveredEl: HTMLElement | null = null;
+  let lastPointer: { clientX: number; clientY: number } | null = null;
   let pointerRaf = 0;
   let pendingPointer: { target: EventTarget | null; clientX: number; clientY: number } | null = null;
 
@@ -188,6 +195,27 @@ export function installScrollbarActivityTracker(doc: Document = document): () =>
       syncElement(el, state);
     }, SCROLL_IDLE_MS);
     syncElement(el, state);
+
+    // An outer scroller (e.g. Kanban board or Issue detail) can translate a
+    // previously edge-hovered descendant away from a stationary pointer without
+    // firing `pointermove`. Re-evaluate hover at the last known pointer coords.
+    if (hoveredEl && hoveredEl !== el) {
+      if (!lastPointer) {
+        setEdgeHovered(null);
+      } else {
+        const hit =
+          typeof doc.elementFromPoint === "function"
+            ? doc.elementFromPoint(lastPointer.clientX, lastPointer.clientY)
+            : null;
+        if (hit) {
+          setEdgeHovered(
+            findEdgeHoveredScroller(hit, lastPointer.clientX, lastPointer.clientY, doc, win),
+          );
+        } else if (!isPointerOnElementEdge(hoveredEl, lastPointer.clientX, lastPointer.clientY, doc, win)) {
+          setEdgeHovered(null);
+        }
+      }
+    }
   };
 
   const flushPointer = () => {
@@ -207,6 +235,7 @@ export function installScrollbarActivityTracker(doc: Document = document): () =>
 
   const onPointerMove = (event: PointerEvent) => {
     if (event.pointerType === "touch") return;
+    lastPointer = { clientX: event.clientX, clientY: event.clientY };
     pendingPointer = {
       target: event.target,
       clientX: event.clientX,
@@ -223,6 +252,7 @@ export function installScrollbarActivityTracker(doc: Document = document): () =>
       pointerRaf = 0;
     }
     pendingPointer = null;
+    lastPointer = null;
     setEdgeHovered(null);
   };
 
