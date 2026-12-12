@@ -50,7 +50,7 @@ import {
   usePendingCommentsStore,
 } from "@multica/core/issues/stores/pending-comments-store";
 import { toast } from "sonner";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
 import { blockedShortReasonLabel } from "../blocked-trigger-copy";
 import { composerFocusFor, replyComposerFocusFor } from "../components/composer-focus";
@@ -135,6 +135,7 @@ function appendTimelineEntry(
 
 export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
+  const locale = useLocale();
   const qc = useQueryClient();
 
   const query = useQuery(issueTimelineOptions(issueId));
@@ -413,11 +414,11 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed), locale));
         return false;
       }
     },
-    [userId, createComment, warnUnhandledTriggers, t],
+    [userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const submitReply = useCallback(
@@ -444,11 +445,11 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed), locale));
         return false;
       }
     },
-    [userId, createComment, warnUnhandledTriggers, t],
+    [userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const retryPendingComment = useCallback(
@@ -477,11 +478,12 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
             pending.parentId
               ? t(($) => $.comment.send_reply_failed)
               : t(($) => $.comment.send_failed),
+            locale,
           ),
         );
       }
     },
-    [issueId, userId, createComment, warnUnhandledTriggers, t],
+    [issueId, userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const editPendingComment = useCallback(
