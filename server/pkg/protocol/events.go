@@ -65,6 +65,11 @@ const (
 	EventWorkspaceUpdated = "workspace:updated"
 	EventWorkspaceDeleted = "workspace:deleted"
 
+	// Account events. account:deleted is delivered only to the deleted
+	// account's own connections, which every node then closes. Payload:
+	// `user_id`.
+	EventAccountDeleted = "account:deleted"
+
 	// Member events
 	EventMemberAdded   = "member:added"
 	EventMemberUpdated = "member:updated"
@@ -202,6 +207,12 @@ const (
 	// itself: the daemon still pulls the request through the normal heartbeat
 	// claim, so a lost or duplicated hint is harmless.
 	EventDaemonPendingWork = "daemon:pending_work"
+	// EventDaemonTaskTerminal tells the daemon that owns a task's runtime that
+	// the server moved the task to a terminal state (cancelled, failed or
+	// completed). It carries TaskAvailablePayload with task_id set and no
+	// status: the daemon re-reads the task status over HTTP before it stops
+	// the run, so a lost, duplicated or stale hint is harmless.
+	EventDaemonTaskTerminal = "daemon:task_terminal"
 	// Generic daemon→server request/response over the WebSocket control
 	// connection (MUL-4257). The daemon sends EventDaemonRPCRequest with a
 	// correlation id + method + body; the server replies EventDaemonRPCResponse

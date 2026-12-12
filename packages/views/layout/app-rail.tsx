@@ -368,7 +368,7 @@ function SortableRailItem({ id, children }: { id: RailSpaceId; children: React.R
       ref={setNodeRef}
       data-rail-item={id}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("relative rounded-xl", isDragging && "z-10 bg-app-shell shadow-[var(--menu-shadow)]")}
+      className={cn("relative rounded-xl", isDragging && "z-10 bg-app-shell shadow-menu")}
       {...listeners}
     >
       {children}
@@ -386,9 +386,11 @@ const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncesto
  */
 export function AppRail({
   topSlot,
+  footerSlot,
   className,
 }: {
   topSlot?: React.ReactNode;
+  footerSlot?: React.ReactNode;
   className?: string;
 }) {
   const { t } = useT("layout");
@@ -499,6 +501,7 @@ export function AppRail({
         </DndContext>
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
+        {footerSlot}
         <HelpLauncher />
         <TooltipHint label={t(($) => $.nav.settings)} side="right">
           <AppLink

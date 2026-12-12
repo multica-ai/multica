@@ -14,7 +14,7 @@ import {
   workspaceSubscriptionPricesOptions,
   workspaceSubscriptionSummaryOptions,
 } from "@multica/core/billing";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths } from "@multica/core/paths";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { WorkspaceLaunchDiscount } from "@multica/core/types";
 import { Gauge, Gift, Shield, Sparkles } from "@multica/ui/icons";
@@ -98,7 +98,6 @@ export function useStartTrialAction(wsId: string) {
 export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const { t } = useT("billing");
   const locale = useLocale();
-  const workspaceName = useCurrentWorkspace()?.name ?? "";
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
   const key = launchOfferNoticeKey(wsId);
@@ -137,9 +136,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const rows: { icon: IconComponent; title: string; body: string }[] = [
     {
       icon: Sparkles,
-      title: workspaceName
-        ? t(($) => $.launch.trial_title, { workspace: workspaceName, count: LAUNCH_TRIAL_DAYS })
-        : t(($) => $.launch.trial_title_without_name, { count: LAUNCH_TRIAL_DAYS }),
+      title: t(($) => $.launch.trial_title, { count: LAUNCH_TRIAL_DAYS }),
       body: t(($) => $.launch.trial_body),
     },
   ];
@@ -181,6 +178,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
             <DialogTitle className="text-title-sm font-semibold text-balance text-background">
               {t(($) => $.launch.headline)}
             </DialogTitle>
+            <p className="text-label text-balance opacity-70">{t(($) => $.launch.subtitle)}</p>
           </div>
           <div aria-hidden="true" className="grid shrink-0 grid-cols-4 gap-1.5">
             {Array.from({ length: 16 }, (_, i) => (
@@ -191,19 +189,21 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
             ))}
           </div>
         </div>
-        <div className="space-y-4 px-6 py-5">
-          <DialogDescription className="text-body text-muted-foreground">
-            {t(($) => $.launch.intro)}
-          </DialogDescription>
+        <div className="px-6 py-5">
           <ul className="space-y-4">
-            {rows.map(({ icon: Icon, title, body }) => (
+            {rows.map(({ icon: Icon, title, body }, index) => (
               <li key={title} className="flex items-start gap-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
                   <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
                 </span>
                 <div className="min-w-0">
                   <p className="text-body font-medium">{title}</p>
-                  <p className="text-label text-muted-foreground">{body}</p>
+                  {/* The trial is what the dialog offers, so its terms describe it. */}
+                  {index === 0 ? (
+                    <DialogDescription className="text-label">{body}</DialogDescription>
+                  ) : (
+                    <p className="text-label text-muted-foreground">{body}</p>
+                  )}
                 </div>
               </li>
             ))}

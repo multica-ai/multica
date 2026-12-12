@@ -19,13 +19,15 @@ Browser cookies are not meant to be copied into scripts or the CLI; use a person
 
 A personal access token (PAT) starts with `mul_` and represents your account. It can access every workspace and API you have access to, so guard it like a password.
 
-When creating a token under **Settings → API Token**, you provide a name and pick an expiry of 30 days, 90 days, 1 year, or never; 90 days is preselected. The full token is shown exactly once; after the dialog closes, Multica keeps only:
+When creating a token under **Settings → API tokens**, you provide a name and pick an expiry of 30 days, 90 days, 1 year, or never; 90 days is preselected. The full token is shown exactly once; after you dismiss it, Multica keeps only:
 
 - the token's hash;
 - the first few characters, for identification;
 - the name, creation time, expiry, and last-used time.
 
 The full value cannot be recovered. If you lose it, revoke the old token and create a new one.
+
+Static `mul_` tokens scoped exclusively to [Multica MCP](/multica-mcp) (`mcp:read` or `mcp:read` + `mcp:write`, bound to one workspace) are created and revoked under **Settings → Multica MCP** rather than **Settings → API tokens**, and cannot access regular REST, daemon, or WebSocket endpoints.
 
 <Callout type="warning">
 Don't put a PAT in repositories, issues, comments, screenshots, or logs, and don't pass it directly in shell commands that get saved.
@@ -73,13 +75,17 @@ In scripts, take the token from a secret manager or a protected environment vari
 
 `multica auth logout` only deletes the PAT saved in the current CLI profile; logging out on the web only deletes the current browser's cookies. Neither revokes the personal access token on the server.
 
-If a token may have leaked, revoke it immediately under **Settings → API Token**. Once revoked, the PAT can never be used again, and any other machines and scripts that saved it lose access too.
+If a token may have leaked, revoke it immediately under **Settings → API tokens**. Once revoked, the PAT can never be used again, and any other machines and scripts that saved it lose access too.
+
+## Multica MCP OAuth 2.1 tokens
+
+External MCP clients connected via [Multica MCP](/multica-mcp) OAuth 2.1 receive a 1-hour `moa_` access token and a 30-day rotating `mor_` refresh token (replaying a rotated or revoked refresh token revokes the entire grant family). `moa_` tokens work only on MCP endpoints and are rejected on regular REST and daemon routes. Disconnect a client anytime under **Settings → Multica MCP → Connections** to revoke its grant and tokens immediately.
 
 ## Temporary tokens for agent runs
 
 When the daemon claims a run, the server creates a temporary token for that run, prefixed with `mat_`. It is bound to the current user, workspace, agent, and run, is valid for at most 24 hours, and is cleaned up when the run ends.
 
-The daemon injects this temporary token into the AI coding tool instead of handing the user's PAT to the agent. Requests made by the agent are therefore recorded as agent actions. A `mat_` run acts with the lowest workspace role among the runtime owner, agent owner, triggering member, and accountable member, and runs with no human originator (such as system-triggered runs, or an autopilot trigger with no recorded creator) are capped at the `member` role. Sensitive operations — including workspace settings, the shared MCP server library, custom runtime profiles, VCS connections, account/membership/invitation routes, and agent permission or secret fields — refuse machine credentials (`mat_`, `mdt_`) and require a human credential.
+The daemon injects this temporary token into the AI coding tool instead of handing the user's PAT to the agent. Requests made by the agent are therefore recorded as agent actions. A `mat_` run acts with the lowest workspace role among the runtime owner, agent owner, triggering member, and accountable member, and runs with no human originator (such as system-triggered runs, or an autopilot trigger with no recorded creator) are capped at the `member` role. Sensitive operations — including workspace settings, the shared MCP server library, custom runtime profiles, VCS connections, account/membership/invitation routes, and agent permission or secret fields — refuse machine credentials (`mat_`, `mdt_`, and MCP credentials) and require a human credential.
 
 These tokens are created automatically by the server; users never need to save or manage them.
 
@@ -95,6 +101,7 @@ Regular Cloud, self-hosted, and Desktop installations never need to create it ma
 
 ## Next steps
 
+- [Multica MCP](/multica-mcp) — connect external MCP clients with OAuth 2.1 or workspace-scoped static tokens.
 - [Using the CLI](/cli) — `login`, `auth status`, and profile configuration.
 - [Daemon and runtimes](/daemon-runtimes) — where PAT renewal happens.
 - [Sign-in and signup configuration](/auth-setup) — server-side configuration for session lifetime and signup restrictions.

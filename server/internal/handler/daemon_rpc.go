@@ -69,6 +69,18 @@ func (h *Handler) rpcClaimTasks(ctx context.Context, identity daemonws.ClientIde
 		reqCtx = middleware.WithDaemonTokenHash(reqCtx, identity.DaemonTokenHash)
 		reqCtx = middleware.WithDaemonTokenOwnerID(reqCtx, identity.DaemonTokenOwnerID)
 	}
+	// A PAT connection replays its token metadata, so the reused handler sees
+	// a workspace-bound PAT's binding exactly as DaemonAuth set it on the
+	// HTTP path (MUL-10994). Without it, the claim would authorize every
+	// workspace the user belongs to.
+	if pat := identity.PersonalAccessToken; pat != nil {
+		reqCtx = middleware.WithPersonalAccessToken(reqCtx, middleware.PATAuth{
+			UserID:      identity.UserID,
+			TokenPrefix: pat.TokenPrefix,
+			Scopes:      pat.Scopes,
+			WorkspaceID: pat.WorkspaceID,
+		})
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "/api/daemon/tasks/claim", bytes.NewReader(body))
 	if err != nil {
 		return http.StatusInternalServerError, nil, err

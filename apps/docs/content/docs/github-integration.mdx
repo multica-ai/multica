@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Once GitHub is connected, Multica automatically links pull requests based on issue identifiers. Issue detail shows PR state, change size, CI results, and merge conflicts in place.
 
-The GitHub integration only reads the repositories authorized at install time; it never pushes commits, comments, or status checks.
+In **Runtime host Git identity** (compatibility) mode, the GitHub integration only reads the repositories authorized at install time. When **Managed Bot identity** is enabled, the GitHub App also issues short-lived single-repository tokens to push branches and open pull requests as the Multica bot.
 
 Self-hosted Multica can also connect self-hosted Forgejo, Gitea, or GitLab instances in parallel, with the same PR auto-linking, merge-driven status changes, and CI display. The entry point is **Settings → Code**; see [Self-hosted Git hosting](/vcs-integration). Multica Cloud does not offer this entry point.
 
@@ -51,12 +51,15 @@ The **Pull requests & issues** section of **Settings → Code** has these settin
 | Switch | Effect |
 |---|---|
 | PR sidebar | Shows linked pull requests in issue detail. |
-| Co-authored-by | Adds `Co-authored-by: multica-agent <github@multica.ai>` to commits created by agents. |
+| Agent Git identity | Choose **Managed Bot identity (`multica[bot]`)** (default for new workspaces: agents author commits, push and open PRs via the GitHub App across local and cloud runtimes, and attribute the triggerer via `Co-authored-by`) or **Runtime host Git identity** (compatibility default for existing workspaces). |
+| Co-authored-by | In Managed Bot mode, appends the human triggerer's Git identity from **Settings → Profile** (omitted when unlinked or unattended). In host compatibility mode, adds `Co-authored-by: multica-agent <github@multica.ai>`. |
 | Auto-link PRs | Links a PR to the issue whose identifier is in its branch name or title, or follows a closing keyword in its body. |
 | After PRs merge, move the issue to | What merging every PR linked to an issue does: move it to a status (`Done` by default) or leave it alone. See [When merged PRs move an issue](#when-merged-prs-move-an-issue). |
 | PR card → CI & mergeability | For each linked PR, Multica fetches a GitHub API snapshot as the App and shows its CI status and mergeability on the card. See [View PRs on an issue](#view-prs-on-an-issue). |
 
 **After PRs merge, move the issue to** applies to every code host, including [self-hosted Git hosting](/vcs-integration).
+
+To receive `Co-authored-by` attribution in **Managed Bot identity** mode, each member sets up their personal **Git identity** under **Settings → Profile**: click **Connect GitHub** to sync your GitHub username and noreply email automatically (so agent commits count toward your contributions), or click **Configure** to enter a manual commit name and email (for GitLab, self-hosted Git, or unlinked accounts). Multica never falls back to your Multica login email.
 
 ## Link a PR to an issue
 
@@ -94,7 +97,7 @@ Once linked, PRs appear in the **Pull requests** block of issue detail. Each ent
 - CI status: all passed (with a count), some failed (naming the failing checks), or some in progress; PRs with no checks configured don't show this item, and "no checks" is never treated as passing;
 - mergeability: mergeable (only when GitHub reports a clean merge state), conflicting, blocked, or behind.
 
-CI status and mergeability come from snapshots Multica pulls from the GitHub API, and the two are independent; merged or closed PRs no longer show either. When GitHub is temporarily unavailable, the card keeps the last snapshot and marks it stale.
+CI status and mergeability come from snapshots Multica pulls from the GitHub API, and the two are independent; merged or closed PRs no longer show either. When GitHub is temporarily unavailable, the card keeps the last snapshot and marks it stale. Multica refreshes snapshots only for PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks: webhooks, CI events, and the periodic refresh skip other PRs, so the installation's GitHub API quota is spent only on PRs that Multica uses.
 
 Under the list, one line says what happens next: for example *Moves to Done when #19 merges*, or which PR closed without merging. When a single PR is waiting to merge, its row says it instead: *On merge → Done*. There's no line when the workspace leaves status alone or the issue already has the target status.
 
@@ -165,7 +168,7 @@ Subscribe to these events:
 - **Pull request**;
 - **Check suite**, **Check run**, and **Status**, which trigger CI and mergeability refreshes.
 
-PR snapshots use the Pull requests, Checks, and Commit statuses REST APIs. Contents access is not required. With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes.
+PR snapshots use the Pull requests, Checks, and Commit statuses REST APIs. Contents access is not required. With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes. Refreshes triggered by webhooks, CI events, and the periodic sweep read only PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks, so an installation with many other PRs spends correspondingly less of its API rate limit.
 
 <Callout type="warning">
 This is the **Webhook secret**, not the OAuth Client secret. If the two sides have different webhook secrets, GitHub deliveries return `401 invalid signature`.

@@ -14,24 +14,27 @@ import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
 import TableCell from "@tiptap/extension-table-cell";
 import { Table } from "@tiptap/extension-table";
-import { TaskList } from "@tiptap/extension-list";
 import { Markdown } from "@tiptap/markdown";
 import { Marked, type marked } from "marked";
 import type { AnyExtension } from "@tiptap/core";
 import { CodeBlockExtension } from "../extensions/code-block";
-import { PatchedListItem, PatchedOrderedList, PatchedTaskItem } from "../extensions/list-item";
+import { PatchedListItem, PatchedOrderedList, PatchedTaskItem, PatchedTaskList } from "../extensions/list-item";
 import { HighlightExtension } from "../extensions/highlight";
 import { FileCardSchema } from "./file-card";
 import { MentionSchema } from "./mention";
 import { BlockMathSchema, InlineMathSchema } from "./math";
 import { ImageSchema } from "./image";
 import { SlashCommandSchema } from "./slash-command";
+import { CalloutSchema } from "./callout";
+import { ToggleContentSchema, ToggleSchema, ToggleSummarySchema } from "./toggle";
 
 export { FileCardSchema } from "./file-card";
 export { MentionSchema, mentionText } from "./mention";
 export { BlockMathSchema, InlineMathSchema } from "./math";
 export { ImageSchema } from "./image";
 export { SlashCommandSchema } from "./slash-command";
+export { CalloutSchema, CALLOUT_TONES, isCalloutTone, type CalloutTone } from "./callout";
+export { ToggleSchema, ToggleSummarySchema, ToggleContentSchema } from "./toggle";
 
 export const STARTER_KIT_OPTIONS: Partial<StarterKitOptions> = {
   // Every level Markdown can express. The Markdown parser keeps the source
@@ -87,7 +90,7 @@ export function createMarkdownSchemaExtensions(): AnyExtension[] {
     StarterKit.configure({ ...STARTER_KIT_OPTIONS, undoRedo: false }),
     PatchedListItem,
     PatchedOrderedList,
-    TaskList,
+    PatchedTaskList,
     PatchedTaskItem,
     CodeBlockExtension,
     Link.extend({ inclusive: false }).configure({ openOnClick: false, autolink: false }),
@@ -99,6 +102,10 @@ export function createMarkdownSchemaExtensions(): AnyExtension[] {
     BlockMathSchema,
     InlineMathSchema,
     HighlightExtension,
+    CalloutSchema,
+    ToggleSchema,
+    ToggleSummarySchema,
+    ToggleContentSchema,
     Markdown.configure({ ...MARKDOWN_OPTIONS, marked: createMarkedInstance() }),
     FileCardSchema,
     MentionSchema,

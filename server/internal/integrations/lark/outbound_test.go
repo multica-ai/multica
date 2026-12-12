@@ -363,6 +363,28 @@ func TestPatcherRoutesMarkdownReplyToCard(t *testing.T) {
 	}
 }
 
+func TestPatcherRoutesInlineCodeAfterLiteralBackticksToCard(t *testing.T) {
+	p, q, api := newTestPatcher(t)
+	taskID := uuidFromString(t, "ee444444-ee44-ee44-ee44-eeeeeeeeeeee")
+	body := "Use the `` pair literally, then run `make check` and `make test`."
+
+	p.handleEvent(events.Event{
+		Type:          protocol.EventChatDone,
+		TaskID:        uuidString(taskID),
+		ChatSessionID: uuidString(q.binding.ChatSessionID),
+		Payload:       protocol.ChatDonePayload{Content: body},
+	})
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.mdCardSent) != 1 || len(api.textSent) != 0 {
+		t.Fatalf("want one markdown card and no text sends, got %d cards and %d text sends", len(api.mdCardSent), len(api.textSent))
+	}
+	if got := api.mdCardSent[0].Markdown; got != body {
+		t.Errorf("markdown body = %q, want %q", got, body)
+	}
+}
+
 // TestPatcherRoutesPlainReplyToText is the inverse: a short prose
 // reply without any markdown syntax should stay on the cheap
 // msg_type=text path so the user sees a normal IM bubble.
@@ -516,6 +538,35 @@ func TestPatcherFailEventSendsErrorCard(t *testing.T) {
 	}
 	if !strings.Contains(api.sent[0].CardJSON, "boom") {
 		t.Errorf("error card body should embed the error message; got %s", api.sent[0].CardJSON)
+	}
+}
+
+func TestPatcherOnlySendsReplyWhenRetrySucceeds(t *testing.T) {
+	p, q, api := newTestPatcher(t)
+	bus := events.New()
+	p.Register(bus)
+	session := uuidString(q.binding.ChatSessionID)
+	bus.Publish(events.Event{
+		Type:          protocol.EventTaskFailed,
+		TaskID:        "ee444444-ee44-ee44-ee44-eeeeeeeeeeee",
+		ChatSessionID: session,
+		Payload:       map[string]any{"retry_pending": true},
+	})
+	retryID := "ee555555-ee55-ee55-ee55-eeeeeeeeeeee"
+	bus.Publish(events.Event{
+		Type:          protocol.EventChatDone,
+		TaskID:        retryID,
+		ChatSessionID: session,
+		Payload:       protocol.ChatDonePayload{TaskID: retryID, ChatSessionID: session, Content: "Ready."},
+	})
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.sent) != 0 {
+		t.Errorf("sent %d error cards while a retry was pending", len(api.sent))
+	}
+	if len(api.textSent) != 1 || api.textSent[0].Text != "Ready." {
+		t.Errorf("text sends = %v, want one reply from the retry", api.textSent)
 	}
 }
 

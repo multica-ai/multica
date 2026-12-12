@@ -2,8 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
-import { PatchedListItem, PatchedTaskItem } from "./list-item";
-import { TaskList } from "@tiptap/extension-list";
+import { PatchedListItem, PatchedTaskItem, PatchedTaskList } from "./list-item";
 
 // A minimal editor mirroring the production list config: StarterKit's stock
 // ListItem disabled in favor of PatchedListItem, plus the checkbox TaskList /
@@ -16,7 +15,7 @@ function makeEditor() {
     extensions: [
       StarterKit.configure({ listItem: false }),
       PatchedListItem,
-      TaskList,
+      PatchedTaskList,
       PatchedTaskItem,
       Markdown.configure({ indentation: { style: "space", size: 3 } }),
     ],
@@ -165,5 +164,87 @@ describe("task list typing input rules", () => {
     const json = editor.getJSON() as JsonNode;
     expect(findAll(json, "taskList")).toHaveLength(0);
     expect(findAll(json, "bulletList")).toHaveLength(1);
+  });
+});
+
+describe("PatchedTaskList empty task item parsing", () => {
+  it("parses trimmed empty `- [ ]` and `- [x]` lines without trailing whitespace", () => {
+    editor = makeEditor();
+    loadMarkdown(editor, "- [ ] first\n- [ ]");
+
+    const items = findAll(editor.getJSON() as JsonNode, "taskItem");
+    expect(items).toHaveLength(2);
+    expect(nodeText(items[0]!)).toBe("first");
+    expect(nodeText(items[1]!)).toBe("");
+    expect(items[1]!.attrs?.checked).toBe(false);
+  });
+
+  it("parses a standalone empty `- [x]` at EOF", () => {
+    editor = makeEditor();
+    loadMarkdown(editor, "- [x]");
+
+    const items = findAll(editor.getJSON() as JsonNode, "taskItem");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.attrs?.checked).toBe(true);
+    expect(nodeText(items[0]!)).toBe("");
+  });
+
+  it("does not parse `- [ ]foo` (missing space after bracket) as a task item", () => {
+    editor = makeEditor();
+    loadMarkdown(editor, "- [ ]foo");
+
+    const json = editor.getJSON() as JsonNode;
+    expect(findAll(json, "taskList")).toHaveLength(0);
+    expect(findAll(json, "bulletList")).toHaveLength(1);
+  });
+});
+
+describe("PatchedTaskItem NodeView stability", () => {
+  it("renders checkbox with aria-label and no phantom hidden span text", () => {
+    editor = makeEditor();
+    loadMarkdown(editor, "- [ ] Checklist 对齐示例");
+
+    const label = editor.view.dom.querySelector('ul[data-type="taskList"] > li > label');
+    const checkbox = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(label?.getAttribute("contenteditable")).toBe("false");
+    expect(label?.querySelector("span")).toBeNull();
+    expect(checkbox?.getAttribute("aria-label")).toBe("Task item checkbox for Checklist 对齐示例");
+    expect(editor.view.dom.textContent).toBe("Checklist 对齐示例");
+  });
+
+  it("prevents mousedown default on the label so clicking the checkbox column never moves selection", () => {
+    editor = makeEditor();
+    loadMarkdown(editor, "- [ ] first\n- [ ] second");
+
+    const label = editor.view.dom.querySelector('ul[data-type="taskList"] > li > label')!;
+    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    label.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("toggles checked state without focusing an unfocused editor or jumping an active selection", () => {
+    editor = makeEditor();
+    loadMarkdown(editor, "- [ ] first\n- [ ] second");
+
+    const checkboxes = editor.view.dom.querySelectorAll<HTMLInputElement>(
+      'ul[data-type="taskList"] > li > label > input[type="checkbox"]',
+    );
+    expect(checkboxes).toHaveLength(2);
+
+    // Unfocused toggle: updates document without grabbing focus.
+    const focusSpy = () => document.activeElement === editor.view.dom;
+    expect(focusSpy()).toBe(false);
+    checkboxes[1]!.checked = true;
+    checkboxes[1]!.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(editor.getMarkdown().trim()).toBe("- [ ] first\n- [x] second");
+    expect(focusSpy()).toBe(false);
+
+    // Focused toggle of another row: keeps selection in the first item.
+    editor.commands.focus("start");
+    const selectionBefore = editor.state.selection.from;
+    checkboxes[1]!.checked = false;
+    checkboxes[1]!.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(editor.getMarkdown().trim()).toBe("- [ ] first\n- [ ] second");
+    expect(editor.state.selection.from).toBe(selectionBefore);
   });
 });

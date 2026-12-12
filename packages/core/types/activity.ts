@@ -21,11 +21,17 @@ export interface TimelineEntry {
   comment_type?: string;
   /** Set only on comments a quick action produced (MUL-5465). Unforgeable. */
   quick_action_id?: string | null;
+  /** Server-stamped external write source (e.g. "mcp") and client name snapshot (MUL-10961). */
+  actor_source?: string | null;
+  actor_source_label?: string | null;
   reactions?: Reaction[];
   attachments?: Attachment[];
   resolved_at?: string | null;
   resolved_by_type?: CommentAuthorType | null;
   resolved_by_id?: string | null;
+  pinned_at?: string | null;
+  pinned_by_type?: CommentAuthorType | null;
+  pinned_by_id?: string | null;
   source_task_id?: string | null;
   /** Every running turn this comment steered, one receipt per run. */
   supplements?: CommentSupplementReceipt[];
@@ -42,4 +48,8 @@ export interface TimelineEntry {
   deleted_at?: string | null;
   /** Set by frontend coalescing when consecutive identical activities are merged. */
   coalesced_count?: number;
+  /** Client-only optimistic delivery state for newly submitted comments. */
+  optimistic_status?: "pending" | "failed";
+  /** Optional error text shown when `optimistic_status === "failed"`. */
+  optimistic_error?: string;
 }

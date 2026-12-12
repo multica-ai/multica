@@ -407,6 +407,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
+	// A workspace-bound PAT uploads only into its own workspace: not into
+	// another one, and not as a user-level file outside any workspace.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+		return
+	}
 
 	err := parseUploadForm(w, r)
 	if r.MultipartForm != nil {
@@ -652,6 +658,17 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			if writeRequestCancellation(w, r, err) {
 				// The record write may have committed. Deleting uploaded bytes
 				// could leave a committed attachment pointing at a missing object.
+				return
+			}
+			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+				// The chat was deleted while the file uploaded (its owner, or
+				// their account, deleted it). Nothing can reference the object,
+				// so it goes too. A failed delete leaves an object nothing
+				// points at; it is logged at error level so it can be removed.
+				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
+					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+				}
+				writeError(w, http.StatusNotFound, "chat session not found")
 				return
 			}
 			slog.Error("failed to create attachment record", "error", err)
@@ -944,6 +961,11 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 	// that workspace into X-Workspace-ID. Membership alone is not enough:
 	// the task's user may belong to the attachment's other workspace too.
 	if r.Header.Get("X-Actor-Source") == "task_token" && r.Header.Get("X-Workspace-ID") != workspaceID {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return db.Attachment{}, false
+	}
+	// A workspace-bound PAT likewise reads only its own workspace's files.
+	if patBoundToOtherWorkspace(r, workspaceID) {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}

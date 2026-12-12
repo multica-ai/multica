@@ -454,7 +454,7 @@ $fn$;
 `); err != nil {
 		t.Fatalf("create injection function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, `
+	if err := testutil.ExecDDL(ctx, testPool, `
 CREATE TRIGGER mul5999_fail_agent_move
 BEFORE UPDATE OF runtime_id ON agent
 FOR EACH ROW EXECUTE FUNCTION mul5999_fail_agent_move()
@@ -463,7 +463,9 @@ FOR EACH ROW EXECUTE FUNCTION mul5999_fail_agent_move()
 	}
 	t.Cleanup(func() {
 		bg := context.Background()
-		_, _ = testPool.Exec(bg, `DROP TRIGGER IF EXISTS mul5999_fail_agent_move ON agent`)
+		if err := testutil.ExecDDL(bg, testPool, `DROP TRIGGER IF EXISTS mul5999_fail_agent_move ON agent`); err != nil {
+			t.Errorf("drop injection trigger: %v", err)
+		}
 		_, _ = testPool.Exec(bg, `DROP FUNCTION IF EXISTS mul5999_fail_agent_move()`)
 	})
 
@@ -509,7 +511,7 @@ FOR EACH ROW EXECUTE FUNCTION mul5999_fail_agent_move()
 
 	// With the injection removed the same merge completes, so the rollback above
 	// was not just a permanently broken fixture.
-	if _, err := testPool.Exec(ctx, `DROP TRIGGER mul5999_fail_agent_move ON agent`); err != nil {
+	if err := testutil.ExecDDL(ctx, testPool, `DROP TRIGGER mul5999_fail_agent_move ON agent`); err != nil {
 		t.Fatalf("drop injection trigger: %v", err)
 	}
 	if err := testHandler.mergeLegacyRuntime(ctx, parseUUID(target), parseUUID(f.victimRuntime),

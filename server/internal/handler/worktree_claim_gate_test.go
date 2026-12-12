@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -762,13 +763,15 @@ func injectCancelFailureForTask(t *testing.T, ctx context.Context, taskID string
 	`); err != nil {
 		t.Fatalf("create fault function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx,
+	if err := testutil.ExecDDL(ctx, testPool,
 		`CREATE TRIGGER wtgate_fail_cancel_trg BEFORE UPDATE ON agent_task_queue
 		 FOR EACH ROW WHEN (OLD.id = '`+taskID+`'::uuid) EXECUTE FUNCTION wtgate_fail_cancel()`); err != nil {
 		t.Fatalf("create fault trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DROP TRIGGER IF EXISTS wtgate_fail_cancel_trg ON agent_task_queue`)
+		if err := testutil.ExecDDL(ctx, testPool, `DROP TRIGGER IF EXISTS wtgate_fail_cancel_trg ON agent_task_queue`); err != nil {
+			t.Errorf("drop fault trigger: %v", err)
+		}
 		testPool.Exec(ctx, `DROP FUNCTION IF EXISTS wtgate_fail_cancel`)
 	})
 }

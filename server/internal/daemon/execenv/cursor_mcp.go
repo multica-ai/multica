@@ -1094,7 +1094,34 @@ func marshalJSONStringifyCompatible(value any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+// cursorProjectRootCeiling, when set, is a directory cursorProjectRoot never
+// looks in or above for an enclosing repository. Only tests set it, through
+// SetCursorProjectRootCeilingForTest.
+var cursorProjectRootCeiling string
+
+// SetCursorProjectRootCeilingForTest stops the enclosing-repository search at
+// dir (resolved; neither dir nor its parents are searched). Test binaries call
+// it once from TestMain with the temp dir their fixtures live under, so a
+// stray .git above it on the machine running the suite (e.g. /tmp/.git)
+// cannot turn every fixture into one shared project. Production code must not
+// call it: Cursor itself searches all the way up.
+func SetCursorProjectRootCeilingForTest(dir string) {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	cursorProjectRootCeiling = dir
+}
+
 func cursorProjectRoot(workDir string) string {
+	return cursorProjectRootWithin(workDir, cursorProjectRootCeiling)
+}
+
+// cursorProjectRootWithin is cursorProjectRoot with an explicit ceiling; an
+// empty ceiling searches up to the filesystem root.
+func cursorProjectRootWithin(workDir, ceiling string) string {
 	if workDir == "" {
 		return workDir
 	}
@@ -1108,6 +1135,9 @@ func cursorProjectRoot(workDir string) string {
 	}
 	fallback := dir
 	for {
+		if ceiling != "" && dir == ceiling {
+			return fallback
+		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			return dir
 		}

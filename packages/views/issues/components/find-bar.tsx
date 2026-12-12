@@ -82,7 +82,7 @@ export function FindBar({
             }
       }
       className={cn(
-        "flex items-center gap-1 rounded-lg border bg-popover/95 p-1 pl-2 shadow-md backdrop-blur supports-[backdrop-filter]:bg-popover/80",
+        "flex items-center gap-1 rounded-lg border bg-popover/95 p-1 pl-2 shadow-menu backdrop-blur supports-[backdrop-filter]:bg-popover/80",
         className,
       )}
     >

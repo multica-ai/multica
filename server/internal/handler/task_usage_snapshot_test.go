@@ -91,8 +91,33 @@ func TestReportTaskUsageSnapshotsReplaceRowsAndOnlyMeterTerminal(t *testing.T) {
 	}
 	for _, update := range updates {
 		payload, ok := update.Payload.(protocol.TaskUsageUpdatedPayload)
-		if !ok || update.WorkspaceID != testWorkspaceID || update.TaskID != taskID || payload.TaskID != taskID {
+		if !ok || update.WorkspaceID != testWorkspaceID || update.TaskID != taskID || payload.TaskID != taskID ||
+			payload.IssueID != issueID || payload.ChatSessionID != "" || payload.DocID != "" {
 			t.Errorf("usage refresh has wrong scope: %+v", update)
 		}
+	}
+}
+
+func TestReportTaskUsageEventCarriesChatScope(t *testing.T) {
+	agentID := dbfx.Agent(t, "chat usage agent", testRuntimeID)
+	sessionID := dbfx.ChatSession(t, agentID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"chat_session_id": sessionID, "runtime_id": testRuntimeID, "status": "running"})
+	h := *testHandler
+	h.Bus = events.New()
+	h.TaskService = service.NewTaskService(h.Queries, testPool, h.Hub, h.Bus)
+	var updates []events.Event
+	h.Bus.Subscribe(protocol.EventTaskUsage, func(e events.Event) { updates = append(updates, e) })
+	body := map[string]any{"usage": []TaskUsagePayload{{Provider: "anthropic", Model: "claude-opus-5", InputTokens: 1}}, "snapshot": true}
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/usage", body), "taskId", taskID)
+	testutil.Call(t, h.ReportTaskUsage, req).Want(http.StatusOK)
+
+	if len(updates) != 1 {
+		t.Fatalf("refresh events = %d, want 1", len(updates))
+	}
+	// A chat run's usage must not read as an unscoped event, which clients
+	// treat as a change to every open issue.
+	payload, ok := updates[0].Payload.(protocol.TaskUsageUpdatedPayload)
+	if !ok || payload.ChatSessionID != sessionID || payload.IssueID != "" || updates[0].ChatSessionID != sessionID {
+		t.Fatalf("chat usage refresh has wrong scope: %+v", updates[0])
 	}
 }

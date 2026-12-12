@@ -692,7 +692,8 @@ func TestServerErrorCode(t *testing.T) {
 // Windows user whose network dropped the two-packet ClientHello saw only
 // "Request timed out ... raise the limit with MULTICA_HTTP_TIMEOUT", which
 // cannot help: the handshake has its own fixed budget. The copy has to name
-// the one knob that does (GODEBUG=tlsmlkem=0), in both languages.
+// the one knob that does (GODEBUG=tlsmlkem=0), in both languages, and the
+// config key that keeps it for a daemon started at login (GH #11239).
 func TestFormatErrorTLSHandshakeTimeoutHint(t *testing.T) {
 	raw := errors.New("Post \"https://api.multica.ai/api/tokens\": net/http: TLS handshake timeout")
 	err := wrapTransport(nil, raw)
@@ -707,7 +708,7 @@ func TestFormatErrorTLSHandshakeTimeoutHint(t *testing.T) {
 
 	withLang(t, "en_US.UTF-8")
 	en := FormatError(err, false)
-	for _, sub := range []string{"TLS handshake", "GODEBUG=tlsmlkem=0"} {
+	for _, sub := range []string{"TLS handshake", "GODEBUG=tlsmlkem=0", "config set disable_tls_mlkem true"} {
 		if !strings.Contains(en, sub) {
 			t.Errorf("EN %q missing %q", en, sub)
 		}
@@ -718,7 +719,7 @@ func TestFormatErrorTLSHandshakeTimeoutHint(t *testing.T) {
 
 	withLang(t, "zh_CN.UTF-8")
 	zh := FormatError(err, false)
-	for _, sub := range []string{"握手", "GODEBUG=tlsmlkem=0"} {
+	for _, sub := range []string{"握手", "GODEBUG=tlsmlkem=0", "config set disable_tls_mlkem true"} {
 		if !strings.Contains(zh, sub) {
 			t.Errorf("ZH %q missing %q", zh, sub)
 		}

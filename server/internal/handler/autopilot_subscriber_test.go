@@ -21,20 +21,27 @@ func installAutopilotSubscriberInsertFailure(t *testing.T) {
 	functionName := fmt.Sprintf("autopilot_subscriber_fail_fn_%d", suffix)
 	triggerName := fmt.Sprintf("autopilot_subscriber_fail_%d", suffix)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON autopilot_subscriber`, triggerName))
+		if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON autopilot_subscriber`, triggerName)); err != nil {
+			t.Errorf("drop failure trigger: %v", err)
+		}
 		testPool.Exec(ctx, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, functionName))
 	})
 
+	// Only this package's workspace fails: other packages write
+	// autopilot_subscriber in the same database while the trigger exists.
 	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
 CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-	RAISE EXCEPTION 'forced autopilot subscriber insert failure';
+	IF EXISTS (SELECT 1 FROM autopilot WHERE id = NEW.autopilot_id AND workspace_id = '%s'::uuid) THEN
+		RAISE EXCEPTION 'forced autopilot subscriber insert failure';
+	END IF;
+	RETURN NEW;
 END;
 $$;
-`, functionName)); err != nil {
+`, functionName, testWorkspaceID)); err != nil {
 		t.Fatalf("install failure function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 CREATE TRIGGER %s
 BEFORE INSERT ON autopilot_subscriber
 FOR EACH ROW EXECUTE FUNCTION %s();
