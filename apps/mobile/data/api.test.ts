@@ -110,3 +110,75 @@ describe("api.sendChatMessage steering", () => {
     expect(body.content).toBe("use the new path");
   });
 });
+
+describe("api.uploadFile timeout and cancellation", () => {
+  const asset = { uri: "file:///tmp/a.txt", name: "a.txt", type: "text/plain" };
+  const attachment = { id: "att-1", filename: "a.txt", url: "https://cdn.example.test/a.txt" };
+
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("returns the attachment and passes an abort signal", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return Response.json(attachment);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.uploadFile(asset, { issueId: "issue-1" })).resolves.toMatchObject({
+      id: "att-1",
+      url: "https://cdn.example.test/a.txt",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = fetchMock.mock.calls[0]?.[1]?.body as FormData;
+    expect(body.get("issue_id")).toBe("issue-1");
+  });
+
+  it("fails the upload when it exceeds the upload timeout", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = api.uploadFile(asset);
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "ApiError",
+      message: "Upload timed out after 180000ms",
+      status: 0,
+    });
+    await vi.advanceTimersByTimeAsync(179_999);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+  });
+
+  it("forwards a caller abort without reporting a timeout", async () => {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const caller = new AbortController();
+    const pending = api.uploadFile(asset, { signal: caller.signal });
+    caller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
