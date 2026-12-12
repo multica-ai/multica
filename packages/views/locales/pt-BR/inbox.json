@@ -45,7 +45,7 @@
     "unsubscribe_archive": "Cancelar inscrição e arquivar"
   },
   "bar": {
-    "mark_done": "Marcar como concluído"
+    "done_and_archive": "Concluir e arquivar"
   },
   "list": {
     "loading_selection": "Carregando notificação...",

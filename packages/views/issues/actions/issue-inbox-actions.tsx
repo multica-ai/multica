@@ -18,7 +18,7 @@ import type { InboxItem } from "@multica/core/types";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxMarkDoneButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
+import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxDoneAndArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { inboxRowHref } from "../../inbox/components/inbox-display";
 import { InboxKeptActions, InboxNextButton, useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
 import {
@@ -298,7 +298,7 @@ export function IssueInboxBar({
 
   return (
     <InboxOpenBar>
-      {onMarkDone && <InboxMarkDoneButton onClick={markDone} />}
+      {onMarkDone && <InboxDoneAndArchiveButton onClick={markDone} />}
       <InboxSnoozeMenu
         open={snoozeOpen}
         onOpenChange={setSnoozeOpen}

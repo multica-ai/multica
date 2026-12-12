@@ -49,7 +49,7 @@
     "unsubscribe_archive": "Отписаться и архивировать"
   },
   "bar": {
-    "mark_done": "Отметить как готово"
+    "done_and_archive": "Завершить и архивировать"
   },
   "list": {
     "loading_selection": "Загрузка уведомления…",

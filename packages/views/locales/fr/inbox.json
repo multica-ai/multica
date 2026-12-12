@@ -45,7 +45,7 @@
     "unsubscribe_archive": "Se désabonner et archiver"
   },
   "bar": {
-    "mark_done": "Marquer comme terminé"
+    "done_and_archive": "Terminer et archiver"
   },
   "list": {
     "loading_selection": "Chargement de la notification…",

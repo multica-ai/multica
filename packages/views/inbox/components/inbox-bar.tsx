@@ -103,9 +103,9 @@ export function InboxBarButton({
 }
 
 /** Sets the issue done, then archives the notification and moves on; offered while the issue isn't done or cancelled. */
-export function InboxMarkDoneButton({ onClick }: { onClick: () => void }) {
+export function InboxDoneAndArchiveButton({ onClick }: { onClick: () => void }) {
   const { t } = useT("inbox");
-  return <InboxBarButton icon={<CircleCheck />} label={t(($) => $.bar.mark_done)} onClick={onClick} />;
+  return <InboxBarButton icon={<CircleCheck />} label={t(($) => $.bar.done_and_archive)} onClick={onClick} />;
 }
 
 /** Archiving is how an open notification is done with, so it leads. */

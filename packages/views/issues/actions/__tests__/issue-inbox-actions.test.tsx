@@ -585,12 +585,12 @@ describe("IssueInboxBar", () => {
 
   it("leaves the issue's status to its own control", () => {
     setup();
-    expect(screen.queryByRole("button", { name: "Mark as done" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done and archive" })).toBeNull();
   });
 
-  it("offers Mark as done before Snooze and Archive", () => {
+  it("offers Done and archive before Snooze and Archive", () => {
     setup({ onMarkDone: () => {} });
-    const done = screen.getByRole("button", { name: "Mark as done" });
+    const done = screen.getByRole("button", { name: "Done and archive" });
     const snooze = screen.getByRole("button", { name: "Snooze" });
     const archive = screen.getByRole("button", { name: "Archive" });
     expect(done.compareDocumentPosition(snooze) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -604,7 +604,7 @@ describe("IssueInboxBar", () => {
     });
     const nav = setup({ onMarkDone });
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
     expect(onMarkDone).toHaveBeenCalledTimes(1);
     expect(state.archiveInbox).not.toHaveBeenCalled();
     expect(nav.push).not.toHaveBeenCalled();
@@ -618,7 +618,7 @@ describe("IssueInboxBar", () => {
     const archive = pendingArchive();
     const onMarkDone = vi.fn((onSaved: () => void) => onSaved());
     const nav = setup({ onMarkDone });
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
     expect(nav.push).toHaveBeenCalledWith(expect.stringContaining("issue-2"));
     nav.leave();
@@ -638,7 +638,7 @@ describe("IssueInboxBar", () => {
     const archive = pendingArchive();
     const nav = setup({ onMarkDone: (onSaved) => onSaved() });
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalled());
     nav.leave();
     await archive.reject(new Error("Archive rejected"));
@@ -649,7 +649,7 @@ describe("IssueInboxBar", () => {
   it("keeps the row after a mark-done that never saved, through a later side-effect archive", async () => {
     const nav = setup({ rows: [ROWS[0]!], onMarkDone: () => {} });
     // No success callback: the status write failed and the user stayed here.
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
     expect(nav.push).not.toHaveBeenCalled();
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
     expect(await screen.findByText("Archived")).toBeInTheDocument();

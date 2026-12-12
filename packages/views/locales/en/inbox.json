@@ -45,7 +45,7 @@
     "unsubscribe_archive": "Unsubscribe & archive"
   },
   "bar": {
-    "mark_done": "Mark as done"
+    "done_and_archive": "Done and archive"
   },
   "list": {
     "loading_selection": "Loading notification...",

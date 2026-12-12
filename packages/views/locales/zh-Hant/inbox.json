@@ -43,7 +43,7 @@
     "unsubscribe_archive": "取消訂閱並歸檔"
   },
   "bar": {
-    "mark_done": "標記為已完成"
+    "done_and_archive": "完成並歸檔"
   },
   "list": {
     "loading_selection": "正在載入通知…",
