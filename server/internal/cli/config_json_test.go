@@ -114,3 +114,32 @@ func assertConfigJSON(t *testing.T, data []byte, want string) {
 		t.Fatalf("config = %s, want %s", data, want)
 	}
 }
+
+func TestDecodeConfigFields_TagNames(t *testing.T) {
+	type tagged struct {
+		Untagged   string
+		OmitOnly   string `json:",omitempty"`
+		Ignored    string `json:"-"`
+		DashKey    string `json:"-,"`
+		Explicit   string `json:"explicit,omitempty"`
+		unexported string
+	}
+	var target tagged
+	unknown, err := decodeConfigFields([]byte(`{
+		"untagged": "a", "OMITONLY": "b", "-": "c", "Ignored": "d",
+		"EXPLICIT": "e", "unexported": "f", "": "g"
+	}`), &target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]string, len(unknown))
+	for key, value := range unknown {
+		got[key] = string(value)
+	}
+	// Ignored fields and unexported fields are not decoded by encoding/json, so
+	// their keys stay unknown. The literal "-" key belongs to DashKey.
+	want := map[string]string{"Ignored": `"d"`, "unexported": `"f"`, "": `"g"`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unknown = %v, want %v", got, want)
+	}
+}

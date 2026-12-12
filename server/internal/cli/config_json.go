@@ -24,7 +24,16 @@ func decodeConfigFields(data []byte, target any) (map[string]json.RawMessage, er
 		if !field.IsExported() {
 			continue
 		}
-		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		// Mirror encoding/json: "-" skips the field, an empty name falls back
+		// to the Go field name, and "-," names a literal "-" key.
+		tag := field.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = field.Name
+		}
 		for key := range fields {
 			if strings.EqualFold(key, name) {
 				delete(fields, key)
