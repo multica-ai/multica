@@ -534,6 +534,10 @@
     "section_properties": "Propriedades",
     "section_parent_issue": "Tarefa principal",
     "section_pull_requests": "Pull requests",
+    "section_branches": "Branches",
+    "branches_agent_instruction": "Mescle a branch `{{branch}}` na branch em que esta pasta está, resolvendo os conflitos por conta própria. Faça o commit da mesclagem e responda explicando como resolveu e do que abriu mão. Não envie nada para o remoto.",
+    "branches_agent_asked": "Mesclagem entregue a {{name}}; o resultado aparece na atividade desta tarefa.",
+    "branches_agent_ask_failed": "Não foi possível entregar a mesclagem ao agente.",
     "section_metadata": "Metadados",
     "sidebar_settings": {
       "open": "Personalizar barra lateral",

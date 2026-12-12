@@ -534,6 +534,10 @@
     "section_properties": "Propriétés",
     "section_parent_issue": "Tâche parente",
     "section_pull_requests": "Pull requests",
+    "section_branches": "Branches",
+    "branches_agent_instruction": "Fusionne la branche `{{branch}}` dans celle sur laquelle ce dossier est positionné, et résous toi-même les conflits. Valide la fusion, puis réponds en expliquant comment tu les as résolus et ce que tu as abandonné. Ne pousse rien.",
+    "branches_agent_asked": "Fusion confiée à {{name}} ; le résultat apparaîtra dans l'activité de cette tâche.",
+    "branches_agent_ask_failed": "Impossible de confier la fusion à l'agent.",
     "section_metadata": "Métadonnées",
     "sidebar_settings": {
       "open": "Personnaliser la barre latérale",

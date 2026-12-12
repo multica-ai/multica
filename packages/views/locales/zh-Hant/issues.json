@@ -526,6 +526,10 @@
     "section_properties": "屬性",
     "section_parent_issue": "父任務",
     "section_pull_requests": "Pull Request",
+    "section_branches": "分支",
+    "branches_agent_instruction": "把分支 `{{branch}}` 合併進這個資料夾目前所在的分支，遇到衝突請你自行分析和解決。合併完成後提交，並在留言裡說明你是怎麼解的、放棄了什麼。不要 push。",
+    "branches_agent_asked": "已交給 {{name}}，執行結果會出現在這條任務的動態裡。",
+    "branches_agent_ask_failed": "沒能把這次合併交給 Agent。",
     "section_metadata": "後設資料",
     "sidebar_settings": {
       "open": "自訂側邊欄",

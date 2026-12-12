@@ -792,7 +792,7 @@ async function probeCliBinary(
  * This function is idempotent and safe to call concurrently — in-flight
  * installs are de-duplicated via `cliResolvePromise`.
  */
-async function resolveCliBinary(): Promise<string | null> {
+export async function resolveCliBinary(): Promise<string | null> {
   if (quitting) return cachedCliBinary ?? null;
   if (cachedCliBinary !== undefined) return cachedCliBinary;
   if (cliResolvePromise) return cliResolvePromise;

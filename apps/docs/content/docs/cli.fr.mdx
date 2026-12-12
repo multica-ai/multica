@@ -429,6 +429,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `autopilot` | Gérer les automatisations, les déclencheurs et l'historique des exécutions |
 | `workspace` | Créer, consulter et changer d'espace de travail, et inviter des membres |
 | `repo` | Gérer les dépôts de l'espace de travail et les extraire localement |
+| `branch` | Lister les branches livrées dans un dossier et en fusionner une dans la branche où il se trouve |
 | `daemon`, `runtime` | Démarrer et arrêter le daemon local ; consulter et gérer les runtimes |
 | `env` | Démarrer, arrêter et lister les environnements déclarés par un dépôt (pendant l'exécution d'un agent uniquement) |
 | `mcp` | Exécuter un pont MCP stdio local vers votre espace de travail Multica |
@@ -619,6 +620,17 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 Si l'essentiel de votre travail se passe déjà dans Codex, Claude Code ou Cursor, vous pouvez piloter Multica depuis ces outils au lieu de basculer vers un terminal. Le [skill Multica CLI](https://github.com/multica-ai/multica-cli) apprend à ces agents à utiliser les commandes de cette page en toute sécurité : lire les tâches et les fils de commentaires sans gaspiller de tokens, écrire les commentaires via un fichier, et gérer les effets de bord qu'entraînent les mentions, les changements de statut et les assignations.
 
 Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui lui soit propre : les permissions proviennent toujours de votre connexion, du profil sélectionné et de l'espace de travail. Il nécessite le CLI v0.4.26 ou ultérieur. Le README du dépôt explique l'installation via la marketplace de plugins de Claude Code, l'installateur de skills de Codex, Cursor et tout autre outil qui charge des instructions Markdown.
+
+### Branches locales
+
+`multica branch` lit et écrit le dossier lui-même : aucune des deux sous-commandes ne demande de connexion ni de serveur. L'application de bureau utilise les mêmes commandes quand vous ouvrez le badge des branches non fusionnées d'un dossier.
+
+```bash
+multica branch list --path ~/Projects/site
+multica branch merge --path ~/Projects/site --branch agent/eng-21/fix-pricing
+```
+
+`list` indique pour chaque branche `merged`, `pending`, `missing` ou déjà appliquée, en comparant avec la branche sur laquelle le dossier est positionné et avec la branche par défaut du dépôt distant ; une fusion par squash ou rebase apparaît comme déjà appliquée plutôt que non fusionnée. `list` indique aussi ce que chaque branche apporterait, fichier par fichier, par rapport à la branche où elle atterrirait. `merge` transporte vos modifications non validées au-delà de la fusion via l'autostash de git et ne refuse que si un fichier non suivi gêne ou si le dossier n'est pas sur une branche, fait un fast-forward quand l'historique le permet et un commit de fusion sinon, et ramène le dossier au commit de départ si la fusion échoue. Un fichier non suivi que la branche écrit aussi est retiré lorsque son contenu est identique à l'octet près — la fusion le recréerait de toute façon ; seul un fichier différent la bloque. Rien n'est poussé.
 
 ## Étapes suivantes
 

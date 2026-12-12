@@ -534,6 +534,10 @@
     "section_properties": "Properties",
     "section_parent_issue": "Parent issue",
     "section_pull_requests": "Pull requests",
+    "section_branches": "Branches",
+    "branches_agent_instruction": "Merge branch `{{branch}}` into the branch this folder is checked out on, and resolve any conflicts yourself. Commit the merge, then reply with how you resolved them and what you dropped. Do not push.",
+    "branches_agent_asked": "Handed the merge to {{name}}; the run shows up in this issue's activity.",
+    "branches_agent_ask_failed": "Could not hand the merge to the agent.",
     "section_metadata": "Metadata",
     "sidebar_settings": {
       "open": "Customize sidebar",

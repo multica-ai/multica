@@ -134,6 +134,22 @@ Une branche par conversation plutôt qu'une par exécution : `agent/<agent>/<iss
 Une exécution qui a échoué en cours de route indique tout de même sa branche : les commits de l'agent s'y trouvent, et ce qu'il a laissé non commité est conservé comme décrit dans [Rien n'est perdu en silence](#nothing-is-silently-lost).
 
 </Accordion>
+<Accordion title="Une branche oubliée apparaît sur la ligne du dossier" id="unmerged-branches-are-visible">
+
+Les branches qu'un dossier a reçues et l'état de fusion de chacune sont lus directement dans le dépôt de ce dossier par l'application de bureau — aucun serveur n'intervient, donc le compteur n'apparaît que pour le dossier de cet ordinateur. Un dossier rattaché à une autre machine n'affiche rien ici, et l'application web, sans système de fichiers, n'affiche rien non plus.
+
+Chaque ligne indique aussi ce que la fusion apporterait — combien de fichiers, combien de lignes — et liste ces fichiers, avec les lettres A/M/D de git, en un clic.
+
+Chaque branche non fusionnée a un bouton **Fusionner** : il fusionne la branche dans celle sur laquelle le dossier est positionné. Vos modifications non validées sont transportées au-delà de la fusion au lieu de la bloquer : rien n'est à valider d'abord. Il ne s'arrête que pour un fichier non suivi dont le contenu diffère de celui de la branche (un reste identique est retiré, la fusion le recréerait), et une fusion en conflit est annulée, laissant le dossier tel qu'il était. Rien n'est poussé vers un dépôt distant et aucune pull request n'est ouverte.
+
+Quand l'espace de travail est connecté à son hébergeur de code, une branche dont la pull request a déjà été fusionnée en amont l'indique, avec un lien vers cette pull request. Tant que personne n'a fait de pull, la branche apparaît encore non fusionnée ici, et la fusionner de nouveau ramènerait du travail déjà intégré.
+
+Une tâche dont l'exécution a livré une branche ainsi la liste dans sa propre barre latérale, avec le même état et le même bouton **Fusionner** : la branche reste visible depuis le travail dont elle vient.
+
+Quand git ne peut pas terminer — un vrai conflit, ou un fichier dont le contenu diffère de celui de la branche — la ligne propose de confier la fusion à la personne assignée à la tâche : l'agent reçoit un commentaire avec l'instruction, résout la fusion dans sa propre exécution et livre une branche que vous pouvez fusionner.
+
+</Accordion>
+
 <Accordion title="Une suite reprend là où la dernière exécution s'est arrêtée" id="follow-ups-continue-the-branch">
 
 Le tour suivant dans le même fil (ou dans la voie d'attribution) récupère de nouveau cette branche : l'agent repart du travail qu'il vient de livrer, au lieu de partir de `HEAD` avec ses propres modifications laissées de côté sur une autre branche. Les fils de commentaires distincts d'une même tâche reçoivent chacun leur propre branche `agent/<agent>/<issue>-<thread>` afin de s'exécuter en parallèle sans collision. Un nouveau fil part de votre `HEAD` comme une première exécution, et non de la branche d'un autre fil ou de l'exécution d'attribution. Seul ce que vous avez modifié dans votre propre répertoire depuis la dernière exécution est rejoué par-dessus ; la branche contient déjà le reste. Une fois la branche fusionnée, l'exécution suivante repart de votre `HEAD`.

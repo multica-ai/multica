@@ -39,7 +39,11 @@ describe("issue sidebar persisted preferences", () => {
     await useIssueSidebarSectionsStore.persist.rehydrate();
     const state = useIssueSidebarSectionsStore.getState();
     const order = [...selectIssueSidebarOrder(state)];
-    expect(order.filter((id) => id !== "relations")).toEqual(savedOrder.filter((id) => !RETIRED.has(id)));
+    // Branches arrived after this save was written, so it takes its default
+    // place right after Pull requests; everything the save knew keeps its order.
+    const expected = savedOrder.filter((id) => !RETIRED.has(id));
+    expected.splice(expected.indexOf("pull_requests") + 1, 0, "branches");
+    expect(order.filter((id) => id !== "relations")).toEqual(expected);
     expect(order.indexOf("relations")).toBe(order.indexOf("parent") + 1);
     expect(state.hidden).toEqual(["parent", "apps"]);
     await reloadPreferences();

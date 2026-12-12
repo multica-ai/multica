@@ -438,6 +438,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `autopilot` | Manage automations, triggers, and run history |
 | `workspace` | Create, view, and switch workspaces, and invite members |
 | `repo` | Manage workspace repositories and check them out locally |
+| `branch` | See the branches runs delivered into a folder, and merge one into the branch it is on |
 | `daemon`, `runtime` | Start and stop the local daemon; view and manage runtimes |
 | `env` | Start, stop, and list the environments a repository declares (inside agent runs only) |
 | `mcp` | Run a local stdio MCP bridge to your Multica workspace |
@@ -628,6 +629,17 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 If most of your work already happens inside Codex, Claude Code, or Cursor, you can operate Multica from there instead of switching to a terminal. The [Multica CLI skill](https://github.com/multica-ai/multica-cli) teaches those agents to drive the commands on this page safely: reading issues and comment threads without burning tokens, writing comments through a file, and handling the side effects that mentions, status changes, and assignments carry.
 
 It runs entirely through your authenticated CLI and grants no access of its own — permissions still come from your login, selected profile, and workspace. It requires CLI v0.4.26 or newer. The repository README covers installation for the Claude Code plugin marketplace, the Codex skill installer, Cursor, and any other tool that loads Markdown instructions.
+
+### Local branches
+
+`multica branch` reads and writes the folder itself, so neither command needs a login or a server. The desktop app uses the same commands when you open a folder's unmerged-branch badge.
+
+```bash
+multica branch list --path ~/Projects/site
+multica branch merge --path ~/Projects/site --branch agent/eng-21/fix-pricing
+```
+
+`list` reports `merged`, `pending`, `missing`, or already applied for each branch, comparing against the branch the folder is checked out on and the remote's default branch; a squash or rebase merge shows as already applied rather than outstanding. `list` also reports what each branch would bring in, file by file, against the branch it would land in. `merge` carries your uncommitted edits across the merge with git's autostash and refuses only when an untracked file is in the way or the folder is not on a branch, uses a fast-forward where history allows and a merge commit otherwise, and rolls the folder back to the commit it started from if the merge fails. An untracked file the branch also writes is cleared when its content is byte-identical — the merge would only recreate it — and only a different file blocks the merge. Nothing is pushed.
 
 ## Next steps
 
