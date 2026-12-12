@@ -1,12 +1,12 @@
 ---
 title: AI 程式設計工具對照
-description: Multica 支援的 31 款 AI 程式設計工具，包括 Claude Code、Codex、Cursor 和 Copilot，以及偵測、模型、MCP、會話、插話和 Skill 的差異。
+description: Multica 支援的 32 款 AI 程式設計工具，包括 Claude Code、Codex、Cursor 和 Copilot，以及偵測、模型、MCP、會話、插話和 Skill 的差異。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica 支援 31 款 AI 程式設計工具。它不替代你在用的工具：執行時呼叫電腦上已經安裝並登入的工具，再把執行進度和結果寫回任務。已經在用其中一款的，通常直接沿用就行。還沒定的話，看四件事：
+Multica 支援 32 款 AI 程式設計工具。它不替代你在用的工具：執行時呼叫電腦上已經安裝並登入的工具，再把執行進度和結果寫回任務。已經在用其中一款的，通常直接沿用就行。還沒定的話，看四件事：
 
 - 電腦上是否已經安裝；
 - 帳號可以使用哪些模型；
@@ -34,6 +34,7 @@ Multica 支援 31 款 AI 程式設計工具。它不替代你在用的工具：�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 單次執行的 `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
+| Lumo Code | `lumo` | ✓ | ✓ | ✓ | `.lumo/skills/` |
 | MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
@@ -180,3 +181,7 @@ Codex、Hermes 和 OpenClaw 的處理稍有不同：
 ZCode 使用原生 NDJSON `app-server` 協定，支援會話建立、續接、取消、模型發現、思考強度和 MCP。任務透過 yolo 模式執行，無需等待互動式工具審批。每個模型的思考檔位來自執行時目錄，建立 AI 代理時會保留對應預設值。
 
 macOS 可自動發現 ZCode Desktop 內建的 CLI；需要本機已安裝 Node.js。Linux 也可自動發現 ZCode Desktop，在背景執行內建 CLI，不開啟桌面視窗，無需額外安裝 Node.js 或手動設定環境變數。執行時讀取桌面端已啟用的 API-key/Coding Plan 連線，為當前程序生成獨佔臨時配置，退出後刪除，原配置不變。Start Plan 登入身分令牌不作為 API key 匯入，目前不支援這條帳號鑑權路徑。若模型列表為空，請先在桌面端配置一個可用的 API 連線。
+
+## Lumo Code
+
+Lumo Code 透過 Agent Client Protocol（`lumo acp`）執行。它讀取 `AGENTS.md`，在 `.lumo/skills/` 中發現綁定的 skill，並在每個會話中接收 AI 代理的 MCP 伺服器。執行期間，Multica 會批准 Lumo Code 的單次工具審批請求，但從不選擇「一律允許」；除非自訂參數設定了 `--mode`，否則使用 Lumo Code 的預設權限模式。Lumo Code 宣告支援載入會話時，後續執行會續接先前的會話；否則 Multica 會新建會話。

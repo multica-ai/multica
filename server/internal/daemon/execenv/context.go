@@ -151,6 +151,7 @@ func writeWorkspacesRootMarkerAtomic(path string, data []byte) error {
 // actual discovery uses per-task qwenpaw-workspace/skills passed via --workspace
 // MiniMax Code: skills → {workDir}/.minimax/skills/{name}/SKILL.md  (native project-level discovery)
 // Muse Code:   skills → {workDir}/.agents/skills/{name}/SKILL.md  (native project-level discovery)
+// Lumo Code:   skills → {workDir}/.lumo/skills/{name}/SKILL.md  (native project-level discovery)
 // Antigravity: skills → {workDir}/.agents/skills/{name}/SKILL.md  (native discovery — see https://antigravity.google/docs/gcli-migration "Workspace skills")
 // Default:     skills → {workDir}/.agent_context/skills/{name}/SKILL.md
 //
@@ -432,6 +433,11 @@ func skillsDirPath(workDir, provider string) string {
 		return filepath.Join(workDir, ".minimax", "skills")
 	case "devin":
 		return filepath.Join(workDir, ".devin", "skills")
+	case "lumo":
+		// Lumo Code reads project skills from .lumo/skills/ (also .agents/skills/
+		// and .claude/skills/). See
+		// https://developer.proton.me/lumo-code/guides/project-context
+		return filepath.Join(workDir, ".lumo", "skills")
 	case "zcode":
 		return filepath.Join(workDir, ".zcode", "skills")
 	case "muse":

@@ -34,6 +34,7 @@ Multica détecte actuellement ces commandes :
 | Hermes Agent | `hermes` | [Démarrage rapide de Hermes](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [Installer Kiro CLI](https://kiro.dev/docs/cli/installation/) |
+| Lumo Code | `lumo` | [Installer Lumo Code](https://developer.proton.me/lumo-code/guides/get-started) |
 | MiniMax Code | `mcode` | [Installer MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [Installer Muse Code](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -141,6 +142,13 @@ Le daemon enregistre DeepSeek Harness uniquement après la réussite de `dsh --p
 <Accordion title="Devin CLI" id="devin-cli">
 
 Devin s'exécute localement via `devin acp`, et non sur des VM cloud Devin. Exécutez d'abord `devin auth login`. Multica vérifie la version du binaire, et non `agentInfo.version` d'ACP (qui peut valoir `0.0.0-dev`).
+
+</Accordion>
+<Accordion title="Lumo Code" id="lumo-code">
+
+Installez Lumo Code avec le [script d'installation officiel](https://developer.proton.me/lumo-code/guides/get-started), qui place `lumo` dans `~/.local/bin`. Ajoutez ce dossier au `PATH` du daemon ou définissez `MULTICA_LUMO_PATH`. Exécutez `lumo login` une fois avec l'utilisateur qui lance le daemon, ou définissez `LUMO_API_KEY` dans l'environnement du daemon ou de l'agent.
+
+Multica exécute `lumo acp`. Le sélecteur de modèle liste les modèles que `lumo models --json` renvoie pour le fournisseur configuré dans Lumo Code, et le modèle choisi est transmis avec `--model`. Les arguments personnalisés de l'agent sont placés avant `acp` et peuvent définir des options de Lumo Code comme `--mode`, `--provider` ou `--privacy`. `--model`, `-C`, `-p`, `--output` et les options de session `-c`, `-r` et `--fork-session` sont gérés par Multica.
 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">

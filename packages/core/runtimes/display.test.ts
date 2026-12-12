@@ -116,6 +116,13 @@ describe("runtimeDisplayLabel", () => {
     ).toBe("box (MiniMax Code)");
     expect(
       runtimeDisplayLabel({
+        name: "Lumo Code (host)",
+        custom_name: "box",
+        provider: "lumo",
+      }),
+    ).toBe("box (Lumo Code)");
+    expect(
+      runtimeDisplayLabel({
         name: "ZeroClaw (host)",
         custom_name: "box",
         provider: "zeroclaw",

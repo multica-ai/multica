@@ -34,6 +34,7 @@ Multica는 현재 다음 명령을 감지합니다.
 | Hermes Agent | `hermes` | [Hermes 빠른 시작](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [Kiro CLI 설치](https://kiro.dev/docs/cli/installation/) |
+| Lumo Code | `lumo` | [Lumo Code 설치](https://developer.proton.me/lumo-code/guides/get-started) |
 | MiniMax Code | `mcode` | [MiniMax Code CLI 설치](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [Muse Code 설치](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -141,6 +142,13 @@ Node.js 20+를 설치하고 `npm install -g @deepseek-ai/dsh`를 실행한 뒤 M
 <Accordion title="Devin CLI" id="devin-cli">
 
 Devin은 클라우드 Devin VM이 아니라 `devin acp`를 통해 로컬에서 실행됩니다. 먼저 `devin auth login`을 실행하세요. Multica는 ACP의 `agentInfo.version`(`0.0.0-dev`일 수 있음)이 아니라 바이너리 자체의 버전을 확인합니다.
+
+</Accordion>
+<Accordion title="Lumo Code" id="lumo-code">
+
+[공식 설치 스크립트](https://developer.proton.me/lumo-code/guides/get-started)로 Lumo Code를 설치하세요. `lumo`는 `~/.local/bin`에 설치됩니다. 이 폴더를 데몬의 `PATH`에 추가하거나 `MULTICA_LUMO_PATH`를 설정하세요. 데몬을 실행하는 사용자로 `lumo login`을 한 번 실행하거나, 데몬 또는 에이전트 환경에 `LUMO_API_KEY`를 설정하세요.
+
+Multica는 `lumo acp`를 실행합니다. 모델 선택기에는 Lumo Code에 설정된 공급자에 대해 `lumo models --json`이 반환하는 모델이 표시되며, 선택한 모델은 `--model`로 전달됩니다. 에이전트 사용자 지정 인수는 `acp` 앞에 배치되며 `--mode`, `--provider`, `--privacy` 같은 Lumo Code 옵션을 설정할 수 있습니다. `--model`, `-C`, `-p`, `--output`과 세션 옵션 `-c`, `-r`, `--fork-session`은 Multica가 관리합니다.
 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">

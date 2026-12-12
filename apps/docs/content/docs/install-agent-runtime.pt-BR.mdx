@@ -34,6 +34,7 @@ Atualmente o Multica detecta estes comandos:
 | Hermes Agent | `hermes` | [Guia rápido do Hermes](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [Instalar Kiro CLI](https://kiro.dev/docs/cli/installation/) |
+| Lumo Code | `lumo` | [Instalar Lumo Code](https://developer.proton.me/lumo-code/guides/get-started) |
 | MiniMax Code | `mcode` | [Instalar MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [Instalar Muse Code](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -141,6 +142,13 @@ O daemon registra o DeepSeek Harness somente depois que `dsh --profile multica -
 <Accordion title="Devin CLI" id="devin-cli">
 
 O Devin executa localmente por meio de `devin acp`, não em VMs do Devin na nuvem. Execute `devin auth login` primeiro. O Multica verifica a versão do binário, não `agentInfo.version` do ACP (que pode ser `0.0.0-dev`).
+
+</Accordion>
+<Accordion title="Lumo Code" id="lumo-code">
+
+Instale o Lumo Code com o [instalador oficial](https://developer.proton.me/lumo-code/guides/get-started), que coloca `lumo` em `~/.local/bin`. Adicione essa pasta ao `PATH` do daemon ou defina `MULTICA_LUMO_PATH`. Execute `lumo login` uma vez com o usuário que executa o daemon, ou defina `LUMO_API_KEY` no ambiente do daemon ou do agente.
+
+O Multica executa `lumo acp`. O seletor de modelos lista os modelos que `lumo models --json` retorna para o provedor configurado no Lumo Code, e o modelo escolhido é passado com `--model`. Os argumentos personalizados do agente ficam antes de `acp` e podem definir opções do Lumo Code como `--mode`, `--provider` ou `--privacy`. `--model`, `-C`, `-p`, `--output` e as opções de sessão `-c`, `-r` e `--fork-session` são gerenciados pelo Multica.
 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">

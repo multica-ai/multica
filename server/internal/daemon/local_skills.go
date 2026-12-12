@@ -268,6 +268,15 @@ func localSkillRootsForProvider(provider string) ([]localSkillRoot, bool, error)
 			providerRoot = filepath.Join(configHome, "muse", "skills")
 		case "zcode":
 			providerRoot = filepath.Join(home, ".zcode", "skills")
+		case "lumo":
+			// LUMO_HOME replaces Lumo Code's ~/.lumo directory, whose skills/
+			// folder holds skills for all projects. See
+			// https://developer.proton.me/lumo-code/reference/configuration
+			lumoHome := strings.TrimSpace(os.Getenv("LUMO_HOME"))
+			if lumoHome == "" {
+				lumoHome = filepath.Join(home, ".lumo")
+			}
+			providerRoot = filepath.Join(lumoHome, "skills")
 		default:
 			return nil, false, nil
 		}

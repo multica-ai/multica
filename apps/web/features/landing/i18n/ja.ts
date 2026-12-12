@@ -16,12 +16,12 @@ export function createJaDict(): LandingDict {
         {
           question: "コーディングエージェントを直接使うのと、何が違うのですか?",
           answer:
-            "Antigravity、Claude Code、Codex などの個人用 CLI は 1 人の開発を速くしますが、プロンプトや進捗、コンテキストは各自の端末に閉じたままです。Multica は 31 種のツールを 1 つの共有ボードにつなぐ開発チーム向けワークスペースとして、共有タスク、バックグラウンドでの定期チェック、実行ログ、人間によるレビューを提供します。",
+            "Antigravity、Claude Code、Codex などの個人用 CLI は 1 人の開発を速くしますが、プロンプトや進捗、コンテキストは各自の端末に閉じたままです。Multica は 32 種のツールを 1 つの共有ボードにつなぐ開発チーム向けワークスペースとして、共有タスク、バックグラウンドでの定期チェック、実行ログ、人間によるレビューを提供します。",
         },
         {
           question: "Multica はどのコーディングエージェントに対応していますか?",
           answer:
-            "Multica は、Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode の 31 種類のコーディングツールに標準対応しています。デーモンが、すでにインストール済みの CLI を自動検出し、それぞれをランタイムとして登録します。ソースコードが公開されているので、独自のバックエンドを追加することもできます。 セルフホストでは、Qoder PAT と Qoder Cloud Agents の既存エージェントを使い、タスク実行用のマネージドリモートランタイムとして Qoder Cloud Agents を設定できます。",
+            "Multica は、Antigravity、Claude Code、Codex、Amp、CodeBuddy、CodeArts、Copilot、Cursor、DeepSeek Harness、DevEco Code、Devin CLI、Dim、Factory Droid、Grok、Hermes、Kimi、Kiro CLI、Lumo Code、MiniMax Code、Muse Code、Oh-My-Pi、OpenClaw、OpenCode、Pi、Qoder、Qoder CN、Qwen Code、QwenPaw、Reasonix、Trae CLI、ZeroClaw、ZCode の 32 種類のコーディングツールに標準対応しています。デーモンが、すでにインストール済みの CLI を自動検出し、それぞれをランタイムとして登録します。ソースコードが公開されているので、独自のバックエンドを追加することもできます。 セルフホストでは、Qoder PAT と Qoder Cloud Agents の既存エージェントを使い、タスク実行用のマネージドリモートランタイムとして Qoder Cloud Agents を設定できます。",
         },
         {
           question: "セルフホストが必須ですか、それともクラウド版もありますか?",
