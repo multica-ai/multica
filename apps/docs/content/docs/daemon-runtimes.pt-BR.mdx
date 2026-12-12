@@ -148,11 +148,10 @@ Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multic
 | Claude Code | `mcpServers` em `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json` quando o ambiente do daemon ou o `custom_env` do agente define `CLAUDE_CONFIG_DIR`; um `CLAUDE_CONFIG_DIR` relativo não é lido), além de servidores MCP de plugins habilitados |
 | Codex | `mcp_servers` em `$CODEX_HOME/config.toml` (padrão `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` em `~/.cursor/mcp.json` |
-| OpenCode | `mcp` em `$XDG_CONFIG_HOME/opencode/opencode.json` e `opencode.jsonc` no mesmo diretório (padrão `~/.config/opencode/`). O arquivo JSONC tem precedência. |
 | OpenClaw | `mcp.servers` em `$CLAWDBOT_CONFIG_PATH`, ou em `$OPENCLAW_STATE_DIR/openclaw.json` (padrão `~/.openclaw/openclaw.json`) |
 | CodeArts | `mcp` em `~/.codeartsdoer/codearts_cli.json` ou `codearts_cli.jsonc` |
 
-CodeBuddy, Kimi CLI e Pi carregam sua própria configuração em nível de usuário na inicialização e a combinam com o que o Multica envia, portanto o daemon não faz pré-merge para eles; fazer isso iniciaria o mesmo servidor duas vezes. O CodeBuddy mantém a entrada do Multica quando há colisão de nomes. Outras ferramentas fora da tabela recebem apenas a configuração do agente.
+CodeBuddy, Kimi CLI, OpenCode e Pi carregam sua própria configuração em nível de usuário na inicialização e a combinam com o que o Multica envia, portanto o daemon não faz pré-merge para eles; fazer isso iniciaria o mesmo servidor duas vezes. O CodeBuddy mantém a entrada do Multica quando há colisão de nomes. Outras ferramentas fora da tabela recebem apenas a configuração do agente.
 
 O merge acontece no computador do runtime; comandos, URLs, cabeçalhos e valores de ambiente dos servidores locais nunca são enviados ao servidor. A lista "Herdado do runtime" na aba **MCP** do agente mostra apenas o nome de cada servidor, transporte, origem e se está habilitado; um servidor sombreado por outro de mesmo nome no agente aparece marcado como "Substituído pelo Multica". Se um arquivo de configuração local não puder ser interpretado, o daemon registra um aviso e aquela execução usa apenas a configuração do agente.
 

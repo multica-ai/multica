@@ -148,11 +148,10 @@ Dès qu'un agent a une configuration MCP (même vide), Multica génère une conf
 | Claude Code | `mcpServers` dans `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json` si l'environnement du daemon ou le `custom_env` de l'agent définit `CLAUDE_CONFIG_DIR` ; un `CLAUDE_CONFIG_DIR` relatif n'est pas lu), plus les serveurs MCP des plugins activés |
 | Codex | `mcp_servers` dans `$CODEX_HOME/config.toml` (par défaut `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` dans `~/.cursor/mcp.json` |
-| OpenCode | `mcp` dans `$XDG_CONFIG_HOME/opencode/opencode.json` et dans `opencode.jsonc` du même dossier (par défaut `~/.config/opencode/`). Le fichier JSONC est prioritaire. |
 | OpenClaw | `mcp.servers` dans `$CLAWDBOT_CONFIG_PATH`, ou dans `$OPENCLAW_STATE_DIR/openclaw.json` (par défaut `~/.openclaw/openclaw.json`) |
 | CodeArts | `mcp` dans `~/.codeartsdoer/codearts_cli.json` ou `codearts_cli.jsonc` |
 
-CodeBuddy, Kimi CLI et Pi chargent eux-mêmes leur configuration de niveau utilisateur au démarrage et la combinent avec ce que Multica envoie ; le daemon ne fusionne donc pas à l'avance pour eux, sinon le même serveur démarrerait deux fois. En cas de nom en double, CodeBuddy garde l'entrée de Multica. Les autres outils absents du tableau ne reçoivent que la configuration de l'agent.
+CodeBuddy, Kimi CLI, OpenCode et Pi chargent eux-mêmes leur configuration de niveau utilisateur au démarrage et la combinent avec ce que Multica envoie ; le daemon ne fusionne donc pas à l'avance pour eux, sinon le même serveur démarrerait deux fois. En cas de nom en double, CodeBuddy garde l'entrée de Multica. Les autres outils absents du tableau ne reçoivent que la configuration de l'agent.
 
 La fusion a lieu sur la machine du runtime : les commandes, URL, en-têtes et variables d'environnement des serveurs locaux ne sont jamais envoyés. La liste « Hérité du runtime » de l'onglet **MCP** de l'agent n'affiche que le nom, le transport, la source et l'état activé de chaque serveur ; un serveur masqué par un serveur de l'agent du même nom porte la mention « Remplacé par Multica ». Si un fichier de configuration local ne peut pas être analysé, le daemon consigne un avertissement et l'exécution n'utilise que la configuration de l'agent.
 
