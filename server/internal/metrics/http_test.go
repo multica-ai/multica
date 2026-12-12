@@ -145,18 +145,22 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 		})
 	})
 
-	for _, req := range []struct{ platform, method, path string }{
-		{"web", http.MethodGet, "/api/issues/issue-1"},
-		{"Desktop", http.MethodGet, "/api/issues/issue-2"},
-		{"cli", http.MethodGet, "/api/issues/MUL-3"},
-		{"", http.MethodGet, "/api/issues/issue-4"},
-		{"spoofed-client-123", http.MethodGet, "/api/issues/issue-5"},
-		{"daemon", http.MethodGet, "/api/issues/issue-6/subscribers"},
-		{"web", "BREW", "/api/issues/issue-7"},
+	for _, req := range []struct{ platform, method, path, taskID string }{
+		{"web", http.MethodGet, "/api/issues/issue-1", ""},
+		{"Desktop", http.MethodGet, "/api/issues/issue-2", ""},
+		{"cli", http.MethodGet, "/api/issues/MUL-3", ""},
+		{"cli", http.MethodGet, "/api/issues/MUL-3", "task-8"},
+		{"", http.MethodGet, "/api/issues/issue-4", ""},
+		{"spoofed-client-123", http.MethodGet, "/api/issues/issue-5", ""},
+		{"daemon", http.MethodGet, "/api/issues/issue-6/subscribers", ""},
+		{"web", "BREW", "/api/issues/issue-7", ""},
 	} {
 		httpReq := httptest.NewRequest(req.method, req.path, nil)
 		if req.platform != "" {
 			httpReq.Header.Set("X-Client-Platform", req.platform)
+		}
+		if req.taskID != "" {
+			httpReq.Header.Set("X-Task-ID", req.taskID)
 		}
 		r.ServeHTTP(httptest.NewRecorder(), httpReq)
 	}
@@ -165,15 +169,17 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 	NewHandler(registry.Gatherer).ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := metricsRec.Body.String()
 	for _, want := range []string{
-		`multica_http_requests_by_client_total{method="GET",platform="web",route="/api/issues/{id}"} 1`,
-		`multica_http_requests_by_client_total{method="GET",platform="desktop",route="/api/issues/{id}"} 1`,
-		`multica_http_requests_by_client_total{method="GET",platform="cli",route="/api/issues/{id}"} 1`,
+		`multica_http_requests_by_client_total{method="GET",platform="web",route="/api/issues/{id}",task_bound="false"} 1`,
+		`multica_http_requests_by_client_total{method="GET",platform="desktop",route="/api/issues/{id}",task_bound="false"} 1`,
+		// A request carrying X-Task-ID is split from one without it.
+		`multica_http_requests_by_client_total{method="GET",platform="cli",route="/api/issues/{id}",task_bound="false"} 1`,
+		`multica_http_requests_by_client_total{method="GET",platform="cli",route="/api/issues/{id}",task_bound="true"} 1`,
 		// Missing and unrecognized headers share one bucket.
-		`multica_http_requests_by_client_total{method="GET",platform="unknown",route="/api/issues/{id}"} 2`,
+		`multica_http_requests_by_client_total{method="GET",platform="unknown",route="/api/issues/{id}",task_bound="false"} 2`,
 		// A route outside the allow list is folded into "other".
-		`multica_http_requests_by_client_total{method="GET",platform="daemon",route="other"} 1`,
+		`multica_http_requests_by_client_total{method="GET",platform="daemon",route="other",task_bound="false"} 1`,
 		// An unknown method token is bounded too.
-		`multica_http_requests_by_client_total{method="other",platform="web",route="other"} 1`,
+		`multica_http_requests_by_client_total{method="other",platform="web",route="other",task_bound="false"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body missing %q\n%s", want, body)
@@ -182,6 +188,7 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 	for _, leaked := range []string{
 		"spoofed-client-123",
 		"MUL-3",
+		"task-8",
 		`requests_by_client_total{method="BREW"`,
 		`platform="daemon",route="/api/issues/{id}/subscribers"`,
 	} {
