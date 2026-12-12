@@ -563,6 +563,10 @@
         "label": "설정으로 이동",
         "description": "워크스페이스 설정을 엽니다."
       },
+      "jumpToIssueBottom": {
+        "label": "맨 아래로 이동",
+        "description": "눈앞의 태스크를 최신 항목까지 스크롤합니다."
+      },
       "voiceInput": {
         "label": "음성 입력",
         "description": "마지막으로 사용한 입력란에 받아쓰기합니다. 길게 눌러 말합니다."

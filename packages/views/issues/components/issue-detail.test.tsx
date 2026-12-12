@@ -750,6 +750,7 @@ const mockTimeline: TimelineEntry[] = [
 // ---------------------------------------------------------------------------
 
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
+import { timelineJumpFor } from "./timeline-jump";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { READING_COLUMN } from "../../layout/reading-column";
@@ -3371,6 +3372,24 @@ describe("IssueDetail (shared)", () => {
       const comment = await screen.findByText("Started working on this");
       await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 200)); });
       expect(comment.closest<HTMLElement>("[data-tab-scroll-root]")!.scrollTop).toBe(300);
+    });
+
+    it("registers its timeline for the Jump to bottom shortcut, and releases it on unmount", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      const adapter: ScrollRestorationAdapter = { get: () => undefined };
+      const { unmount } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+      expect(timelineJumpFor("issue-1")).not.toBeNull();
+      unmount();
+      expect(timelineJumpFor("issue-1")).toBeNull();
     });
 
     it("restarts a comment landing that a timeline update cancels while it is still aligning", async () => {

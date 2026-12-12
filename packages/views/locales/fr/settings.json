@@ -569,6 +569,10 @@
         "label": "Aller aux paramètres",
         "description": "Ouvrir les paramètres de l'espace de travail."
       },
+      "jumpToIssueBottom": {
+        "label": "Aller en bas",
+        "description": "Fait défiler la tâche devant vous jusqu'aux derniers éléments."
+      },
       "voiceInput": {
         "label": "Saisie vocale",
         "description": "Dictez dans le dernier éditeur utilisé. Maintenez pour parler."
