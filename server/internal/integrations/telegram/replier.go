@@ -159,6 +159,9 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	// user. Ask the sender to start a private chat first; only private-chat
 	// prompts carry a redeem token.
 	if msg.Source.ChatType == channel.ChatTypeGroup {
+		if raw, err := decodeTelegramRaw(msg); err == nil && raw.AlbumItem {
+			return nil
+		}
 		return r.post(ctx, inst, msg, msgBindingGroupHint)
 	}
 	sender := res.Sender

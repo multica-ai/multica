@@ -178,6 +178,8 @@ type Message struct {
 	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
 	MessageThreadID int64           `json:"message_thread_id,omitempty"`
 	IsTopicMessage  bool            `json:"is_topic_message,omitempty"`
+	// MediaGroupID is shared by the messages of one album.
+	MediaGroupID string `json:"media_group_id,omitempty"`
 	// A message carries at most one of the media below (an album arrives as
 	// one message per item). Photo lists the available sizes, smallest first.
 	Photo     []PhotoSize `json:"photo,omitempty"`

@@ -31,6 +31,9 @@ type telegramRawEvent struct {
 	// body: the file of a quoted message first, then the sender's own. Empty
 	// for text-only messages.
 	Media []inboundMedia `json:"media,omitempty"`
+	// AlbumItem marks a group album item that only reaches the bot through its
+	// album's captioned item, which gets any notice for the sender.
+	AlbumItem bool `json:"album_item,omitempty"`
 }
 
 // inboundMedia is what the media resolver needs to fetch a message's file:
