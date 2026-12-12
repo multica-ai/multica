@@ -97,6 +97,7 @@ When a reply that addresses the Bot quotes a message carrying a photo or file, t
 - `/clear` keeps the current Multica Chat and applies a fresh agent-visible context to the next non-empty message. `/clear <message>` uses that message as the first turn after the context boundary; an explicitly selected reply quote remains attached.
 - `/issue <title>` creates a Multica issue; following lines are used as its optional description. `/issue` without a title returns usage guidance.
 - Telegram command suffixes such as `/issue@your_bot` are supported in groups.
+- A command inside a forwarded message is not run. The message reaches the agent as context marked as forwarded.
 
 ### Replies and supported content
 

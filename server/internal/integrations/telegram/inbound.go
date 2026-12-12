@@ -171,6 +171,19 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		own = leadWithPlaceholder(media.Placeholder, cleaned)
 		agentText = own
 	}
+	// Forwarded text is content the sender selected, not typed. CommandText
+	// leads with a label so a command inside it is never run as theirs.
+	forwarded := m.ForwardOrigin != nil
+	if forwarded {
+		body := text
+		if media != nil {
+			body = leadWithPlaceholder(media.Placeholder, text)
+		}
+		commandText = "Forwarded message: " + body
+		forceFresh, startChat = false, false
+		own = "<forwarded_message>\n" + body + "\n</forwarded_message>"
+		agentText = own
+	}
 	// A quoted file is selected context in every chat and whoever sent it, as
 	// long as the reply addresses the bot at all: which of several files a
 	// reply means can only be read off the quote, and the file is one getFile
@@ -260,7 +273,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		Type:               msgType,
 		Text:               agentText,
 		CommandText:        commandText,
-		HasSelectedContext: hasSelectedContext,
+		HasSelectedContext: hasSelectedContext || forwarded,
 		ReplyTo:            reply,
 		AddressedToBot:     addressed,
 		ForceFresh:         forceFresh,
