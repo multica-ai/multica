@@ -15,6 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// isolatedDBTimeout only bounds a hung server. DROP DATABASE waits for a
+// checkpoint that flushes the whole cluster, which on a loaded CI runner can
+// take well past the few seconds it needs on an idle one.
+const isolatedDBTimeout = 2 * time.Minute
+
 // IsolatedDB creates an empty database on the explicitly supplied test server
 // and applies the normal migration command, including its hooks and conditions.
 // The role must have CREATEDB. Call from within the server source tree; cleanup
@@ -25,7 +30,7 @@ func IsolatedDB(t *testing.T, dsn string) *pgxpool.Pool {
 	if dsn == "" {
 		t.Fatal("isolated database requires an explicit disposable test DSN")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), isolatedDBTimeout)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -47,7 +52,7 @@ func IsolatedDB(t *testing.T, dsn string) *pgxpool.Pool {
 		t.Fatalf("create isolated test database: %v", err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), isolatedDBTimeout)
 		defer cancel()
 		if _, err := admin.Exec(ctx, "DROP DATABASE "+ident+" WITH (FORCE)"); err != nil {
 			t.Errorf("drop isolated test database %s: %v", name, err)
@@ -88,7 +93,7 @@ func IsolatedDB(t *testing.T, dsn string) *pgxpool.Pool {
 		t.Fatalf("migrate isolated test database: %v\n%s", err, output)
 	}
 
-	poolCtx, poolCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	poolCtx, poolCancel := context.WithTimeout(context.Background(), isolatedDBTimeout)
 	defer poolCancel()
 	pool, err := pgxpool.New(poolCtx, targetDSN)
 	if err != nil {
