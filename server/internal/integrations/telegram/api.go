@@ -163,6 +163,8 @@ type User struct {
 type Chat struct {
 	ID   int64  `json:"id"`
 	Type string `json:"type"` // "private", "group", "supergroup", "channel"
+	// Title names a group or channel; private chats have none.
+	Title string `json:"title,omitempty"`
 }
 
 // Message is the subset of the Bot API Message object the adapter reads.
@@ -176,6 +178,8 @@ type Message struct {
 	Caption         string          `json:"caption,omitempty"`
 	CaptionEntities []MessageEntity `json:"caption_entities,omitempty"`
 	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
+	ExternalReply   *ExternalReply  `json:"external_reply,omitempty"`
+	Quote           *TextQuote      `json:"quote,omitempty"`
 	MessageThreadID int64           `json:"message_thread_id,omitempty"`
 	IsTopicMessage  bool            `json:"is_topic_message,omitempty"`
 	// A message carries at most one of the media below (an album arrives as
@@ -188,6 +192,31 @@ type Message struct {
 	Audio     *FileRef    `json:"audio,omitempty"`
 	Voice     *FileRef    `json:"voice,omitempty"`
 	Sticker   *struct{}   `json:"sticker,omitempty"`
+}
+
+// ExternalReply is the replied-to message when it is in another chat or forum
+// topic; ReplyToMessage is empty then. It shares Message's field names for the
+// chat, message id and media, but has no text: that arrives only as the Quote.
+type ExternalReply struct {
+	Origin MessageOrigin `json:"origin"`
+	Message
+}
+
+// MessageOrigin says who first sent a message. Which field is set depends on
+// the kind of sender: a user, a user who hides their account, a group, or a
+// channel.
+type MessageOrigin struct {
+	SenderUser     *User  `json:"sender_user,omitempty"`
+	SenderUserName string `json:"sender_user_name,omitempty"`
+	SenderChat     *Chat  `json:"sender_chat,omitempty"`
+	Chat           *Chat  `json:"chat,omitempty"`
+}
+
+// TextQuote is the quoted part of the replied-to message. IsManual is false
+// when Telegram added the quote and the sender selected nothing.
+type TextQuote struct {
+	Text     string `json:"text"`
+	IsManual bool   `json:"is_manual,omitempty"`
 }
 
 // PhotoSize is one rendition of a photo message.
