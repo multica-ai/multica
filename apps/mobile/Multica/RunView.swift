@@ -158,7 +158,7 @@ struct RunView: View {
   func timeline(_ run: Run) -> some View {
     ScrollViewReader { reader in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18) {
           if let summary = run.triggerSummary?.nonempty {
             Text(summary.cleaned).font(.subheadline).foregroundStyle(.secondary)
           }

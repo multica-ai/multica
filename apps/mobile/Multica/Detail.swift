@@ -163,7 +163,9 @@ struct Detail: View {
   func discussion(_ issue: Issue) -> some View {
     ScrollViewReader { reader in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        // Each page is bounded. Use stable layout when jumping to an anchor
+        // before the inline images and long replies have finished loading.
+        VStack(alignment: .leading, spacing: 20) {
           VStack(alignment: .leading, spacing: 12) {
             Text(issue.title).font(.title.bold()).textSelection(.enabled)
             HStack {
