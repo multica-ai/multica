@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestDeriveSquadMemberStatus(t *testing.T) {
@@ -54,6 +56,117 @@ func TestDeriveSquadMemberStatus(t *testing.T) {
 				t.Fatalf("deriveSquadMemberStatus = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// The endpoint must use the requesting member's resolved machine, including
+// resolution without a saved override; task aggregation remains independent.
+func TestListSquadMemberStatusPersonalRuntime(t *testing.T) {
+	ctx := context.Background()
+	viewer := dbfx.User(t, "Squad viewer", uuid.NewString()+"@example.com")
+	other := dbfx.User(t, "Other squad viewer", uuid.NewString()+"@example.com")
+	missing := dbfx.User(t, "Viewer without runtime", uuid.NewString()+"@example.com")
+	for _, user := range []string{viewer, other, missing} {
+		dbfx.Member(t, testWorkspaceID, user, "member")
+	}
+	seen := time.Now().UTC().Truncate(time.Second)
+	online := dbfx.Runtime(t, "Viewer online", testutil.Cols{"owner_id": viewer, "provider": "codex", "last_seen_at": seen})
+	offline := dbfx.Runtime(t, "Other offline", testutil.Cols{"owner_id": other, "provider": "codex", "status": "offline", "last_seen_at": seen.Add(-time.Hour)})
+	agent := dbfx.Agent(t, "Smart squad member", "", testutil.Cols{"recommended_cli": "codex", "share_runtime": false, "visibility": "workspace"})
+	fixed := dbfx.Agent(t, "Fixed squad member", online, testutil.Cols{"share_runtime": true})
+	squad := dbfx.Squad(t, "Personal runtime squad", agent)
+	dbfx.SquadMember(t, squad, "agent", agent)
+	dbfx.SquadMember(t, squad, "agent", fixed)
+	dbfx.SquadMember(t, squad, "member", viewer)
+
+	read := func(user, agentID, want string, heartbeat *time.Time) SquadMemberStatusResponse {
+		t.Helper()
+		var response SquadMemberStatusListResponse
+		testutil.Call(t, testHandler.ListSquadMemberStatus, squadScopeReq(user, http.MethodGet,
+			"/api/squads/"+squad+"/members/status", nil, map[string]string{"id": squad})).Want(http.StatusOK).JSON(&response)
+		for _, member := range response.Members {
+			if member.MemberType == "member" && (member.Status != nil || member.LastActiveAt != nil) {
+				t.Fatalf("human member acquired runtime state: %+v", member)
+			}
+			if member.MemberID != agentID {
+				continue
+			}
+			if member.Status == nil || *member.Status != want {
+				t.Fatalf("viewer %s member %s status = %v, want %s", user, agentID, member.Status, want)
+			}
+			if heartbeat != nil {
+				if member.LastActiveAt == nil {
+					t.Fatal("missing effective runtime heartbeat")
+				}
+				got, err := time.Parse(time.RFC3339Nano, *member.LastActiveAt)
+				if err != nil || !got.Equal(*heartbeat) {
+					t.Fatalf("activity = %v, want %v", member.LastActiveAt, heartbeat)
+				}
+			}
+			return member
+		}
+		t.Fatal("member missing from response")
+		return SquadMemberStatusResponse{}
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// No override: recommended CLI match, with different viewers isolated.
+	read(viewer, agent, "idle", &seen)
+	old := seen.Add(-time.Hour)
+	read(other, agent, "offline", &old)
+	if got := read(missing, agent, "offline", nil); got.LastActiveAt != nil {
+		t.Fatalf("missing runtime borrowed another machine's activity: %+v", got)
+	}
+	read(other, fixed, "idle", &seen)
+	// No matching CLI: personal fallback must still find this viewer's machine.
+	exec("UPDATE agent SET recommended_cli = 'claude' WHERE id = $1", agent)
+	read(viewer, agent, "idle", &seen)
+	// Explicit config wins over an online recommended match.
+	custom := dbfx.Runtime(t, "Viewer custom offline", testutil.Cols{"owner_id": viewer, "status": "offline", "last_seen_at": old})
+	dbfx.InsertNoID(t, "agent_user_runtime_config", testutil.Cols{
+		"agent_id": agent, "user_id": viewer, "runtime_id": custom,
+	}, "agent_id = $1 AND user_id = $2", agent, viewer)
+	read(viewer, agent, "offline", &old)
+	read(other, agent, "offline", &old)
+	// The waiting task's dispatch time is not this viewer's runtime heartbeat.
+	waiter := dbfx.Task(t, agent, testutil.Cols{"runtime_id": offline, "status": "waiting_local_directory", "dispatched_at": seen})
+	read(viewer, agent, "offline", &old)
+	recent := seen.Add(-time.Minute)
+	exec("UPDATE agent_runtime SET last_seen_at = $2 WHERE id = $1", custom, recent)
+	read(viewer, agent, "unstable", &recent)
+	exec("UPDATE agent_runtime SET status = 'online', last_seen_at = $2 WHERE id = $1", custom, seen)
+	read(viewer, agent, "idle", &seen)
+	// Switching config follows the new machine and never the previous one.
+	exec("UPDATE agent_user_runtime_config SET runtime_id = $3 WHERE agent_id = $1 AND user_id = $2", agent, viewer, online)
+	read(viewer, agent, "idle", &seen)
+	// A no-issue execution still wins over a missing personal runtime.
+	exec("UPDATE agent_task_queue SET status = 'dispatched' WHERE id = $1", waiter)
+	read(missing, agent, "working", nil)
+	exec("UPDATE agent SET archived_at = now() WHERE id = $1", agent)
+	read(missing, agent, "archived", nil)
+	exec("UPDATE agent SET archived_at = NULL WHERE id = $1", agent)
+	exec("UPDATE agent_task_queue SET status = 'completed' WHERE id = $1", waiter)
+	private := newPrivateProjectFixture(t)
+	second := dbfx.Issue(t, "Second visible squad issue")
+	for _, issue := range []string{private.secretIssue, private.publicIssue, second} {
+		dbfx.Task(t, agent, testutil.Cols{"runtime_id": online, "issue_id": issue, "status": "running"})
+	}
+	visible := read(private.outsider, agent, "working", nil)
+	if len(visible.ActiveIssues) != 2 {
+		t.Fatalf("outsider active issues = %+v, want two visible issues", visible.ActiveIssues)
+	}
+	for _, issue := range visible.ActiveIssues {
+		if issue.IssueID == private.secretIssue {
+			t.Fatal("private issue leaked through squad status")
+		}
+	}
+	if got := read(private.insider, agent, "working", nil); len(got.ActiveIssues) != 3 {
+		t.Fatalf("insider active issues = %+v, want all three", got.ActiveIssues)
 	}
 }
 
