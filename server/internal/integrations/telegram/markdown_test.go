@@ -29,6 +29,10 @@ func assertValidTelegramHTML(t *testing.T, rendered string) {
 			}
 			switch name {
 			case "root":
+			case "blockquote":
+				if len(stack) != 1 {
+					t.Fatalf("<blockquote> inside <%s> in %q", parent, rendered)
+				}
 			case "b", "i", "s", "a", "code", "pre":
 				if parent == "code" {
 					t.Fatalf("nested tag <%s> inside <code> in %q", name, rendered)
