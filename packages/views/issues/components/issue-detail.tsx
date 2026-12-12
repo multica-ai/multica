@@ -552,7 +552,7 @@ function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
 const TIMELINE_OVERSCAN = { top: 800, bottom: 800 };
 /** Upper bound on a deep link holding the overscan back (see landingOverscanStep). */
 const LANDING_OVERSCAN_HOLD_MAX_MS = 3000;
-/** Upper bound on a deep link holding the sidebar, composer and thread rail back. */
+/** Upper bound for masking a scroll correction and deferring secondary controls. */
 const LANDING_CHROME_HOLD_MAX_MS = 500;
 /** Overscan while a deep link lands, then on each idle step after it, before TIMELINE_OVERSCAN. */
 const LANDING_OVERSCAN_STEPS = [0, 200, 400];
@@ -1396,9 +1396,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [landingSettled, setLandingSettled] = useState(false);
   const [landingAligned, setLandingAligned] = useState(false);
   const releaseLandingOverscan = useCallback(() => setLandingSettled(true), []);
-  // The landing frame also leaves out what is off the reading path: the
-  // properties sidebar, the composer and the thread rail. They mount once the
-  // target has painted, a frame or two after it.
+  // The desktop composer and open sidebar stay in the layout from the
+  // first frame. Only defer hidden controls and the thread minimap.
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => stageFirstPaint);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
   const reduceMotion = useReducedMotion();
@@ -1719,11 +1718,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
-  // Only a landing on data already in hand is worth holding the chrome for;
-  // while the timeline is still on its way, the chrome renders in the wait.
+  // Web needs the controls while the timeline loads. Desktop already has
+  // them, so a pending request shouldn't expose the top before a deep jump.
   useEffect(() => {
-    if (timelineLoading || commentTasksLoading) releaseLandingChrome();
-  }, [timelineLoading, commentTasksLoading, releaseLandingChrome]);
+    if (!desktopPage && (timelineLoading || commentTasksLoading)) releaseLandingChrome();
+  }, [desktopPage, timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
   const previousIndex = useRef<IssueTimelineIndex | null>(null);
   const { normalizedTimeline, commentRuns, displayTimeline, timelineView } = useMemo(() => {
@@ -2098,13 +2097,37 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       window.clearTimeout(timer);
     };
   }, [holdingWithoutTarget, releaseLandingChrome, releaseLandingOverscan]);
-  // Decide once, before an editor could have focus. Consuming the highlight
-  // writes to the memento synchronously. That must not bring the controls
-  // back into the very frame we reserved for the comment.
-  const [opensOnComment] = useState(() =>
-    desktopPage && timelineReady && (pendingHighlight || !!readingAnchor));
-  const deferAboveTimeline = opensOnComment && landingChromeHeld;
+  // Capture the initial target. Consuming a highlight updates the memento
+  // synchronously, while its virtual row may still be settling.
+  const [opensOnComment] = useState(() => desktopPage && (landingAtMount || !!readingAnchor));
   const hideUnalignedLanding = (landingAtMount || opensOnComment) && !landingAligned && landingChromeHeld;
+  // Virtuoso can spend a frame with no rows. If the timeline fits above
+  // the composer, show the column immediately. The normal landing still
+  // runs and corrects any late measurements (images, expanded replies).
+  useLayoutEffect(() => {
+    if (!desktopPage || !hideUnalignedLanding || !timelineReady || !scrollContainerEl) return;
+    const list = virtualTimelineRef.current;
+    const composer = composerRef.current;
+    if (!list || !composer || !scrollContainerEl.clientHeight) return;
+    if (scrollContainerEl.scrollHeight > scrollContainerEl.clientHeight) return;
+    if (!timelineMeasured) {
+      if (!timelineHeightEstimates) return;
+      const space = composer.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      if (timelineHeightEstimates.reduce((sum, height) => sum + height, 0) > space) return;
+    }
+    setLandingAligned(true);
+  }, [desktopPage, hideUnalignedLanding, timelineReady, scrollContainerEl, timelineMeasured, timelineHeightEstimates]);
+  const deferredChildrenRef = useRef<HTMLDivElement>(null);
+  // An Inbox target can be the only comment on a short page. The anchor
+  // alone says nothing about which controls the reader will see. If any
+  // deferred rows intersect the aligned viewport, commit them before paint.
+  useLayoutEffect(() => {
+    const rows = deferredChildrenRef.current;
+    if (!landingAligned || !rows || !scrollContainerEl) return;
+    const viewport = scrollContainerEl.getBoundingClientRect();
+    const box = rows.getBoundingClientRect();
+    if (box.bottom > viewport.top && box.top < viewport.bottom) releaseLandingChrome();
+  }, [landingAligned, scrollContainerEl, releaseLandingChrome]);
   // When a deep-link landing or semantic reading anchor owns scroll, disable
   // pixel scroll restoration so its settle-window hold cannot yank the scroll
   // container back to a stale pixel offset while virtualized rows measure.
@@ -2133,7 +2156,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (index < 0) { completeAnchorRestore(); return; }
     if (!timelineSized) {
       const list = virtualTimelineRef.current;
-      return list ? revealTimelineList(container, list) : undefined;
+      return list ? revealTimelineList(container, list, completeAnchorRestore) : undefined;
     }
     return scrollToTimelineComment({
       container, virtualizer: virtuosoRef.current, index,
@@ -2847,8 +2870,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // composer shells, a long rendered description cannot swap between
   // react-markdown and ProseMirror without small per-block height differences
   // accumulating into a visible scroll/layout jump. The chunked Markdown path
-  // keeps this single eager editor affordable. Only a desktop jump directly
-  // into the timeline can defer it, while the anchor owns scroll correction.
+  // keeps this single eager editor affordable. Even an empty description
+  // needs the editor's placeholder and spacing on the first Inbox frame.
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const titleBaseRef = useRef<string | undefined>(issue?.title);
   const [titleConflictDraft, setTitleConflictDraft] = useState<string | null>(null);
@@ -3649,7 +3672,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     metadata: <MetadataSection metadata={issue.metadata ?? {}} />,
   };
 
-  const sidebarContent = landingChromeHeld ? (
+  const sidebarContent = landingChromeHeld && (!desktopPage || !sidebarOpen) ? (
     <IssueSidebarSkeletonRows className="p-2" />
   ) : (
     <IssueSidebarSections
@@ -4019,7 +4042,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             // issue the column fills the viewport so the composer still sits
             // at its bottom (see the spacer above the composer).
             stickyComposer && "flex min-h-full flex-col",
-            hideUnalignedLanding && "opacity-0",
+            // Deep links may still be scrolling. Keep the pinned composer
+            // visible while masking only the content that can move.
+            hideUnalignedLanding && (desktopPage && stickyComposer
+              ? "[&>:not([data-sticky-composer])]:opacity-0"
+              : "opacity-0"),
             !hideUnalignedLanding &&
               !reduceMotion &&
               activeInboxTransition &&
@@ -4226,7 +4253,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               >
                 {descriptionAnnotations.popup}
                 <div ref={descContentRef} data-comment-content={descriptionSourceId}>
-                  {guest || deferAboveTimeline ? (
+                  {guest ? (
                     <ReadonlyContent
                       content={issue.description ?? ""}
                       attachments={descEditorAttachments}
@@ -4442,21 +4469,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 {/* List */}
                 <IssueSidebarCollapsible open={!subIssuesCollapsed}>
                   {(() => {
-                    if (deferAboveTimeline) {
-                      // Reserve the rows while Virtuoso positions the comment.
-                      // Its alignment loop corrects for actual row heights.
-                      return <div aria-hidden style={{ height: 37 * childIssues.length }} />;
-                    }
                     const groups = groupSubIssuesByStage(childIssues);
                     const staged = childIssues.some((c) => c.stage != null);
                     // Keep real interactive rows through at least one viewport.
                     // On a pixel restore the first visible row can be anywhere.
-                    const firstScreen = desktopPage && landingChromeHeld && !restoredScrollTop
-                      ? Math.ceil(window.innerHeight / 36)
-                      : Infinity;
+                    const deferRows = opensOnComment && landingChromeHeld;
+                    const firstScreen = deferRows
+                      ? 0
+                      : desktopPage && landingChromeHeld && !restoredScrollTop
+                        ? Math.ceil(window.innerHeight / 36)
+                        : Infinity;
                     return (
-                      <div className="overflow-hidden rounded-lg border bg-card/30 divide-y divide-border/60">
-                        {groups.map(({ stage: groupStage, items }) => (
+                      <div
+                        ref={deferRows ? deferredChildrenRef : undefined}
+                        className="overflow-hidden rounded-lg border bg-card/30 divide-y divide-border/60"
+                      >
+                        {groups.map(({ stage: groupStage, items }, groupIndex) => (
                           <Fragment key={groupStage ?? "unstaged"}>
                             {staged && (
                               <div className="bg-muted/40 px-3 py-1 text-micro font-medium uppercase tracking-wider text-muted-foreground">
@@ -4475,7 +4503,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                               />
                             ))}
                             {items.length > firstScreen && (
-                              <div aria-hidden style={{ height: 37 * (items.length - firstScreen) }} />
+                              // Each 36px row has a divider except the last in the list.
+                              <div
+                                aria-hidden
+                                style={{ height: 37 * (items.length - firstScreen) - (groupIndex === groups.length - 1 ? 1 : 0) }}
+                              />
                             )}
                           </Fragment>
                         ))}
@@ -4775,6 +4807,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           )}
           <div
             ref={composerRef}
+            data-sticky-composer={stickyComposer || undefined}
             data-comment-images={commentImageLayout}
             className={cn(
               "mt-4",
@@ -4792,7 +4825,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {stickyComposer && (
               <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
             )}
-            {!landingChromeHeld && (
+            {(desktopPage || !landingChromeHeld) && (
               <CommentInput
                 key={id}
                 issueId={id}

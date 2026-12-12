@@ -3677,27 +3677,65 @@ describe("IssueDetail (shared)", () => {
       });
     });
 
-    it("defers the offscreen desktop description until landing, then mounts one editor", async () => {
-      vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
-      try {
+    describe("desktop Inbox landing", () => {
+      beforeEach(() => {
+        vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      function renderCachedLanding(description: string, children: Issue[] = []) {
         const queryClient = createTestQueryClient();
-        queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
+        const issue = { ...mockIssue, description };
+        mockApiObj.getIssue.mockResolvedValue(issue);
+        mockApiObj.listChildIssues.mockResolvedValue({ issues: children });
+        queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), issue);
         queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
         queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
-        render(
+        queryClient.setQueryData(issueKeys.children("ws-1", "issue-1"), children);
+        return render(
           <I18nProvider locale="en" resources={TEST_RESOURCES}>
             <QueryClientProvider client={queryClient}>
               <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
             </QueryClientProvider>
           </I18nProvider>,
         );
-        expect(document.getElementById("comment-comment-2")).not.toBeNull();
-        expect(contentEditorMounts.count).toBe(0);
-        expect(await screen.findByDisplayValue("Add JWT auth to the backend")).toBeInTheDocument();
-        await waitFor(() => expect(contentEditorMounts.count).toBe(1));
-      } finally {
-        vi.unstubAllGlobals();
       }
+
+      it.each(["", "Add JWT auth to the backend"])(
+        "keeps the editor, composer and sidebar mounted through the jump (description: %j)",
+        async (description) => {
+          const { container } = renderCachedLanding(description);
+          const editor = screen.getByTestId("rich-text-editor");
+          const composer = screen.getByTestId("comment-composer-shell");
+          const properties = container.querySelector('[data-issue-sidebar-section="properties"]');
+          expect(editor).toHaveValue(description);
+          expect(properties).toBeInTheDocument();
+
+          await waitFor(() => expect(
+            hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+          ).toBe(true));
+          await waitFor(() => expect(contentEditorMounts.count).toBe(1));
+          expect(screen.getByTestId("rich-text-editor")).toBe(editor);
+          expect(screen.getByTestId("comment-composer-shell")).toBe(composer);
+          expect(properties).toBeInTheDocument();
+        },
+      );
+
+      it("renders visible sub-issues before the first paint when the timeline fits", () => {
+        const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+        const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 36));
+        try {
+          const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", title: "Visible child" };
+          const { container } = renderCachedLanding("", [child]);
+          const section = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
+          expect(within(section).getByText("Visible child")).toBeInTheDocument();
+        } finally {
+          height.mockRestore();
+          bounds.mockRestore();
+        }
+      });
     });
 
     it("holds the composer back until a landing on cached data puts its target on screen (MUL-9538)", async () => {
