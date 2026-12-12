@@ -240,7 +240,7 @@ func (q *TextQuote) UnmarshalJSON(data []byte) error {
 	}
 	*q = TextQuote(raw.textQuote)
 	if q.Text == "" {
-		q.Text = string(raw.RichTexts)
+		q.Text = mentionMarks.Replace(string(raw.RichTexts))
 	}
 	return nil
 }

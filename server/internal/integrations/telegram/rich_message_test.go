@@ -198,6 +198,14 @@ func TestRichMessageReachesTheAgentAsText(t *testing.T) {
 		}
 	})
 
+	t.Run("a quoted passage with a mention and a command", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{`+private+`"text":"why?","external_reply":{"origin":{"type":"hidden_user","sender_user_name":"Carol"}},
+			"quote":{"text":"","rich_texts":["ask ",{"type":"mention","text":"@ada","username":"ada"}," to run ",{"type":"bot_command","text":"/status@my_bot","bot_command":"/status@my_bot"}],"position":0,"is_manual":true}}`)
+		if want := "<quoted_message sender=\"Carol\" type=\"text\">\nask @ada to run /status@my_bot\n</quoted_message>\n\nwhy?"; len(received) != 1 || received[0].Text != want {
+			t.Errorf("received = %+v, want text %q", received, want)
+		}
+	})
+
 	t.Run("a passage quoted from a rich message in another chat", func(t *testing.T) {
 		received, _ := receiveRichMessage(t, `{`+private+`"text":"why?","external_reply":{"origin":{"type":"hidden_user","sender_user_name":"Carol"}},`+richQuote+`}`)
 		if want := "<quoted_message sender=\"Carol\" type=\"text\">\nstep two\n</quoted_message>\n\nwhy?"; len(received) != 1 || received[0].Text != want {
