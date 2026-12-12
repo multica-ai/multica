@@ -929,8 +929,13 @@ export interface IssueDetailInboxHost {
   bar: (controls?: {
     openMoreMenu?: () => void;
     guest?: boolean;
-    /** Sets the issue done, and calls back once that is saved. Left out where the issue cannot be marked done. */
-    markDone?: (onSaved: () => void) => void;
+    /**
+     * Sets the issue done. Resolves once that is saved and rejects when the
+     * write fails, so the bar can archive the notification even when the user
+     * has opened another one meanwhile. Left out where the issue cannot be
+     * marked done.
+     */
+    markDone?: () => Promise<void>;
   }) => ReactNode;
   /** Notification items prepended to the header's unified `⋯` menu. */
   menuItems?: () => ReactNode;
@@ -3950,13 +3955,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // title is right below it; identifier and title on the page.
   const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
-  // Mark as done in the Inbox bar: sets the issue done, then `after` once that is saved.
+  // Done and archive in the Inbox bar: the bar archives the notification and
+  // moves on once this is saved, so it follows the write's own promise. A
+  // per-call success callback is dropped when the user opens another
+  // notification before the write comes back, which would leave the issue
+  // done with its notification still in the Inbox.
   const markDone =
     guest || issueBehavesAsAny(issue, ["done", "closed"])
       ? undefined
-      : (after: () => void) => {
+      : () => {
           noteInboxBarAction(id, { type: "status", status: "done" });
-          handleUpdateField({ status: "done" }, { onSuccess: after });
+          return handleUpdateField({ status: "done" });
         };
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest, markDone });
   // The issue page's own Mark as done: a checkmark that sets the issue done in

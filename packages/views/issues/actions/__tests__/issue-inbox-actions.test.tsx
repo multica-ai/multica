@@ -89,15 +89,17 @@ const ROWS = [
 /** Mirrors BreadcrumbHeader hosting IssueInboxBar + unified ⋯ dropdown. */
 function HeaderHarness({
   issueId,
+  movingOn = false,
   onMarkDone,
 }: {
   issueId: string;
-  onMarkDone?: (onSaved: () => void) => void;
+  movingOn?: boolean;
+  onMarkDone?: () => Promise<void>;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <header>
-      <IssueInboxBar issueId={issueId} onOpenMoreMenu={() => setMenuOpen(true)} onMarkDone={onMarkDone} />
+      <IssueInboxBar issueId={issueId} movingOn={movingOn} onOpenMoreMenu={() => setMenuOpen(true)} onMarkDone={onMarkDone} />
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger render={<button type="button" aria-label="More actions">⋯</button>} />
         <DropdownMenuContent>
@@ -115,6 +117,7 @@ function setup({
   snoozed = [],
   theirs = false,
   children = [],
+  movingOn = false,
   onMarkDone,
 }: {
   rows?: InboxItem[];
@@ -123,7 +126,9 @@ function setup({
   /** The viewer follows the issue, and someone else owns it. */
   theirs?: boolean;
   children?: Partial<Issue>[];
-  onMarkDone?: (onSaved: () => void) => void;
+  /** The page is handing off to another notification while this header stays up. */
+  movingOn?: boolean;
+  onMarkDone?: () => Promise<void>;
 } = {}) {
   const nav: NavigationAdapter = {
     push: vi.fn(),
@@ -165,7 +170,7 @@ function setup({
   const page = (id: string | null) => (
     <QueryClientProvider client={qc}>
       <NavigationProvider value={nav}>
-        {id ? <HeaderHarness issueId={id} onMarkDone={onMarkDone} /> : <span>Next issue</span>}
+        {id ? <HeaderHarness issueId={id} movingOn={movingOn} onMarkDone={onMarkDone} /> : <span>Next issue</span>}
       </NavigationProvider>
     </QueryClientProvider>
   );
@@ -185,6 +190,19 @@ function pendingArchive() {
   );
   return {
     resolve: () => act(async () => settle.resolve(item({ id: "n-1", archived: true }))),
+    reject: (err: Error) => act(async () => settle.reject(err)),
+  };
+}
+
+/** A status write the test settles by hand, after the user has moved on. */
+function pendingSave() {
+  let settle!: { resolve: () => void; reject: (err: Error) => void };
+  const promise = new Promise<void>((resolve, reject) => {
+    settle = { resolve, reject };
+  });
+  return {
+    promise,
+    resolve: () => act(async () => settle.resolve()),
     reject: (err: Error) => act(async () => settle.reject(err)),
   };
 }
@@ -589,7 +607,7 @@ describe("IssueInboxBar", () => {
   });
 
   it("offers Done and archive before Snooze and Archive", () => {
-    setup({ onMarkDone: () => {} });
+    setup({ onMarkDone: () => Promise.resolve() });
     const done = screen.getByRole("button", { name: "Done and archive" });
     const snooze = screen.getByRole("button", { name: "Snooze" });
     const archive = screen.getByRole("button", { name: "Archive" });
@@ -598,10 +616,8 @@ describe("IssueInboxBar", () => {
   });
 
   it("marks the issue done, then archives and moves on once that is saved", async () => {
-    let saved: (() => void) | undefined;
-    const onMarkDone = vi.fn((onSaved: () => void) => {
-      saved = onSaved;
-    });
+    const save = pendingSave();
+    const onMarkDone = vi.fn(() => save.promise);
     const nav = setup({ onMarkDone });
 
     fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
@@ -609,14 +625,14 @@ describe("IssueInboxBar", () => {
     expect(state.archiveInbox).not.toHaveBeenCalled();
     expect(nav.push).not.toHaveBeenCalled();
 
-    act(() => saved!());
+    await save.resolve();
     expect(nav.push).toHaveBeenCalledWith(expect.stringContaining("issue-2"));
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
   });
 
   it("archives once done is saved, with an undo that restores only the notification, and moves on", async () => {
     const archive = pendingArchive();
-    const onMarkDone = vi.fn((onSaved: () => void) => onSaved());
+    const onMarkDone = vi.fn(() => Promise.resolve());
     const nav = setup({ onMarkDone });
     fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
@@ -636,7 +652,7 @@ describe("IssueInboxBar", () => {
 
   it("still reports a failed archive after marking done moves on", async () => {
     const archive = pendingArchive();
-    const nav = setup({ onMarkDone: (onSaved) => onSaved() });
+    const nav = setup({ onMarkDone: () => Promise.resolve() });
 
     fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalled());
@@ -646,13 +662,92 @@ describe("IssueInboxBar", () => {
     expect(toast.error).toHaveBeenCalledWith("Archive rejected");
   });
 
-  it("keeps the row after a mark-done that never saved, through a later side-effect archive", async () => {
-    const nav = setup({ rows: [ROWS[0]!], onMarkDone: () => {} });
-    // No success callback: the status write failed and the user stayed here.
-    fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
-    expect(nav.push).not.toHaveBeenCalled();
-    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
-    expect(await screen.findByText("Archived")).toBeInTheDocument();
+  // The archive follows the status write rather than the header that started
+  // it: the user can open another notification before the write comes back,
+  // and a per-call callback on the write is then dropped.
+  describe("Done and archive while the status is still saving", () => {
+    it("archives the notification the user left, and leaves them where they are", async () => {
+      const save = pendingSave();
+      const nav = setup({ onMarkDone: () => save.promise });
+      fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
+      // The next page replaces this one, taking the header with it.
+      nav.leave();
+      await save.resolve();
+
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(state.archiveInbox).toHaveBeenCalledTimes(1);
+      expect(nav.push).not.toHaveBeenCalled();
+      expect(toast.success).toHaveBeenCalledWith(
+        "Notification archived",
+        expect.objectContaining({ action: { label: "Undo", onClick: expect.any(Function) } }),
+      );
+    });
+
+    it("archives the notification the header has moved on from, without taking the next one's place", async () => {
+      const save = pendingSave();
+      const nav = setup({ onMarkDone: () => save.promise });
+      fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
+      // The same header now shows the next notification.
+      nav.arrive("issue-2");
+      await save.resolve();
+
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(state.archiveInbox).toHaveBeenCalledTimes(1);
+      expect(nav.push).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    });
+
+    it("archives without moving on while the page is handing off to the next notification", async () => {
+      const save = pendingSave();
+      const nav = setup({ onMarkDone: () => save.promise, movingOn: true });
+      fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
+      await save.resolve();
+
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(state.archiveInbox).toHaveBeenCalledTimes(1);
+      expect(nav.push).not.toHaveBeenCalled();
+    });
+
+    it("writes once and archives once when clicked again while saving", async () => {
+      const save = pendingSave();
+      const onMarkDone = vi.fn(() => save.promise);
+      const nav = setup({ onMarkDone });
+      const done = screen.getByRole("button", { name: "Done and archive" });
+      fireEvent.click(done);
+      fireEvent.click(done);
+      expect(onMarkDone).toHaveBeenCalledTimes(1);
+
+      await save.resolve();
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(state.archiveInbox).toHaveBeenCalledTimes(1);
+      expect(nav.push).toHaveBeenCalledWith(expect.stringContaining("issue-2"));
+    });
+
+    it("archives nothing and stays put when the status fails to save, and lets the user try again", async () => {
+      const save = pendingSave();
+      const onMarkDone = vi.fn(() => save.promise);
+      const nav = setup({ onMarkDone });
+      fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
+      await save.reject(new Error("Update rejected"));
+
+      expect(state.archiveInbox).not.toHaveBeenCalled();
+      expect(nav.push).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Done and archive" })).toBeInTheDocument();
+
+      // The failed write left nothing to wait for, so the next click saves again.
+      fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
+      expect(onMarkDone).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the row after a mark-done that failed to save, through a later side-effect archive", async () => {
+      const nav = setup({ rows: [ROWS[0]!], onMarkDone: () => Promise.reject(new Error("Update rejected")) });
+      fireEvent.click(screen.getByRole("button", { name: "Done and archive" }));
+      await act(async () => {});
+      expect(state.archiveInbox).not.toHaveBeenCalled();
+      expect(nav.push).not.toHaveBeenCalled();
+      act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
+      expect(await screen.findByText("Archived")).toBeInTheDocument();
+    });
   });
 
   it("archives with the Inbox shortcut", async () => {
