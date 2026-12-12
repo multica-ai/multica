@@ -182,6 +182,11 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `REDIS_URL` | empty | The one connection URL used by all Redis-backed features, including shared rate limiting, realtime events, channel WebSocket leases, and token caches |
 | `REDIS_CLUSTER_MODE` | `false` | Forces the Redis Cluster client, including for a single configuration endpoint; cluster mode requires database 0 and `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Set `true` when a managed Redis blocks `CLIENT SETNAME` |
+| `REDIS_CACHE_POOL_SIZE` | `16` | Connection pool size for the dedicated short-timeout, zero-retry Redis client used by hot-path auth/claim caches and runtime liveness (defaults to `min(base pool size, 16)`, or `16` when unset) |
+| `REALTIME_RELAY_STREAM_MAXLEN` | `1000` | Approximate maximum number of entries retained per realtime Redis Stream shard |
+| `REALTIME_RELAY_XREAD_COUNT` | `64` | Maximum number of entries fetched per `XREAD` batch by each sharded realtime relay reader |
+| `REALTIME_RELAY_MAX_FRAME_BYTES` | `65536` | Hard byte ceiling for single WebSocket frames written to the Redis relay via `XADD` (oversized frames still deliver locally and increment `multica_realtime_redis_oversized_frames_total{event_type=...}`; daemon control and WeCom outbound frames are exempt) |
+| `REALTIME_RELAY_STREAM_TTL_ENABLED` | `false` | Opt-in switch to refresh and maintain stream key TTLs for `volatile-*` Redis eviction policies; keep disabled during staged rollouts until all replicas support it and the Redis eviction policy is confirmed |
 | `RATE_LIMIT_AUTH` | `5` | Per-IP requests per minute to send a verification code or start Google sign-in |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Per-IP code verifications per minute |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Workspace invitations each inviter may create per 10-minute sliding window; `0` disables this gate |

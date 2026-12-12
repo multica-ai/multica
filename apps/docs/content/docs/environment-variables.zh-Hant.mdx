@@ -178,6 +178,11 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `REDIS_URL` | 空 | 所有 Redis 功能共用的唯一連線地址，包括共享限流、實時事件、頻道 WebSocket 租約和 token cache |
 | `REDIS_CLUSTER_MODE` | `false` | 設為 `true` 後強制使用 Redis Cluster 客戶端，單配置地址也適用；叢集模式只能使用資料庫 0，且要求 `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 託管 Redis 禁止 `CLIENT SETNAME` 時設為 `true` |
+| `REDIS_CACHE_POOL_SIZE` | `16` | 熱路徑驗證/任務領取快取與執行階段心跳專用短逾時、零重試 Redis 連線池上限（預設為 `min(基礎連線池大小, 16)`，未設定時為 `16`） |
+| `REALTIME_RELAY_STREAM_MAXLEN` | `1000` | 每個即時事件 Redis Stream 分片近似保留的最大條目數 |
+| `REALTIME_RELAY_XREAD_COUNT` | `64` | 分片即時中繼讀取器單次 `XREAD` 擷取的最大條目數 |
+| `REALTIME_RELAY_MAX_FRAME_BYTES` | `65536` | 單條 WebSocket 事件影格寫入 Redis 中繼 `XADD` 的位元組上限（超限影格仍在本節點本機投遞並累計 `multica_realtime_redis_oversized_frames_total{event_type=...}`；Daemon 控制與 WeCom 出站影格豁免） |
+| `REALTIME_RELAY_STREAM_TTL_ENABLED` | `false` | 針對 `volatile-*` 驅逐原則的可選 Stream TTL 開關；預設停用，須確認所有副本相容與 Redis 驅逐原則後再啟用 |
 | `RATE_LIMIT_AUTH` | `5` | 單 IP 每分鐘傳送驗證碼或發起 Google 登入的次數 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 單 IP 每分鐘驗證驗證碼的次數 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀請人在 10 分鐘滑動視窗內可建立的工作區邀請數；設為 `0` 可關閉此項限流 |

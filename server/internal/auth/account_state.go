@@ -3,12 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -58,9 +58,10 @@ const (
 //
 // A nil *AccountStates treats every account as live.
 type AccountStates struct {
-	rdb  redis.UniversalClient
-	load AccountDeletedLoader
-	now  func() time.Time
+	rdb     redis.UniversalClient
+	load    AccountDeletedLoader
+	now     func() time.Time
+	breaker *redisresilience.CircuitBreaker
 
 	deleted sync.Map // userID -> struct{}
 	live    sync.Map // userID -> time.Time (expiry), only without Redis
@@ -70,7 +71,7 @@ func NewAccountStates(rdb redis.UniversalClient, load AccountDeletedLoader) *Acc
 	if load == nil {
 		return nil
 	}
-	return &AccountStates{rdb: rdb, load: load, now: time.Now}
+	return &AccountStates{rdb: rdb, load: load, now: time.Now, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func accountStateKey(userID string) string { return accountStateKeyPrefix + userID }
@@ -89,20 +90,31 @@ func (a *AccountStates) IsDeleted(ctx context.Context, userID string) (bool, err
 	if _, ok := a.deleted.Load(userID); ok {
 		return true, nil
 	}
+	skipLiveFill := false
 	if a.rdb == nil {
 		if expiry, ok := a.live.Load(userID); ok && a.now().Before(expiry.(time.Time)) {
 			return false, nil
 		}
 	} else {
-		v, err := a.rdb.Get(ctx, accountStateKey(userID)).Result()
-		switch {
-		case err == nil && v == accountStateDeleted:
-			a.deleted.Store(userID, struct{}{})
-			return true, nil
-		case err == nil && v == accountStateLive:
-			return false, nil
-		case err != nil && !errors.Is(err, redis.Nil):
-			slog.Warn("account_state: get failed; falling back to DB", "error", err)
+		allowed, isProbe := redisresilience.AllowDegradable(ctx, a.breaker)
+		if !allowed {
+			skipLiveFill = true
+		} else {
+			rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+			v, err := a.rdb.Get(rctx, accountStateKey(userID)).Result()
+			cancel()
+			if redisresilience.Observe(ctx, a.breaker, isProbe, err) {
+				skipLiveFill = true
+			}
+			switch {
+			case err == nil && v == accountStateDeleted:
+				a.deleted.Store(userID, struct{}{})
+				return true, nil
+			case err == nil && v == accountStateLive:
+				return false, nil
+			case err != nil && !errors.Is(err, redis.Nil):
+				redisresilience.DefaultLogLimiter().Warn("account_state:get", "account_state: get failed; falling back to DB", "error", err)
+			}
 		}
 	}
 
@@ -113,16 +125,28 @@ func (a *AccountStates) IsDeleted(ctx context.Context, userID string) (bool, err
 	if deleted {
 		a.deleted.Store(userID, struct{}{})
 		if a.rdb != nil {
-			if err := a.rdb.Set(ctx, accountStateKey(userID), accountStateDeleted, accountDeletedTTL).Err(); err != nil {
-				slog.Warn("account_state: set deleted failed", "error", err)
+			rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+			err := a.rdb.Set(rctx, accountStateKey(userID), accountStateDeleted, accountDeletedTTL).Err()
+			cancel()
+			redisresilience.Observe(ctx, a.breaker, false, err)
+			if err != nil {
+				redisresilience.DefaultLogLimiter().Warn("account_state:set_deleted", "account_state: set deleted failed", "error", err)
 			}
 		}
 		return true, nil
 	}
 	if a.rdb == nil {
 		a.live.Store(userID, a.now().Add(accountLiveTTL))
-	} else if err := a.rdb.SetNX(ctx, accountStateKey(userID), accountStateLive, accountLiveTTL).Err(); err != nil {
-		slog.Warn("account_state: fill failed", "error", err)
+	} else if !skipLiveFill {
+		if allowed, isProbe := redisresilience.AllowDegradable(ctx, a.breaker); allowed {
+			rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+			err := a.rdb.SetNX(rctx, accountStateKey(userID), accountStateLive, accountLiveTTL).Err()
+			cancel()
+			redisresilience.Observe(ctx, a.breaker, isProbe, err)
+			if err != nil {
+				redisresilience.DefaultLogLimiter().Warn("account_state:fill", "account_state: fill failed", "error", err)
+			}
+		}
 	}
 	return false, nil
 }
@@ -139,11 +163,18 @@ func (a *AccountStates) MarkDeleted(ctx context.Context, userID string) {
 	if a.rdb == nil {
 		return
 	}
-	if err := a.rdb.Set(ctx, accountStateKey(userID), accountStateDeleted, accountDeletedTTL).Err(); err != nil {
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err := a.rdb.Set(rctx, accountStateKey(userID), accountStateDeleted, accountDeletedTTL).Err()
+	cancel()
+	redisresilience.Observe(ctx, a.breaker, false, err)
+	if err != nil {
 		// The entry may still say "live"; drop it so other nodes go to the
 		// database, and let its short TTL cover a failed delete too.
-		slog.Warn("account_state: mark deleted failed; deleting", "error", err)
-		_ = a.rdb.Del(ctx, accountStateKey(userID)).Err()
+		redisresilience.DefaultLogLimiter().Warn("account_state:mark_deleted", "account_state: mark deleted failed; deleting", "error", err)
+		dctx, dcancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+		derr := a.rdb.Del(dctx, accountStateKey(userID)).Err()
+		dcancel()
+		redisresilience.Observe(ctx, a.breaker, false, derr)
 	}
 }
 

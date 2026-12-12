@@ -182,6 +182,11 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | `REDIS_URL` | 空 | 共有レート制限、リアルタイムイベント、チャンネル WebSocket リース、token cache など、すべての Redis 機能が使用する唯一の接続 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true` にすると、`REDIS_URL` が単一の設定エンドポイントでも Redis Cluster クライアントを使用します。クラスターモードではデータベース 0 と `REALTIME_RELAY_MODE=sharded` が必要です |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | マネージド Redis が `CLIENT SETNAME` を禁止している場合に `true` を設定 |
+| `REDIS_CACHE_POOL_SIZE` | `16` | ホットパスの認証・タスク取得キャッシュおよびランタイム生存確認用の短タイムアウト・リトライ無効 Redis クライアントの接続プールサイズ（デフォルトは `min(基本プールサイズ, 16)`、未指定時は `16`） |
+| `REALTIME_RELAY_STREAM_MAXLEN` | `1000` | 各リアルタイム Redis Stream シャードに保持するおおよその最大エントリ数 |
+| `REALTIME_RELAY_XREAD_COUNT` | `64` | シャード化されたリアルタイムリレーリーダーが 1 回の `XREAD` バッチで取得する最大エントリ数 |
+| `REALTIME_RELAY_MAX_FRAME_BYTES` | `65536` | Redis リレーへ `XADD` で書き込む単一 WebSocket フレームのバイト上限（超過フレームはローカル配信を継続し `multica_realtime_redis_oversized_frames_total{event_type=...}` を加算。Daemon 制御および WeCom 送信フレームは対象外） |
+| `REALTIME_RELAY_STREAM_TTL_ENABLED` | `false` | `volatile-*` 削除ポリシー向けのオプトイン Stream TTL 切替。全レプリカが対応し Redis の削除ポリシーを確認するまで無効のままにしてください |
 | `RATE_LIMIT_AUTH` | `5` | 認証コード送信または Google ログイン開始の、IP あたり毎分の回数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 認証コード検証の、IP あたり毎分の回数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 招待者ごとの 10 分間スライディングウィンドウ内のワークスペース招待数。`0` でこの制限を無効化 |

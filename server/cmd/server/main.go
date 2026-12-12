@@ -98,6 +98,7 @@ func shardedRelayConfigFromEnv() realtime.ShardedStreamRelayConfig {
 	cfg := realtime.DefaultShardedStreamRelayConfig()
 	cfg.Shards = envPositiveInt("REALTIME_RELAY_SHARDS", cfg.Shards)
 	cfg.StreamMaxLen = envPositiveInt64("REALTIME_RELAY_STREAM_MAXLEN", cfg.StreamMaxLen)
+	cfg.MaxFrameBytes = envPositiveInt("REALTIME_RELAY_MAX_FRAME_BYTES", cfg.MaxFrameBytes)
 	cfg.ReadCount = envPositiveInt64("REALTIME_RELAY_XREAD_COUNT", cfg.ReadCount)
 	cfg.ReadBlock = envDuration("REALTIME_RELAY_XREAD_BLOCK", cfg.ReadBlock)
 	cfg.ReplayGrace = envDuration("REALTIME_RELAY_REPLAY_GRACE", cfg.ReplayGrace)
@@ -460,6 +461,8 @@ func main() {
 	var broadcaster realtime.Broadcaster = hub
 	var storeRedis redis.UniversalClient
 	var storeRedisPoolSize int
+	var cacheRedis redis.UniversalClient
+	var cacheRedisPoolSize int
 	var channelLeaseRedis redis.UniversalClient
 	var relayWriteRedis redis.UniversalClient
 	var wecomClaimRedis redis.UniversalClient
@@ -498,6 +501,7 @@ func main() {
 		closeRedisClient("wecom-claim", wecomClaimRedis)
 		closeRedisClient("realtime-write", relayWriteRedis)
 		closeRedisClient("channel-lease", channelLeaseRedis)
+		closeRedisClient("cache", cacheRedis)
 		closeRedisClient("store", storeRedis)
 	}()
 	sharedRedisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
@@ -515,6 +519,7 @@ func main() {
 		} else {
 			storeRedis = newNamedRedisClient(opts, "store")
 			storeRedisPoolSize = opts.PoolSize
+			cacheRedis, cacheRedisPoolSize = newCacheRedisClient(opts, "cache")
 		}
 	}
 	if sharedRedisURL != "" {
@@ -527,7 +532,7 @@ func main() {
 				slog.Error("invalid realtime relay configuration", "error", err)
 				os.Exit(1)
 			}
-			relayWriteRedis = newNamedRedisClient(opts, "realtime-write")
+			relayWriteRedis = newRelayWriteRedisClient(opts, "realtime-write")
 
 			relayConfig := shardedRelayConfigFromEnv()
 			switch relayMode {
@@ -584,6 +589,7 @@ func main() {
 				"mode", relayMode,
 				"shards", relayConfig.Shards,
 				"stream_max_len", relayConfig.StreamMaxLen,
+				"max_frame_bytes", relayConfig.MaxFrameBytes,
 				"replay_grace", relayConfig.ReplayGrace.String(),
 				"trim_horizon", relayConfig.TrimHorizon.String(),
 				"stream_ttl", relayConfig.StreamTTL.String(),
@@ -591,6 +597,7 @@ func main() {
 				"xread_count", relayConfig.ReadCount,
 				"xread_block", relayConfig.ReadBlock.String(),
 				"store_pool_size", storeRedisPoolSize,
+				"cache_pool_size", cacheRedisPoolSize,
 				"realtime_write_pool_size", opts.PoolSize,
 				"realtime_read_pool_size", opts.PoolSize,
 			)
@@ -705,7 +712,7 @@ func main() {
 
 	// Every credential check refuses a deleted account (MUL-10578). Set
 	// before the router starts serving, like the access allowlist above.
-	auth.SetAccountStates(auth.NewAccountStates(storeRedis, accountDeletedLookup(queries)))
+	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountDeletedLookup(queries)))
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
@@ -714,6 +721,7 @@ func main() {
 		BusinessMetrics:     businessMetrics,
 		ChannelLeaseMetrics: channelLeaseMetrics,
 		ChannelLeaseRedis:   channelLeaseRedis,
+		CacheRedis:          cacheRedis,
 		WecomMetrics:        wecomMetrics,
 		DaemonHub:           daemonHub,
 		DaemonWakeup:        daemonWakeup,
@@ -770,8 +778,8 @@ func main() {
 	// path (here) must agree on the same Redis-or-Noop choice; if they
 	// disagree, online runtimes get falsely marked offline.
 	var liveness handler.LivenessStore = handler.NewNoopLivenessStore()
-	if storeRedis != nil {
-		liveness = handler.NewRedisLivenessStore(storeRedis)
+	if cacheRedis != nil {
+		liveness = handler.NewRedisLivenessStore(cacheRedis)
 	}
 
 	// Start background sweeper to mark stale runtimes as offline.

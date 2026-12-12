@@ -182,6 +182,11 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `REDIS_URL` | vide | L'unique URL de connexion utilisée par toutes les fonctionnalités reposant sur Redis, notamment la limitation de débit partagée, les événements en temps réel, les baux WebSocket des canaux et les caches de jetons |
 | `REDIS_CLUSTER_MODE` | `false` | Force le client Redis Cluster, y compris pour un point de terminaison de configuration unique ; le mode cluster exige la base de données 0 et `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Définissez `true` lorsqu'un Redis managé bloque `CLIENT SETNAME` |
+| `REDIS_CACHE_POOL_SIZE` | `16` | Taille du pool de connexions pour le client Redis dédié à délai court et sans nouvelle tentative utilisé par les caches d'authentification/tâches et la présence des runtimes (par défaut `min(taille du pool de base, 16)`, ou `16` si non défini) |
+| `REALTIME_RELAY_STREAM_MAXLEN` | `1000` | Nombre maximal approximatif d'entrées conservées par shard Redis Stream temps réel |
+| `REALTIME_RELAY_XREAD_COUNT` | `64` | Nombre maximal d'entrées lues par lot `XREAD` par chaque lecteur du relais temps réel shardé |
+| `REALTIME_RELAY_MAX_FRAME_BYTES` | `65536` | Plafond en octets d'une trame WebSocket écrite dans le relais Redis via `XADD` (les trames dépassant cette limite restent livrées localement et incrémentent `multica_realtime_redis_oversized_frames_total{event_type=...}` ; les trames de contrôle daemon et sortantes WeCom sont exemptées) |
+| `REALTIME_RELAY_STREAM_TTL_ENABLED` | `false` | Activation optionnelle du TTL des clés de flux pour les politiques d'éviction Redis `volatile-*` ; laissez désactivé tant que toutes les répliques ne le supportent pas |
 | `RATE_LIMIT_AUTH` | `5` | Requêtes par minute et par IP pour envoyer un code de vérification ou lancer la connexion avec Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Vérifications de code par minute et par IP |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Invitations à l'espace de travail que chaque personne qui invite peut créer par fenêtre glissante de 10 minutes ; `0` désactive cette limite |

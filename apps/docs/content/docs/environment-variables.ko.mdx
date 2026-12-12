@@ -182,6 +182,11 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 | `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 모든 Redis 기능이 사용하는 유일한 연결 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true`로 설정하면 `REDIS_URL`이 단일 구성 엔드포인트여도 Redis Cluster 클라이언트를 사용합니다. 클러스터 모드에서는 데이터베이스 0과 `REALTIME_RELAY_MODE=sharded`가 필요합니다 |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 관리형 Redis가 `CLIENT SETNAME`을 금지하면 `true`로 설정 |
+| `REDIS_CACHE_POOL_SIZE` | `16` | 핫패스 인증/작업 클레임 캐시 및 런타임 활성 확인용 짧은 타임아웃·재시도 없음 Redis 클라이언트의 연결 풀 크기(기본값 `min(기본 풀 크기, 16)`, 미설정 시 `16`) |
+| `REALTIME_RELAY_STREAM_MAXLEN` | `1000` | 실시간 Redis Stream 샤드당 대략적인 최대 보관 항목 수 |
+| `REALTIME_RELAY_XREAD_COUNT` | `64` | 샤드 실시간 릴레이 리더가 `XREAD` 배치당 가져오는 최대 항목 수 |
+| `REALTIME_RELAY_MAX_FRAME_BYTES` | `65536` | Redis 릴레이 `XADD`에 기록하는 단일 WebSocket 프레임의 바이트 상한(초과 프레임은 로컬로 계속 전달되며 `multica_realtime_redis_oversized_frames_total{event_type=...}` 증가, Daemon 제어 및 WeCom 발신 프레임은 제외) |
+| `REALTIME_RELAY_STREAM_TTL_ENABLED` | `false` | `volatile-*` 제거 정책을 위한 선택적 Stream TTL 스위치. 모든 복제본이 지원하고 Redis 제거 정책을 확인할 때까지 비활성화 유지 |
 | `RATE_LIMIT_AUTH` | `5` | IP당 1분에 인증 코드 전송 또는 Google 로그인 시작 허용 횟수 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | IP당 1분에 인증 코드 검증 허용 횟수 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 초대자별 10분 슬라이딩 윈도 내 워크스페이스 초대 생성 횟수. `0`이면 이 제한을 비활성화 |
