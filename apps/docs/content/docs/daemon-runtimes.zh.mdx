@@ -132,7 +132,7 @@ multica daemon autostart disable
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套餐的 5 小时会话和每周窗口里已经用了多少、什么时候重置，以及用量是否跑在时间前面。这些数据由 CLI 在执行任务时上报，反映的是这个运行时最近一次运行时的状态。API Key 账号没有套餐额度。
+Claude Code、Codex 和 Antigravity 运行时的页面上还有**额度**：CLI 账号在套餐的 5 小时会话和每周窗口里已经用了多少、什么时候重置，以及用量是否跑在时间前面。这些数据由 CLI 在执行任务时上报，反映的是这个运行时最近一次运行时的状态。Antigravity 把 Gemini Models 和 Claude and GPT models 两组模型分开计算，所以每组各有一行 5 小时额度和一行每周额度；守护进程在运行结束后用 `agy usage` 读取，每分钟最多一次，需要 Antigravity CLI 1.5.28 或更高版本，自定义运行时命令不支持。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 

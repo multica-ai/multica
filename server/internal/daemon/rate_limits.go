@@ -113,3 +113,52 @@ func (d *Daemon) startRateLimitFlush(ctx context.Context, taskID string, taskLog
 		reporter.flush(context.WithoutCancel(ctx))
 	})
 }
+
+// usageReadEvery bounds how often one runtime's CLI is asked for its limits,
+// so a burst of short runs does not become a burst of quota requests.
+const usageReadEvery = time.Minute
+
+// refreshRateLimitsAfterRun asks a CLI whose task stream carries no limits for
+// them once its run is over, and stores the answer on the task's runtime. It
+// returns at once: agy takes several seconds to answer and must not hold back
+// the task's result. A runtime is only ever asked after it ran a task; nothing
+// polls an idle one.
+func (d *Daemon) refreshRateLimitsAfterRun(provider string, cfg agent.Config, taskLog *slog.Logger) {
+	if provider != "antigravity" || !agent.SupportsAntigravityRateLimits(cfg) || !d.claimUsageRead(cfg.RuntimeID, time.Now()) {
+		return
+	}
+	d.bgSyncs.Add(1)
+	go func() {
+		defer d.bgSyncs.Done()
+		ctx := d.recoveryContext()
+		snapshot, err := agent.ReadAntigravityRateLimits(ctx, cfg)
+		if err != nil {
+			// Unknown, not empty: the server keeps the last good snapshot.
+			taskLog.Debug("read rate limits failed", "provider", provider, "error", err)
+			return
+		}
+		reporter := &rateLimitReporter{
+			post: func(ctx context.Context, s agent.RateLimitSnapshot) error {
+				return d.client.ReportTaskRateLimits(ctx, cfg.TaskID, s)
+			},
+			log: taskLog,
+		}
+		reporter.observe(snapshot)
+		reporter.flush(ctx)
+	}()
+}
+
+// claimUsageRead reports whether the runtime's CLI may be asked now, and
+// records that it was.
+func (d *Daemon) claimUsageRead(runtimeID string, now time.Time) bool {
+	d.usageReadMu.Lock()
+	defer d.usageReadMu.Unlock()
+	if last, ok := d.usageReadAt[runtimeID]; ok && now.Sub(last) < usageReadEvery {
+		return false
+	}
+	if d.usageReadAt == nil {
+		d.usageReadAt = make(map[string]time.Time)
+	}
+	d.usageReadAt[runtimeID] = now
+	return true
+}

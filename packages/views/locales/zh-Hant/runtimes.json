@@ -635,6 +635,8 @@
     "window_weekly": "本週",
     "window_weekly_opus": "本週 · Opus",
     "window_weekly_sonnet": "本週 · Sonnet",
+    "window_five_hour_limit": "5 小時額度",
+    "window_weekly_limit": "每週額度",
     "window_generic": "其他額度",
     "short_session": "工作階段",
     "short_weekly": "本週",

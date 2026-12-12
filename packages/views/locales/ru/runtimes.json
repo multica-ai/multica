@@ -686,6 +686,8 @@
     "window_weekly": "Неделя",
     "window_weekly_opus": "Неделя · Opus",
     "window_weekly_sonnet": "Неделя · Sonnet",
+    "window_five_hour_limit": "Лимит на 5 часов",
+    "window_weekly_limit": "Недельный лимит",
     "window_generic": "Другой лимит",
     "short_session": "Сессия",
     "short_weekly": "Неделя",

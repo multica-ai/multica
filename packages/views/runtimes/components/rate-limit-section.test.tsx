@@ -154,6 +154,68 @@ describe("RateLimitSection", () => {
   });
 });
 
+const ANTIGRAVITY: AgentRuntime = { ...RUNTIME, name: "Antigravity", provider: "antigravity" };
+
+const ANTIGRAVITY_SNAPSHOT: RuntimeRateLimitsResponse = {
+  rate_limits: {
+    plan_type: "",
+    status: "",
+    windows: [
+      { kind: "session_gemini", used_percent: 2, window_minutes: 300, resets_at: "2026-11-16T14:00:00Z", status: "", pool: "Gemini Models" },
+      { kind: "weekly_gemini", used_percent: 22, window_minutes: 10080, resets_at: "2026-11-19T09:00:00Z", status: "", pool: "Gemini Models" },
+      // agy did not say how much is left: unknown, not 0%.
+      { kind: "session_third_party", window_minutes: 300, status: "", pool: "Claude and GPT models" },
+      { kind: "weekly_third_party", used_percent: 0, window_minutes: 10080, status: "", pool: "Claude and GPT models" },
+    ],
+    observed_at: "2026-11-16T11:44:00Z",
+  },
+};
+
+describe("Antigravity pools", () => {
+  it("shows a row per pool and window, and leaves an unknown share unknown", async () => {
+    getRuntimeRateLimits.mockResolvedValue(ANTIGRAVITY_SNAPSHOT);
+    render(<RateLimitSection runtime={ANTIGRAVITY} />, { wrapper: Wrapper });
+
+    // agy's own names: the pool as reported, untranslated.
+    for (const label of [
+      "Five Hour Limit · Gemini Models",
+      "Weekly Limit · Gemini Models",
+      "Five Hour Limit · Claude and GPT models",
+      "Weekly Limit · Claude and GPT models",
+    ]) {
+      expect(await screen.findByRole("meter", { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getAllByText("Five Hour Limit")).toHaveLength(2);
+    expect(screen.getAllByText("Gemini Models")).toHaveLength(2);
+    expect(screen.getAllByText("Claude and GPT models")).toHaveLength(2);
+    expect(screen.getByText("22% used")).toBeInTheDocument();
+    expect(screen.getAllByText("0% used")).toHaveLength(1);
+    expect(screen.getByText("—")).toBeInTheDocument();
+  });
+
+  it("names a pool agy did not name after agy's usage screen", async () => {
+    getRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        ...ANTIGRAVITY_SNAPSHOT.rate_limits!,
+        windows: ANTIGRAVITY_SNAPSHOT.rate_limits!.windows.map(({ pool: _pool, ...w }) => w),
+      },
+    });
+    render(<RateLimitSection runtime={ANTIGRAVITY} />, { wrapper: Wrapper });
+    expect(
+      await screen.findByRole("meter", { name: "Weekly Limit · Gemini Models" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("meter", { name: "Five Hour Limit · Claude and GPT models" }),
+    ).toBeInTheDocument();
+  });
+
+  it("summarizes the fullest pool in the runtime list", async () => {
+    getRuntimeRateLimits.mockResolvedValue(ANTIGRAVITY_SNAPSHOT);
+    render(<RateLimitCell runtime={ANTIGRAVITY} enabled />, { wrapper: Wrapper });
+    expect(await screen.findByText("22%")).toBeInTheDocument();
+  });
+});
+
 describe("RateLimitCell", () => {
   it("summarizes the window closest to its limit", async () => {
     getRuntimeRateLimits.mockResolvedValue({

@@ -105,6 +105,37 @@ func TestRuntimeRateLimits_ReportThenRead(t *testing.T) {
 	}
 }
 
+// Antigravity reports two model pools; each keeps its own windows, and a
+// window whose usage the CLI does not know stays without one.
+func TestRuntimeRateLimits_KeepsAntigravityPools(t *testing.T) {
+	runtimeID, taskID := rateLimitFixture(t, "agy-pools")
+	reportRateLimits(t, taskID, map[string]any{
+		"windows": []map[string]any{
+			{"kind": "session_gemini", "used_percent": 2, "window_minutes": 300, "pool": "Gemini Models"},
+			{"kind": "weekly_gemini", "used_percent": 22, "window_minutes": 10080, "pool": "Gemini Models"},
+			{"kind": "session_third_party", "window_minutes": 300, "pool": "Claude and GPT models"},
+			{"kind": "weekly_third_party", "used_percent": 0, "window_minutes": 10080, "pool": strings.Repeat("p", maxRateLimitString+1)},
+		},
+		"observed_at": time.Now().UTC().Format(time.RFC3339Nano),
+	}).Want(http.StatusNoContent)
+
+	got := getRateLimits(t, runtimeID).RateLimits
+	if got == nil || len(got.Windows) != 4 {
+		t.Fatalf("rate limits = %+v, want four windows", got)
+	}
+	if w := got.Windows[0]; w.Pool != "Gemini Models" {
+		t.Fatalf("named window = %+v, want agy's pool name kept", w)
+	}
+	if w := got.Windows[2]; w.Kind != "session_third_party" || w.UsedPercent != nil || w.Pool != "Claude and GPT models" {
+		t.Fatalf("unknown window = %+v", w)
+	}
+	// An oversized name is dropped, not the report: the UI names the pool
+	// from the kind instead.
+	if w := got.Windows[3]; w.UsedPercent == nil || *w.UsedPercent != 0 || w.Pool != "" {
+		t.Fatalf("untouched window = %+v", w)
+	}
+}
+
 func TestRuntimeRateLimits_FutureObservationIsClamped(t *testing.T) {
 	runtimeID, taskID := rateLimitFixture(t, "clock skew")
 	reportRateLimits(t, taskID, sampleRateLimits(time.Now().Add(48*time.Hour), 50)).Want(http.StatusNoContent)

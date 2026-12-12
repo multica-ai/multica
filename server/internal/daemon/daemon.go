@@ -835,12 +835,16 @@ type Daemon struct {
 	// waits. See MUL-2663.
 	localPathLocks *LocalPathLocker
 
-	// bgSyncs tracks background goroutines started by registerTaskRepos so
-	// callers (notably tests using t.TempDir-backed cache roots) can wait for
-	// them to drain before tearing the daemon down. Without this the bg
-	// goroutine can race against t.TempDir cleanup, leaving a partially
-	// deleted bare clone and an unrelated `not empty` cleanup failure.
+	// bgSyncs tracks background goroutines started by registerTaskRepos and
+	// refreshRateLimitsAfterRun so callers (notably tests using
+	// t.TempDir-backed cache roots) can wait for them to drain before tearing
+	// the daemon down. Without this the bg goroutine can race against
+	// t.TempDir cleanup, leaving a partially deleted bare clone and an
+	// unrelated `not empty` cleanup failure.
 	bgSyncs sync.WaitGroup
+
+	usageReadMu sync.Mutex           // guards usageReadAt
+	usageReadAt map[string]time.Time // runtime ID -> last time its CLI was asked for rate limits
 
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
@@ -10249,6 +10253,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, taskLog)
 	execOpts.OnRateLimits = observeRateLimits
 	defer stopRateLimitFlush()
+	defer d.refreshRateLimitsAfterRun(provider, backendConfig, taskLog)
 	result, tools, err := d.executeAndDrain(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
 	if err != nil {
 		return TaskResult{}, err

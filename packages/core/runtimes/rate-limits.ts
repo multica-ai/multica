@@ -6,10 +6,31 @@ import type { RuntimeRateLimitWindow } from "../types";
 // whether usage runs ahead of the time elapsed, and when it would run out.
 
 /** Providers whose CLI reports rate limits that the daemon forwards. */
-const RATE_LIMIT_PROVIDERS = new Set(["claude", "codex"]);
+const RATE_LIMIT_PROVIDERS = new Set(["claude", "codex", "antigravity"]);
 
 export function runtimeReportsRateLimits(provider: string): boolean {
   return RATE_LIMIT_PROVIDERS.has(provider);
+}
+
+/**
+ * Antigravity's names for its two model pools, as `agy usage` shows them,
+ * for a report that does not carry the name. Product names: not translated.
+ */
+const RATE_LIMIT_POOL_FALLBACKS: Partial<Record<RuntimeRateLimitWindow["kind"], string>> = {
+  session_gemini: "Gemini Models",
+  weekly_gemini: "Gemini Models",
+  session_third_party: "Claude and GPT models",
+  weekly_third_party: "Claude and GPT models",
+};
+
+/**
+ * The model pool a window meters, in the provider's own words, or undefined
+ * for a window that covers the whole plan.
+ */
+export function rateLimitPoolName(window: RuntimeRateLimitWindow): string | undefined {
+  const fallback = RATE_LIMIT_POOL_FALLBACKS[window.kind];
+  if (!fallback) return undefined;
+  return window.pool?.trim() || fallback;
 }
 
 export const RATE_LIMIT_WARNING_PERCENT = 70;

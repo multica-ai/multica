@@ -1163,6 +1163,12 @@ export type RuntimeRateLimitWindowKind =
   | "weekly"
   | "weekly_opus"
   | "weekly_sonnet"
+  // Antigravity meters two model pools separately: agy's "Gemini Models"
+  // and "Claude and GPT models" (its `3p-` buckets).
+  | "session_gemini"
+  | "weekly_gemini"
+  | "session_third_party"
+  | "weekly_third_party"
   | "other";
 
 export type RuntimeRateLimitStatus = "allowed" | "warning" | "rejected" | "";
@@ -1175,6 +1181,11 @@ export interface RuntimeRateLimitWindow {
   window_minutes: number;
   resets_at?: string;
   status: RuntimeRateLimitStatus;
+  /**
+   * The provider's own name for the model group the window meters, shown
+   * untranslated (Antigravity: "Gemini Models"). Absent when not reported.
+   */
+  pool?: string;
 }
 
 export interface RuntimeRateLimits {

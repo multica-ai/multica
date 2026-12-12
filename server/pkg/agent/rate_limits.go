@@ -11,7 +11,9 @@ import (
 // RateLimitSnapshot is the subscription rate-limit state an agent CLI last
 // reported for the account it runs under: how much of each limit window is
 // used and when it resets. Backends observe it passively from the events the
-// CLI already emits while a task runs; nothing here calls the provider.
+// CLI already emits while a task runs, or, for a CLI that only answers when
+// asked, from its own usage command after the run (see
+// ReadAntigravityRateLimits); nothing here calls the provider.
 type RateLimitSnapshot struct {
 	// PlanType is the provider's plan identifier when it reports one (Codex:
 	// "plus", "pro", ...). Empty when unknown.
@@ -35,6 +37,11 @@ type RateLimitWindow struct {
 	WindowMinutes int64      `json:"window_minutes,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
 	Status        string     `json:"status,omitempty"`
+	// Pool is the provider's own name for the group of models the window
+	// meters, for providers that meter groups separately (Antigravity:
+	// "Gemini Models"). It is shown as reported, untranslated. Empty when the
+	// provider does not name it.
+	Pool string `json:"pool,omitempty"`
 }
 
 // RateLimitCredits is a prepaid balance that keeps the agent running after
@@ -53,6 +60,13 @@ const (
 	RateLimitWindowWeeklyOpus   = "weekly_opus"
 	RateLimitWindowWeeklySonnet = "weekly_sonnet"
 	RateLimitWindowOther        = "other"
+	// Antigravity meters two model pools separately, each with its own 5-hour
+	// and weekly window: agy's "Gemini Models" and "Claude and GPT models"
+	// (its `3p-` buckets). RateLimitWindow.Pool carries agy's name for each.
+	RateLimitWindowSessionGemini     = "session_gemini"
+	RateLimitWindowWeeklyGemini      = "weekly_gemini"
+	RateLimitWindowSessionThirdParty = "session_third_party"
+	RateLimitWindowWeeklyThirdParty  = "weekly_third_party"
 )
 
 // Rate-limit statuses.

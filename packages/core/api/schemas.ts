@@ -2402,12 +2402,23 @@ const RuntimeRateLimitStatusSchema = z
 
 const RuntimeRateLimitWindowSchema = z.object({
   kind: z
-    .enum(["session", "weekly", "weekly_opus", "weekly_sonnet", "other"])
+    .enum([
+      "session",
+      "weekly",
+      "weekly_opus",
+      "weekly_sonnet",
+      "session_gemini",
+      "weekly_gemini",
+      "session_third_party",
+      "weekly_third_party",
+      "other",
+    ])
     .catch("other"),
   used_percent: z.number().optional().catch(undefined),
   window_minutes: z.number().default(0).catch(0),
   resets_at: z.string().optional().catch(undefined),
   status: RuntimeRateLimitStatusSchema.default(""),
+  pool: z.string().optional().catch(undefined),
 }).loose();
 
 const RuntimeRateLimitsSchema = z.object({
