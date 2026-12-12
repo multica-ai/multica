@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/oklog/ulid/v2"
 	"github.com/redis/go-redis/v9"
 )
@@ -19,8 +20,8 @@ const (
 	// At the measured baseline of roughly 1 KiB per relay entry, 2000 entries
 	// across each of eight shards estimates about 16 MiB instead of the former
 	// ~800 MiB default. Operators can tune this from observed entry sizes.
-	defaultShardedRelayStreamMaxLen = 2000
-	defaultShardedRelayReadCount    = 128
+	defaultShardedRelayStreamMaxLen = 1000
+	defaultShardedRelayReadCount    = 64
 	defaultShardedRelayReadBlock    = 5 * time.Second
 	defaultShardedRelayReplayGrace  = 5 * time.Minute
 )
@@ -32,10 +33,11 @@ func ShardedStreamKey(shard int) string {
 
 // ShardedStreamRelayConfig controls the fixed-reader Redis Stream relay.
 type ShardedStreamRelayConfig struct {
-	Shards       int
-	StreamMaxLen int64
-	ReadCount    int64
-	ReadBlock    time.Duration
+	Shards        int
+	StreamMaxLen  int64
+	MaxFrameBytes int
+	ReadCount     int64
+	ReadBlock     time.Duration
 	// ReplayGrace is the lookback window on startup: the shard reader starts
 	// consuming from (now - ReplayGrace) rather than "$" so that any events
 	// published while this pod was down are replayed. Events are bounded by
@@ -56,6 +58,7 @@ func DefaultShardedStreamRelayConfig() ShardedStreamRelayConfig {
 	return ShardedStreamRelayConfig{
 		Shards:              defaultShardedRelayShards,
 		StreamMaxLen:        retention.StreamMaxLen,
+		MaxFrameBytes:       retention.MaxFrameBytes,
 		ReadCount:           defaultShardedRelayReadCount,
 		ReadBlock:           defaultShardedRelayReadBlock,
 		ReplayGrace:         defaultShardedRelayReplayGrace,
@@ -72,6 +75,7 @@ func (c ShardedStreamRelayConfig) RetentionConfig() StreamRetentionConfig {
 	c = c.withDefaults()
 	return StreamRetentionConfig{
 		StreamMaxLen:        c.StreamMaxLen,
+		MaxFrameBytes:       c.MaxFrameBytes,
 		TrimHorizon:         c.TrimHorizon,
 		StreamTTL:           c.StreamTTL,
 		TTLRefreshInterval:  c.TTLRefreshInterval,
@@ -87,6 +91,9 @@ func (c ShardedStreamRelayConfig) withDefaults() ShardedStreamRelayConfig {
 	}
 	if c.StreamMaxLen <= 0 {
 		c.StreamMaxLen = def.StreamMaxLen
+	}
+	if c.MaxFrameBytes <= 0 {
+		c.MaxFrameBytes = def.MaxFrameBytes
 	}
 	if c.ReadCount <= 0 {
 		c.ReadCount = def.ReadCount
@@ -171,6 +178,7 @@ type ShardedStreamRelay struct {
 
 	daemonRuntime DaemonRuntimeDeliverer
 	wecomOutbound WecomOutboundDeliverer
+	writeBreaker  *redisresilience.CircuitBreaker
 }
 
 func NewShardedStreamRelay(hub *Hub, writeRDB, readRDB redis.UniversalClient, config ShardedStreamRelayConfig) *ShardedStreamRelay {
@@ -188,6 +196,7 @@ func NewShardedStreamRelay(hub *Hub, writeRDB, readRDB redis.UniversalClient, co
 		ttl:              newStreamTTLRefresher(config.StreamTTL, config.TTLRefreshInterval),
 		streamSeen:       make([]atomic.Bool, config.Shards),
 		streamGeneration: make([]atomic.Uint64, config.Shards),
+		writeBreaker:     redisresilience.DefaultRelayWriteBreaker(),
 	}
 }
 
@@ -268,9 +277,16 @@ func (r *ShardedStreamRelay) Broadcast(message []byte) {
 }
 
 func (r *ShardedStreamRelay) PublishWithID(scopeType, scopeID, exclude string, frame []byte, id string) error {
-	ev := newEnvelope(r.nodeID, scopeType, scopeID, exclude, frame, id)
+	if !allowRelayFrameSize(scopeType, scopeID, frame, r.config.MaxFrameBytes) {
+		return nil
+	}
 	shard := r.shardFor(scopeType, scopeID)
 	stream := ShardedStreamKey(shard)
+	allowed, isProbe := allowRelayWrite(r.writeBreaker, "realtime/sharded-redis", scopeType, scopeID, stream)
+	if !allowed {
+		return redisresilience.ErrCircuitOpen
+	}
+	ev := newEnvelope(r.nodeID, scopeType, scopeID, exclude, frame, id)
 	args := &redis.XAddArgs{
 		Stream: stream,
 		MaxLen: r.config.StreamMaxLen,
@@ -279,14 +295,13 @@ func (r *ShardedStreamRelay) PublishWithID(scopeType, scopeID, exclude string, f
 	}
 
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := relayWriteContext()
 	defer cancel()
 	if err := r.writeRDB.XAdd(ctx, args).Err(); err != nil {
-		M.RedisXAddErrors.Add(1)
-		M.SetRedisLastError(err.Error())
-		slog.Warn("realtime/sharded-redis: XADD failed", "error", err, "scope", scopeType, "scope_id", scopeID, "stream", stream)
+		observeRelayWriteError(r.writeBreaker, isProbe, "realtime/sharded-redis", "realtime/sharded-redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID, "stream", stream)
 		return err
 	}
+	r.writeBreaker.RecordSuccess(isProbe)
 	M.RedisXAddTotal.Add(1)
 	M.RedisLastXAddLagMicros.Store(time.Since(start).Microseconds())
 	r.streamSeen[shard].Store(true)
@@ -454,7 +469,7 @@ func (r *ShardedStreamRelay) readShardOnce(ctx context.Context, shard int, strea
 	if err != nil {
 		M.RedisXReadErrors.Add(1)
 		M.SetRedisLastError(err.Error())
-		slog.Warn("realtime/sharded-redis: XREAD failed", "error", err, "shard", shard, "stream", stream)
+		warnRelayXReadError("realtime/sharded-redis", "realtime/sharded-redis: XREAD failed", err, "shard", shard, "stream", stream)
 		select {
 		case <-ctx.Done():
 			return false

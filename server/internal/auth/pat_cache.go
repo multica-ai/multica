@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -53,7 +54,8 @@ type CachedPAT struct {
 // AuthCacheTTL and Set only fills an absent key (SETNX), so a lookup that
 // read the token before its revocation committed cannot re-cache it.
 type PATCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	breaker *redisresilience.CircuitBreaker
 }
 
 // patRevokedValue can never be a valid JSON object or user id.
@@ -65,7 +67,7 @@ func NewPATCache(rdb redis.UniversalClient) *PATCache {
 	if rdb == nil {
 		return nil
 	}
-	return &PATCache{rdb: rdb}
+	return &PATCache{rdb: rdb, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func patCacheKey(hash string) string       { return patCachePrefix + hash }
@@ -90,10 +92,17 @@ func (c *PATCache) GetEntry(ctx context.Context, hash string) (CachedPAT, bool) 
 	if c == nil {
 		return CachedPAT{}, false
 	}
-	v, err := c.rdb.Get(ctx, patCacheKey(hash)).Result()
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return CachedPAT{}, false
+	}
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	v, err := c.rdb.Get(rctx, patCacheKey(hash)).Result()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
 	if err != nil {
 		if !errors.Is(err, redis.Nil) {
-			slog.Warn("pat_cache: get failed; falling back to DB", "error", err)
+			redisresilience.DefaultLogLimiter().Warn("pat_cache:get", "pat_cache: get failed; falling back to DB", "error", err)
 		}
 		return CachedPAT{}, false
 	}
@@ -124,13 +133,24 @@ func (c *PATCache) SetEntry(ctx context.Context, hash string, entry CachedPAT, t
 	if c == nil || ttl <= 0 || entry.UserID == "" {
 		return
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return
+	}
 	raw, err := json.Marshal(entry)
 	if err != nil {
+		if isProbe {
+			c.breaker.ReleaseProbe()
+		}
 		slog.Warn("pat_cache: marshal failed", "error", err)
 		return
 	}
-	if err := c.rdb.SetNX(ctx, patCacheKey(hash), string(raw), ttl).Err(); err != nil {
-		slog.Warn("pat_cache: set failed", "error", err)
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err = c.rdb.SetNX(rctx, patCacheKey(hash), string(raw), ttl).Err()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("pat_cache:set", "pat_cache: set failed", "error", err)
 	}
 }
 
@@ -167,15 +187,23 @@ func (c *PATCache) Invalidate(ctx context.Context, hash string) {
 	var stale []string
 	stale = append(stale, legacyPATCacheKey(hash))
 	for _, key := range []string{patCacheKey(hash), v3PATCacheKey(hash), v2PATCacheKey(hash)} {
-		if err := c.rdb.Set(ctx, key, patRevokedValue, AuthCacheTTL).Err(); err != nil {
-			slog.Warn("pat_cache: invalidate failed; deleting", "error", err)
+		rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+		err := c.rdb.Set(rctx, key, patRevokedValue, AuthCacheTTL).Err()
+		cancel()
+		redisresilience.Observe(ctx, c.breaker, false, err)
+		if err != nil {
+			redisresilience.DefaultLogLimiter().Warn("pat_cache:invalidate", "pat_cache: invalidate failed; deleting", "error", err)
 			stale = append(stale, key)
 		}
 	}
 	// One key per DEL: the keys can hash to different cluster slots.
 	for _, k := range stale {
-		if err := c.rdb.Del(ctx, k).Err(); err != nil {
-			slog.Warn("pat_cache: delete failed; entry will expire on TTL", "error", err)
+		dctx, dcancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+		derr := c.rdb.Del(dctx, k).Err()
+		dcancel()
+		redisresilience.Observe(ctx, c.breaker, false, derr)
+		if derr != nil {
+			redisresilience.DefaultLogLimiter().Warn("pat_cache:delete", "pat_cache: delete failed; entry will expire on TTL", "error", derr)
 		}
 	}
 }

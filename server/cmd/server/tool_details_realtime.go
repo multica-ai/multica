@@ -109,5 +109,6 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 }
 
 func taskMessageFrame(e events.Event, payload protocol.TaskMessagePayload) ([]byte, error) {
+	payload = guardOutboundTaskMessage(payload)
 	return json.Marshal(map[string]any{"type": e.Type, "payload": payload, "actor_id": e.ActorID, "actor_type": e.ActorType})
 }

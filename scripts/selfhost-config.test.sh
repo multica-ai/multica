@@ -177,12 +177,15 @@ RATE_LIMIT_INVITATION_ACTOR_10M      undecided: invitation rate limit
 RATE_LIMIT_INVITATION_RECIPIENT_24H  undecided: invitation rate limit
 RATE_LIMIT_INVITATION_WORKSPACE_24H  undecided: invitation rate limit
 REALTIME_RELAY_MAINTENANCE_INTERVAL  undecided: realtime relay retention
+REALTIME_RELAY_MAX_FRAME_BYTES       undecided: realtime relay frame guard
 REALTIME_RELAY_REPLAY_GRACE          undecided: realtime relay retention
 REALTIME_RELAY_STREAM_MAXLEN         undecided: realtime relay retention
 REALTIME_RELAY_STREAM_TTL            undecided: realtime relay retention
 REALTIME_RELAY_STREAM_TTL_ENABLED    undecided: realtime relay retention
 REALTIME_RELAY_TRIM_HORIZON          undecided: realtime relay retention
 REALTIME_RELAY_TTL_REFRESH_INTERVAL  undecided: realtime relay retention
+REALTIME_RELAY_XREAD_COUNT           undecided: realtime relay retention
+REDIS_CACHE_POOL_SIZE                undecided: short-timeout cache redis pool
 EOF
 )"
 

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -77,11 +77,12 @@ func runtimeLivenessKey(runtimeID string) string {
 // of an unexpired key is the signal "this runtime is alive right now"; the
 // sweeper consults this before marking a stale-in-DB runtime offline.
 type RedisLivenessStore struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	breaker *redisresilience.CircuitBreaker
 }
 
 func NewRedisLivenessStore(rdb redis.UniversalClient) *RedisLivenessStore {
-	return &RedisLivenessStore{rdb: rdb}
+	return &RedisLivenessStore{rdb: rdb, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func (s *RedisLivenessStore) Available() bool { return s != nil && s.rdb != nil }
@@ -93,7 +94,17 @@ func (s *RedisLivenessStore) Touch(ctx context.Context, runtimeID string, ttl ti
 	if runtimeID == "" {
 		return errors.New("redis liveness store: empty runtime id")
 	}
-	if err := s.rdb.Set(ctx, runtimeLivenessKey(runtimeID), "1", ttl).Err(); err != nil {
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, s.breaker)
+	if !allowed {
+		// MUST return a non-nil error so daemon.go sets needDBWrite=true and
+		// immediately falls back to updating agent_runtime.last_seen_at in PG.
+		return redisresilience.ErrCircuitOpen
+	}
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err := s.rdb.Set(rctx, runtimeLivenessKey(runtimeID), "1", ttl).Err()
+	cancel()
+	redisresilience.Observe(ctx, s.breaker, isProbe, err)
+	if err != nil {
 		return fmt.Errorf("liveness touch: %w", err)
 	}
 	return nil
@@ -103,30 +114,41 @@ func (s *RedisLivenessStore) IsAliveBatch(ctx context.Context, runtimeIDs []stri
 	if !s.Available() || len(runtimeIDs) == 0 {
 		return map[string]bool{}, s.Available()
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, s.breaker)
+	if !allowed {
+		return nil, false
+	}
 	keys := make([]string, len(runtimeIDs))
 	for i, id := range runtimeIDs {
 		keys[i] = runtimeLivenessKey(id)
 	}
+	// Batch Pipeline GET gets a looser timeout budget (250ms) so transient
+	// multi-key jitter does not falsely trip the global cache breaker.
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultBatchCacheTimeout)
+	defer cancel()
 	pipe := s.rdb.Pipeline()
 	commands := make([]*redis.StringCmd, len(keys))
 	for i, key := range keys {
-		commands[i] = pipe.Get(ctx, key)
+		commands[i] = pipe.Get(rctx, key)
 	}
-	_, err := pipe.Exec(ctx)
+	_, err := pipe.Exec(rctx)
 	if err != nil && !errors.Is(err, redis.Nil) {
-		slog.Warn("liveness mget failed; falling back to DB",
+		redisresilience.Observe(ctx, s.breaker, isProbe, err)
+		redisresilience.DefaultLogLimiter().Warn("liveness:is_alive_batch", "liveness mget failed; falling back to DB",
 			"error", err, "count", len(keys))
 		return nil, false
 	}
 	out := make(map[string]bool, len(runtimeIDs))
 	for i, command := range commands {
 		if err := command.Err(); err != nil && !errors.Is(err, redis.Nil) {
-			slog.Warn("liveness get failed; falling back to DB",
+			redisresilience.Observe(ctx, s.breaker, isProbe, err)
+			redisresilience.DefaultLogLimiter().Warn("liveness:is_alive_batch", "liveness get failed; falling back to DB",
 				"error", err, "count", len(keys))
 			return nil, false
 		}
 		out[runtimeIDs[i]] = command.Err() == nil
 	}
+	redisresilience.Observe(ctx, s.breaker, isProbe, nil)
 	return out, true
 }
 
@@ -134,7 +156,11 @@ func (s *RedisLivenessStore) Forget(ctx context.Context, runtimeID string) {
 	if !s.Available() || runtimeID == "" {
 		return
 	}
-	if err := s.rdb.Del(ctx, runtimeLivenessKey(runtimeID)).Err(); err != nil {
-		slog.Warn("liveness forget failed", "error", err, "runtime_id", runtimeID)
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err := s.rdb.Del(rctx, runtimeLivenessKey(runtimeID)).Err()
+	cancel()
+	redisresilience.Observe(ctx, s.breaker, false, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("liveness:forget", "liveness forget failed", "error", err, "runtime_id", runtimeID)
 	}
 }

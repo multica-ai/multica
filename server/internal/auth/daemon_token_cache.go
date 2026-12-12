@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -35,7 +36,8 @@ type DaemonTokenIdentity struct {
 // or reports a cache miss, so single-node dev / tests with no REDIS_URL
 // degrade cleanly to direct DB lookups.
 type DaemonTokenCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	breaker *redisresilience.CircuitBreaker
 }
 
 // NewDaemonTokenCache returns a cache backed by rdb. Pass nil to disable
@@ -45,7 +47,7 @@ func NewDaemonTokenCache(rdb redis.UniversalClient) *DaemonTokenCache {
 	if rdb == nil {
 		return nil
 	}
-	return &DaemonTokenCache{rdb: rdb}
+	return &DaemonTokenCache{rdb: rdb, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func daemonTokenCacheKey(hash string) string { return daemonTokenCachePrefix + hash }
@@ -57,10 +59,17 @@ func (c *DaemonTokenCache) Get(ctx context.Context, hash string) (DaemonTokenIde
 	if c == nil {
 		return DaemonTokenIdentity{}, false
 	}
-	raw, err := c.rdb.Get(ctx, daemonTokenCacheKey(hash)).Bytes()
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return DaemonTokenIdentity{}, false
+	}
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	raw, err := c.rdb.Get(rctx, daemonTokenCacheKey(hash)).Bytes()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
 	if err != nil {
 		if !errors.Is(err, redis.Nil) {
-			slog.Warn("daemon_token_cache: get failed; falling back to DB", "error", err)
+			redisresilience.DefaultLogLimiter().Warn("daemon_token_cache:get", "daemon_token_cache: get failed; falling back to DB", "error", err)
 		}
 		return DaemonTokenIdentity{}, false
 	}
@@ -82,13 +91,24 @@ func (c *DaemonTokenCache) Set(ctx context.Context, hash string, id DaemonTokenI
 	if c == nil || ttl <= 0 {
 		return
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return
+	}
 	raw, err := json.Marshal(id)
 	if err != nil {
+		if isProbe {
+			c.breaker.ReleaseProbe()
+		}
 		slog.Warn("daemon_token_cache: marshal failed", "error", err)
 		return
 	}
-	if err := c.rdb.Set(ctx, daemonTokenCacheKey(hash), raw, ttl).Err(); err != nil {
-		slog.Warn("daemon_token_cache: set failed", "error", err)
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err = c.rdb.Set(rctx, daemonTokenCacheKey(hash), raw, ttl).Err()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("daemon_token_cache:set", "daemon_token_cache: set failed", "error", err)
 	}
 }
 
@@ -99,7 +119,11 @@ func (c *DaemonTokenCache) Invalidate(ctx context.Context, hash string) {
 	if c == nil {
 		return
 	}
-	if err := c.rdb.Del(ctx, daemonTokenCacheKey(hash)).Err(); err != nil {
-		slog.Warn("daemon_token_cache: invalidate failed; entry will expire on TTL", "error", err)
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err := c.rdb.Del(rctx, daemonTokenCacheKey(hash)).Err()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, false, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("daemon_token_cache:invalidate", "daemon_token_cache: invalidate failed; entry will expire on TTL", "error", err)
 	}
 }

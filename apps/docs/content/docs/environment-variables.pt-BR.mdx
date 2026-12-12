@@ -182,6 +182,11 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `REDIS_URL` | vazio | A única URL de conexão usada por todos os recursos apoiados em Redis, incluindo limitação de taxa compartilhada, eventos em tempo real, leases WebSocket de canais e caches de token |
 | `REDIS_CLUSTER_MODE` | `false` | Força o cliente Redis Cluster, inclusive para um único endpoint de configuração; o modo cluster exige banco 0 e `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Defina `true` quando um Redis gerenciado bloquear `CLIENT SETNAME` |
+| `REDIS_CACHE_POOL_SIZE` | `16` | Tamanho do pool de conexões para o cliente Redis dedicado de timeout curto e sem retentativas usado pelos caches de autenticação/reivindicação e liveness de runtimes (padrão `min(tamanho do pool base, 16)`, ou `16` quando não definido) |
+| `REALTIME_RELAY_STREAM_MAXLEN` | `1000` | Número máximo aproximado de entradas mantidas por shard do Redis Stream em tempo real |
+| `REALTIME_RELAY_XREAD_COUNT` | `64` | Número máximo de entradas buscadas por lote `XREAD` por cada leitor do relay em tempo real particionado |
+| `REALTIME_RELAY_MAX_FRAME_BYTES` | `65536` | Limite rígido em bytes para quadros WebSocket gravados no relay Redis via `XADD` (quadros acima do limite continuam sendo entregues localmente e incrementam `multica_realtime_redis_oversized_frames_total{event_type=...}`; quadros de controle de daemon e saída do WeCom são isentos) |
+| `REALTIME_RELAY_STREAM_TTL_ENABLED` | `false` | Opção para manter TTLs nas chaves de stream para políticas de despejo `volatile-*` do Redis; mantenha desativado durante implantações graduais até que todas as réplicas ofereçam suporte |
 | `RATE_LIMIT_AUTH` | `5` | Requisições por minuto por IP para enviar código de verificação ou iniciar login com Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Verificações de código por minuto por IP |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Convites de espaço de trabalho que cada remetente pode criar em uma janela deslizante de 10 minutos; `0` desativa esse limite |

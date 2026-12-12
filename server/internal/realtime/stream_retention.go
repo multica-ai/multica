@@ -24,6 +24,7 @@ const (
 // then enable it only after every replica can refresh or remove expirations.
 type StreamRetentionConfig struct {
 	StreamMaxLen        int64
+	MaxFrameBytes       int
 	TrimHorizon         time.Duration
 	StreamTTL           time.Duration
 	TTLRefreshInterval  time.Duration
@@ -35,6 +36,7 @@ type StreamRetentionConfig struct {
 func DefaultStreamRetentionConfig() StreamRetentionConfig {
 	return StreamRetentionConfig{
 		StreamMaxLen:        defaultShardedRelayStreamMaxLen,
+		MaxFrameBytes:       DefaultRelayMaxFrameBytes,
 		TrimHorizon:         defaultRelayStreamTrimHorizon,
 		StreamTTL:           defaultRelayStreamTTL,
 		TTLRefreshInterval:  defaultRelayStreamTTLRefreshInterval,
@@ -47,6 +49,9 @@ func (c StreamRetentionConfig) withDefaults() StreamRetentionConfig {
 	def := DefaultStreamRetentionConfig()
 	if c.StreamMaxLen <= 0 {
 		c.StreamMaxLen = def.StreamMaxLen
+	}
+	if c.MaxFrameBytes <= 0 {
+		c.MaxFrameBytes = def.MaxFrameBytes
 	}
 	if c.TrimHorizon <= 0 {
 		c.TrimHorizon = def.TrimHorizon

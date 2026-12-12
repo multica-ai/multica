@@ -3,9 +3,9 @@ package auth
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -40,7 +40,8 @@ const MembershipCacheTTL = 5 * time.Minute
 // A nil *MembershipCache is safe to use — every method becomes a no-op or
 // reports a cache miss, and the caller degrades to direct DB lookups.
 type MembershipCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	breaker *redisresilience.CircuitBreaker
 }
 
 const (
@@ -55,7 +56,7 @@ func NewMembershipCache(rdb redis.UniversalClient) *MembershipCache {
 	if rdb == nil {
 		return nil
 	}
-	return &MembershipCache{rdb: rdb}
+	return &MembershipCache{rdb: rdb, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func membershipKey(userID, workspaceID string) string {
@@ -72,10 +73,17 @@ func (c *MembershipCache) Get(ctx context.Context, userID, workspaceID string) (
 	if c == nil {
 		return false
 	}
-	v, err := c.rdb.Get(ctx, membershipKey(userID, workspaceID)).Result()
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return false
+	}
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	v, err := c.rdb.Get(rctx, membershipKey(userID, workspaceID)).Result()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
 	if err != nil {
 		if !errors.Is(err, redis.Nil) {
-			slog.Warn("membership_cache: get failed; falling back to DB", "error", err)
+			redisresilience.DefaultLogLimiter().Warn("membership_cache:get", "membership_cache: get failed; falling back to DB", "error", err)
 		}
 		return false
 	}
@@ -88,8 +96,16 @@ func (c *MembershipCache) Set(ctx context.Context, userID, workspaceID string) {
 	if c == nil {
 		return
 	}
-	if err := c.rdb.SetNX(ctx, membershipKey(userID, workspaceID), membershipCachedValue, MembershipCacheTTL).Err(); err != nil {
-		slog.Warn("membership_cache: set failed", "error", err)
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return
+	}
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err := c.rdb.SetNX(rctx, membershipKey(userID, workspaceID), membershipCachedValue, MembershipCacheTTL).Err()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("membership_cache:set", "membership_cache: set failed", "error", err)
 	}
 }
 
@@ -101,14 +117,22 @@ func (c *MembershipCache) Invalidate(ctx context.Context, userID, workspaceID st
 	}
 	key := membershipKey(userID, workspaceID)
 	stale := []string{legacyMembershipKey(userID, workspaceID)}
-	if err := c.rdb.Set(ctx, key, membershipRevokedValue, MembershipCacheTTL).Err(); err != nil {
-		slog.Warn("membership_cache: invalidate failed; deleting", "error", err)
+	rctx, cancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+	err := c.rdb.Set(rctx, key, membershipRevokedValue, MembershipCacheTTL).Err()
+	cancel()
+	redisresilience.Observe(ctx, c.breaker, false, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("membership_cache:invalidate", "membership_cache: invalidate failed; deleting", "error", err)
 		stale = append(stale, key)
 	}
 	// One key per DEL: the keys can hash to different cluster slots.
 	for _, k := range stale {
-		if err := c.rdb.Del(ctx, k).Err(); err != nil {
-			slog.Warn("membership_cache: delete failed; entry will expire on TTL", "error", err)
+		dctx, dcancel := redisresilience.WithTimeout(ctx, redisresilience.DefaultCacheTimeout)
+		derr := c.rdb.Del(dctx, k).Err()
+		dcancel()
+		redisresilience.Observe(ctx, c.breaker, false, derr)
+		if derr != nil {
+			redisresilience.DefaultLogLimiter().Warn("membership_cache:delete", "membership_cache: delete failed; entry will expire on TTL", "error", derr)
 		}
 	}
 }
