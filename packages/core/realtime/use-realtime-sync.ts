@@ -97,6 +97,7 @@ import type { Workspace } from "../types/workspace";
 import type { AgentTask } from "../types/agent";
 import {
   chatKeys,
+  invalidateChatMessageQueries,
   isTaskMessageTimelineHeld,
   mergeTaskMessagesBySeq,
   sortChatSessions,
@@ -193,14 +194,6 @@ function listsAnyTask(data: unknown, taskIds: ReadonlySet<string>): boolean {
 }
 
 const logger = createLogger("realtime-sync");
-
-export function invalidateChatMessageQueries(
-  qc: QueryClient,
-  sessionId: string,
-) {
-  qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
-  qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
-}
 
 // refetchPendingChatAggregate marks the current user's cross-session pending
 // aggregate stale so it is refetched from the permission-filtering endpoint
