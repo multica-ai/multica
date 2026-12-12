@@ -3,7 +3,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { Archive, ArchiveRestore } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, CircleCheck } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -100,6 +100,12 @@ export function InboxBarButton({
       </Button>
     </TooltipHint>
   );
+}
+
+/** Sets the issue done, then archives the notification and moves on; offered while the issue isn't done or cancelled. */
+export function InboxMarkDoneButton({ onClick }: { onClick: () => void }) {
+  const { t } = useT("inbox");
+  return <InboxBarButton icon={<CircleCheck />} label={t(($) => $.bar.mark_done)} onClick={onClick} />;
 }
 
 /** Archiving is how an open notification is done with, so it leads. */

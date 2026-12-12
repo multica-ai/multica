@@ -42,6 +42,9 @@
     "delete": "削除",
     "unsubscribe_archive": "購読解除してアーカイブ"
   },
+  "bar": {
+    "mark_done": "完了にする"
+  },
   "list": {
     "loading_selection": "通知を読み込み中…",
     "empty": "通知はありません",

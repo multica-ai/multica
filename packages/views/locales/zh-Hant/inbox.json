@@ -42,6 +42,9 @@
     "delete": "刪除",
     "unsubscribe_archive": "取消訂閱並歸檔"
   },
+  "bar": {
+    "mark_done": "標記為已完成"
+  },
   "list": {
     "loading_selection": "正在載入通知…",
     "empty": "暫無通知",

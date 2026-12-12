@@ -73,6 +73,7 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
+import { noteInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
@@ -924,7 +925,12 @@ export interface IssueDetailInboxHost {
    * so shortcuts needing a scope choice (`⇧E`) can open the header's unified
    * `⋯` menu, and `guest` so guests' standalone menu owns `⇧E`.
    */
-  bar: (controls?: { openMoreMenu?: () => void; guest?: boolean }) => ReactNode;
+  bar: (controls?: {
+    openMoreMenu?: () => void;
+    guest?: boolean;
+    /** Sets the issue done, and calls back once that is saved. Left out where the issue cannot be marked done. */
+    markDone?: (onSaved: () => void) => void;
+  }) => ReactNode;
   /** Notification items prepended to the header's unified `⋯` menu. */
   menuItems?: () => ReactNode;
   /** Standalone notification `⋯` menu for guests (who have no issue menu). */
@@ -3943,7 +3949,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // title is right below it; identifier and title on the page.
   const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
-  const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
+  // Mark as done in the Inbox bar: sets the issue done, then `after` once that is saved.
+  const markDone =
+    guest || issueBehavesAsAny(issue, ["done", "closed"])
+      ? undefined
+      : (after: () => void) => {
+          noteInboxBarAction(id, { type: "status", status: "done" });
+          handleUpdateField({ status: "done" }, { onSuccess: after });
+        };
+  const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest, markDone });
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
