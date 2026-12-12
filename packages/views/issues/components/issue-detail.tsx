@@ -26,6 +26,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronLeft,
+  CircleCheck,
   FileQuestion,
   Loader2,
   Lock,
@@ -3958,6 +3959,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           handleUpdateField({ status: "done" }, { onSuccess: after });
         };
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest, markDone });
+  // The issue page's own Mark as done: a checkmark that sets the issue done in
+  // one click. The Inbox page has its own button, which archives the
+  // notification as well, so this one is left out there.
+  const showMarkDone = !inbox && !guest && !issueBehavesAsAny(issue, ["done", "closed"]);
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -4066,6 +4071,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 {inboxBar}
               </div>
+            )}
+            {showMarkDone && (
+              <IconButton
+                label={t(($) => $.detail.mark_done_tooltip)}
+                tooltipSide="bottom"
+                className="text-muted-foreground"
+                onClick={() => handleUpdateField({ status: "done" })}
+              >
+                <CircleCheck />
+              </IconButton>
             )}
             {inbox && (
               <IconButton

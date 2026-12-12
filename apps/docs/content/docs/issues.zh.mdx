@@ -96,6 +96,8 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 
 成员和智能体可以直接修改状态。项目使用[工作流](/workflows)时，只能选择这个工作流中的步骤。进入设有交接的步骤，还会更换负责人，并可能请智能体开始工作。
 
+任务页头的对勾**标记为已完成**一键把任务设为 `done`，任务尚未完成或取消时才会出现。在[收件箱](/inbox)里，页头提供的是**完成并归档**，还会归档这条通知。
+
 智能体会随工作进展更新任务状态：默认开始工作时改为 `in_progress`，交付后改为 `in_review`；项目使用工作流时，按其中的步骤和交接说明推进。
 
 <Callout type="info">

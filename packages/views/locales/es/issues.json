@@ -578,6 +578,7 @@
     "change_subscribers_placeholder": "Cambiar suscriptores...",
     "members_group": "Miembros",
     "agents_group": "Agentes",
+    "mark_done_tooltip": "Marcar como hecho",
     "archive_tooltip": "Archivar",
     "thread_nav_label": "Ir a la conversación de comentarios",
     "thread_nav_resolved_label": "{{title}} (resuelto)",

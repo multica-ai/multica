@@ -601,6 +601,7 @@
     "change_subscribers_placeholder": "更改訂閱者...",
     "members_group": "成員",
     "agents_group": "AI 代理",
+    "mark_done_tooltip": "標記為已完成",
     "archive_tooltip": "歸檔",
     "quick_jump_label": "快捷跳轉",
     "description_nav_label": "任務描述",

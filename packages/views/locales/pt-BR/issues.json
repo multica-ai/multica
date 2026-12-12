@@ -613,6 +613,7 @@
     "change_subscribers_placeholder": "Alterar inscritos...",
     "members_group": "Membros",
     "agents_group": "Agentes",
+    "mark_done_tooltip": "Marcar como concluído",
     "archive_tooltip": "Arquivar",
     "quick_jump_label": "Navegação rápida",
     "description_nav_label": "Descrição da tarefa",
