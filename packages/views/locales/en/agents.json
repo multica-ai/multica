@@ -918,7 +918,7 @@
     "more_actions": "More",
     "purge_log": "Clear run log",
     "purge_confirm_title": "Clear this run's log?",
-    "purge_confirm_body": "Every step, tool input and output, and the agent's final output are deleted for everyone. The run's status, timing and usage stay. This can't be undone.",
+    "purge_confirm_body": "Every step, tool input and output, the files the run changed, and the agent's final output are deleted for everyone. The run's status, timing and usage stay. This can't be undone.",
     "purge_confirm_action": "Clear log",
     "purge_cancel": "Cancel",
     "purge_done": "Run log cleared",
@@ -1048,7 +1048,9 @@
     "net_large": "This is a large file. Load its diff to continue.",
     "net_redacted": "Sensitive content has been redacted.",
     "net_count_other": "{{count}} known files",
-    "net_count_one": "{{count}} known file"
+    "net_count_one": "{{count}} known file",
+    "files_hidden_title": "File changes are hidden",
+    "files_hidden_body": "Only {{agent}}'s owner and workspace owners and admins can see which files this run changed and how."
   },
   "task_failure": {
     "cancelled_by_system": "Cancelled by the system",

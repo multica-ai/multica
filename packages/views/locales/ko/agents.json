@@ -750,7 +750,7 @@
     "more_actions": "더보기",
     "purge_log": "실행 로그 지우기",
     "purge_confirm_title": "이 실행의 로그를 지울까요?",
-    "purge_confirm_body": "모든 단계, 도구 입력과 출력, 에이전트의 최종 출력이 삭제되어 누구도 볼 수 없게 됩니다. 실행 상태, 소요 시간, 사용량은 유지됩니다. 이 작업은 되돌릴 수 없습니다.",
+    "purge_confirm_body": "모든 단계, 도구 입력과 출력, 실행이 변경한 파일, 에이전트의 최종 출력이 삭제되어 누구도 볼 수 없게 됩니다. 실행 상태, 소요 시간, 사용량은 유지됩니다. 이 작업은 되돌릴 수 없습니다.",
     "purge_confirm_action": "로그 지우기",
     "purge_cancel": "취소",
     "purge_done": "실행 로그를 지웠습니다",
@@ -875,7 +875,9 @@
     "net_omitted": "수집 한도를 초과하여 본문이 저장되지 않았습니다.",
     "net_large": "큰 파일입니다. Diff를 불러와 계속 확인하세요.",
     "net_redacted": "민감한 내용이 가려졌습니다.",
-    "net_count_other": "확인된 파일 {{count}}개"
+    "net_count_other": "확인된 파일 {{count}}개",
+    "files_hidden_title": "파일 변경 내용이 숨겨져 있습니다",
+    "files_hidden_body": "이 실행이 어떤 파일을 어떻게 변경했는지는 {{agent}}의 소유자와 워크스페이스 소유자 및 관리자만 볼 수 있습니다."
   },
   "task_failure": {
     "cancelled_by_system": "시스템에서 취소함",

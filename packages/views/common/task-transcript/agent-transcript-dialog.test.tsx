@@ -1714,6 +1714,87 @@ describe("restricted tool details", () => {
   });
 });
 
+describe("file changes under run-log privacy", () => {
+  const hiddenChanges: RunFileChanges = {
+    collectionId: "col-hidden",
+    status: "ready",
+    reason: "",
+    scope: "registered_workdir_roots",
+    roots: [],
+    files: [],
+    filesTotal: 2,
+    totalsComplete: true,
+    nextCursor: null,
+    insertionsTotal: 5,
+    deletionsTotal: 1,
+    statsComplete: true,
+    detailsHidden: true,
+  };
+
+  it("shows a locked count to a viewer who may not see tool details, and a card saying who can", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue(hiddenChanges);
+    renderDialog(
+      [{ seq: 1, type: "tool_use", tool: "Bash", detailsHidden: true }],
+      { task: { ...baseTask, agent_id: "agent-1" } },
+    );
+
+    const chip = (await screen.findByText("2 files · Hidden")).closest("button")!;
+    expect(chip).not.toHaveTextContent("+5");
+    fireEvent.click(chip);
+
+    expect(await screen.findByText("File changes are hidden")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Only Codex's owner and workspace owners and admins can see which files this run changed and how.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Diff layout" })).not.toBeInTheDocument();
+  });
+
+  it("shows no file chip once the run's log is cleared", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...hiddenChanges,
+      detailsHidden: undefined,
+      files: [],
+      filesTotal: 2,
+    });
+    renderDialog(items, {
+      task: { ...baseTask, transcript_purged_at: "2026-06-08T09:00:00Z", transcript_purged_by: "user-1" },
+    });
+
+    await screen.findByText(/Run log cleared by Ada/);
+    await waitFor(() => expect(api.listRunFileChanges).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText("2 files")).not.toBeInTheDocument();
+    // Nothing left to say what the run produced: no empty row either.
+    expect(screen.queryByText("Produced")).not.toBeInTheDocument();
+  });
+
+  it("shows no file chip when the server reports the log was cleared", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...hiddenChanges,
+      detailsHidden: undefined,
+      status: "unavailable",
+      reason: "log_cleared",
+      filesTotal: 0,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(api.listRunFileChanges).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText("File changes unavailable")).not.toBeInTheDocument();
+  });
+
+  it("warns that clearing the log deletes the run's file changes too", async () => {
+    memberRole.current = "admin";
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Clear run log" }));
+    expect(
+      within(await screen.findByRole("alertdialog")).getByText(/the files the run changed/),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("clearing a run's log", () => {
   it("lets an admin clear a finished run after confirming", async () => {
     memberRole.current = "admin";

@@ -893,7 +893,7 @@
     "more_actions": "Más",
     "purge_log": "Borrar registro de la ejecución",
     "purge_confirm_title": "¿Borrar el registro de esta ejecución?",
-    "purge_confirm_body": "Se eliminan para todos cada paso, las entradas y salidas de las herramientas y la salida final del agente. Se conservan el estado, la duración y el uso de la ejecución. Esta acción no se puede deshacer.",
+    "purge_confirm_body": "Se eliminan para todos cada paso, las entradas y salidas de las herramientas, los archivos que cambió la ejecución y la salida final del agente. Se conservan el estado, la duración y el uso de la ejecución. Esta acción no se puede deshacer.",
     "purge_confirm_action": "Borrar registro",
     "purge_cancel": "Cancelar",
     "purge_done": "Registro de la ejecución borrado",
@@ -1023,7 +1023,9 @@
     "net_large": "This is a large file. Load its diff to continue.",
     "net_redacted": "Sensitive content has been redacted.",
     "net_count_other": "{{count}} known files",
-    "net_count_one": "{{count}} known file"
+    "net_count_one": "{{count}} known file",
+    "files_hidden_title": "Los cambios de archivos están ocultos",
+    "files_hidden_body": "Solo el propietario de {{agent}} y los propietarios y administradores del espacio de trabajo pueden ver qué archivos cambió esta ejecución y cómo."
   },
   "task_failure": {
     "cancelled_by_system": "Cancelada por el sistema",

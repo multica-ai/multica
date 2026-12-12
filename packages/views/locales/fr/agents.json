@@ -918,7 +918,7 @@
     "more_actions": "Plus",
     "purge_log": "Effacer le journal de l'exécution",
     "purge_confirm_title": "Effacer le journal de cette exécution ?",
-    "purge_confirm_body": "Chaque étape, les entrées et sorties des outils et la sortie finale de l'agent sont supprimées pour tout le monde. Le statut, la durée et la consommation de l'exécution sont conservés. Cette action est irréversible.",
+    "purge_confirm_body": "Chaque étape, les entrées et sorties des outils, les fichiers modifiés par l'exécution et la sortie finale de l'agent sont supprimés pour tout le monde. Le statut, la durée et la consommation de l'exécution sont conservés. Cette action est irréversible.",
     "purge_confirm_action": "Effacer le journal",
     "purge_cancel": "Annuler",
     "purge_done": "Journal de l'exécution effacé",
@@ -1048,7 +1048,9 @@
     "net_large": "This is a large file. Load its diff to continue.",
     "net_redacted": "Sensitive content has been redacted.",
     "net_count_other": "{{count}} known files",
-    "net_count_one": "{{count}} known file"
+    "net_count_one": "{{count}} known file",
+    "files_hidden_title": "Les modifications de fichiers sont masquées",
+    "files_hidden_body": "Seuls le propriétaire de {{agent}} et les propriétaires et administrateurs de l'espace de travail peuvent voir quels fichiers cette exécution a modifiés et comment."
   },
   "task_failure": {
     "cancelled_by_system": "Annulée par le système",

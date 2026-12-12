@@ -892,7 +892,7 @@
     "more_actions": "更多",
     "purge_log": "清除运行日志",
     "purge_confirm_title": "清除这次运行的日志？",
-    "purge_confirm_body": "所有步骤、工具输入与输出，以及智能体的最终输出都会被删除，任何人都无法再查看。运行的状态、耗时和用量会保留。此操作无法撤销。",
+    "purge_confirm_body": "所有步骤、工具输入与输出、这次运行改动的文件，以及智能体的最终输出都会被删除，任何人都无法再查看。运行的状态、耗时和用量会保留。此操作无法撤销。",
     "purge_confirm_action": "清除日志",
     "purge_cancel": "取消",
     "purge_done": "运行日志已清除",
@@ -1017,7 +1017,9 @@
     "net_omitted": "正文超过采集预算，未保存。",
     "net_large": "此文件较大，加载 Diff 后继续查看。",
     "net_redacted": "敏感内容已脱敏。",
-    "net_count_other": "{{count}} 个已知文件"
+    "net_count_other": "{{count}} 个已知文件",
+    "files_hidden_title": "文件变更已隐藏",
+    "files_hidden_body": "只有 {{agent}} 的所有者以及工作区所有者和管理员可以查看这次运行改了哪些文件、怎么改的。"
   },
   "task_failure": {
     "cancelled_by_system": "已由系统取消",
