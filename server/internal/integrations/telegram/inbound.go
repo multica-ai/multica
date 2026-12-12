@@ -177,16 +177,29 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	// away. A quoted text is selected context only for a group member who
 	// replied and mentioned the bot: in a private chat the earlier text is
 	// already part of the one continuous session, and the bot's own text is
-	// its own reply.
+	// its own reply. Two things are in no session and always selected context:
+	// a message from another chat or topic, and the passage the sender picked
+	// out of the message they reply to.
+	quoted, quotedChatID := m.ReplyToMessage, m.Chat.ID
+	external := m.ExternalReply != nil && addressed
+	if external {
+		quoted = externalMessage(m.ExternalReply, m.Quote)
+		quotedChatID = quoted.Chat.ID
+	}
 	var quotedMedia *inboundMedia
-	if m.ReplyToMessage != nil && addressed {
-		quotedMedia = mediaFromMessage(m.ReplyToMessage)
+	if quoted != nil && addressed {
+		quotedMedia = mediaFromMessage(quoted)
 	}
 	quotedHuman := m.ReplyToMessage != nil && m.ReplyToMessage.From != nil && !m.ReplyToMessage.From.IsBot
-	hasSelectedContext := (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesMessage := external || (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
+	hasSelectedContext := quotesMessage || quotesPart
+	if quotesPart {
+		agentText = prependBlock("<quoted_part>\n"+m.Quote.Text+"\n</quoted_part>", agentText)
+	}
 	fromQuote := ""
-	if hasSelectedContext {
-		agentText = enrichWithQuotedMessage(agentText, m.Chat.ID, m.ReplyToMessage, quotedMedia)
+	if quotesMessage {
+		agentText = enrichWithQuotedMessage(agentText, quotedChatID, quoted, quotedMedia)
 		fromQuote = agentText
 	}
 	bareFresh := forceFresh && cleaned == "" && media == nil && !hasSelectedContext
@@ -388,13 +401,45 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 			sender = name
 		}
 	}
-	msgType := classifyMessage(quoted)
-	block := fmt.Sprintf("<quoted_message message_id=%q sender=%q type=%q>\n%s\n</quoted_message>",
-		messageKey(chatID, quoted.MessageID), sender, msgType, quotedText)
+	// Telegram names no message id for one quoted from a private chat or a
+	// basic group.
+	id := ""
+	if quoted.MessageID != 0 {
+		id = fmt.Sprintf(" message_id=%q", messageKey(chatID, quoted.MessageID))
+	}
+	block := fmt.Sprintf("<quoted_message%s sender=%q type=%q>\n%s\n</quoted_message>",
+		id, sender, classifyMessage(quoted), quotedText)
+	return prependBlock(block, instruction)
+}
+
+func prependBlock(block, instruction string) string {
 	if instruction == "" {
 		return block
 	}
 	return block + "\n\n" + instruction
+}
+
+// externalMessage gives a message quoted from another chat or topic the shape
+// of a same-chat one: the quote is its text, the origin its sender.
+func externalMessage(r *ExternalReply, quote *TextQuote) *Message {
+	out := r.Message
+	if quote != nil && mediaFromMessage(&out) != nil {
+		out.Caption = quote.Text
+	} else if quote != nil {
+		out.Text = quote.Text
+	}
+	origin := r.Origin
+	switch {
+	case origin.SenderUser != nil:
+		out.From = origin.SenderUser
+	case origin.SenderChat != nil:
+		out.From = &User{FirstName: origin.SenderChat.Title}
+	case origin.Chat != nil:
+		out.From = &User{FirstName: origin.Chat.Title}
+	default:
+		out.From = &User{FirstName: origin.SenderUserName}
+	}
+	return &out
 }
 
 // enrichWithRecentContext prepends the chat/topic's preceding messages to the
