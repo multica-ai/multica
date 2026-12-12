@@ -952,6 +952,8 @@
       "reply_target_issue": "在此事項中回覆 {{agent}}",
       "go_to_reply": "前往回覆",
       "sending": "傳送中…",
+      "selection_comment_line": "評論第 {{line}} 行",
+      "selection_comment_range": "評論第 {{start}}–{{end}} 行",
       "comment_on_line": "評論第 {{line}} 行",
       "comment_on_lines": "評論第 {{start}} 至 {{end}} 行",
       "card_line": "第 {{line}} 行",

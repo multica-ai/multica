@@ -981,6 +981,8 @@
       "reply_target_issue": "Reply to {{agent}} on this issue",
       "go_to_reply": "Go to reply",
       "sending": "Sending...",
+      "selection_comment_line": "Comment {{line}}",
+      "selection_comment_range": "Comment {{start}}–{{end}}",
       "comment_on_line": "Comment on line {{line}}",
       "comment_on_lines": "Comment on lines {{start}} to {{end}}",
       "card_line": "line {{line}}",

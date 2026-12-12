@@ -981,6 +981,8 @@
       "reply_target_issue": "Responder a {{agent}} nesta tarefa",
       "go_to_reply": "Ir para a resposta",
       "sending": "Enviando...",
+      "selection_comment_line": "Comentar {{line}}",
+      "selection_comment_range": "Comentar {{start}}–{{end}}",
       "comment_on_line": "Comentar a linha {{line}}",
       "comment_on_lines": "Comentar as linhas {{start}} a {{end}}",
       "card_line": "linha {{line}}",

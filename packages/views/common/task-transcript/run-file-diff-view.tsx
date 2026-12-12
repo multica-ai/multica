@@ -962,7 +962,7 @@ function FileCard({
                 <MountedDiff
                   file={data}
                   manifest={file}
-                  annotatable={!huge && !hugeBody}
+                  annotatable
                   collectionId={collectionId}
                   rootLabel={rootLabel}
                   mode={mode}
@@ -990,7 +990,7 @@ function MountedDiff({
   collectionId: string | null;
   rootLabel: string;
   mode: GitHubSplitMode;
-  /** Oversized bodies, even once shown, take no line notes. */
+  /** Only mounted, readable bodies can offer annotations. */
   annotatable: boolean;
 }) {
   const { t } = useT("agents");
@@ -1013,7 +1013,11 @@ function MountedDiff({
   });
   return (
     <GitHubSplitDiff
-      lineSelection={lineSelection}
+      lineSelection={lineSelection && {
+        ...lineSelection,
+        textSelection: lineSelection.textSelection &&
+          manifest.bodyStatus === "available" && file.bodyStatus === "available",
+      }}
       items={items}
       mode={mode}
       gutter="tint"

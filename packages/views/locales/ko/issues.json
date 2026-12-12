@@ -952,6 +952,8 @@
       "reply_target_issue": "이 이슈에서 {{agent}}에게 답글",
       "go_to_reply": "답글로 이동",
       "sending": "보내는 중…",
+      "selection_comment_line": "{{line}}줄에 댓글",
+      "selection_comment_range": "{{start}}–{{end}}줄에 댓글",
       "comment_on_line": "{{line}}번째 줄에 댓글",
       "comment_on_lines": "{{start}}~{{end}}번째 줄에 댓글",
       "card_line": "{{line}}번째 줄",

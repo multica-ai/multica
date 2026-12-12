@@ -960,6 +960,8 @@
       "reply_target_issue": "Responder a {{agent}} en esta incidencia",
       "go_to_reply": "Ir a la respuesta",
       "sending": "Enviando…",
+      "selection_comment_line": "Comentar {{line}}",
+      "selection_comment_range": "Comentar {{start}}–{{end}}",
       "comment_on_line": "Comentar la línea {{line}}",
       "comment_on_lines": "Comentar las líneas {{start}} a {{end}}",
       "card_line": "línea {{line}}",

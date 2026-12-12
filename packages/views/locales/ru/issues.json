@@ -1038,6 +1038,8 @@
       "reply_target_issue": "Ответить {{agent}} в этой задаче",
       "go_to_reply": "К ответу",
       "sending": "Отправка…",
+      "selection_comment_line": "Комментарий: {{line}}",
+      "selection_comment_range": "Комментарий: {{start}}–{{end}}",
       "comment_on_line": "Комментарий к строке {{line}}",
       "comment_on_lines": "Комментарий к строкам {{start}}–{{end}}",
       "card_line": "строка {{line}}",

@@ -952,6 +952,8 @@
       "reply_target_issue": "この課題で {{agent}} に返信",
       "go_to_reply": "返信へ移動",
       "sending": "送信中…",
+      "selection_comment_line": "{{line}} 行にコメント",
+      "selection_comment_range": "{{start}}–{{end}} 行にコメント",
       "comment_on_line": "{{line}} 行目にコメント",
       "comment_on_lines": "{{start}}〜{{end}} 行目にコメント",
       "card_line": "{{line}} 行目",

@@ -981,6 +981,8 @@
       "reply_target_issue": "Répondre à {{agent}} sur ce ticket",
       "go_to_reply": "Aller à la réponse",
       "sending": "Envoi…",
+      "selection_comment_line": "Commenter {{line}}",
+      "selection_comment_range": "Commenter {{start}}–{{end}}",
       "comment_on_line": "Commenter la ligne {{line}}",
       "comment_on_lines": "Commenter les lignes {{start}} à {{end}}",
       "card_line": "ligne {{line}}",
