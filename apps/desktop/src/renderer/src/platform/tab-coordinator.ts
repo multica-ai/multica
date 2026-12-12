@@ -1,5 +1,7 @@
 import type { DataRouter } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
+import { getCurrentSlug } from "@multica/core/platform";
+import { flushWorkspaceCommentDrafts } from "@multica/views/issues/hooks";
 import type {
   ExternalScrollSource,
   ScrollRestorationAdapter,
@@ -255,6 +257,9 @@ function handleStoreChange(): void {
     lastIdentity = identity;
     lastActiveTabId = active?.id ?? null;
     lastActiveUrl = activeUrl;
+    if (outgoingTabId && hostSwitching && getCurrentSlug() !== state.activeWorkspaceSlug) {
+      flushWorkspaceCommentDrafts();
+    }
     if (outgoingTabId && outgoingUrl) {
       const routeKey = splitTabUrl(outgoingUrl).pathname;
       // Include zero offsets to clear only the mounted containers' records;

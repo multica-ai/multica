@@ -9,6 +9,8 @@ import { useCommentComposerStore, useCommentDraftStore } from "@multica/core/iss
 import { issueKeys } from "@multica/core/issues/queries";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
+import { getCurrentSlug, setCurrentWorkspace, getCurrentWsId } from "@multica/core/platform";
+import { flushWorkspaceCommentDrafts } from "../hooks/use-comment-draft-flush";
 import { renderWithI18n } from "../../test/i18n";
 import { CommentInput } from "./comment-input";
 import { ReplyInput } from "./reply-input";
@@ -612,6 +614,25 @@ async function chooseRecipientAction(chip: string, action: RegExp) {
 }
 
 describe("comment composers", () => {
+  it("flushes into the outgoing workspace only, even if its editor unmounts later", () => {
+    const slug = getCurrentSlug();
+    const id = getCurrentWsId();
+    try {
+      setCurrentWorkspace("old", "ws-1");
+      const view = renderCommentInput();
+      activateComposer("comment-composer-shell");
+      flushPendingUpdate.mockReturnValueOnce("private draft");
+      act(() => flushWorkspaceCommentDrafts());
+      expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("private draft");
+      setCurrentWorkspace("next", "ws-2");
+      flushPendingUpdate.mockClear();
+      view.unmount();
+      expect(flushPendingUpdate).not.toHaveBeenCalled();
+    } finally {
+      setCurrentWorkspace(slug, id);
+    }
+  });
+
   it.each(["comment", "reply"] as const)("saves a %s typed just before a tab switch", (kind) => {
     const draftKey = "reply:issue-1:comment-1";
     const view = kind === "comment" ? renderCommentInput() : renderReplyInput({ draftKey });
