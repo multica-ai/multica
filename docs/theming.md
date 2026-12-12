@@ -644,8 +644,8 @@ and dark differ, both defaults are given.
 | `--find-match-active` | `oklch(0.82 0.17 62)` / `oklch(0.76 0.18 60)` | The current find match. |
 | `--find-match-foreground` | `oklch(0.22 0.03 92)` / `oklch(0.18 0.02 92)` | Text on a find match. |
 | `--scrollbar-track` | `transparent` | Scrollbar track. |
-| `--scrollbar-thumb` | `oklch(0 0 0 / 10%)` / `oklch(1 0 0 / 8%)` | Scrollbar thumb. |
-| `--scrollbar-thumb-hover` | `oklch(0 0 0 / 18%)` / `oklch(1 0 0 / 18%)` | Scrollbar thumb on hover. |
+| `--scrollbar-thumb` | `oklch(0 0 0 / 16%)` / `oklch(1 0 0 / 17%)` | Scrollbar thumb. |
+| `--scrollbar-thumb-hover` | `oklch(0 0 0 / 34%)` / `oklch(1 0 0 / 35%)` | Scrollbar thumb on hover. |
 
 ### Status and priority
 

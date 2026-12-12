@@ -464,7 +464,7 @@ export function AppRail({
       data-slot="app-rail"
       data-mc="app-rail"
       className={cn(
-        "flex h-full w-14 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden pt-[15px] pb-2.5 [scrollbar-width:none]",
+        "no-scrollbar flex h-full w-14 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden pt-[15px] pb-2.5",
         className,
       )}
     >
