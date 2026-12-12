@@ -311,7 +311,7 @@ it("omits the header New button and exposes New doc / New folder menus on each s
       title: "",
       folderId: null,
       visibility: "workspace",
-    }),
+    }, { workspaceId: "ws" }),
   );
 
   fireEvent.click(screen.getByRole("button", { name: "New in Workspace" }));
@@ -335,7 +335,7 @@ it("omits the header New button and exposes New doc / New folder menus on each s
       title: "",
       folderId: null,
       visibility: "private",
-    }),
+    }, { workspaceId: "ws" }),
   );
 
   fireEvent.click(screen.getByRole("button", { name: "New in Only me" }));
@@ -350,6 +350,7 @@ it("omits the header New button and exposes New doc / New folder menus on each s
       visibility: "private",
     }),
   );
+});
 
 it("imports a selected file into its private folder and opens the created doc", async () => {
   setCurrentWorkspace("garden", "ws");
@@ -371,5 +372,4 @@ it("imports a selected file into its private folder and opens the created doc", 
   } finally {
     setCurrentWorkspace(null, null);
   }
-});
 });
