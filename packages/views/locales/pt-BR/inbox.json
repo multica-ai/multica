@@ -44,6 +44,9 @@
     "delete": "Excluir",
     "unsubscribe_archive": "Cancelar inscrição e arquivar"
   },
+  "bar": {
+    "mark_done": "Marcar como concluído"
+  },
   "list": {
     "loading_selection": "Carregando notificação...",
     "empty": "Nenhuma notificação",
