@@ -45,7 +45,7 @@ Step-by-step guides:
 
 1. Multica resolves the Bot to its workspace and agent.
 2. In a group or channel, only messages that explicitly @-mention the Bot continue; DMs need no mention.
-3. Multica verifies the sender's account binding and workspace membership.
+3. Multica verifies the sender's account binding and workspace membership, unless the Bot is a Feishu/Lark Bot opened to its group chats.
 4. The message joins an [agent chat](/chat) session, and a run is created.
 5. The agent's reply goes back to the original DM or thread.
 
@@ -83,6 +83,8 @@ For WeChat, scanning the QR code binds that WeChat account to the Multica user w
 For Feishu/Lark, Slack, DingTalk, WeCom, and Telegram, the first time a member messages the Bot, they receive an account binding link. After signing in to Multica, the platform account is linked to their membership in the current workspace.
 
 Multica only runs the agent after binding completes. Every message re-checks account binding and workspace membership; after leaving a workspace, the Bot can no longer be used to reach it.
+
+For Feishu/Lark, the agent's owner or a workspace owner/admin can turn on **Let anyone in group chats @-mention this bot** in the agent's **Messaging** section. With it on, anyone in a group chat that Bot is in can @-mention it without binding an account or being a workspace member; private chats are unchanged, and the switch is off by default. See [Feishu / Lark Bot integration](/lark-bot-integration).
 
 <Callout type="info">
 Account binding only confirms who the sender is. Other members on the chat platform are not automatically added to the Multica workspace.

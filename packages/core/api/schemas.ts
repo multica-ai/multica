@@ -67,6 +67,7 @@ import type {
   ListDingTalkGroupsResponse,
   RedeemDingTalkBindingTokenResponse,
   WecomInstallation,
+  LarkInstallation,
   ListLarkInstallationsResponse,
   ListWecomInstallationsResponse,
   BeginWecomInstallResponse,
@@ -5285,6 +5286,11 @@ export const LarkInstallationSchema = z.object({
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
   first_message_received_at: z.iso.datetime({ offset: true }).nullable().optional().catch(undefined),
+  // Group open access widens who can reach the agent, so a missing or
+  // unreadable value must read as off rather than as an unknown state.
+  group_open_access_enabled: z.boolean().default(false).catch(false),
+  group_open_access_updated_at: z.string().nullable().optional().catch(undefined),
+  group_open_access_updated_by: z.string().nullable().optional().catch(undefined),
 }).loose();
 
 export const ListLarkInstallationsResponseSchema = z.object({
@@ -5296,6 +5302,19 @@ export const ListLarkInstallationsResponseSchema = z.object({
 export const EMPTY_LIST_LARK_INSTALLATIONS_RESPONSE: ListLarkInstallationsResponse = {
   installations: [],
   configured: false,
+};
+
+export const EMPTY_LARK_INSTALLATION: LarkInstallation = {
+  id: "",
+  workspace_id: "",
+  agent_id: "",
+  app_id: "",
+  bot_open_id: "",
+  installer_user_id: "",
+  status: "revoked",
+  installed_at: "",
+  created_at: "",
+  updated_at: "",
 };
 
 // Connected Apps (MUL-8516). Enum fields the UI indexes into label tables

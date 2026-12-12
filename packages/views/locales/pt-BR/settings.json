@@ -1353,7 +1353,10 @@
     "install_error_installer_bind": "O bot foi instalado, mas não foi possível vincular sua identidade do Lark. Tente novamente ou entre em contato com o suporte.",
     "install_error_session_lost": "A sessão de instalação expirou ou foi perdida. Escaneie novamente para recomeçar.",
     "install_error_forbidden": "Você não tem mais permissão para instalar bots do Lark neste espaço de trabalho. Peça a um administrador do espaço de trabalho para continuar.",
-    "install_error_generic": "A instalação falhou. Tente novamente."
+    "install_error_generic": "A instalação falhou. Tente novamente.",
+    "group_open_access_label": "Permitir que qualquer pessoa nos chats em grupo @-mencione este bot",
+    "group_open_access_description": "Qualquer pessoa em um chat em grupo em que este bot esteja pode @-mencioná-lo e receber resposta sem entrar no espaço de trabalho nem vincular uma conta. Os chats privados não mudam, e essas mensagens não podem usar os aplicativos conectados de quem instalou.",
+    "group_open_access_failed": "Não foi possível atualizar o acesso aos chats em grupo"
   },
   "slack": {
     "section_title": "Slack",

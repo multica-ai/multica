@@ -455,7 +455,7 @@ func TestChannelChatStaleTaskPreparationLeavesRouteAndChatUntouched(t *testing.T
 		t.Fatalf("count Chats before start: %v", err)
 	}
 
-	prepared, err := testHandler.TaskService.PrepareChatTaskEnqueue(ctx, util.MustParseUUID(agentID), util.MustParseUUID(testUserID))
+	prepared, err := testHandler.TaskService.PrepareChatTaskEnqueue(ctx, util.MustParseUUID(agentID), util.MustParseUUID(testUserID), service.ChatTaskEnqueueOptions{})
 	if err != nil {
 		t.Fatalf("prepare task before runtime change: %v", err)
 	}

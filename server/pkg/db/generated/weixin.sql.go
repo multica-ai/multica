@@ -180,7 +180,7 @@ func (q *Queries) GetWeixinAccountState(ctx context.Context, arg GetWeixinAccoun
 }
 
 const getWeixinInstallationForAgent = `-- name: GetWeixinInstallationForAgent :one
-SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
+SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by FROM channel_installation
 WHERE workspace_id = $1 AND agent_id = $2 AND channel_type = 'weixin' FOR UPDATE
 `
 
@@ -205,6 +205,9 @@ func (q *Queries) GetWeixinInstallationForAgent(ctx context.Context, arg GetWeix
 		&i.InstalledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
 	)
 	return i, err
 }

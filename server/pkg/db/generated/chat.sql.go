@@ -1566,6 +1566,27 @@ func (q *Queries) InitializeChatSessionTitle(ctx context.Context, arg Initialize
 	return i, err
 }
 
+const isChannelChatTaskOpenAccess = `-- name: IsChannelChatTaskOpenAccess :one
+SELECT COALESCE(generation.open_access, FALSE)
+FROM agent_task_queue AS task
+JOIN channel_chat_context_generation AS generation
+  ON generation.chat_session_id = task.chat_session_id
+ AND generation.revision = task.channel_context_revision
+WHERE task.id = $1
+`
+
+// Whether a channel chat task ran on a context generation whose initiator was
+// admitted by group open access rather than resolved to their own account.
+// A chat wakeup created during such a turn fires later in the same
+// conversation, so it has to inherit the verdict. No row means the task is
+// not a channel chat task (or has no generation): an ordinary member's turn.
+func (q *Queries) IsChannelChatTaskOpenAccess(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isChannelChatTaskOpenAccess, id)
+	var open_access bool
+	err := row.Scan(&open_access)
+	return open_access, err
+}
+
 const linkUnownedChannelChatMessagesToTask = `-- name: LinkUnownedChannelChatMessagesToTask :exec
 UPDATE chat_message AS message
 SET task_id = $1
@@ -2630,7 +2651,9 @@ WITH pending AS (
       AND task_id IS NULL
       AND message_kind != 'channel_command'
 )
-SELECT pending.context_revision, generation.initiator_user_id
+SELECT pending.context_revision,
+       generation.initiator_user_id,
+       COALESCE(generation.open_access, FALSE) AS open_access
 FROM pending
 LEFT JOIN channel_chat_context_generation AS generation
   ON generation.chat_session_id = $1
@@ -2641,6 +2664,7 @@ ORDER BY pending.context_revision
 type ListUnownedChannelChatContextRevisionsRow struct {
 	ContextRevision int64       `json:"context_revision"`
 	InitiatorUserID pgtype.UUID `json:"initiator_user_id"`
+	OpenAccess      bool        `json:"open_access"`
 }
 
 // Returns every durable context generation that still has channel input without
@@ -2656,7 +2680,7 @@ func (q *Queries) ListUnownedChannelChatContextRevisions(ctx context.Context, ch
 	items := []ListUnownedChannelChatContextRevisionsRow{}
 	for rows.Next() {
 		var i ListUnownedChannelChatContextRevisionsRow
-		if err := rows.Scan(&i.ContextRevision, &i.InitiatorUserID); err != nil {
+		if err := rows.Scan(&i.ContextRevision, &i.InitiatorUserID, &i.OpenAccess); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

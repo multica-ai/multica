@@ -32,6 +32,16 @@ func TestRevokeLarkInstallation_NotConfigured(t *testing.T) {
 	}
 }
 
+func TestSetLarkInstallationGroupOpenAccess_NotConfigured(t *testing.T) {
+	h := &Handler{}
+	req := httptest.NewRequest(http.MethodPut, "/api/workspaces/x/lark/installations/y/group-open-access", strings.NewReader(`{"enabled":true}`))
+	w := httptest.NewRecorder()
+	h.SetLarkInstallationGroupOpenAccess(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", w.Code)
+	}
+}
+
 func TestRedeemLarkBindingToken_NotConfigured(t *testing.T) {
 	h := &Handler{}
 	req := httptest.NewRequest(http.MethodPost, "/api/lark/binding/redeem", strings.NewReader(`{"token":"x"}`))

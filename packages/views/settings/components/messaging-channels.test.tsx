@@ -65,6 +65,7 @@ vi.mock("@multica/core/api", async (original) => ({
       "registerDingTalkBYO",
       "registerWecomBYO",
       "registerTelegramBot",
+      "setLarkInstallationGroupOpenAccess",
       "deleteLarkInstallation",
       "deleteSlackInstallation",
       "deleteDingTalkInstallation",
@@ -391,6 +392,55 @@ describe("agent messaging channels", () => {
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     },
   );
+  it("lets the agent owner open the bot to its group chats and refetches the list", async () => {
+    state.role = "member";
+    vi.mocked(api.listLarkInstallations).mockResolvedValue(
+      listing([{ ...active, app_id: "cli_mika" }]) as never,
+    );
+    vi.mocked(api.setLarkInstallationGroupOpenAccess).mockResolvedValue({
+      ...active,
+      group_open_access_enabled: true,
+    } as never);
+    show(<AgentChannelsSection agent={agent} />);
+    const toggle = await screen.findByRole("switch", {
+      name: "Let anyone in group chats @-mention this bot",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(api.setLarkInstallationGroupOpenAccess).toHaveBeenCalledWith(
+        "ws-1",
+        "i1",
+        true,
+      ),
+    );
+    // The list is what the switch settles on, not the mutation response.
+    await waitFor(() =>
+      expect(api.listLarkInstallations).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  it("shows the group chat switch read-only to a member who cannot manage the bot", async () => {
+    state.role = "member";
+    vi.mocked(api.listLarkInstallations).mockResolvedValue(
+      listing([
+        {
+          ...active,
+          agent_id: otherAgent.id,
+          app_id: "cli_readonly",
+          group_open_access_enabled: true,
+        },
+      ]) as never,
+    );
+    show(<AgentChannelsSection agent={otherAgent} />);
+    const toggle = await screen.findByRole("switch", {
+      name: "Let anyone in group chats @-mention this bot",
+    });
+    expect(toggle).toHaveAttribute("aria-disabled", "true");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle);
+    expect(api.setLarkInstallationGroupOpenAccess).not.toHaveBeenCalled();
+  });
 });
 
 const platformName = {

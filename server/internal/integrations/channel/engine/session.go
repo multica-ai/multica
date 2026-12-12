@@ -163,6 +163,7 @@ func (a dbSessionQueries) ListUnownedChannelChatContextRevisions(ctx context.Con
 		contexts = append(contexts, PendingContext{
 			Revision:        row.ContextRevision,
 			InitiatorUserID: row.InitiatorUserID,
+			OpenAccess:      row.OpenAccess,
 		})
 	}
 	return contexts, nil
@@ -393,6 +394,10 @@ type AppendInput struct {
 	ClaimToken          pgtype.UUID
 	MediaPendingSeconds float64
 	ForceFresh          bool
+	// OpenAccess records that the sender was let in by the installation's
+	// group open access rather than resolved to their own account. It is
+	// snapshotted on the context generation together with the initiator.
+	OpenAccess bool
 	// BeforeCommit adds work that must be atomic with this message and its
 	// context-generation change. Native slash commands use it to snapshot and
 	// enqueue the task before the message becomes visible.
@@ -406,7 +411,9 @@ type StartSessionInput struct {
 	// Initiator is the authenticated sender of the /new command. Sender in the
 	// embedded EnsureSessionInput remains the owner of the newly created Chat.
 	Initiator pgtype.UUID
-	Body      string
+	// OpenAccess mirrors AppendInput.OpenAccess for the first turn.
+	OpenAccess bool
+	Body       string
 	// CommandText is the current member-authored instruction before adapter
 	// context enrichment. It is used only for the initial Chat title; Body
 	// remains the canonical persisted/agent-visible content.
@@ -525,6 +532,7 @@ func (s *ChatSession) StartSession(ctx context.Context, in StartSessionInput) (S
 	if in.PersistMessage {
 		if _, err := qtx.SetChannelChatContextInitiator(ctx, db.SetChannelChatContextInitiatorParams{
 			ChatSessionID: session.ID, Revision: 1, InitiatorUserID: in.Initiator,
+			OpenAccess: in.OpenAccess,
 		}); err != nil {
 			return StartSessionResult{}, fmt.Errorf("snapshot started chat initiator: %w", err)
 		}
@@ -541,7 +549,7 @@ func (s *ChatSession) StartSession(ctx context.Context, in StartSessionInput) (S
 			return StartSessionResult{}, fmt.Errorf("touch started chat: %w", err)
 		}
 		result.Append.MessageID = msg.ID
-		result.Append.PendingContexts = []PendingContext{{Revision: 1, InitiatorUserID: in.Initiator}}
+		result.Append.PendingContexts = []PendingContext{{Revision: 1, InitiatorUserID: in.Initiator, OpenAccess: in.OpenAccess}}
 	}
 	if in.MessageID != "" {
 		if err := qtx.UpdateChannelChatSessionBindingReplyTarget(ctx, db.UpdateChannelChatSessionBindingReplyTargetParams{
@@ -722,6 +730,7 @@ func (s *ChatSession) AppendUserMessage(ctx context.Context, in AppendInput) (Ap
 	if contextRevision > 0 && cmd == nil {
 		if _, err := qtx.SetChannelChatContextInitiator(ctx, db.SetChannelChatContextInitiatorParams{
 			ChatSessionID: in.SessionID, Revision: contextRevision, InitiatorUserID: in.Sender,
+			OpenAccess: in.OpenAccess,
 		}); err != nil {
 			return AppendResult{}, fmt.Errorf("snapshot channel context initiator: %w", err)
 		}

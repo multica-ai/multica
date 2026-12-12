@@ -1713,7 +1713,10 @@
     "install_error_installer_bind": "봇은 설치되었지만 Lark 신원을 연결하지 못했어요. 다시 시도하거나 지원팀에 문의하세요.",
     "install_error_session_lost": "설치 세션이 만료되었거나 유실되었어요. 다시 스캔해 처음부터 진행하세요.",
     "install_error_forbidden": "이 워크스페이스에 Lark 봇을 설치할 권한이 더 이상 없어요. 워크스페이스 관리자에게 문의하세요.",
-    "install_error_generic": "설치에 실패했어요. 다시 시도하세요."
+    "install_error_generic": "설치에 실패했어요. 다시 시도하세요.",
+    "group_open_access_label": "그룹 채팅에서 누구나 이 봇을 @멘션할 수 있게 허용",
+    "group_open_access_description": "켜면 이 봇이 참여해 있는 그룹 채팅의 누구나 워크스페이스에 참여하거나 계정을 연동하지 않고도 @멘션해 답장을 받을 수 있어요. 다이렉트 메시지는 그대로이며, 이런 메시지는 설치자의 연결된 앱을 사용할 수 없어요.",
+    "group_open_access_failed": "그룹 채팅 접근 설정을 업데이트하지 못했어요"
   },
   "slack": {
     "section_title": "Slack",

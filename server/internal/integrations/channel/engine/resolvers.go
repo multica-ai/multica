@@ -99,8 +99,16 @@ type ResolvedInstallation struct {
 }
 
 // ResolvedIdentity is the sender mapped to a Multica user.
+//
+// OpenAccess marks a sender who is not that user: someone the installation's
+// group open access let into a group chat, acting as the installer's
+// extension. The Router carries it into every enqueue this message triggers
+// so those runs never attach the installer's connected apps, and the session
+// persists it with the context generation so a debounce window re-armed after
+// a crash is still known to have been started by a stranger.
 type ResolvedIdentity struct {
-	UserID pgtype.UUID
+	UserID     pgtype.UUID
+	OpenAccess bool
 }
 
 // EnsureSessionParams carries the inputs for SessionBinder.EnsureSession.
@@ -118,9 +126,12 @@ type EnsureSessionParams struct {
 // but the group member remains the turn initiator. PersistMessage is false only
 // for the bare control command; a media-only /new is a real first turn.
 type StartSessionParams struct {
-	Installation           ResolvedInstallation
-	Creator                pgtype.UUID
-	Sender                 pgtype.UUID
+	Installation ResolvedInstallation
+	Creator      pgtype.UUID
+	Sender       pgtype.UUID
+	// OpenAccess is the sender's ResolvedIdentity.OpenAccess, persisted with
+	// the new generation's first turn.
+	OpenAccess             bool
 	Message                channel.InboundMessage
 	ClaimToken             pgtype.UUID
 	MediaPendingSeconds    float64
@@ -143,9 +154,13 @@ type StartSessionResult struct {
 // transaction turns it into a DB-clock deadline (now() + budget) so every
 // now()-based consumer reads the same clock that wrote it.
 type AppendParams struct {
-	SessionID           pgtype.UUID
-	Sender              pgtype.UUID
-	InstallationID      pgtype.UUID
+	SessionID      pgtype.UUID
+	Sender         pgtype.UUID
+	InstallationID pgtype.UUID
+	// OpenAccess is the sender's ResolvedIdentity.OpenAccess. It replaces the
+	// generation's initiator snapshot, so the flag and the initiator always
+	// describe the same message.
+	OpenAccess          bool
 	Message             channel.InboundMessage
 	ClaimToken          pgtype.UUID
 	MediaPendingSeconds float64
@@ -183,6 +198,10 @@ type AppendResult struct {
 type PendingContext struct {
 	Revision        int64
 	InitiatorUserID pgtype.UUID
+	// OpenAccess is the snapshot of the same flag on the identity that
+	// started this generation. Recovery re-arms the window from the durable
+	// row, so the flag has to travel with it.
+	OpenAccess bool
 }
 
 // ChannelChatLifecycle bridges committed channel Chat changes to the server's
@@ -480,8 +499,11 @@ type IssueCreator interface {
 // TaskEnqueuer is the narrow subset of service.TaskService the Router needs to
 // trigger a chat run. Shared across platforms.
 type TaskEnqueuer interface {
-	EnqueueChannelChatTask(ctx context.Context, session db.ChatSession, initiatorUserID pgtype.UUID, forceFreshSession bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error)
-	PrepareChatTaskEnqueue(ctx context.Context, agentID, initiatorUserID pgtype.UUID) (service.PreparedChatTaskEnqueue, error)
+	// The options are required, not optional: every caller states whether the
+	// turn may use the initiator's connected apps, and a turn a group stranger
+	// started must not.
+	EnqueueChannelChatTask(ctx context.Context, session db.ChatSession, initiatorUserID pgtype.UUID, forceFreshSession bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64, opts service.ChatTaskEnqueueOptions) (db.AgentTaskQueue, error)
+	PrepareChatTaskEnqueue(ctx context.Context, agentID, initiatorUserID pgtype.UUID, opts service.ChatTaskEnqueueOptions) (service.PreparedChatTaskEnqueue, error)
 	EnqueuePreparedChannelChatTaskInTx(ctx context.Context, tx pgx.Tx, session db.ChatSession, initiatorUserID pgtype.UUID, forceFreshSession bool, contextRevision int64, prepared service.PreparedChatTaskEnqueue) (db.AgentTaskQueue, error)
 	FinalizeChatTaskEnqueue(ctx context.Context, task db.AgentTaskQueue)
 	PromoteChannelChatTasksIfMediaReady(ctx context.Context, sessionID pgtype.UUID) error

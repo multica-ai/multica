@@ -250,6 +250,7 @@ import type {
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
+  LarkInstallation,
   ListLarkInstallationsResponse,
   BeginLarkInstallResponse,
   LarkInstallStatusResponse,
@@ -520,8 +521,10 @@ import {
   MALFORMED_WECOM_INSTALL_STATUS_RESPONSE,
   EMPTY_WECOM_INSTALLATION,
   EMPTY_LIST_WECOM_INSTALLATIONS_RESPONSE,
+  LarkInstallationSchema,
   ListLarkInstallationsResponseSchema,
   EMPTY_LIST_LARK_INSTALLATIONS_RESPONSE,
+  EMPTY_LARK_INSTALLATION,
   EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE,
   TelegramInstallationSchema,
   ListTelegramInstallationsResponseSchema,
@@ -6424,6 +6427,28 @@ export class ApiClient {
   async deleteLarkInstallation(workspaceId: string, installationId: string): Promise<void> {
     await this.fetch(`/api/workspaces/${workspaceId}/lark/installations/${installationId}`, {
       method: "DELETE",
+    });
+  }
+
+  /**
+   * Flips the per-Bot switch that lets anyone who can @-mention the Bot in a
+   * group chat it belongs to get a reply without being a workspace member or
+   * binding an account. The response is the updated installation; the list is
+   * what the UI renders from, so callers refetch it rather than patch from
+   * this body.
+   */
+  async setLarkInstallationGroupOpenAccess(
+    workspaceId: string,
+    installationId: string,
+    enabled: boolean,
+  ): Promise<LarkInstallation> {
+    const endpoint = `/api/workspaces/${workspaceId}/lark/installations/${installationId}/group-open-access`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+    return parseWithFallback(raw, LarkInstallationSchema, EMPTY_LARK_INSTALLATION, {
+      endpoint: `PUT ${endpoint}`,
     });
   }
 

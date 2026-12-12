@@ -339,6 +339,8 @@ type fakeTasks struct {
 	contextRevisions    []int64
 	bindingIDs          []pgtype.UUID
 	routeRevisions      []int64
+	enqueueOpts         []service.ChatTaskEnqueueOptions
+	prepareOpts         []service.ChatTaskEnqueueOptions
 	err                 error
 	prepared            bool
 	prepareErr          error
@@ -368,7 +370,7 @@ func (f *fakeTasks) MemberMayInvokeAgent(context.Context, pgtype.UUID, pgtype.UU
 	return !f.denyInvoke, nil
 }
 
-func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error) {
+func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64, opts service.ChatTaskEnqueueOptions) (db.AgentTaskQueue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.called = true
@@ -380,17 +382,19 @@ func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, 
 	f.contextRevisions = append(f.contextRevisions, contextRevision)
 	f.bindingIDs = append(f.bindingIDs, bindingID)
 	f.routeRevisions = append(f.routeRevisions, routeRevision)
+	f.enqueueOpts = append(f.enqueueOpts, opts)
 	return db.AgentTaskQueue{ID: uid(81)}, f.err
 }
-func (f *fakeTasks) PrepareChatTaskEnqueue(context.Context, pgtype.UUID, pgtype.UUID) (service.PreparedChatTaskEnqueue, error) {
+func (f *fakeTasks) PrepareChatTaskEnqueue(_ context.Context, _ pgtype.UUID, _ pgtype.UUID, opts service.ChatTaskEnqueueOptions) (service.PreparedChatTaskEnqueue, error) {
 	f.mu.Lock()
 	f.prepared = true
+	f.prepareOpts = append(f.prepareOpts, opts)
 	err := f.prepareErr
 	f.mu.Unlock()
 	return service.PreparedChatTaskEnqueue{}, err
 }
 func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pgx.Tx, session db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, _ service.PreparedChatTaskEnqueue) (db.AgentTaskQueue, error) {
-	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
+	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0, service.ChatTaskEnqueueOptions{})
 }
 func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
 func (f *fakeTasks) wasPrepared() bool {
@@ -425,6 +429,16 @@ func (f *fakeTasks) initiatorArgs() []pgtype.UUID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]pgtype.UUID(nil), f.initiators...)
+}
+func (f *fakeTasks) optsArgs() []service.ChatTaskEnqueueOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]service.ChatTaskEnqueueOptions(nil), f.enqueueOpts...)
+}
+func (f *fakeTasks) prepareOptsArgs() []service.ChatTaskEnqueueOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]service.ChatTaskEnqueueOptions(nil), f.prepareOpts...)
 }
 
 func (f *fakeTasks) routeArgs() ([]pgtype.UUID, []int64) {
@@ -1183,8 +1197,8 @@ func TestRouter_ContextGenerationsUseIndependentBatchWindows(t *testing.T) {
 	sessionID := h.binder.ensureID
 	initiator := h.ident.id.UserID
 
-	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg, sessionID, initiator, pgtype.UUID{}, 1, false, 1, pgtype.UUID{})
-	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg, sessionID, initiator, pgtype.UUID{}, 1, false, 2, pgtype.UUID{})
+	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg, sessionID, initiator, pgtype.UUID{}, 1, false, 1, pgtype.UUID{}, false)
+	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg, sessionID, initiator, pgtype.UUID{}, 1, false, 2, pgtype.UUID{}, false)
 	if got := h.router.batcher.pendingCount(); got != 2 {
 		t.Fatalf("pending generation windows = %d, want 2", got)
 	}
@@ -1266,7 +1280,7 @@ func TestRouter_RecoveryDoesNotDelayLiveOlderGeneration(t *testing.T) {
 	h.router.batcher = newTestBatcher(timers)
 	msg := p2pMessage(t)
 	h.router.scheduleRunWithFresh(h.router.sets[channel.TypeFeishu], h.inst.inst, msg,
-		h.binder.ensureID, h.ident.id.UserID, pgtype.UUID{}, 1, false, 1, pgtype.UUID{},
+		h.binder.ensureID, h.ident.id.UserID, pgtype.UUID{}, 1, false, 1, pgtype.UUID{}, false,
 	)
 
 	h.binder.appendResult.ContextRevision = 2

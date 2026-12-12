@@ -88,6 +88,20 @@ func (s *InstallationService) Revoke(ctx context.Context, id pgtype.UUID) error 
 	})
 }
 
+// SetGroupOpenAccess turns the installation's group open access on or off and
+// returns the row as it now stands. Workspace-scoped: an id from another
+// workspace is reported as not found rather than updated.
+func (s *InstallationService) SetGroupOpenAccess(ctx context.Context, p SetGroupOpenAccessParams) (Installation, error) {
+	inst, err := s.queries.SetLarkGroupOpenAccess(ctx, p)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Installation{}, ErrInstallationNotFound
+		}
+		return Installation{}, err
+	}
+	return inst, nil
+}
+
 // SealAppSecret seals a plaintext app secret under the current key.
 func (s *InstallationService) SealAppSecret(secret string) ([]byte, error) {
 	return s.box.Seal([]byte(secret))

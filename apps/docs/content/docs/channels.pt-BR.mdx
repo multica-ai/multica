@@ -45,7 +45,7 @@ Guias passo a passo:
 
 1. O Multica resolve o bot para seu espaço de trabalho e agente correspondentes.
 2. Em um grupo ou canal, apenas mensagens que mencionam o bot explicitamente com `@` prosseguem; DMs não precisam de menção.
-3. O Multica verifica o vínculo da conta do remetente e sua participação no espaço de trabalho.
+3. O Multica verifica o vínculo da conta do remetente e sua participação no espaço de trabalho, exceto para um bot do Feishu/Lark aberto aos seus chats em grupo.
 4. A mensagem entra em uma sessão de [chat de agente](/chat) e uma execução é criada.
 5. A resposta do agente volta para a DM ou thread original.
 
@@ -83,6 +83,8 @@ No WeChat, escanear o QR code vincula aquela conta do WeChat ao usuário do Mult
 No Feishu/Lark, Slack, DingTalk, WeCom e Telegram, na primeira vez que um membro envia mensagem ao bot, ele recebe um link de vínculo de conta. Após entrar no Multica, a conta da plataforma é vinculada à sua participação no espaço de trabalho atual.
 
 O Multica só executa o agente depois que o vínculo for concluído. Cada mensagem verifica novamente o vínculo da conta e a participação no espaço de trabalho; após sair de um espaço de trabalho, o bot não pode mais ser usado para acessá-lo.
+
+No Feishu/Lark, o proprietário do agente ou um proprietário/administrador do espaço de trabalho pode ativar **Permitir que qualquer pessoa nos chats em grupo @-mencione este bot** na seção **Mensageria** do agente. Com ela ligada, qualquer pessoa em um chat em grupo em que esse bot esteja pode mencioná-lo com `@` sem vincular uma conta nem ser membro do espaço de trabalho; as mensagens diretas não mudam e a chave vem desligada por padrão. Veja [Integração com Feishu / Lark Bot](/lark-bot-integration).
 
 <Callout type="info">
 O vínculo de conta apenas confirma quem é o remetente. Outros membros na plataforma de chat não são adicionados automaticamente ao espaço de trabalho do Multica.

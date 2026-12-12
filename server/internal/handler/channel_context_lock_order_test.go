@@ -145,7 +145,7 @@ func TestChannelContextLockOrder(t *testing.T) {
 	}
 	enqueueResult := make(chan error, 1)
 	go func() {
-		_, err := enqueueService.EnqueueChannelChatTask(ctx, chatSession, initiator, true, 2, binding.ID, binding.RouteRevision)
+		_, err := enqueueService.EnqueueChannelChatTask(ctx, chatSession, initiator, true, 2, binding.ID, binding.RouteRevision, service.ChatTaskEnqueueOptions{})
 		enqueueResult <- err
 	}()
 	waitContextLockSignal(t, generationLocked, "enqueue did not lock generation")

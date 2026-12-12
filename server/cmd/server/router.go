@@ -2204,6 +2204,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Use(handler.RequireHumanActor)
 					r.Get("/lark/installations", h.ListLarkInstallations)
 					r.Delete("/lark/installations/{installationId}", h.RevokeLarkInstallation)
+					// Per-Bot switch: anyone in a group chat this Bot
+					// belongs to may @-mention it without being a
+					// workspace member. Same authorization as revoke.
+					r.Put("/lark/installations/{installationId}/group-open-access", h.SetLarkInstallationGroupOpenAccess)
 					// Device-flow scan-to-install. Begin opens a new
 					// registration session against Lark and returns
 					// the QR-code URL; the frontend dialog then polls

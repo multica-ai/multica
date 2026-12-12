@@ -138,6 +138,13 @@ type IssueCreateOpts struct {
 	// still resolving, then promotes the returned task after attachment binding.
 	// Zero preserves the ordinary immediate enqueue path.
 	AssignedAgentRunFireAt time.Time
+
+	// WithoutCreatorApps creates the automatic assigned-agent task with no
+	// connected apps, whatever the creator has connected. A channel /issue
+	// from a sender the installation's group open access let in is the case:
+	// the issue is created as the installer, but the words came from someone
+	// else in the group chat.
+	WithoutCreatorApps bool
 }
 
 // ErrActiveDuplicate signals that the duplicate guard found an active
@@ -594,12 +601,13 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
+	enqueueOpts := ChatTaskEnqueueOptions{WithoutInitiatorApps: opts.WithoutCreatorApps}
 	if !opts.AssignedAgentRunFireAt.IsZero() && s.shouldEnqueueAgentTaskWithQueries(ctx, qtx, issue) {
 		// The issue must never become visible without its media-gated assigned
 		// task. Inserting both rows through qtx makes the unique-index winner
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
-		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
+		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt, enqueueOpts)
 		if err != nil {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
 		}
@@ -623,14 +631,16 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 			// The deferred task became durable with the issue at commit. Refresh the
 			// daemon's schedule only now so a wakeup can never race uncommitted data.
 			s.TaskService.notifyRuntimeMayHaveWork(assignedTask.RuntimeID, "")
-			if err := s.TaskService.hydrateDeferredChannelIssueTaskOverlay(ctx, assignedTask); err != nil {
-				// Runtime overlays are best-effort on every enqueue path. The task is
-				// already durable and safely deferred, so an optional integration
-				// failure must not turn a committed issue into a retry duplicate.
-				slog.Warn("hydrate deferred channel issue task overlay failed",
-					"issue_id", util.UUIDToString(issue.ID),
-					"task_id", util.UUIDToString(assignedTask.ID),
-					"error", err)
+			if !opts.WithoutCreatorApps {
+				if err := s.TaskService.hydrateDeferredChannelIssueTaskOverlay(ctx, assignedTask); err != nil {
+					// Runtime overlays are best-effort on every enqueue path. The task is
+					// already durable and safely deferred, so an optional integration
+					// failure must not turn a committed issue into a retry duplicate.
+					slog.Warn("hydrate deferred channel issue task overlay failed",
+						"issue_id", util.UUIDToString(issue.ID),
+						"task_id", util.UUIDToString(assignedTask.ID),
+						"error", err)
+				}
 			}
 		} else if s.shouldEnqueueSquadLeaderOnAssign(ctx, issue) {
 			// AssignedAgentRunFireAt currently belongs to channel /issue, which
@@ -643,7 +653,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
 	if opts.AssignedAgentRunFireAt.IsZero() {
-		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
+		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt, opts.WithoutCreatorApps)
 	}
 	// Creating an issue already assigned to an agent is the member delegating
 	// work. The run itself is attributed through the creator fallback, which
@@ -960,7 +970,7 @@ func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p Is
 	return def, err
 }
 
-func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time) pgtype.UUID {
+func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time, withoutCreatorApps bool) pgtype.UUID {
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return pgtype.UUID{}
 	}
@@ -984,10 +994,11 @@ func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue,
 	if admitted {
 		var task db.AgentTaskQueue
 		var err error
+		enqueueOpts := ChatTaskEnqueueOptions{WithoutInitiatorApps: withoutCreatorApps}
 		if agentRunFireAt.IsZero() {
-			task, err = s.TaskService.EnqueueTaskForIssue(ctx, issue)
+			task, err = s.TaskService.EnqueueTaskForIssueWithOptions(ctx, issue, enqueueOpts)
 		} else {
-			task, err = s.TaskService.EnqueueDeferredChannelIssueTask(ctx, issue, agentRunFireAt)
+			task, err = s.TaskService.EnqueueDeferredChannelIssueTaskWithOptions(ctx, issue, agentRunFireAt, enqueueOpts)
 		}
 		if err != nil {
 			slog.Warn("enqueue agent task on create failed",

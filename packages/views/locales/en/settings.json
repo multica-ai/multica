@@ -1353,7 +1353,10 @@
     "install_error_installer_bind": "Installed the bot, but could not bind your Lark identity. Try again or contact support.",
     "install_error_session_lost": "Install session expired or was lost. Scan again to start over.",
     "install_error_forbidden": "You no longer have permission to install Lark bots in this workspace. Ask a workspace admin to continue.",
-    "install_error_generic": "Install failed. Try again."
+    "install_error_generic": "Install failed. Try again.",
+    "group_open_access_label": "Let anyone in group chats @-mention this bot",
+    "group_open_access_description": "Anyone in a group chat this bot is in can @-mention it and get a reply without joining the workspace or binding an account. Private chats are unchanged, and those messages cannot use the installer's connected apps.",
+    "group_open_access_failed": "Could not update group chat access"
   },
   "slack": {
     "section_title": "Slack",

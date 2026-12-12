@@ -1279,7 +1279,18 @@ func (s *TaskService) EnqueueTaskForIssue(ctx context.Context, issue db.Issue, t
 	if len(triggerCommentID) > 0 {
 		commentID = triggerCommentID[0]
 	}
-	return s.enqueueIssueTask(ctx, issue, commentID, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+	return s.EnqueueTaskForIssueWithOptions(ctx, issue, ChatTaskEnqueueOptions{}, commentID)
+}
+
+// EnqueueTaskForIssueWithOptions is EnqueueTaskForIssue with the enqueue
+// options stated. Channel /issue uses it to keep the installer's connected
+// apps off a run a group stranger started.
+func (s *TaskService) EnqueueTaskForIssueWithOptions(ctx context.Context, issue db.Issue, opts ChatTaskEnqueueOptions, triggerCommentID ...pgtype.UUID) (db.AgentTaskQueue, error) {
+	var commentID pgtype.UUID
+	if len(triggerCommentID) > 0 {
+		commentID = triggerCommentID[0]
+	}
+	return s.enqueueIssueTask(ctx, issue, commentID, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, opts)
 }
 
 // EnqueueDeferredChannelIssueTask persists the assigned task for a media-backed
@@ -1287,7 +1298,13 @@ func (s *TaskService) EnqueueTaskForIssue(ctx context.Context, issue db.Issue, t
 // crash-safe fallback; the channel router promotes the task as soon as the
 // detached attachment transaction settles.
 func (s *TaskService) EnqueueDeferredChannelIssueTask(ctx context.Context, issue db.Issue, fireAt time.Time) (db.AgentTaskQueue, error) {
-	task, err := s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
+	return s.EnqueueDeferredChannelIssueTaskWithOptions(ctx, issue, fireAt, ChatTaskEnqueueOptions{})
+}
+
+// EnqueueDeferredChannelIssueTaskWithOptions is EnqueueDeferredChannelIssueTask
+// with the enqueue options stated.
+func (s *TaskService) EnqueueDeferredChannelIssueTaskWithOptions(ctx context.Context, issue db.Issue, fireAt time.Time, opts ChatTaskEnqueueOptions) (db.AgentTaskQueue, error) {
+	task, err := s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived, opts)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -1303,9 +1320,9 @@ func (s *TaskService) EnqueueDeferredChannelIssueTask(ctx context.Context, issue
 // intentionally absent from the transaction-scoped service: the task cannot be
 // claimed while deferred, so the optional external overlay is hydrated after
 // commit without holding database locks across a network call.
-func (s *TaskService) createDeferredChannelIssueTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue, fireAt time.Time) (db.AgentTaskQueue, error) {
+func (s *TaskService) createDeferredChannelIssueTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue, fireAt time.Time, opts ChatTaskEnqueueOptions) (db.AgentTaskQueue, error) {
 	txService := &TaskService{Queries: q}
-	return txService.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
+	return txService.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived, opts)
 }
 
 // hydrateDeferredChannelIssueTaskOverlay fills the optional Composio overlay
@@ -1348,7 +1365,7 @@ func (s *TaskService) hydrateDeferredChannelIssueTaskOverlay(ctx context.Context
 // assign/promote and becomes the accountable human for the run (MUL-4302 §4);
 // invalid when the caller has no member actor.
 func (s *TaskService) EnqueueTaskForIssueByActor(ctx context.Context, issue db.Issue, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, ChatTaskEnqueueOptions{})
 }
 
 // EnqueueTaskForIssueWithHandoff is the backward-compatible assign/promote
@@ -1356,7 +1373,7 @@ func (s *TaskService) EnqueueTaskForIssueByActor(ctx context.Context, issue db.I
 // persisted on the task so both old and current daemons can render it in the
 // run's opening prompt. Empty text behaves like EnqueueTaskForIssueByActor.
 func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, ChatTaskEnqueueOptions{})
 }
 
 // enqueueIssueTask is the shared implementation behind EnqueueTaskForIssue
@@ -1404,11 +1421,11 @@ func (s *TaskService) ResolveIssueReviewSHAParam(ctx context.Context, issueID pg
 	return headShaText(s.ResolveIssueReviewSHA(ctx, issueID))
 }
 
-func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false)
+func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, opts ChatTaskEnqueueOptions) (db.AgentTaskQueue, error) {
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false, opts)
 }
 
-func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool, opts ChatTaskEnqueueOptions) (db.AgentTaskQueue, error) {
 	if !issue.AssigneeID.Valid {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
 		return db.AgentTaskQueue{}, fmt.Errorf("issue has no assignee")
@@ -1448,9 +1465,12 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		return db.AgentTaskQueue{}, err
 	}
 	originatorUserID := attr.UserID
-	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
-	if err != nil {
-		return db.AgentTaskQueue{}, err
+	var runtimeMCPOverlay runtimeMCPOverlayData
+	if !opts.WithoutInitiatorApps {
+		runtimeMCPOverlay, err = s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
+		if err != nil {
+			return db.AgentTaskQueue{}, err
+		}
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
@@ -2044,6 +2064,19 @@ var ErrChatQuickActionsBusy = errors.New("chat quick actions: session busy")
 // a race with archiving the session and therefore must not persist a new turn.
 var ErrChatSessionArchived = errors.New("chat task: session archived")
 
+// ChatTaskEnqueueOptions narrows what a chat-task enqueue may derive from the
+// initiator. It is a required parameter on every enqueue entry point rather
+// than an optional one, so each caller has to state which kind of turn it is
+// enqueueing.
+type ChatTaskEnqueueOptions struct {
+	// WithoutInitiatorApps enqueues the run with no connected apps, whatever
+	// the initiator has connected. A group open-access turn is the case: the
+	// initiator is the installation's installer, but the message came from
+	// someone else in the group chat, so the installer's third-party accounts
+	// must not be reachable from that turn.
+	WithoutInitiatorApps bool
+}
+
 // PreparedChatTaskEnqueue is an opaque, side-effect-free input snapshot built
 // before a caller opens a task-enqueue transaction.
 type PreparedChatTaskEnqueue struct {
@@ -2082,6 +2115,7 @@ func (s *TaskService) MemberMayInvokeAgent(ctx context.Context, agentID, userID 
 func (s *TaskService) PrepareChatTaskEnqueue(
 	ctx context.Context,
 	agentID, initiatorUserID pgtype.UUID,
+	opts ChatTaskEnqueueOptions,
 ) (PreparedChatTaskEnqueue, error) {
 	agent, err := s.Queries.GetAgent(ctx, agentID)
 	if err != nil {
@@ -2105,9 +2139,12 @@ func (s *TaskService) PrepareChatTaskEnqueue(
 		return PreparedChatTaskEnqueue{}, err
 	}
 	attrSource, _, attrEvidenceKind, _ := attributionCreateParams(attr)
-	runtimeOverlay, err := s.buildRuntimeMCPOverlay(ctx, initiatorUserID, agent)
-	if err != nil {
-		return PreparedChatTaskEnqueue{}, err
+	var runtimeOverlay runtimeMCPOverlayData
+	if !opts.WithoutInitiatorApps {
+		runtimeOverlay, err = s.buildRuntimeMCPOverlay(ctx, initiatorUserID, agent)
+		if err != nil {
+			return PreparedChatTaskEnqueue{}, err
+		}
 	}
 	return PreparedChatTaskEnqueue{
 		accountableUser: attr.AccountableUserID,
@@ -2127,7 +2164,7 @@ func (s *TaskService) EnqueueChatTask(
 ) (db.AgentTaskQueue, error) {
 	return s.enqueueChatTask(
 		ctx, chatSession, initiatorUserID, forceFreshSession, 0, false,
-		pgtype.UUID{}, 0,
+		pgtype.UUID{}, 0, ChatTaskEnqueueOptions{},
 	)
 }
 
@@ -2141,13 +2178,14 @@ func (s *TaskService) EnqueueChannelChatTask(
 	contextRevision int64,
 	bindingID pgtype.UUID,
 	routeRevision int64,
+	opts ChatTaskEnqueueOptions,
 ) (db.AgentTaskQueue, error) {
 	if contextRevision <= 0 {
 		return db.AgentTaskQueue{}, errors.New("channel chat task requires a context revision")
 	}
 	return s.enqueueChatTask(
 		ctx, chatSession, initiatorUserID, forceFreshSession,
-		contextRevision, true, bindingID, routeRevision,
+		contextRevision, true, bindingID, routeRevision, opts,
 	)
 }
 
@@ -2160,8 +2198,9 @@ func (s *TaskService) enqueueChatTask(
 	requireDelivery bool,
 	expectedBindingID pgtype.UUID,
 	expectedRouteRevision int64,
+	opts ChatTaskEnqueueOptions,
 ) (db.AgentTaskQueue, error) {
-	prepared, err := s.PrepareChatTaskEnqueue(ctx, chatSession.AgentID, initiatorUserID)
+	prepared, err := s.PrepareChatTaskEnqueue(ctx, chatSession.AgentID, initiatorUserID, opts)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -6794,7 +6833,7 @@ func (s *TaskService) promoteNewestSurvivingComment(ctx context.Context, ids []p
 func (s *TaskService) enqueueRerunTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, fresh bool) (db.AgentTaskQueue, error) {
 	if issue.AssigneeType.String == "agent" && issue.AssigneeID.Valid &&
 		util.UUIDToString(issue.AssigneeID) == util.UUIDToString(agentID) {
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, ChatTaskEnqueueOptions{})
 	}
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", actorUserID, rerunOfTaskID, origin, fresh, false)
 }
