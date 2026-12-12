@@ -407,7 +407,7 @@ describe("DashboardPage — viewing timezone drives the query key", () => {
     await user.click(metrics.getByRole("button", { name: "Cache hit" }));
     expect(screen.getByRole("heading", { name: "Daily cache hit rate" })).toBeInTheDocument();
     await user.click(metrics.getByRole("button", { name: "Speed" }));
-    expect(screen.getByRole("heading", { name: "Daily median output speed" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Daily output speed" })).toBeInTheDocument();
     expect(screen.queryByText("0 tok/s")).toBeNull();
   });
 

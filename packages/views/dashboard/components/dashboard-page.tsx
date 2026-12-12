@@ -725,7 +725,7 @@ export function DashboardPage() {
               <DashboardEmpty />
             ) : (
               <>
-                <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-border @[520px]:grid-cols-2 @[780px]:grid-cols-3 @[1120px]:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.25fr)_minmax(0,1.35fr)]">
+                <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-border @[520px]:grid-cols-2 @[780px]:grid-cols-3 @[1120px]:grid-cols-6">
                   <KpiCard
                     compact
                     label={t(($) => $.kpi.cost_label, { days })}

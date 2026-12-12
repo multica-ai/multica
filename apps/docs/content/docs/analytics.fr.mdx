@@ -31,7 +31,7 @@ Six chiffres en haut :
 | **Temps d'exécution** | Durée cumulée des exécutions terminées, du début à la fin de chacune |
 | **Exécutions** | Exécutions terminées sur la période, et combien ont échoué |
 | **Cache** | Part des tokens d'entrée totaux (`entrée + lecture cache + écriture cache`) servie depuis le cache, avec les tokens lus et les économies estimées en dessous |
-| **Vitesse médiane** | Médiane des vitesses de génération (`tok/s`) des exécutions en streaming mesurées, hors appels aux outils. Le délai moyen avant le premier token (TTFT) et le nombre de mesures figurent en dessous. |
+| **Vitesse de sortie** | Médiane des vitesses de génération (`tok/s`) des exécutions en streaming mesurées, hors appels aux outils. Le délai moyen avant le premier token (TTFT) et le nombre de mesures figurent en dessous. |
 
 Le temps d'exécution et le nombre d'exécutions ne comptent que les exécutions réellement démarrées (terminées, en échec ou annulées en cours de route) ; une exécution annulée alors qu'elle attendait encore dans la file n'est pas comptée. La vitesse de sortie ne comptabilise que les exécutions où le démon a observé des fragments de streaming fiables, en excluant les réponses non streamées. Le taux de succès du cache est affiché avec une décimale. Seule une lecture intégralement en cache affiche 100,0 %. Les vitesses sont regroupées par intervalles de 2 %, ce qui donne une médiane approximative.
 

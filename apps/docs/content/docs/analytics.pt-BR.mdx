@@ -31,7 +31,7 @@ Seis indicadores ficam no topo:
 | **Tempo de execução** | Tempo total de execução das execuções finalizadas, desde o início até o término de cada uma |
 | **Execuções** | Execuções finalizadas no período e quantas delas falharam |
 | **Acertos** | Parcela dos tokens de entrada, incluindo leituras e gravações de cache, atendida pelo cache. Abaixo aparecem as leituras e a economia estimada. |
-| **Mediana** | Mediana da velocidade de saída (`tok/s`) das execuções em streaming medidas, sem o tempo de execução das ferramentas. Abaixo aparecem o tempo médio até o primeiro token (TTFT) e o número de medições. |
+| **Velocidade de saída** | Mediana da velocidade de saída (`tok/s`) das execuções em streaming medidas, sem o tempo de execução das ferramentas. Abaixo aparecem o tempo médio até o primeiro token (TTFT) e o número de medições. |
 
 Tempo de execução e Execuções contam apenas execuções que efetivamente começaram a rodar (concluídas, com falha ou canceladas durante a execução); uma execução cancelada enquanto ainda estava na fila fica de fora. A taxa de acertos tem uma casa decimal e só chega a 100,0% quando todos os tokens vêm do cache. As velocidades de várias execuções são agrupadas em intervalos de 2%, por isso a mediana é aproximada.
 

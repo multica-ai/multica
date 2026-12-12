@@ -31,7 +31,7 @@ Six figures sit at the top:
 | **Run time** | Total execution time of finished runs, from when each started to when it ended |
 | **Runs** | Runs that finished in the range, and how many of them failed |
 | **Cache hit rate** | Share of total input tokens (`input + cache read + cache write`) served from prompt cache, with cached tokens read and estimated savings underneath |
-| **Median output speed** | Median output tokens per second (`tok/s`) across timed streaming runs, excluding tool execution. The caption shows average time to first token (TTFT) and the number of timed runs. |
+| **Output speed** | Median output tokens per second (`tok/s`) across timed streaming runs, excluding tool execution. The caption shows average time to first token (TTFT) and the number of timed runs. |
 
 Run time and Runs count only runs that actually started executing (completed, failed, or cancelled mid-run); a run cancelled while still queued is left out. Output speed includes only runs where the daemon observed reliable streaming chunks, excluding unstreamed completions. Cache hit rates have one decimal place. Only a complete hit displays 100.0%. Speeds from multiple runs are grouped into 2% intervals, so the median is approximate.
 
