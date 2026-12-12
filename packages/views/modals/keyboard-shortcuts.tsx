@@ -90,6 +90,8 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
       action("goSettings"),
       action("goBack"),
       action("goForward"),
+      action("jumpToIssueTop"),
+      action("jumpToIssueLatest"),
     ],
   },
   {
