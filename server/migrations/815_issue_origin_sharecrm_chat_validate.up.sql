@@ -1,0 +1,86 @@
+-- Validate the check migration 814 left behind.
+--
+-- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
+-- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
+-- 695_issue_origin_sharecrm_chat, 697_issue_origin_sharecrm_chat,
+-- 703_issue_origin_sharecrm_chat, 711_issue_origin_sharecrm_chat,
+-- 732_issue_origin_sharecrm_chat, 735_issue_origin_sharecrm_chat,
+-- 743_issue_origin_sharecrm_chat,
+-- 754_issue_origin_sharecrm_chat,
+-- 756_issue_origin_sharecrm_chat,
+-- 757_issue_origin_sharecrm_chat,
+-- 762_issue_origin_sharecrm_chat,
+-- 763_issue_origin_sharecrm_chat,
+-- 764_issue_origin_sharecrm_chat,
+-- 779_issue_origin_sharecrm_chat,
+-- 781_issue_origin_sharecrm_chat,
+-- 782_issue_origin_sharecrm_chat,
+-- 783_issue_origin_sharecrm_chat,
+-- 786_issue_origin_sharecrm_chat,
+-- 791_issue_origin_sharecrm_chat,
+-- 795_issue_origin_sharecrm_chat,
+-- 807_issue_origin_sharecrm_chat, or
+-- 808_issue_origin_sharecrm_chat)
+-- followed by its validate file (including
+-- 733_issue_origin_sharecrm_chat_validate,
+-- 736_issue_origin_sharecrm_chat_validate,
+-- 744_issue_origin_sharecrm_chat_validate,
+-- 755_issue_origin_sharecrm_chat_validate,
+-- 757_issue_origin_sharecrm_chat_validate,
+-- 758_issue_origin_sharecrm_chat_validate,
+-- 763_issue_origin_sharecrm_chat_validate,
+-- 764_issue_origin_sharecrm_chat_validate,
+-- 765_issue_origin_sharecrm_chat_validate,
+-- 780_issue_origin_sharecrm_chat_validate,
+-- 782_issue_origin_sharecrm_chat_validate,
+-- 783_issue_origin_sharecrm_chat_validate,
+-- 784_issue_origin_sharecrm_chat_validate,
+-- 787_issue_origin_sharecrm_chat_validate,
+-- 792_issue_origin_sharecrm_chat_validate,
+-- 796_issue_origin_sharecrm_chat_validate,
+-- 808_issue_origin_sharecrm_chat_validate, or
+-- 809_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 814 did not invalidate it and this statement
+-- returns without scanning issue.
+-- A database that reaches 814 still NOT VALID (upstream 667/668 never
+-- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 814's
+-- ACCESS EXCLUSIVE catalog swap.
+-- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
+-- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
+-- through 742_task_usage_hourly_squad_rollback_merge, 743_issue_blocker
+-- through 753_agent_task_queue_doc_idx, 754_issue_stage_blockers_skip_top_level,
+-- 755_task_usage_hourly_rollup_hour_key, 756_task_transcript_purge,
+-- 757_verification_code_hash_and_lockout,
+-- 758_verification_code_lockout_email_idx, 759_agent_secret_sealed_columns,
+-- 760_data_encryption_key, 761_agent_tool_details_visibility,
+-- 762_issue_blocker_stage_covers_manual, 763_workspace_object_purge,
+-- 764_account_deletion, 765_account_deletion_user_idx,
+-- 766_account_deletion_due_idx, 767_agent_task_queue_cancelled_by_idx,
+-- 768_workspace_deletion_pending, 769_agent_task_first_dispatched_at,
+-- 770_task_token_user_idx through 778_chat_pinned_agent_user_idx,
+-- 779_comment_pinned_at, 780_comment_issue_pinned_idx,
+-- 781_comment_pinned_at_validate, 782_doc_position,
+-- 783_project_folder_parent, 784_project_folder_parent_name_idx,
+-- 785_project_folder_drop_workspace_name_idx, 786_issue_notify_cursor,
+-- 787_issue_notify_cursor_pending_idx,
+-- 788_issue_notify_cursor_workspace_idx,
+-- 789_agent_task_queue_agent_active_index,
+-- 790_agent_task_queue_status_statistics, 791_doc_visibility,
+-- 792_doc_owner_idx, 793_doc_folder_owner_idx,
+-- 794_user_git_identity, 795_personal_access_token_scopes,
+-- 796_mcp_oauth_tables, 797_mcp_oauth_token_hash_idx,
+-- 798_mcp_oauth_token_grant_idx, 799_mcp_oauth_grant_user_idx,
+-- 800_mcp_oauth_grant_workspace_idx, 801_mcp_oauth_token_workspace_idx,
+-- 802_mcp_oauth_auth_code_expires_idx, 803_comment_actor_source,
+-- 804_mcp_call_log, 805_mcp_call_log_ws_user_created_idx,
+-- 806_mcp_call_log_created_at_idx,
+-- 807_mcp_call_log_ws_created_idx,
+-- 808_personal_access_token_workspace_idx,
+-- 809_mcp_oauth_auth_code_workspace_idx,
+-- 810_mcp_oauth_auth_code_user_idx, 811_mcp_oauth_token_user_idx,
+-- 812_mcp_oauth_grant_user_id_idx, and
+-- 813_mcp_call_log_user_idx are unrelated upstream files.
+-- They are not this pair, and they must not be replaced by the retired
+-- ShareCRM filenames.
+ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

@@ -201,6 +201,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
 	}
+	if id := strings.TrimSpace(task.ExternalSessionID); id != "" {
+		env["MULTICA_EXTERNAL_SESSION_ID"] = id
+	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
 	// would lose it. Forward it explicitly (MUL-10770).
