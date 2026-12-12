@@ -15,6 +15,11 @@ import enIssues from "../../locales/en/issues.json";
 // link/markdownLink fields are ignored by the engine, which re-derives them).
 const mockApiUploadFile = vi.hoisted(() => vi.fn());
 const mockToastInfo = vi.hoisted(() => vi.fn());
+const workspaceScope = vi.hoisted(() => ({ current: "ws-1" }));
+vi.mock("@multica/core/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/platform")>()),
+  getCurrentWsId: () => workspaceScope.current,
+}));
 const voiceOptions = vi.hoisted(() => ({ last: null as { scope?: string; hidden?: boolean } | null }));
 
 vi.mock("../../voice/use-composer-voice", async (importOriginal) => {
@@ -270,6 +275,7 @@ type ChatInputOnSend = React.ComponentProps<typeof ChatInput>["onSend"];
 type ChatInputCommit = Parameters<ChatInputOnSend>[2];
 
 beforeEach(() => {
+  workspaceScope.current = "ws-1";
   dropHandlers.onDrop = null;
   editorProps.last = null;
   editorState.cleared = 0;
@@ -1641,6 +1647,33 @@ describe("ChatInput async send", () => {
 
     expect(useChatStore.getState().clearInputDraft).toHaveBeenCalledTimes(2);
   });
+
+  it.each([false, true])(
+    "keeps an identical draft in another workspace after send (owner commits: %s)",
+    async (ownerCommits) => {
+      let accept!: (value: boolean) => void;
+      const pending = new Promise<boolean>((resolve) => { accept = resolve; });
+      const onSend = vi.fn<ChatInputOnSend>(() => pending);
+      renderInput({ onSend });
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "same draft" } });
+      const send = screen.getByRole("button", { name: "Send" });
+      await waitFor(() => expect(send).not.toBeDisabled());
+      fireEvent.click(send);
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      // Equal contents and draft keys do not imply the same owner.
+      workspaceScope.current = "ws-2";
+      useChatStore.getState().inputDrafts = { __draft_new__: "same draft" };
+      await act(async () => {
+        if (ownerCommits) onSend.mock.calls[0]![2]({ extraDraftKeys: ["source-session"] });
+        accept(true);
+        await pending;
+      });
+
+      expect(useChatStore.getState().clearInputDraft).not.toHaveBeenCalled();
+      expect(editorState.cleared).toBe(0);
+    },
+  );
 
   it("keeps the draft when send is rejected by the owner", async () => {
     const onSend = vi.fn(async () => false);
