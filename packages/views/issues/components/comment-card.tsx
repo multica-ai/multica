@@ -63,7 +63,7 @@ import { commentWriteErrorMessage } from "../comment-write-error";
 import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
-import { InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
+import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
@@ -124,6 +124,7 @@ interface CommentCardProps {
   issueId: string;
   replyScrollParent?: HTMLElement | null;
   runs?: CommentRun[];
+  earlierLogs?: ReadonlyMap<string, AgentTask>;
   runViewState?: InlineCommentRunState;
   enteringRunIds?: ReadonlySet<string>;
   entry: TimelineEntry;
@@ -1369,6 +1370,7 @@ function CommentCardImpl({
   issueId,
   replyScrollParent,
   runs = EMPTY_COMMENT_RUNS,
+  earlierLogs,
   runViewState,
   enteringRunIds,
   entry,
@@ -1532,6 +1534,11 @@ function CommentCardImpl({
     .map((run) => <PlacedInlineCommentRun key={run.task.id} run={run} presentation={presentation}
       viewState={run.commentId === entry.id ? runViewState : undefined} replacesFailureNotice={run === noticeRun} />);
 
+  const renderRunHeader = (commentId: string) => {
+    const task = earlierLogs?.get(commentId);
+    return task ? <CommentRunLogButton task={task} earlierOutput /> : renderRuns(commentId, "header");
+  };
+
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
   const renderThreadRow = (row: TimelineEntry | ThreadRunSlot, managedAnchor = false) => "run" in row ? (
@@ -1563,7 +1570,7 @@ function CommentCardImpl({
           <CommentRow
             issueId={issueId}
             entry={reply}
-            runHeader={renderRuns(reply.id, "header")}
+            runHeader={renderRunHeader(reply.id)}
             runMetadata={renderRuns(reply.id)}
             currentUserId={currentUserId}
             canModerate={canModerate}
@@ -1761,7 +1768,7 @@ function CommentCardImpl({
                   <PinnedMarker entry={entry} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
-                  {renderRuns(entry.id, "header")}
+                  {renderRunHeader(entry.id)}
                   {entry.actor_type === "agent" && entry.source_task_id && (
                     <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
                   )}

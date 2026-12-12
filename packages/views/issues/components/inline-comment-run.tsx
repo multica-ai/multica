@@ -153,7 +153,7 @@ interface InlineCommentRunProps {
 
 export function InlineCommentRun(props: InlineCommentRunProps) {
   if (props.presentation === "header" && showCommentRunInHeader(props.run)) {
-    return <HeaderCommentRun run={props.run} viewState={props.viewState} />;
+    return <CommentRunLogButton task={props.run.task} viewState={props.viewState} />;
   }
   return <InlineCommentRunBody {...props} />;
 }
@@ -162,8 +162,12 @@ export function InlineCommentRun(props: InlineCommentRunProps) {
  * A replied run's log button in the comment header. The transcript, its
  * queries and the step builders mount only once the reader opens the log.
  */
-function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: InlineCommentRunState }) {
-  const { task } = run;
+export function CommentRunLogButton({ task, viewState, earlierOutput = false }: {
+  task: AgentTask;
+  viewState?: InlineCommentRunState;
+  /** An earlier comment from the run; only the run's own entry is a jump target. */
+  earlierOutput?: boolean;
+}) {
   const { t } = useT("issues");
   const [localFullLogOpen, setLocalFullLogOpen] = useState(false);
   const [localLogFromKeyboard, setLocalLogFromKeyboard] = useState(false);
@@ -176,7 +180,7 @@ function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: Inl
         setLocalLogFromKeyboard(event.detail === 0);
         setLocalFullLogOpen(true);
       };
-  return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
+  return <span className="inline-flex shrink-0" data-comment-actions data-run-id={earlierOutput ? undefined : task.id}>
     <Tooltip>
       <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
         className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"

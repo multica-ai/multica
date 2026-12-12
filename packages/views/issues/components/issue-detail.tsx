@@ -77,7 +77,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
+import type { AgentTask, Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
@@ -1750,14 +1750,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [timeline],
   );
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
-  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
+  const previousEarlierLogs = useRef(new Map<string, Map<string, AgentTask>>());
+  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns, earlierLogs } = useMemo(() => {
     const next = buildCommentRunView(
       commentTasks ?? [],
       normalizedTimeline,
       previousCommentRuns.current,
       anchorRedirects,
+      previousEarlierLogs.current,
     );
     previousCommentRuns.current = next.runs;
+    previousEarlierLogs.current = next.earlierLogs;
     return next;
   }, [commentTasks, normalizedTimeline, anchorRedirects]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
@@ -3812,6 +3815,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             latestCommentId: threadContainsComment(reply.id, runReplies, latestCommentId) ? latestCommentId ?? undefined : undefined,
             deepLinkTargetId: threadContainsComment(reply.id, runReplies, highlightTargetId) ? highlightTargetId : undefined,
             runs: commentRuns.get(reply.id) ?? EMPTY_COMMENT_RUNS,
+            earlierLogs: earlierLogs.get(reply.id),
             enteringRunIds: enteringRunIdsByThread.get(reply.id),
           } : undefined} />}
       </div>;
@@ -3836,6 +3840,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             issueId={id}
             replyScrollParent={scrollContainerEl}
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}
+            earlierLogs={earlierLogs.get(item.id)}
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}

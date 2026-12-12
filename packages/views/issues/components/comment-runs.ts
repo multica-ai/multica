@@ -70,7 +70,8 @@ export function buildCommentRunView(
   timeline: readonly TimelineEntry[],
   previous = new Map<string, CommentRun[]>(),
   anchorRedirects: ReadonlyMap<string, string | null> = EMPTY_ANCHOR_REDIRECTS,
-): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[] } {
+  previousEarlierLogs: ReadonlyMap<string, Map<string, AgentTask>> = new Map(),
+): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[]; earlierLogs: Map<string, Map<string, AgentTask>> } {
   // Quick create owns the issue's creation, not a turn inside the issue. The
   // backend links that task to the issue after success so it remains available
   // in Execution history, but it must not become an unanchored Activity block.
@@ -213,15 +214,39 @@ export function buildCommentRunView(
       ? { ...entry, parent_id: parent } : entry;
   });
   const projectedComments = new Map(projected.filter((entry) => entry.type === "comment").map((entry) => [entry.id, entry]));
-  const grouped = new Map<string, CommentRun[]>();
-  for (const run of placements) {
-    let root = projectedComments.get(run.anchorCommentId ?? run.commentId ?? "");
-    if (!root) continue;
+  function projectedRoot(id: string) {
+    let root = projectedComments.get(id);
+    if (!root) return;
     const ancestors = new Set([root.id]);
     while (root.parent_id && projectedComments.has(root.parent_id) && !ancestors.has(root.parent_id)) {
       root = projectedComments.get(root.parent_id)!;
       ancestors.add(root.id);
     }
+    return root;
+  }
+  // Earlier outputs link to the transcript without creating another run slot.
+  const earlierLogs = new Map<string, Map<string, AgentTask>>();
+  for (const entry of comments.values()) {
+    if (entry.actor_type !== "agent" || !entry.source_task_id || isDeletedComment(entry)) continue;
+    const task = byTask.get(entry.source_task_id);
+    if (!task || replies.get(task.id) === entry || isRunFailureNotice(entry, task)) continue;
+    const root = projectedRoot(entry.id);
+    if (!root) continue;
+    const logs = earlierLogs.get(root.id) ?? new Map<string, AgentTask>();
+    logs.set(entry.id, task);
+    earlierLogs.set(root.id, logs);
+  }
+  // Keep an unchanged thread's map so its memoized comment card does not rerender.
+  for (const [root, logs] of earlierLogs) {
+    const prior = previousEarlierLogs.get(root);
+    if (prior?.size === logs.size && [...logs].every(([id, task]) => prior.get(id) === task)) {
+      earlierLogs.set(root, prior);
+    }
+  }
+  const grouped = new Map<string, CommentRun[]>();
+  for (const run of placements) {
+    const root = projectedRoot(run.anchorCommentId ?? run.commentId ?? "");
+    if (!root) continue;
     const rows = grouped.get(root.id) ?? [];
     rows.push(run);
     grouped.set(root.id, rows);
@@ -239,6 +264,7 @@ export function buildCommentRunView(
   return {
     timeline: projected,
     runs: grouped,
+    earlierLogs,
     standaloneRuns: placements.filter((run) => !run.anchorCommentId),
   };
 }
