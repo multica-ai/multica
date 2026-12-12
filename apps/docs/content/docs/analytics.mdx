@@ -6,7 +6,7 @@ description: See what agents cost, how many tokens they used, how long they ran,
 import { Callout } from "fumadocs-ui/components/callout";
 import { UsageDemo } from "@/components/demos/usage-demo";
 
-The **Analytics** page in the sidebar rolls up agent usage across the whole workspace: cost, tokens, run time, run count, and failed runs. Every workspace member can open it. Each runtime's own usage lives on the runtime detail page, and what a single issue cost lives in its **Runs** dialog; both are covered below.
+The **Analytics** page in the sidebar rolls up agent usage across the whole workspace: cost, tokens, run time, run count, cache hit rate, output speed, and failed runs. Every workspace member can open it. Each runtime's own usage lives on the runtime detail page, and what a single issue cost lives in its **Runs** dialog; both are covered below.
 
 ## Page layout
 
@@ -22,7 +22,7 @@ Switching to the Errors tab adds `?tab=errors` to the address, so a link you sen
 
 ## Usage tab
 
-Four figures sit at the top:
+Six figures sit at the top:
 
 | Card | What it shows |
 | --- | --- |
@@ -30,12 +30,14 @@ Four figures sit at the top:
 | **Tokens** | Input, output, cache-read and cache-write tokens combined, with input and output broken out underneath |
 | **Run time** | Total execution time of finished runs, from when each started to when it ended |
 | **Runs** | Runs that finished in the range, and how many of them failed |
+| **Cache hit rate** | Share of total input tokens (`input + cache read + cache write`) served from prompt cache, with cached tokens read and estimated savings underneath |
+| **Median output speed** | Median output tokens per second (`tok/s`) across timed streaming runs, excluding tool execution. The caption shows average time to first token (TTFT) and the number of timed runs. |
 
-Run time and Runs count only runs that actually started executing (completed, failed, or cancelled mid-run); a run cancelled while still queued is left out.
+Run time and Runs count only runs that actually started executing (completed, failed, or cancelled mid-run); a run cancelled while still queued is left out. Output speed includes only runs where the daemon observed reliable streaming chunks, excluding unstreamed completions. Cache hit rates have one decimal place. Only a complete hit displays 100.0%. Speeds from multiple runs are grouped into 2% intervals, so the median is approximate.
 
-The trend card plots Tokens, Cost, Time, or Runs on one time axis, at a **Daily** or **Weekly** grain. `30d` and `90d` offer both; `1d` and `7d` are daily only, `180d` and `365d` weekly only. Weeks start on Monday, and the current, unfinished week is drawn lighter; hovering it marks the bar as partial and says how many of its 7 days have passed.
+The trend card plots Tokens, Cost, Time, Runs, Cache hit, or Speed on one time axis, at a **Daily** or **Weekly** grain. `30d` and `90d` offer both; `1d` and `7d` are daily only, `180d` and `365d` weekly only. Weeks start on Monday, and the current, unfinished week is drawn lighter; hovering it marks the bar as partial and says how many of its 7 days have passed.
 
-The **Leaderboard** lists tokens, cost, run time, and runs, ranked by whichever of the four you pick. It shows the top 10; **Show all** reveals the rest. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads**:
+The **Leaderboard** lists tokens, cost, run time, runs, cache hit rate, and output speed, ranked by whichever of the six you pick. It shows the top 10; **Show all** reveals the rest. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads**:
 
 - Under **Agents**, two aggregate rows keep the list reconciled with the totals above:
   - **Deleted agents**: usage of agents that have since been deleted, merged into one row.

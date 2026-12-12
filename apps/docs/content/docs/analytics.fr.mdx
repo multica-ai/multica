@@ -6,7 +6,7 @@ description: Voir ce que coûtent les agents, combien de tokens ils consomment, 
 import { Callout } from "fumadocs-ui/components/callout";
 import { UsageDemo } from "@/components/demos/usage-demo";
 
-La page **Statistiques** de la barre latérale regroupe la consommation des agents de tout l'espace de travail : coût, tokens, temps d'exécution, nombre d'exécutions et exécutions en échec. Tous les membres de l'espace de travail peuvent l'ouvrir. La consommation de chaque runtime se trouve sur sa page de détail, et le coût d'une tâche dans sa boîte de dialogue **Exécutions** ; les deux sont décrits plus bas.
+La page **Statistiques** de la barre latérale regroupe la consommation des agents de tout l'espace de travail : coût, tokens, temps d'exécution, nombre d'exécutions, taux de cache, vitesse de génération et exécutions en échec. Tous les membres de l'espace de travail peuvent l'ouvrir. La consommation de chaque runtime se trouve sur sa page de détail, et le coût d'une tâche dans sa boîte de dialogue **Exécutions** ; les deux sont décrits plus bas.
 
 ## Organisation de la page
 
@@ -22,7 +22,7 @@ Passer sur l'onglet Erreurs ajoute `?tab=errors` à l'adresse : le lien que vous
 
 ## Onglet Consommation
 
-Quatre chiffres en haut :
+Six chiffres en haut :
 
 | Carte | Contenu |
 | --- | --- |
@@ -30,12 +30,14 @@ Quatre chiffres en haut :
 | **Tokens** | Total des tokens d'entrée, de sortie, de lecture et d'écriture de cache, avec l'entrée et la sortie détaillées en dessous |
 | **Temps d'exécution** | Durée cumulée des exécutions terminées, du début à la fin de chacune |
 | **Exécutions** | Exécutions terminées sur la période, et combien ont échoué |
+| **Cache** | Part des tokens d'entrée totaux (`entrée + lecture cache + écriture cache`) servie depuis le cache, avec les tokens lus et les économies estimées en dessous |
+| **Vitesse médiane** | Médiane des vitesses de génération (`tok/s`) des exécutions en streaming mesurées, hors appels aux outils. Le délai moyen avant le premier token (TTFT) et le nombre de mesures figurent en dessous. |
 
-Le temps d'exécution et le nombre d'exécutions ne comptent que les exécutions réellement démarrées (terminées, en échec ou annulées en cours de route) ; une exécution annulée alors qu'elle attendait encore dans la file n'est pas comptée.
+Le temps d'exécution et le nombre d'exécutions ne comptent que les exécutions réellement démarrées (terminées, en échec ou annulées en cours de route) ; une exécution annulée alors qu'elle attendait encore dans la file n'est pas comptée. La vitesse de sortie ne comptabilise que les exécutions où le démon a observé des fragments de streaming fiables, en excluant les réponses non streamées. Le taux de succès du cache est affiché avec une décimale. Seule une lecture intégralement en cache affiche 100,0 %. Les vitesses sont regroupées par intervalles de 2 %, ce qui donne une médiane approximative.
 
-La carte de tendance affiche Tokens, Coût, Temps ou Exécutions sur un même axe temporel, en **Quotidien** ou **Hebdomadaire**. `30d` et `90d` proposent les deux ; `1d` et `7d` sont uniquement quotidiens, `180d` et `365d` uniquement hebdomadaires. Les semaines commencent le lundi, et la semaine en cours, pas encore terminée, est dessinée plus pâle ; au survol, la barre est marquée comme partielle avec le nombre de jours écoulés sur 7.
+La carte de tendance affiche Tokens, Coût, Temps, Exécutions, Cache ou Vitesse sur un même axe temporel, en **Quotidien** ou **Hebdomadaire**. `30d` et `90d` proposent les deux ; `1d` et `7d` sont uniquement quotidiens, `180d` et `365d` uniquement hebdomadaires. Les semaines commencent le lundi, et la semaine en cours, pas encore terminée, est dessinée plus pâle ; au survol, la barre est marquée comme partielle avec le nombre de jours écoulés sur 7.
 
-Le **Classement** liste les tokens, le coût, le temps et les exécutions, triés selon l'une de ces quatre valeurs. Il affiche les 10 premiers ; **Tout afficher** montre le reste. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** :
+Le **Classement** liste les tokens, le coût, le temps, les exécutions, le taux de cache et la vitesse, triés selon l'une de ces six valeurs. Il affiche les 10 premiers ; **Tout afficher** montre le reste. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** :
 
 - Par **Agents**, deux lignes agrégées maintiennent la concordance avec les totaux du haut :
   - **Agents supprimés** : la consommation des agents supprimés depuis, fusionnée en une ligne.
