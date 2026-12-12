@@ -20,21 +20,29 @@ import (
 var (
 	reHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
 	reBullet  = regexp.MustCompile(`^(\s*)[-*]\s+`)
+	// The marker needs a space after it, so "> 3" quotes but ">= 3" does not.
+	reQuote = regexp.MustCompile(`^ {0,3}>(?:[ \t]|$)`)
 )
 
 // formatHTML renders markdown text as Telegram HTML. Code blocks are handled
-// first (their content must stay verbatim, only entity-escaped); the rest is
-// converted line by line.
+// first (their content must stay verbatim, only entity-escaped), then block
+// quotes; the rest is converted line by line.
 func formatHTML(md string) string {
 	md = strings.ReplaceAll(md, "\r\n", "\n")
+	return formatLines(strings.Split(md, "\n"), true)
+}
+
+// formatLines renders lines. allowQuote is false inside a quote: Telegram does
+// not nest them, so an inner marker stays as text.
+func formatLines(lines []string, allowQuote bool) string {
 	var out strings.Builder
-	lines := strings.Split(md, "\n")
 	inCode := false
 	var fenceChar byte
 	var fenceLen int
 	var codeLang string
 	var codeBuf []string
-	for _, line := range lines {
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 		if inCode {
 			if isFenceClose(trimmed, fenceChar, fenceLen) {
@@ -53,6 +61,17 @@ func formatHTML(md string) string {
 			codeLang = lang
 			continue
 		}
+		if allowQuote {
+			if quoted, hasText := quotedLines(lines[i:]); len(quoted) > 0 {
+				if hasText {
+					out.WriteString("<blockquote>" + formatLines(quoted, false) + "</blockquote>\n")
+				} else {
+					out.WriteString(html.EscapeString(strings.Join(lines[i:i+len(quoted)], "\n")) + "\n")
+				}
+				i += len(quoted) - 1
+				continue
+			}
+		}
 		out.WriteString(formatLine(line))
 		out.WriteString("\n")
 	}
@@ -63,6 +82,22 @@ func formatHTML(md string) string {
 		out.WriteString("\n")
 	}
 	return strings.TrimRight(out.String(), "\n")
+}
+
+// quotedLines returns the block quote lines starts with, without the markers.
+// hasText is false when it holds only blanks or a code fence: that renders as an
+// empty quote, and Telegram refuses a message with nothing else in it.
+func quotedLines(lines []string) (quoted []string, hasText bool) {
+	for _, line := range lines {
+		marker := reQuote.FindString(line)
+		if marker == "" {
+			break
+		}
+		content := line[len(marker):]
+		quoted = append(quoted, content)
+		hasText = hasText || strings.Trim(content, " \t`~") != ""
+	}
+	return quoted, hasText
 }
 
 func parseFenceOpen(trimmed string) (byte, int, string, bool) {
