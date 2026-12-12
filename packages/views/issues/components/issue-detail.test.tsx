@@ -5454,15 +5454,15 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelector("#comment-c-reply")).not.toBeNull());
   });
 
-  it("caps long Activity filter streams to the 20 most recent rows with a single top reveal toggle", async () => {
-    const entries: TimelineEntry[] = [
+  function longActivityTimeline(): TimelineEntry[] {
+    return [
       {
         type: "comment", id: "c-anchor", actor_type: "member", actor_id: "user-1",
         content: "Opening comment", parent_id: null,
         created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
       },
-      // 23 alternating activities so 2-minute coalescing never merges consecutive entries.
-      ...Array.from({ length: 23 }, (_, i): TimelineEntry => ({
+      // Alternate actions so coalescing preserves all 55 events.
+      ...Array.from({ length: 55 }, (_, i): TimelineEntry => ({
         type: "activity",
         id: `act-${i + 1}`,
         actor_type: "member",
@@ -5477,21 +5477,53 @@ describe("IssueDetail (shared)", () => {
         created_at: new Date(Date.UTC(2026, 0, 17, 1, i, 0)).toISOString(),
       })),
     ];
-    mockApiObj.listTimeline.mockResolvedValue(entries);
+  }
 
+  it("shows the full Activity history as individual virtual rows and preserves the All tail fold", async () => {
+    mockApiObj.listTimeline.mockResolvedValue(longActivityTimeline());
     const { container } = renderIssueDetail();
-    await screen.findByText("Opening comment");
-
-    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
-    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
-
-    // 1 comment + 23 activities = 24 rows; the latest 20 render by default and the oldest 4 hide behind one top button.
-    const revealButton = screen.getByRole("button", { name: /Show 4 more activities/i });
-    expect(screen.queryByText(/created this issue/i)).not.toBeInTheDocument();
-
-    fireEvent.click(revealButton);
-    await waitFor(() => expect(screen.getByText(/created this issue/i)).toBeInTheDocument());
+    await screen.findByText("Show 51 more activities");
+    fireEvent.click(screen.getByRole("tab", { name: /Activity\s*56/i }));
     expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
+    const rows = container.querySelectorAll("[data-activity-stream] [data-item-index]");
+    expect(rows).toHaveLength(56);
+    expect(rows[0]).toHaveTextContent(/commented: Opening comment/i);
+    expect(rows[1]).toHaveTextContent(/created this issue/i);
+    expect(rows[55]).toHaveTextContent(/changed priority/i);
+    fireEvent.click(screen.getByRole("tab", { name: /^All$/i }));
+    expect(screen.getByText("Show 51 more activities")).toBeInTheDocument();
+  });
+
+  it.each([1, 2])("lands on an offscreen Activity row with %i quiet run(s)", async (count) => {
+    mockVirtualWindow.enabled = true;
+    mockApiObj.listTimeline.mockResolvedValue(longActivityTimeline());
+    // Two runs between act-30 and act-31 share a row. Link to the last run
+    // so neither the All group index nor the first run's ID is sufficient.
+    const runs = Array.from({ length: count }, (_, i): AgentTask => ({
+      id: `quiet-${i}`, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "completed", priority: 0, result: null, error: null, delivered_comment_ids: [],
+      created_at: "2026-01-17T01:29:01Z", started_at: null, dispatched_at: null,
+      completed_at: `2026-01-17T01:29:${10 + i}Z`,
+    }));
+    mockApiObj.listTasksByIssue.mockResolvedValue(runs);
+    const client = createTestQueryClient();
+    const ui = (highlightCommentId?: string) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={client}>
+          <IssueDetail issueId="issue-1" highlightCommentId={highlightCommentId} />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const { container, rerender } = render(ui());
+    const activity = await screen.findByRole("tab", { name: new RegExp(`Activity\\s*${56 + count}`) });
+    fireEvent.click(activity);
+    expect(container.querySelectorAll("[data-item-index]")).toHaveLength(8);
+    expect(container.querySelector("[data-quiet-run-row]")).toBeNull();
+    const target = runs[count - 1]!.id;
+    rerender(ui(target));
+    await waitFor(() => expect(container.querySelector(`#comment-${target}`)).toHaveClass(highlightedCommentBackgroundClass));
+    expect(activity).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector(`#comment-${target}`)?.closest("[data-item-index]")).toHaveAttribute("data-item-index", "31");
   });
 
   it("folds autopilot-generated descriptions by default and expands locally without saving", async () => {
