@@ -675,6 +675,7 @@
     "loading": "Carregando...",
     "load_failed": "Não foi possível carregar a atividade.",
     "jump_to_latest": "Ir para o mais recente",
+    "back_to_top": "Voltar ao topo",
     "new_comments_one": "{{count}} novo comentário",
     "new_comments_other": "{{count}} novos comentários",
     "quiet_runs_one": "executou uma vez sem comentar",
