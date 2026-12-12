@@ -2734,3 +2734,12 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
   });
 });
+
+it("keeps cache counters when optional dashboard timing is malformed", () => {
+  const [row] = DashboardUsageDailyListSchema.parse([{
+    date: "2026-10-15", cache_read_tokens: 19, speed_bins: { x: -1 }, generation_duration_ms: "bad",
+  }]);
+  expect(row?.cache_read_tokens).toBe(19);
+  expect(row?.speed_bins).toBeUndefined();
+  expect(row?.generation_duration_ms).toBeUndefined();
+});

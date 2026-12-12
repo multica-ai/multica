@@ -399,6 +399,18 @@ describe("DashboardPage — viewing timezone drives the query key", () => {
     }
   });
 
+  it("switches between cache hits and speed without inventing samples on an older server", async () => {
+    dashboardDataRef.current = true;
+    const user = userEvent.setup();
+    renderDashboard();
+    const metrics = within(screen.getByRole("group", { name: "Metric" }));
+    await user.click(metrics.getByRole("button", { name: "Cache hit" }));
+    expect(screen.getByRole("heading", { name: "Daily cache hit rate" })).toBeInTheDocument();
+    await user.click(metrics.getByRole("button", { name: "Speed" }));
+    expect(screen.getByRole("heading", { name: "Daily median output speed" })).toBeInTheDocument();
+    expect(screen.queryByText("0 tok/s")).toBeNull();
+  });
+
   it("renders every workspace KPI as an animated number", () => {
     dashboardDataRef.current = true;
     tzRef.current = "UTC";
@@ -408,9 +420,9 @@ describe("DashboardPage — viewing timezone drives the query key", () => {
       container.querySelectorAll("number-flow-react"),
     );
 
-    expect(flows).toHaveLength(5);
+    expect(flows).toHaveLength(6);
     expect(flows.map((flow) => flow.getAttribute("aria-label"))).toEqual(
-      expect.arrayContaining(["$0.03", "3K", "12"]),
+      expect.arrayContaining(["$0.03", "3K", "12", "0.0%"]),
     );
     expect(container).toHaveTextContent("3h 17m");
     expect(
@@ -442,7 +454,7 @@ describe("DashboardPage — unreported usage", () => {
     const row = list.getAllByRole("listitem")[0] as HTMLElement;
     expect(row).toHaveTextContent("Agent One");
     expect(row).toHaveTextContent("12 runs did not report usage");
-    expect(within(row).getAllByText("—")).toHaveLength(2);
+    expect(within(row).getAllByText("—")).toHaveLength(4);
     expect(row).toHaveTextContent("3h 17m");
     expect(row).toHaveTextContent("12");
   });
@@ -455,7 +467,7 @@ describe("DashboardPage — unreported usage", () => {
     const row = list.getAllByRole("listitem")[0] as HTMLElement;
     expect(row).toHaveTextContent("Usage totals are still being processed");
     expect(row).not.toHaveTextContent("did not report usage");
-    expect(within(row).getAllByText("—")).toHaveLength(2);
+    expect(within(row).getAllByText("—")).toHaveLength(4);
   });
 
   it("keeps old-server coverage unknown without claiming unreported usage", () => {
@@ -466,7 +478,7 @@ describe("DashboardPage — unreported usage", () => {
     const row = list.getAllByRole("listitem")[0] as HTMLElement;
     expect(row).not.toHaveTextContent("did not report usage");
     expect(row).not.toHaveTextContent("still being processed");
-    expect(within(row).getAllByText("—")).toHaveLength(2);
+    expect(within(row).getAllByText("—")).toHaveLength(4);
   });
 
   it("shows both missing coverage and delayed totals", () => {
@@ -478,7 +490,7 @@ describe("DashboardPage — unreported usage", () => {
     const coverageText =
       "6 runs did not report usage · totals are still being processed";
     expect(row).toHaveTextContent(coverageText);
-    expect(within(row).getAllByText("—")).toHaveLength(2);
+    expect(within(row).getAllByText("—")).toHaveLength(4);
   });
 });
 
@@ -922,7 +934,7 @@ describe("DashboardPage — leaderboard density", () => {
     expect(row).toHaveStyle({
       minWidth: "fit-content",
       gridTemplateColumns:
-        "minmax(10rem, 1.6fr) minmax(6rem, 1fr) 5rem 5rem 5rem 4rem",
+        "minmax(10rem, 1.6fr) minmax(6rem, 1fr) 5rem 5rem 5rem 4rem 5rem 6.5rem",
     });
   });
 });

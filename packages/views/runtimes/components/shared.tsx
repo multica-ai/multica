@@ -172,11 +172,13 @@ export function KpiCard({
   value,
   hint,
   accent,
+  compact = false,
 }: {
   label: string;
   value: React.ReactNode;
   hint?: React.ReactNode;
   accent?: "brand" | "success" | "default";
+  compact?: boolean;
 }) {
   const valueClass =
     accent === "brand"
@@ -185,15 +187,19 @@ export function KpiCard({
         ? "text-success"
         : "";
   return (
-    <div className="flex flex-col gap-2 p-5">
-      <div className="text-micro font-medium uppercase tracking-wider text-muted-foreground">
+    <div className={compact ? "row-span-3 grid min-w-0 grid-rows-subgrid gap-y-1.5 bg-card p-4" : "flex flex-col gap-2 p-5"}>
+      <div className={compact ? "self-end text-micro font-medium uppercase text-muted-foreground [overflow-wrap:anywhere]" : "text-micro font-medium uppercase tracking-wider text-muted-foreground"}>
         {label}
       </div>
-      <div className={`text-display font-semibold leading-none tabular-nums ${valueClass}`}>
+      <div
+        className={`${compact ? "text-display-sm" : "text-display"} whitespace-nowrap font-semibold leading-none tabular-nums ${valueClass}`}
+      >
         {value}
       </div>
       {hint != null && (
-        <div className="text-caption text-muted-foreground">{hint}</div>
+        <div className={compact ? "text-caption text-balance text-muted-foreground [overflow-wrap:anywhere] [word-break:keep-all]" : "text-caption text-muted-foreground"}>
+          {hint}
+        </div>
       )}
     </div>
   );

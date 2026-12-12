@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "캐시 적중",
+    "speed": "출력 속도",
+    "cache_label": "캐시 적중률 · {{days}}일",
+    "speed_label": "속도 중앙값 · {{days}}일",
+    "cache_daily": "일별 캐시 적중률",
+    "cache_weekly": "주별 캐시 적중률",
+    "speed_daily": "일별 출력 속도 중앙값",
+    "speed_weekly": "주별 출력 속도 중앙값",
+    "read": "읽기 {{reads}}",
+    "savings": "읽기 {{reads}} · 예상 절감액 {{savings}}",
+    "no_input": "입력 데이터 없음",
+    "no_samples": "측정값 없음",
+    "timed": "측정 {{count}}회",
+    "ttft": "TTFT {{wait}} · 측정 {{count}}회"
+  },
   "kpi": {
     "cost_label": "비용 · {{days}}일",
     "tokens_label": "토큰 · {{days}}일",

@@ -57,7 +57,7 @@ export interface DailyCostStack {
   total: number;
 }
 
-function formatDateLabel(d: string): string {
+export function formatDateLabel(d: string): string {
   // Anchor to local midnight so the formatted label matches the bucket the
   // server picked (which is already in workspace time). Pasting the raw
   // date as the body of `new Date()` would interpret it as UTC and shift
@@ -387,7 +387,7 @@ interface WeekShell {
 // aggregators also drop rows dated before it: a replica still on the old
 // policy can answer the over-fetched weekly request with days the plan no
 // longer covers.
-function buildWeekShells(
+export function buildWeekShells(
   tz: string,
   weekCount: number,
   earliestDay: string | null = null,
@@ -862,7 +862,7 @@ export interface SquadDashboardRow {
 
 // Returns null for standalone (non-squad-triggered) runs: the Squad grouping
 // ranks squads only, and the Agent grouping already covers those runs.
-function normalizeSquadBucketId(
+export function normalizeSquadBucketId(
   rawSquadId: string,
   knownSquadIds: ReadonlySet<string> | null,
 ): string | null {

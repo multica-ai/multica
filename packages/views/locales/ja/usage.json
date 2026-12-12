@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "キャッシュ",
+    "speed": "出力速度",
+    "cache_label": "ヒット率 · {{days}}日",
+    "speed_label": "速度の中央値 · {{days}}日",
+    "cache_daily": "日別のキャッシュヒット率",
+    "cache_weekly": "週別のキャッシュヒット率",
+    "speed_daily": "日別の出力速度の中央値",
+    "speed_weekly": "週別の出力速度の中央値",
+    "read": "読み取り {{reads}}",
+    "savings": "読み取り {{reads}} · 推定削減額 {{savings}}",
+    "no_input": "入力データなし",
+    "no_samples": "測定データなし",
+    "timed": "計測 {{count}} 件",
+    "ttft": "TTFT {{wait}} · 計測 {{count}} 件"
+  },
   "kpi": {
     "cost_label": "コスト · {{days}}日",
     "tokens_label": "トークン · {{days}}日",
