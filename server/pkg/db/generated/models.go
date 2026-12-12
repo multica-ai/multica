@@ -2260,8 +2260,11 @@ type TaskUsage struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 	// Provider-reported cost in 1e-10 USD. NULL when the provider reports none; those rows are priced client-side from the static rate table.
-	CostUsdTicks  pgtype.Int8 `json:"cost_usd_ticks"`
-	CreditsMicros pgtype.Int8 `json:"credits_micros"`
+	CostUsdTicks         pgtype.Int8 `json:"cost_usd_ticks"`
+	CreditsMicros        pgtype.Int8 `json:"credits_micros"`
+	GenerationDurationMs int64       `json:"generation_duration_ms"`
+	TtftMsSum            int64       `json:"ttft_ms_sum"`
+	TtftSampleCount      int64       `json:"ttft_sample_count"`
 }
 
 type TaskUsageHourly struct {
@@ -2287,7 +2290,13 @@ type TaskUsageHourly struct {
 	UncostedCacheReadTokens  pgtype.Int8 `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens pgtype.Int8 `json:"uncosted_cache_write_tokens"`
 	// Triggering squad UUID (from COALESCE(agent_task_queue.usage_squad_id, agent_task_queue.squad_id)). NULL for standalone non-squad runs and legacy pre-backfill buckets.
-	SquadID pgtype.UUID `json:"squad_id"`
+	SquadID              pgtype.UUID `json:"squad_id"`
+	SpeedBins            []byte      `json:"speed_bins"`
+	TimedOutputTokens    int64       `json:"timed_output_tokens"`
+	GenerationDurationMs int64       `json:"generation_duration_ms"`
+	TtftMsSum            int64       `json:"ttft_ms_sum"`
+	TtftSampleCount      int64       `json:"ttft_sample_count"`
+	TimedTaskCount       int64       `json:"timed_task_count"`
 }
 
 type TaskUsageHourlyDirty struct {

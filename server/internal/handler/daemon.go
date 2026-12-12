@@ -23,9 +23,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -6020,12 +6020,13 @@ func formatLegacyCommentEntry(comment CoalescedCommentData) string {
 // ReportTaskUsage stores per-task token usage. Called independently of
 // complete/fail so usage is captured even when tasks fail or are blocked.
 type TaskUsagePayload struct {
-	Provider         string `json:"provider"`
-	Model            string `json:"model"`
-	InputTokens      int64  `json:"input_tokens"`
-	OutputTokens     int64  `json:"output_tokens"`
-	CacheReadTokens  int64  `json:"cache_read_tokens"`
-	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	Timing           *protocol.UsageTiming `json:"timing,omitempty"`
+	Provider         string                `json:"provider"`
+	Model            string                `json:"model"`
+	InputTokens      int64                 `json:"input_tokens"`
+	OutputTokens     int64                 `json:"output_tokens"`
+	CacheReadTokens  int64                 `json:"cache_read_tokens"`
+	CacheWriteTokens int64                 `json:"cache_write_tokens"`
 	// CostUSDTicks is the provider's own price for this usage in 1e-10 USD.
 	// Absent or 0 from every daemon that doesn't have one (older builds, and
 	// every provider except Grok today) — stored as NULL so the reader knows
@@ -6104,16 +6105,23 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			provider = runtimeProvider
 		}
+		var timing protocol.UsageTiming
+		if !req.Snapshot && len(req.Usage) == 1 && u.Timing.Usable(u.OutputTokens) {
+			timing = *u.Timing
+		}
 		if err := h.Queries.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
-			TaskID:           task.ID,
-			Provider:         provider,
-			Model:            u.Model,
-			InputTokens:      u.InputTokens,
-			OutputTokens:     u.OutputTokens,
-			CacheReadTokens:  u.CacheReadTokens,
-			CacheWriteTokens: u.CacheWriteTokens,
-			CostUsdTicks:     authoritativeCostTicks(u.CostUSDTicks),
-			CreditsMicros:    reportedCredits(u.CreditsMicros),
+			GenerationDurationMs: timing.GenerationDurationMs,
+			TtftMsSum:            timing.TTFTMsSum,
+			TtftSampleCount:      timing.TTFTSampleCount,
+			TaskID:               task.ID,
+			Provider:             provider,
+			Model:                u.Model,
+			InputTokens:          u.InputTokens,
+			OutputTokens:         u.OutputTokens,
+			CacheReadTokens:      u.CacheReadTokens,
+			CacheWriteTokens:     u.CacheWriteTokens,
+			CostUsdTicks:         authoritativeCostTicks(u.CostUSDTicks),
+			CreditsMicros:        reportedCredits(u.CreditsMicros),
 		}); err != nil {
 			slog.Warn("upsert task usage failed", "task_id", taskID, "model", u.Model, "error", err)
 			continue
