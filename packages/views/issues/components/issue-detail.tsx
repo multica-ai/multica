@@ -1312,7 +1312,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // fields are already set; "+ Add property" adds an entry, clearing a
   // value does *not* remove one (avoids row-flicker on edit → clear).
   // Resets when the user navigates to a different issue.
-  const [visibleOptionalProps, setVisibleOptionalProps] = useState<Set<OptionalPropKey>>(
+  const [sessionOptionalProps, setSessionOptionalProps] = useState<Set<OptionalPropKey>>(
     () => new Set(),
   );
   // Same progressive-disclosure machinery for custom properties, keyed by
@@ -3110,11 +3110,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [subIssueRowPropertyIds, activeWorkspaceProperties],
   );
 
-  // Seed the visible-optional-props set:
-  //   - on issue switch, reset to whichever fields are currently set
-  //   - on the SAME issue, additively pick up fields the user just set
-  //     (so the row stays visible after they edit + clear in one session)
-  // Removal happens only on issue switch — never on clear.
+  // The collapsible measures its content on mount. Include populated
+  // fields in the first render, before it can measure a shorter grid.
+  const populatedOptionalProps = useMemo(
+    () => issue ? OPTIONAL_PROP_KEYS.filter((key) => isOptionalPropSet(issue, key, attachedLabelsCount)) : [],
+    [issue, attachedLabelsCount],
+  );
+  const visibleOptionalProps = new Set([...sessionOptionalProps, ...populatedOptionalProps]);
+
+  // Remember fields even after the reader clears their values. Only
+  // switching issues resets the rows added during the session.
   const seededIssueIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!issue) return;
@@ -3122,24 +3127,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       seededIssueIdRef.current = issue.id;
       setAutoOpenProp(null);
       setAutoOpenCustomProp(null);
-      const seed = new Set<OptionalPropKey>();
-      for (const k of OPTIONAL_PROP_KEYS) {
-        if (isOptionalPropSet(issue, k, attachedLabelsCount)) seed.add(k);
-      }
-      setVisibleOptionalProps(seed);
+      setSessionOptionalProps(new Set(populatedOptionalProps));
       setVisibleCustomProps(new Set(Object.keys(issue.properties ?? {})));
       return;
     }
-    setVisibleOptionalProps((prev) => {
-      let next = prev;
-      for (const k of OPTIONAL_PROP_KEYS) {
-        if (isOptionalPropSet(issue, k, attachedLabelsCount) && !next.has(k)) {
-          if (next === prev) next = new Set(prev);
-          next.add(k);
-        }
-      }
-      return next;
-    });
+    setSessionOptionalProps((prev) =>
+      populatedOptionalProps.every((key) => prev.has(key)) ? prev : new Set([...prev, ...populatedOptionalProps]),
+    );
     setVisibleCustomProps((prev) => {
       let next = prev;
       for (const propertyId of Object.keys(issue.properties ?? {})) {
@@ -3150,11 +3144,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
       return next;
     });
-  }, [issue, attachedLabelsCount]);
+  }, [issue, populatedOptionalProps]);
 
   const addOptionalProp = useCallback(
     (key: OptionalPropKey) => {
-      setVisibleOptionalProps((prev) => {
+      setSessionOptionalProps((prev) => {
         if (prev.has(key)) return prev;
         const next = new Set(prev);
         next.add(key);

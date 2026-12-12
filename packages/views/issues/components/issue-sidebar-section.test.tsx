@@ -68,6 +68,10 @@ describe("issue sidebar disclosure", () => {
     expect([...sizer!.children].map((label) => label.getAttribute("data-label"))).toEqual(["Status", "Fecha de entrega"]);
     expect(sizer!.textContent).toBe("");
     expect(sizer).toHaveClass("invisible", "col-start-1", "h-0");
+    // The collapsible measures scrollHeight before settling at auto height.
+    // A trailing gap cancelled by a negative margin disagrees with that measurement.
+    expect(sizer!.parentElement!.firstElementChild).toBe(sizer);
+    expect(sizer!.parentElement).not.toHaveClass("-mb-1");
   });
 
   it("toggles IssueSidebarCollapsible content and honors reduced motion", () => {

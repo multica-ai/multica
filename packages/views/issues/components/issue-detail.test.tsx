@@ -3709,9 +3709,11 @@ describe("IssueDetail (shared)", () => {
           const { container } = renderCachedLanding(description);
           const editor = screen.getByTestId("rich-text-editor");
           const composer = screen.getByTestId("comment-composer-shell");
-          const properties = container.querySelector('[data-issue-sidebar-section="properties"]');
+          const properties = container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!;
           expect(editor).toHaveValue(description);
           expect(properties).toBeInTheDocument();
+          expect(within(properties).getByText("Priority")).toBeInTheDocument();
+          expect(within(properties).getByText("Due date")).toBeInTheDocument();
 
           await waitFor(() => expect(
             hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
