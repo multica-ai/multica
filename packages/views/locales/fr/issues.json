@@ -635,6 +635,7 @@
     "update_failed": "Échec de la mise à jour de la tâche",
     "link_copied": "Lien copié",
     "title_link_copied": "Lien copié avec le titre",
+    "transcript_not_found": "La transcription de cette exécution est introuvable dans cette tâche",
     "link_copy_failed": "Échec de la copie du lien",
     "workdir_path_copied": "Chemin du répertoire de travail copié",
     "project_directory_path_copied": "Chemin du répertoire du projet copié",

@@ -624,6 +624,7 @@
     "update_failed": "태스크를 업데이트하지 못했습니다",
     "link_copied": "링크를 복사했습니다",
     "title_link_copied": "제목이 포함된 링크를 복사했습니다",
+    "transcript_not_found": "이 태스크에서 이 실행의 트랜스크립트를 찾을 수 없습니다",
     "link_copy_failed": "링크를 복사하지 못했습니다",
     "workdir_path_copied": "작업 디렉터리 경로를 복사했습니다",
     "project_directory_path_copied": "프로젝트 디렉터리 경로를 복사했습니다",

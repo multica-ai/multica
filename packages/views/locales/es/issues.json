@@ -594,6 +594,7 @@
     "update_failed": "No se ha podido actualizar la tarea",
     "link_copied": "Enlace copiado",
     "title_link_copied": "Enlace copiado con título",
+    "transcript_not_found": "No se ha encontrado la transcripción de esta ejecución en esta tarea",
     "link_copy_failed": "No se ha podido copiar el enlace",
     "workdir_path_copied": "Ruta del directorio de trabajo copiada",
     "project_directory_path_copied": "Ruta del directorio del proyecto copiada",

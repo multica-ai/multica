@@ -153,6 +153,9 @@ vi.mock("../../navigation", async () => ({
     getShareableUrl: (p: string) => `https://app.multica.com${p}`,
   }),
   useBackOrReplace: () => vi.fn(),
+  // The transcript dialog's copy-link button reads this; without an adapter it
+  // renders nothing, which these tests do not exercise.
+  useOptionalNavigation: () => null,
   NavigationProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 

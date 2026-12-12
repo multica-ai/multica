@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
+import { LinkedTranscriptDialog } from "./linked-transcript-dialog";
+import { parseTranscriptHash } from "../../common/task-transcript/transcript-link";
 
 interface IssueDetailRouteProps {
   /**
@@ -68,10 +70,15 @@ export function parseAppRequestHighlightHash(hash: string): string | undefined {
   return match?.[1];
 }
 
-function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: string } {
+function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: string; transcriptTaskId?: string } {
   const { hash } = useNavigation();
 
-  return { hash, commentId: parseCommentHighlightHash(hash), appRequestId: parseAppRequestHighlightHash(hash) };
+  return {
+    hash,
+    commentId: parseCommentHighlightHash(hash),
+    appRequestId: parseAppRequestHighlightHash(hash),
+    transcriptTaskId: parseTranscriptHash(hash),
+  };
 }
 
 /**
@@ -110,6 +117,19 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     const { paths, navigation } = latestNav.current;
     navigation.replace(paths.issueDetail(issueRef));
   }, [issueRef]);
+  // Closing a linked transcript is remembered per run instead of rewriting the
+  // address, the same way a `#comment-…` landing leaves its fragment in place.
+  // On web a `replace` to the same path without the fragment is a no-op for
+  // Next.js, and after a fragment-only change it restores the fragment Next.js
+  // last navigated to, which would reopen an earlier transcript.
+  const [dismissedTranscriptId, setDismissedTranscriptId] = useState<string | null>(null);
+  const linkedTranscriptId = highlight.transcriptTaskId;
+  useEffect(() => {
+    if (!linkedTranscriptId) setDismissedTranscriptId(null);
+  }, [linkedTranscriptId]);
+  const onLinkedTranscriptClose = useCallback(() => {
+    setDismissedTranscriptId(linkedTranscriptId ?? null);
+  }, [linkedTranscriptId]);
 
   if (loadFailed) {
     return <IssueLoadError showBackLink={!onDelete} onRetry={retry} isRetrying={isRetrying} />;
@@ -141,6 +161,14 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
         openDeliverable={deliverable}
         onDeliverableLinkDone={deliverable ? onDeliverableLinkDone : undefined}
       />
+      {landsHere && linkedTranscriptId && linkedTranscriptId !== dismissedTranscriptId ? (
+        <LinkedTranscriptDialog
+          key={linkedTranscriptId}
+          issueId={canonicalId}
+          taskId={linkedTranscriptId}
+          onClose={onLinkedTranscriptClose}
+        />
+      ) : null}
     </IssuePeekHost>
   );
 }

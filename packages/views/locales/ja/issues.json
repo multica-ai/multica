@@ -624,6 +624,7 @@
     "update_failed": "タスクを更新できませんでした",
     "link_copied": "リンクをコピーしました",
     "title_link_copied": "タイトル付きリンクをコピーしました",
+    "transcript_not_found": "このタスクでこの実行のトランスクリプトが見つかりませんでした",
     "link_copy_failed": "リンクをコピーできませんでした",
     "workdir_path_copied": "作業ディレクトリのパスをコピーしました",
     "project_directory_path_copied": "プロジェクトディレクトリのパスをコピーしました",
