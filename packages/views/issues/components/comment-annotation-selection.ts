@@ -44,8 +44,8 @@ export function captureCommentSelection(card: HTMLElement, selection: Selection 
   const endRoot = contentRoot(range.endContainer);
   if (endRoot !== root) {
     // Selecting the final paragraph can put the end at the start of the
-    // next block. Accept a trailing break, never text outside the source.
-    if (editable || endRoot || !card.contains(range.endContainer)) return null;
+    // next block, even outside a folded thread. Accept only a trailing break.
+    if (editable || endRoot) return null;
     const trailing = range.cloneRange();
     trailing.setStartAfter(root);
     if (trailing.toString().trim()) return null;

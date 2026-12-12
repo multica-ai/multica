@@ -326,6 +326,22 @@ test.describe("as a guest", () => {
     await expectClean(seen);
   });
 
+  test("a guest can annotate a read-only description without editing it", async ({ page }) => {
+    const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.export.identifier}`);
+    const description = page.locator('[data-comment-content^="description:"]');
+    await expect(description).toBeVisible({ timeout: 30_000 });
+    await expect(description.locator("[contenteditable=true]")).toHaveCount(0);
+    await expectClean(seen);
+
+    await description.locator("p").last().click({ clickCount: 3 });
+    const overlay = page.locator("[data-reply-annotation-overlay]");
+    const add = overlay.getByRole("button", { name: "Add to comment" });
+    await expect(add).toBeVisible();
+    await add.click();
+    await expect(overlay.locator("[contenteditable=true]")).toBeVisible();
+    await expectClean(seen);
+  });
+
   test("a guest can annotate the last paragraph of a reply", async ({ page }) => {
     const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.form.identifier}`);
     const paragraph = page.getByText("Not on purpose. The second field goes away in the next build.", { exact: true });

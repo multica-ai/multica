@@ -58,18 +58,20 @@ describe("comment annotation selection", () => {
     expect(range.endOffset).toBe(7);
   });
 
-  it("anchors a final paragraph ending at the next block boundary without changing the native selection", () => {
+  it.each(["inside", "outside"])("anchors a final paragraph ending at the next block %s the card without changing the native selection", (location) => {
     const { card, root } = fixture();
+    if (location === "outside") card.replaceChildren(root);
     const last = root.querySelector("p:last-child")!.firstChild!;
     const next = document.createElement("div");
     next.textContent = "Reply";
-    root.after(next);
+    (location === "outside" ? card : root).after(next);
     const selection = select(last, 0, next, 0);
     const captured = captureCommentSelection(card, selection)!;
     expect(captured.quote).toBe("Last");
     expect(captured.range.endContainer).toBe(last);
     expect(captured.range.endOffset).toBe(4);
     expect(selection.getRangeAt(0).endContainer).toBe(next);
+    expect(captureCommentSelection(card, selection, true)).toBeNull();
     expect(captureCommentSelection(card, select(last, 0, next.firstChild!, 1))).toBeNull();
   });
 
