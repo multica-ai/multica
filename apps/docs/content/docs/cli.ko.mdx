@@ -438,7 +438,23 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `config` | 현재 CLI profile의 로컬 설정 확인 또는 변경 |
 | `update`, `version` | CLI 업데이트 또는 버전 확인 |
 
-`multica chat`은 **에이전트가 현재 처리 중인 외부 채팅 대화**를 읽으며 주로 채팅 연동의 에이전트가 사용합니다. 워크스페이스의 임의 대화를 탐색하는 일반 명령이 아닙니다.
+현재 워크스페이스에서 에이전트와 나눈 채팅은 `multica chat session`과 `multica chat message`로 관리합니다. 결과는 JSON으로 반환됩니다. 이전 메시지를 읽으려면 직전 페이지의 `next_cursor` 객체를 JSON 형식으로 `--before`에 전달하세요. 전송을 재시도할 때는 같은 본문과 같은 `--idempotency-key` UUID를 사용하세요. 서버는 세션 소유권과 에이전트 접근 권한을 확인합니다. `chat history`와 `chat thread`는 에이전트가 현재 처리하는 외부 채널을 읽습니다.
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+채팅을 보관하면 읽기 전용이 됩니다. `session list --archived`로 찾아 `session unarchive`로 복원할 수 있습니다. 보관하면 채팅 웨이크업이 종료되고 외부 채널 연결이 해제됩니다. 보관된 채팅을 영구 삭제하려면 `session delete <session-id> --dry-run`으로 대상을 확인한 뒤 `--dry-run`을 빼고 실행하여 확인하세요. `--yes`로 확인 단계를 건너뛸 수 있습니다. 삭제하면 메시지가 지워지고 진행 중인 실행이 취소됩니다.
+
+여러 세션 ID를 전달하면 한 번에 보관할 수 있습니다. `--dry-run`으로 대상 ID를 로컬에서 미리 확인하세요. 각 ID는 입력 순서대로 한 번씩 처리되며, 결과는 세션 또는 오류를 담은 JSON 배열로 반환됩니다. 일부 요청이 실패해도 나머지를 처리한 뒤 0이 아닌 코드로 종료합니다.
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
 
 ## ID와 출력 형식
 
@@ -567,6 +583,9 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `member list/add/set-role/remove` | 스쿼드 멤버 관리 | |
 | | `activity <issue-id> <outcome>` | 리더 평가 기록 | |
 | `chat` | `history`, `thread [id]` | 에이전트가 현재 처리 중인 외부 채팅 대화 읽기 | `--limit`, `--before` |
+| | `session list/get/create` | 내 채팅 세션 목록 조회, 상세 조회 및 생성 | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | 세션 보관, 복원 또는 영구 삭제 | `--dry-run`, `--yes` |
+| | `message list/send` | 메시지를 페이지 단위로 읽거나 전송 | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 읽음으로 표시하지 않고 [알림 목록 보기](/inbox). `--archived` 또는 `--snoozed`는 해당 목록을 보여 줌 | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` 또는 `json`); `--archived`는 모든 페이지를 읽음 |
 | | `count` | 이 워크스페이스와 소속된 각 워크스페이스의 읽지 않은 알림 수. 에이전트 실행에서는 해당 워크스페이스만 | `--output` |

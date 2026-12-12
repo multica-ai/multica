@@ -447,7 +447,23 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `config` | View or edit the current CLI profile's local configuration |
 | `update`, `version` | Update the CLI or print the version |
 
-`multica chat` reads **the external chat session an agent is currently handling**; it is mainly for agents in chat integrations, not a general command for browsing arbitrary workspace conversations.
+Manage your chats with agents in the current workspace using `multica chat session` and `multica chat message`. Both commands return JSON. For older messages, pass the previous page’s `next_cursor` object as JSON to `--before`. To retry a send, reuse the same UUID with `--idempotency-key` and the same content. The server checks session ownership and agent access. `chat history` and `chat thread` read the external channel an agent is currently handling.
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+Archiving makes a chat read-only. Find it with `session list --archived` and restore it with `session unarchive`. Archiving ends chat wakeups and disconnects external channels. To permanently delete an archived chat, preview it with `session delete <session-id> --dry-run`, then run the command without `--dry-run` and confirm. Use `--yes` to skip the prompt. Deletion removes its messages and cancels in-flight runs.
+
+Pass multiple session IDs to archive them in one command. Add `--dry-run` to preview the IDs locally. Each distinct ID is processed once, in input order. A batch returns a JSON array with a session or an error for each ID. If any request fails, the command finishes the batch and exits non-zero.
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
 
 ## IDs and output formats
 
@@ -584,6 +600,9 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `member list/add/set-role/remove` | Manage squad members | |
 | | `activity <issue-id> <outcome>` | Record a leader evaluation | |
 | `chat` | `history`, `thread [id]` | Read the external chat session an agent is currently handling | `--limit`, `--before` |
+| | `session list/get/create` | List, inspect, or create your chat sessions | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | Archive, restore, or permanently delete a session | `--dry-run`, `--yes` |
+| | `message list/send` | Page through messages or send a message | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Manage follow-ups in the current chat run; see [Chat wakeups](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [List your notifications](/inbox) without marking them read; `--archived` or `--snoozed` lists those instead | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` or `json`); `--archived` reads every page |
 | | `count` | Unread count in this workspace and in each of your workspaces; an agent run sees only its own workspace | `--output` |

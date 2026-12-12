@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -658,7 +657,7 @@ func runInboxBatch(cmd *cobra.Command, action, path, prompt, past string) error 
 	if err != nil {
 		return err
 	}
-	if confirmed, err := confirmInboxBatch(cmd, prompt); !confirmed {
+	if confirmed, err := confirmCLIAction(cmd, prompt); !confirmed {
 		return err
 	}
 	client, err := newAPIClient(cmd)
@@ -686,25 +685,6 @@ func printInboxCount(output string, result inboxWriteResult, past string) error 
 	}
 	fmt.Fprintf(os.Stdout, "%s %d %s\n", capitalize(past), result.Count, noun)
 	return nil
-}
-
-// confirmInboxBatch guards the bulk changes: --yes, or a "y" typed at the
-// prompt. A run that cannot answer the prompt fails without changing anything.
-func confirmInboxBatch(cmd *cobra.Command, prompt string) (bool, error) {
-	if yes, _ := cmd.Flags().GetBool("yes"); yes {
-		return true, nil
-	}
-	fmt.Fprint(os.Stderr, prompt+" [y/N] ")
-	answer, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
-	answer = strings.TrimSpace(strings.ToLower(answer))
-	if answer == "y" || answer == "yes" {
-		return true, nil
-	}
-	if answer == "" && readErr != nil {
-		return false, fmt.Errorf("no confirmation received (stdin is not interactive); re-run with --yes to confirm the bulk change")
-	}
-	fmt.Fprintln(os.Stderr, "Aborted.")
-	return false, nil
 }
 
 // inboxMode returns the one mode the flags select, refusing a mix of ids and
