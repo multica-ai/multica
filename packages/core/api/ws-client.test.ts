@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WSClient } from "./ws-client";
+import {
+  computeWsReconnectDelay,
+  WS_RECONNECT_ACCELERATE_JITTER_MS,
+  WS_RECONNECT_ACCELERATE_THROTTLE_MS,
+} from "./ws-reconnect-policy";
 import type { WSMessage } from "../types/events";
 
 // Capture URL passed to WebSocket so we can assert the connect-time
@@ -748,5 +753,111 @@ describe("WSClient liveness heartbeat and recovery probes", () => {
     expect(ws.getStatus()).toBe("connected");
     expect(onReconnect).toHaveBeenCalledTimes(1);
     ws.disconnect();
+  });
+
+  it("uses computeReconnectDelay with visibility context and defers onReconnect while hidden", () => {
+    let hidden = true;
+    const ws = new WSClient("ws://example.test/ws", {
+      isHidden: () => hidden,
+      computeReconnectDelay: (attempt, ctx) =>
+        computeWsReconnectDelay(attempt, { ...ctx, random: () => 0 }),
+    });
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    const sock1 = authenticate(ws);
+
+    // Drop while hidden -> waits at least 10s (background tier 0 min).
+    sock1.onclose?.();
+    expect(ws.getStatus()).toBe("reconnecting");
+    vi.advanceTimersByTime(9_999);
+    expect(FakeWebSocket.lastInstance).toBe(sock1);
+
+    vi.advanceTimersByTime(1);
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock2).not.toBe(sock1);
+    sock2.onopen?.();
+    sock2.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+
+    // Connected in the background, but onReconnect stays deferred until visible.
+    expect(ws.getStatus()).toBe("connected");
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    // Still hidden -> handleVisibilityResume is a no-op.
+    ws.handleVisibilityResume();
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    // A second drop+recovery while still hidden coalesces into one notification.
+    sock2.onclose?.();
+    vi.advanceTimersByTime(10_000);
+    const sock3 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    sock3.onopen?.();
+    sock3.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    // Switching back to visible flushes onReconnect exactly once.
+    hidden = false;
+    ws.handleVisibilityResume();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+
+    // Repeated visibility resumes do not double-fire.
+    ws.handleVisibilityResume();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
+
+  it("accelerates a long background backoff on visibility resume with throttle and jitter", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    let hidden = true;
+    const ws = new WSClient("ws://example.test/ws", {
+      isHidden: () => hidden,
+      computeReconnectDelay: (attempt, ctx) =>
+        computeWsReconnectDelay(attempt, { ...ctx, random: () => 1 }),
+    });
+    const sock1 = authenticate(ws);
+
+    // Drop immediately -> within throttle window (1500ms), resume does not accelerate yet.
+    sock1.onclose?.();
+    hidden = false;
+    ws.handleVisibilityResume();
+    vi.advanceTimersByTime(WS_RECONNECT_ACCELERATE_JITTER_MS);
+    expect(FakeWebSocket.lastInstance).toBe(sock1);
+
+    // Once past the throttle interval, resume cuts the 45s timer to ~150ms.
+    vi.advanceTimersByTime(WS_RECONNECT_ACCELERATE_THROTTLE_MS);
+    ws.handleVisibilityResume();
+    expect(FakeWebSocket.lastInstance).toBe(sock1);
+
+    vi.advanceTimersByTime(Math.round(0.5 * WS_RECONNECT_ACCELERATE_JITTER_MS));
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    expect(sock2).not.toBe(sock1);
+
+    // Back-to-back resume while sock2 is dialing does not tear down sock2.
+    ws.handleVisibilityResume();
+    expect(FakeWebSocket.lastInstance).toBe(sock2);
+    expect(sock2.closed).toBe(false);
+    ws.disconnect();
+  });
+
+  it("clears pending deferred reconnect notification on disconnect", () => {
+    let hidden = true;
+    const ws = new WSClient("ws://example.test/ws", {
+      isHidden: () => hidden,
+      computeReconnectDelay: () => 1_000,
+    });
+    const onReconnect = vi.fn();
+    ws.onReconnect(onReconnect);
+    const sock1 = authenticate(ws);
+
+    sock1.onclose?.();
+    vi.advanceTimersByTime(1_000);
+    const sock2 = FakeWebSocket.lastInstance as OpenableFakeWebSocket;
+    sock2.onopen?.();
+    sock2.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    ws.disconnect();
+    hidden = false;
+    ws.handleVisibilityResume();
+    expect(onReconnect).not.toHaveBeenCalled();
   });
 });

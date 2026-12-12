@@ -1,6 +1,10 @@
 import type { WSMessage, WSEventType } from "../types/events";
 import { type Logger, noopLogger } from "../logger";
 import { getRealtimeObserver, runWithSyncCauses } from "./realtime-observer";
+import {
+  WS_RECONNECT_ACCELERATE_JITTER_MS,
+  WS_RECONNECT_ACCELERATE_THROTTLE_MS,
+} from "./ws-reconnect-policy";
 
 type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => void;
 
@@ -80,6 +84,12 @@ export class WSClient {
    * looked up now, not captured once (MUL-7436).
    */
   private getToken: (() => string | null) | undefined;
+  private computeReconnectDelay:
+    | ((attempt: number, ctx: { isHidden: boolean }) => number)
+    | undefined;
+  private isHidden: (() => boolean) | undefined;
+  private pendingReconnectNotify = false;
+  private lastConnectAttemptAt = 0;
 
   constructor(
     url: string,
@@ -88,6 +98,8 @@ export class WSClient {
       cookieAuth?: boolean;
       identity?: WSClientIdentity;
       getToken?: () => string | null;
+      computeReconnectDelay?: (attempt: number, ctx: { isHidden: boolean }) => number;
+      isHidden?: () => boolean;
     },
   ) {
     this.baseUrl = url;
@@ -95,6 +107,8 @@ export class WSClient {
     this.cookieAuth = options?.cookieAuth ?? false;
     this.identity = options?.identity;
     this.getToken = options?.getToken;
+    this.computeReconnectDelay = options?.computeReconnectDelay;
+    this.isHidden = options?.isHidden;
   }
 
   setAuth(token: string | null, workspaceSlug: string) {
@@ -109,6 +123,7 @@ export class WSClient {
       this.reconnectTimer = null;
     }
     this.teardownSocket();
+    this.lastConnectAttemptAt = Date.now();
     this.badFrameLogged = false;
     this.setStatus(this.reconnectAttempt > 0 || this.needsRecovery ? "reconnecting" : "connecting");
     const url = new URL(this.baseUrl);
@@ -222,16 +237,28 @@ export class WSClient {
    */
   private scheduleReconnect() {
     this.needsRecovery = true;
-    const base = Math.min(
-      RECONNECT_BASE_DELAY_MS * 2 ** this.reconnectAttempt,
-      RECONNECT_MAX_DELAY_MS,
-    );
-    // ±20 % jitter so clients that disconnected at the same time don't
-    // reconnect in lockstep.
-    const jitter = base * 0.2 * (Math.random() * 2 - 1);
-    const delay = Math.round(
-      Math.min(base + jitter, RECONNECT_MAX_DELAY_MS),
-    );
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    let delay: number;
+    if (this.computeReconnectDelay) {
+      const raw = this.computeReconnectDelay(this.reconnectAttempt, {
+        isHidden: this.isHidden?.() ?? false,
+      });
+      delay = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : RECONNECT_BASE_DELAY_MS;
+    } else {
+      const base = Math.min(
+        RECONNECT_BASE_DELAY_MS * 2 ** this.reconnectAttempt,
+        RECONNECT_MAX_DELAY_MS,
+      );
+      // ±20 % jitter so clients that disconnected at the same time don't
+      // reconnect in lockstep.
+      const jitter = base * 0.2 * (Math.random() * 2 - 1);
+      delay = Math.round(
+        Math.min(base + jitter, RECONNECT_MAX_DELAY_MS),
+      );
+    }
 
     this.reconnectAttempt++;
     this.setStatus("reconnecting");
@@ -244,6 +271,21 @@ export class WSClient {
     }, delay);
   }
 
+  private notifyReconnect() {
+    const runCallbacks = () => {
+      for (const cb of this.onReconnectCallbacks) {
+        try {
+          cb();
+        } catch {
+          // ignore reconnect callback errors
+        }
+      }
+    };
+    const observer = getRealtimeObserver();
+    if (observer) runWithSyncCauses([observer.onReconnect()], runCallbacks);
+    else runCallbacks();
+  }
+
   private onAuthenticated() {
     this.logger.info("connected");
     const recoveredConnection =
@@ -253,19 +295,13 @@ export class WSClient {
     this.lastActivityAt = Date.now();
     this.setStatus("connected");
     this.startHeartbeat();
-    if (recoveredConnection) {
-      const runCallbacks = () => {
-        for (const cb of this.onReconnectCallbacks) {
-          try {
-            cb();
-          } catch {
-            // ignore reconnect callback errors
-          }
-        }
-      };
-      const observer = getRealtimeObserver();
-      if (observer) runWithSyncCauses([observer.onReconnect()], runCallbacks);
-      else runCallbacks();
+    if (recoveredConnection || this.pendingReconnectNotify) {
+      if (this.isHidden?.()) {
+        this.pendingReconnectNotify = true;
+      } else {
+        this.pendingReconnectNotify = false;
+        this.notifyReconnect();
+      }
     }
     this.hasConnectedBefore = true;
   }
@@ -292,10 +328,48 @@ export class WSClient {
       return;
     }
     if (this.status !== "connected") return;
+    if (this.pendingReconnectNotify && !this.isHidden?.()) {
+      this.pendingReconnectNotify = false;
+      this.notifyReconnect();
+    }
     if (!options?.force && Date.now() - this.lastActivityAt < PROBE_MIN_IDLE_MS) {
       return;
     }
     this.sendPing();
+  }
+
+  /**
+   * Called when a hidden tab or window resumes visibility. Accelerates a
+   * pending long reconnect backoff with throttle and small jitter so tabs
+   * resuming together do not dial in lockstep, or probes an open connection
+   * and flushes any deferred reconnect refetch notification once.
+   */
+  handleVisibilityResume() {
+    if (this.disconnected || this.isHidden?.()) return;
+
+    if (this.status === "reconnecting") {
+      if (!this.reconnectTimer) return;
+      const now = Date.now();
+      if (now - this.lastConnectAttemptAt < WS_RECONNECT_ACCELERATE_THROTTLE_MS) {
+        return;
+      }
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.lastConnectAttemptAt = now;
+      const delay = Math.round(Math.random() * WS_RECONNECT_ACCELERATE_JITTER_MS);
+      this.logger.info(
+        `ws: visibility resumed while reconnecting, accelerating in ${delay}ms`,
+      );
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        this.connect();
+      }, delay);
+      return;
+    }
+
+    if (this.status === "connected") {
+      this.probe();
+    }
   }
 
   private recordActivity() {
@@ -403,6 +477,8 @@ export class WSClient {
     this.hasConnectedBefore = false;
     this.needsRecovery = false;
     this.reconnectAttempt = 0;
+    this.pendingReconnectNotify = false;
+    this.lastConnectAttemptAt = 0;
     this.lastActivityAt = 0;
     this.handlers.clear();
     this.anyHandlers.clear();

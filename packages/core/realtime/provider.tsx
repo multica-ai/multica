@@ -12,6 +12,10 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { WSClient, type WSConnectionStatus } from "../api/ws-client";
+import {
+  computeWsReconnectDelay,
+  isDocumentHidden,
+} from "../api/ws-reconnect-policy";
 import type { WSEventType, StorageAdapter } from "../types";
 import type { ClientIdentity } from "../platform/types";
 import type { StoreApi, UseBoundStore } from "zustand";
@@ -133,6 +137,8 @@ export function WSProvider({
       // below: a session renewed since this effect ran would otherwise keep
       // reconnecting with a credential that is on its way to expiring.
       getToken: cookieAuth ? undefined : () => storage.getItem("multica_token"),
+      isHidden: isDocumentHidden,
+      computeReconnectDelay: computeWsReconnectDelay,
       identity:
         identityPlatform || identityVersion || identityOS
           ? {
@@ -146,10 +152,12 @@ export function WSProvider({
     setWsClient(ws);
     ws.connect();
 
-    const onOnline = () => ws.probe({ force: true });
-    const onFocus = () => ws.probe();
+    const onOnline = () => {
+      if (!isDocumentHidden()) ws.probe({ force: true });
+    };
+    const onFocus = () => ws.handleVisibilityResume();
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") ws.probe();
+      if (document.visibilityState === "visible") ws.handleVisibilityResume();
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("focus", onFocus);
