@@ -2796,6 +2796,9 @@ func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	children, err := h.Queries.ListChildIssues(r.Context(), issue.ID)
 	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to list child issues")
 		return
 	}
@@ -2825,6 +2828,9 @@ func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
 			labels = []LabelResponse{}
 		}
 		resp[i].Labels = &labels
+	}
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
@@ -2888,6 +2894,9 @@ func (h *Handler) ListChildrenByParents(w http.ResponseWriter, r *http.Request) 
 		ParentIds:   parentIDs,
 	})
 	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to list child issues")
 		return
 	}
@@ -2917,6 +2926,9 @@ func (h *Handler) ListChildrenByParents(w http.ResponseWriter, r *http.Request) 
 			labels = []LabelResponse{}
 		}
 		resp[i].Labels = &labels
+	}
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,

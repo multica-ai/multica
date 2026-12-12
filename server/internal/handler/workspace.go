@@ -287,7 +287,13 @@ func (h *Handler) GetWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	ws, err := h.Queries.GetWorkspace(r.Context(), idUUID)
 	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
 		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.workspaceResponseFor(ws, member.Role))
