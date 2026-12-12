@@ -335,6 +335,10 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+
+	// QuotaRefusedModel identifies the model when the provider refused the
+	// first request before any model work. Empty leaves usage undetermined.
+	QuotaRefusedModel string
 	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history

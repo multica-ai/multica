@@ -3322,6 +3322,42 @@ func TestCodexHandshakeTimeoutFor(t *testing.T) {
 	}
 }
 
+func TestCodexExecuteQuotaRefusalBeforeModelWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	const handshake = `read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r line
+read -r line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread"}}}'
+read -r line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}}'
+echo '{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"userMessage","id":"input"}}}'
+`
+	const errorNotification = `echo '{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":false,"error":{"codexErrorInfo":"usageLimitExceeded","message":"You have hit your usage limit"}}}'
+`
+	const terminal = `echo '{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"You have hit your usage limit"}}}}'
+`
+	for _, tc := range []struct {
+		name, events, want string
+	}{
+		{"refusal", errorNotification + terminal, "test-model"},
+		{"reasoning before refusal", `echo '{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"reasoning","id":"reasoning"}}}'` + "\n" + errorNotification + terminal, ""},
+		{"plan update before refusal", `echo '{"method":"turn/plan/updated","params":{"threadId":"thread","turnId":"turn"}}'` + "\n" + errorNotification + terminal, ""},
+		{"stream lost before terminal", errorNotification, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := writeFakeCodexAppServer(t, handshake+tc.events)
+			result := executeFakeCodex(t, fakePath, ExecOptions{Timeout: 5 * time.Second, Model: "test-model"})
+			if result.Status != "failed" || result.QuotaRefusedModel != tc.want {
+				t.Fatalf("result = %+v, want failed with quota-refused model %q", result, tc.want)
+			}
+		})
+	}
+}
+
 func TestCodexExecuteThreadStartResponseRequiresThreadID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
