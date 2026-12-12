@@ -151,6 +151,14 @@ func TestManagedBotCheckout_GitCredentialInPooledSession(t *testing.T) {
 	if out := credential("mat_current"); strings.Contains(out, "password=") {
 		t.Fatalf("expected no credential while no task is running, got:\n%s", out)
 	}
+
+	// A missing file fails closed too, instead of falling back to the environment.
+	if err := os.Remove(envFile); err != nil {
+		t.Fatal(err)
+	}
+	if out := credential("mat_current"); strings.Contains(out, "password=") {
+		t.Fatalf("expected no credential when the task env file is missing, got:\n%s", out)
+	}
 }
 
 func TestRepoCheckoutHandler_BlocksCrossUserUnconnectedRepoInBotMode(t *testing.T) {
