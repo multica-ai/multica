@@ -92,6 +92,7 @@ export function AgentLivePeekCard({ agentId }: AgentLivePeekCardProps) {
           initials={initials}
           avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
           isAgent
+          seed={agent.id}
           size="xl"
         />
         <div className="min-w-0 flex-1">

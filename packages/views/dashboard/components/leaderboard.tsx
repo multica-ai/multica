@@ -313,6 +313,7 @@ export function Leaderboard({
                 initials={selectedSquad.name.slice(0, 2).toUpperCase()}
                 avatarUrl={resolvePublicFileUrl(selectedSquad.avatar_url)}
                 isSquad
+                seed={selectedSquad.id}
                 size="sm"
               />
               <h4 className="text-body font-semibold">

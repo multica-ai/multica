@@ -88,6 +88,8 @@ function SquadAvatar({ squad }: { squad: Squad }) {
         name={squad.name}
         initials={initials}
         avatarUrl={resolvePublicFileUrl(squad.avatar_url)}
+        isSquad
+        seed={squad.id}
         size="sm"
         className="shrink-0"
       />
@@ -98,6 +100,7 @@ function SquadAvatar({ squad }: { squad: Squad }) {
       name={squad.name}
       initials={initials}
       isSquad
+      seed={squad.id}
       size="sm"
       className="shrink-0"
     />

@@ -458,6 +458,7 @@ function TriggerAgentAvatar({
         initials=""
         avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
         isAgent
+        seed={agent.id}
         size="xs"
       />
       {showDot && !suppressed && <AgentStatusDot agentId={agent.id} size="xs" />}

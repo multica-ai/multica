@@ -126,6 +126,7 @@ function UsedByCell({ agents }: { agents: Agent[] }) {
           initials={agent.name.slice(0, 2).toUpperCase()}
           avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
           isAgent
+          seed={agent.id}
           size="sm"
         />
         <span className="min-w-0 truncate">{agent.name}</span>
@@ -146,6 +147,7 @@ function UsedByCell({ agents }: { agents: Agent[] }) {
                     initials={a.name.slice(0, 2).toUpperCase()}
                     avatarUrl={resolvePublicFileUrl(a.avatar_url)}
                     isAgent
+                    seed={a.id}
                     size="sm"
                   />
                 </span>

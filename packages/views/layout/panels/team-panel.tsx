@@ -101,6 +101,7 @@ function AgentAvatar({ agent, detail }: { agent: Agent; detail: AgentPresenceDet
         initials={agent.name.charAt(0).toUpperCase()}
         avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
         isAgent
+        seed={agent.id}
         size="md"
       />
       {detail && (
@@ -295,6 +296,7 @@ function WorkingSquadRow({
             initials={squad.name.slice(0, 2).toUpperCase()}
             avatarUrl={resolvePublicFileUrl(squad.avatar_url)}
             isSquad
+            seed={squad.id}
             size="md"
           />
           <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-brand ring-2 ring-page-canvas" />

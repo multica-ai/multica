@@ -9,6 +9,7 @@ import {
   type AvatarSize,
 } from "@multica/ui/lib/avatar-size";
 import { parseAvatarEmoji } from "@multica/ui/lib/avatar-emoji";
+import { generatedAvatarDataUri } from "@multica/ui/lib/generated-avatar";
 import { MulticaIcon } from "./multica-icon";
 
 interface ActorAvatarProps {
@@ -18,6 +19,12 @@ interface ActorAvatarProps {
   isAgent?: boolean;
   isSystem?: boolean;
   isSquad?: boolean;
+  /**
+   * Stable id of an agent or squad. When the actor has no usable image or
+   * emoji, a picture is generated from it instead of the generic icon, so
+   * agents stay apart at a glance. Ignored for members and the system actor.
+   */
+  seed?: string;
   size?: AvatarSize;
   className?: string;
 }
@@ -29,6 +36,7 @@ function ActorAvatar({
   isAgent,
   isSystem,
   isSquad,
+  seed,
   size = DEFAULT_AVATAR_SIZE,
   className,
 }: ActorAvatarProps) {
@@ -41,6 +49,10 @@ function ActorAvatar({
   const scaled = (ratio: number) => `calc(${diameter} * ${ratio})`;
   const emoji = parseAvatarEmoji(avatarUrl);
   const showsSystemMark = isSystem && !emoji && (!avatarUrl || imgError);
+  const generatedUri =
+    seed && (isAgent || isSquad) && !isSystem && !emoji && (!avatarUrl || imgError)
+      ? generatedAvatarDataUri(seed)
+      : null;
 
   useEffect(() => {
     setImgError(false);
@@ -61,7 +73,9 @@ function ActorAvatar({
         // colour keeps it whole when a theme squares the avatar.
         showsSystemMark
           ? "bg-multica-ink dark:bg-multica-paper"
-          : (!avatarUrl || emoji || imgError) && "bg-muted text-muted-foreground",
+          : !generatedUri &&
+              (!avatarUrl || emoji || imgError) &&
+              "bg-muted text-muted-foreground",
         className,
         // rounded-avatar stays last so a call-site `className` can never
         // override the shape — it is the theme's choice, not a per-site one.
@@ -84,6 +98,12 @@ function ActorAvatar({
           alt={name}
           className="h-full w-full object-cover"
           onError={() => setImgError(true)}
+        />
+      ) : generatedUri ? (
+        <img
+          src={generatedUri}
+          alt={name}
+          className="h-full w-full object-cover"
         />
       ) : isSystem ? (
         // `size` only picks the optical size; the slot decides the rendered size.

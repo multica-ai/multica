@@ -128,6 +128,7 @@ function AgentPickerRow({
         initials={agent.name.slice(0, 2).toUpperCase()}
         avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
         isAgent
+        seed={agent.id}
         size="md"
       />
       <span className="min-w-0 flex-1 truncate text-body">{agent.name}</span>

@@ -148,6 +148,7 @@ export function WorkingAgentsHoverContent({
                 avatarUrl={getActorAvatarUrl(unit.type, unit.id) ?? undefined}
                 isAgent={unit.type === "agent"}
                 isSquad={unit.type === "squad"}
+                seed={unit.id}
                 size="sm"
               />
               <span className="min-w-0 flex-1 truncate">

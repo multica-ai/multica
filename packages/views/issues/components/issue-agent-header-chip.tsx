@@ -280,6 +280,7 @@ function ActiveChip({
                       initials={getActorInitials("squad", group.id)}
                       avatarUrl={getActorAvatarUrl("squad", group.id)}
                       isSquad
+                      seed={group.id}
                       size="sm"
                     />
                     <span className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground">

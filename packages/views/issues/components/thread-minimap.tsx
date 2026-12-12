@@ -692,6 +692,7 @@ export function ThreadMinimap({
         initials={getActorInitials(entry.actor_type, entry.actor_id, name)}
         avatarUrl={avatarUrl}
         isAgent={entry.actor_type === "agent"}
+        seed={entry.actor_id}
         size={size}
       />
     );

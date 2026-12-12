@@ -244,6 +244,7 @@ export function SquadFilter({
                 initials={selected.name.slice(0, 2).toUpperCase()}
                 avatarUrl={resolvePublicFileUrl(selected.avatar_url)}
                 isSquad
+                seed={selected.id}
                 size="xs"
               />
             ) : isStandalone ? (
@@ -285,6 +286,7 @@ export function SquadFilter({
                       initials={squad.name.slice(0, 2).toUpperCase()}
                       avatarUrl={resolvePublicFileUrl(squad.avatar_url)}
                       isSquad
+                      seed={squad.id}
                       size="xs"
                     />
                     <span className="truncate">{squad.name}</span>

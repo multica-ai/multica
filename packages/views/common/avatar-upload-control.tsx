@@ -11,6 +11,7 @@ import {
   formatAvatarEmoji,
   parseAvatarEmoji,
 } from "@multica/ui/lib/avatar-emoji";
+import { generatedAvatarDataUri } from "@multica/ui/lib/generated-avatar";
 import {
   Popover,
   PopoverContent,
@@ -42,6 +43,11 @@ interface AvatarUploadControlProps {
   variant: AvatarUploadVariant;
   /** Name used for initials / first-letter fallback and the image alt. */
   name?: string;
+  /**
+   * Id of a saved agent or squad. Without an avatar it shows the same
+   * generated picture as the rest of the app instead of the generic icon.
+   */
+  seed?: string;
   /** Pixel width and height of the avatar. Defaults to 64. */
   size?: number;
   disabled?: boolean;
@@ -89,12 +95,23 @@ function initialsOf(name: string): string {
 function AvatarFallback({
   variant,
   name,
+  seed,
   size,
 }: {
   variant: AvatarUploadVariant;
   name: string;
+  seed?: string;
   size: number;
 }) {
+  if (seed && (variant === "agent" || variant === "squad")) {
+    return (
+      <img
+        src={generatedAvatarDataUri(seed)}
+        alt={name}
+        className="h-full w-full object-cover"
+      />
+    );
+  }
   if (variant === "agent") {
     return <Bot style={{ width: size * 0.5, height: size * 0.5 }} />;
   }
@@ -147,6 +164,7 @@ export function AvatarUploadControl({
   value,
   variant,
   name = "",
+  seed,
   size = 64,
   disabled = false,
   onUploaded,
@@ -295,7 +313,7 @@ export function AvatarUploadControl({
           onError={() => setPreviewError(true)}
         />
       ) : (
-        <AvatarFallback variant={variant} name={name} size={size} />
+        <AvatarFallback variant={variant} name={name} seed={seed} size={size} />
       )}
 
       {!disabled && (

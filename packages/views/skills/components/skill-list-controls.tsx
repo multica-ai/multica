@@ -212,6 +212,7 @@ export function SkillFilterMenu({
                   initials={agent.name.slice(0, 2).toUpperCase()}
                   avatarUrl={resolvePublicFileUrl(agent.avatar_url)}
                   isAgent
+                  seed={agent.id}
                   size="sm"
                 />
                 <span className="min-w-0 truncate">{agent.name}</span>

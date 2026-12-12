@@ -364,6 +364,7 @@ function UsedByList({ agents }: { agents: Agent[] }) {
             initials={a.name.slice(0, 2).toUpperCase()}
             avatarUrl={resolvePublicFileUrl(a.avatar_url)}
             isAgent
+            seed={a.id}
             size="md"
           />
           <div className="min-w-0 flex-1">

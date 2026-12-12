@@ -78,6 +78,7 @@ export function AgentAvatarStack({
             avatarUrl={getActorAvatarUrl(actor.type, actor.id)}
             isAgent={actor.type === "agent"}
             isSquad={actor.type === "squad"}
+            seed={actor.id}
             size={size}
           />
         </span>
