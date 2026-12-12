@@ -47,6 +47,40 @@ func TestRecordClassification(t *testing.T) {
 	}
 }
 
+// A call whose own context was not cancelled by the request must not be
+// marked, even after the client left: the error it got is its own.
+func TestRecordIgnoresCallsNotCanceledByRequest(t *testing.T) {
+	queryCanceled := &pgconn.PgError{Code: "57014"}
+	tests := []struct {
+		name     string
+		queryCtx func(request context.Context) context.Context
+	}{
+		{"detached from request", func(request context.Context) context.Context {
+			// Like inboxread's guard: WithoutCancel keeps the marker value.
+			return context.WithoutCancel(request)
+		}},
+		{"child timeout expired first", func(request context.Context) context.Context {
+			ctx, cancel := context.WithTimeout(request, time.Nanosecond)
+			t.Cleanup(cancel)
+			<-ctx.Done()
+			return ctx
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requestCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tracked := Track(requestCtx)
+			queryCtx := tt.queryCtx(tracked)
+			cancel()
+			Tracer{}.TraceQueryEnd(queryCtx, nil, pgx.TraceQueryEndData{Err: queryCanceled})
+			if Observed(tracked) {
+				t.Fatal("statement timeout after the client left was recorded as a client cancellation")
+			}
+		})
+	}
+}
+
 func TestTrackKeepsExistingMarker(t *testing.T) {
 	ctx := Track(context.Background())
 	if again := Track(ctx); again != ctx {

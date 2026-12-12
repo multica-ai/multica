@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -246,3 +248,27 @@ func TestHTTPMiddlewareRecordsCanceledQueryErrorsAs499(t *testing.T) {
 }
 
 type cancelKey struct{}
+
+// HTTPMetrics must not hand the handler a different *http.Request than the
+// one RequestLogger reads back, or SetWebhookTriggerID's in-place update
+// would drop out of the audit line.
+func TestHTTPMiddlewareKeepsWebhookTriggerIDForRequestLogger(t *testing.T) {
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	registry := NewRegistry(RegistryOptions{})
+	r := chi.NewRouter()
+	r.Use(middleware.RequestLogger)
+	r.Use(registry.HTTP.Middleware)
+	r.Post("/api/webhooks/autopilots/{token}", func(w http.ResponseWriter, r *http.Request) {
+		middleware.SetWebhookTriggerID(r, "trigger-abc")
+		w.WriteHeader(http.StatusAccepted)
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/webhooks/autopilots/awt_secret", nil))
+
+	if !strings.Contains(logs.String(), "webhook_trigger_id=trigger-abc") {
+		t.Fatalf("webhook_trigger_id missing from request log:\n%s", logs.String())
+	}
+}

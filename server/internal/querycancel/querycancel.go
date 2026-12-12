@@ -44,12 +44,20 @@ func Observed(ctx context.Context) bool {
 	return m != nil && m.observed.Load()
 }
 
+// record marks the request only when both the request and the call's own
+// context were cancelled. A call on a context detached from the request
+// (context.WithoutCancel) or on an expired child timeout can still fail with
+// a real statement timeout (57014) after the client left; that stays a server
+// error.
 func record(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
 	m, _ := ctx.Value(markerKey{}).(*marker)
-	if m == nil || !errors.Is(m.request.Err(), context.Canceled) || !isCancellation(err) {
+	if m == nil ||
+		!errors.Is(m.request.Err(), context.Canceled) ||
+		!errors.Is(ctx.Err(), context.Canceled) ||
+		!isCancellation(err) {
 		return
 	}
 	m.observed.Store(true)
