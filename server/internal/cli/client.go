@@ -8,10 +8,8 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -147,15 +145,8 @@ const defaultHTTPTimeout = 30 * time.Second
 // number of seconds ("45"). Invalid or non-positive values fall back to the
 // default.
 func httpTimeout() time.Duration {
-	v := strings.TrimSpace(os.Getenv("MULTICA_HTTP_TIMEOUT"))
-	if v == "" {
-		return defaultHTTPTimeout
-	}
-	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
 		return d
-	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 && secs <= maxTimeoutSeconds {
-		return time.Duration(secs) * time.Second
 	}
 	return defaultHTTPTimeout
 }
@@ -180,7 +171,7 @@ func APITimeout() time.Duration {
 // need a larger floor than usual (for example file uploads, which historically
 // used a 60s budget).
 func AtLeastAPITimeout(min time.Duration) time.Duration {
-	budget := httpTimeout() + apiContextGrace
+	budget := addDurationSaturating(httpTimeout(), apiContextGrace)
 	if min > budget {
 		return min
 	}

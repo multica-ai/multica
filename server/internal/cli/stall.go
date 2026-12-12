@@ -63,8 +63,8 @@ func StallTimeout() time.Duration {
 	if d, ok := durationFromEnv("MULTICA_HTTP_STALL_TIMEOUT"); ok {
 		return d
 	}
-	if _, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
-		return httpTimeout()
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
+		return d
 	}
 	return defaultStallTimeout
 }
@@ -74,7 +74,11 @@ func StallTimeout() time.Duration {
 // threshold cannot produce a ceiling that fires first and hides it.
 func TransferCeiling() time.Duration {
 	ceiling := defaultTransferCeiling
-	if floor := 4 * StallTimeout(); floor > ceiling {
+	floor := time.Duration(math.MaxInt64)
+	if stall := StallTimeout(); stall <= floor/4 {
+		floor = 4 * stall
+	}
+	if floor > ceiling {
 		ceiling = floor
 	}
 	return ceiling
@@ -83,7 +87,17 @@ func TransferCeiling() time.Duration {
 // maxTimeoutSeconds is the largest whole number of seconds that fits in a
 // time.Duration. A larger plain-seconds value would overflow and wrap, so it is
 // treated as invalid.
-const maxTimeoutSeconds = int(math.MaxInt64 / int64(time.Second))
+const maxTimeoutSeconds = int64(math.MaxInt64 / int64(time.Second))
+
+// addDurationSaturating returns a+b for non-negative durations, capped at the
+// largest time.Duration instead of wrapping negative. A timeout configured near
+// that limit must not turn into a deadline that has already passed.
+func addDurationSaturating(a, b time.Duration) time.Duration {
+	if a > time.Duration(math.MaxInt64)-b {
+		return time.Duration(math.MaxInt64)
+	}
+	return a + b
+}
 
 // durationFromEnv parses a duration env var, accepting either a Go duration
 // string ("45s", "2m") or a plain integer number of seconds ("45"), matching
@@ -97,7 +111,7 @@ func durationFromEnv(name string) (time.Duration, bool) {
 	if d, err := time.ParseDuration(v); err == nil && d > 0 {
 		return d, true
 	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 && secs <= maxTimeoutSeconds {
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil && secs > 0 && secs <= maxTimeoutSeconds {
 		return time.Duration(secs) * time.Second, true
 	}
 	return 0, false
@@ -171,7 +185,7 @@ func StallAwareContext(parent context.Context) (context.Context, context.CancelF
 	if parent == nil {
 		parent = context.Background()
 	}
-	return context.WithTimeout(parent, TransferCeiling()+apiContextGrace)
+	return context.WithTimeout(parent, addDurationSaturating(TransferCeiling(), apiContextGrace))
 }
 
 // stallGuardTransport wraps every response body in a progress check.

@@ -427,6 +427,9 @@ func TestHTTPTimeout(t *testing.T) {
 		{"negative falls back", "-5", "30s"},
 		// 1e10 seconds does not fit in a time.Duration and used to wrap negative.
 		{"overflowing seconds fall back", "10000000000", "30s"},
+		// The largest whole number of seconds a time.Duration can hold, and one past it.
+		{"max seconds accepted", "9223372036", "2562047h47m16s"},
+		{"one past max seconds falls back", "9223372037", "30s"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
