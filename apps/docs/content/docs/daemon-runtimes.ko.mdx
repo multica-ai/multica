@@ -223,7 +223,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 | 데이터 | 위치 | 보존 |
 |---|---|---|
-| Codex 세션 기록(에이전트와 태스크마다 하나) | Codex 홈(기본값 `~/.codex`)의 `multica-sessions/` | 14일 동안 쓰지 않으면 삭제. 이후 해당 태스크의 실행은 이전 Codex 세션을 이어 가지 못함 |
+| Codex 세션 기록(에이전트의 댓글 스레드·할당 레인·채팅·문서마다 하나) | Codex 홈(기본값 `~/.codex`)의 `multica-sessions/` | 14일 동안 쓰지 않으면 삭제. 이후 해당 대화의 실행은 이전 Codex 세션을 이어 가지 못함 |
 | Claude Code 고아 프로젝트 기록 | Claude 설정 디렉터리(`$CLAUDE_CONFIG_DIR` 또는 `~/.claude`)의 `projects/` | 이 데몬의 워크스페이스 루트와 정확히 일치하고 대응하는 작업 디렉터리가 사라진 항목만 14일 미사용 후 삭제(`MULTICA_GC_CLAUDE_SESSION_TTL`, `0`이면 보존) |
 | Hermes 세션 기록 | Multica 설정 디렉터리(기본값 `~/.multica`, 이름 있는 프로필은 `~/.multica/profiles/<name>`)의 `hermes-sessions/` | 14일 동안 쓰지 않으면 삭제 |
 | Hermes 메모리(에이전트마다 하나) | 같은 디렉터리의 `hermes-state/` | 90일 동안 쓰지 않으면 삭제 |

@@ -223,7 +223,7 @@ Repositories can also declare gitignored dependency directories in `.multica/wor
 
 | Data | Location | Retention |
 |---|---|---|
-| Codex session records (one per agent per issue) | `multica-sessions/` in the Codex home (default `~/.codex`) | Removed after 14 days unused; later runs on that issue can no longer resume the earlier Codex session |
+| Codex session records (one per agent per thread, assignment lane, chat, or doc) | `multica-sessions/` in the Codex home (default `~/.codex`) | Removed after 14 days unused; later runs in that conversation can no longer resume the earlier Codex session |
 | Claude Code orphan project transcripts | `projects/` in the Claude config directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`) | Entries strictly matching this daemon's workspaces root whose task directory no longer exists are removed after 14 days unused (`MULTICA_GC_CLAUDE_SESSION_TTL`; `0` keeps them) |
 | Hermes session records | `hermes-sessions/` in the Multica config directory (default `~/.multica`; `~/.multica/profiles/<name>` for a named profile) | Removed after 14 days unused |
 | Hermes memory (one per agent) | `hermes-state/` in the same directory | Removed after 90 days unused |

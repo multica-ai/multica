@@ -224,7 +224,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 | 資料 | 位置 | 保留 |
 |---|---|---|
-| Codex 會話記錄（每個 AI 代理、每個任務一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後這個任務的執行無法續接原來的 Codex 會話 |
+| Codex 會話記錄（每個 AI 代理的每個評論討論串、任務指派通道、聊天或文件各一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後該對話的執行無法續接原來的 Codex 會話 |
 | Claude Code 孤立專案記錄 | Claude 設定目錄（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`）下的 `projects/` | 僅比對目前守護程序工作區根目錄且對應任務目錄已不存在的記錄，14 天未使用後刪除（`MULTICA_GC_CLAUDE_SESSION_TTL`；`0` 表示保留） |
 | Hermes 會話記錄 | Multica 配置目錄（預設 `~/.multica`，命名 profile 為 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用後刪除 |
 | Hermes 記憶（每個 AI 代理一份） | 同一目錄下的 `hermes-state/` | 90 天未使用後刪除 |
