@@ -20,11 +20,16 @@ export type IssueSurfaceMutationOptions = {
 export interface IssueSurfaceActions {
   isPending: boolean;
   createIssue: (defaults?: IssueCreateDefaults) => void;
+  /**
+   * Resolves once the write is saved and rejects when it fails, so a caller
+   * can act on the outcome after its own view is gone. `options` callbacks
+   * stay observer-scoped and are skipped once the calling view unmounts.
+   */
   updateIssue: (
     issueId: string,
     updates: Partial<UpdateIssueRequest>,
     options?: IssueSurfaceMutationOptions,
-  ) => void;
+  ) => Promise<void>;
   moveIssue: (
     issueId: string,
     updates: Partial<UpdateIssueRequest>,

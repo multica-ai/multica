@@ -26,6 +26,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronLeft,
+  CircleCheck,
   FileQuestion,
   Loader2,
   Lock,
@@ -73,6 +74,7 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
+import { noteInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
@@ -924,7 +926,17 @@ export interface IssueDetailInboxHost {
    * so shortcuts needing a scope choice (`⇧E`) can open the header's unified
    * `⋯` menu, and `guest` so guests' standalone menu owns `⇧E`.
    */
-  bar: (controls?: { openMoreMenu?: () => void; guest?: boolean }) => ReactNode;
+  bar: (controls?: {
+    openMoreMenu?: () => void;
+    guest?: boolean;
+    /**
+     * Sets the issue done. Resolves once that is saved and rejects when the
+     * write fails, so the bar can archive the notification even when the user
+     * has opened another one meanwhile. Left out where the issue cannot be
+     * marked done.
+     */
+    markDone?: () => Promise<void>;
+  }) => ReactNode;
   /** Notification items prepended to the header's unified `⋯` menu. */
   menuItems?: () => ReactNode;
   /** Standalone notification `⋯` menu for guests (who have no issue menu). */
@@ -3943,7 +3955,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // title is right below it; identifier and title on the page.
   const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
-  const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
+  // Done and archive in the Inbox bar: the bar archives the notification and
+  // moves on once this is saved, so it follows the write's own promise. A
+  // per-call success callback is dropped when the user opens another
+  // notification before the write comes back, which would leave the issue
+  // done with its notification still in the Inbox.
+  const markDone =
+    guest || issueBehavesAsAny(issue, ["done", "closed"])
+      ? undefined
+      : () => {
+          noteInboxBarAction(id, { type: "status", status: "done" });
+          return handleUpdateField({ status: "done" });
+        };
+  const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest, markDone });
+  // The issue page's own Mark as done: a checkmark that sets the issue done in
+  // one click. The Inbox page has its own button, which archives the
+  // notification as well, so this one is left out there.
+  const showMarkDone = !inbox && !guest && !issueBehavesAsAny(issue, ["done", "closed"]);
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -4052,6 +4080,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 {inboxBar}
               </div>
+            )}
+            {showMarkDone && (
+              <IconButton
+                label={t(($) => $.detail.mark_done_tooltip)}
+                tooltipSide="bottom"
+                className="text-muted-foreground"
+                onClick={() => handleUpdateField({ status: "done" })}
+              >
+                <CircleCheck />
+              </IconButton>
             )}
             {inbox && (
               <IconButton

@@ -1112,6 +1112,7 @@ export function InboxPage() {
           isSnoozedView={isSnoozedView}
           onOpenMoreMenu={controls?.openMoreMenu}
           registerUnsubscribeShortcut={!controls?.guest}
+          onMarkDone={controls?.markDone}
         />
       ),
     menuItems: () => (

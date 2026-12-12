@@ -86,7 +86,7 @@ export function useIssueSurfaceActions({
       issueId: string,
       updates: Partial<UpdateIssueRequest>,
       options?: IssueSurfaceMutationOptions,
-    ) => {
+    ): Promise<void> => {
       const undoSnapshot = captureSingleIssueUndoSnapshot(
         qc,
         wsId,
@@ -99,7 +99,7 @@ export function useIssueSurfaceActions({
 
       // Keep UI callbacks observer-scoped; undo registration and error feedback
       // attach to the request promise so they survive caller unmount.
-      void updateIssueMutation
+      const saved = updateIssueMutation
         .mutateAsync(
           { id: issueId, ...updates },
           {
@@ -130,8 +130,13 @@ export function useIssueSurfaceActions({
                   : (options?.errorMessage ??
                       t(($) => $.detail.toast_move_issue_failed)),
             );
+            // The caller decides what a failed write means; hand it the reason.
+            throw err;
           },
         );
+      // Callers that ignore the outcome must not raise an unhandled rejection.
+      void saved.catch(() => {});
+      return saved;
     },
     [qc, t, tIssues, undoMessageForKind, updateIssueMutation, wsId],
   );

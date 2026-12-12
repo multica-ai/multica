@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, Archive } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -18,7 +18,7 @@ import type { InboxItem } from "@multica/core/types";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxOpenBar } from "../../inbox/components/inbox-bar";
+import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxDoneAndArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { inboxRowHref } from "../../inbox/components/inbox-display";
 import { InboxKeptActions, InboxNextButton, useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
 import {
@@ -66,17 +66,28 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = item ? undefined : findSnoozedInboxIssue(snoozedList, issueId);
 
-  const archiveItem = () => {
-    if (!item) return;
-    archiveWithUndo(item.id, issueId);
-    leave(issueId, next, {
+  // Archiving and leaving are separate steps: Done and archive archives the
+  // notification whenever the status is saved, but only moves on while the
+  // user is still reading it.
+  const archiveNotification = (target: InboxItem) => {
+    archiveWithUndo(target.id, issueId);
+  };
+
+  const leaveNotification = (target: InboxItem, nextRow: InboxItem | null) => {
+    leave(issueId, nextRow, {
       kind: "archived",
-      itemId: item.id,
+      itemId: target.id,
       key: issueId,
-      label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      label: clearedLabelForItem(target),
+      href: inboxRowHref(p, target),
       clearedAt: Date.now(),
     });
+  };
+
+  const archiveItem = () => {
+    if (!item) return;
+    archiveNotification(item);
+    leaveNotification(item, next);
   };
 
   const unsubscribeItem = (scope: InboxUnsubscribeScope) => {
@@ -173,6 +184,8 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
     snooze,
     unsnooze,
     archiveItem,
+    archiveNotification,
+    leaveNotification,
     unsubscribeItem,
     snoozeItem,
     moveOn,
@@ -195,6 +208,7 @@ export function IssueInboxBar({
   isSnoozedView = false,
   onOpenMoreMenu,
   registerUnsubscribeShortcut = true,
+  onMarkDone,
 }: {
   issueId: string;
   movingOn?: boolean;
@@ -204,6 +218,11 @@ export function IssueInboxBar({
   onOpenMoreMenu?: () => void;
   /** Disabled for guests, whose standalone `InboxMoreMenu` owns `⇧E`. */
   registerUnsubscribeShortcut?: boolean;
+  /**
+   * Sets the issue done. Resolves once that is saved and rejects when the
+   * write fails. Left out where the issue cannot be marked done.
+   */
+  onMarkDone?: () => Promise<void>;
 }) {
   const { t } = useT("inbox");
   const {
@@ -216,6 +235,8 @@ export function IssueInboxBar({
     snooze,
     unsnooze,
     archiveItem,
+    archiveNotification,
+    leaveNotification,
     unsubscribeItem,
     snoozeItem,
     moveOn,
@@ -245,6 +266,52 @@ export function IssueInboxBar({
     onUnsubscribe: unsubscribeItem,
     onAskScope: () => onOpenMoreMenu?.(),
   });
+
+  // Done archives the issue's notifications on the server; archiving here as
+  // well confirms it with an undo, which restores the notification and leaves
+  // the issue done. Until the status is saved the row stays, so a write that
+  // fails leaves it as it was.
+  //
+  // The archive follows the status write's own promise rather than a callback
+  // on the write: React Query drops per-call callbacks once this header
+  // unmounts, which happens the moment the user opens another notification,
+  // and a dropped callback would leave the issue done with its notification
+  // still in the Inbox. Moving on is the user's own doing, so it happens only
+  // while they are still reading the notification they marked done.
+  const shownRef = useRef<{ issueId: string; movingOn: boolean } | null>(null);
+  useLayoutEffect(() => {
+    shownRef.current = { issueId, movingOn };
+    return () => {
+      shownRef.current = null;
+    };
+  });
+  const savingDoneRef = useRef<Set<string>>(new Set());
+
+  const markDone = () => {
+    if (!item || !onMarkDone) return;
+    // One write per notification: a second click while the first is in flight
+    // would archive the row twice.
+    if (savingDoneRef.current.has(issueId)) return;
+    savingDoneRef.current.add(issueId);
+    const savedItem = item;
+    const savedNext = next;
+    const savedIssueId = issueId;
+    onMarkDone().then(
+      () => {
+        savingDoneRef.current.delete(savedIssueId);
+        archiveNotification(savedItem);
+        const shown = shownRef.current;
+        if (shown && shown.issueId === savedIssueId && !shown.movingOn) {
+          leaveNotification(savedItem, savedNext);
+        }
+      },
+      () => {
+        // Nothing was saved, so the notification stays where it is and the
+        // user can try again.
+        savingDoneRef.current.delete(savedIssueId);
+      },
+    );
+  };
 
   if (!item) {
     if (snoozed) {
@@ -286,6 +353,7 @@ export function IssueInboxBar({
 
   return (
     <InboxOpenBar>
+      {onMarkDone && <InboxDoneAndArchiveButton onClick={markDone} />}
       <InboxSnoozeMenu
         open={snoozeOpen}
         onOpenChange={setSnoozeOpen}

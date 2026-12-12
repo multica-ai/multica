@@ -184,6 +184,43 @@ describe("useIssueActions", () => {
     );
   });
 
+  // The promise carries the write's own outcome, so a caller can act on it
+  // after the view that started the write is gone.
+  it("hands back the write's outcome: resolved once saved, rejected when it fails", async () => {
+    const { result } = renderHook(() => useIssueActions(mockIssue), { wrapper });
+
+    let saved!: Promise<void>;
+    act(() => {
+      saved = result.current.updateField({ status: "done" });
+    });
+    await act(async () => {
+      await expect(saved).resolves.toBeUndefined();
+    });
+
+    const error = new Error("The issue could not be saved");
+    mockUpdateMutateAsync.mockRejectedValueOnce(error);
+    let failed!: Promise<void>;
+    act(() => {
+      failed = result.current.updateField({ status: "in_progress" });
+    });
+    await act(async () => {
+      await expect(failed).rejects.toBe(error);
+    });
+    expect(toast.error).toHaveBeenCalledWith(error.message);
+  });
+
+  it("hands back a rejection, and writes nothing, when the update needs confirmation", async () => {
+    const { result } = renderHook(() => useIssueActions(mockIssue), { wrapper });
+
+    let outcome!: Promise<void>;
+    act(() => {
+      outcome = result.current.updateField({ assignee_type: "agent", assignee_id: "agent-1" });
+    });
+    expect(mockOpenModal).toHaveBeenCalledWith("issue-run-confirm", expect.anything());
+    expect(mockUpdateMutateAsync).not.toHaveBeenCalled();
+    await expect(outcome).rejects.toThrow(/confirmation/);
+  });
+
   it("assigning an agent routes through the run-confirm modal instead of mutating directly", () => {
     const { result } = renderHook(() => useIssueActions(mockIssue), { wrapper });
 

@@ -44,6 +44,9 @@
     "delete": "Supprimer",
     "unsubscribe_archive": "Se désabonner et archiver"
   },
+  "bar": {
+    "done_and_archive": "Terminer et archiver"
+  },
   "list": {
     "loading_selection": "Chargement de la notification…",
     "empty": "Aucune notification",

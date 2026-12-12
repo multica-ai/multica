@@ -44,6 +44,9 @@
     "delete": "Delete",
     "unsubscribe_archive": "Unsubscribe & archive"
   },
+  "bar": {
+    "done_and_archive": "Done and archive"
+  },
   "list": {
     "loading_selection": "Loading notification...",
     "empty": "No notifications",

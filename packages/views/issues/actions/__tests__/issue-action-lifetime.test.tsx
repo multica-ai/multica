@@ -44,7 +44,7 @@ const issue = {
   parent_issue_id: null, project_id: null, description: null, revision: 1,
 } as Issue;
 
-type Save = (updates: Partial<UpdateIssueRequest>, options?: IssueSurfaceMutationOptions) => void;
+type Save = (updates: Partial<UpdateIssueRequest>, options?: IssueSurfaceMutationOptions) => Promise<void>;
 const sources: { name: string; useSave: () => Save }[] = [
   { name: "detail action", useSave: function useDetailSave() { return useIssueActions(issue).updateField; } },
   { name: "surface action", useSave: function useSurfaceSave() {
@@ -88,7 +88,7 @@ for (const source of sources) {
       let page = "issue";
       const callbacks = { onSuccess: vi.fn(() => { page = "next issue"; }), onError: vi.fn(), onSettled: vi.fn() };
       const hook = setup();
-      act(() => hook.result.current({ priority: "high" }, callbacks));
+      act(() => { hook.result.current({ priority: "high" }, callbacks); });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledWith(issue.id, { priority: "high" }));
       expect(callbacks.onSuccess).not.toHaveBeenCalled();
       hook.unmount();
@@ -107,7 +107,7 @@ for (const source of sources) {
       updateIssue.mockReturnValueOnce(request.promise);
       const callbacks = { onSuccess: vi.fn(), onError: vi.fn(), onSettled: vi.fn() };
       const hook = setup();
-      act(() => hook.result.current({ priority: "high" }, callbacks));
+      act(() => { hook.result.current({ priority: "high" }, callbacks); });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
       hook.unmount();
       const error = new Error("The issue could not be saved");
@@ -125,9 +125,9 @@ for (const source of sources) {
       const firstCallbacks = { onError: vi.fn(), onSettled: vi.fn() };
       const secondCallbacks = { onSuccess: vi.fn(), onSettled: vi.fn() };
       const hook = setup();
-      act(() => hook.result.current({ priority: "high" }, firstCallbacks));
+      act(() => { hook.result.current({ priority: "high" }, firstCallbacks); });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
-      act(() => hook.result.current({ priority: "low" }, secondCallbacks));
+      act(() => { hook.result.current({ priority: "low" }, secondCallbacks); });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
       const saved = { ...issue, priority: "low" as const, revision: 2 };
       await act(async () => second.resolve(saved));
@@ -150,13 +150,15 @@ for (const source of sources) {
       });
       const oldEditor = setup();
       const saveFromOldEditor = oldEditor.result.current;
-      act(() => saveFromOldEditor({ description: "D1" }, {
-        onSuccess: () => saveFromOldEditor({ description: "D2", description_base: "D1" }),
-      }));
+      act(() => {
+        saveFromOldEditor({ description: "D1" }, {
+          onSuccess: () => saveFromOldEditor({ description: "D2", description_base: "D1" }),
+        });
+      });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
       oldEditor.unmount();
       const newEditor = setup(oldEditor.qc);
-      act(() => newEditor.result.current({ description: "D3" }));
+      act(() => { newEditor.result.current({ description: "D3" }); });
       await waitFor(() => expect(persisted).toBe("D3"));
       await act(async () => first.resolve({ ...issue, description: "D1", revision: 2 }));
       expect(updateIssue).toHaveBeenCalledTimes(2);
@@ -169,19 +171,51 @@ for (const source of sources) {
       updateIssue.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
       let conflictDraft: string | null = null;
       const hook = setup();
-      act(() => hook.result.current({ title: "First edit" }, {
-        onSuccess: () => { conflictDraft = null; },
-      }));
+      act(() => {
+        hook.result.current({ title: "First edit" }, {
+          onSuccess: () => { conflictDraft = null; },
+        });
+      });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
-      act(() => hook.result.current({ title: "Newer edit" }, {
-        onError: () => { conflictDraft = "Newer edit"; },
-      }));
+      act(() => {
+        hook.result.current({ title: "Newer edit" }, {
+          onError: () => { conflictDraft = "Newer edit"; },
+        });
+      });
       await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
       await act(async () => second.reject(new ApiError("Title changed", 409, "Conflict", { code: "revision_conflict" })));
       await waitFor(() => expect(conflictDraft).toBe("Newer edit"));
       await act(async () => first.resolve({ ...issue, title: "First edit", revision: 2 }));
       expect(conflictDraft).toBe("Newer edit");
       expect(toast.error).toHaveBeenCalledTimes(1);
+    });
+
+    // The returned promise carries the outcome of the write itself, which
+    // outlives the view that started it: a caller that archives or navigates
+    // on a saved write can still do so after the user has moved on.
+    it("resolves the returned promise when the save lands after the initiating view is gone", async () => {
+      const request = deferred<Issue>();
+      updateIssue.mockReturnValueOnce(request.promise);
+      const hook = setup();
+      let outcome!: Promise<void>;
+      act(() => { outcome = hook.result.current({ priority: "high" }); });
+      await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
+      hook.unmount();
+      await act(async () => request.resolve({ ...issue, priority: "high" as const, revision: 2 }));
+      await expect(outcome).resolves.toBeUndefined();
+    });
+
+    it("rejects the returned promise when the save fails after the initiating view is gone", async () => {
+      const request = deferred<Issue>();
+      updateIssue.mockReturnValueOnce(request.promise);
+      const hook = setup();
+      let outcome!: Promise<void>;
+      act(() => { outcome = hook.result.current({ priority: "high" }); });
+      await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(1));
+      hook.unmount();
+      const error = new Error("The issue could not be saved");
+      await act(async () => request.reject(error));
+      await expect(outcome).rejects.toBe(error);
     });
   });
 }

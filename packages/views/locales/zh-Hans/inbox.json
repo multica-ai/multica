@@ -42,6 +42,9 @@
     "delete": "删除",
     "unsubscribe_archive": "取消订阅并归档"
   },
+  "bar": {
+    "done_and_archive": "完成并归档"
+  },
   "list": {
     "loading_selection": "正在加载通知...",
     "empty": "暂无通知",

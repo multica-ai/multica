@@ -29,10 +29,15 @@ import type { IssueSurfaceMutationOptions } from "../surface/actions-context";
 
 export interface UseIssueActionsResult {
   isPinned: boolean;
+  /**
+   * Resolves once the write is saved and rejects when it fails, so a caller
+   * can act on the outcome after its own view is gone. `options` callbacks
+   * stay observer-scoped and are skipped once the calling view unmounts.
+   */
   updateField: (
     updates: Partial<UpdateIssueRequest>,
     options?: IssueSurfaceMutationOptions,
-  ) => void;
+  ) => Promise<void>;
   openInNewTab: () => void;
   openInDesktop?: () => void;
   openInNewWindow?: () => void;
@@ -93,8 +98,8 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     (
       updates: Partial<UpdateIssueRequest>,
       options?: IssueSurfaceMutationOptions,
-    ) => {
-      if (!issueId) return;
+    ): Promise<void> => {
+      if (!issueId) return Promise.resolve();
       // The two writes that can hand work to an agent — giving it an owner, and
       // promoting it out of the parking lot — confirm first, through the shared
       // gate every single-issue entry point routes on (runConfirmIntent). The
@@ -107,10 +112,16 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
       const intent = issue && runConfirmIntent(issue, updates, { entryOf });
       if (intent) {
         openModal("issue-run-confirm", intent);
-        return;
+        // The modal applies the change itself, so nothing is saved from here:
+        // a caller that acts on a saved write must not.
+        const unconfirmed = Promise.reject(
+          new Error("The issue update is waiting for confirmation"),
+        );
+        void unconfirmed.catch(() => {});
+        return unconfirmed;
       }
       if (surfaceActions) {
-        surfaceActions.updateIssue(issueId, updates, {
+        return surfaceActions.updateIssue(issueId, updates, {
           errorMessage: t(($) => $.detail.update_failed),
           ...options,
         });
@@ -144,7 +155,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
 
         // Keep UI callbacks observer-scoped; undo registration and error feedback
         // attach to the request promise so they survive caller unmount.
-        void updateIssue
+        const saved = updateIssue
           .mutateAsync(
             { id: issueId, ...updates },
             {
@@ -174,8 +185,13 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
                     ? err.message
                     : t(($) => $.detail.update_failed),
               );
+              // The caller decides what a failed write means; hand it the reason.
+              throw err;
             },
           );
+        // Callers that ignore the outcome must not raise an unhandled rejection.
+        void saved.catch(() => {});
+        return saved;
       }
     },
     [issue, issueId, entryOf, surfaceActions, updateIssue, openModal, qc, wsId, t],

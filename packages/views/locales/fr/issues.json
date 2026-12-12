@@ -613,6 +613,7 @@
     "change_subscribers_placeholder": "Modifier les abonnés...",
     "members_group": "Membres",
     "agents_group": "Agents",
+    "mark_done_tooltip": "Marquer comme terminé",
     "archive_tooltip": "Archiver",
     "quick_jump_label": "Navigation rapide",
     "description_nav_label": "Description de la tâche",

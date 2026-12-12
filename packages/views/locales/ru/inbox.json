@@ -48,6 +48,9 @@
     "delete": "Удалить",
     "unsubscribe_archive": "Отписаться и архивировать"
   },
+  "bar": {
+    "done_and_archive": "Завершить и архивировать"
+  },
   "list": {
     "loading_selection": "Загрузка уведомления…",
     "empty": "Нет уведомлений",

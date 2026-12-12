@@ -627,6 +627,7 @@
     "change_subscribers_placeholder": "Изменить подписчиков...",
     "members_group": "Участники",
     "agents_group": "Агенты",
+    "mark_done_tooltip": "Отметить как готово",
     "archive_tooltip": "Архивировать",
     "quick_jump_label": "Быстрая навигация",
     "description_nav_label": "Описание задачи",

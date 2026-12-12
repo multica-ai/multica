@@ -1596,6 +1596,29 @@ describe("IssueDetail (shared)", () => {
       .toHaveTextContent(`${mockIssue.identifier} ${mockIssue.title}`);
   });
 
+  describe("Mark as done", () => {
+    it("sets the issue done from the issue page's header checkmark", async () => {
+      const { container } = renderIssueDetail();
+
+      const checkmark = await screen.findByRole("button", { name: enIssues.detail.mark_done_tooltip });
+      expect(checkmark.closest("header")).toBe(container.querySelector("header"));
+      fireEvent.click(checkmark);
+
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledWith(
+        "issue-1",
+        expect.objectContaining({ status: "done" }),
+      ));
+    });
+
+    it("leaves the checkmark out once the issue is done or cancelled", async () => {
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, status: "cancelled" });
+      renderIssueDetail();
+
+      await screen.findByRole("button", { name: enCommon.more_actions });
+      expect(screen.queryByRole("button", { name: enIssues.detail.mark_done_tooltip })).not.toBeInTheDocument();
+    });
+  });
+
   describe("Inbox bar", () => {
     const inboxItem: InboxItem = {
       id: "n-1",

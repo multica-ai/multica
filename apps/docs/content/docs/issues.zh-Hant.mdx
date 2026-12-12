@@ -96,6 +96,8 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 
 成員和 AI 代理可以直接修改狀態。專案使用[工作流](/workflows)時，只能選擇這個工作流中的步驟。進入設有交接的步驟，還會更換負責人，並可能請 AI 代理開始工作。
 
+任務頁頭的對勾**標記為已完成**一鍵把任務設為 `done`，任務尚未完成或取消時才會出現。在[收件箱](/inbox)裡，頁頭提供的是**完成並歸檔**，還會歸檔這條通知。
+
 AI 代理會隨工作進展更新任務狀態：預設開始工作時改為 `in_progress`，交付後改為 `in_review`；專案使用工作流時，按其中的步驟和交接說明推進。
 
 <Callout type="info">
