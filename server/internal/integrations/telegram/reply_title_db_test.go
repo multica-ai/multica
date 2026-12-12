@@ -37,10 +37,10 @@ func (titleTestIssues) PublishAttachmentsChanged(context.Context, db.Issue, pgty
 
 type titleTestTasks struct{}
 
-func (titleTestTasks) EnqueueChannelChatTask(context.Context, db.ChatSession, pgtype.UUID, bool, int64, pgtype.UUID, int64) (db.AgentTaskQueue, error) {
+func (titleTestTasks) EnqueueChannelChatTask(context.Context, db.ChatSession, pgtype.UUID, bool, int64, pgtype.UUID, int64, service.ChatTaskEnqueueOptions) (db.AgentTaskQueue, error) {
 	return db.AgentTaskQueue{}, nil
 }
-func (titleTestTasks) PrepareChatTaskEnqueue(context.Context, pgtype.UUID, pgtype.UUID) (service.PreparedChatTaskEnqueue, error) {
+func (titleTestTasks) PrepareChatTaskEnqueue(context.Context, pgtype.UUID, pgtype.UUID, service.ChatTaskEnqueueOptions) (service.PreparedChatTaskEnqueue, error) {
 	return service.PreparedChatTaskEnqueue{}, nil
 }
 func (titleTestTasks) EnqueuePreparedChannelChatTaskInTx(context.Context, pgx.Tx, db.ChatSession, pgtype.UUID, bool, int64, service.PreparedChatTaskEnqueue) (db.AgentTaskQueue, error) {
