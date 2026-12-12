@@ -175,6 +175,11 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	// for Result.Output while retaining the full text for error detection.
 	var deliverable acpDeliverableTracker
 	var streamingCurrentTurn atomic.Bool
+	// drainingSubagents is set once the turn has answered and the run is only
+	// waiting for the background subagents it spawned.
+	var drainingSubagents atomic.Bool
+	subagents := newTraecliSubagents()
+	subagents.emit = msgStream.send
 
 	promptDone := make(chan hermesPromptResult, 1)
 	activity := make(chan struct{}, 1)
@@ -185,7 +190,13 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		pending:      make(map[int]*pendingRPC),
 		pendingTools: make(map[string]*pendingToolCall),
 		acceptNotification: func(string) bool {
-			return streamingCurrentTurn.Load()
+			return streamingCurrentTurn.Load() || drainingSubagents.Load()
+		},
+		onNotification: func(method string, params json.RawMessage) {
+			if method != "session/update" || !(streamingCurrentTurn.Load() || drainingSubagents.Load()) {
+				return
+			}
+			subagents.observe(params)
 		},
 		onActivity: func() {
 			select {
@@ -194,11 +205,20 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			}
 		},
 		onMessage: func(msg Message) {
-			if !streamingCurrentTurn.Load() {
-				return
-			}
 			if msg.Type == MessageToolUse {
 				msg.Tool = kimiToolNameFromTitle(msg.Tool)
+			}
+			if !streamingCurrentTurn.Load() {
+				// After the turn only a background subagent's own tool calls
+				// still belong in the transcript. The agent's own output from
+				// here on is a follow-up to a completion notice, not the
+				// deliverable of the turn that was prompted.
+				_, class, isSubagentCall := traecliSubagentCallID(msg.CallID)
+				if !drainingSubagents.Load() || !isSubagentCall || class != "exec" {
+					return
+				}
+				msgStream.send(msg)
+				return
 			}
 			deliverable.observe(msg)
 			msgStream.send(msg)
@@ -415,6 +435,23 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			default:
 			}
 			waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, traecliReaderDrainGrace)
+
+			// A background subagent outlives the turn that spawned it, and the
+			// teardown below ends it along with the runtime. Keep both alive
+			// until every subagent reports its terminal lifecycle call.
+			if finalStatus == "completed" {
+				streamingCurrentTurn.Store(false)
+				drainingSubagents.Store(true)
+				subagentWaitLimit := opts.Timeout
+				if subagentWaitLimit <= 0 {
+					subagentWaitLimit = traecliSubagentMaxWait
+				}
+				if left := subagents.wait(runCtx, readerDone, subagentWaitLimit); left > 0 {
+					b.cfg.Logger.Warn("traecli stopped waiting for background subagents before they finished",
+						"unfinished", left, "wait_limit", subagentWaitLimit.String())
+				}
+				drainingSubagents.Store(false)
+			}
 		}
 
 		duration := time.Since(startTime)
@@ -489,7 +526,7 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 	}()
 
-	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+	return &Session{Messages: msgStream.ch, Result: resCh, ToolActivity: subagents.Activity}, nil
 }
 
 // The ACP reader owns this state. Observe frames before the lossy display stream,
