@@ -136,6 +136,16 @@ describe("keyboard shortcut definitions", () => {
     }
   });
 
+  it("binds Jump to top to the bare T key", () => {
+    const top = SHORTCUT_ACTION_BY_ID.jumpToIssueTop.defaultShortcut!;
+    expect(top).toEqual(createShortcutChord("T"));
+    expect(shortcutMatchesEvent(top, keyEvent("t"), "macos")).toBe(true);
+    // Shift+T is another chord, and G then T still goes to Issues.
+    expect(shortcutMatchesEvent(top, keyEvent("T", { shiftKey: true }), "macos")).toBe(false);
+    expect(shortcutMatchesEvent(top, keyEvent("t", { metaKey: true }), "macos")).toBe(false);
+    expect(SHORTCUT_ACTION_BY_ID.jumpToIssueTop.allowInEditable).toBe(false);
+  });
+
   it("keeps the plain inbox archive key out of editable controls", () => {
     expect(SHORTCUT_ACTION_BY_ID.archiveInboxItem.allowInEditable).toBe(false);
   });
