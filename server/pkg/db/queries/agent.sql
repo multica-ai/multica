@@ -3137,3 +3137,11 @@ SET status = 'cancelled',
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
 RETURNING *;
+
+-- name: ListTimelineAgentNames :many
+-- Display names for agent-authored timeline rows. The ids come from an issue
+-- the caller may read, so this reveals only who wrote what is already visible,
+-- never an agent's settings. Archived agents keep their name.
+SELECT id, name, avatar_url FROM agent
+WHERE workspace_id = @workspace_id
+  AND id = ANY(@ids::uuid[]);
