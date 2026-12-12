@@ -34,6 +34,28 @@ describe("landing locale paths", () => {
     });
   });
 
+  it.each(["/", "/about", "/changelog", "/contact-sales", "/download", "/licensing", "/privacy", "/terms"])(
+    "serves %s in Brazilian Portuguese",
+    (path) => {
+      const localized = path === "/" ? "/pt-br" : `/pt-br${path}`;
+      expect(splitLandingLocale(localized)).toEqual({ locale: "pt-BR", path });
+      expect(stripLandingLocale(localized)).toBe(path);
+      expect(localizeHref("pt-BR", `${path}?source=site#section`)).toBe(`${localized}?source=site#section`);
+      expect(localizeHref("ja", localized)).toBe(localized);
+      expect(landingAlternates(path)["pt-BR"]).toBe(localized);
+    },
+  );
+
+  it.each(["/blog", "/homepage", "/product/agents", "/usecases", "/usecases/auto-data-analysis"])(
+    "excludes %s from Brazilian Portuguese URLs",
+    (path) => {
+      expect(splitLandingLocale(`/pt-br${path}`)).toBeNull();
+      expect(localizeHref("pt-BR", path)).toBe(path);
+      expect(landingAlternates(path)).not.toHaveProperty("pt-BR");
+      expect(landingPathLocale("pt-BR", path)).toBe("en");
+    },
+  );
+
   it("leaves app and unprefixed URLs alone", () => {
     expect(splitLandingLocale("/download")).toBeNull();
     expect(splitLandingLocale("/zh/issues")).toBeNull();
@@ -46,6 +68,7 @@ describe("landing locale paths", () => {
     expect(landingPathLocale("zh-Hant")).toBe("zh-Hans");
     expect(landingPathLocale("fr")).toBe("en");
     expect(landingPathLocale("ja")).toBe("ja");
+    expect(landingPathLocale("pt-BR")).toBe("pt-BR");
   });
 
   it("prefixes marketing links only", () => {
@@ -66,6 +89,7 @@ describe("landing locale paths", () => {
       "zh-Hans": "https://www.multica.ai/zh",
       ko: "https://www.multica.ai/ko",
       ja: "https://www.multica.ai/ja",
+      "pt-BR": "https://www.multica.ai/pt-br",
       "x-default": "https://www.multica.ai/",
     });
     expect(landingAlternates("/download")).toMatchObject({ "zh-Hans": "/zh/download", "x-default": "/download" });

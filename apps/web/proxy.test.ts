@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import * as requestHeaders from "next/headers";
 import { NextRequest, type NextFetchEvent } from "next/server";
+import TermsPage, { generateMetadata as generateTermsMetadata } from "./app/(landing)/terms/page";
 import { MULTICA_LOCALE_HEADER } from "./lib/locale-routing";
 import { config, proxy } from "./proxy";
+
+vi.mock("next/headers", { spy: true });
+vi.mock("./features/landing/site/site-header", () => ({ SiteHeader: () => null }));
+vi.mock("./features/landing/site/site-footer", () => ({ SiteFooter: () => null }));
 
 function makeRequest(
   path: string,
@@ -335,8 +342,44 @@ describe("proxy marketing-site language URLs", () => {
     ["/", { "multica-locale": "zh-Hans" }, "/zh"],
     ["/download?started=mac", { "multica-locale": "ko" }, "/ko/download?started=mac"],
     ["/about", { "multica-locale": "zh-Hant" }, "/zh/about"],
+    ["/changelog?ref=footer", { "multica-locale": "pt-BR" }, "/pt-br/changelog?ref=footer"],
   ])("sends %s to the language the visitor picked", (path, cookies, location) => {
     expect(redirectLocation(path, cookies, "www.multica.ai")).toBe(`https://www.multica.ai${location}`);
+  });
+
+  it.each(["/blog", "/product/cloud"])("keeps %s outside the Portuguese URL space", (path) => {
+    const cookies = { "multica-locale": "pt-BR" };
+    const unprefixed = proxy(makeRequest(path, cookies));
+    const prefixed = proxy(makeRequest(`/pt-br${path}`, cookies));
+
+    expect(unprefixed.headers.get("location")).toBeNull();
+    expect(unprefixed.headers.get("x-middleware-rewrite")).toBeNull();
+    expect(localeOf(unprefixed)).toBe("en");
+    expect(prefixed.headers.get("location")).toBeNull();
+    expect(prefixed.headers.get("x-middleware-rewrite")).toBeNull();
+  });
+
+  it("serves /pt-br/terms with Portuguese copy and Open Graph metadata", async () => {
+    const res = proxy(makeRequest("/pt-br/terms", { "multica-locale": "en" }));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("x-middleware-rewrite")).toBe("https://app.multica.test/terms");
+    expect(localeOf(res)).toBe("pt-BR");
+
+    const headers = vi.mocked(requestHeaders.headers).mockResolvedValue(
+      new Headers({ [MULTICA_LOCALE_HEADER]: localeOf(res) ?? "" }),
+    );
+    try {
+      const html = renderToStaticMarkup(await TermsPage());
+      expect(html).toContain("Termos de serviço</h1>");
+      expect(html).toContain("1. Definições</h2>");
+      expect(html).toContain("prevalecerá a versão em inglês");
+      expect(await generateTermsMetadata()).toMatchObject({
+        alternates: { canonical: "/pt-br/terms", languages: { "pt-BR": "/pt-br/terms" } },
+        openGraph: { locale: "pt_BR", url: "/pt-br/terms", title: "Termos de serviço — Multica" },
+      });
+    } finally {
+      headers.mockRestore();
+    }
   });
 
   it("leaves app routes under a language-like slug to the app", () => {
