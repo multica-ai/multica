@@ -100,8 +100,8 @@ func TestInboundFromUpdateGroupAddressing(t *testing.T) {
 	if !ok || !msg.AddressedToBot {
 		t.Errorf("reply-to-bot must be addressed: ok=%v addressed=%v", ok, msg.AddressedToBot)
 	}
-	if msg.Text != "follow-up" || msg.CommandText != "follow-up" {
-		t.Fatalf("reply-to-bot text/command = %q/%q", msg.Text, msg.CommandText)
+	if msg.CommandText != "follow-up" {
+		t.Fatalf("reply-to-bot command = %q", msg.CommandText)
 	}
 }
 

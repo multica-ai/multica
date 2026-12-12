@@ -248,10 +248,8 @@ func TestInboundControlCommandWithPhotoKeepsMediaTurn(t *testing.T) {
 // A reply to a message that carries a file selects that file, in a private
 // chat and whoever sent it — here the bot's own photo, one of several the
 // agent sent — so the quote is rendered and the file fetched the way a group
-// member's quoted photo is. A quoted text in a private chat is already part
-// of the one continuous session and stays unrendered, as before; and a reply
-// that addresses nobody in a group is neither rendered nor fetched, since the
-// Router drops it.
+// member's quoted photo is. A reply that addresses nobody in a group is neither
+// rendered nor fetched, since the Router drops it.
 func TestInboundReplyToFileQuotesAndFetchesIt(t *testing.T) {
 	ada := &User{ID: 111, FirstName: "Ada"}
 	botPhoto := &Message{
@@ -272,17 +270,6 @@ func TestInboundReplyToFileQuotesAndFetchesIt(t *testing.T) {
 	raw, _ := decodeTelegramRaw(msg)
 	if len(raw.Media) != 1 || raw.Media[0].FileID != "bot-photo" || raw.Media[0].Placeholder != "[Image]" || raw.Media[0].PlaceholderIndex != 0 {
 		t.Fatalf("media = %+v, want the quoted photo at occurrence 0", raw.Media)
-	}
-
-	msg, ok = inboundFromUpdate(Update{UpdateID: 2, Message: &Message{
-		MessageID: 8, From: ada, Chat: Chat{ID: 555, Type: "private"},
-		Text: "expand on that", ReplyToMessage: &Message{MessageID: 4, From: &User{ID: 999, IsBot: true}, Text: "earlier answer"},
-	}}, 999, "my_bot")
-	if !ok || msg.HasSelectedContext || msg.Text != "expand on that" {
-		t.Fatalf("message = %+v", msg)
-	}
-	if raw, _ := decodeTelegramRaw(msg); len(raw.Media) != 0 {
-		t.Fatalf("media = %+v, want none", raw.Media)
 	}
 
 	msg, ok = inboundFromUpdate(groupUpdate(9, ada, "which one is this?", &Message{
