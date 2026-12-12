@@ -160,9 +160,9 @@ func (b *recentContextBuffer) evictOldestLocked() {
 // recentEntryFromMessage renders one Telegram message the way a group member
 // saw it: raw text or caption (bot mentions included), a file's placeholder
 // above its caption as in the sender's own turn, or a typed placeholder for
-// anything else without text. Never called for other bots — the polling loop
-// drops those before recording, and the bot's own replies never arrive through
-// getUpdates anyway.
+// anything else without text. Never called for other bots — recordRecent
+// leaves those out, and the bot's own replies never arrive through getUpdates
+// anyway. A message sent as the group or a channel is named after that chat.
 func recentEntryFromMessage(m *Message) recentEntry {
 	text := messageText(m)
 	if media := mediaFromMessage(m); media != nil {
