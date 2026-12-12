@@ -3,9 +3,12 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // insertListTestAutopilot creates a bare autopilot row and registers cleanup.
@@ -290,23 +293,19 @@ func TestListAutopilots_SubscribersMatchDetail(t *testing.T) {
 	}
 }
 
-// hideAutopilotSubscriberTable makes reads of autopilot_subscriber fail for the
-// duration of one test, so the subscriber query's error branch can be exercised
-// while the autopilot query itself still succeeds. A rename isolates the
-// failure to exactly that one query; t.Cleanup restores it. Safe to run
-// alongside the rest of the suite because non-parallel tests in a package run
-// sequentially, and no parallel test in this package touches this table.
-func hideAutopilotSubscriberTable(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `ALTER TABLE autopilot_subscriber RENAME TO autopilot_subscriber_hidden`); err != nil {
-		t.Fatalf("hide autopilot_subscriber: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := testPool.Exec(ctx, `ALTER TABLE autopilot_subscriber_hidden RENAME TO autopilot_subscriber`); err != nil {
-			t.Fatalf("restore autopilot_subscriber: %v", err)
-		}
+// subscriberReadFailureHandler returns a copy of the test handler whose
+// autopilot_subscriber reads fail while every other query reaches the database,
+// so the subscriber query's error branch can be exercised while the autopilot
+// query itself still succeeds. The failure lives in this handler only; the
+// shared table stays untouched for the other packages using it concurrently.
+func subscriberReadFailureHandler() *Handler {
+	h := *testHandler
+	h.Queries = db.New(failQueryDBTX{
+		DBTX:   testPool,
+		failOn: "-- name: ListAutopilotSubscribers",
+		err:    errors.New("injected autopilot_subscriber read failure"),
 	})
+	return &h
 }
 
 // TestAutopilotSubscriberReadFailureFailsClosed guards the error path of the
@@ -330,11 +329,11 @@ func TestAutopilotSubscriberReadFailureFailsClosed(t *testing.T) {
 		t.Fatalf("insert subscriber fixture: %v", err)
 	}
 
-	hideAutopilotSubscriberTable(t)
+	h := subscriberReadFailureHandler()
 
 	t.Run("list", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		testHandler.ListAutopilots(w, newRequest("GET", "/api/autopilots", nil))
+		h.ListAutopilots(w, newRequest("GET", "/api/autopilots", nil))
 		if w.Code != 500 {
 			t.Fatalf("expected 500 when the subscriber read fails, got %d: %s", w.Code, w.Body.String())
 		}
@@ -345,7 +344,7 @@ func TestAutopilotSubscriberReadFailureFailsClosed(t *testing.T) {
 
 	t.Run("detail", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		testHandler.GetAutopilot(w, withURLParam(
+		h.GetAutopilot(w, withURLParam(
 			newRequest("GET", "/api/autopilots/"+apID+"?workspace_id="+testWorkspaceID, nil), "id", apID))
 		if w.Code != 500 {
 			t.Fatalf("expected 500 when the subscriber read fails, got %d: %s", w.Code, w.Body.String())
