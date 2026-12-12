@@ -1635,7 +1635,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     draftKey: `new:${id}`,
     sources: [{ id: descriptionSourceId, name: "Description", revision: issue?.revision }],
     enabled: !!user && !!issue,
-    editable: true,
+    editable: !guest,
     onRevealCollapsed: (sourceId) => {
       if (sourceId === descriptionSourceId) {
         revealAutopilotDescription();

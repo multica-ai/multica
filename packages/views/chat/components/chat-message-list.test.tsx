@@ -510,7 +510,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
       cardRef: () => {},
       captureProps: {
         "data-annotation-thread": "chat:session-1" as const,
-        onPointerUp: () => {}, onKeyUp: () => {}, onKeyDown: () => {},
+        onPointerDown: () => {}, onPointerUp: () => {}, onKeyUp: () => {}, onKeyDown: () => {},
       },
       popup: <></>,
       revealSourceRef,
