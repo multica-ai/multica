@@ -13,6 +13,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useCommentDraftFlush } from "../hooks/use-comment-draft-flush";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { registerReplyComposerFocus } from "./composer-focus";
@@ -195,21 +196,7 @@ function ReplyInput({
     onDrop: lazy.uploadOrQueue,
   });
 
-  // Flush on tab close / mobile background — same rationale as CommentInput.
-  useEffect(() => {
-    if (!draftKey) return;
-    const flush = () => {
-      const md = editorRef.current?.getMarkdown();
-      if (md && md.trim().length > 0) setDraft(draftKey, md);
-    };
-    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pagehide", flush);
-    };
-  }, [draftKey, setDraft]);
+  useCommentDraftFlush(draftKey, editorRef);
 
   // Await-then-render send (see CommentInput): the shared hook keeps the text,
   // locks + spins, and clears only once the server accepts it.

@@ -16,6 +16,18 @@ function anchor(container: HTMLElement, top: number) {
 describe("scrollToTimelineComment", () => {
   afterEach(() => { document.body.innerHTML = ""; });
 
+  it("applies the saved reading offset on the first frame containing the target", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    container.append(anchor(container, 5000));
+    const stop = scrollToTimelineComment({
+      container, virtualizer: null, index: 0, commentId: "target", offset: 135,
+    });
+    await frame();
+    expect(container.scrollTop).toBe(4865);
+    stop();
+  });
+
   it("follows an anchor that a commit replaces between frames instead of scrolling to the top", async () => {
     const container = document.createElement("div");
     container.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
