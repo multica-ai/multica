@@ -167,6 +167,11 @@ type Chat struct {
 
 // Message is the subset of the Bot API Message object the adapter reads.
 type Message struct {
+	// A group that becomes a supergroup gets a new chat id. Telegram announces
+	// it with a service message in the old chat and one in the new.
+	MigrateToChatID   int64 `json:"migrate_to_chat_id,omitempty"`
+	MigrateFromChatID int64 `json:"migrate_from_chat_id,omitempty"`
+
 	MessageID       int64           `json:"message_id"`
 	From            *User           `json:"from"`
 	Chat            Chat            `json:"chat"`

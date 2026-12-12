@@ -2479,6 +2479,54 @@ func (q *Queries) MarkChannelReplyDeliverySending(ctx context.Context, arg MarkC
 	return result.RowsAffected(), nil
 }
 
+const moveChannelChat = `-- name: MoveChannelChat :execrows
+WITH source AS (
+    SELECT id FROM channel_chat_session_binding
+    WHERE installation_id = $2 AND channel_chat_id = $3::text
+), deliveries AS (
+    UPDATE channel_task_delivery
+    SET channel_chat_id = $1::text,
+        config = jsonb_set(config, '{chat_id}', to_jsonb($1::text))
+    WHERE binding_id IN (SELECT id FROM source) AND channel_chat_id = $3::text
+), replies AS (
+    UPDATE channel_reply_delivery
+    SET chat_id = $1::text,
+        send_state = CASE WHEN send_state = 'known' THEN 'none' ELSE send_state END,
+        message_id = '',
+        updated_at = now()
+    WHERE binding_id IN (SELECT id FROM source) AND chat_id = $3::text AND phase <> 'settled'
+)
+UPDATE channel_chat_session_binding AS binding
+SET channel_chat_id = $1::text,
+    config = jsonb_set(binding.config, '{chat_id}', to_jsonb($1::text))
+WHERE binding.id IN (SELECT id FROM source)
+  AND NOT EXISTS (
+      SELECT 1 FROM channel_chat_session_binding AS existing
+      WHERE existing.installation_id = $2 AND existing.channel_chat_id = $1::text
+  )
+`
+
+type MoveChannelChatParams struct {
+	NewChatID      string      `json:"new_chat_id"`
+	InstallationID pgtype.UUID `json:"installation_id"`
+	OldChatID      string      `json:"old_chat_id"`
+}
+
+// The platform gave a conversation a new chat id (Telegram does when a group
+// becomes a supergroup). Its sessions and unfinished replies follow it. A
+// message id is only valid in the chat it was sent to, so an unfinished reply
+// lets go of the placeholder it was editing and is posted as a new message.
+//
+// The binding stays where it is when the new chat already has one. A repeated
+// call finds nothing left under the old id and changes nothing.
+func (q *Queries) MoveChannelChat(ctx context.Context, arg MoveChannelChatParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveChannelChat, arg.NewChatID, arg.InstallationID, arg.OldChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeChannelInboundDedup = `-- name: PurgeChannelInboundDedup :exec
 DELETE FROM channel_inbound_message_dedup
 WHERE received_at < $1
