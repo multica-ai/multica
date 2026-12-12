@@ -282,6 +282,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全輪詢的上限，與 `MULTICA_DAEMON_POLL_INTERVAL` 獨立配置；向下抖動後預設實際為 `2m30s`–`2m45s`，舊 Server 或結果不確定的 claim 仍使用普通輪詢間隔 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 心跳間隔 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 單個守護程序的併發執行上限 |
+| `MULTICA_TASK_FINISHED_HOOK` | 空 | 每次執行結束（`completed`、`failed` 或 `cancelled`）後守護程序執行的 shell 命令；這次執行的資訊透過 `MULTICA_TASK_ID`、`MULTICA_TASK_STATUS`、`MULTICA_ISSUE_IDENTIFIER` 等變數傳入。留空表示不啟用 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 單次執行的絕對時限；`0` 表示不設定 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 沒有輸出且沒有工具執行時的靜默上限；`0` 表示整套 watchdog 關閉 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 單個工具呼叫持續靜默的上限；只有希望工具比模型有更多餘量時才單獨設定，`0` 表示工具執行期間永不強制停止。Cursor 的後臺 shell 在它啟動的程序退出前一直算作執行中；到達這個上限時，守護程序會停止這些程序，並給 Cursor 一段新的 watchdog 預算來產出終態結果。若程序歸屬或清理無法驗證，則回到普通的執行取消策略 |
@@ -432,6 +433,7 @@ multica config show
 | `runtime_name` | `Local Agent` | 執行時顯示名 |
 | `workspaces_root` | `~` 下按 profile 區分的路徑 | 執行工作目錄的根目錄 |
 | `max_concurrent_tasks` | `20` | 併發執行上限；`0` 或留空表示未設定 |
+| `task_finished_hook` | 空 | 每次執行結束後執行的 shell 命令；留空表示移除 |
 | `poll_interval` | `30s` | 執行輪詢間隔 |
 | `ws_claim_poll_interval` | `3m` | 健康 WebSocket 下 claim 安全輪詢的上限，與 `poll_interval` 獨立配置；Daemon 會應用向下抖動 |
 | `heartbeat_interval` | `15s` | 心跳間隔 |

@@ -36,6 +36,7 @@ var configSetSupportedKeys = []string{
 	"runtime_name",
 	"workspaces_root",
 	"max_concurrent_tasks",
+	"task_finished_hook",
 	"daemon_log_max_size_mb",
 	"daemon_log_max_backups",
 	"daemon_log_max_age_days",
@@ -59,12 +60,12 @@ var configSetCmd = &cobra.Command{
 	Short: "Set a CLI configuration value",
 	Long: "Supported keys: " +
 		"server_url, app_url, workspace_id, " +
-		"device_name, runtime_name, workspaces_root, max_concurrent_tasks, poll_interval, ws_claim_poll_interval, " +
+		"device_name, runtime_name, workspaces_root, max_concurrent_tasks, task_finished_hook, poll_interval, ws_claim_poll_interval, " +
 		"daemon_log_max_size_mb, daemon_log_max_backups, daemon_log_max_age_days, " +
 		"heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
 		"codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
 		"disable_auto_update, auto_update_check_interval, disable_auto_reload, disable_tls_mlkem, log_level.\n\n" +
-		"The daemon keys (device_name, runtime_name, workspaces_root, max_concurrent_tasks, " +
+		"The daemon keys (device_name, runtime_name, workspaces_root, max_concurrent_tasks, task_finished_hook, " +
 		"poll_interval, ws_claim_poll_interval, heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
 		"codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
 		"disable_auto_update, auto_update_check_interval, disable_auto_reload) mirror their " +
@@ -85,6 +86,8 @@ var configSetCmd = &cobra.Command{
 		"disable_tls_mlkem 'true' leaves the post-quantum key share out of TLS handshakes " +
 		"for every command and the daemon, including one started at login, for networks " +
 		"that drop large TLS handshakes; a GODEBUG that sets tlsmlkem overrides it. " +
+		"task_finished_hook is a shell command the daemon runs after each task finishes " +
+		"(see the daemon docs for the MULTICA_* variables it receives); pass an empty string to remove it. " +
 		"log_level controls daemon logs (debug, info, warn, error). LOG_LEVEL overrides it.",
 	Args: exactArgs(2),
 	RunE: runConfigSet,
@@ -117,6 +120,7 @@ func runConfigShow(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "runtime_name:", valueOrDefault(cfg.RuntimeName, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "workspaces_root:", valueOrDefault(cfg.WorkspacesRoot, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "max_concurrent_tasks:", intOrDefault(cfg.MaxConcurrentTasks, "(not set)"))
+	fmt.Fprintf(os.Stdout, "%-34s %s\n", "task_finished_hook:", valueOrDefault(cfg.TaskFinishedHook, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_size_mb:", intOrDefault(cfg.DaemonLogMaxSizeMB, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_backups:", intOrDefault(cfg.DaemonLogMaxBackups, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_age_days:", intOrDefault(cfg.DaemonLogMaxAgeDays, "(not set)"))
@@ -192,6 +196,8 @@ func applyConfigSet(cfg *cli.CLIConfig, key, value string) error {
 		cfg.DeviceName = value
 	case "runtime_name":
 		cfg.RuntimeName = value
+	case "task_finished_hook":
+		cfg.TaskFinishedHook = strings.TrimSpace(value)
 	case "workspaces_root":
 		value = strings.TrimSpace(value)
 		if value == "" {

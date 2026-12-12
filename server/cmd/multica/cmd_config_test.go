@@ -73,6 +73,7 @@ func TestRunConfigShowIncludesProfileAndDefaults(t *testing.T) {
 		"runtime_name:",
 		"workspaces_root:",
 		"max_concurrent_tasks:",
+		"task_finished_hook:",
 		"poll_interval:",
 		"ws_claim_poll_interval:",
 		"heartbeat_interval:",
@@ -477,5 +478,25 @@ func TestPollIntervalRoundTripThroughDuration(t *testing.T) {
 	}
 	if want := time.Minute + 30*time.Second; got != want {
 		t.Fatalf("parsed = %v, want %v", got, want)
+	}
+}
+
+// TestApplyConfigSetTaskFinishedHook covers the daemon's task-finished hook
+// key: the command is stored trimmed, and an empty value clears it.
+func TestApplyConfigSetTaskFinishedHook(t *testing.T) {
+	t.Parallel()
+
+	cfg := cli.CLIConfig{}
+	if err := applyConfigSet(&cfg, "task_finished_hook", "  /usr/local/bin/notify --done  "); err != nil {
+		t.Fatalf("applyConfigSet(task_finished_hook): %v", err)
+	}
+	if cfg.TaskFinishedHook != "/usr/local/bin/notify --done" {
+		t.Fatalf("TaskFinishedHook = %q, want the trimmed command", cfg.TaskFinishedHook)
+	}
+	if err := applyConfigSet(&cfg, "task_finished_hook", ""); err != nil {
+		t.Fatalf("applyConfigSet(task_finished_hook, empty): %v", err)
+	}
+	if cfg.TaskFinishedHook != "" {
+		t.Fatalf("TaskFinishedHook = %q after clearing, want empty", cfg.TaskFinishedHook)
 	}
 }
