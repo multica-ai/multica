@@ -138,6 +138,14 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if !ok {
 		return channel.InboundMessage{}, false
 	}
+	// In a forum topic Telegram sets reply_to_message on every message to the
+	// one that opened the topic, whether or not the sender replied to anything.
+	// That is not a reply: it neither addresses the bot nor quotes anything.
+	if r := m.ReplyToMessage; r != nil && m.IsTopicMessage && r.MessageID == m.MessageThreadID {
+		plain := *m
+		plain.ReplyToMessage = nil
+		m = &plain
+	}
 
 	text := m.Text
 	if text == "" {
@@ -191,7 +199,9 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	}
 	bareFresh := forceFresh && cleaned == "" && media == nil && !hasSelectedContext
 	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat && !bareFresh {
-		agentText = enrichWithRecentContext(agentText, m, recent)
+		// The original message, so the window still leaves out the topic's
+		// opening message.
+		agentText = enrichWithRecentContext(agentText, u.Message, recent)
 	}
 	// The engine replaces a placeholder by occurrence, and the context
 	// enrichers only ever prepend, so each segment is a suffix of the final
