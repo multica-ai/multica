@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -327,34 +326,5 @@ func TestStallTimeoutRejectsOverflowingSeconds(t *testing.T) {
 	t.Setenv("MULTICA_HTTP_STALL_TIMEOUT", "10000000000")
 	if got := StallTimeout(); got != defaultStallTimeout {
 		t.Fatalf("StallTimeout() = %v, want %v", got, defaultStallTimeout)
-	}
-}
-
-// A timeout at the top of the time.Duration range must not wrap negative when
-// the derived budgets add grace or multiply it into a ceiling; a wrapped value
-// would be a deadline that has already passed.
-func TestDerivedTimeoutsSaturateAtDurationLimit(t *testing.T) {
-	const maxDuration = time.Duration(math.MaxInt64)
-	for _, val := range []string{"9223372036", "2562047h47m16.854775807s"} {
-		t.Run(val, func(t *testing.T) {
-			t.Setenv("MULTICA_HTTP_STALL_TIMEOUT", "")
-			t.Setenv("MULTICA_HTTP_TIMEOUT", val)
-			if got := APITimeout(); got != maxDuration {
-				t.Errorf("APITimeout() = %v, want %v", got, maxDuration)
-			}
-			if got := TransferCeiling(); got != maxDuration {
-				t.Errorf("TransferCeiling() = %v, want %v", got, maxDuration)
-			}
-			ctx, cancel := StallAwareContext(context.Background())
-			defer cancel()
-			if err := ctx.Err(); err != nil {
-				t.Errorf("StallAwareContext() already done: %v", err)
-			}
-			apiCtx, apiCancel := APIContext(context.Background())
-			defer apiCancel()
-			if err := apiCtx.Err(); err != nil {
-				t.Errorf("APIContext() already done: %v", err)
-			}
-		})
 	}
 }

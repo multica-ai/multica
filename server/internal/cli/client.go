@@ -171,7 +171,7 @@ func APITimeout() time.Duration {
 // need a larger floor than usual (for example file uploads, which historically
 // used a 60s budget).
 func AtLeastAPITimeout(min time.Duration) time.Duration {
-	budget := addDurationSaturating(httpTimeout(), apiContextGrace)
+	budget := httpTimeout() + apiContextGrace
 	if min > budget {
 		return min
 	}
