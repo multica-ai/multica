@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -456,9 +457,7 @@ func (s *Service) toolSearch(ctx context.Context, rn *run, slug, query string) m
 			policies[class] = policy
 		}
 		desc := t.Description
-		if len(desc) > 220 {
-			desc = desc[:220] + "…"
-		}
+		desc = truncate(desc, 220)
 		hits = append(hits, hit{Tool: t.Slug, Description: desc, Class: class, Policy: policy, score: score})
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
@@ -694,9 +693,14 @@ func (s *Service) knownToolkit(ctx context.Context, slug string) (bool, error) {
 	return len(tools) > 0, nil
 }
 
+// truncate cuts s to at most n bytes, backing up to the start of a UTF-8
+// character so the result stays valid text (Postgres rejects invalid UTF-8).
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "…"
 }
