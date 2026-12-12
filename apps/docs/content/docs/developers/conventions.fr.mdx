@@ -35,11 +35,11 @@ Le monorepo impose des frontières strictes entre les packages :
 | `packages/views` | `core/`, `ui/` | `next/*`, `react-router-dom`, définitions de stores |
 | `apps/web/platform/` | `next/*` | autres applications |
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | autres applications |
-| `apps/mobile/` | types et fonctions pures de `@multica/core`, via le sous-chemin propre à chaque module | pages React, stores et implémentations de plateforme de Web/Desktop, y compris les barrels de core qui les réexportent |
+| `apps/mobile/` | SwiftUI, Foundation, Multica HTTP API | JavaScript, `@multica/*` |
 
-Le fichier `AGENTS.md` à la racine fait foi pour ces frontières et leurs rares exceptions ; modifiez les deux ensemble. Le lint impose `packages/core` (`packages/core/eslint.config.mjs`), `packages/ui` (`packages/ui/eslint.config.mjs`), les règles sur les stores et routeurs de `packages/views` (`packages/views/eslint.config.mjs`) et les imports de core dans mobile (`apps/mobile/eslint.config.js`).
+Le fichier `AGENTS.md` à la racine fait foi pour ces frontières et leurs rares exceptions ; modifiez les deux ensemble. Le lint impose `packages/core` (`packages/core/eslint.config.mjs`), `packages/ui` (`packages/ui/eslint.config.mjs`), les règles sur les stores et routeurs de `packages/views` (`packages/views/eslint.config.mjs`).
 
-Si une logique apparaît dans les deux applications, elle DOIT être extraite dans un package partagé. Aucune exception pour une « petite » duplication. Mobile possède sa propre UI, sa propre couche de données et son propre processus de publication ; il ne partage que les types et les fonctions pures.
+Si une logique apparaît dans les deux applications, elle DOIT être extraite dans un package partagé. Aucune exception pour une « petite » duplication. Mobile possède sa propre UI, sa propre couche de données et son propre processus de publication.
 
 ### Fichiers et composants
 

@@ -14,7 +14,7 @@ import ts from "typescript";
 
 export const repoRoot = resolve(import.meta.dirname, "..");
 
-/** Workspaces styled by Tailwind v4. apps/mobile runs NativeWind on Tailwind v3. */
+/** Workspaces styled by Tailwind v4. */
 export const tailwindV4Roots = [
   "apps/web",
   "apps/desktop",

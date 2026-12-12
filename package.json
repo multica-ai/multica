@@ -10,17 +10,6 @@
     "storybook": "pnpm -C apps/storybook storybook",
     "dev:desktop": "turbo dev --filter=@multica/desktop",
     "dev:desktop:staging": "turbo dev:staging --filter=@multica/desktop",
-    "dev:mobile": "pnpm -C apps/mobile dev",
-    "dev:mobile:staging": "pnpm -C apps/mobile dev:staging",
-    "dev:mobile:prod": "pnpm -C apps/mobile dev:prod",
-    "ios:mobile": "pnpm -C apps/mobile ios",
-    "ios:mobile:staging": "pnpm -C apps/mobile ios:staging",
-    "ios:mobile:prod": "pnpm -C apps/mobile ios:prod",
-    "ios:mobile:device": "pnpm -C apps/mobile ios:device",
-    "ios:mobile:device:staging": "pnpm -C apps/mobile ios:device:staging",
-    "ios:mobile:device:staging:release": "pnpm -C apps/mobile ios:device:staging:release",
-    "ios:mobile:device:prod": "pnpm -C apps/mobile ios:device:prod",
-    "ios:mobile:device:prod:release": "pnpm -C apps/mobile ios:device:prod:release",
     "build": "turbo build --filter=!@multica/mobile",
     "typecheck": "turbo typecheck --filter=!@multica/mobile",
     "test": "turbo test --filter=!@multica/mobile",
@@ -66,7 +55,6 @@
       "builder-util-runtime": "9.7.0"
     },
     "patchedDependencies": {
-      "expo-modules-core@57.0.21": "apps/mobile/patches/expo-modules-core@57.0.21.patch",
       "@tiptap/y-tiptap@3.3.1": "patches/@tiptap__y-tiptap@3.3.1.patch",
       "micromark-extension-gfm-autolink-literal@2.1.0": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch",
       "@tiptap/react@3.31.3": "patches/@tiptap__react@3.31.3.patch"

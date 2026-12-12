@@ -17,9 +17,7 @@
  * them.
  *
  * Classes that land on one element are grouped as described in
- * `ui-class-groups.mjs`. apps/mobile is skipped: NativeWind runs Tailwind v3,
- * where `outline-none` is a transparent outline and widths do not read the
- * variable.
+ * `ui-class-groups.mjs`.
  *
  * Run: node scripts/check-ui-focus-outlines.mjs
  */
