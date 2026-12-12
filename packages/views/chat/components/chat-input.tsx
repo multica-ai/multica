@@ -170,10 +170,17 @@ interface ChatInputProps {
    *  project submenu. */
   projectContextUnsupported?: boolean;
   /** Monotonic nonce bumped by the owner whenever the compose box should grab
-   *  keyboard focus — currently on "new chat" so the user can type right away.
+   *  keyboard focus — on a new chat or a chat picked from the history, so the
+   *  user can type right away.
    *  0 (the initial value) is inert, so a plain deep-link open never steals
-   *  focus; only an explicit bump does. */
+   *  focus; only an explicit bump does. A request waits until the editor
+   *  holds the selected chat's draft, is skipped while the composer is
+   *  disabled, and is handled once. */
   focusRequest?: number;
+  /** Called with the request once it has been handled (focused or skipped).
+   *  An owner that outlives this composer passes 0 afterwards (see
+   *  `useFocusRequestAck`) so a remounted composer doesn't replay it. */
+  onFocusRequestApplied?: (request: number) => void;
   /**
    * Optional storage/identity isolation for embedded chat surfaces that use
    * the shared composer without participating in the global chat selection
@@ -221,6 +228,7 @@ export function ChatInput({
   isProjectUpdating,
   projectContextUnsupported,
   focusRequest,
+  onFocusRequestApplied,
   draftKeyOverride,
   editorKeyOverride,
   hidden = false,
@@ -445,13 +453,34 @@ export function ChatInput({
   }, [draftKey, uploadGate.uploading, commitDraft]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
-  // started) so the user can type immediately. The editor's `focus()` latches
-  // through to `onCreate` when it isn't mounted yet, so this works even on the
-  // first render of a freshly-mounted compose box. `0` is inert on purpose.
+  // started or a history chat picked) so the user can type immediately. The
+  // editor's `focus()` latches through to `onCreate` when it isn't mounted yet,
+  // so this works even on the first render of a freshly-mounted compose box.
+  // `0` is inert on purpose.
+  //
+  // A request belongs to the chat that was selected when it arrived. Leaving
+  // that chat before it lands (archive auto-advance, a `?session=` link)
+  // drops it, and so does a disabled composer (archived chat, revoked access,
+  // ...), which can't send. Otherwise wait while an in-flight upload keeps the
+  // previous chat's draft loaded (`loadedDraftKey` lags `draftKey`): focusing
+  // now would file what the user types under the chat they just left. Each
+  // request is handled once, then reported to the owner.
+  const appliedFocusRequestRef = useRef(0);
+  const pendingFocusRef = useRef<{ request: number; target: string } | null>(null);
   useEffect(() => {
-    if (!focusRequest) return;
-    editorRef.current?.focus();
-  }, [focusRequest]);
+    if (!focusRequest || appliedFocusRequestRef.current === focusRequest) return;
+    let pending = pendingFocusRef.current;
+    if (pending?.request !== focusRequest) {
+      pending = { request: focusRequest, target: draftKey };
+      pendingFocusRef.current = pending;
+    }
+    const stale = pending.target !== draftKey || disabled;
+    if (!stale && loadedDraftKey !== draftKey) return;
+    appliedFocusRequestRef.current = focusRequest;
+    pendingFocusRef.current = null;
+    if (!stale) editorRef.current?.focus();
+    onFocusRequestApplied?.(focusRequest);
+  }, [focusRequest, loadedDraftKey, draftKey, disabled, onFocusRequestApplied]);
 
   useEffect(() => {
     if (!restoreDraftRequest) {
