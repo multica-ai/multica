@@ -154,7 +154,7 @@ func httpTimeout() time.Duration {
 	if d, err := time.ParseDuration(v); err == nil && d > 0 {
 		return d
 	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
+	if secs, err := strconv.Atoi(v); err == nil && secs > 0 && secs <= maxTimeoutSeconds {
 		return time.Duration(secs) * time.Second
 	}
 	return defaultHTTPTimeout
