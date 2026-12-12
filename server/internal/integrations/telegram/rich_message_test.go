@@ -166,11 +166,50 @@ func TestRichMessageReachesTheAgentAsText(t *testing.T) {
 		}
 	})
 
+	// Only the mention itself is taken out; a link or code that contains the
+	// username reaches the agent unchanged.
+	const linkAndCode = `[{"type":"url","text":"guide","url":"https://example.com/@my_bot/guide"}," and ",{"type":"code","text":"@my_bot help"}]`
+	const kept = "guide (https://example.com/@my_bot/guide) and @my_bot help"
+	t.Run("a mention leaves links and code alone", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{"message_id":2,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},
+			"rich_message":{"blocks":[{"type":"paragraph","text":[{"type":"mention","text":"@my_bot","username":"my_bot"}," read"]},{"type":"paragraph","text":`+linkAndCode+`}]}}`)
+		if want := "read\n\n" + kept; len(received) != 1 || received[0].Text != want || received[0].CommandText != want {
+			t.Errorf("received = %+v, want text %q", received, want)
+		}
+	})
+
+	t.Run("a reply to the bot leaves links and code alone", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{"message_id":2,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},
+			"reply_to_message":{"message_id":1,"from":{"id":999,"is_bot":true,"first_name":"Bot"},"chat":{"id":-100,"type":"supergroup"},"text":"done"},
+			"rich_message":{"blocks":[{"type":"paragraph","text":`+linkAndCode+`}]}}`)
+		if len(received) != 1 || received[0].Text != kept || received[0].CommandText != kept {
+			t.Errorf("received = %+v, want text %q", received, kept)
+		}
+	})
+
+	// A passage picked out of a rich message comes as rich texts, with the
+	// quote's text empty.
+	const richQuote = `"quote":{"text":"","rich_texts":["step ",{"type":"bold","text":"two"}],"position":5,"is_manual":true}`
+	t.Run("a passage quoted from a rich message", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{"message_id":2,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},"text":"@my_bot why",
+			"reply_to_message":{"message_id":1,"from":{"id":8,"first_name":"Bob"},"chat":{"id":-100,"type":"supergroup"},"rich_message":{"blocks":[{"type":"paragraph","text":"step one"},{"type":"paragraph","text":"step two"}]}},`+richQuote+`}`)
+		if len(received) != 1 || !strings.Contains(received[0].Text, "<quoted_part>\nstep two\n</quoted_part>") {
+			t.Errorf("received = %+v", received)
+		}
+	})
+
+	t.Run("a passage quoted from a rich message in another chat", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{`+private+`"text":"why?","external_reply":{"origin":{"type":"hidden_user","sender_user_name":"Carol"}},`+richQuote+`}`)
+		if want := "<quoted_message sender=\"Carol\" type=\"text\">\nstep two\n</quoted_message>\n\nwhy?"; len(received) != 1 || received[0].Text != want {
+			t.Errorf("received = %+v, want text %q", received, want)
+		}
+	})
+
 	// Telegram changes these types between versions. One message it cannot
 	// read must not stop the bot from receiving the others.
 	t.Run("unreadable content is answered, not an error", func(t *testing.T) {
 		for _, rich := range []string{`"?"`, `{"blocks":"?"}`, `{"blocks":[null,{}]}`,
-			`{"blocks":[{"type":"heading","size":2,"text":42}]}`, `{"blocks":[{"type":"pre","text":""}]}`, `{"blocks":[{"type":"blockquote","blocks":[]}]}`} {
+			`{"blocks":[{"type":"heading","size":2,"text":42}]}`, `{"blocks":[{"type":"paragraph","text":42}]}`, `{"blocks":[{"type":"pre","text":""}]}`, `{"blocks":[{"type":"blockquote","blocks":[]}]}`} {
 			received, notices := receiveRichMessage(t, `{`+private+`"rich_message":`+rich+`}`)
 			if len(received) != 0 || notices != 1 {
 				t.Errorf("%s: received %d messages and %d notices, want 0 and 1", rich, len(received), notices)

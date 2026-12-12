@@ -11,7 +11,8 @@ import (
 // messageText, classifyMessage and mentionsBot.
 type richMessage struct {
 	// text is the content as Markdown, with the address of each link after
-	// its text.
+	// its text. Each mention and bot command is wrapped in mentionOpen and
+	// mentionClose, so only those are taken out of it; see String.
 	text string
 	// mentions are the usernames and bot commands it mentions, such as
 	// "@my_bot" and "/status@my_bot". Only these address the bot: an address
@@ -31,6 +32,44 @@ func (r *richMessage) UnmarshalJSON(data []byte) error {
 	_ = json.Unmarshal(data, &tree)
 	*r = richMessage{text: joinBlocks(raw.Blocks), mentions: richMentions(tree, nil)}
 	return nil
+}
+
+// mentionOpen and mentionClose wrap a mention or bot command in
+// richMessage.text. They are Unicode noncharacters, which are not meant to
+// appear in text that is exchanged.
+const mentionOpen, mentionClose = "\uFDD0", "\uFDD1"
+
+var mentionMarks = strings.NewReplacer(mentionOpen, "", mentionClose, "")
+
+// String is the content as the agent reads it.
+func (r richMessage) String() string {
+	return mentionMarks.Replace(r.text)
+}
+
+// withoutBotMentions is the content with the bot's mentions and its command
+// suffixes taken out. A link or code that contains the username is kept.
+func (r richMessage) withoutBotMentions(botUsername string) string {
+	if botUsername == "" {
+		return r.String()
+	}
+	var out strings.Builder
+	for rest := r.text; ; {
+		open := strings.Index(rest, mentionOpen)
+		if open < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(rest[:open])
+		rest = rest[open+len(mentionOpen):]
+		end := strings.Index(rest, mentionClose)
+		if end < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(removeBotMentions(rest[:end], botUsername))
+		rest = rest[end+len(mentionClose):]
+	}
+	return mentionMarks.Replace(out.String())
 }
 
 // richMentions collects the mention and bot command rich texts in a decoded
@@ -136,12 +175,21 @@ func (b *richBlock) UnmarshalJSON(data []byte) error {
 		*b = richBlock(joinBlocks([]richBlock{richBlock(raw.Caption), richBlock(strings.Join(rows, "\n"))}))
 		return nil
 	}
-	if body == "" && raw.Type != "" {
+	if body == "" && raw.Type != "" && !textBlocks[raw.Type] {
 		// A photo or another file, a map, or a kind this version does not know.
 		body = "[" + raw.Type + "]"
 	}
 	*b = richBlock(joinBlocks([]richBlock{richBlock(body), richBlock(raw.Caption)}))
 	return nil
+}
+
+// textBlocks are the kinds of block that are only text. One with no text it
+// can read is left out, as its kind alone tells the agent nothing.
+var textBlocks = map[string]bool{
+	"paragraph": true, "heading": true, "pre": true, "footer": true, "divider": true,
+	"mathematical_expression": true, "list": true, "blockquote": true,
+	"expandable_blockquote": true, "pullquote": true, "table": true, "details": true,
+	"thinking": true,
 }
 
 func joinBlocks(blocks []richBlock) string {
@@ -162,7 +210,7 @@ type richText string
 func (t *richText) UnmarshalJSON(data []byte) error {
 	var text string
 	if json.Unmarshal(data, &text) == nil {
-		*t = richText(text)
+		*t = richText(mentionMarks.Replace(text))
 		return nil
 	}
 	var parts []richText
@@ -190,6 +238,9 @@ func (t *richText) UnmarshalJSON(data []byte) error {
 		out = raw.URL
 	default:
 		out += " (" + raw.URL + ")"
+	}
+	if (raw.Type == "mention" || raw.Type == "bot_command") && out != "" {
+		out = mentionOpen + out + mentionClose
 	}
 	if raw.Credit != "" {
 		// Only a caption has a credit; it goes on its own line.

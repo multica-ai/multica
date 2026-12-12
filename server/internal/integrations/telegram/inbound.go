@@ -156,6 +156,10 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	addressed := chatType == channel.ChatTypeP2P || mentioned || repliedToBot
 
 	cleaned := normalizeText(text, botUsername)
+	if m.Text == "" && m.Caption == "" && m.RichMessage.text != "" {
+		// Only its mentions: a link or code may contain the username too.
+		cleaned = strings.TrimSpace(m.RichMessage.withoutBotMentions(botUsername))
+	}
 	if chatType == channel.ChatTypeP2P {
 		cleaned = normalizePrivateText(text, botUsername)
 	}
@@ -505,7 +509,7 @@ func messageText(m *Message) string {
 	}
 	if text == "" {
 		// A rich message has neither; its links are already written out.
-		return m.RichMessage.text
+		return m.RichMessage.String()
 	}
 	after := map[int]string{}
 	for _, entity := range entities {

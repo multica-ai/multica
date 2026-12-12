@@ -227,6 +227,24 @@ type TextQuote struct {
 	IsManual bool   `json:"is_manual,omitempty"`
 }
 
+// UnmarshalJSON reads a passage picked out of a rich message, which Telegram
+// sends as rich texts with the text left empty, into Text.
+func (q *TextQuote) UnmarshalJSON(data []byte) error {
+	type textQuote TextQuote
+	var raw struct {
+		textQuote
+		RichTexts richText `json:"rich_texts"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*q = TextQuote(raw.textQuote)
+	if q.Text == "" {
+		q.Text = string(raw.RichTexts)
+	}
+	return nil
+}
+
 // PhotoSize is one rendition of a photo message.
 type PhotoSize struct {
 	FileID       string `json:"file_id"`
