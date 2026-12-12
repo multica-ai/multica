@@ -10507,6 +10507,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			FailureReason: failureReason,
 			Usage:         usageEntries,
 		}, nil
+	case "agent_repeat":
+		// The run stopped itself because the same call kept returning the same
+		// result. Report it in the thread and close the run as blocked, so
+		// nothing retries the same hole (see agent_repeat.go).
+		comment := result.Error
+		if comment == "" {
+			comment = "The run stopped itself: the same action kept returning the same result. Reply to continue."
+		}
+		return TaskResult{
+			Status:        "blocked",
+			Comment:       comment,
+			SessionID:     result.SessionID,
+			WorkDir:       env.WorkDir,
+			EnvRoot:       env.RootDir,
+			FailureReason: taskfailure.ReasonAgentBlocked.String(),
+			Usage:         usageEntries,
+		}, nil
 	case "idle_watchdog":
 		// The idle watchdog force-stopped the run because the backend
 		// went silent (e.g. claude blocked on a tool call against a
@@ -11070,6 +11087,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// AgentToolWatchdog budget instead of treating that silence as a hang.
 	var inFlightTools atomic.Int32
 	var idleWatchdogFired atomic.Bool
+	// repeat tracks repeated tool traffic: a run that keeps issuing the same call
+	// can be busy for hours without making progress, which a silence-based
+	// watchdog cannot see (see agent_repeat.go). repeatStopFired records that the
+	// tracker, not the user or the watchdog, ended the run.
+	repeat := newRepeatTracker()
+	var repeatStopFired atomic.Bool
 	// idleWatchdogThreshold records (as nanos) which silence budget actually
 	// tripped the watchdog — the idle window or the larger in-flight-tool
 	// window — so the failure message reports the real duration.
@@ -11286,6 +11309,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					repeat.Call(msg.CallID, msg.Tool, msg.Input)
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {
@@ -11327,6 +11351,11 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}
 					}
 					output, outputTruncated := toolOutputPreview(msg.Output)
+					if repeat.Result(msg.CallID, msg.Tool, msg.Output) && repeatStopFired.CompareAndSwap(false, true) {
+						taskLog.Warn("the same call kept returning the same result; stopping run",
+							"tool", msg.Tool, "calls", toolCount.Load())
+						agentCancel()
+					}
 					mu.Lock()
 					sealPendingLocked()
 					toolName := msg.Tool
@@ -11471,6 +11500,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// terminalObserved outranks a watchdog that fired anyway: if the backend
 		// had already read its authoritative result, this is the real outcome and
 		// re-tagging it would report a completed run as a hang.
+		if repeatStopFired.Load() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
+			// The repeat tracker cancelled the run, and the backend reports that
+			// as an abort. Tag the disposition here so runTask routes it through
+			// the blocked path with its own failure_reason.
+			result.Status = "agent_repeat"
+			result.Error = repeat.Note()
+		}
 		if idleWatchdogFired.Load() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
 			// The backend's wait goroutine (e.g. claude.go) translates the
 			// SIGKILL we delivered via agentCancel into Status="aborted".
@@ -11489,6 +11525,32 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// hand back (and let runTask fail-and-broadcast) a still-flushing
 		// transcript either.
 		waitForDrain()
+		// The repeat tracker cancels via agentCancel(), which propagates here as
+		// context.Canceled. Check it before the idle watchdog and the generic
+		// cancelled/timeout classifiers so a looping stop is not misreported as a
+		// server cancellation.
+		if repeatStopFired.Load() {
+			taskLog.Info("the same call kept returning the same result; reporting")
+			note := repeat.Note()
+			// Give the backend one bounded chance to hand over its result: a
+			// delivered result carries the session id and token usage, and the next
+			// reply on this issue should resume the conversation rather than start
+			// over. Only the disposition is ours.
+			if result, delivered, authoritative := awaitTerminalResult("agent_repeat"); authoritative {
+				return result, toolCount.Load(), nil
+			} else if delivered {
+				if result.Status == "cleanup_unconfirmed" {
+					return result, toolCount.Load(), nil
+				}
+				result.Status = "agent_repeat"
+				result.Error = note
+				return result, toolCount.Load(), nil
+			}
+			if session.CleanupRequired {
+				return cleanupUnconfirmed()
+			}
+			return agent.Result{Status: "agent_repeat", Error: note}, toolCount.Load(), nil
+		}
 		// Idle watchdog cancels via agentCancel(), which propagates here as
 		// context.Canceled. Check this BEFORE the generic cancelled/timeout
 		// classifiers so a watchdog-induced stop isn't misreported as a
