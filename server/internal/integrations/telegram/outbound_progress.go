@@ -202,7 +202,7 @@ func (st *streamState) render(now time.Time) string {
 	if block != "" {
 		budget -= utf16Units(block) + 2
 	}
-	text := st.accumulated
+	text := layoutTables(st.accumulated)
 	if utf16Units(text) > budget {
 		// Mid-stream overflow: freeze the streamed message at the cap; the full
 		// reply is delivered in chunks by the final EventChatDone send.
