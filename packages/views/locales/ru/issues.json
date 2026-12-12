@@ -1033,12 +1033,25 @@
       "line_label_after": "Аннотировать новую строку {{line}}",
       "line_label_before": "Аннотировать старую строку {{line}}",
       "edit_short": "Изменить",
-      "remove_short": "Удалить",
       "cancel": "Отмена",
       "reply_target": "Ответить {{agent}} в «{{thread}}»",
       "reply_target_issue": "Ответить {{agent}} в этой задаче",
       "go_to_reply": "К ответу",
-      "sending": "Отправка…"
+      "sending": "Отправка…",
+      "comment_on_line": "Комментарий к строке {{line}}",
+      "comment_on_lines": "Комментарий к строкам {{start}}–{{end}}",
+      "card_line": "строка {{line}}",
+      "card_lines": "строки {{start}}–{{end}}",
+      "leave_comment": "Оставьте комментарий",
+      "send": "Отправить",
+      "send_all_count_one": "Отправить всё ({{count}})",
+      "send_all_count_other": "Отправить всё ({{count}})",
+      "delete": "Удалить",
+      "you": "Вы",
+      "pending": "Ожидает",
+      "menu_label": "Действия с аннотацией {{number}}",
+      "send_all_count_few": "Отправить всё ({{count}})",
+      "send_all_count_many": "Отправить всё ({{count}})"
     }
   },
   "agent_activity": {

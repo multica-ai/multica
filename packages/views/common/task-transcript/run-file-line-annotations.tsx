@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { isImeComposing } from "@multica/core/utils";
-import { Button } from "@multica/ui/components/ui/button";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import {
   MAX_ANNOTATION_QUOTE_LENGTH,
@@ -14,7 +13,7 @@ import {
 import type { RunFileChange } from "@multica/core/agents/file-changes";
 import { useT } from "../../i18n";
 import type { ContentEditorRef } from "../../editor";
-import { AnnotationComposer } from "../../issues/components/annotation-composer";
+import { DiffCommentForm, DiffThreadRow, PendingCommentCard, useDiffLineRef } from "./diff-comment-thread";
 import type { DiffLineSelection, DiffLineDecoration } from "../split-diff/github-split-diff";
 import {
   diffLineSlots,
@@ -26,7 +25,6 @@ import {
   type DiffLineSlot,
 } from "../split-diff/diff-line-selection";
 import type { DiffViewItem } from "../split-diff/split-diff-model";
-import { useDiffLinesLabel } from "../../issues/components/diff-lines-label";
 import { useRunAnnotations, type RunAnnotationsValue } from "./run-diff-annotations";
 
 /** The draft's notes on this file of this run's collection. */
@@ -86,7 +84,7 @@ export function useFileLineAnnotations({
 }): DiffLineSelection | undefined {
   const value = useRunAnnotations();
   const { t } = useT("issues");
-  const linesLabel = useDiffLinesLabel();
+  const lineRef = useDiffLineRef();
   const editorRef = useRef<ContentEditorRef>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<() => void>(() => {});
@@ -130,6 +128,14 @@ export function useFileLineAnnotations({
     const entry = placedRef.current.find((candidate) => candidate.annotation.id === editRequest.id);
     if (entry) setComposer({ annotation: entry.annotation, existing: true, lines: entry.lines });
   }, [editRequest]);
+  // Let the recipient preview see the note being written, as the reply box does.
+  const setPendingNote = value?.setPendingNote;
+  const pendingNote = composer && !composer.existing ? composer.annotation : null;
+  useEffect(() => {
+    if (!setPendingNote) return;
+    setPendingNote(pendingNote);
+    return () => setPendingNote(null);
+  }, [setPendingNote, pendingNote]);
   const composerId = composer?.annotation.id;
   useEffect(() => {
     if (!composerId) return;
@@ -157,21 +163,10 @@ export function useFileLineAnnotations({
   if (!enabled || !value) return undefined;
   const { target } = value;
 
+  // Annotated lines keep only the brand edge; the note itself is a card below.
   const decorations = new Map<string, DiffLineDecoration>();
   for (const entry of placed) {
-    entry.lines.forEach((line, index) => {
-      const last = index === entry.lines.length - 1;
-      decorations.set(line.key, {
-        annotated: true,
-        ...(last ? {
-          marker: {
-            number: entry.number,
-            label: t(($) => $.reply.annotations.edit, { number: entry.number }),
-            onClick: () => openExisting(entry),
-          },
-        } : decorations.get(line.key)),
-      });
-    });
+    for (const line of entry.lines) decorations.set(line.key, { annotated: true });
   }
 
   const commit = (next: DiffLineRange) => {
@@ -212,69 +207,67 @@ export function useFileLineAnnotations({
     setComposer({ annotation, existing: false, lines });
   };
 
-  const lastItem = composer?.lines[composer.lines.length - 1]?.itemIndex;
+  const lastLine = composer?.lines[composer.lines.length - 1];
+  const numberOf = (id: string) => value.annotations.findIndex((a) => a.id === id) + 1;
+  const deleteNote = (entry: { annotation: ReplyAnnotation; lines: readonly DiffLineSlot[] }) => {
+    useCommentDraftStore.getState().removeAnnotation(target.draftKey, entry.annotation.id);
+    returnFocus(entry.lines);
+  };
   const renderAfterItem = (itemIndex: number): ReactNode => {
     const cards = placed.filter((entry) =>
       entry.lines[entry.lines.length - 1]?.itemIndex === itemIndex && entry.annotation.id !== composer?.annotation.id);
-    const showComposer = composer && lastItem === itemIndex;
+    const showComposer = composer && lastLine?.itemIndex === itemIndex;
     if (!cards.length && !showComposer) return null;
     return (
       <>
         {cards.map((entry) => (
-          <NoteCard
-            key={entry.annotation.id}
-            entry={entry}
-            onEdit={() => openExisting(entry)}
-            onRemove={() => {
-              useCommentDraftStore.getState().removeAnnotation(target.draftKey, entry.annotation.id);
-              returnFocus(entry.lines);
-            }}
-          />
+          <DiffThreadRow key={entry.annotation.id} layout={mode} side={entry.lines[entry.lines.length - 1]!.side}>
+            <PendingCommentCard
+              annotation={entry.annotation}
+              number={entry.number}
+              lines={lineRef(entry.annotation.diff!)}
+              viewerId={target.viewerId}
+              onEdit={() => openExisting(entry)}
+              onDelete={() => deleteNote(entry)}
+            />
+          </DiffThreadRow>
         ))}
         {showComposer ? (
-          <div
-            ref={composerRef}
-            data-testid="run-diff-annotation-composer"
-            className="border-b bg-muted/40 px-3 py-2"
-          >
-            <p className="truncate font-mono text-micro text-muted-foreground">
-              {file.path} · {linesLabel(composer.annotation.diff!)}
-            </p>
-            <pre className="my-1.5 max-h-14 overflow-hidden border-l-2 pl-2 font-mono text-micro whitespace-pre text-muted-foreground">
-              {composer.annotation.quote.split("\n").slice(0, 3).join("\n")}
-            </pre>
-            <AnnotationComposer
-              key={composer.annotation.id}
-              issueId={target.issueId}
-              owner={target.draftKey}
-              annotation={composer.annotation}
-              existing={composer.existing}
-              number={composer.existing ? value.annotations.findIndex((a) => a.id === composer.annotation.id) + 1 : value.annotations.length + 1}
-              editorRef={editorRef}
-              controls={value.send.controls}
-              sourceMissing={false}
-              sourceChanged={false}
-              canSave={composer.existing || value.annotations.length < MAX_REPLY_ANNOTATIONS}
-              onChange={(note) => setComposer((current) => current && { ...current, annotation: { ...current.annotation, note } })}
-              onSave={(note, dismiss) => {
-                const store = useCommentDraftStore.getState();
-                const id = composer.existing
-                  ? composer.annotation.id
-                  : store.addAnnotation(target.draftKey, { ...composer.annotation, note });
-                if (!id) return false;
-                store.updateAnnotation(target.draftKey, id, note);
-                if (dismiss) close();
-                else setComposer((current) => current && { ...current, existing: true, annotation: { ...current.annotation, id, note } });
-                return true;
-              }}
-              onRemove={composer.existing ? () => {
-                useCommentDraftStore.getState().removeAnnotation(target.draftKey, composer.annotation.id);
-                close();
-              } : undefined}
-              onCancel={close}
-              onBusyChange={() => {}}
-            />
-          </div>
+          <DiffThreadRow layout={mode} side={lastLine!.side}>
+            <div ref={composerRef}>
+              <DiffCommentForm
+                key={composer.annotation.id}
+                issueId={target.issueId}
+                owner={target.draftKey}
+                annotation={composer.annotation}
+                existing={composer.existing}
+                number={composer.existing ? numberOf(composer.annotation.id) : value.annotations.length + 1}
+                heading={lineRef(composer.annotation.diff!, true)}
+                lines={lineRef(composer.annotation.diff!)}
+                viewerId={target.viewerId}
+                editorRef={editorRef}
+                controls={value.send.controls}
+                canSave={composer.existing || value.annotations.length < MAX_REPLY_ANNOTATIONS}
+                onChange={(note) => setComposer((current) => current && { ...current, annotation: { ...current.annotation, note } })}
+                onSave={(note, dismiss) => {
+                  const store = useCommentDraftStore.getState();
+                  const id = composer.existing
+                    ? composer.annotation.id
+                    : store.addAnnotation(target.draftKey, { ...composer.annotation, note });
+                  if (!id) return false;
+                  store.updateAnnotation(target.draftKey, id, note);
+                  if (dismiss) close();
+                  else setComposer((current) => current && { ...current, existing: true, annotation: { ...current.annotation, id, note } });
+                  return true;
+                }}
+                onDelete={() => {
+                  useCommentDraftStore.getState().removeAnnotation(target.draftKey, composer.annotation.id);
+                  close();
+                }}
+                onCancel={close}
+              />
+            </div>
+          </DiffThreadRow>
         ) : null}
       </>
     );
@@ -297,22 +290,4 @@ export function useFileLineAnnotations({
     renderAfterItem,
     focusRequest,
   };
-}
-
-function NoteCard({ entry, onEdit, onRemove }: { entry: Placed; onEdit: () => void; onRemove: () => void }) {
-  const { t } = useT("issues");
-  return (
-    <div data-testid="run-diff-annotation-card" className="flex items-start gap-2 border-b bg-brand/5 px-3 py-1.5">
-      <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-brand text-micro font-medium text-brand-foreground tabular-nums">
-        {entry.number}
-      </span>
-      <p className="line-clamp-2 min-w-0 flex-1 text-caption whitespace-pre-wrap break-words">{entry.annotation.note}</p>
-      <Button variant="ghost" size="sm" onClick={onEdit}>
-        {t(($) => $.reply.annotations.edit_short)}
-      </Button>
-      <Button variant="ghost" size="sm" aria-label={t(($) => $.reply.annotations.remove, { number: entry.number })} onClick={onRemove}>
-        {t(($) => $.reply.annotations.remove_short)}
-      </Button>
-    </div>
-  );
 }

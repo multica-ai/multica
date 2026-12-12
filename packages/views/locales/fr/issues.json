@@ -976,12 +976,23 @@
       "line_label_after": "Annoter la nouvelle ligne {{line}}",
       "line_label_before": "Annoter l'ancienne ligne {{line}}",
       "edit_short": "Modifier",
-      "remove_short": "Retirer",
       "cancel": "Annuler",
       "reply_target": "Répondre à {{agent}} dans « {{thread}} »",
       "reply_target_issue": "Répondre à {{agent}} sur ce ticket",
       "go_to_reply": "Aller à la réponse",
-      "sending": "Envoi…"
+      "sending": "Envoi…",
+      "comment_on_line": "Commenter la ligne {{line}}",
+      "comment_on_lines": "Commenter les lignes {{start}} à {{end}}",
+      "card_line": "ligne {{line}}",
+      "card_lines": "lignes {{start}} à {{end}}",
+      "leave_comment": "Laisser un commentaire",
+      "send": "Envoyer",
+      "send_all_count_one": "Tout envoyer ({{count}})",
+      "send_all_count_other": "Tout envoyer ({{count}})",
+      "delete": "Supprimer",
+      "you": "Vous",
+      "pending": "En attente",
+      "menu_label": "Actions de l'annotation {{number}}"
     }
   },
   "agent_activity": {

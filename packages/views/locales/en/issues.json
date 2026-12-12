@@ -976,12 +976,23 @@
       "line_label_after": "Annotate new line {{line}}",
       "line_label_before": "Annotate old line {{line}}",
       "edit_short": "Edit",
-      "remove_short": "Remove",
       "cancel": "Cancel",
       "reply_target": "Reply to {{agent}} in “{{thread}}”",
       "reply_target_issue": "Reply to {{agent}} on this issue",
       "go_to_reply": "Go to reply",
-      "sending": "Sending..."
+      "sending": "Sending...",
+      "comment_on_line": "Comment on line {{line}}",
+      "comment_on_lines": "Comment on lines {{start}} to {{end}}",
+      "card_line": "line {{line}}",
+      "card_lines": "lines {{start}} to {{end}}",
+      "leave_comment": "Leave a comment",
+      "send": "Send",
+      "send_all_count_one": "Send all {{count}}",
+      "send_all_count_other": "Send all {{count}}",
+      "delete": "Delete",
+      "you": "You",
+      "pending": "Pending",
+      "menu_label": "Annotation {{number}} actions"
     }
   },
   "agent_activity": {

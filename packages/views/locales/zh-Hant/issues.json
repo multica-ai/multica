@@ -947,12 +947,22 @@
       "line_label_after": "批註改後第 {{line}} 行",
       "line_label_before": "批註改前第 {{line}} 行",
       "edit_short": "編輯",
-      "remove_short": "移除",
       "cancel": "取消",
       "reply_target": "在「{{thread}}」中回覆 {{agent}}",
       "reply_target_issue": "在此事項中回覆 {{agent}}",
       "go_to_reply": "前往回覆",
-      "sending": "傳送中…"
+      "sending": "傳送中…",
+      "comment_on_line": "評論第 {{line}} 行",
+      "comment_on_lines": "評論第 {{start}} 至 {{end}} 行",
+      "card_line": "第 {{line}} 行",
+      "card_lines": "第 {{start}} 至 {{end}} 行",
+      "leave_comment": "發表評論",
+      "send": "傳送",
+      "send_all_count_other": "全部傳送（{{count}}）",
+      "delete": "刪除",
+      "you": "你",
+      "pending": "待傳送",
+      "menu_label": "批註 {{number}} 的操作"
     }
   },
   "agent_activity": {

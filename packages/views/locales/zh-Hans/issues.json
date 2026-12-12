@@ -947,12 +947,22 @@
       "line_label_after": "批注改后第 {{line}} 行",
       "line_label_before": "批注改前第 {{line}} 行",
       "edit_short": "编辑",
-      "remove_short": "移除",
       "cancel": "取消",
       "reply_target": "在\"{{thread}}\"中回复 {{agent}}",
       "reply_target_issue": "在此事项中回复 {{agent}}",
       "go_to_reply": "前往回复",
-      "sending": "发送中..."
+      "sending": "发送中...",
+      "comment_on_line": "评论第 {{line}} 行",
+      "comment_on_lines": "评论第 {{start}} 至 {{end}} 行",
+      "card_line": "第 {{line}} 行",
+      "card_lines": "第 {{start}} 至 {{end}} 行",
+      "leave_comment": "发表评论",
+      "send": "发送",
+      "send_all_count_other": "全部发送（{{count}}）",
+      "delete": "删除",
+      "you": "你",
+      "pending": "待发送",
+      "menu_label": "批注 {{number}} 的操作"
     }
   },
   "agent_activity": {

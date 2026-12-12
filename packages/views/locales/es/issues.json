@@ -955,12 +955,23 @@
       "line_label_after": "Anotar la línea nueva {{line}}",
       "line_label_before": "Anotar la línea anterior {{line}}",
       "edit_short": "Editar",
-      "remove_short": "Quitar",
       "cancel": "Cancelar",
       "reply_target": "Responder a {{agent}} en «{{thread}}»",
       "reply_target_issue": "Responder a {{agent}} en esta incidencia",
       "go_to_reply": "Ir a la respuesta",
-      "sending": "Enviando…"
+      "sending": "Enviando…",
+      "comment_on_line": "Comentar la línea {{line}}",
+      "comment_on_lines": "Comentar las líneas {{start}} a {{end}}",
+      "card_line": "línea {{line}}",
+      "card_lines": "líneas {{start}} a {{end}}",
+      "leave_comment": "Deja un comentario",
+      "send": "Enviar",
+      "send_all_count_one": "Enviar todo ({{count}})",
+      "send_all_count_other": "Enviar todo ({{count}})",
+      "delete": "Eliminar",
+      "you": "Tú",
+      "pending": "Pendiente",
+      "menu_label": "Acciones de la anotación {{number}}"
     }
   },
   "agent_activity": {

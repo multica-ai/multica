@@ -947,12 +947,22 @@
       "line_label_after": "변경 후 {{line}}번째 줄에 주석 달기",
       "line_label_before": "변경 전 {{line}}번째 줄에 주석 달기",
       "edit_short": "편집",
-      "remove_short": "삭제",
       "cancel": "취소",
       "reply_target": "“{{thread}}”에서 {{agent}}에게 답글",
       "reply_target_issue": "이 이슈에서 {{agent}}에게 답글",
       "go_to_reply": "답글로 이동",
-      "sending": "보내는 중…"
+      "sending": "보내는 중…",
+      "comment_on_line": "{{line}}번째 줄에 댓글",
+      "comment_on_lines": "{{start}}~{{end}}번째 줄에 댓글",
+      "card_line": "{{line}}번째 줄",
+      "card_lines": "{{start}}~{{end}}번째 줄",
+      "leave_comment": "댓글 남기기",
+      "send": "보내기",
+      "send_all_count_other": "모두 보내기 ({{count}})",
+      "delete": "삭제",
+      "you": "나",
+      "pending": "대기 중",
+      "menu_label": "주석 {{number}} 작업"
     }
   },
   "agent_activity": {

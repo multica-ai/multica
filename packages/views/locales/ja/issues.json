@@ -947,12 +947,22 @@
       "line_label_after": "変更後の {{line}} 行目に注釈を付ける",
       "line_label_before": "変更前の {{line}} 行目に注釈を付ける",
       "edit_short": "編集",
-      "remove_short": "削除",
       "cancel": "キャンセル",
       "reply_target": "「{{thread}}」で {{agent}} に返信",
       "reply_target_issue": "この課題で {{agent}} に返信",
       "go_to_reply": "返信へ移動",
-      "sending": "送信中…"
+      "sending": "送信中…",
+      "comment_on_line": "{{line}} 行目にコメント",
+      "comment_on_lines": "{{start}}〜{{end}} 行目にコメント",
+      "card_line": "{{line}} 行目",
+      "card_lines": "{{start}}〜{{end}} 行目",
+      "leave_comment": "コメントを入力",
+      "send": "送信",
+      "send_all_count_other": "すべて送信（{{count}}）",
+      "delete": "削除",
+      "you": "あなた",
+      "pending": "保留中",
+      "menu_label": "注釈 {{number}} の操作"
     }
   },
   "agent_activity": {
