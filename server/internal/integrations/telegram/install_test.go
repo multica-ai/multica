@@ -39,7 +39,7 @@ func (f *fakeTelegramInstallQueries) WithTx(pgx.Tx) installQueries { return f }
 func (f *fakeTelegramInstallQueries) ReclaimDeadChannelInstallationByAppID(context.Context, db.ReclaimDeadChannelInstallationByAppIDParams) (pgtype.UUID, error) {
 	return pgtype.UUID{}, pgx.ErrNoRows
 }
-func (f *fakeTelegramInstallQueries) ClearPreviousBotInboundDedup(context.Context, db.ClearPreviousBotInboundDedupParams) error {
+func (f *fakeTelegramInstallQueries) ClearPreviousBotMessageState(context.Context, db.ClearPreviousBotMessageStateParams) error {
 	return nil
 }
 func (f *fakeTelegramInstallQueries) UpsertChannelInstallation(_ context.Context, p db.UpsertChannelInstallationParams) (db.ChannelInstallation, error) {

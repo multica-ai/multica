@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -31,6 +33,8 @@ func TestRegisterADifferentBotForgetsProcessedMessages(t *testing.T) {
 			ctx := context.Background()
 			inst := resolverUUID(t, r.instID)
 			r.bind(t, r.instID, r.member, "42")
+			// A reply is still streaming into the old bot's message 6.
+			_, task := r.conversation(t, "42")
 			// Another agent's bot has processed a message with the same key.
 			other := newResolverFixture(t)
 			for _, f := range []resolverFixture{r.resolverFixture, other} {
@@ -81,6 +85,21 @@ func TestRegisterADifferentBotForgetsProcessedMessages(t *testing.T) {
 			}
 			if _, err := other.set.Dedup.Claim(ctx, resolverUUID(t, other.instID), "42:1"); !errors.Is(err, engine.ErrDuplicate) {
 				t.Errorf("another agent's bot: claim = %v, want ErrDuplicate", err)
+			}
+			_, err = r.q.GetChannelTaskDelivery(ctx, resolverUUID(t, task))
+			if gone := errors.Is(err, pgx.ErrNoRows); gone != tc.swap || (err != nil && !gone) {
+				t.Errorf("task delivery after register: err = %v, want removed = %v", err, tc.swap)
+			}
+			reply, err := r.q.GetChannelReplyDelivery(ctx, resolverUUID(t, task))
+			if err != nil {
+				t.Fatalf("reply delivery after register: %v", err)
+			}
+			wantPhase, wantReason := "streaming", ""
+			if tc.swap {
+				wantPhase, wantReason = deliveryPhaseSettled, "bot_swapped"
+			}
+			if reply.Phase != wantPhase || reply.SettledReason != wantReason {
+				t.Errorf("reply delivery after register: phase %q reason %q, want %q %q", reply.Phase, reply.SettledReason, wantPhase, wantReason)
 			}
 			// Telegram user ids are the same for every bot, so the link stays.
 			if _, err := r.set.Identity.ResolveSender(ctx, resolved, r.message(t, botID, "42", "42:2")); err != nil {
