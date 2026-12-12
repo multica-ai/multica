@@ -19,11 +19,6 @@ struct MulticaApp: App {
       }
       .environment(session)
       .task { await session.restore() }
-      .simultaneousGesture(
-        TapGesture().onEnded {
-          Task { await session.refreshToken() }
-        }
-      )
       .onChange(of: phase) { _, new in
         if new == .active {
           Task { await session.refreshToken() }

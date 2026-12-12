@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Home: View {
   @Bindable var workspace: Workspace
+  @Environment(Session.self) private var session
   @Environment(\.scenePhase) private var phase
   @State private var mine = false
   @State private var unreadOnly = false
@@ -103,6 +104,10 @@ struct Home: View {
           isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })
         ) {
           if let detail { Detail(model: detail) }
+        }
+        // Refresh on navigation and writes. Polling alone must not extend the session.
+        .task(id: "\(mine)-\(detail?.id ?? "")-\(workspace.changes)") {
+          await session.refreshToken()
         }
         .onChange(of: phase) { _, v in if v != .active { workspace.persist() } }
         .onChange(of: workspace.scope) { _, _ in
