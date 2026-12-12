@@ -93,6 +93,7 @@ Lorsqu'une réponse adressée au bot cite un message contenant une photo ou un f
 
 ### Commandes
 
+- `/help` affiche les commandes disponibles sans lancer d'exécution de l'agent ni modifier la discussion actuelle.
 - `/new` crée une nouvelle discussion Multica vide et y achemine les messages suivants de la conversation Telegram. `/new <message>` crée la discussion avec ce message comme premier tour. Dans une réponse à une autre personne qui mentionne explicitement le bot, la citation sélectionnée reste jointe à ce premier tour.
 - `/clear` conserve la discussion Multica en cours et applique un nouveau contexte visible par l'agent au prochain message non vide. `/clear <message>` utilise ce message comme premier tour après la limite de contexte ; une citation de réponse explicitement sélectionnée reste jointe.
 - `/issue <title>` crée une tâche Multica ; les lignes suivantes servent de description facultative. `/issue` sans titre renvoie des indications d'utilisation.
