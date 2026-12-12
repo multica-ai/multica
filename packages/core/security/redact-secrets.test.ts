@@ -67,9 +67,9 @@ describe("redactSecrets", () => {
       .toBe(JSON.stringify({ value: "line1\n[REDACTED_MULTICA_TOKEN]\t[REDACTED_MULTICA_TOKEN]" }));
   });
 
-  it("preserves the generic credential marker for Multica environment assignments", () => {
+  it("keeps the Multica placeholder intact inside an environment assignment", () => {
     expect(redactSecrets("MULTICA_TOKEN=mat_" + multicaTokenBody))
-      .toBe("MULTICA_[REDACTED CREDENTIAL]");
+      .toBe("MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN]");
   });
 
   it("preserves incomplete Multica credentials and identifiers containing a token prefix", () => {
@@ -132,8 +132,39 @@ describe("redactSecrets", () => {
   it("redacts generic credential env vars", () => {
     for (const key of ["PASSWORD", "SECRET", "TOKEN", "DATABASE_URL", "API_KEY"]) {
       const result = redactSecrets(`${key}=supersecretvalue123`);
-      expect(result).toContain("[REDACTED CREDENTIAL]");
+      expect(result).toContain(`${key}=[REDACTED`);
       expect(result).not.toContain("supersecretvalue123");
+    }
+  });
+
+  it("keeps the variable name when redacting a credential", () => {
+    expect(redactSecrets("GITEA_TOKEN=abc123xyz")).toBe("GITEA_TOKEN=[REDACTED CREDENTIAL]");
+    expect(redactSecrets("JELLYFIN_API_KEY=abc123xyz")).toBe("JELLYFIN_API_KEY=[REDACTED CREDENTIAL]");
+    expect(redactSecrets("export DB_PASSWORD=hunter2")).toBe("export DB_PASSWORD=[REDACTED CREDENTIAL]");
+  });
+
+  it("redacts a credential whose value is bracketed", () => {
+    expect(redactSecrets("PASSWORD=[fixture]")).toBe("PASSWORD=[REDACTED CREDENTIAL]");
+    expect(redactSecrets("API_KEY=[my-key]")).toBe("API_KEY=[REDACTED CREDENTIAL]");
+  });
+
+  it("masks text appended to a placeholder", () => {
+    const token = "mat_" + multicaTokenBody;
+    expect(redactSecrets(`MULTICA_TOKEN=${token}-extra`)).toBe("MULTICA_TOKEN=[REDACTED CREDENTIAL]");
+  });
+
+  it("is idempotent", () => {
+    const inputs = [
+      "GITHUB_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn",
+      "MULTICA_TOKEN=mat_" + multicaTokenBody,
+      "PASSWORD=[fixture]",
+      "postgres://admin:s3cret@db.example.com:5432/mydb",
+      "export DB_PASSWORD=hunter2",
+      "plain text with no secrets at all",
+    ];
+    for (const input of inputs) {
+      const once = redactSecrets(input);
+      expect(redactSecrets(once)).toBe(once);
     }
   });
 

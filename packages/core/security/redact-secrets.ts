@@ -3,7 +3,9 @@
  * The server performs primary redaction; this is a safety net for display.
  */
 
-const patterns: { re: RegExp; replacement: string }[] = [
+type Replacement = string | ((match: string, name: string, value: string) => string);
+
+const patterns: { re: RegExp; replacement: Replacement }[] = [
   // AWS access key IDs
   { re: /\bAKIA[0-9A-Z]{16}\b/g, replacement: "[REDACTED AWS KEY]" },
   // AWS secret access keys
@@ -36,14 +38,22 @@ const patterns: { re: RegExp; replacement: string }[] = [
   { re: /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, replacement: "Bearer [REDACTED]" },
   // Connection strings with embedded passwords
   { re: /(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?:\/\/[^:\s]+:[^@\s]+@/gi, replacement: "[REDACTED CONNECTION STRING]@" },
-  // Generic key=value secret env vars
-  { re: /(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*\S+/gi, replacement: "[REDACTED CREDENTIAL]" },
+  // Generic key=value secret env vars. Only the value is masked: an agent
+  // printing `GITEA_TOKEN=...` so the reader can paste it into the target's env
+  // must still leave the variable name readable. A value that is already a
+  // placeholder from an earlier rule is left alone, so a second pass is a no-op.
+  {
+    re: /((?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)(\[REDACTED[^\]\n]*\]\S*|\S+)/gi,
+    replacement: (match, name, value) =>
+      /^\[REDACTED[^\]\n]*\]$/.test(value) ? match : name + "[REDACTED CREDENTIAL]",
+  },
 ];
 
 export function redactSecrets(text: string): string {
   let result = text;
   for (const { re, replacement } of patterns) {
-    result = result.replace(re, replacement);
+    result =
+      typeof replacement === "function" ? result.replace(re, replacement) : result.replace(re, replacement);
   }
   return result;
 }
