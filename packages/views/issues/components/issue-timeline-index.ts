@@ -1,0 +1,165 @@
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
+import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import { groupTimelineWithProcess } from "../utils/process-timeline";
+import { activityLabels } from "./activity-text";
+import { buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
+import { collectThreadReplies } from "./thread-utils";
+
+// Shallow array equality by element identity. Used to reuse the previous
+// render's per-thread reply slice when nothing in *this* thread changed,
+// even if the surrounding `timeline` array was rebuilt by a WS event in
+// some unrelated thread.
+function shallowEqualEntries(a: TimelineEntry[], b: TimelineEntry[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export type IssueTimelineIndex = ReturnType<typeof buildIndex>;
+
+// Both inputs are immutable Query snapshots. Either changing (including a
+// pending local comment) invalidates the projection. Weak keys let Query GC
+// or sign-out release it without a second cache lifetime or persisted data.
+// Never cache an incomplete pair, e.g. a guest without a runs query.
+const indexes = new WeakMap<readonly TimelineEntry[], WeakMap<readonly AgentTask[], IssueTimelineIndex>>();
+
+export function issueTimelineIndex(
+  timeline: readonly TimelineEntry[],
+  tasks: readonly AgentTask[] | undefined,
+  previous: IssueTimelineIndex | null,
+): IssueTimelineIndex {
+  // A live view can retain the last visible run anchor while a new trigger
+  // is still in flight. That decision is local to the view. It must neither
+  // read nor populate a cold mount's snapshot.
+  if (!tasks || previous?.commentRuns.size) return buildIndex(timeline, tasks ?? [], previous);
+  let byTasks = indexes.get(timeline);
+  if (!byTasks) {
+    byTasks = new WeakMap();
+    indexes.set(timeline, byTasks);
+  }
+  const hit = byTasks.get(tasks);
+  if (hit) return hit;
+  const index = buildIndex(timeline, tasks, previous);
+  byTasks.set(tasks, index);
+  return index;
+}
+
+function buildIndex(
+  timeline: readonly TimelineEntry[],
+  tasks: readonly AgentTask[],
+  previous: { commentRuns: Map<string, CommentRun[]>; timelineView: { threadReplies: Map<string, TimelineEntry[]> } } | null,
+) {
+  const { entries: normalizedTimeline, anchorRedirects } = normalizeDelegatedFailureTimeline(timeline);
+  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = buildCommentRunView(
+    tasks, normalizedTimeline, previous?.commentRuns, anchorRedirects,
+  );
+  // Group entries: top-level = activities + root comments; replies are
+  // bucketed under their parent's id and rendered nested inside CommentCard.
+  // No orphan rescue needed: the timeline is fetched in full, so every
+  // reply's parent is always in the same array.
+  const topLevel = displayTimeline.filter(
+    (e) => e.type === "activity" || !e.parent_id,
+  );
+  const repliesByParent = new Map<string, TimelineEntry[]>();
+  for (const e of displayTimeline) {
+    if (e.type === "comment" && e.parent_id) {
+      const list = repliesByParent.get(e.parent_id) ?? [];
+      list.push(e);
+      repliesByParent.set(e.parent_id, list);
+    }
+  }
+
+  // Pre-flatten each top-level comment's thread subtree (parent + every
+  // descendant in render order). Reuse the previous array reference when
+  // the thread is unchanged so unrelated CommentCards keep their memo.
+  const threadReplies = new Map<string, TimelineEntry[]>();
+  for (const root of topLevel) {
+    if (root.type !== "comment") continue;
+    const fresh = collectThreadReplies(root.id, repliesByParent);
+    const previousReplies = previous?.timelineView.threadReplies.get(root.id);
+    threadReplies.set(
+      root.id,
+      previousReplies && shallowEqualEntries(previousReplies, fresh) ? previousReplies : fresh,
+    );
+  }
+
+  // Coalesce consecutive activities from the same actor + action.
+  // - task_completed / task_failed: no time limit (these repeat across runs)
+  // - all other actions: within a 2-minute window
+  // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
+  const COALESCE_MS = 2 * 60 * 1000;
+  const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed", "wakeup_checkin"]);
+  // Actions that name a distinct target or audit trail item must not overwrite each other.
+  const NEVER_COALESCE_ACTIONS = new Set([
+    "squad_leader_evaluated",
+    "squad_handoff",
+    "wakeup_created",
+    "wakeup_enabled",
+    "wakeup_disabled",
+    "wakeup_deleted",
+    "wakeup_triggered",
+    "wakeup_timed_out",
+    "wakeup_paused",
+    "duplicate_marked",
+    "duplicate_unmarked",
+    "duplicate_added",
+    "duplicate_removed",
+    "project_changed",
+    "parent_changed",
+    "stage_changed",
+    "blocker_added",
+    "blocker_removed",
+    "pr_linked",
+    "pr_unlinked",
+    "property_changed",
+    "task_cancelled",
+    "task_rerun",
+    "task_reassigned",
+  ]);
+  // Unanchored runs keep their enqueue-time slot while working, then use
+  // the published reply's time or the run's end time.
+  const entryById = new Map(displayTimeline.map((entry) => [entry.id, entry]));
+  const chronological = orderTimelineWithRuns(topLevel, standaloneRuns, entryById);
+  const coalesced: (TimelineEntry | CommentRun)[] = [];
+  for (const entry of chronological) {
+    if ("task" in entry) {
+      coalesced.push(entry);
+      continue;
+    }
+    if (entry.type === "activity") {
+      const prev = coalesced[coalesced.length - 1];
+      if (
+        !NEVER_COALESCE_ACTIONS.has(entry.action!) &&
+        prev && !("task" in prev) && prev.type === "activity" &&
+        prev.action === entry.action &&
+        prev.actor_type === entry.actor_type &&
+        prev.actor_id === entry.actor_id &&
+        (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
+          Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
+      ) {
+        if (entry.action === "label_added" || entry.action === "label_removed") {
+          const merged = [...activityLabels(prev)];
+          for (const item of activityLabels(entry)) {
+            const dup = merged.some((m) => (item.id && m.id ? m.id === item.id : m.name === item.name));
+            if (!dup) merged.push(item);
+          }
+          coalesced[coalesced.length - 1] = {
+            ...entry,
+            details: { ...(entry.details ?? {}), labels: merged },
+            coalesced_count: merged.length,
+          };
+          continue;
+        }
+        coalesced[coalesced.length - 1] = { ...entry, coalesced_count: (prev.coalesced_count ?? 1) + 1 };
+        continue;
+      }
+    }
+    coalesced.push(entry);
+  }
+
+  const timelineView = { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById) };
+  return { normalizedTimeline, commentRuns, displayTimeline, timelineView };
+}

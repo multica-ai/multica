@@ -7,13 +7,13 @@ import { IssueViewUrlSync } from "./platform/issue-view-tabs";
 import { useRenderedRouteStore } from "./stores/rendered-route-store";
 // Static on purpose: the shell (tab titles, inbox panel, search, create-issue
 // modal) already imports this barrel, so a lazy import would not split it.
+import { IssueDetailPage } from "./pages/issue-detail-page";
 import { IssuesPage } from "@multica/views/issues/components";
 
 const DocsHomePage = lazy(() => import("@multica/views/docs").then((m) => ({ default: m.DocsHomePage })));
 const DocRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocRoute })));
 const DocHistoryRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocHistoryRoute })));
 const DocFolderRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocFolderRoute })));
-const IssueDetailPage = lazy(() => import("./pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })));
 const ProjectDetailPage = lazy(() => import("./pages/project-detail-page").then((m) => ({ default: m.ProjectDetailPage })));
 const AutopilotDetailPage = lazy(() => import("./pages/autopilot-detail-page").then((m) => ({ default: m.AutopilotDetailPage })));
 const SkillDetailPage = lazy(() => import("./pages/skill-detail-page").then((m) => ({ default: m.SkillDetailPage })));

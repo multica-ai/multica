@@ -54,6 +54,7 @@ const editorQuickActionMenu = vi.hoisted(() => ({
 // so the page's keyboard shortcuts work again straight after a send.
 const focusCalls = vi.hoisted(() => ({ focused: 0, blurred: 0 }));
 const insertMarkdownSpy = vi.hoisted(() => vi.fn());
+const flushPendingUpdate = vi.hoisted(() => vi.fn<() => string | null>(() => null));
 const insertPlaceholderSpy = vi.hoisted(() => vi.fn());
 const insertMarkdownBehavior = vi.hoisted(() => ({ succeed: true }));
 // Lets a test drop the editor's uploading placeholder out of the document
@@ -184,6 +185,7 @@ vi.mock("../../editor", async () => ({
 
     useImperativeHandle(ref, () => ({
       getMarkdown: () => valueRef.current,
+      flushPendingUpdate,
       clearContent: () => {
         valueRef.current = "";
         setEditorValue("");
@@ -610,6 +612,16 @@ async function chooseRecipientAction(chip: string, action: RegExp) {
 }
 
 describe("comment composers", () => {
+  it.each(["comment", "reply"] as const)("saves a %s typed just before a tab switch", (kind) => {
+    const draftKey = "reply:issue-1:comment-1";
+    const view = kind === "comment" ? renderCommentInput() : renderReplyInput({ draftKey });
+    activateComposer(`${kind}-composer-shell`);
+    flushPendingUpdate.mockReturnValueOnce("last edit 中文");
+    view.unmount();
+    expect(useCommentDraftStore.getState().getDraft(kind === "comment" ? "new:issue-1" : draftKey))
+      .toBe("last edit 中文");
+  });
+
   it("renders the main comment composer without a manual expand control", () => {
     const { container } = renderCommentInput();
 

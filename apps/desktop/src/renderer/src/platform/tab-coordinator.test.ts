@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   __resetTabCoordinatorForTests,
   createScrollRestorationAdapter,
+  getAppRouter,
   initTabCoordinator,
   registerActiveHostElement,
 } from "./tab-coordinator";
@@ -18,6 +19,38 @@ describe("tab-coordinator external scroll sources", () => {
   function seedActiveTab(path: string, title: string): string {
     return useTabStore.getState().openTab(path, title, { activate: true });
   }
+
+  it("changes the outlet owner even when two tabs share the same URL", () => {
+    const url = "/acme/issues";
+    const a = seedActiveTab(url, "Issues");
+    const b = useTabStore.getState().addTab(url, "Issues");
+    expect(b).not.toBe(a);
+    const router = getAppRouter();
+    expect(router.state.location.state?.tabId).toBe(a);
+    useTabStore.getState().setActiveTab(b);
+    expect(router.state.location.state?.tabId).toBe(b);
+    useTabStore.getState().setActiveTab(a);
+    expect(router.state.location.state?.tabId).toBe(a);
+  });
+
+  it("commits tab identity with the route and isolates mementos across rapid switches", () => {
+    const a = seedActiveTab("/acme/issues/a", "A");
+    const first = createScrollRestorationAdapter(a);
+    first.setViewState?.("draft", "first");
+    const b = seedActiveTab("/acme/issues/b", "B");
+    const second = createScrollRestorationAdapter(b);
+    second.setViewState?.("draft", "second");
+    const router = getAppRouter();
+    for (const id of [a, b, a]) {
+      useTabStore.getState().setActiveTab(id);
+      expect(router.state.location).toMatchObject({
+        pathname: id === a ? "/acme/issues/a" : "/acme/issues/b",
+        state: { tabId: id },
+      });
+      expect(first.getViewState?.("draft")).toBe(id === a ? "first" : undefined);
+      expect(second.getViewState?.("draft")).toBe(id === b ? "second" : undefined);
+    }
+  });
 
   it("captures external sources registered by the outgoing tab alongside DOM scroll roots", () => {
     const tabId = seedActiveTab("/acme/attachments/abc/preview", "Report");

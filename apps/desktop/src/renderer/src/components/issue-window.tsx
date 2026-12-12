@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { useMemo } from "react";
 import {
   createMemoryRouter,
   RouterProvider,
@@ -23,9 +23,7 @@ import { IssueWindowNavigationProvider } from "../platform/issue-window-navigati
 import { DocumentTitleSync } from "./document-title-sync";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
-const IssueDetailPage = lazy(() =>
-  import("../pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })),
-);
+import { IssueDetailPage } from "../pages/issue-detail-page";
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -91,9 +89,7 @@ function IssueWindowRoute() {
         <WorkspacePresencePrefetch />
         <VoiceWorkspaceWords />
         <IssueWindowFrame pageOwnsTitleBar>
-          <Suspense fallback={null}>
-            <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
-          </Suspense>
+          <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
         </IssueWindowFrame>
         <ModalRegistry />
       </IssueWindowNavigationProvider>

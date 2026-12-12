@@ -3677,6 +3677,29 @@ describe("IssueDetail (shared)", () => {
       });
     });
 
+    it("defers the offscreen desktop description until landing, then mounts one editor", async () => {
+      vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+      try {
+        const queryClient = createTestQueryClient();
+        queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
+        queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
+        queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+        expect(document.getElementById("comment-comment-2")).not.toBeNull();
+        expect(contentEditorMounts.count).toBe(0);
+        expect(await screen.findByDisplayValue("Add JWT auth to the backend")).toBeInTheDocument();
+        expect(contentEditorMounts.count).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("holds the composer back until a landing on cached data puts its target on screen (MUL-9538)", async () => {
       const queryClient = createTestQueryClient();
       queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
