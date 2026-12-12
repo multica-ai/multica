@@ -106,6 +106,8 @@ Restart the API server, then connect the Bot from the agent's **Messaging** sect
 
 `MULTICA_LARK_HTTP_BASE_URL` and `MULTICA_LARK_CALLBACK_BASE_URL` exist only for special deployments such as proxies and testing; leave them unset in normal operation.
 
+If the Bot's WebSocket long connection must go through a specific HTTP proxy, set `MULTICA_LARK_WS_PROXY_URL` to that proxy's URL. When it is unset, the connection follows the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables; see [Environment variables](/environment-variables#external-integrations).
+
 ## Troubleshooting
 
 - **No bind button**: confirm the current account is the agent's owner or a workspace owner or admin, and check that the self-hosting key is configured.

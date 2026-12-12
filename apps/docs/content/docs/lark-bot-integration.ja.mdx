@@ -106,6 +106,8 @@ API サービスを再起動した後、エージェントの**メッセージ�
 
 `MULTICA_LARK_HTTP_BASE_URL` と `MULTICA_LARK_CALLBACK_BASE_URL` は、プロキシやテストなどの特殊な環境でのみ使用します。通常は設定する必要はありません。
 
+Bot の WebSocket 長期接続を特定の HTTP プロキシ経由にする必要がある場合は、`MULTICA_LARK_WS_PROXY_URL` にそのプロキシの URL を設定します。未設定の場合、接続は標準の `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 変数に従います。詳しくは[環境変数](/environment-variables#external-integrations)を参照してください。
+
 ## よくある問題
 
 - **接続ボタンが表示されない**: 現在のアカウントがエージェントの所有者、ワークスペースの owner、admin のいずれかであることを確認します。セルフホストの場合は暗号化キーも確認してください。

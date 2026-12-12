@@ -106,6 +106,8 @@ openssl rand -base64 32
 
 `MULTICA_LARK_HTTP_BASE_URL` 和 `MULTICA_LARK_CALLBACK_BASE_URL` 只用於代理、測試等特殊部署，正常情況下不需要設定。
 
+如果 Bot 的 WebSocket 長連線必須經過指定的 HTTP 代理，將 `MULTICA_LARK_WS_PROXY_URL` 設定為該代理的位址。未設定時，連線遵循標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數，詳見[環境變數](/environment-variables#external-integrations)。
+
 ## 常見問題
 
 - **沒有繫結按鈕**：確認當前帳號是 AI 代理所有者、工作區 owner 或 admin，並檢查自託管金鑰是否已配置。

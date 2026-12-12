@@ -229,6 +229,7 @@ Run exactly one collab instance: each open doc lives in that process's memory. K
 | GitHub | `GITHUB_APP_ID` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | Optional fixed HTTP CONNECT proxy URL for the Bot's WebSocket long connection. When unset, the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables apply |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Base64-encoded 32-byte token encryption key |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Base64-encoded 32-byte smart-bot secret encryption key |

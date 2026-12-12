@@ -106,6 +106,8 @@ API 서비스를 다시 시작한 뒤 에이전트의 **메신저** 페이지에
 
 `MULTICA_LARK_HTTP_BASE_URL`과 `MULTICA_LARK_CALLBACK_BASE_URL`은 프록시, 테스트 같은 특수한 배포에서만 사용하며 일반적으로 설정할 필요가 없습니다.
 
+Bot의 WebSocket 장기 연결이 특정 HTTP 프록시를 거쳐야 한다면 `MULTICA_LARK_WS_PROXY_URL`에 해당 프록시 URL을 설정하세요. 설정하지 않으면 연결은 표준 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 변수를 따릅니다. 자세한 내용은 [환경 변수](/environment-variables#external-integrations)를 참고하세요.
+
 ## 자주 묻는 문제
 
 - **연결 버튼이 없음**: 현재 계정이 에이전트 owner, 워크스페이스 owner, admin인지 확인하고 자체 호스팅 키가 설정되었는지 확인합니다.
