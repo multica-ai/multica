@@ -119,6 +119,15 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+如果修改依賴先前讀取的內容，請保留 `issue get --output json` 傳回的 `revision`，並透過 `--expected-revision` 傳入。版本過期時，寫入會傳回 `revision_conflict`，不會套用修改。重試前請重新讀取任務並確認修改內容。例如，讀取到的版本為 7：
+
+```bash
+multica issue get MUL-123 --output json
+multica issue status MUL-123 in_review --expected-revision 7 --output json
+```
+
+此選項適用於 `issue update`、`status`、`assign`、`reorder`，以及 metadata set/delete、property set/unset、label add/remove 和僅指定一個任務的 `issue batch update`。使用 `--output json` 取得修改後的版本或結構化衝突資訊。不支援此功能的伺服器會拒絕命令；CLI 不會移除保護後自動重試。`issue update` 不能同時使用 `--attachment` 或 `--pr-auto-complete`，因為它們會執行獨立的修改。
+
 長描述或評論從 stdin 讀取，避免處理換行和引號：
 
 ```bash

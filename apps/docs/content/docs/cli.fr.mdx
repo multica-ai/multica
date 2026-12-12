@@ -119,6 +119,15 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+Si une modification dépend d’une lecture précédente, conservez la valeur `revision` de `issue get --output json` et transmettez-la avec `--expected-revision`. Une écriture périmée échoue avec `revision_conflict` sans appliquer la modification. Relisez la tâche et réévaluez la modification avant de réessayer. Par exemple, si la lecture a renvoyé la révision 7 :
+
+```bash
+multica issue get MUL-123 --output json
+multica issue status MUL-123 in_review --expected-revision 7 --output json
+```
+
+Cette option s’applique à `issue update`, `status`, `assign`, `reorder`, aux opérations set/delete sur les métadonnées, set/unset sur les propriétés, add/remove sur les étiquettes, et à `issue batch update` pour une seule tâche. Utilisez `--output json` pour obtenir la révision résultante ou le conflit structuré. Un serveur incompatible refuse la commande ; la CLI ne réessaie jamais sans protection. Pour `issue update`, ne la combinez pas avec `--attachment` ou `--pr-auto-complete`, qui effectuent des modifications distinctes.
+
 Lisez les descriptions ou commentaires longs depuis stdin pour ne pas avoir à gérer les retours à la ligne et les guillemets :
 
 ```bash
