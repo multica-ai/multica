@@ -20,6 +20,14 @@ export interface LarkInstallation {
   region?: "feishu" | "lark" | string;
   /** First valid message observed for this binding; absence means no recorded proof. */
   first_message_received_at?: string | null;
+  /** Whether anyone who can @-mention this Bot in a group chat it belongs to
+   * gets a reply without being a workspace member or binding an account. Off
+   * by default; absent on a server that predates the switch, which the UI
+   * reads as off. Private chats are unaffected either way. */
+  group_open_access_enabled?: boolean;
+  /** Who last flipped the switch and when; absent until it has been flipped. */
+  group_open_access_updated_at?: string | null;
+  group_open_access_updated_by?: string | null;
   installed_at: string;
   created_at: string;
   updated_at: string;

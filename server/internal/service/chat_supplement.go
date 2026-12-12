@@ -419,7 +419,7 @@ func handoffOrRestoreChatSupplementsTx(
 					}
 				}
 				if projectAllowed {
-					prepared, prepErr := s.prepareChatTaskEnqueue(ctx, q, targetAgent, row.AuthorID)
+					prepared, prepErr := s.prepareChatTaskEnqueue(ctx, q, targetAgent, row.AuthorID, ChatTaskEnqueueOptions{})
 					if prepErr == nil {
 						next, createErr := createReauthorizedChatSupplementTaskTx(
 							ctx, q, session.ID, targetAgent.ID, targetAgent.RuntimeID,

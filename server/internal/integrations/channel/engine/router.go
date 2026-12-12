@@ -476,7 +476,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			startedTask = db.AgentTaskQueue{}
 			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
 			if persistStartedMessage && !msg.SkipAgentRun {
-				prepared, prepareErr := r.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, identity.UserID)
+				prepared, prepareErr := r.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, identity.UserID, enqueueOptions(identity.OpenAccess))
 				switch {
 				case errors.Is(prepareErr, service.ErrChatTaskAgentNoRuntime), errors.Is(prepareErr, service.ErrChatTaskAgentArchived):
 					// Not a failure: redelivering the message cannot help. Start the
@@ -495,7 +495,8 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 				}
 			}
 			started, err = set.Session.StartSession(ctx, StartSessionParams{
-				Installation: inst, Creator: sessionCreator, Sender: identity.UserID, Message: msg,
+				Installation: inst, Creator: sessionCreator, Sender: identity.UserID,
+				OpenAccess: identity.OpenAccess, Message: msg,
 				ClaimToken: claimToken, MediaPendingSeconds: mediaPendingSeconds,
 				PersistMessage: persistStartedMessage, BeforeCommit: beforeCommit,
 			})
@@ -586,6 +587,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			SessionID:           sessionID,
 			Sender:              identity.UserID,
 			InstallationID:      inst.ID,
+			OpenAccess:          identity.OpenAccess,
 			Message:             msg,
 			ClaimToken:          claimToken,
 			MediaPendingSeconds: mediaPendingSeconds,
@@ -667,7 +669,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			// cannot race an issue agent reading the newly-created issue.
 			assignedRunFireAt = localMediaDeadline.Add(mediaFinalizeTimeout)
 		}
-		issueRes, err := r.createIssue(ctx, inst, set.OriginType, identity.UserID, sessionID, *appendRes.IssueCommand, prefix, assignedRunFireAt)
+		issueRes, err := r.createIssue(ctx, inst, set.OriginType, identity.UserID, sessionID, *appendRes.IssueCommand, prefix, assignedRunFireAt, identity.OpenAccess)
 		if errors.Is(err, service.ErrActiveDuplicate) && issueRes.DuplicateIssue != nil {
 			duplicate := *issueRes.DuplicateIssue
 			res.IssueID = duplicate.ID
@@ -728,6 +730,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		if len(pendingContexts) == 0 {
 			pendingContexts = []PendingContext{{
 				Revision: appendRes.ContextRevision, InitiatorUserID: identity.UserID,
+				OpenAccess: identity.OpenAccess,
 			}}
 		}
 		for _, pending := range pendingContexts {
@@ -737,11 +740,13 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 				r.scheduleRunWithFresh(
 					set, inst, msg, sessionID, identity.UserID,
 					res.ChannelBindingID, res.ChannelRouteRevision, forceFresh, revision, appendRes.MessageID,
+					identity.OpenAccess,
 				)
 			} else if pending.InitiatorUserID.Valid {
 				r.scheduleRecoveredRun(
 					set, inst, msg, sessionID, pending.InitiatorUserID,
 					res.ChannelBindingID, res.ChannelRouteRevision, revision, appendRes.MessageID,
+					pending.OpenAccess,
 				)
 			} else {
 				slog.Warn("skipping recovered channel context without initiator snapshot",
@@ -1025,10 +1030,11 @@ func (r *Router) scheduleRunWithFresh(
 	fresh bool,
 	contextRevision int64,
 	throughMessageID pgtype.UUID,
+	openAccess bool,
 ) {
 	r.scheduleRunMode(
 		set, inst, msg, sessionID, initiatorUserID, bindingID,
-		routeRevision, fresh, contextRevision, true, throughMessageID,
+		routeRevision, fresh, contextRevision, true, throughMessageID, openAccess,
 	)
 }
 
@@ -1039,10 +1045,11 @@ func (r *Router) scheduleRecoveredRun(
 	sessionID, initiatorUserID, bindingID pgtype.UUID,
 	routeRevision, contextRevision int64,
 	throughMessageID pgtype.UUID,
+	openAccess bool,
 ) {
 	r.scheduleRunMode(
 		set, inst, msg, sessionID, initiatorUserID, bindingID,
-		routeRevision, false, contextRevision, false, throughMessageID,
+		routeRevision, false, contextRevision, false, throughMessageID, openAccess,
 	)
 }
 
@@ -1056,11 +1063,12 @@ func (r *Router) scheduleRunMode(
 	contextRevision int64,
 	replace bool,
 	throughMessageID pgtype.UUID,
+	openAccess bool,
 ) {
 	if r.batcher == nil {
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
-			routeRevision, fresh, contextRevision, !replace, throughMessageID,
+			routeRevision, fresh, contextRevision, !replace, throughMessageID, openAccess,
 		)
 		return
 	}
@@ -1071,7 +1079,7 @@ func (r *Router) scheduleRunMode(
 		// batch key; the pre-boundary flush remains armed independently.
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
-			routeRevision, fresh, contextRevision, !replace, throughMessageID,
+			routeRevision, fresh, contextRevision, !replace, throughMessageID, openAccess,
 		)
 	}
 	if replace {
@@ -1098,6 +1106,7 @@ func (r *Router) flushChatRun(
 	contextRevision int64,
 	recovered bool,
 	throughMessageID pgtype.UUID,
+	openAccess bool,
 ) {
 	ctx, cancel := context.WithTimeout(context.Background(), chatRunFlushTimeout)
 	defer cancel()
@@ -1111,6 +1120,7 @@ func (r *Router) flushChatRun(
 	}
 	task, err := r.tasks.EnqueueChannelChatTask(
 		ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision,
+		enqueueOptions(openAccess),
 	)
 	if err != nil {
 		// No task was enqueued, so no task lifecycle event will ever publish and
@@ -1234,12 +1244,19 @@ func (r *Router) applyFinalize(ctx context.Context, set ResolverSet, instID pgty
 	}
 }
 
+// enqueueOptions maps the identity gate's open-access verdict onto the task
+// service's option. It is the single place the Router decides what a turn may
+// derive from its initiator.
+func enqueueOptions(openAccess bool) service.ChatTaskEnqueueOptions {
+	return service.ChatTaskEnqueueOptions{WithoutInitiatorApps: openAccess}
+}
+
 func (r *Router) drop(ctx context.Context, set ResolverSet, msg channel.InboundMessage, instID pgtype.UUID, reason DropReason) Result {
 	_ = set.Audit.RecordDrop(ctx, instID, msg, reason)
 	return Result{Outcome: OutcomeDropped, DropReason: reason, InstallationID: instID}
 }
 
-func (r *Router) createIssue(ctx context.Context, inst ResolvedInstallation, originType string, creatorUserID, sessionID pgtype.UUID, cmd IssueCommand, issuePrefix string, assignedRunFireAt time.Time) (service.IssueCreateResult, error) {
+func (r *Router) createIssue(ctx context.Context, inst ResolvedInstallation, originType string, creatorUserID, sessionID pgtype.UUID, cmd IssueCommand, issuePrefix string, assignedRunFireAt time.Time, openAccess bool) (service.IssueCreateResult, error) {
 	cmd.Title = strings.TrimSpace(util.SanitizeTextForPostgres(cmd.Title))
 	if cmd.Title == "" {
 		return service.IssueCreateResult{}, ErrEmptyIssueTitle
@@ -1267,6 +1284,7 @@ func (r *Router) createIssue(ctx context.Context, inst ResolvedInstallation, ori
 	// shape regardless of which entry point created the issue.
 	opts := service.IssueCreateOpts{
 		AssignedAgentRunFireAt: assignedRunFireAt,
+		WithoutCreatorApps:     openAccess,
 		BroadcastPayload: func(issue db.Issue, _ []db.Attachment, _ []db.IssueLabel) map[string]any {
 			// Plain IssueToMap is authoritative here: this path always creates
 			// with the built-in "todo" above, and a built-in status IS its own
