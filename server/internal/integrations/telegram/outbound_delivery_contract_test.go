@@ -136,7 +136,7 @@ func auditSetup(t *testing.T, bot *auditBot) (*Outbound, *fakeTelegramOutboundQu
 }
 
 func auditPartial(e events.Event) events.Event {
-	return events.Event{Type: protocol.EventTaskMessage, TaskID: e.TaskID,
+	return events.Event{Type: protocol.EventTaskMessage, TaskID: e.TaskID, ChatSessionID: e.ChatSessionID,
 		Payload: protocol.TaskMessagePayload{TaskID: e.TaskID, Type: "text", Content: chatDoneContent(e.Payload)}}
 }
 
@@ -339,7 +339,7 @@ func TestAuditAutomaticRetryPreservesSingleReply(t *testing.T) {
 	retryTask := telegramTestEventFor(3, 5, "").TaskID
 	seedRetryChain(t, first.TaskID, retryTask)
 	o.handleTaskMessage(auditPartial(first))
-	o.handleTaskFailed(events.Event{TaskID: first.TaskID, Type: protocol.EventTaskFailed,
+	o.handleTaskFailed(events.Event{TaskID: first.TaskID, ChatSessionID: first.ChatSessionID, Type: protocol.EventTaskFailed,
 		Payload: map[string]any{"retry_pending": true}})
 	c.advance(privateEditInterval + time.Millisecond)
 	retry := telegramTestEventFor(3, 5, chatDoneContent(first.Payload))

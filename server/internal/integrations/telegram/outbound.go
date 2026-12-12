@@ -405,7 +405,7 @@ func (o *Outbound) WaitWithTimeout(timeout time.Duration) bool {
 // errors.
 func (o *Outbound) handleTaskMessage(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskMessagePayload)
-	if !ok {
+	if !ok || !isChatRun(e) {
 		return
 	}
 	// A chat is not one of the people the agent shows its tool details to,
@@ -1333,6 +1333,9 @@ func (o *Outbound) cleanupTerminalReply(reply *terminalReply) {
 // Telegram, often on another replica — held the turn at that instant, leaving
 // the placeholder as the last thing the user ever saw.
 func (o *Outbound) handleTaskFailed(e events.Event) {
+	if !isChatRun(e) {
+		return
+	}
 	if taskFailureRetryPending(e.Payload) {
 		// The platform runs this turn again under a new task id. Nothing to
 		// close and nothing to say: the turn keeps its placeholder, and the
@@ -1447,6 +1450,9 @@ func (o *Outbound) editNoticeOntoPlaceholder(ctx context.Context, api *botAPI, r
 // synthetic notice is worse than keeping it — but closes the reply so a text
 // frame still in flight cannot open a second message beside it.
 func (o *Outbound) handleTaskCancelled(e events.Event) {
+	if !isChatRun(e) {
+		return
+	}
 	o.enqueueTerminal(e, terminalKindClose, "cancelled", o.takeStream(e))
 }
 
@@ -1833,6 +1839,12 @@ func optionalReplyParameters(messageID int64) *replyParameters {
 	}
 	return &replyParameters{MessageID: messageID, AllowSendingWithoutReply: true}
 }
+
+// isChatRun reports whether the run an event is about belongs to a Chat. The
+// bus carries every run on the server, and one that works on an issue never
+// answers a Telegram message. EventTaskProgress does not name the Chat, so it
+// cannot be asked this.
+func isChatRun(e events.Event) bool { return e.ChatSessionID != "" }
 
 // eventTaskID extracts the task id from the event envelope or payload.
 func eventTaskID(e events.Event) (pgtype.UUID, bool) {
