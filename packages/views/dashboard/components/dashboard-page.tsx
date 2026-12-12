@@ -786,6 +786,7 @@ export function DashboardPage() {
                     value={
                       <NumberFlow
                         value={runTimeTotals.taskCount}
+                        className={runTimeTotals.taskCount >= 10_000_000 ? "text-body" : undefined}
                         locales={locales}
                         format={{ maximumFractionDigits: 0 }}
                         aria-label={String(runTimeTotals.taskCount)}
