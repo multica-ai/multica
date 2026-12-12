@@ -496,6 +496,16 @@ func IsSupportedType(agentType string) bool {
 // arriving before session.start leaves SessionID empty), and antigravity's
 // conversation-id reader returns "" whenever the CLI exits before dispatching.
 //
+// cursor stays listed, but for a narrower reason than the others: its ACP
+// warm transport classifies session/load and set_model refusals through the
+// shared isACPResumeRejected predicate and recovers inside the turn (print
+// transport on the original id, then a disclosed fresh session), so a false
+// ResumeRejected there really is "checked, not a rejection". What still has
+// no structured signal is the print transport: `cursor-agent -p --resume`
+// reports a lost session as an ordinary stream error, so the daemon keeps
+// reading an empty SessionID as its only evidence. Remove the entry only when
+// that transport learns to report rejections too.
+//
 // Membership is deliberately opt-in. A backend absent from this map is treated
 // as capable, so a new backend fails closed — it reports no rejection and gets
 // no fallback — rather than silently inheriting a guess-based retry. Remove an
