@@ -28,6 +28,7 @@ import type {
   StorageCleanResult,
   StorageFetchResult,
   StorageReport,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
@@ -412,7 +413,11 @@ async function fetchStorageReport(opts?: {
   const active = await ensureActiveProfile();
   const bin = await resolveCliBinary();
   if (!active || !bin) {
-    return { ok: false, error: "Local daemon is not running and CLI is unavailable." };
+    return {
+      ok: false,
+      code: "daemon_unavailable",
+      error: "Local daemon is not running and CLI is unavailable.",
+    };
   }
   try {
     const stdout = await new Promise<string>((res, rej) => {
@@ -436,7 +441,11 @@ async function fetchStorageReport(opts?: {
 async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
   const port = await resolveRunningDaemonPort();
   if (port === null) {
-    return { ok: false, error: "Start the local daemon to clean workspace directories." };
+    return {
+      ok: false,
+      code: "daemon_stopped",
+      error: "Start the local daemon to clean workspace directories.",
+    };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60_000);
@@ -459,18 +468,18 @@ async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanRe
   }
 }
 
-async function revealStoragePath(targetPath: unknown): Promise<{ ok: boolean; error?: string }> {
+async function revealStoragePath(targetPath: unknown): Promise<StorageRevealResult> {
   if (typeof targetPath !== "string" || targetPath.trim() === "") {
-    return { ok: false, error: "Invalid path" };
+    return { ok: false, code: "reveal_rejected", error: "Invalid path" };
   }
   if (!lastObservedWorkspacesRoot) {
-    return { ok: false, error: "Storage root not loaded yet" };
+    return { ok: false, code: "reveal_rejected", error: "Storage root not loaded yet" };
   }
   const resolvedRoot = resolve(lastObservedWorkspacesRoot);
   const resolvedTarget = resolve(targetPath);
   const rel = relative(resolvedRoot, resolvedTarget);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-    return { ok: false, error: "Path is outside managed workspaces root" };
+    return { ok: false, code: "reveal_rejected", error: "Path is outside managed workspaces root" };
   }
   shell.showItemInFolder(resolvedTarget);
   return { ok: true };

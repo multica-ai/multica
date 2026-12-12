@@ -229,6 +229,7 @@ Exécutez une seule instance de collab : chaque document ouvert vit dans la mém
 | GitHub | `GITHUB_APP_ID` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | Facultatif. URL d'un proxy HTTP CONNECT fixe, utilisée uniquement pour la poignée de main WebSocket du bot. Si elle n'est pas définie, la poignée de main suit les variables standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que les autres requêtes HTTP Lark utilisent toujours |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Clé de chiffrement des jetons de 32 octets, encodée en Base64 |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Clé de chiffrement du secret smart-bot de 32 octets, encodée en Base64 |

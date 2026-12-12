@@ -1710,6 +1710,8 @@
       "offline_notice": "Start the local daemon to clean up storage.",
       "loading": "Checking local storage...",
       "load_failed": "Unable to check storage",
+      "error_daemon_unavailable": "Start the local daemon to check storage.",
+      "error_reveal_failed": "Couldn't open this folder.",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",

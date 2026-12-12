@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -57,7 +58,9 @@ func installWebhookAcknowledgementFailure(t *testing.T) {
 	functionName := fmt.Sprintf("webhook_ack_fail_fn_%d", suffix)
 	triggerName := fmt.Sprintf("webhook_ack_fail_%d", suffix)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON webhook_delivery`, triggerName))
+		if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON webhook_delivery`, triggerName)); err != nil {
+			t.Errorf("drop acknowledgement failure trigger: %v", err)
+		}
 		testPool.Exec(ctx, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, functionName))
 	})
 
@@ -73,7 +76,7 @@ $$;
 `, functionName)); err != nil {
 		t.Fatalf("install acknowledgement failure function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 CREATE TRIGGER %s
 BEFORE UPDATE ON webhook_delivery
 FOR EACH ROW EXECUTE FUNCTION %s();
@@ -934,9 +937,14 @@ func TestWebhookDeliveryWorker_RedeliveryRepairsCommittedIssue(t *testing.T) {
 
 			// Fail only this agent's inserts, after the issue transaction commits.
 			constraint := fmt.Sprintf("test_enqueue_%d", time.Now().UnixNano())
-			exec(fmt.Sprintf("ALTER TABLE agent_task_queue ADD CONSTRAINT %s CHECK (agent_id <> '%s') NOT VALID", constraint, agent))
+			ddl := func(sql string) {
+				if err := testutil.ExecDDL(ctx, testPool, sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ddl(fmt.Sprintf("ALTER TABLE agent_task_queue ADD CONSTRAINT %s CHECK (agent_id <> '%s') NOT VALID", constraint, agent))
 			drop := "ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS " + constraint
-			t.Cleanup(func() { exec(drop) })
+			t.Cleanup(func() { ddl(drop) })
 			failed := processQueuedWebhookDelivery(t, delivery)
 			if failed.Status != "failed" {
 				t.Fatalf("expected failed delivery, got %s", failed.Status)
@@ -945,7 +953,7 @@ func TestWebhookDeliveryWorker_RedeliveryRepairsCommittedIssue(t *testing.T) {
 			if err != nil || !before.IssueID.Valid {
 				t.Fatalf("expected a committed issue, got run=%v err=%v", before, err)
 			}
-			exec(drop)
+			ddl(drop)
 			retry := processQueuedWebhookDelivery(t, post())
 			if retry.Status != "dispatched" || retry.AutopilotRunID != before.ID {
 				t.Fatalf("redelivery should dispatch original run %v, got %v", before.ID, retry)

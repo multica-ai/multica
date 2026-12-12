@@ -149,11 +149,10 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 | Claude Code | `~/.claude.json`（守護程序環境或代理的 `custom_env` 設定了 `CLAUDE_CONFIG_DIR` 時為 `$CLAUDE_CONFIG_DIR/.claude.json`；相對路徑的 `CLAUDE_CONFIG_DIR` 不讀取）的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
 | Codex | `$CODEX_HOME/config.toml`（預設 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目錄下 `opencode.jsonc` 的 `mcp`（預設目錄為 `~/.config/opencode/`）。JSONC 檔案優先。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（預設 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-CodeBuddy、Kimi CLI 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。表外的其他工具只收到 AI 代理的配置。
+CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。表外的其他工具只收到 AI 代理的配置。
 
 合併在執行時所在的電腦上完成，本機伺服器的命令、URL、請求頭和環境變數不會上傳。AI 代理 **MCP** 標籤頁的"從執行時繼承"一欄只顯示伺服器名稱、傳輸方式、來源和是否啟用；被 AI 代理同名伺服器覆蓋的會標為"已由 Multica 覆蓋"。本機配置檔案無法解析時，守護程序記一條警告日誌，這次執行只使用 AI 代理的配置。
 

@@ -52,6 +52,22 @@ function renderWithLocale(locale: "en" | "zh-Hans" = "en") {
   );
 }
 
+/**
+ * Mounts with the mocked `getPromptState` hydration and returns the rail
+ * trigger once it can be clicked. Base UI's PopoverTrigger first renders with
+ * a placeholder floating context and only picks up the real one in a
+ * re-render driven by its store subscription, which React runs as a passive
+ * effect. `findByRole` can resolve between that commit and its passive
+ * effects on a loaded runner, and a click there never reaches `onOpenChange`.
+ * Awaiting the hydration inside `act` flushes the render and its effects first.
+ */
+async function renderHydrated() {
+  await act(async () => {
+    renderWithLocale();
+  });
+  return screen.getByRole("button", { name: "Update ready" });
+}
+
 type PromptStateListener = (state: UpdatePromptState) => void;
 
 describe("UpdateNotification", () => {
@@ -173,9 +189,7 @@ describe("UpdateNotification", () => {
       version: "0.14.2",
       shouldAutoOpen: false,
     });
-    renderWithLocale();
-
-    const trigger = await screen.findByRole("button", { name: "Update ready" });
+    const trigger = await renderHydrated();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
 
     fireEvent.click(trigger);
@@ -287,9 +301,7 @@ describe("UpdateNotification", () => {
       version: "0.14.3",
       shouldAutoOpen: false,
     });
-    renderWithLocale();
-
-    const trigger = await screen.findByRole("button", { name: "Update ready" });
+    const trigger = await renderHydrated();
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("button", { name: "Later" }));
 

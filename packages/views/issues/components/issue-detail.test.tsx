@@ -1003,9 +1003,16 @@ describe("IssueDetail (shared)", () => {
       ...root, id: "image-reply", parent_id: root.id, content: "Deep image explanation", attachments: [image],
     }]);
     mockApiObj.listTasksByIssue.mockResolvedValue([]);
+    // A role query over the whole issue page recomputes jsdom styles and
+    // accessible names for every button after each render (~100ms a query
+    // locally), so find the rail button by its label and scope the dialog's.
+    const showInComments = async () => {
+      fireEvent.click(await screen.findByLabelText("View 1 deliverable"));
+      const overview = await screen.findByRole("dialog", { name: /deliverables$/ });
+      fireEvent.click(within(overview).getByRole("button", { name: "Show in comments" }));
+    };
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "View 1 deliverable" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
+    await showInComments();
     await waitFor(() => expect(hasHighlightedCommentBackground(
       document.getElementById("comment-image-reply"),
     )).toBe(true));
@@ -1014,10 +1021,11 @@ describe("IssueDetail (shared)", () => {
     expect(document.querySelectorAll('[id^="comment-history-"]').length).toBeLessThanOrEqual(8);
     expect(mockApiObj.listComments).not.toHaveBeenCalled();
     const jumps = scrollIntoViewIndexSpy.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "View 1 deliverable" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
+    await showInComments();
     await waitFor(() => expect(scrollIntoViewIndexSpy.mock.calls.length).toBeGreaterThan(jumps));
-  });
+    // Mounting the full page over a 121-entry timeline ran up to 4s on loaded
+    // CI shards, against the default 5s budget; nothing here times that work.
+  }, 15_000);
 
   it("finds text in comments the timeline has not mounted, without mounting the history (MUL-9538)", async () => {
     mockVirtualWindow.enabled = true;

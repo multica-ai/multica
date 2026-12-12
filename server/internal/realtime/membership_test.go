@@ -150,6 +150,10 @@ func TestMembershipRemovalAcrossHubsAndScopes(t *testing.T) {
 	for _, conn := range []*websocket.Conn{oldLocal, oldRemote, secondRemote} {
 		wantMembershipClosed(t, conn)
 	}
+	// A removal worker closes each socket before it drops the client's
+	// subscriptions, so a closed socket does not yet prove the rooms are gone.
+	// Both queued removals have finished once nothing is pending.
+	waitFor(t, "removal completion", func() bool { return remote.memberRemovalPending.Load() == 0 })
 	for _, scope := range []string{ScopeTask, ScopeChat} {
 		if remote.HasLocalSubscribers(scope, "resource-id") {
 			t.Fatalf("revocation left %s subscription", scope)

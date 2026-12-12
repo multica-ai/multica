@@ -106,6 +106,8 @@ openssl rand -base64 32
 
 `MULTICA_LARK_HTTP_BASE_URL` 和 `MULTICA_LARK_CALLBACK_BASE_URL` 只用于代理、测试等特殊部署，正常情况下不需要设置。
 
+如果 Bot 长连接的 WebSocket 握手必须经过指定的 HTTP 代理，将 `MULTICA_LARK_WS_PROXY_URL` 设置为该代理的地址。这个变量只作用于 WebSocket 握手；不设置时，握手遵循标准的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 变量。获取长连接地址、扫码绑定和其他所有飞书开放平台 HTTP 请求始终使用这些标准变量，所以无法直连外网的服务器还需要设置它们，详见[环境变量](/environment-variables#external-integrations)。
+
 ## 常见问题
 
 - **没有绑定按钮**：确认当前账号是智能体所有者、工作区 owner 或 admin，并检查自托管密钥是否已配置。

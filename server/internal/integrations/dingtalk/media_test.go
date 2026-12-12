@@ -150,7 +150,11 @@ func newMediaTestEnvWith(t *testing.T, files map[string]mediaTestFile) *mediaTes
 		}
 		if file.block {
 			<-r.Context().Done()
-			return
+			// Returning would make net/http send an empty 200. A canceled
+			// client sends its TLS close_notify before it closes the socket,
+			// so that 200 can reach it and its transport returns a response
+			// that races the cancel. Abort so the object never answers.
+			panic(http.ErrAbortHandler)
 		}
 		contentType := file.contentType
 		if contentType == "" {

@@ -21,9 +21,9 @@ import (
 // ExecOptions.McpConfig is not agent.mcp_config. The daemon folds several
 // sources into it — workspace MCP servers bound to the agent (at claim), the
 // task's integration servers and the plugin-hook tool server (at run, via
-// mergeTaskRemoteMCPConfig), and the runtime's own servers. An agent with no MCP
-// configuration of its own therefore still reaches a 2.x runtime carrying
-// servers, and that run is refused.
+// mergeTaskRemoteMCPConfig). An agent with no MCP configuration of its own
+// therefore still reaches a 2.x runtime carrying servers, and that run is
+// refused.
 //
 // This is here rather than in pkg/agent because only this side can use the real
 // merge helper: pkg/agent cannot import the daemon. It pins both halves — that

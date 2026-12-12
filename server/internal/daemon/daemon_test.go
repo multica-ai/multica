@@ -1006,6 +1006,13 @@ func TestSessionContinuityNoticeMatchesSurface(t *testing.T) {
 			tellUser:     false,
 			wantMentions: "multica chat history",
 		},
+		{
+			// Telegram takes the same AppendUserMessage path.
+			name:         "telegram rebuilds from the stored transcript",
+			task:         Task{ChatSessionID: "chat-1", ChatChannelType: execenv.ChannelTypeTelegram},
+			tellUser:     false,
+			wantMentions: "multica chat history",
+		},
 	}
 
 	for _, tc := range cases {

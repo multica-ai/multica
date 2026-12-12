@@ -1742,6 +1742,8 @@
       "offline_notice": "Start the local daemon to clean up storage.",
       "loading": "Checking local storage...",
       "load_failed": "Unable to check storage",
+      "error_daemon_unavailable": "Запустите локальный демон, чтобы проверить хранилище.",
+      "error_reveal_failed": "Не удалось открыть эту папку.",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",

@@ -138,11 +138,16 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if !ok {
 		return channel.InboundMessage{}, false
 	}
-
-	text := m.Text
-	if text == "" {
-		text = m.Caption
+	// In a forum topic Telegram sets reply_to_message on every message to the
+	// one that opened the topic, whether or not the sender replied to anything.
+	// That is not a reply: it neither addresses the bot nor quotes anything.
+	if r := m.ReplyToMessage; r != nil && m.IsTopicMessage && r.MessageID == m.MessageThreadID {
+		plain := *m
+		plain.ReplyToMessage = nil
+		m = &plain
 	}
+
+	text := messageText(m)
 	msgType := classifyMessage(m)
 	media := mediaFromMessage(m)
 
@@ -171,27 +176,55 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		own = leadWithPlaceholder(media.Placeholder, cleaned)
 		agentText = own
 	}
+	// Forwarded text is content the sender selected, not typed. CommandText
+	// leads with a label so a command inside it is never run as theirs.
+	forwarded := m.ForwardOrigin != nil
+	if forwarded {
+		body := text
+		if media != nil {
+			body = leadWithPlaceholder(media.Placeholder, text)
+		}
+		commandText = "Forwarded message: " + body
+		forceFresh, startChat = false, false
+		own = "<forwarded_message>\n" + body + "\n</forwarded_message>"
+		agentText = own
+	}
 	// A quoted file is selected context in every chat and whoever sent it, as
 	// long as the reply addresses the bot at all: which of several files a
 	// reply means can only be read off the quote, and the file is one getFile
 	// away. A quoted text is selected context only for a group member who
 	// replied and mentioned the bot: in a private chat the earlier text is
 	// already part of the one continuous session, and the bot's own text is
-	// its own reply.
+	// its own reply. Two things are in no session and always selected context:
+	// a message from another chat or topic, and the passage the sender picked
+	// out of the message they reply to.
+	quoted, quotedChatID := m.ReplyToMessage, m.Chat.ID
+	external := m.ExternalReply != nil && addressed
+	if external {
+		quoted = externalMessage(m.ExternalReply, m.Quote)
+		quotedChatID = quoted.Chat.ID
+	}
 	var quotedMedia *inboundMedia
-	if m.ReplyToMessage != nil && addressed {
-		quotedMedia = mediaFromMessage(m.ReplyToMessage)
+	if quoted != nil && addressed {
+		quotedMedia = mediaFromMessage(quoted)
 	}
 	quotedHuman := m.ReplyToMessage != nil && m.ReplyToMessage.From != nil && !m.ReplyToMessage.From.IsBot
-	hasSelectedContext := (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesMessage := external || (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
+	hasSelectedContext := quotesMessage || quotesPart
+	if quotesPart {
+		agentText = prependBlock("<quoted_part>\n"+m.Quote.Text+"\n</quoted_part>", agentText)
+	}
 	fromQuote := ""
-	if hasSelectedContext {
-		agentText = enrichWithQuotedMessage(agentText, m.Chat.ID, m.ReplyToMessage, quotedMedia)
+	if quotesMessage {
+		agentText = enrichWithQuotedMessage(agentText, quotedChatID, quoted, quotedMedia)
 		fromQuote = agentText
 	}
 	bareFresh := forceFresh && cleaned == "" && media == nil && !hasSelectedContext
 	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat && !bareFresh {
-		agentText = enrichWithRecentContext(agentText, m, recent)
+		// The original message, so the window still leaves out the topic's
+		// opening message.
+		agentText = enrichWithRecentContext(agentText, u.Message, recent)
 	}
 	// The engine replaces a placeholder by occurrence, and the context
 	// enrichers only ever prepend, so each segment is a suffix of the final
@@ -247,7 +280,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		Type:               msgType,
 		Text:               agentText,
 		CommandText:        commandText,
-		HasSelectedContext: hasSelectedContext,
+		HasSelectedContext: hasSelectedContext || forwarded,
 		ReplyTo:            reply,
 		AddressedToBot:     addressed,
 		ForceFresh:         forceFresh,
@@ -373,10 +406,7 @@ func normalizePrivateText(text, botUsername string) string {
 // their text. CommandText remains the sender's own cleaned instruction so
 // commands inside the quoted message stay historical.
 func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, media *inboundMedia) string {
-	quotedText := quoted.Text
-	if quotedText == "" {
-		quotedText = quoted.Caption
-	}
+	quotedText := messageText(quoted)
 	if media != nil {
 		quotedText = leadWithPlaceholder(media.Placeholder, quotedText)
 	} else if strings.TrimSpace(quotedText) == "" {
@@ -388,13 +418,45 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 			sender = name
 		}
 	}
-	msgType := classifyMessage(quoted)
-	block := fmt.Sprintf("<quoted_message message_id=%q sender=%q type=%q>\n%s\n</quoted_message>",
-		messageKey(chatID, quoted.MessageID), sender, msgType, quotedText)
+	// Telegram names no message id for one quoted from a private chat or a
+	// basic group.
+	id := ""
+	if quoted.MessageID != 0 {
+		id = fmt.Sprintf(" message_id=%q", messageKey(chatID, quoted.MessageID))
+	}
+	block := fmt.Sprintf("<quoted_message%s sender=%q type=%q>\n%s\n</quoted_message>",
+		id, sender, classifyMessage(quoted), quotedText)
+	return prependBlock(block, instruction)
+}
+
+func prependBlock(block, instruction string) string {
 	if instruction == "" {
 		return block
 	}
 	return block + "\n\n" + instruction
+}
+
+// externalMessage gives a message quoted from another chat or topic the shape
+// of a same-chat one: the quote is its text, the origin its sender.
+func externalMessage(r *ExternalReply, quote *TextQuote) *Message {
+	out := r.Message
+	if quote != nil && mediaFromMessage(&out) != nil {
+		out.Caption = quote.Text
+	} else if quote != nil {
+		out.Text = quote.Text
+	}
+	origin := r.Origin
+	switch {
+	case origin.SenderUser != nil:
+		out.From = origin.SenderUser
+	case origin.SenderChat != nil:
+		out.From = &User{FirstName: origin.SenderChat.Title}
+	case origin.Chat != nil:
+		out.From = &User{FirstName: origin.Chat.Title}
+	default:
+		out.From = &User{FirstName: origin.SenderUserName}
+	}
+	return &out
 }
 
 // enrichWithRecentContext prepends the chat/topic's preceding messages to the
@@ -424,6 +486,37 @@ func enrichWithRecentContext(instruction string, m *Message, recent recentContex
 func commandTargetsBot(command, botUsername string) bool {
 	at := strings.LastIndexByte(command, '@')
 	return at >= 0 && strings.EqualFold(command[at+1:], botUsername)
+}
+
+// messageText returns the message's text or caption with the address of every
+// hidden link written after its text, as "text (url)" like Lark. Telegram
+// carries the address only in the entity.
+func messageText(m *Message) string {
+	text, entities := m.Text, m.Entities
+	if text == "" {
+		text, entities = m.Caption, m.CaptionEntities
+	}
+	after := map[int]string{}
+	for _, entity := range entities {
+		if entity.Type != "text_link" || entity.URL == "" {
+			continue
+		}
+		label, ok := messageEntityText(text, entity)
+		label = strings.TrimRight(label, " \t\r\n")
+		if !ok || label == entity.URL {
+			continue
+		}
+		after[entity.Offset+len(utf16.Encode([]rune(label)))] = " (" + entity.URL + ")"
+	}
+	if len(after) == 0 {
+		return text
+	}
+	var out []uint16
+	for i, unit := range utf16.Encode([]rune(text)) {
+		out = append(out, unit)
+		out = append(out, utf16.Encode([]rune(after[i+1]))...)
+	}
+	return string(utf16.Decode(out))
 }
 
 func messageEntityText(text string, entity MessageEntity) (string, bool) {

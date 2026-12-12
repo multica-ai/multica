@@ -7,8 +7,12 @@ import { IssueViewUrlSync } from "./platform/issue-view-tabs";
 import { useRenderedRouteStore } from "./stores/rendered-route-store";
 // Static on purpose: the shell (tab titles, inbox panel, search, create-issue
 // modal) already imports this barrel, so a lazy import would not split it.
-import { IssueDetailPage } from "./pages/issue-detail-page";
 import { IssuesPage } from "@multica/views/issues/components";
+// Static too: the page is a thin wrapper over IssueDetailRoute from the same
+// barrel, so a lazy import splits nothing. It would still suspend the first
+// render, and React holds the content for 300ms after a Suspense fallback
+// shows, which delayed opening an issue on launch by ~140ms (MUL-11039).
+import { IssueDetailPage } from "./pages/issue-detail-page";
 
 const DocsHomePage = lazy(() => import("@multica/views/docs").then((m) => ({ default: m.DocsHomePage })));
 const DocRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocRoute })));

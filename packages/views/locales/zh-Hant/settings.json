@@ -1694,6 +1694,8 @@
       "offline_notice": "本地守护进程未运行，启动后可执行清理。",
       "loading": "正在计算存储占用...",
       "load_failed": "无法读取存储信息",
+      "error_daemon_unavailable": "本地守護程序未執行，啟動後可查看儲存空間占用。",
+      "error_reveal_failed": "無法開啟此資料夾。",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",

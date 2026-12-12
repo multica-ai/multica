@@ -83,9 +83,21 @@ func TestOutboundChatDoneWaitsForInFlightPlaceholderSend(t *testing.T) {
 	partialDone := make(chan struct{})
 	go func() {
 		defer close(partialDone)
-		o.handleTaskMessage(telegramPartialEvent(taskID, "hello world"))
+		// The frame's path minus handleTaskMessage's ten-second budget: a frame
+		// that cannot reach the database in time is skipped by design, and this
+		// case needs the placeholder send to start.
+		ctx := context.Background()
+		if target, turn, ok := o.streamTarget(ctx, telegramPartialEvent(taskID, "hello world")); ok {
+			o.advanceStream(ctx, target, turn, streamFrame{text: "hello world"})
+		}
 	}()
-	<-sendStarted // Telegram has the placeholder; its id is still in the air.
+	select {
+	case <-sendStarted: // Telegram has the placeholder; its id is still in the air.
+	case <-partialDone:
+		t.Fatal("streaming frame finished without sending the placeholder")
+	case <-time.After(2 * time.Minute):
+		t.Fatal("placeholder send did not start")
+	}
 
 	done := telegramTestEvent()
 	done.Payload = protocol.ChatDonePayload{
@@ -114,7 +126,11 @@ func TestOutboundChatDoneWaitsForInFlightPlaceholderSend(t *testing.T) {
 	}
 
 	release()
-	<-partialDone
+	select {
+	case <-partialDone:
+	case <-time.After(2 * time.Minute):
+		t.Fatal("streaming frame did not finish after its send was released")
+	}
 
 	// The placeholder has landed. Clear the chat's edit cooldown so the final
 	// edit is not paced by wall-clock time in a test.

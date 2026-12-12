@@ -81,11 +81,48 @@ func TestIssueQoderRepositoryTokenSingleRepositoryScope(t *testing.T) {
 	if len(requestBodies) != 1 {
 		t.Fatalf("expected one token request, got %d", len(requestBodies))
 	}
-	want := map[string]any{"repositories": []any{"app"}, "permissions": map[string]any{"contents": "write", "pull_requests": "write", "metadata": "read"}}
+	want := map[string]any{"repositories": []any{"app"}, "permissions": map[string]any{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}}
 	raw, _ := json.Marshal(requestBodies[0])
 	rawWant, _ := json.Marshal(want)
 	if string(raw) != string(rawWant) {
 		t.Fatalf("token request scope: got %s want %s", raw, rawWant)
+	}
+}
+
+// An installation that never granted issues write still gets a token with
+// the core permission set rather than losing managed credentials.
+func TestIssueQoderRepositoryTokenFallsBackWithoutIssuesWrite(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	var requested []map[string]any
+	withQoderGitHubApp(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Permissions map[string]any `json:"permissions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		requested = append(requested, body.Permissions)
+		if _, ok := body.Permissions["issues"]; ok {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "The permissions requested are not granted to this installation."})
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"token":        "ghs_core_only",
+			"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
+		})
+	})
+
+	token, _, err := testHandler.issueQoderRepositoryToken(context.Background(), testWorkspaceID, "acme", "app")
+	if err != nil || token != "ghs_core_only" {
+		t.Fatalf("issueQoderRepositoryToken = (%q, %v)", token, err)
+	}
+	if len(requested) != 2 {
+		t.Fatalf("expected issues-write attempt then core retry, got %v", requested)
+	}
+	if _, ok := requested[1]["issues"]; ok {
+		t.Fatalf("retry still requested issues: %v", requested[1])
 	}
 }
 
