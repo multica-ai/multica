@@ -90,6 +90,13 @@ describe("KeyboardShortcutsModal", () => {
     expect(within(group("Editor")).queryByText("Voice input")).not.toBeInTheDocument();
   });
 
+  it("lists the issue timeline jump under Navigation", () => {
+    renderSheet("/w/issues/MUL-1");
+    const navigation = group("Navigation");
+    expect(within(navigation).getByText("Jump to bottom")).toBeInTheDocument();
+    expect(within(navigation).getByRole("img", { name: "B" })).toBeInTheDocument();
+  });
+
   it("leaves out what a guest cannot do", () => {
     viewer.guest = true;
     renderSheet("/w/inbox");

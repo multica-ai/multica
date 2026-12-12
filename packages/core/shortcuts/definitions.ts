@@ -35,6 +35,7 @@ export type ShortcutActionId =
   | "voiceInput"
   | "goBack"
   | "goForward"
+  | "jumpToIssueBottom"
   | "goInbox"
   | "goChat"
   | "goMyIssues"
@@ -253,6 +254,10 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   { id: "goRuntimes", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goSkills", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goSettings", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  // The issue timeline's own jump to its bottom: the keyboard counterpart of
+  // the Jump to latest pill. It claims B only while a timeline for the issue in
+  // front of the user is mounted, which `GlobalShortcuts` checks at press time.
+  { id: "jumpToIssueBottom", category: "navigation", defaultShortcut: createShortcutChord("B"), allowInEditable: false },
 ] as const;
 
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(

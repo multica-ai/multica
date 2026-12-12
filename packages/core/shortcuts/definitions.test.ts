@@ -136,6 +136,16 @@ describe("keyboard shortcut definitions", () => {
     }
   });
 
+  it("binds Jump to bottom to the bare B key", () => {
+    const bottom = SHORTCUT_ACTION_BY_ID.jumpToIssueBottom.defaultShortcut!;
+    expect(bottom).toEqual(createShortcutChord("B"));
+    expect(shortcutMatchesEvent(bottom, keyEvent("b"), "macos")).toBe(true);
+    // Shift+B is another chord, and ⌘B stays the sidebar toggle.
+    expect(shortcutMatchesEvent(bottom, keyEvent("B", { shiftKey: true }), "macos")).toBe(false);
+    expect(shortcutMatchesEvent(bottom, keyEvent("b", { metaKey: true }), "macos")).toBe(false);
+    expect(SHORTCUT_ACTION_BY_ID.jumpToIssueBottom.allowInEditable).toBe(false);
+  });
+
   it("keeps the plain inbox archive key out of editable controls", () => {
     expect(SHORTCUT_ACTION_BY_ID.archiveInboxItem.allowInEditable).toBe(false);
   });

@@ -563,6 +563,10 @@
         "label": "前往设置",
         "description": "打开工作区设置。"
       },
+      "jumpToIssueBottom": {
+        "label": "跳到最底部",
+        "description": "把眼前的任务滚到最新一条。"
+      },
       "voiceInput": {
         "label": "语音输入",
         "description": "向最近使用的输入框口述。按住说话。"
