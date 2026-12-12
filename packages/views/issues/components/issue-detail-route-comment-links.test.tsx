@@ -99,6 +99,11 @@ describe("IssueDetailRoute comment deep links", () => {
     expectHighlight("adapter-comment");
   });
 
+  it("passes an Activity trigger as a comment to look up", async () => {
+    render(route("#trigger-comment-older"));
+    await waitFor(() => expect(vi.mocked(IssueDetail).mock.lastCall?.[0].triggerCommentId).toBe("older"));
+  });
+
   it("updates the highlight when only the adapter hash changes", async () => {
     const { rerender } = render(route("#comment-first"));
     await waitFor(() => expect(IssueDetail).toHaveBeenCalled());

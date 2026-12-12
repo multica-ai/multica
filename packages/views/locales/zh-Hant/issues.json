@@ -499,6 +499,7 @@
     "resize": "調整預覽寬度"
   },
   "detail": {
+    "trigger_comment_unavailable": "觸發此次執行的留言已無法查看。",
     "metadata_close": "關閉後設資料",
     "metadata_copy": "複製後設資料",
     "metadata_view": "放大檢視後設資料",

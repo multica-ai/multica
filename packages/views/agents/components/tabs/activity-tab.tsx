@@ -569,7 +569,7 @@ function useTaskRowModel(task: AgentTask) {
     cfg,
     hasIssue,
     issue,
-    issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
+    issueHref: triggerCommentId ? `${issuePath}#trigger-comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
     sourceLabel,

@@ -230,10 +230,10 @@ describe("issue links in agent work sections", () => {
     agentTasksRef.current = () => Promise.resolve({ tasks: [recent], nextCursor: null });
     renderTab();
     expect((await screen.findByText("Open")).closest("a")).toHaveAttribute(
-      "href", hasTrigger ? "/acme/issues/TEST-1#comment-live-comment" : "/acme/issues/TEST-1",
+      "href", hasTrigger ? "/acme/issues/TEST-1#trigger-comment-live-comment" : "/acme/issues/TEST-1",
     );
     expect(await screen.findByLabelText("Open issue")).toHaveAttribute(
-      "href", hasTrigger ? "/acme/issues/TEST-2#comment-recent-comment" : "/acme/issues/TEST-2",
+      "href", hasTrigger ? "/acme/issues/TEST-2#trigger-comment-recent-comment" : "/acme/issues/TEST-2",
     );
   });
 

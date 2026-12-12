@@ -49,6 +49,7 @@ import {
   selectPendingComments,
   usePendingCommentsStore,
 } from "@multica/core/issues/stores/pending-comments-store";
+import { ApiError } from "@multica/core/api";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
@@ -133,21 +134,24 @@ function appendTimelineEntry(
   }
 }
 
-export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
+export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string, triggerCommentId?: string) {
   const { t } = useT("issues");
   const qc = useQueryClient();
 
   const query = useQuery(issueTimelineOptions(issueId));
   const { data, isLoading: loading, dataUpdatedAt } = query;
 
-  const needsThread = !!focusCommentId && !loading && !data?.some((entry) => entry.id === focusCommentId);
+  const requestedCommentId = focusCommentId ?? triggerCommentId;
+  const needsThread = !!requestedCommentId && query.isSuccess && !query.data.some((entry) => entry.id === requestedCommentId);
   const threadQuery = useQuery({
-    ...issueCommentThreadOptions(issueId, focusCommentId ?? ""),
+    ...issueCommentThreadOptions(issueId, requestedCommentId ?? ""),
     enabled: needsThread,
   });
+  const triggerNotFound = !!triggerCommentId && !focusCommentId && needsThread
+    && threadQuery.error instanceof ApiError && threadQuery.error.status === 404;
   useEffect(() => {
-    if (threadQuery.error && needsThread) toast.error(t(($) => $.detail.load_failed));
-  }, [threadQuery.error, needsThread, t]);
+    if (threadQuery.error && needsThread && !triggerNotFound) toast.error(t(($) => $.detail.load_failed));
+  }, [threadQuery.error, needsThread, triggerNotFound, t]);
   const pendingComments = usePendingCommentsStore(
     useMemo(() => selectPendingComments(issueId), [issueId]),
   );
@@ -638,6 +642,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
 
   return {
     timeline,
+    triggerNotFound,
     loading: loading || (needsThread && threadQuery.isPending),
     error: query.error,
     refetch: query.refetch,

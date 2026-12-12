@@ -499,6 +499,7 @@
     "resize": "プレビューの幅を変更"
   },
   "detail": {
+    "trigger_comment_unavailable": "この実行のきっかけとなったコメントは表示できなくなりました。",
     "metadata_close": "メタデータを閉じる",
     "metadata_copy": "メタデータをコピー",
     "metadata_view": "メタデータを拡大表示",

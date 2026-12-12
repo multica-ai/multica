@@ -947,6 +947,8 @@ interface IssueDetailProps {
   layoutId?: string;
   /** When set, the issue detail will auto-scroll to this comment and briefly highlight it. */
   highlightCommentId?: string;
+  /** An Activity link to a comment, eligible for fetching its historical thread. */
+  triggerCommentId?: string;
   /**
    * Bump to replay the `highlightCommentId` landing on an already-mounted
    * detail. A remount replays it by itself (fresh mount, cleared memento
@@ -1232,7 +1234,7 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, triggerCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isPeek = variant === "peek";
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
@@ -1249,7 +1251,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const activeDeliverableJump = deliverableJump?.issueId === id &&
     deliverableJump.linkedCommentId === linkedCommentId &&
     deliverableJump.linkedRequestToken === linkedRequestToken ? deliverableJump : null;
-  const highlightCommentId = activeDeliverableJump?.commentId ?? linkedCommentId;
+  const highlightCommentId = activeDeliverableJump?.commentId ?? triggerCommentId ?? linkedCommentId;
   const highlightRequestToken = activeDeliverableJump?.token ?? linkedRequestToken;
   useEffect(() => {
     setDeliverableJump(null);
@@ -1730,12 +1732,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // Custom hooks — encapsulate timeline, reactions, subscribers
   const {
-    timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
+    timeline, triggerNotFound, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
     error: timelineError, refetch: refetchTimeline, fetching: timelineFetching,
     submitComment, submitReply,
     retryPendingComment, editPendingComment, discardPendingComment,
     editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
-  } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
+  } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId, triggerCommentId);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
@@ -2221,12 +2223,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // to land on, so the issue opens where the reader left off instead of at
   // the top. If it arrives later, the landing still runs.
   const highlightMissing = timelineReady && targetIdx < 0;
+  const missingTrigger = !!triggerCommentId && !activeDeliverableJump && (triggerNotFound ||
+    timeline.some((entry) => entry.id === triggerCommentId && isDeletedComment(entry)));
+  useEffect(() => {
+    if (missingTrigger && scrollContainerEl) scrollContainerEl.scrollTop = 0;
+  }, [missingTrigger, scrollContainerEl, triggerCommentId]);
   const pendingHighlight = !!highlightCommentId && !highlightConsumed && !highlightMissing;
   const { pending: readingAnchor, complete: completeAnchorRestore } = useIssueTimelineAnchor({
     containerKey: scrollContainerKey,
     container: scrollContainerEl,
     ready: timelineReady,
-    skipRestore: isPeek || pendingHighlight,
+    skipRestore: isPeek || missingTrigger || pendingHighlight,
   });
   // When a deep-link landing or semantic reading anchor owns scroll, disable
   // pixel scroll restoration so its settle-window hold cannot yank the scroll
@@ -2758,7 +2765,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // ref populates only on the post-loading render, so it's the signal that
   // the timeline (and the deep-link target id) has actually rendered.
   useEffect(() => {
-    if (!highlightCommentId || allItems.length === 0 || timelineLoading || commentTasksLoading) return;
+    if (missingTrigger || !highlightCommentId || allItems.length === 0 || timelineLoading || commentTasksLoading) return;
     // An explicit replay request (re-click on the already-open notification
     // row): the host cleared the memento entry and bumped the token, so
     // re-arm the landing guard and fall through to the jump.
@@ -2931,7 +2938,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [missingTrigger, highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -3312,7 +3319,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // restoration still covers positions outside the discussion (description,
     // sub-issues) and adapters without a saved timeline anchor.
     // A peek always opens at the top: it is a glance, not a place to return to.
-    disabled: isPeek || pendingHighlight || !!readingAnchor,
+    disabled: isPeek || missingTrigger || pendingHighlight || !!readingAnchor,
     // The tab memento's offset, when the platform serves one. It must win
     // over this hook's module-level map — see the parameter doc.
     overrideTop: restoredScrollTop,
@@ -4145,6 +4152,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 : "animate-inbox-enter-prev"),
           )}
         >
+          {missingTrigger && (
+            <p role="status" className="mb-3 text-body text-muted-foreground">
+              {t(($) => $.detail.trigger_comment_unavailable)}
+            </p>
+          )}
           <IssueDuplicateBanner
             issue={issue}
             onUnmark={() =>
