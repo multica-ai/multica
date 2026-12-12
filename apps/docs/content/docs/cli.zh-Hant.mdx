@@ -355,6 +355,8 @@ multica autopilot create --title "每週銷售週報" --agent "運營助手" \
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Shanghai
 ```
 
+`project create --workflow <id|name|default>` 在建立時選擇工作流，支援 ID 前綴或完整名稱。省略此選項或傳入 `default` 時使用工作區預設工作流。參照無效或有歧義時，不會建立專案。
+
 - `--lead` 接受成員或 AI 代理的名稱。`--default-branch-hint` 只告訴 AI 代理倉庫的預設分支，不會切換分支。
 - 工作區的 `--context` 會提供給工作區裡的每個 AI 代理。`--slug` 建立後不能修改；`--issue-prefix` 會轉成大寫，修改它會給所有現有任務重新編號，外部引用裡的舊編號隨之失效。
 - `--issue-title-template` 只替換 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 會被拒絕。定時觸發器的 `--timezone` 預設 UTC。
@@ -510,7 +512,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `usage <issue-id>` | 檢視聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原 AI 代理和觸發上下文，重跑指定執行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單） |
+| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單） |
 | | `list` | 列出和篩選專案 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次讀取專案詳情、進度、資源、執行中 AI 代理和近期活動 | `--output`（預設 `json`，可選 `table`） |
 | | `progress <id>` | 檢視專案進度、每週趨勢、完成預測與分組分佈 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |

@@ -106,6 +106,8 @@ Restart the API server, then connect the Bot from the agent's **Messaging** sect
 
 `MULTICA_LARK_HTTP_BASE_URL` and `MULTICA_LARK_CALLBACK_BASE_URL` exist only for special deployments such as proxies and testing; leave them unset in normal operation.
 
+If the WebSocket handshake of the Bot's long connection must go through a specific HTTP proxy, set `MULTICA_LARK_WS_PROXY_URL` to that proxy's URL. This variable applies only to the WebSocket handshake; when it is unset, the handshake follows the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables. Fetching the long-connection endpoint, QR binding, and all other Feishu/Lark Open Platform HTTP requests always use those standard variables, so a server without direct internet access needs them set as well; see [Environment variables](/environment-variables#external-integrations).
+
 ## Troubleshooting
 
 - **No bind button**: confirm the current account is the agent's owner or a workspace owner or admin, and check that the self-hosting key is configured.
