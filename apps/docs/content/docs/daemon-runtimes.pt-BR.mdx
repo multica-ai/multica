@@ -16,6 +16,10 @@ O Multica registra e coordena o trabalho; os computadores conectados o executam.
 
 Por exemplo, se um computador tiver tanto o Claude Code quanto o Codex instalados e estiver conectado a dois espaços de trabalho, o daemon registra um runtime do Claude Code e um runtime do Codex para cada espaço de trabalho. Reiniciar o daemon atualiza os registros existentes; ele não fica criando novos runtimes para a mesma combinação.
 
+## Limpeza dos processos de execução
+
+No Linux e no macOS, execuções em streaming com Claude Code, CodeArts, DevEco, o transporte `run` do OpenCode ou DSH encerram os processos descendentes que permanecem no grupo de processos do runtime quando ele termina, inclusive após uma conclusão normal. Não conte com a continuidade de um servidor ou navegador em segundo plano iniciado por essa execução. Processos que saem do grupo ficam fora desse limite de limpeza. Os terminais ACP mantêm seu ciclo de vida separado até serem liberados.
+
 ## Local de execução e limites de dados
 
 As ferramentas de código com IA invocadas por um runtime local, as próprias credenciais de login dessas ferramentas e os seus diretórios locais de código permanecem no computador conectado. O servidor do Multica não executa comandos em nome de ferramentas locais e não faz upload automático de todo o seu diretório de trabalho.
