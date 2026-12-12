@@ -160,9 +160,9 @@ func (b *recentContextBuffer) evictOldestLocked() {
 // recentEntryFromMessage renders one Telegram message the way a group member
 // saw it: raw text or caption (bot mentions included), a file's placeholder
 // above its caption as in the sender's own turn, or a typed placeholder for
-// anything else without text. Never called for bot senders — the polling
-// loop drops those before recording, and the bot's own replies never arrive
-// through getUpdates anyway.
+// anything else without text. Never called for other bots — the polling loop
+// drops those before recording, and the bot's own replies never arrive through
+// getUpdates anyway.
 func recentEntryFromMessage(m *Message) recentEntry {
 	text := messageText(m)
 	if media := mediaFromMessage(m); media != nil {
@@ -170,13 +170,7 @@ func recentEntryFromMessage(m *Message) recentEntry {
 	} else if strings.TrimSpace(text) == "" {
 		text = fmt.Sprintf("[%s message]", classifyMessage(m))
 	}
-	sender := "Unknown user"
-	if m.From != nil {
-		if name := senderDisplayName(m.From); name != "" {
-			sender = name
-		}
-	}
-	return recentEntry{MessageID: m.MessageID, Sender: sender, Text: text}
+	return recentEntry{MessageID: m.MessageID, Sender: messageSender(m), Text: text}
 }
 
 // renderRecentContextBlock formats the window exactly like Lark's enricher:
