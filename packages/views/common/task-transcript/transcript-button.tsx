@@ -187,7 +187,7 @@ export function TranscriptButton({
             )}
           >
             {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <ScrollText className="h-3.5 w-3.5" />
             )}
@@ -216,6 +216,7 @@ export function TranscriptButton({
             isLive={isLive}
             finalFocus={returnFocus}
             headerSlot={headerSlot}
+            onTranscriptPurged={() => setLoadedItems([])}
           />
         ))}
     </>

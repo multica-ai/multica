@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -71,6 +72,9 @@ func TestTaskWriteFence_BlocksOnWorkspaceLockAlone(t *testing.T) {
 	}
 	ctx := context.Background()
 	f := newWorkspaceDeletePathFixture(t, "fenceonly")
+	// A bound agent ignores a stale runtime hint. With no binding, the hint
+	// remains the write's target, so this still isolates the runtime's fence.
+	unboundAgent := testutil.New(testPool, f.neighbourID, testUserID).Agent(t, "fence-runtime-only", "")
 
 	holder, err := testPool.Begin(ctx)
 	if err != nil {
@@ -106,7 +110,7 @@ func TestTaskWriteFence_BlocksOnWorkspaceLockAlone(t *testing.T) {
 	}
 
 	blockedEnqueue("enqueue via the victim's agent", f.victimAgent, f.neighbourRuntime, f.neighbourIssue)
-	blockedEnqueue("enqueue via the victim's runtime", f.neighbourAgent, f.victimRuntime, f.neighbourIssue)
+	blockedEnqueue("enqueue via the victim's runtime", unboundAgent, f.victimRuntime, f.neighbourIssue)
 	blockedEnqueue("enqueue via the victim's issue", f.neighbourAgent, f.neighbourRuntime, f.victimIssue)
 
 	// Reassignment onto the victim's runtime is fenced too.
@@ -450,7 +454,7 @@ $fn$;
 `); err != nil {
 		t.Fatalf("create injection function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, `
+	if err := testutil.ExecDDL(ctx, testPool, `
 CREATE TRIGGER mul5999_fail_agent_move
 BEFORE UPDATE OF runtime_id ON agent
 FOR EACH ROW EXECUTE FUNCTION mul5999_fail_agent_move()
@@ -459,7 +463,9 @@ FOR EACH ROW EXECUTE FUNCTION mul5999_fail_agent_move()
 	}
 	t.Cleanup(func() {
 		bg := context.Background()
-		_, _ = testPool.Exec(bg, `DROP TRIGGER IF EXISTS mul5999_fail_agent_move ON agent`)
+		if err := testutil.ExecDDL(bg, testPool, `DROP TRIGGER IF EXISTS mul5999_fail_agent_move ON agent`); err != nil {
+			t.Errorf("drop injection trigger: %v", err)
+		}
 		_, _ = testPool.Exec(bg, `DROP FUNCTION IF EXISTS mul5999_fail_agent_move()`)
 	})
 
@@ -505,7 +511,7 @@ FOR EACH ROW EXECUTE FUNCTION mul5999_fail_agent_move()
 
 	// With the injection removed the same merge completes, so the rollback above
 	// was not just a permanently broken fixture.
-	if _, err := testPool.Exec(ctx, `DROP TRIGGER mul5999_fail_agent_move ON agent`); err != nil {
+	if err := testutil.ExecDDL(ctx, testPool, `DROP TRIGGER mul5999_fail_agent_move ON agent`); err != nil {
 		t.Fatalf("drop injection trigger: %v", err)
 	}
 	if err := testHandler.mergeLegacyRuntime(ctx, parseUUID(target), parseUUID(f.victimRuntime),

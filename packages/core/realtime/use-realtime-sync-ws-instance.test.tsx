@@ -1,17 +1,22 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider, QueryObserver, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, useQuery, focusManager, onlineManager, type InvalidateQueryFilters, type QueryKey } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { WSClient } from "../api/ws-client";
+import { replayRealtimeEvent } from "../api/realtime-observer";
+import { projectResourceKeys, projectResourcesOptions } from "../projects/resource-queries";
+import type { ProjectResource } from "../types/project";
+import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
+import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
 import { runtimeKeys } from "../runtimes/queries";
-import { agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksKeys, workspaceWorkingAgentsKeys } from "../agents/queries";
+import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -150,16 +155,16 @@ describe("useRealtimeSync — ws instance change", () => {
     rerender({ ws: ws2 });
 
     // Should have called invalidateQueries for all workspace-scoped keys
-    // (19 workspace-scoped [incl. property definitions, workflows, saved views
-    // and view preferences] + 6 per-issue prefixes + the workspace
-    // working-agents projection + 5 per-chat prefixes + 1 workspaceKeys.list()
+    // (20 workspace-scoped [incl. property definitions, workflows, saved views
+    // view preferences, and docs] + 5 per-issue prefixes + the workspace
+    // working-agents projection + 6 per-chat prefixes + 1 workspaceKeys.list()
     // + 1 cross-workspace inbox unread summary + 1 issue unread marks + 1
-    // subscribed issue ids + 1 account invitation list = 37 calls).
+    // subscribed issue ids + 1 account invitation list = 38 calls).
     //
     // Awaited rather than counted synchronously: the inbox unread summary
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(37));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(38));
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
@@ -232,7 +237,67 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(projectsKey)?.isInvalidated).toBe(false);
   });
 
-  it.each(["project:created", "project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
+  it("shows resources added by another client while the project stays open", async () => {
+    const ws = createMockWs();
+    const rows: ProjectResource[] = [];
+    const listProjectResources = vi.fn(async () => ({ resources: [...rows], total: rows.length }));
+    setApiInstance({ listProjectResources } as unknown as ApiClient);
+    const otherProject = projectResourceKeys.list("ws-1", "other-project");
+    qc.setQueryData(otherProject, { resources: [], total: 0 });
+
+    const { result } = renderHook(() => {
+      useRealtimeSync(ws, stores);
+      return useQuery({ ...projectResourcesOptions("ws-1", "project-1"), staleTime: Infinity });
+    }, { wrapper: createWrapper(qc) });
+    await waitFor(() => expect(result.current.data).toEqual([]));
+
+    act(() => {
+      for (const id of ["repo-a", "repo-b", "repo-c"]) {
+        const resource: ProjectResource = {
+          id, label: id, project_id: "project-1", workspace_id: "ws-1",
+          resource_type: "github_repo", resource_ref: { url: `https://example.org/org/${id}.git` },
+          position: rows.length, created_at: "2026-01-01T00:00:00Z", created_by: null,
+        };
+        rows.push(resource);
+        replayRealtimeEvent({
+          type: "project_resource:created",
+          actor_id: "u1", actor_type: "member",
+          payload: { project_id: resource.project_id, resource },
+        });
+      }
+    });
+
+    await waitFor(() => expect(result.current.data).toEqual(rows), { timeout: 3_000 });
+    expect(listProjectResources.mock.calls).toHaveLength(2);
+    expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    { type: "project_resource:updated", payload: { project_id: "project-1", resource: { id: "repo-a" } } },
+    { type: "project_resource:deleted", payload: { project_id: "project-1", resource_id: "repo-a" } },
+  ] as const)("refreshes only that project's resources after $type from another client", async ({ type, payload }) => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      const project = projectResourceKeys.list("ws-1", "project-1");
+      const otherProject = projectResourceKeys.list("ws-1", "other-project");
+      qc.setQueryData(project, { resources: [], total: 0 });
+      qc.setQueryData(otherProject, { resources: [], total: 0 });
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const handler = vi.mocked(ws.on).mock.calls.find(([name]) => name === type)?.[1];
+      expect(handler).toBeDefined();
+
+      handler!(payload);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+      expect(qc.getQueryState(project)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(otherProject)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["project:created","project:updated", "project:deleted"])("refreshes workflow usage after %s", (type) => {
     vi.useFakeTimers();
     try {
       const ws = createMockWs();
@@ -321,11 +386,50 @@ describe("useRealtimeSync — ws instance change", () => {
 
     const calls = invalidateSpy.mock.calls.map((call: [{ queryKey?: unknown }, ...unknown[]]) => call[0].queryKey);
     expect(calls).toContainEqual(["issues", "timeline"]);
-    expect(calls).toContainEqual(["issues", "reactions"]);
     expect(calls).toContainEqual(["issues", "subscribers"]);
     expect(calls).toContainEqual(["issues", "usage"]);
     expect(calls).toContainEqual(["issues", "attachments"]);
     expect(calls).toContainEqual(["issues", "tasks"]);
+  });
+
+  it.each([false, true])("refreshes chat history once on task completion (chat:done delivered: %s)", async (doneDelivered) => {
+    const ws = createMockWs();
+    const sessionId = "chat-1";
+    const taskId = "task-1";
+    const pendingKey = chatKeys.pendingTask(sessionId);
+    const messagesKey = chatKeys.messages(sessionId);
+    const reply = { id: "reply-1", task_id: taskId, role: "assistant", content: "Done" };
+    qc.setQueryData(pendingKey, { task_id: taskId, status: "running" });
+    qc.setQueryData(messagesKey, []);
+    const loadMessages = vi.fn(async () => [reply]);
+    const observer = new QueryObserver(qc, {
+      queryKey: messagesKey,
+      queryFn: loadMessages,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      if (doneDelivered) {
+        const done = vi.mocked(ws.on).mock.calls.find(([event]) => event === "chat:done")?.[1];
+        expect(done).toBeDefined();
+        await act(async () => {
+          done!({
+            task_id: taskId, chat_session_id: sessionId, message_id: reply.id,
+            content: reply.content, created_at: "2026-11-19T12:00:00Z",
+          });
+        });
+        await waitFor(() => expect(observer.getCurrentResult().fetchStatus).toBe("idle"));
+      }
+      const handler = vi.mocked(ws.on).mock.calls.find(([event]) => event === "task:completed")?.[1];
+      expect(handler).toBeDefined();
+      await act(async () => { handler!({ task_id: taskId, chat_session_id: sessionId }); });
+      expect(qc.getQueryData(pendingKey)).toEqual({});
+      await waitFor(() => expect(observer.getCurrentResult().data).toEqual([reply]));
+      expect(loadMessages).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("invalidates per-chat-session caches (no wsId in key) on ws instance change", () => {
@@ -379,6 +483,17 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(issueKeys.tasks("parent"))?.isInvalidated).toBe(false);
   });
 
+  it("refetches the issue's subscribers on a reassignment, which can change their delivery tier", () => {
+    const emit = subtreeEvents();
+    qc.setQueryData(issueKeys.subscribers("child"), []);
+    qc.setQueryData(issueKeys.subscribers("other"), []);
+    emit("issue:updated", { priority_changed: true, issue: { id: "child" } });
+    expect(qc.getQueryState(issueKeys.subscribers("child"))?.isInvalidated).toBe(false);
+    emit("issue:updated", { assignee_changed: true, issue: { id: "child" } });
+    expect(qc.getQueryState(issueKeys.subscribers("child"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(issueKeys.subscribers("other"))?.isInvalidated).toBe(false);
+  });
+
   it("patches matching owning-issue titles across subtree caches without refetching", () => {
     const emit = subtreeEvents();
     const fetchRuns = vi.fn(async () => []);
@@ -408,6 +523,24 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(qc.getQueryState(issueKeys.subtreeTasks("parent"))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(issueKeys.subtreeTasks("another-parent"))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(issueKeys.tasks("parent"))?.isInvalidated).toBe(false);
+  });
+
+  it("refreshes the other end of a blocker edge: its detail lists this issue under blocking", () => {
+    const emit = subtreeEvents();
+    qc.setQueryData(issueKeys.detail("ws-1", "blocker"), { id: "blocker", blocking: [] });
+    emit("issue:updated", { title_changed: true, issue: { id: "child" } });
+    expect(qc.getQueryState(issueKeys.detail("ws-1", "blocker"))?.isInvalidated).toBe(false);
+    emit("issue:updated", { blockers_changed: true, issue: { id: "child" } });
+    expect(qc.getQueryState(issueKeys.detail("ws-1", "blocker"))?.isInvalidated).toBe(true);
+  });
+
+  it("refreshes blockers' details when an issue is created waiting on them", () => {
+    const emit = subtreeEvents();
+    qc.setQueryData(issueKeys.detail("ws-1", "blocker"), { id: "blocker", blocking: [] });
+    emit("issue:created", { issue: { id: "child", blocked_by: [] } });
+    expect(qc.getQueryState(issueKeys.detail("ws-1", "blocker"))?.isInvalidated).toBe(false);
+    emit("issue:created", { issue: { id: "child", blocked_by: [{ id: "blocker", via: "manual" }] } });
+    expect(qc.getQueryState(issueKeys.detail("ws-1", "blocker"))?.isInvalidated).toBe(true);
   });
 
   it("does not invalidate subtree history when an issue is created", () => {
@@ -609,7 +742,8 @@ describe("useRealtimeSync — comment folded into a queued run", () => {
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
     qc.setQueryData(issueKeys.tasks("issue-1"), []);
     qc.setQueryData(issueKeys.tasks("unrelated-issue"), []);
-    qc.setQueryData(issueKeys.subtreeTasks("parent"), []);
+    qc.setQueryData(issueKeys.subtreeTasks("parent"), [{ id: "task-1" }]);
+    qc.setQueryData(issueKeys.subtreeTasks("unrelated-parent"), [{ id: "other-task" }]);
 
     onAny({
       type: "task:coalesced",
@@ -620,6 +754,7 @@ describe("useRealtimeSync — comment folded into a queued run", () => {
     expect(qc.getQueryState(issueKeys.tasks("issue-1"))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(issueKeys.tasks("unrelated-issue"))?.isInvalidated).toBe(false);
     expect(qc.getQueryState(issueKeys.subtreeTasks("parent"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(issueKeys.subtreeTasks("unrelated-parent"))?.isInvalidated).toBe(false);
   });
 });
 
@@ -635,13 +770,106 @@ describe("useRealtimeSync — live usage", () => {
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
-    const keys = [issueKeys.tasks("issue-1"), issueKeys.usage("issue-1"), agentTasksKeys.detail("ws-1", "agent-1")];
+    const keys = [issueKeys.tasks("issue-1"), issueKeys.usage("issue-1")];
     for (const key of keys) qc.setQueryData(key, []);
 
     onAny({ type: "task:usage", payload: { task_id: "task-1" } });
     await vi.advanceTimersByTimeAsync(1_000);
 
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it("refreshes only the reporting run's transcript usage", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    qc.setQueryData(taskUsageKeys.detail("ws-1", "task-1"), []);
+    qc.setQueryData(taskUsageKeys.detail("ws-1", "task-2"), []);
+
+    onAny({ type: "task:usage", payload: { task_id: "task-1" } });
+
+    expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-1"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(taskUsageKeys.detail("ws-1", "task-2"))?.isInvalidated).toBe(false);
+  });
+
+  it("leaves working-agent membership, run history and lifecycle aggregates alone", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const keys = [
+      agentTaskSnapshotKeys.list("ws-1"),
+      workspaceWorkingAgentsKeys.list("ws-1", "issue"),
+      agentActivityKeys.last30d("ws-1"),
+      agentRunCountsKeys.last30d("ws-1"),
+      // The agent Activity tab's run history shows no usage.
+      agentTasksOptions("ws-1", "agent-1").queryKey,
+    ];
+    for (const key of keys) qc.setQueryData(key, []);
+
+    onAny({ type: "task:usage", payload: { task_id: "task-1", issue_id: "issue-1" } });
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("useRealtimeSync — agent run history", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  function mountRealtime() {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const history = (agentId: string) => agentTasksOptions("ws-1", agentId).queryKey;
+    qc.setQueryData(history("agent-1"), { pages: [], pageParams: [] });
+    qc.setQueryData(history("agent-2"), { pages: [], pageParams: [] });
+    const invalidated = (key: QueryKey) => qc.getQueryState(key)?.isInvalidated;
+    return { qc, onAny, history, invalidated };
+  }
+
+  it("refreshes only the history of the agent whose run changed", async () => {
+    const { onAny, history, invalidated } = mountRealtime();
+
+    onAny({
+      type: "task:completed",
+      payload: { task_id: "task-1", agent_id: "agent-1", issue_id: "issue-1", status: "completed" },
+    } as never);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(invalidated(history("agent-1"))).toBe(true);
+    expect(invalidated(history("agent-2"))).toBe(false);
+  });
+
+  it("refreshes every agent's history for an event without an agent id", async () => {
+    const { onAny, history, invalidated } = mountRealtime();
+
+    onAny({ type: "task:completed", payload: { task_id: "task-1", issue_id: "issue-1" } } as never);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(invalidated(history("agent-1"))).toBe(true);
+    expect(invalidated(history("agent-2"))).toBe(true);
+  });
+
+  it("refreshes neither history nor lifecycle aggregates on run progress", async () => {
+    const { qc, onAny, history, invalidated } = mountRealtime();
+    const aggregates = [agentActivityKeys.last30d("ws-1"), agentRunCountsKeys.last30d("ws-1")];
+    for (const key of aggregates) qc.setQueryData(key, []);
+
+    onAny({
+      type: "task:progress",
+      payload: { task_id: "task-1", summary: "Reading files", step: 1, total: 3 },
+    } as never);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    for (const key of [history("agent-1"), ...aggregates]) expect(invalidated(key)).toBe(false);
   });
 });
 
@@ -677,7 +905,8 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
       wrapper: createWrapper(qc),
     });
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
-    return { ...hook, emit: (type: string) => onAny({ type, payload: {} } as never) };
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+    return { ...hook, emit: (type: string) => onAny({ type, payload: {} } as never), reconnect };
   }
 
   it("only invalidates working facets and queries whose membership depends on working state", async () => {
@@ -787,6 +1016,260 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
     expect(queryFn).toHaveBeenCalledTimes(2);
     expect(observer.getCurrentResult().data).toBe(0);
     unsubscribe();
+  });
+
+  describe("while the page is hidden", () => {
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      onlineManager.setOnline(true);
+    });
+
+    async function setPageVisible(visible: boolean) {
+      await act(async () => {
+        focusManager.setFocused(visible);
+      });
+    }
+
+    it.each(["facet", "snapshot"])("defers every event to one %s refresh when the page is shown", async (kind) => {
+      const { emit } = mountRealtime();
+      const queryKey = kind === "facet" ? workingFacet() : agentTaskSnapshotKeys.list("ws-1");
+      let count = 1;
+      const queryFn = vi.fn(async () => count);
+      qc.setQueryData(queryKey, count);
+      const observer = new QueryObserver(qc, { queryKey, queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await setPageVisible(false);
+      for (let i = 0; i < 10; i++) {
+        emit(i % 2 ? "agent:updated" : "task:started");
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      count = 0;
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(queryFn).not.toHaveBeenCalled();
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(observer.getCurrentResult().data).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      unsubscribe();
+    });
+
+    it("holds a batch whose page is hidden before its timer fires", async () => {
+      const { emit } = mountRealtime();
+      const queryFn = vi.fn(async () => 0);
+      qc.setQueryData(workingFacet(), 1);
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(500);
+      await setPageVisible(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).not.toHaveBeenCalled();
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(observer.getCurrentResult().data).toBe(0);
+      unsubscribe();
+    });
+
+    it("shares one snapshot request with the focus refetch once its stale time has passed", async () => {
+      const { emit } = mountRealtime();
+      let tasks: AgentTask[] = [];
+      const queryFn = vi.fn(async () => tasks);
+      const observer = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      await setPageVisible(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      tasks = [{ id: "t1", issue_id: "i1", agent_id: "a1", status: "running" } as AgentTask];
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toEqual(tasks);
+      unsubscribe();
+    });
+
+    it("does not let a request from before a held event answer the refresh on show", async () => {
+      const { emit } = mountRealtime();
+      let finishFirst!: (value: number) => void;
+      const queryFn = vi.fn(async () => 0).mockImplementationOnce(() => new Promise<number>((resolve) => { finishFirst = resolve; }));
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      await setPageVisible(false);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      await setPageVisible(true);
+      finishFirst(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toBe(0);
+      unsubscribe();
+    });
+
+    it("holds the presence refresh of a reconnect until the page is shown", async () => {
+      const { reconnect } = mountRealtime();
+      const snapshotFn = vi.fn(async () => [] as AgentTask[]);
+      const workingFn = vi.fn(async () => []);
+      const snapshot = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn });
+      const working = new QueryObserver(qc, { queryKey: workspaceWorkingAgentsKeys.list("ws-1", "issue"), queryFn: workingFn, staleTime: 30_000, refetchOnWindowFocus: true });
+      const unsubscribes = [snapshot.subscribe(() => {}), working.subscribe(() => {})];
+      await vi.advanceTimersByTimeAsync(0);
+      await setPageVisible(false);
+      await act(async () => {
+        await reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(snapshotFn).toHaveBeenCalledTimes(1);
+      expect(workingFn).toHaveBeenCalledTimes(1);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(snapshotFn).toHaveBeenCalledTimes(2);
+      expect(workingFn).toHaveBeenCalledTimes(2);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    });
+
+    it("makes one snapshot request when the page is shown again before a queued refresh fires", async () => {
+      const { emit } = mountRealtime();
+      let tasks: AgentTask[] = [];
+      const queryFn = vi.fn(async () => tasks);
+      const observer = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      tasks = [{ id: "t1", issue_id: "i1", agent_id: "a1", status: "running" } as AgentTask];
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(500);
+      await setPageVisible(false);
+      await vi.advanceTimersByTimeAsync(400);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toEqual(tasks);
+      unsubscribe();
+    });
+
+    it("does not refetch working-agent queries when the browser comes back online while hidden", async () => {
+      const { emit } = mountRealtime();
+      const snapshotFn = vi.fn(async () => [] as AgentTask[]);
+      const workingFn = vi.fn(async () => []);
+      const facetFn = vi.fn(async () => 0);
+      const observers = [
+        new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn }),
+        new QueryObserver(qc, { ...workspaceWorkingAgentsOptions("ws-1", "issue"), queryFn: workingFn }),
+        new QueryObserver(qc, { queryKey: workingFacet(), queryFn: facetFn }),
+      ];
+      const unsubscribes = observers.map((observer) => observer.subscribe(() => {}));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await setPageVisible(false);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(2_000);
+      await act(async () => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (const fn of [snapshotFn, workingFn, facetFn]) expect(fn).toHaveBeenCalledTimes(1);
+
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (const fn of [snapshotFn, workingFn, facetFn]) expect(fn).toHaveBeenCalledTimes(2);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    });
+
+    it("still refetches stale presence when the browser comes back online while shown", async () => {
+      mountRealtime();
+      const queryFn = vi.fn(async () => [] as AgentTask[]);
+      const observer = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      await act(async () => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      unsubscribe();
+    });
+
+    it("does not let a slow request from a visible refresh hold back an event received while hidden", async () => {
+      const { emit } = mountRealtime();
+      const task = { id: "t1", issue_id: "i1", agent_id: "a1", status: "running" } as AgentTask;
+      let running = false;
+      const snapshotFn = vi.fn(async () => (running ? [task] : []));
+      let finishSlowFacet!: (value: number) => void;
+      const facetFn = vi.fn(async (): Promise<number> => (running ? 1 : 0));
+      qc.setQueryData(agentTaskSnapshotKeys.list("ws-1"), []);
+      qc.setQueryData(workingFacet(), 0);
+      const snapshot = new QueryObserver(qc, { ...agentTaskSnapshotOptions("ws-1"), queryFn: snapshotFn });
+      const facet = new QueryObserver(qc, { queryKey: workingFacet(), queryFn: facetFn });
+      const unsubscribes = [snapshot.subscribe(() => {}), facet.subscribe(() => {})];
+      running = true;
+      facetFn.mockImplementationOnce(() => new Promise<number>((resolve) => { finishSlowFacet = resolve; }));
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(snapshot.getCurrentResult().data).toEqual([task]);
+
+      running = false;
+      await setPageVisible(false);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(500);
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(snapshot.getCurrentResult().data).toEqual([]);
+      expect(facet.getCurrentResult().data).toBe(0);
+
+      finishSlowFacet(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(facet.getCurrentResult().data).toBe(0);
+      expect(snapshotFn).toHaveBeenCalledTimes(2);
+      expect(facetFn).toHaveBeenCalledTimes(2);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    });
+
+    it("keeps serializing a continuous stream while the page stays visible", async () => {
+      const { emit } = mountRealtime();
+      let finishSlow!: (value: number) => void;
+      const queryFn = vi.fn(async () => 0).mockImplementationOnce(() => new Promise<number>((resolve) => { finishSlow = resolve; }));
+      qc.setQueryData(workingFacet(), 1);
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      emit("task:started");
+      await vi.advanceTimersByTimeAsync(1_000);
+      emit("task:completed");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      finishSlow(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toBe(0);
+      unsubscribe();
+    });
+
+    it("makes no request on show when no event arrived while hidden", async () => {
+      mountRealtime();
+      const queryFn = vi.fn(async () => 0);
+      qc.setQueryData(workingFacet(), 1);
+      const observer = new QueryObserver(qc, { queryKey: workingFacet(), queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      await setPageVisible(false);
+      await setPageVisible(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(queryFn).not.toHaveBeenCalled();
+      unsubscribe();
+    });
   });
 
   it("ignores progress/messages and discards a queued refresh on unmount", async () => {
@@ -983,6 +1466,109 @@ describe("deliverable inventory freshness", () => {
     const listener = vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1];
     act(() => listener?.({ comment: { issue_id: "affected" }, issue_id: "affected" } as never));
     expect(qc.getQueryState(issueKeys.attachments("affected"))?.isInvalidated).toBe(false);
+    qc.clear();
+  });
+});
+
+describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
+  it("invalidates issue-wakeup-summaries on wakeup activity, issue_unread:changed, and terminal issue task events", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = (event: string) =>
+      vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const isStale = () => qc.getQueryState(key)?.isInvalidated;
+
+    qc.setQueryData(key, []);
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect(isStale()).toBe(false);
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } }));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.setQueryData(key, []);
+    act(() => handler("issue_unread:changed")({ workspace_id: "ws-1" }));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.setQueryData(key, []);
+    act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
+    await waitFor(() => expect(isStale()).toBe(true));
+
+    qc.clear();
+  });
+});
+
+describe("useRealtimeSync — per-issue wakeup freshness", () => {
+  const setup = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = (event: string) =>
+      vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const keys = (issueId: string) => [
+      issueWakeupsOptions("ws-1", issueId).queryKey,
+      issueSystemWakeupsOptions("ws-1", issueId).queryKey,
+    ];
+    const seed = (...issueIds: string[]) => {
+      for (const id of issueIds) for (const key of keys(id)) qc.setQueryData(key, []);
+    };
+    const stale = (key: QueryKey) => qc.getQueryState(key)?.isInvalidated;
+    return { qc, handler, onAny, keys, seed, stale };
+  };
+
+  it("refreshes only the affected issue's wakeups on wakeup activity", async () => {
+    const { qc, handler, keys, seed, stale } = setup();
+    seed("i-1", "i-2");
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect(keys("i-1").map(stale)).toEqual([false, false]);
+
+    act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_disabled" } }));
+    await waitFor(() => expect(keys("i-1").map(stale)).toEqual([true, true]));
+    expect(keys("i-2").map(stale)).toEqual([false, false]);
+    qc.clear();
+  });
+
+  it("refreshes the issue's wakeups when one of its runs ends", async () => {
+    const { qc, onAny, keys, seed, stale } = setup();
+    seed("i-1");
+    act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
+    await waitFor(() => expect(keys("i-1").map(stale)).toEqual([true, true]));
+    qc.clear();
+  });
+
+  it("refreshes the parent's sub-issue rule when a sub-issue changes", async () => {
+    const { qc, handler, seed, stale } = setup();
+    const system = (id: string) => issueSystemWakeupsOptions("ws-1", id).queryKey;
+    const rules = (id: string) => issueWakeupsOptions("ws-1", id).queryKey;
+    seed("parent", "old-parent", "child");
+
+    act(() => handler("issue:updated")({ issue: { id: "child", parent_issue_id: "parent" }, title_changed: true }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect([system("parent"), system("child")].map(stale)).toEqual([false, false]);
+
+    act(() => handler("issue:updated")({ issue: { id: "child", parent_issue_id: "parent" }, status_changed: true }));
+    await waitFor(() => expect(stale(system("parent"))).toBe(true));
+    expect(stale(rules("parent"))).toBe(false);
+
+    seed("parent");
+    act(() =>
+      handler("issue:updated")({
+        issue: { id: "child", parent_issue_id: "parent" },
+        parent_changed: true,
+        prev_parent_issue_id: "old-parent",
+      }),
+    );
+    await waitFor(() => expect([system("parent"), system("old-parent")].map(stale)).toEqual([true, true]));
+
+    seed("parent");
+    act(() => handler("issue:created")({ issue: { id: "new-child", parent_issue_id: "parent" } }));
+    await waitFor(() => expect(stale(system("parent"))).toBe(true));
     qc.clear();
   });
 });

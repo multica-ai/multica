@@ -25,7 +25,7 @@ func TestBuildAntigravityArgsBasic(t *testing.T) {
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	want := []string{
@@ -52,7 +52,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work", Model: "Claude Opus 4.6 (Thinking)"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	want := []string{
@@ -69,7 +69,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	}
 
 	// Empty model must omit the flag entirely so agy resolves its own default.
-	bare := buildAntigravityArgs("hi", "/tmp/agy.log", 0, ExecOptions{}, quietAntigravityLogger())
+	bare := buildAntigravityArgs("hi", "/tmp/agy.log", 0, ExecOptions{}, false, quietAntigravityLogger())
 	if slices.Contains(bare, "--model") {
 		t.Fatalf("--model must be omitted when opts.Model is empty; got %v", bare)
 	}
@@ -88,7 +88,7 @@ func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 		"/tmp/agy.log",
 		0,
 		ExecOptions{Cwd: "/work"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	want := []string{
@@ -201,7 +201,7 @@ func TestBuildAntigravityArgsResume(t *testing.T) {
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{ResumeSessionID: "b8b263a4-4b2f-4339-acc9-78b248e2b606"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	joined := strings.Join(args, " ")
@@ -219,12 +219,12 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 		time.Minute,
 		ExecOptions{
 			ExtraArgs: []string{
-				"--settings", "/tmp/biz-gate.json", // Claude Code-only daemon/profile arg; agy rejects it
+				"--settings", "/tmp/biz-gate.json", // daemon settings may use another provider's schema
 			},
 			// Each blocked flag below must be stripped silently — the daemon
 			// owns these because they're required for non-interactive,
 			// resume-aware operation, or because the flag is unsupported by
-			// Antigravity.
+			// this CLI.
 			CustomArgs: []string{
 				"-p", "hijacked-prompt",
 				"-i",
@@ -241,7 +241,7 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 				"--add-dir", "/extra", // user-added workspace dir should survive
 			},
 		},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	joined := strings.Join(args, " ")
@@ -275,7 +275,7 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 		t.Errorf("custom --log-file value leaked through filter: %v", args)
 	}
 	if strings.Contains(joined, "--settings") || strings.Contains(joined, "biz-gate.json") || strings.Contains(joined, "agent-settings.json") {
-		t.Errorf("Antigravity-incompatible --settings flag leaked through filter: %v", args)
+		t.Errorf("unverified --settings flag leaked through filter: %v", args)
 	}
 	if !strings.Contains(joined, "--add-dir /extra") {
 		t.Errorf("non-blocked --add-dir flag should pass through: %v", args)
@@ -894,6 +894,52 @@ sleep 60
 `
 }
 
+func TestAntigravityBackendManagedWakeup(t *testing.T) {
+	t.Parallel()
+
+	// Trimmed agy 1.5.12 capture with one repeated final usage snapshot.
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat <<'JSONL'
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":8975,"output_tokens":84,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":9059}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"sleep 25"}}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"sleep 25"},"output":"Command exited with code 0."}}}
+{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"Waiting for completion.\n","usage":{"input_tokens":2325,"output_tokens":8,"thinking_tokens":0,"cache_read_tokens":6935,"total_tokens":2333}}}
+{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"system_message"}}
+{"event":"step_update","step_update":{"step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":"Command finished."}}
+{"event":"step_update","step_update":{"step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":2297,"output_tokens":7,"thinking_tokens":0,"cache_read_tokens":7227,"total_tokens":2304}}}
+{"event":"step_update","step_update":{"step_index":5,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":2297,"output_tokens":7,"thinking_tokens":0,"cache_read_tokens":7227,"total_tokens":2304}}}
+{"event":"result","result":{"status":"SUCCESS","response":"Waiting for completion.\nCommand finished.\n","usage":{"input_tokens":13597,"output_tokens":99,"thinking_tokens":0,"cache_read_tokens":14162,"total_tokens":13696}}}
+JSONL
+`))
+	backend := &antigravityBackend{cfg: Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()}}
+	ctx, cancel := context.WithTimeout(context.Background(), testFallbackTimeout)
+	defer cancel()
+	session, err := backend.Execute(ctx, "fixture prompt", ExecOptions{ResumeSessionID: "conversation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tools []Message
+	for msg := range session.Messages {
+		if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+			tools = append(tools, msg)
+		}
+	}
+	result := <-session.Result
+	if result.Status != "completed" || result.Output != "Waiting for completion.\nCommand finished.\n" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if len(tools) != 2 || tools[0].Type != MessageToolUse || tools[1].Type != MessageToolResult ||
+		tools[0].Tool != "run_command" || tools[0].CallID == "" || tools[0].CallID != tools[1].CallID {
+		t.Fatalf("expected one closed run_command call, got %+v", tools)
+	}
+	want := TokenUsage{InputTokens: 13597, OutputTokens: 99, CacheReadTokens: 14162}
+	if len(result.Usage) != 1 || result.Usage["unknown"] != want {
+		t.Fatalf("usage = %+v, want %+v", result.Usage, want)
+	}
+}
+
 func TestAntigravityBackendStreamJSONCapturesUsage(t *testing.T) {
 	t.Parallel()
 
@@ -1396,6 +1442,40 @@ func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
 	}
 }
 
+// A cancelled run never reaches the terminal Result the daemon reads the
+// session from, so the conversation id must be announced as soon as agy names
+// it (#11316).
+func TestAntigravityBackendAnnouncesConversationBeforeCancel(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(fakeAgyCancelledStreamJSONScript()))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	var announced []string
+	for msg := range session.Messages {
+		if msg.Type == MessageStatus && msg.SessionID != "" {
+			announced = append(announced, msg.SessionID)
+		}
+		if msg.Type == MessageText && msg.Content == "working" {
+			cancel()
+		}
+	}
+	<-session.Result
+	want := []string{"27a6d8f2-8523-46fc-8fc9-87e630cbe295"}
+	if !slices.Equal(announced, want) {
+		t.Fatalf("announced session ids = %q, want %q (once, before the cancel)", announced, want)
+	}
+}
+
 func TestAntigravityCurrentTurnRecovery(t *testing.T) {
 	t.Parallel()
 	step := func(index int, kind, state, text string) string {
@@ -1497,5 +1577,141 @@ cat <<'JSONL'
 				t.Fatalf("missing warning with original error: %s", logs.String())
 			}
 		})
+	}
+}
+
+func TestAntigravityConversationMissing(t *testing.T) {
+	t.Parallel()
+	const id = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	stored := `conversation "` + id + `" not found; agy stderr: error: conversation "` + id + `" not found`
+	if !antigravityConversationMissing(stored, id) {
+		t.Fatal("stored task error should match the resumed id")
+	}
+	if antigravityConversationMissing(stored, "") || antigravityConversationMissing("", id) {
+		t.Fatal("a cold start or an empty error is not a resume refusal")
+	}
+	if antigravityConversationMissing(stored, "07a6d8f2-8523-46fc-8fc9-87e630cbe295") {
+		t.Fatal("a different conversation id must not match")
+	}
+	if antigravityConversationMissing("provider failed", id) {
+		t.Fatal("an unrelated failure must not match")
+	}
+}
+
+// The missing conversation id is echoed on the result event. Reporting it
+// would suppress the daemon's fresh-session retry, which is what left
+// an Antigravity agent failing within seconds on every new task.
+func TestAntigravityMissingConversationSignalsResumeRejected(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+echo 'error: conversation "`+gone+`" not found' >&2
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "failed" || !result.ResumeRejected || result.SessionID != "" {
+		t.Fatalf("result = %+v, want failed ResumeRejected with the missing id dropped", result)
+	}
+	if !strings.Contains(result.Error, `conversation "`+gone+`" not found`) {
+		t.Fatalf("error = %q", result.Error)
+	}
+}
+
+func TestAntigravityFreshRunDoesNotSignalResumeRejected(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.ResumeRejected {
+		t.Fatal("a run that did not ask to resume must not set ResumeRejected")
+	}
+	if result.SessionID != gone {
+		t.Fatalf("SessionID = %q, want the id agy reported", result.SessionID)
+	}
+}
+
+// agy may echo the id in a different case than the daemon stored it. The
+// match is case-insensitive, so dropping the echoed id must be too; otherwise
+// the refused id survives on the result and is written back as the session.
+func TestAntigravityMissingConversationDropsIDRegardlessOfCase(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: strings.ToUpper(gone)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if !result.ResumeRejected || result.SessionID != "" {
+		t.Fatalf("result = %+v, want ResumeRejected with the echoed id dropped", result)
+	}
+}
+
+// A run that times out still carries agy's stderr in its error. Matching the
+// phrase there must not mark the resume as refused: that would discard a
+// session the next task could still continue.
+func TestAntigravityMissingConversationIgnoredWhenNotFailed(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+echo 'error: conversation "`+gone+`" not found' >&2
+exec sleep 30
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: gone, Timeout: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "timeout" {
+		t.Fatalf("status = %q, want timeout; result = %+v", result.Status, result)
+	}
+	if !strings.Contains(result.Error, "not found") {
+		t.Fatalf("error = %q, want agy's stderr attached so the guard is exercised", result.Error)
+	}
+	if result.ResumeRejected {
+		t.Fatalf("a timed-out run must not set ResumeRejected: %+v", result)
 	}
 }

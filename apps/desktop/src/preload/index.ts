@@ -4,6 +4,8 @@ import type { RuntimeConfigResult } from "../shared/runtime-config";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
+  UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
 import {
@@ -19,7 +21,14 @@ import {
   readDesktopWindowContext,
   type IssueWindowRequest,
 } from "../shared/issue-window";
-import { AUTH_SESSION_STATE_CHANNEL } from "../shared/auth-session";
+import {
+  AUTH_SESSION_STATE_CHANNEL,
+  type DesktopAuthCallbackRejection,
+} from "../shared/auth-session";
+import {
+  DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL,
+  DEV_TOOLBAR_VISIBLE_GET_CHANNEL,
+} from "../shared/dev-toolbar";
 import {
   CONTEXT_MENU_COMMAND_CHANNEL,
   CONTEXT_MENU_REQUEST_CHANNEL,
@@ -39,7 +48,39 @@ import {
 import type {
   DaemonStatus,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResult,
+  StorageFetchResult,
 } from "../shared/daemon-types";
+import {
+  VOICE_HISTORY_AUDIO_CHANNEL,
+  VOICE_HISTORY_CHANGED_CHANNEL,
+  VOICE_HISTORY_LIST_CHANNEL,
+  VOICE_HISTORY_RETENTION_CHANNEL,
+  VOICE_HISTORY_CLEAR_CHANNEL,
+  VOICE_HISTORY_REMOVE_CHANNEL,
+  VOICE_HISTORY_SAVE_CHANNEL,
+  VOICE_HISTORY_UPDATE_CHANNEL,
+  VOICE_MODEL_CANCEL_CHANNEL,
+  VOICE_MODEL_DELETE_CHANNEL,
+  VOICE_MODEL_DOWNLOAD_CHANNEL,
+  VOICE_MODELS_CHANGED_CHANNEL,
+  VOICE_MODELS_LIST_CHANNEL,
+  VOICE_PREPARE_CHANNEL,
+  VOICE_TRANSCRIBE_CHANNEL,
+  type VoiceHistoryAudio,
+  type VoiceHistoryEntry,
+  type VoiceHistorySaveRequest,
+  type VoiceHistoryUpdate,
+  type VoiceModelRequest,
+  type VoiceModelsSnapshot,
+  type VoiceTranscribeRequest,
+  type VoiceTranscribeResult,
+} from "../shared/voice";
+import {
+  APP_CONNECT_CALLBACK_CHANNEL,
+  type AppConnectDeepLink,
+} from "../shared/app-connect-deep-link";
 import {
   MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
   NEW_WINDOW_SHORTCUT_CHANNEL,
@@ -57,6 +98,21 @@ import {
   type WorkspacePathOptions,
   type WorkspacePathRequest,
 } from "../shared/workspace-window";
+import {
+  APP_MENU_COMMAND_CHANNEL,
+  parseAppMenuCommand,
+  type AppMenuCommand,
+} from "../shared/app-menu";
+import {
+  TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
+import {
+  WINDOW_FULLSCREEN_CHANGED_CHANNEL,
+  WINDOW_FULLSCREEN_GET_CHANNEL,
+  WINDOW_THEME_SET_CHANNEL,
+  type ThemeMode,
+} from "../shared/window-chrome";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
 // can pass it into CoreProvider during the initial render — the alternative
@@ -133,6 +189,11 @@ const desktopAPI = {
   /** OS-preferred locale (BCP 47), passed from main via additionalArguments.
    *  Used by the renderer's LocaleAdapter as the system-preference signal. */
   systemLocale,
+  /** Report the renderer's resolved in-app locale to main so native dialogs
+   *  and daemon error messages follow the user's Settings choice. */
+  setLocale: (locale: string) => {
+    ipcRenderer.send("locale:set", locale);
+  },
   /** Subscribe to OS language changes detected after boot. The renderer
    *  decides whether to act (no-op when the user has an explicit Settings
    *  choice). Returns an unsubscribe function. */
@@ -170,13 +231,36 @@ const desktopAPI = {
   /** Listen for auth token delivered via deep link */
   onAuthToken: (callback: (token: string) => void) =>
     subscribeToMainRendererChannel("auth:token", callback),
+  /** Listen for auth deep links main refused, to explain why sign-in stalled */
+  onAuthCallbackRejected: (
+    callback: (reason: DesktopAuthCallbackRejection) => void,
+  ) => subscribeToMainRendererChannel("auth:callback-rejected", callback),
   /** Listen for invitation IDs delivered via deep link */
   onInviteOpen: (callback: (invitationId: string) => void) =>
     subscribeToMainRendererChannel("invite:open", callback),
   onIssueOpen: (callback: (url: string) => void) =>
     subscribeToMainRendererChannel("issue:open", callback),
+  onAppConnectCallback: (callback: (payload: AppConnectDeepLink) => void) => {
+    if (windowContext.kind === "main") {
+      return subscribeToMainRendererChannel(
+        APP_CONNECT_CALLBACK_CHANNEL,
+        callback,
+      );
+    }
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: AppConnectDeepLink,
+    ) => callback(payload);
+    ipcRenderer.on(APP_CONNECT_CALLBACK_CHANNEL, handler);
+    return () =>
+      ipcRenderer.removeListener(APP_CONNECT_CALLBACK_CHANNEL, handler);
+  },
   /** Open a URL in the default browser */
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
+  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
+  startBrowserLogin: (): Promise<
+    { ok: true } | { ok: false; reason: "no_runtime_config" }
+  > => ipcRenderer.invoke("auth:start-browser-login"),
   /** Download a file by URL through Electron's native download system.
    *  Shows a save dialog and saves to disk. Unlike openExternal, this
    *  avoids browser rendering of HTML files on Linux.
@@ -205,6 +289,28 @@ const desktopAPI = {
     };
     ipcRenderer.on("window:foreground-changed", handler);
     return () => ipcRenderer.removeListener("window:foreground-changed", handler);
+  },
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen: (): boolean => {
+    try {
+      return ipcRenderer.sendSync(WINDOW_FULLSCREEN_GET_CHANNEL) === true;
+    } catch {
+      return false;
+    }
+  },
+  /** Subscribe to native fullscreen transitions for this window. */
+  onFullScreenChanged: (callback: (fullScreen: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, fullScreen: unknown) => {
+      if (typeof fullScreen === "boolean") callback(fullScreen);
+    };
+    ipcRenderer.on(WINDOW_FULLSCREEN_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_FULLSCREEN_CHANGED_CHANNEL, handler);
+    };
+  },
+  /** Sync the active theme preference to main for native chrome & cold-start bg. */
+  setThemeMode: (mode: ThemeMode) => {
+    ipcRenderer.send(WINDOW_THEME_SET_CHANNEL, mode);
   },
   /**
    * Update the OS dock / taskbar unread badge. Pass 0 to clear. Values
@@ -273,6 +379,43 @@ const desktopAPI = {
   /** Create a theme folder from files; never replaces an existing one. */
   writeThemeFolder: (name: string, files: ThemeFolderFile[]): Promise<ThemeFolderWriteResult> =>
     ipcRenderer.invoke(THEME_FOLDER_WRITE_CHANNEL, name, files),
+  /** On-device voice input: speech models and transcription in main. */
+  voice: {
+    listModels: (): Promise<VoiceModelsSnapshot> => ipcRenderer.invoke(VOICE_MODELS_LIST_CHANNEL),
+    onModelsChanged: (callback: (snapshot: VoiceModelsSnapshot) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, snapshot: VoiceModelsSnapshot) =>
+        callback(snapshot);
+      ipcRenderer.on(VOICE_MODELS_CHANGED_CHANNEL, handler);
+      return () => {
+        ipcRenderer.removeListener(VOICE_MODELS_CHANGED_CHANNEL, handler);
+      };
+    },
+    downloadModel: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_MODEL_DOWNLOAD_CHANNEL, id),
+    cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_MODEL_CANCEL_CHANNEL, id),
+    deleteModel: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_MODEL_DELETE_CHANNEL, id),
+    prepare: (request: VoiceModelRequest) => ipcRenderer.send(VOICE_PREPARE_CHANNEL, request),
+    transcribe: (request: VoiceTranscribeRequest): Promise<VoiceTranscribeResult> =>
+      ipcRenderer.invoke(VOICE_TRANSCRIBE_CHANNEL, request),
+    history: {
+      list: (): Promise<VoiceHistoryEntry[]> => ipcRenderer.invoke(VOICE_HISTORY_LIST_CHANNEL),
+      onChanged: (callback: () => void) => {
+        const handler = () => callback();
+        ipcRenderer.on(VOICE_HISTORY_CHANGED_CHANNEL, handler);
+        return () => {
+          ipcRenderer.removeListener(VOICE_HISTORY_CHANGED_CHANNEL, handler);
+        };
+      },
+      save: (request: VoiceHistorySaveRequest): Promise<VoiceHistoryEntry | null> =>
+        ipcRenderer.invoke(VOICE_HISTORY_SAVE_CHANNEL, request),
+      update: (id: string, patch: VoiceHistoryUpdate): Promise<void> =>
+        ipcRenderer.invoke(VOICE_HISTORY_UPDATE_CHANNEL, id, patch),
+      audio: (id: string): Promise<VoiceHistoryAudio | null> => ipcRenderer.invoke(VOICE_HISTORY_AUDIO_CHANNEL, id),
+      remove: (id: string): Promise<void> => ipcRenderer.invoke(VOICE_HISTORY_REMOVE_CHANNEL, id),
+      setRetention: (keepDays: number | null): Promise<void> =>
+        ipcRenderer.invoke(VOICE_HISTORY_RETENTION_CHANNEL, keepDays),
+      clear: (): Promise<void> => ipcRenderer.invoke(VOICE_HISTORY_CLEAR_CHANNEL),
+    },
+  },
   /** Listen for Cmd/Ctrl+W tab-close requests from the main process.
    *  The renderer should close the active tab; if it was the last tab,
    *  call `closeWindow()` to dismiss the window. Returns an unsubscribe fn. */
@@ -356,6 +499,35 @@ const desktopAPI = {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. */
   onNewWindowShortcut: (callback: () => void) =>
     subscribeToMainRendererChannel(NEW_WINDOW_SHORTCUT_CHANNEL, () => callback()),
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand: (callback: (command: AppMenuCommand) => void) =>
+    subscribeToMainRendererChannel(APP_MENU_COMMAND_CHANNEL, (raw: unknown) => {
+      const command = parseAppMenuCommand(raw);
+      if (command) callback(command);
+    }),
+  /** Report currently active local-daemon tasks shown in this window's workspace for the tray menu. */
+  reportTrayActiveTasks: (tasks: TrayActiveTaskSummary[]) => {
+    ipcRenderer.send(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, tasks);
+  },
+  /** Whether View → Show Dev Toolbar is checked. Always false unless the
+   *  dev build was started with VITE_DEV_TOOLBAR. */
+  getDevToolbarVisible: (): boolean => {
+    try {
+      return ipcRenderer.sendSync(DEV_TOOLBAR_VISIBLE_GET_CHANNEL) === true;
+    } catch {
+      return false;
+    }
+  },
+  /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe fn. */
+  onDevToolbarVisibleChange: (callback: (visible: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, visible: unknown) => {
+      if (typeof visible === "boolean") callback(visible);
+    };
+    ipcRenderer.on(DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL, handler);
+    };
+  },
 };
 
 type DaemonReauthResult =
@@ -417,9 +589,29 @@ const daemonAPI = {
   },
   openLogFile: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:open-log-file"),
+  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }): Promise<StorageFetchResult> =>
+    ipcRenderer.invoke("daemon:get-storage", opts),
+  cleanStorage: (req: StorageCleanRequest): Promise<StorageCleanResult> =>
+    ipcRenderer.invoke("daemon:clean-storage", req),
+  revealStoragePath: (targetPath: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("daemon:reveal-storage-path", targetPath),
 };
 
 const updaterAPI = {
+  getDownloadState: (): Promise<UpdaterDownloadState> => ipcRenderer.invoke("updater:get-download-state"),
+  getPromptState: (): Promise<UpdatePromptState> => ipcRenderer.invoke("updater:get-prompt-state"),
+  onPromptState: (callback: (state: UpdatePromptState) => void) => {
+    const handler = (_: unknown, state: UpdatePromptState) => callback(state);
+    ipcRenderer.on("updater:prompt-state", handler);
+    return () => ipcRenderer.removeListener("updater:prompt-state", handler);
+  },
+  dismissPrompt: (version: string): Promise<void> =>
+    ipcRenderer.invoke("updater:dismiss-prompt", version),
+  onDownloadState: (callback: (state: UpdaterDownloadState) => void) => {
+    const handler = (_: unknown, state: UpdaterDownloadState) => callback(state);
+    ipcRenderer.on("updater:download-state", handler);
+    return () => ipcRenderer.removeListener("updater:download-state", handler);
+  },
   onUpdateAvailable: (callback: (info: { version: string; releaseNotes?: string }) => void) => {
     const handler = (_: unknown, info: { version: string; releaseNotes?: string }) => callback(info);
     ipcRenderer.on("updater:update-available", handler);

@@ -313,7 +313,7 @@ export function AddToAgentDialog({
       {/* Fixed-height dialog: header/chips/footer stay put, only the agent
           list scrolls (flex-1 + min-h-0). One size up from the default
           confirm dialogs — this is a working picker, not a prompt. */}
-      <DialogContent className="flex h-[32rem] max-h-[85svh] max-w-lg flex-col">
+      <DialogContent className="flex h-[32rem] max-h-[85%] max-w-lg flex-col">
         <DialogHeader>
           <DialogTitle className="text-body">
             {t(($) => $.actions.add_to_agent)}
@@ -383,7 +383,7 @@ export function AddToAgentDialog({
           >
             {saving ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.actions.adding)}
               </>
             ) : (
@@ -486,7 +486,7 @@ export function DeleteSkillsDialog({
           >
             {deleting ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.detail.delete_dialog.deleting)}
               </>
             ) : (
@@ -616,7 +616,7 @@ export function UpdateSkillsDialog({
           >
             {updating ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.actions.update_updating, {
                   done: progress,
                   total: rows.length,

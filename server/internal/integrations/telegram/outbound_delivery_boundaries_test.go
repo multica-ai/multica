@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,9 +140,6 @@ func TestReview8545PostgresUnknownTerminalSendIsNotReplayed(t *testing.T) {
 func TestReview8545PostgresAbandonedInFlightDoesNotBlockForever(t *testing.T) {
 	bot := &auditBot{}
 	o, q, c, e := review8545Setup(t, bot)
-	// Expiry is decided by database time, which the test clock cannot move, so
-	// the lease is shortened and really waited out.
-	o.leaseTTL = testLeaseTTL
 	ctx := context.Background()
 	target, err := o.resolveTarget(ctx, e, false)
 	if err != nil {
@@ -162,7 +158,7 @@ func TestReview8545PostgresAbandonedInFlightDoesNotBlockForever(t *testing.T) {
 	}
 	// The owner process dies after claiming: it never records an outcome and
 	// never releases the turn. Only the lease expiring can free it.
-	time.Sleep(testLeaseLapse)
+	lapseDeliveryLease(t, lease.turnID)
 	c.advance(24 * time.Hour)
 	_ = q
 	reply := &terminalReply{event: e}
@@ -314,16 +310,18 @@ func TestReview8545PostgresStaleStreamCannotOverwriteSettledAnswer(t *testing.T)
 	q := &review8545PauseStreamRead{review8545Queries: base, entered: make(chan struct{}), release: make(chan struct{})}
 	q.pause.Store(true)
 	a.q = q
-	a.leaseTTL = testLeaseTTL
 	b := review8545Second(a)
-	b.leaseTTL = testLeaseTTL
 	done := make(chan struct{})
 	go func() { defer close(done); a.handleTaskMessage(telegramPartialEvent(e.TaskID, " stale tail")) }()
 	defer func() { close(q.release); <-done }()
 	<-q.entered
 	// The paused frame still owns the turn; the final answer takes over only
 	// once that lease expires.
-	time.Sleep(testLeaseLapse)
+	turnID, err := util.ParseUUID(e.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lapseDeliveryLease(t, turnID)
 	b.enqueueTerminalReply(e)
 	auditDrain(t, b, c, e.ChatSessionID)
 	q.release <- struct{}{}
@@ -449,7 +447,6 @@ func TestReview8545PostgresSettledElsewhereReleasesLocalState(t *testing.T) {
 func TestReview8545PostgresFailureNoticeWaitsForALiveLease(t *testing.T) {
 	bot := &auditBot{}
 	a, _, c, e := review8545Setup(t, bot)
-	a.leaseTTL = testLeaseTTL
 	a.handleTaskMessage(telegramPartialEvent(e.TaskID, "streamed reply"))
 
 	ctx := context.Background()
@@ -467,10 +464,9 @@ func TestReview8545PostgresFailureNoticeWaitsForALiveLease(t *testing.T) {
 	}
 
 	b := review8545Second(a)
-	b.leaseTTL = testLeaseTTL
 	b.handleTaskFailed(events.Event{TaskID: e.TaskID, ChatSessionID: e.ChatSessionID,
 		Payload: map[string]any{"retry_pending": false}})
-	time.Sleep(testLeaseLapse)
+	lapseDeliveryLease(t, turn.id)
 	auditDrain(t, b, c, e.ChatSessionID)
 
 	review8545MessageCount(t, bot, 1)
@@ -521,7 +517,6 @@ func TestReview8545PostgresSupersededAttemptCannotCloseTheTurn(t *testing.T) {
 func TestReview8545PostgresFailureNoticeStopsAfterLosingTheLease(t *testing.T) {
 	bot := &auditBot{failFirstEdit: true}
 	o, _, c, e := review8545Setup(t, bot)
-	o.leaseTTL = testLeaseTTL
 	o.handleTaskMessage(telegramPartialEvent(e.TaskID, "streamed reply"))
 	o.handleTaskFailed(events.Event{TaskID: e.TaskID, ChatSessionID: e.ChatSessionID,
 		Payload: map[string]any{"retry_pending": false}})
@@ -548,8 +543,7 @@ func TestReview8545PostgresFailureNoticeStopsAfterLosingTheLease(t *testing.T) {
 
 	// Another replica takes the turn over while this one waits.
 	other := review8545Second(o)
-	other.leaseTTL = testLeaseTTL
-	time.Sleep(testLeaseLapse)
+	lapseDeliveryLease(t, reply.lease.turnID)
 	target, err := other.resolveTarget(context.Background(), e, false)
 	if err != nil {
 		t.Fatal(err)
@@ -637,43 +631,126 @@ func TestDeliveryCallBudgetFitsTheLease(t *testing.T) {
 	}
 }
 
-// A call that hangs must be cut off by its own budget rather than by the
-// client's, so the turn is released close to the lease instead of minutes past
-// it. Exercised with a short lease and a bot that never answers.
-func TestReview8545PostgresSlowCallIsCutOffInsideTheLease(t *testing.T) {
-	block := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-block:
-		case <-r.Context().Done():
-		}
-	}))
-	// Release the handler before closing the server: Close waits for handlers
-	// to return, and deferred calls run in reverse.
-	defer srv.Close()
-	defer close(block)
+type review8545SlowRouting struct {
+	*review8545Queries
+	delay time.Duration
+}
 
-	bot := &auditBot{}
-	o, _, _, e := review8545Setup(t, bot)
-	o.apiBase = srv.URL
-	o.client = srv.Client()
-	o.leaseTTL = 600 * time.Millisecond
-
-	done := make(chan time.Duration, 1)
-	go func() {
-		started := time.Now()
-		o.handleTaskMessage(telegramPartialEvent(e.TaskID, "a send that never comes back"))
-		done <- time.Since(started)
-	}()
-
+func (q *review8545SlowRouting) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	timer := time.NewTimer(q.delay)
+	defer timer.Stop()
 	select {
-	case took := <-done:
-		// The call budget is a third of the lease, so the frame has to give up
-		// well before the lease lapses — never at the client's 65s.
-		if took >= o.leaseTTL {
-			t.Fatalf("send held the turn for %s, past its %s lease", took, o.leaseTTL)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("send was still running long after its lease; the call budget is not bounding it")
+	case <-timer.C:
+		return q.review8545Queries.GetChannelTaskDelivery(ctx, taskID)
+	case <-ctx.Done():
+		return db.ChannelTaskDelivery{}, ctx.Err()
+	}
+}
+
+// Observe the HTTP context and the real SQL outcome separately: routing and
+// database scheduling are not part of the provider call's timeout budget.
+func TestReview8545PostgresSlowCallIsCutOffInsideTheLease(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		routeDelay time.Duration
+	}{
+		{name: "normal"},
+		{name: "slow_routing_before_lease", routeDelay: 450 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bot := &auditBot{}
+			o, q, c, e := review8545Setup(t, bot)
+			o.leaseTTL = 600 * time.Millisecond
+			if tc.routeDelay > 0 {
+				o.q = &review8545SlowRouting{review8545Queries: q, delay: tc.routeDelay}
+			}
+
+			type observedCall struct {
+				hasDeadline bool
+				budget      time.Duration
+				err         error
+			}
+			// Only the initial worker accesses calls until done closes. After that,
+			// assertions and the second instance's sends run on the test goroutine.
+			var calls []observedCall
+			stop := make(chan struct{})
+			// The transport never answers. Keeping it in memory exercises Bot API
+			// context propagation without a socket racing a short deadline; connection
+			// teardown by net/http's standard transport is outside this test's scope.
+			o.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				deadline, ok := r.Context().Deadline()
+				call := observedCall{hasDeadline: ok, budget: time.Until(deadline)}
+				select {
+				case <-r.Context().Done():
+					call.err = r.Context().Err()
+				case <-stop:
+					call.err = errors.New("test stopped the unbounded request")
+				}
+				calls = append(calls, call)
+				return nil, call.err
+			})}
+
+			done := make(chan struct{})
+			t.Cleanup(func() {
+				close(stop)
+				<-done
+			})
+			started := time.Now()
+			go func() {
+				defer close(done)
+				o.handleTaskMessage(telegramPartialEvent(e.TaskID, "a send that never comes back"))
+			}()
+			// The guard only catches a call that never stops; the 200ms cutoff is
+			// asserted below. It sits above the frame's own worst case: a 10s
+			// frame budget, then up to 5s each to record the send and release
+			// the turn.
+			select {
+			case <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("provider call did not stop within the test's hang guard")
+			}
+			t.Logf("routing delay=%s; message processing=%s", tc.routeDelay, time.Since(started))
+
+			if len(calls) != 1 {
+				t.Fatalf("provider calls = %d, want 1", len(calls))
+			}
+			call := calls[0]
+			// Exact budget boundaries are checked with virtual time in
+			// TestDeliveryCallContextBudget. Scheduling may consume any part
+			// of that budget before the transport starts.
+			if !call.hasDeadline || call.budget > 200*time.Millisecond {
+				t.Fatalf("request deadline present=%v, remaining budget=%s, want at most 200ms", call.hasDeadline, call.budget)
+			}
+			if call.err != context.DeadlineExceeded {
+				t.Fatalf("provider context error = %v, want DeadlineExceeded", call.err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			taskID, err := util.ParseUUID(e.TaskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := q.GetChannelReplyDelivery(ctx, taskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.SendState != deliverySendUnknown {
+				t.Fatalf("send state after timeout = %q, want unknown", row.SendState)
+			}
+			if row.OwnerToken.Valid {
+				t.Fatal("timed-out send did not release the delivery lease")
+			}
+
+			other := review8545Second(o)
+			other.q = q
+			other.leaseTTL = o.leaseTTL
+			other.handleTaskMessage(telegramPartialEvent(e.TaskID, "late frame after the timeout"))
+			other.enqueueTerminalReply(e)
+			auditDrain(t, other, c, e.ChatSessionID)
+			if len(calls) != 1 {
+				t.Fatalf("unknown send was replayed: provider calls = %d, want 1", len(calls))
+			}
+		})
 	}
 }

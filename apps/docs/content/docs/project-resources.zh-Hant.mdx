@@ -28,13 +28,21 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 ## 新增 GitHub 倉庫
 
-開啟專案，在 **資源 → 倉庫** 中點選 **新增倉庫**。搜尋已關聯到工作區的倉庫，或貼上 Git URL。工作區倉庫在 **設定 → 程式碼** 中維護；連線 GitHub 後，可在同一頁面透過 **從 GitHub 選擇** 匯入 App 已授權的倉庫。
+開啟專案，在 **資源** 中點選 **新增**，選擇 **GitHub 倉庫**。搜尋已關聯到工作區的倉庫，或貼上 Git URL。工作區倉庫在 **設定 → 程式碼** 中維護；連線 GitHub 後，可在同一頁面透過 **從 GitHub 選擇** 匯入 App 已授權的倉庫。
+
+貼上 GitHub 分支頁面的 URL（`https://github.com/owner/repo/tree/branch`）時，倉庫位址和起始分支會分別填入。經過 URL 編碼的分支名稱會還原，查詢參數和頁面錨點不會算入分支名稱。新增倉庫前請檢查起始分支。修改倉庫位址時，原來的起始分支會清空；如果新位址包含分支，則改用該分支。
 
 倉庫不限於 GitHub：任何執行時能訪問的 Git URL 都可以作為倉庫資源。自部署的 Multica 還可以在 **設定 → 程式碼** 連線自託管的 Forgejo、Gitea 或 GitLab，見[自託管 Git 程式碼託管](/vcs-integration)。
 
 建立專案時，也可以直接在 **Repos** 中選擇倉庫。一個專案可以關聯多個 GitHub 倉庫。
 
 資源中的 `ref` 可以指定後續 checkout 預設使用的分支、tag 或 commit。`default_branch_hint` 只向 AI 代理提供預設分支提示，不會強制切換分支。
+
+對於受管理的儲存庫，AI 代理會從任務工作目錄啟動。`multica repo checkout` 通常會為儲存庫建立子目錄並輸出其路徑。需要儲存庫根目錄的指令請在該路徑下執行。如果代理程序本身必須從根目錄啟動，且你能管理執行階段所在的電腦，請將現有的 checkout 新增為本機目錄。`in_place` 和 `worktree` 模式都會從儲存庫根目錄啟動 AI 代理；git 儲存庫建議使用 `worktree`，讓各次執行相互隔離並可並行。詳見[執行如何共享這個目錄](#執行如何共享這個目錄)。
+
+如果目標子目錄中已有其他儲存庫或殘留檔案，導致簽出時回報路徑衝突，請在同一任務工作目錄內換一個目錄執行 `multica repo checkout`。確認原目錄內是否有需要保留的工作成果之前，請保留原目錄。
+
+對於大型 monorepo，可選擇設定 Git cone 模式稀疏簽出（`sparse_paths`），讓 worktree 只檢出指定的儲存庫相對目錄（及根目錄檔案）。透過 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清除）設定工作區預設值，透過 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清除）設定專案覆寫，或在單次簽出時傳入 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。優先順序為：`--no-sparse` > CLI `--sparse-paths` > 專案 `github_repo.sparse_paths` > 工作區 `repos[].sparse_paths` > 完整簽出。`--no-sparse` 僅對全新簽出生效（例如任務中首次簽出，或搭配會捨棄未提交變更的 `--fresh`）；保留既有簽出目錄時會維持原稀疏範圍。AI 代理可在不捨棄變更的情況下按需執行 `git -C <path> sparse-checkout add <dir>` 擴展目錄，或執行 `git -C <path> sparse-checkout disable` 展開完整儲存庫。
 
 ## 新增本地目錄
 
@@ -54,12 +62,12 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Step>
 <Step>
 
-已有專案開啟 **資源 → 本地資料夾**，按下方步驟新增。建立專案時則使用 **本地資料夾** 標籤頁；所選資料夾和模式會隨專案一起儲存。
+已有專案在專案頁的 **資源** 中按下方步驟新增。建立專案時則使用 **本地資料夾** 標籤頁；所選資料夾和模式會隨專案一起儲存。
 
 </Step>
 <Step>
 
-在你的電腦下點選 **選擇資料夾...**，再選擇要使用的資料夾。
+點選 **新增**，選擇 **本地資料夾...**，再選擇要使用的資料夾。彈出的對話框會顯示路徑，可點選 **更換...** 重新選擇。在瀏覽器中、本機守護程序離線時，或這臺電腦已為該專案新增過資料夾時，該選項無法使用。
 
 </Step>
 <Step>
@@ -93,14 +101,16 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 AI 代理直接在你的目錄裡工作，同一時間只進行一次執行。兩次執行使用同一個真實目錄時，後到的執行進入 `waiting_local_directory`，等前一次釋放目錄後繼續。兩個路徑經不同符號連結指向同一目錄時，同樣序列。
 
-等待不會修改目錄。等待中的執行可以取消，否則會一直等到目錄可用。
+如果等待中的執行即將開始時找不到連結的路徑，執行會回報專案資料夾已不存在。請先還原資料夾或更新資源路徑，再重試。
+
+等待不會修改目錄，也不佔用守護程序執行槽位。等待中的執行可以取消，否則會在目錄和執行容量都可用後繼續啟動。
 
 普通的非 git 目錄只能用這種模式：worktree 模式只面向 git 倉庫。
 
 </Tab>
 <Tab value="worktree（並行執行）" id="worktree">
 
-每次執行拿到你倉庫的一個獨立 [git worktree](https://git-scm.com/docs/git-worktree)，建在執行時自己的工作區目錄裡。同一目錄上的執行併發執行，誰都不用排隊，也都不會寫你的工作副本。
+每次執行拿到你倉庫的一個獨立 [git worktree](https://git-scm.com/docs/git-worktree)，建在執行時自己的工作區目錄裡。worktree 執行併發執行，都不會寫你的工作副本。如果同一目錄上正有 `in_place` 執行，擷取快照時會進入 `waiting_local_directory` 等待，等待期間釋放守護程序執行槽位，待目錄和執行容量都可用後繼續。
 
 這個目錄必須是至少有一次提交的 git 倉庫；不滿足時執行會明確報錯，不會悄悄退回序列。
 
@@ -118,7 +128,7 @@ AI 代理看到什麼、你拿回什麼：
 </Accordion>
 <Accordion title="結果是你倉庫裡的一個分支" id="result-is-a-branch">
 
-分支按任務而不是按每次執行來分：`agent/<agent>/<issue>`（chat 則是 `agent/<agent>/chat-<session>`）。本次執行的**詳情**面板裡會顯示分支名（可直接複製），也可以用 `git branch` 找到它。用 `git log` / `git diff` review，然後自己決定 merge 還是 cherry-pick，Multica 不會替你合併。
+分支按對話而不是按每次執行來分：任務指派執行為 `agent/<agent>/<issue>`，任務下每個評論討論串各自為 `agent/<agent>/<issue>-<thread>`，聊天為 `agent/<agent>/chat-<session>`，文件討論為 `agent/<agent>/doc-<doc>`。本次執行的**詳情**面板裡會顯示分支名（可直接複製），也可以用 `git branch` 找到它。用 `git log` / `git diff` review，然後自己決定 merge 還是 cherry-pick，Multica 不會替你合併。
 
 `<agent>` 由 AI 代理名字得來：轉成小寫後只保留英文字母和數字，其餘字元換成 `-`，最長 30 個字元；名字裡沒有英文字母和數字時寫作 `agent`。所以"運營助手"處理 OPS-21 時，分支是 `agent/agent/ops-21`。`<issue>` 是小寫的任務編號。
 
@@ -127,9 +137,9 @@ AI 代理看到什麼、你拿回什麼：
 </Accordion>
 <Accordion title="後續對話接著上一輪繼續" id="follow-ups-continue-the-branch">
 
-同一個任務的下一條評論會重新 check out 這個分支，AI 代理站在自己剛交付的成果上繼續做，不會從 `HEAD` 重新開始、把上一輪的改動落在另一個分支上。只有你在上一輪之後改動的部分會被重放上去，其餘部分分支裡已經有了。把分支 merge 掉之後，下一輪又會從你的 `HEAD` 重新開始。
+同一評論討論串（或任務指派通道）的下一輪會重新 check out 對應分支，AI 代理站在自己剛交付的成果上繼續做，不會從 `HEAD` 重新開始、把上一輪的改動落在另一個分支上；同一任務下的不同評論討論串各自使用獨立的 `agent/<agent>/<issue>-<thread>` 分支，因此可以並發執行而不衝突；新開的評論討論串會像首次執行一樣從你的 `HEAD` 開始，不會接著其他討論串或任務指派執行的分支。只有你在上一輪之後改動的部分會被重放上去，其餘部分分支裡已經有了。把分支 merge 掉之後，下一輪又會從你的 `HEAD` 重新開始。
 
-同一個任務上有兩次執行重疊時，後一個會從前一個的成果分叉到 `agent/<agent>/<issue>-<task>`，因為 git 規定一個分支只能有一棵 worktree。
+同一對話上有兩次執行重疊時，後一個會從前一個的成果分叉到 `<branch>-<task>`，因為 git 規定一個分支只能有一棵 worktree。
 
 </Accordion>
 <Accordion title="提交到本地 HEAD 的改動和未提交的改動分開處理" id="committed-head-changes-stay-separate">
@@ -156,6 +166,8 @@ AI 代理看到什麼、你拿回什麼：
 
 </Accordion>
 <Accordion title="不會靜默丟東西" id="nothing-is-silently-lost">
+
+在 worktree 執行期間，受追蹤的執行時指令檔（如 `CLAUDE.md` 或 `AGENTS.md`）會在任務獨立的索引中標記為 `skip-worktree`，避免注入的簡報進入代理的提交，不影響你的 checkout。對該檔案的正常修改會保持未提交狀態，直到清理階段恢復追蹤，再依下列規則交付。未追蹤的執行時檔案和技能目錄仍需從代理的提交中排除。
 
 AI 代理留下的未提交改動不會隨 worktree 一起刪除，執行中途失敗時同樣如此。它們去哪裡，取決於 AI 代理這次執行有沒有自己提交：
 

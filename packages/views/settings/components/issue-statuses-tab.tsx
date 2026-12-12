@@ -272,7 +272,7 @@ export function IssueStatusesTab({
       />
       <ArchiveStatusDialog open={archiveOpen && pendingArchive?.workspace_id === wsId} status={pendingArchive} onClose={() => setArchiveOpen(false)} onViewIssues={viewIssues} />
       <Dialog open={inspectionOpen && inspection?.workspaceId === wsId} onOpenChange={setInspectionOpen} onOpenChangeComplete={(open) => !open && setInspection(null)}>
-        <DialogContent className="flex h-[85dvh] flex-col overflow-hidden sm:max-w-6xl">
+        <DialogContent className="flex h-[85%] flex-col overflow-hidden sm:max-w-6xl">
           {inspection?.workspaceId === wsId && <StatusIssueInspection key={`${wsId}:${inspection.status.key}`} status={inspection.status} onClose={() => setInspectionOpen(false)} />}
         </DialogContent>
       </Dialog>
@@ -492,7 +492,7 @@ function StatusRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group/row relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-[var(--surface-shadow)]" : ""} ${archived ? "opacity-60" : ""}`}
+      className={`group/row relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-surface" : ""} ${archived ? "opacity-60" : ""}`}
     >
       {canReorder ? (
         <TooltipHint label={t(($) => $.issue_statuses.actions.reorder, { name: label })}>

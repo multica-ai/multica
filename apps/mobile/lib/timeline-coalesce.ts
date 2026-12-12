@@ -2,8 +2,7 @@
  * Coalesces consecutive identical activity entries. The exact rule is mirrored
  * from packages/views/issues/components/issue-detail.tsx:841-866 — this is a
  * behavioral parity gate: mobile must show the same N timeline entries as
- * web/desktop after coalescing (apps/mobile/CLAUDE.md "Counts and visibility
- * must agree").
+ * web/desktop after coalescing.
  *
  * Rule (ASC chronological input):
  *   - Walk the array in order. If the next entry is an activity with
@@ -24,7 +23,7 @@ import type { TimelineEntry } from "@multica/core/types";
 
 const COALESCE_MS = 2 * 60 * 1000;
 const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed"]);
-const NEVER_COALESCE_ACTIONS = new Set(["squad_leader_evaluated"]);
+const NEVER_COALESCE_ACTIONS = new Set(["squad_leader_evaluated", "squad_handoff"]);
 
 export function coalesceTimeline(
   entries: TimelineEntry[],

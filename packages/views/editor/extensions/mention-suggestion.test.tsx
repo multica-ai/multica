@@ -3,6 +3,10 @@ import { createRef, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { issueKeys, PAGINATED_CATEGORIES } from "@multica/core/issues/queries";
+import { useRecentIssuesStore } from "@multica/core/issues/stores";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
+import { projectKeys } from "@multica/core/projects/queries";
+import { docKeys } from "@multica/core/docs";
 import { statusCategoryOfKey } from "@multica/core/issues";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { IssueStatusCategory, ListIssuesCache } from "@multica/core/types";
@@ -93,6 +97,7 @@ vi.mock("../../common/actor-avatar", () => ({
 
 import {
   createMentionSuggestion,
+  matchDocMentions,
   MentionList,
   type MentionListRef,
   type MentionItem,
@@ -121,6 +126,8 @@ function fakeQc(data: {
     leader_id: string;
   }>;
   issues?: Array<{ id: string; identifier: string; title: string; status: string }>;
+  projects?: Array<{ id: string; title: string; status: string; archived_at: string | null }>;
+  docs?: Array<{ id: string; title: string; updatedAt: string }>;
 }): QueryClient {
   const map = new Map<string, unknown>();
   map.set(JSON.stringify(workspaceKeys.members("ws-1")), data.members ?? []);
@@ -154,7 +161,13 @@ function fakeQc(data: {
     JSON.stringify(issueKeys.list("ws-1")),
     { byStatus } satisfies ListIssuesCache,
   );
+  map.set(JSON.stringify(projectKeys.list("ws-1")), {
+    projects: data.projects ?? [],
+    total: data.projects?.length ?? 0,
+  });
+  map.set(JSON.stringify(docKeys.tree("ws-1")), { folders: [], docs: data.docs ?? [] });
   return {
+    prefetchQuery: vi.fn(),
     getQueryData: (key: readonly unknown[]) => map.get(JSON.stringify(key)),
     getQueriesData: <T,>(filter: { queryKey: readonly unknown[] }) => {
       const prefix = filter.queryKey as unknown[];
@@ -204,6 +217,7 @@ describe("createMentionSuggestion", () => {
   beforeEach(() => {
     searchIssuesMock.mockReset();
     searchProjectsMock.mockReset();
+    searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
     Element.prototype.scrollIntoView = vi.fn();
   });
 
@@ -343,7 +357,7 @@ describe("createMentionSuggestion", () => {
     );
   });
 
-  it("loads server issue and project matches when project search is enabled", async () => {
+  it("loads server issue and project matches in the chat context picker", async () => {
     searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
     searchProjectsMock.mockResolvedValue({
       projects: [
@@ -360,7 +374,7 @@ describe("createMentionSuggestion", () => {
 
     render(
       <I18nWrapper>
-        <MentionList items={[]} query="road" command={vi.fn()} includeProjectSearch />
+        <MentionList items={[]} query="road" command={vi.fn()} contextSearch />
       </I18nWrapper>,
     );
 
@@ -369,6 +383,217 @@ describe("createMentionSuggestion", () => {
     });
     expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 8 }));
     expect(searchProjectsMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 8 }));
+  });
+
+  it("offers server project matches in their own section outside chat", async () => {
+    searchIssuesMock.mockResolvedValue({
+      issues: [{ id: "i-1", identifier: "MUL-1", title: "Road test", status: "todo" }],
+      total: 1,
+    });
+    searchProjectsMock.mockResolvedValue({
+      projects: [{ id: "p-roadmap", title: "Roadmap", description: null, icon: null, status: "planned" }],
+      total: 1,
+    });
+
+    render(<I18nWrapper><MentionList items={[]} query="road" command={vi.fn()} /></I18nWrapper>);
+
+    await waitFor(() => {
+      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+    });
+    const headings = Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
+      (el) => el.textContent,
+    );
+    expect(headings).toEqual(["Projects", "Issues"]);
+    expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 20 }));
+    expect(searchProjectsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ q: "road", limit: 8, include_archived: true }),
+    );
+  });
+
+  it("keeps project rows visible when issue matches alone would fill the list", async () => {
+    searchProjectsMock.mockResolvedValue({
+      projects: [{ id: "p-roadmap", title: "Roadmap", description: null, icon: null, status: "planned" }],
+      total: 1,
+    });
+    searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+    const items: MentionItem[] = Array.from({ length: 25 }, (_, n) => ({
+      id: `i-${n}`,
+      label: `MUL-${n}`,
+      type: "issue" as const,
+      description: `road ${n}`,
+      status: "todo" as const,
+    }));
+
+    render(<I18nWrapper><MentionList items={items} query="road" command={vi.fn()} /></I18nWrapper>);
+
+    await waitFor(() => {
+      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+    });
+    expect(document.querySelectorAll("button")).toHaveLength(20);
+  });
+
+  it("keeps the selected issue when a late project result takes a reserved slot", async () => {
+    let resolveProjects!: (value: unknown) => void;
+    searchProjectsMock.mockReturnValue(new Promise((resolve) => { resolveProjects = resolve; }));
+    searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+    const items: MentionItem[] = Array.from({ length: 20 }, (_, n) => ({
+      id: `i-${n}`,
+      label: `MUL-${n}`,
+      type: "issue" as const,
+      description: `road ${n}`,
+      status: "todo" as const,
+    }));
+    const command = vi.fn<(item: MentionItem) => void>();
+    const ref = createRef<MentionListRef>();
+
+    render(
+      <I18nWrapper>
+        <MentionList ref={ref} items={items} query="road" command={command} />
+      </I18nWrapper>,
+    );
+    act(() => {
+      ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowUp" }) });
+    });
+    await waitFor(() => expect(searchProjectsMock).toHaveBeenCalled());
+    await act(async () => {
+      resolveProjects({
+        projects: [{ id: "p-roadmap", title: "Roadmap", description: null, icon: null, status: "planned" }],
+        total: 1,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+    });
+    act(() => {
+      ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-19" }));
+  });
+
+  it("keeps server issue matches when the project search fails", async () => {
+    searchIssuesMock.mockResolvedValue({
+      issues: [{ id: "i-7", identifier: "MUL-7", title: "Road test", status: "todo" }],
+      total: 1,
+    });
+    searchProjectsMock.mockRejectedValue(new Error("503"));
+
+    render(<I18nWrapper><MentionList items={[]} query="road" command={vi.fn()} /></I18nWrapper>);
+
+    await waitFor(() => {
+      expect(screen.getByText("MUL-7")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("No results")).not.toBeInTheDocument();
+  });
+
+  it("leaves guests out of the member list where they cannot follow the mention", () => {
+    const qc = fakeQc({
+      members: [
+        { user_id: "u1", name: "Alice", role: "member" },
+        { user_id: "u2", name: "Alan", role: "guest" },
+      ],
+    });
+    const members = (config: ReturnType<typeof createMentionSuggestion>) =>
+      (config.items!(itemArgs("al")) as MentionItem[]).filter((i) => i.type === "member").map((i) => i.id).sort();
+
+    expect(members(createMentionSuggestion(qc))).toEqual(["u1", "u2"]);
+    expect(members(createMentionSuggestion(qc, { hideGuests: true }))).toEqual(["u1"]);
+  });
+
+  it("leaves squads out where a squad cannot be asked", () => {
+    const qc = fakeQc({
+      squads: [{ id: "s1", name: "Design squad", leader_id: "a1", archived_at: null }],
+    });
+    const squads = (config: ReturnType<typeof createMentionSuggestion>) =>
+      (config.items!(itemArgs("design")) as MentionItem[]).filter((i) => i.type === "squad").map((i) => i.id);
+
+    expect(squads(createMentionSuggestion(qc))).toEqual(["s1"]);
+    expect(squads(createMentionSuggestion(qc, { hideSquads: true }))).toEqual([]);
+  });
+
+  it("matches cached live projects synchronously and leaves archived ones to the server", () => {
+    const qc = fakeQc({
+      projects: [
+        { id: "p-live", title: "Roadmap", status: "planned", archived_at: null },
+        { id: "p-old", title: "Roadmap 2024", status: "completed", archived_at: "2025-01-01T00:00:00Z" },
+        { id: "p-other", title: "Hiring", status: "planned", archived_at: null },
+      ],
+    });
+
+    const items = createMentionSuggestion(qc).items!(itemArgs("road")) as MentionItem[];
+
+    expect(items.filter((i) => i.type === "project").map((i) => i.id)).toEqual(["p-live"]);
+  });
+
+  it("offers docs by title or pinyin, and recent docs before anything is typed", () => {
+    const qc = fakeQc({
+      docs: [
+        { id: "d-runbook", title: "Release runbook", updatedAt: "2026-11-01T00:00:00Z" },
+        { id: "d-arch", title: "架构说明", updatedAt: "2026-11-03T00:00:00Z" },
+        { id: "d-blank", title: "", updatedAt: "2026-11-04T00:00:00Z" },
+      ],
+    });
+    const docs = (query: string) =>
+      (createMentionSuggestion(qc).items!(itemArgs(query)) as MentionItem[])
+        .filter((i) => i.type === "doc")
+        .map((i) => i.id);
+
+    expect(docs("runbook")).toEqual(["d-runbook"]);
+    expect(docs("jg")).toEqual(["d-arch"]);
+    expect(docs("")).toEqual(["d-arch", "d-runbook"]);
+  });
+
+  it("loads the doc tree on the first mention when it is not cached", () => {
+    const qc = fakeQc({});
+    const getQueryData = qc.getQueryData.bind(qc);
+    qc.getQueryData = ((key: readonly unknown[]) =>
+      JSON.stringify(key) === JSON.stringify(docKeys.tree("ws-1"))
+        ? undefined
+        : getQueryData(key)) as QueryClient["getQueryData"];
+
+    createMentionSuggestion(qc).items!(itemArgs(""));
+
+    expect(qc.prefetchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: docKeys.tree("ws-1") }),
+    );
+  });
+
+  it("shows docs in their own section", () => {
+    render(
+      <I18nWrapper>
+        <MentionList
+          items={[{ id: "d-runbook", label: "Release runbook", type: "doc" }]}
+          query="run"
+          command={vi.fn()}
+        />
+      </I18nWrapper>,
+    );
+    const headings = Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
+      (el) => el.textContent,
+    );
+    expect(headings).toEqual(["Docs"]);
+    expect(screen.getByText("Release runbook")).toBeInTheDocument();
+  });
+
+  it("shows a project's description with its mention links as their labels", () => {
+    render(
+      <I18nWrapper>
+        <MentionList
+          items={[
+            {
+              id: "p-geo",
+              label: "AI Search",
+              type: "project",
+              description: "Key docs: [Baseline report](mention://doc/d-1)",
+            },
+          ]}
+          query=""
+          command={vi.fn()}
+        />
+      </I18nWrapper>,
+    );
+    expect(screen.getByText("Key docs: Baseline report")).toBeInTheDocument();
+    expect(screen.queryByText(/mention:\/\//)).not.toBeInTheDocument();
   });
 
   it("does not call searchIssues for an empty query", () => {
@@ -463,7 +688,7 @@ describe("createMentionSuggestion", () => {
 
     render(
       <I18nWrapper>
-        <MentionList ref={ref} items={items} query="" command={command} includeProjectSearch />
+        <MentionList ref={ref} items={items} query="" command={command} contextSearch />
       </I18nWrapper>,
     );
 
@@ -685,7 +910,7 @@ describe("createMentionSuggestion", () => {
       .getByText("MUL-6956")
       .closest("button")
       ?.querySelector("svg");
-    expect(statusIcon).toHaveStyle({ color: "#f97316" });
+    expect(statusIcon?.style.color).toBe("var(--palette-orange, #f97316)");
   });
 
   it("does not inject current/recent chat context into the normal @ results", () => {
@@ -1048,7 +1273,7 @@ describe("MentionList cancelled demotion", () => {
 
     render(
       <I18nWrapper>
-        <MentionList items={items} query="" command={vi.fn()} includeProjectSearch />
+        <MentionList items={items} query="" command={vi.fn()} contextSearch />
       </I18nWrapper>,
     );
 
@@ -1126,7 +1351,7 @@ describe("MentionList cancelled demotion", () => {
 
       render(
         <I18nWrapper>
-          <MentionList items={[]} query="thing" command={vi.fn()} includeProjectSearch />
+          <MentionList items={[]} query="thing" command={vi.fn()} contextSearch />
         </I18nWrapper>,
       );
 
@@ -1155,7 +1380,7 @@ describe("MentionList cancelled demotion", () => {
 
       render(
         <I18nWrapper>
-          <MentionList items={[]} query="thing" command={vi.fn()} includeProjectSearch />
+          <MentionList items={[]} query="thing" command={vi.fn()} contextSearch />
         </I18nWrapper>,
       );
 
@@ -1188,7 +1413,7 @@ describe("MentionList cancelled demotion", () => {
 
       render(
         <I18nWrapper>
-          <MentionList items={items} query="" command={vi.fn()} includeProjectSearch />
+          <MentionList items={items} query="" command={vi.fn()} contextSearch />
         </I18nWrapper>,
       );
 
@@ -1215,7 +1440,7 @@ describe("MentionList cancelled demotion", () => {
 
       render(
         <I18nWrapper>
-          <MentionList items={items} query="" command={vi.fn()} includeProjectSearch />
+          <MentionList items={items} query="" command={vi.fn()} contextSearch />
         </I18nWrapper>,
       );
 
@@ -1293,7 +1518,7 @@ describe("MentionList cancelled demotion", () => {
 
       render(
         <I18nWrapper>
-          <MentionList items={[]} query="Search revamp" command={vi.fn()} includeProjectSearch />
+          <MentionList items={[]} query="Search revamp" command={vi.fn()} contextSearch />
         </I18nWrapper>,
       );
 
@@ -1356,6 +1581,169 @@ describe("MentionList cancelled demotion", () => {
       });
       expect(rowLabels()).toEqual(["MUL-92", "MUL-91"]);
       expect(headings()).toContain("Cancelled");
+    });
+  });
+
+  describe("doc prioritization and dynamic ranking (MUL-11002)", () => {
+    const headings = () =>
+      Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
+        (el) => el.textContent ?? "",
+      );
+
+    const rowLabels = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .map((b) => b.querySelector("span.font-medium")?.textContent ?? "")
+        .filter((label) => label !== "");
+
+    beforeEach(() => {
+      useRecentIssuesStore.setState({ byWorkspace: {} });
+      useRecentVisitsStore.setState({ byWorkspace: {} });
+    });
+
+    it("orders empty-query groups as Users → Docs → Projects → Issues", () => {
+      const items: MentionItem[] = [
+        { id: "i-1", label: "MUL-1", description: "Bug", type: "issue", status: "todo" },
+        { id: "p-1", label: "Roadmap", type: "project" },
+        { id: "d-1", label: "Release Runbook", type: "doc" },
+        { id: "u-1", label: "Alice", type: "member" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Members", "Docs", "Projects", "Issues"]);
+    });
+
+    it("ranks Docs ahead of Projects and Issues on tied query scores", () => {
+      const items: MentionItem[] = [
+        { id: "i-1", label: "MUL-1", description: "Fix alpha bug", type: "issue", status: "todo" },
+        { id: "p-1", label: "Team alpha plan", type: "project" },
+        { id: "d-1", label: "Guide alpha spec", type: "doc" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alpha" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Docs", "Projects", "Issues"]);
+    });
+
+    it("hoists Issues above Docs when the query directly targets an issue identifier", () => {
+      const items: MentionItem[] = [
+        { id: "d-1", label: "Notes for MUL-42 rollout", type: "doc" },
+        { id: "i-42", label: "MUL-42", description: "Search ranking", type: "issue", status: "in_progress" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="MUL-42" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Issues", "Docs"]);
+    });
+
+    it("lifts matched Docs into Search results ahead of non-direct server issues in chat context mode", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-10", title: "Fix arch bug", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const items: MentionItem[] = [
+        { id: "d-arch", label: "Architecture overview", type: "doc" },
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="arch" command={vi.fn()} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("MUL-10")).toBeInTheDocument();
+      });
+      expect(headings()).toEqual(["Search results"]);
+      expect(rowLabels()).toEqual(["Architecture overview", "MUL-10"]);
+    });
+
+    it("places ranked searchIssues results ahead of unranked cached list issues", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-fresh", identifier: "MUL-99", title: "Recent search fix", status: "done" },
+        ],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const cachedItems: MentionItem[] = [
+        { id: "i-stale", label: "MUL-1", description: "Old cached search backlog", type: "issue", status: "backlog" },
+      ];
+
+      render(<I18nWrapper><MentionList items={cachedItems} query="search" command={vi.fn()} /></I18nWrapper>);
+
+      await waitFor(() => {
+        expect(screen.getByText("MUL-99")).toBeInTheDocument();
+      });
+      expect(rowLabels()).toEqual(["MUL-99", "MUL-1"]);
+    });
+
+    it("ranks docs by match quality, recent visit bonus, mention recency, and updatedAt", () => {
+      const docs = [
+        { id: "d-sub-old", title: "My release checklist", updatedAt: "2026-10-01T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-sub-visited", title: "Team release notes", updatedAt: "2026-10-02T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-prefix", title: "Release guide", updatedAt: "2026-09-01T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-exact", title: "Release", updatedAt: "2026-08-01T00:00:00Z", visibility: "workspace" as const },
+      ];
+
+      const matched = matchDocMentions(docs, "release", {
+        recentDocIds: new Set(["d-sub-visited"]),
+      });
+      expect(matched.map((d) => d.id)).toEqual([
+        "d-exact",
+        "d-prefix",
+        "d-sub-visited",
+        "d-sub-old",
+      ]);
+    });
+
+    it("reserves 5 doc slots and pins exact doc titles above MAX_ITEMS truncation", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 20 }, (_, n) => ({
+          id: `i-${n}`,
+          label: `MUL-${n + 1}`,
+          description: `Guide ${n}`,
+          type: "issue" as const,
+          status: "todo" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `d-${n}`,
+          label: n === 5 ? "Guide" : `Guide doc ${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="Guide" command={vi.fn()} /></I18nWrapper>);
+
+      expect(screen.getByText("Guide")).toBeInTheDocument();
+      const docCount = ["Guide", "Guide doc 0", "Guide doc 1", "Guide doc 2", "Guide doc 3"].filter(
+        (label) => screen.queryByText(label) !== null,
+      ).length;
+      expect(docCount).toBe(5);
+    });
+
+    it("boosts recently visited live issues within their match tier in MentionList", async () => {
+      useRecentIssuesStore.setState({
+        byWorkspace: { "ws-1": [{ id: "i-2", visitedAt: Date.now() }] },
+      });
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-1", identifier: "MUL-1", title: "Fix ranking bug", status: "todo", match_source: "title" },
+          { id: "i-2", identifier: "MUL-2", title: "Tune ranking weights", status: "todo", match_source: "title" },
+        ],
+        total: 2,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      render(<I18nWrapper><MentionList items={[]} query="ranking" command={vi.fn()} /></I18nWrapper>);
+
+      await waitFor(() => {
+        expect(screen.getByText("MUL-2")).toBeInTheDocument();
+      });
+      expect(rowLabels()).toEqual(["MUL-2", "MUL-1"]);
     });
   });
 });

@@ -15,13 +15,8 @@ export {
   useViewStore,
   useViewStoreApi,
 } from "./view-store-context";
-export {
-  useIssuesScope,
-  useIssuesScopeStore,
-  type IssuesScope,
-  type IssuesScopePageKey,
-} from "./issues-scope-store";
 export { useCommentCollapseStore } from "./comment-collapse-store";
+export { useCommentBodyFoldStore } from "./comment-body-fold-store";
 export {
   useIssueSidebarSectionsStore,
   selectIssueSidebarOrder,
@@ -37,7 +32,18 @@ export {
   selectExpandedResolved,
 } from "./resolved-expand-store";
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
-export { useCommentDraftStore, type CommentDraftKey } from "./comment-draft-store";
+export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
+export {
+  usePendingCommentsStore,
+  EMPTY_PENDING_COMMENTS,
+  selectPendingComments,
+  createPendingCommentId,
+  pendingCommentToTimelineEntry,
+  mergeTimelineWithPendingComments,
+  type PendingComment,
+  type PendingCommentStatus,
+  type EnqueuePendingCommentInput,
+} from "./pending-comments-store";
 export {
   myIssuesViewStore,
   type MyIssuesViewState,
@@ -85,3 +91,10 @@ export {
   type SubIssueRowProperties,
   type SubIssueRowPropertyKey,
 } from "./sub-issue-display-store";
+export {
+  useAssigneePicksStore,
+  selectAssigneePicks,
+  rankAssigneePicks,
+  type AssigneePick,
+  type RankedAssignee,
+} from "./assignee-picks-store";

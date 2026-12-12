@@ -59,6 +59,18 @@ SELECT * FROM agent_runtime
 WHERE id = $1
 FOR UPDATE;
 
+-- name: LockAgentRuntimeForClaimDelivery :one
+-- The claim delivery gate's lock on the runtime it re-reads owner_id and
+-- visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of
+-- the row, so a re-registration or visibility flip waits for the gate to
+-- commit. Unlike FOR UPDATE it does not block FOR KEY SHARE, which every task
+-- insert takes on its runtime (lock_task_owner_rows and the foreign key) while
+-- already holding the agent row. The gate takes the agent row after this one,
+-- so FOR UPDATE here deadlocked a chat send racing a delivery (MUL-9501).
+SELECT * FROM agent_runtime
+WHERE id = $1
+FOR NO KEY UPDATE;
+
 -- name: GetAgentRuntimeForWorkspace :one
 SELECT * FROM agent_runtime
 WHERE id = $1 AND workspace_id = $2;
@@ -197,7 +209,6 @@ WHERE workspace_id = @workspace_id
   AND daemon_id = @daemon_id
   AND id <> @exclude_id;
 
-
 -- name: TouchAgentRuntimeLastSeen :execrows
 -- Bumps last_seen_at on an already-online runtime. Deliberately does NOT
 -- touch status or updated_at: status is unchanged on the hot heartbeat path,
@@ -249,8 +260,11 @@ SET status = 'online', last_seen_at = now(), updated_at = now()
 WHERE id = $1 AND status <> 'online';
 
 -- name: SetAgentRuntimeOffline :exec
+-- The daemon is telling us it is going away, so it was seen just now. Every
+-- offline transition stamps last_seen_at: reconnect grace and runtime GC age
+-- offline rows by last_seen_at, and must not inherit an older value (MUL-10946).
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = $1;
 
 -- name: SetAgentRuntimeOfflineWithReason :exec
@@ -266,6 +280,7 @@ WHERE id = $1;
 UPDATE agent_runtime
 SET status = 'offline',
     metadata = metadata || jsonb_build_object('offline_reason', @offline_reason::jsonb),
+    last_seen_at = now(),
     updated_at = now()
 WHERE id = $1;
 
@@ -303,9 +318,9 @@ RETURNING id, workspace_id, owner_id, daemon_id, provider;
 -- medium network partition must not terminate a daemon process that is still
 -- running locally; a real daemon restart is recovered separately through
 -- RecoverOrphanedTasksForRuntime. Bounded per tick so a large recovery backlog
--- cannot monopolise the sweeper transaction. last_seen_at is normally set by
--- the first heartbeat; updated_at is only the fallback for a never-heartbeated
--- runtime, and a forced-offline write starts its grace from that update.
+-- cannot monopolise the sweeper transaction. Every offline transition stamps
+-- last_seen_at, so the grace counts from the last moment the runtime was known
+-- alive; updated_at is only the fallback for a legacy row that never reported.
 WITH victims AS (
   SELECT task.id
   FROM agent_task_queue task
@@ -338,9 +353,10 @@ ORDER BY created_at ASC;
 -- sweeper cannot demote a runtime that just heartbeated): this variant is
 -- used by intentional revocation paths — e.g. removing a workspace member —
 -- where the caller has already decided the runtime should be offline
--- regardless of recent liveness.
+-- regardless of recent liveness. The row was online until this write, so
+-- last_seen_at is stamped now: reconnect grace and GC count from here.
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = ANY(@runtime_ids::uuid[]) AND status = 'online'
 RETURNING id, workspace_id, owner_id, daemon_id, provider;
 
@@ -371,6 +387,22 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(),
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
 WHERE (runtime_id = ANY(@runtime_ids::uuid[]) OR agent_id = ANY(@agent_ids::uuid[]))
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+RETURNING *;
+
+-- name: CancelAgentTasksStartedByMember :many
+-- Cancels every active task in the workspace that a departing member started,
+-- directly (initiator) or at the top of an agent chain (originator), on any
+-- runtime. CancelAgentTasksByRuntimeOrAgent only reaches the member's own
+-- runtimes and agents; a run they triggered on a colleague's agent would
+-- otherwise keep working for someone who is no longer in the workspace.
+-- initiator_user_id has no index, so the workspace's agents bound the scan
+-- through idx_agent_task_queue_agent (agent_id, status).
+UPDATE agent_task_queue
+SET status = 'cancelled', completed_at = now(),
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
+WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = @workspace_id)
+  AND (initiator_user_id = @user_id OR originator_user_id = @user_id)
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
@@ -495,6 +527,10 @@ WHERE runtime_id = @runtime_id
 RETURNING *;
 
 -- name: DeleteAgentRuntime :exec
+-- runtime_rate_limit has no FK; its row goes with the runtime.
+WITH deleted_rate_limit AS (
+    DELETE FROM runtime_rate_limit WHERE runtime_id = $1
+)
 DELETE FROM agent_runtime WHERE id = $1;
 
 -- name: DeleteSystemAgentsByRuntime :exec
@@ -502,9 +538,6 @@ DELETE FROM agent_runtime WHERE id = $1;
 -- Builder). Remove them before deleting their runtime so the RESTRICT runtime
 -- FK cannot block an otherwise dependency-free delete.
 DELETE FROM agent WHERE runtime_id = $1 AND kind = 'system';
-
--- name: CountActiveAgentsByRuntime :one
-SELECT count(*) FROM agent WHERE runtime_id = $1 AND archived_at IS NULL;
 
 -- name: FindLegacyRuntimesByDaemonID :many
 -- Looks up runtime rows keyed on a prior (hostname-derived) daemon_id. Used
@@ -620,6 +653,12 @@ SELECT id FROM agent_runtime
 WHERE status = 'offline'
   AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
   AND NOT EXISTS (
+    SELECT 1 FROM runtime_profile p
+    WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
+      AND p.daemon_id IS NULL
+      AND p.created_by = agent_runtime.owner_id
+  )
+  AND NOT EXISTS (
     SELECT 1
     FROM agent
     WHERE agent.runtime_id = agent_runtime.id
@@ -645,6 +684,12 @@ SELECT EXISTS (
   WHERE agent_runtime.id = @id
     AND status = 'offline'
     AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
+    AND NOT EXISTS (
+      SELECT 1 FROM runtime_profile p
+      WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
+        AND p.daemon_id IS NULL
+        AND p.created_by = agent_runtime.owner_id
+    )
     AND NOT EXISTS (
       SELECT 1
       FROM agent

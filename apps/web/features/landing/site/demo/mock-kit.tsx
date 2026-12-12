@@ -43,9 +43,8 @@ export const SAM: Actor = { kind: "member", name: "Sam Rivera", initials: "SR" }
 export const BACKEND: Actor = { kind: "agent", name: "Backend Agent", provider: "Claude Code" };
 export const QA: Actor = { kind: "agent", name: "QA Agent", provider: "Codex" };
 export const FRONTEND: Actor = { kind: "agent", name: "Frontend Agent", provider: "Cursor" };
-export const LEAD: Actor = { kind: "agent", name: "Lead Agent", provider: "Claude Code" };
+export const LEAD: Actor = { kind: "agent", name: "Lead Agent", provider: "Antigravity" };
 export const CONTENT: Actor = { kind: "agent", name: "Content Agent", provider: "Hermes" };
-export const RESEARCH: Actor = { kind: "agent", name: "Research Agent", provider: "Kimi CLI" };
 export const TRIAGE: Actor = { kind: "agent", name: "Triage Agent", provider: "OpenCode" };
 
 /** The mockups' text in the page's language. */
@@ -135,34 +134,6 @@ export function usePrefersReducedMotion() {
   );
 }
 
-/**
- * Steps through a looping story, holding step `i` for `holds[i]` ms. The loop
- * runs only while the element behind `ref` is on screen; under reduced motion
- * it rests on `still`, the one frame that tells the story on its own.
- */
-export function useStoryLoop(holds: readonly number[], still: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [step, setStep] = useState(0);
-  const reducedMotion = usePrefersReducedMotion();
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const intersection = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting ?? false));
-    intersection.observe(el);
-    return () => intersection.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!visible || reducedMotion) return;
-    const timer = setTimeout(() => setStep((current) => (current + 1) % holds.length), holds[step]);
-    return () => clearTimeout(timer);
-  }, [holds, step, visible, reducedMotion]);
-
-  return { ref, step: reducedMotion ? still : step };
-}
-
 // Window chrome and small product atoms shared by the mockups.
 
 export const ENTER = "animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none";
@@ -200,8 +171,7 @@ function RailButton({ icon: Icon, active }: { icon: IconComponent; active?: bool
 /**
  * The app rail on the grey shell: the workspace, New issue and search, the
  * five spaces with their labels, then help, settings and the account. Desktop
- * moves New issue and search to its title bar and leaves room for the window
- * controls at the top.
+ * leaves room for the window controls at the top.
  */
 export function AppRail({ active, inbox = 3, desktop }: { active: Space; inbox?: number; desktop?: boolean }) {
   const labels = useDemoCopy().app.spaces;
@@ -210,14 +180,10 @@ export function AppRail({ active, inbox = 3, desktop }: { active: Space; inbox?:
       <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg border border-surface-border bg-surface-raised text-body font-semibold shadow-[var(--surface-shadow)]">
         A
       </span>
-      {desktop ? (
-        <span className="h-2 shrink-0" />
-      ) : (
-        <span className="my-2 flex flex-col items-center gap-1">
-          <RailButton icon={SquarePen} />
-          <RailButton icon={Search} />
-        </span>
-      )}
+      <span className="my-2 flex flex-col items-center gap-1">
+        <RailButton icon={SquarePen} />
+        <RailButton icon={Search} />
+      </span>
       <span className="flex flex-col items-center gap-0.5">
         {RAIL_SPACES.map((space) => {
           const current = space.key === active;

@@ -96,6 +96,7 @@ describe("DevToolbar", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     resetDevRecorder();
     vi.unstubAllGlobals();
     setCurrentWorkspace(null, null);
@@ -222,6 +223,26 @@ describe("DevToolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: 'Invalidate ["labels","ws-1"]' }));
     expect(queryClient.getQueryState(["labels", "ws-1"])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(["issues", "ws-1", "detail", "issue-1"])?.isInvalidated).toBe(false);
+  });
+
+  it("keeps the cache fetch counter in place while queries load and settle", async () => {
+    // Stop the toolbar's 1s clock so only the query cache can move the counter;
+    // racing that tick against waitFor's 1s timeout made this test flaky.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { queryClient } = renderToolbar();
+    const counter = screen.getByTestId("dev-toolbar-cache-fetching");
+    expect(counter).toHaveTextContent("↻0");
+
+    let settle!: (value: string[]) => void;
+    void queryClient.fetchQuery({
+      queryKey: ["labels", "ws-1"],
+      queryFn: () => new Promise<string[]>((resolve) => (settle = resolve)),
+    });
+    await waitFor(() => expect(counter).toHaveTextContent("↻1"));
+
+    settle([]);
+    await waitFor(() => expect(counter).toHaveTextContent("↻0"));
+    expect(screen.getByTestId("dev-toolbar-cache-fetching")).toBe(counter);
   });
 
   it("shows runtime health and opens the issue a running agent task works on", async () => {

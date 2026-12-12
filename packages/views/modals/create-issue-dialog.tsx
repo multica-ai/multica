@@ -1,13 +1,17 @@
 "use client";
 
 import { useLayoutEffect, useState } from "react";
+import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import {
   useCreateModeStore,
   type CreateMode,
 } from "@multica/core/issues/stores/create-mode-store";
+import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 import { AgentCreatePanel } from "./quick-create-issue";
 import { ManualCreatePanel, manualDialogContentClass } from "./create-issue";
 import { sourceContextPreviewOptions } from "@multica/core/issues/queries";
@@ -30,16 +34,21 @@ import { useWorkspaceId } from "@multica/core/hooks";
  * `onSwitchMode`; the shell stores it as the next panel's `data` so seeding
  * works exactly like a fresh open.
  *
- * Manual-mode `isExpanded` is lifted up because it drives `DialogContent`'s
- * className — the className lives here in the shell since the Popup is here,
- * but the toggle for that state lives in the manual panel body.
+ * `isExpanded` is lifted up because it drives `DialogContent`'s className —
+ * the className lives here in the shell since the Popup is here, but the
+ * toggle for that state lives in the panel bodies. It is persisted in the
+ * create-mode store, so the dialog reopens at the size it was last left at.
  */
 export function CreateIssueDialog({
+  open = true,
   onClose,
+  onOpenChangeComplete,
   initialMode,
   data,
 }: {
+  open?: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
   initialMode: CreateMode;
   data?: Record<string, unknown> | null;
 }) {
@@ -49,23 +58,95 @@ export function CreateIssueDialog({
   if (anchorCommentId) {
     return (
       <SourceContextCreateIssueDialog
+        open={open}
         onClose={onClose}
+        onOpenChangeComplete={onOpenChangeComplete}
         initialMode={initialMode}
         data={data}
         anchorCommentId={anchorCommentId}
       />
     );
   }
-  return <CreateIssueDialogBody onClose={onClose} initialMode={initialMode} data={data} />;
+  if (data?.isolated_draft === true) {
+    return (
+      <IsolatedDraftCreateIssueDialog
+        open={open}
+        onClose={onClose}
+        onOpenChangeComplete={onOpenChangeComplete}
+        initialMode={initialMode}
+        data={data}
+      />
+    );
+  }
+  return (
+    <CreateIssueDialogBody
+      open={open}
+      onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
+      initialMode={initialMode}
+      data={data}
+    />
+  );
+}
+
+function IsolatedDraftCreateIssueDialog({
+  open,
+  onClose,
+  onOpenChangeComplete,
+  initialMode,
+  data,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  initialMode: CreateMode;
+  data?: Record<string, unknown> | null;
+}) {
+  const [draftReady, setDraftReady] = useState(false);
+
+  useLayoutEffect(() => {
+    const store = useIssueDraftStore.getState();
+    store.beginIsolatedDraft();
+    const initialTitle =
+      typeof data?.initial_title === "string" ? data.initial_title : undefined;
+    const initialDescription =
+      typeof data?.initial_description === "string" ? data.initial_description : undefined;
+    if (initialTitle !== undefined || initialDescription !== undefined) {
+      store.setManual({
+        ...(initialTitle !== undefined ? { title: initialTitle } : {}),
+        ...(initialDescription !== undefined ? { description: initialDescription } : {}),
+      });
+    }
+    setDraftReady(true);
+    return () => useIssueDraftStore.getState().endIsolatedDraft();
+    // Intentionally run once per dialog mount to isolate this session's draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!draftReady) return null;
+
+  return (
+    <CreateIssueDialogBody
+      open={open}
+      onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
+      initialMode={initialMode}
+      data={data}
+    />
+  );
 }
 
 function SourceContextCreateIssueDialog({
+  open,
   onClose,
+  onOpenChangeComplete,
   initialMode,
   data,
   anchorCommentId,
 }: {
+  open: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
   initialMode: CreateMode;
   data?: Record<string, unknown> | null;
   anchorCommentId: string;
@@ -85,7 +166,9 @@ function SourceContextCreateIssueDialog({
 
   return (
     <CreateIssueDialogBody
+      open={open}
       onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
       initialMode={initialMode}
       data={data}
       sourceContextExpanded={sourceContextExpanded}
@@ -106,26 +189,35 @@ function SourceContextCreateIssueDialog({
 }
 
 function CreateIssueDialogBody({
+  open,
   onClose,
+  onOpenChangeComplete,
   initialMode,
   data,
   sourceContextData,
   sourceContextExpanded = false,
 }: {
+  open: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
   initialMode: CreateMode;
   data?: Record<string, unknown> | null;
   sourceContextData?: Record<string, unknown>;
   sourceContextExpanded?: boolean;
 }) {
+  const prefersReducedMotion = useReducedMotion();
   const setLastMode = useCreateModeStore((s) => s.setLastMode);
   const [mode, setMode] = useState<CreateMode>(initialMode);
+  const [modeSwitchCount, setModeSwitchCount] = useState(0);
   const [manualOpened, setManualOpened] = useState(initialMode === "manual");
   const [panelData, setPanelData] = useState(data ?? null);
-  const [isExpanded, setIsExpanded] = useState(false);
+  // Remembered across opens: the dialog reopens at the size it was left at.
+  const isExpanded = useCreateModeStore((s) => s.expanded);
+  const setIsExpanded = useCreateModeStore((s) => s.setExpanded);
   const effectiveData = {
     ...(panelData ?? {}),
     ...sourceContextData,
+    ...(typeof data?.on_created === "function" ? { on_created: data.on_created } : {}),
   };
 
   const switchTo = (next: CreateMode) => (carry?: Record<string, unknown> | null) => {
@@ -142,6 +234,7 @@ function CreateIssueDialogBody({
       assignee_id: data.assignee_id,
     } : carry ?? null);
     if (next === "manual") setManualOpened(true);
+    setModeSwitchCount((count) => count + 1);
     setMode(next);
   };
 
@@ -150,15 +243,15 @@ function CreateIssueDialogBody({
       ? cn(
           "p-0 gap-0 flex flex-col overflow-hidden",
           "!top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2",
-          // Smooth size transition when switching modes — the manual mode
-          // uses the same easing.
-          "!transition-all !duration-300 !ease-out",
+          // Geometry-only transition so DialogContent's enter/exit animation
+          // keeps its own duration & easing without being overridden.
+          "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
           // Phone gutter. The widths below are `!important` so they beat
           // DialogContent's own sizing — which also made them beat its
           // `max-w-[calc(100%-2rem)]` safety margin, leaving the card flush
           // against both screen edges on a 430px viewport (MUL-6236). Restore
           // the margin here and let the `sm:` widths take over above 640px.
-          "!w-full !max-w-[calc(100vw-1.5rem)]",
+          "!w-full !max-w-[calc(100%-1.5rem)]",
           // Source-context create needs numeric collapsed/expanded endpoints
           // so its preview transition can interpolate the height. Ordinary
           // quick create has no expanding preview and keeps its original
@@ -169,37 +262,51 @@ function CreateIssueDialogBody({
               ? sourceContextExpanded
                 ? "!h-5/6 sm:!max-w-2xl"
                 : "!h-96 sm:!max-w-xl"
-              : "!max-h-[80dvh] sm:!max-w-xl",
+              : "!max-h-[80%] sm:!max-w-xl",
         )
       : cn(
           manualDialogContentClass(isExpanded),
           sourceContextExpanded && "!h-5/6",
         );
 
+  const finalFocus = useDialogReturnFocus(open);
+
   return (
-    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => { if (!v) onClose(); }}
+      onOpenChangeComplete={onOpenChangeComplete}
+    >
       <DialogContent
-        finalFocus={false}
+        finalFocus={finalFocus}
         showCloseButton={false}
         className={className}
       >
-        {mode === "agent" ? (
-          <AgentCreatePanel
-            onClose={onClose}
-            onSwitchMode={switchTo("manual")}
-            data={effectiveData}
-            isExpanded={isExpanded}
-            setIsExpanded={setIsExpanded}
-          />
-        ) : (
-          <ManualCreatePanel
-            onClose={onClose}
-            onSwitchMode={switchTo("agent")}
-            data={effectiveData}
-            isExpanded={isExpanded}
-            setIsExpanded={setIsExpanded}
-          />
-        )}
+        <motion.div
+          key={mode}
+          initial={modeSwitchCount > 0 && !prefersReducedMotion ? { opacity: 0 } : false}
+          animate={{ opacity: 1 }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.13, ease: UI_EASE_OUT }}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {mode === "agent" ? (
+            <AgentCreatePanel
+              onClose={onClose}
+              onSwitchMode={switchTo("manual")}
+              data={effectiveData}
+              isExpanded={isExpanded}
+              setIsExpanded={setIsExpanded}
+            />
+          ) : (
+            <ManualCreatePanel
+              onClose={onClose}
+              onSwitchMode={switchTo("agent")}
+              data={effectiveData}
+              isExpanded={isExpanded}
+              setIsExpanded={setIsExpanded}
+            />
+          )}
+        </motion.div>
       </DialogContent>
     </Dialog>
   );

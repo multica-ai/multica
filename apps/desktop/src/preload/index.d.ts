@@ -4,18 +4,25 @@ import type { NavigationGesture } from "../shared/navigation-gestures";
 import type { ContextMenuCommand, ContextMenuRequest } from "../shared/context-menu";
 import type { RendererRouteContextInput } from "../shared/renderer-route-context";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
+import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
+import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
   IssueWindowRequest,
 } from "../shared/issue-window";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
+  UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
 import type {
   DaemonStatus,
   DaemonPrefs,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResult,
+  StorageFetchResult,
 } from "../shared/daemon-types";
 import type { TabSelectionShortcutKey } from "../shared/main-renderer-messages";
 import type {
@@ -27,6 +34,19 @@ import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
+import type { AppMenuCommand } from "../shared/app-menu";
+import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
+import type { ThemeMode } from "../shared/window-chrome";
+import type {
+  VoiceHistoryAudio,
+  VoiceHistoryEntry,
+  VoiceHistorySaveRequest,
+  VoiceHistoryUpdate,
+  VoiceModelRequest,
+  VoiceModelsSnapshot,
+  VoiceTranscribeRequest,
+  VoiceTranscribeResult,
+} from "../shared/voice";
 
 interface DesktopAPI {
   /** App version + normalized OS, captured synchronously at preload time. */
@@ -36,6 +56,8 @@ interface DesktopAPI {
   };
   /** OS-preferred locale (BCP 47) injected by main via additionalArguments. */
   systemLocale: string;
+  /** Report the resolved in-app locale to main for native dialogs and daemon errors. */
+  setLocale?: (locale: string) => void;
   /** Subscribe to OS language changes detected after boot. Returns an unsubscribe function. */
   onSystemLocaleChanged: (callback: (locale: string) => void) => () => void;
   /** Validated runtime endpoint config, or a blocking config error. */
@@ -53,12 +75,25 @@ interface DesktopAPI {
   reportAuthSession: (userId: string | null) => void;
   /** Listen for auth token delivered via deep link. Returns an unsubscribe function. */
   onAuthToken: (callback: (token: string) => void) => () => void;
+  /** Listen for auth deep links main refused (expired, from an older server,
+   *  or from another sign-in attempt). Returns an unsubscribe function. */
+  onAuthCallbackRejected: (
+    callback: (reason: DesktopAuthCallbackRejection) => void,
+  ) => () => void;
   /** Listen for invitation IDs delivered via deep link. Returns an unsubscribe function. */
   onInviteOpen: (callback: (invitationId: string) => void) => () => void;
   /** Listen for issue links from the web once authentication is ready. */
   onIssueOpen: (callback: (url: string) => void) => () => void;
+  /** Listen for Connect App OAuth callbacks delivered via deep link. */
+  onAppConnectCallback?: (
+    callback: (payload: AppConnectDeepLink) => void,
+  ) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
+  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
+  startBrowserLogin: () => Promise<
+    { ok: true } | { ok: false; reason: "no_runtime_config" }
+  >;
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;
@@ -75,6 +110,12 @@ interface DesktopAPI {
   }) => void;
   getWindowForeground: () => Promise<boolean>;
   onWindowForegroundChanged: (callback: (foreground: boolean) => void) => () => void;
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen?: () => boolean;
+  /** Subscribe to native fullscreen enter/leave events for this window. */
+  onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
+  /** Sync the active theme mode ("light" | "dark" | "system") to main. */
+  setThemeMode?: (mode: ThemeMode) => void;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */
@@ -131,6 +172,35 @@ interface DesktopAPI {
   openThemeFolder: (name?: string) => Promise<{ ok: boolean; error?: string }>;
   /** Create a theme folder from files; never replaces an existing one. */
   writeThemeFolder: (name: string, files: ThemeFolderFile[]) => Promise<ThemeFolderWriteResult>;
+  /** On-device voice input: speech models and transcription in main. */
+  voice: {
+    listModels: () => Promise<VoiceModelsSnapshot>;
+    /** Called on every model status or download-progress change. Returns an unsubscribe function. */
+    onModelsChanged: (callback: (snapshot: VoiceModelsSnapshot) => void) => () => void;
+    /** Start a download; progress arrives through onModelsChanged. */
+    downloadModel: (id: string) => Promise<void>;
+    cancelDownload: (id: string) => Promise<void>;
+    deleteModel: (id: string) => Promise<void>;
+    /** Load the model while the user is still speaking. */
+    prepare: (request: VoiceModelRequest) => void;
+    transcribe: (request: VoiceTranscribeRequest) => Promise<VoiceTranscribeResult>;
+    /** Recordings and their transcripts, kept on this device. */
+    history: {
+      /** Newest first. */
+      list: () => Promise<VoiceHistoryEntry[]>;
+      /** Called after any change. Returns an unsubscribe function. */
+      onChanged: (callback: () => void) => () => void;
+      /** Null when the request is invalid. */
+      save: (request: VoiceHistorySaveRequest) => Promise<VoiceHistoryEntry | null>;
+      update: (id: string, patch: VoiceHistoryUpdate) => Promise<void>;
+      audio: (id: string) => Promise<VoiceHistoryAudio | null>;
+      remove: (id: string) => Promise<void>;
+      /** Remember how many days to keep (0 keeps none, null forever) and drop older entries now. */
+      setRetention: (keepDays: number | null) => Promise<void>;
+      /** Delete every entry, including one still being transcribed. */
+      clear: () => Promise<void>;
+    };
+  };
   /** Listen for Cmd/Ctrl+W tab-close requests from the main process.
    *  Returns an unsubscribe function. */
   onCloseActiveTab: (callback: () => void) => () => void;
@@ -167,6 +237,14 @@ interface DesktopAPI {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. Returns an
    *  unsubscribe function. */
   onNewWindowShortcut: (callback: () => void) => () => void;
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand?: (callback: (command: AppMenuCommand) => void) => () => void;
+  /** Report live local-daemon tasks for this window's workspace to the system tray. */
+  reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
+  /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
+  getDevToolbarVisible: () => boolean;
+  /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */
+  onDevToolbarVisibleChange: (callback: (visible: boolean) => void) => () => void;
 }
 
 type DaemonReauthResult =
@@ -204,9 +282,17 @@ interface DaemonAPI {
   stopLogStream: () => void;
   onLogLine: (callback: (line: string) => void) => () => void;
   openLogFile: () => Promise<{ success: boolean; error?: string }>;
+  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }) => Promise<StorageFetchResult>;
+  cleanStorage: (req: StorageCleanRequest) => Promise<StorageCleanResult>;
+  revealStoragePath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 interface UpdaterAPI {
+  getDownloadState: () => Promise<UpdaterDownloadState>;
+  getPromptState: () => Promise<UpdatePromptState>;
+  onPromptState: (callback: (state: UpdatePromptState) => void) => () => void;
+  dismissPrompt: (version: string) => Promise<void>;
+  onDownloadState: (callback: (state: UpdaterDownloadState) => void) => () => void;
   onUpdateAvailable: (callback: (info: { version: string; releaseNotes?: string }) => void) => () => void;
   onDownloadProgress: (callback: (progress: { percent: number }) => void) => () => void;
   onUpdateDownloaded: (

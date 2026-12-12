@@ -29,7 +29,7 @@ func init() {
 
 func (p forgejoProvider) Kind() Kind { return p.kind }
 
-func (p forgejoProvider) EventKind(h http.Header) EventKind {
+func (p forgejoProvider) EventKind(h http.Header, _ []byte) EventKind {
 	event := h.Get("X-Gitea-Event")
 	if event == "" {
 		event = h.Get("X-GitHub-Event") // Gitea mirrors this header too
@@ -168,11 +168,12 @@ func (p forgejoProvider) ParseCIStatus(body []byte) (CIStatusEvent, error) {
 }
 
 // normalizeForgejoState maps Forgejo/Gitea commit-status states onto the shared
-// passed/failed/pending vocabulary. "warning" is treated as a pass (it does not
-// block), mirroring how GitHub's neutral/skipped count as passed.
+// passed/failed/pending vocabulary. "warning" and "skipped" (an Actions job
+// skipped by its `if:`) are treated as passes because they do not block,
+// mirroring how GitHub's neutral/skipped and GitLab's skipped count as passed.
 func normalizeForgejoState(s string) string {
 	switch s {
-	case "success", "warning":
+	case "success", "warning", "skipped":
 		return "passed"
 	case "failure", "error":
 		return "failed"

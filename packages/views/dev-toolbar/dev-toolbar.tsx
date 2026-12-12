@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 import { useAuthStore } from "@multica/core/auth";
 import { paths } from "@multica/core/paths";
+import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 import {
   getCurrentSlug,
   getCurrentWsId,
@@ -27,6 +28,7 @@ import {
   requestFailed,
   type MetricTone,
 } from "./metrics";
+import { DevActions } from "./actions-panel";
 import {
   ErrorsPanel,
   LongTaskPanel,
@@ -143,10 +145,14 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
   const failed = recording.requests.filter(requestFailed).length;
   const errors = recording.errors.length;
   const queries = queryClient.getQueryCache().getAll();
-  const fetching = queries.filter((q) => q.state.fetchStatus === "fetching").length;
+  // Subscribes to the cache, so the counter does not wait for the next clock tick.
+  const fetching = useIsFetching();
   const online = runtimes?.filter((r) => r.status === "online").length ?? 0;
   const running = activeTasks(tasks ?? []).filter((t) => t.status === "running").length;
-  const openIssue = slug ? (issueId: string) => onNavigate(paths.workspace(slug).issueDetail(issueId)) : null;
+  const openIssue =
+    slug && wsId
+      ? (issueId: string) => onNavigate(paths.workspace(slug).issueDetail(cachedIssueRouteRef(queryClient, wsId, issueId)))
+      : null;
 
   const syncDot = (
     <span className={cn("size-1.5 shrink-0 rounded-full", SYNC_DOT_CLASS[sync])} />
@@ -159,7 +165,7 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
         data-testid="dev-toolbar-restore"
         onClick={() => setMinimized(false)}
         aria-label="Show dev toolbar"
-        className="fixed bottom-0 left-1/2 z-[100] flex h-4 -translate-x-1/2 items-center gap-1 rounded-t-md border border-b-0 border-border bg-background px-2 font-mono text-micro text-muted-foreground hover:text-foreground"
+        className="fixed bottom-0 left-1/2 z-devtools flex h-4 -translate-x-1/2 items-center gap-1 rounded-t-md border border-b-0 border-border bg-background px-2 font-mono text-micro text-muted-foreground hover:text-foreground"
       >
         {syncDot}
         <span>{build}</span>
@@ -173,7 +179,7 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
     <div
       data-testid="dev-toolbar"
       style={{ height: BAR_HEIGHT_PX }}
-      className="fixed inset-x-0 bottom-0 z-[100] flex items-center gap-3 border-t border-border bg-background pl-2 pr-0.5 font-mono text-micro text-muted-foreground select-none"
+      className="fixed inset-x-0 bottom-0 z-devtools flex items-center gap-3 border-t border-border bg-background pl-2 pr-0.5 font-mono text-micro text-muted-foreground select-none"
     >
       <style>{RESERVE_BAR_SPACE_CSS}</style>
       <div className="flex min-w-0 items-center gap-3">
@@ -220,7 +226,19 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
           label="Cache"
           value={String(queries.length)}
           wide
-          extra={fetching > 0 && <span className="text-brand">{`· ${fetching}↻`}</span>}
+          extra={
+            // Fetches start and settle many times a second; a slot that came and
+            // went would resize the chip and shift the whole bar each time.
+            <span
+              data-testid="dev-toolbar-cache-fetching"
+              className={cn(
+                "inline-block min-w-[3ch] tabular-nums",
+                fetching > 0 ? "text-brand" : "text-faint-foreground",
+              )}
+            >
+              {`↻${fetching}`}
+            </span>
+          }
         >
           <CachePanel now={now} />
         </Metric>
@@ -252,6 +270,7 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
         <Metric label="Errors" value={String(errors)} tone={errors > 0 ? "bad" : "normal"}>
           <ErrorsPanel recording={recording} />
         </Metric>
+        <DevActions wsId={wsId} />
         <button
           type="button"
           onClick={() => setMinimized(true)}

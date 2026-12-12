@@ -3,20 +3,21 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
-// Cloud billing endpoints proxy to the same multica-cloud HTTP service
-// that backs cloud-runtime (Fleet and Billing share `:8080` per the
-// upstream README). All paths here forward verbatim to /api/v1/billing/*
-// on the cloud side, mirroring the cloud-runtime handler shape:
+// Cloud billing endpoints proxy to multica-cloud's shared `:8080` listener
+// through proxyCloud (cloud_proxy.go). All paths here forward verbatim to
+// /api/v1/billing/* on the cloud side:
 //
 //   - Owner-credit endpoints sit under /api/cloud-billing/* in our router.
 //     Workspace subscription endpoints sit under /api/cloud-subscriptions/*
@@ -30,7 +31,7 @@ import (
 //     upstream contract is explicit about this:
 //     "webhook 使用原始请求体进行签名校验，不要在反向代理里改写 body."
 //
-// Owner-credit paths share `proxyCloudRuntime`. Workspace subscriptions use a
+// Owner-credit paths share `proxyCloud`. Workspace subscriptions use a
 // small stricter wrapper to inject workspace_id and allowlist Idempotency-Key;
 // the webhook remains the only raw-body forwarder.
 
@@ -49,19 +50,51 @@ const stripeSignatureHeader = "Stripe-Signature"
 const idempotencyKeyHeader = "Idempotency-Key"
 const maxCloudSubscriptionIdempotencyKeyLength = 255
 const maxCloudSubscriptionSeatPurchaseIdempotencyKeyLength = 200
+const maxCloudSubscriptionPlanChangeIdempotencyKeyLength = 200
+
+// isCloudSubscriptionPaidPlan reports whether plan names a plan a workspace can
+// check out or switch to. Free is never purchased: it is what a workspace falls
+// back to without an active subscription.
+func isCloudSubscriptionPaidPlan(plan string) bool {
+	return plan == "pro" || plan == "business"
+}
 
 type cloudSubscriptionCheckoutRequest struct {
+	Plan           string `json:"plan"`
 	Interval       string `json:"interval"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	// AdditionalSeats buys seats beyond the current members and pending
+	// invitations, so an invitation the Free member limit held back fits
+	// right after checkout (MUL-9488).
+	AdditionalSeats int `json:"additional_seats,omitempty"`
 }
+
+// maxCheckoutAdditionalSeats bounds the extra seats one checkout may add. The
+// invite dialog sends one invitation at a time; Cloud enforces its own total.
+const maxCheckoutAdditionalSeats = 100
 
 // This is an intentional allowlist: additive cloud fields are not forwarded
 // until the main repository explicitly reviews and adds them here.
 type cloudSubscriptionCheckoutUpstreamRequest struct {
-	WorkspaceID    string `json:"workspace_id"`
-	Interval       string `json:"interval"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
-	CustomerEmail  string `json:"customer_email,omitempty"`
+	WorkspaceID     string `json:"workspace_id"`
+	Plan            string `json:"plan"`
+	Interval        string `json:"interval"`
+	IdempotencyKey  string `json:"idempotency_key,omitempty"`
+	CustomerEmail   string `json:"customer_email,omitempty"`
+	AdditionalSeats int    `json:"additional_seats,omitempty"`
+}
+
+type cloudSubscriptionPlanChangePreviewRequest struct {
+	Plan string `json:"plan"`
+}
+
+type cloudSubscriptionPlanChangeRequest struct {
+	Plan                        string    `json:"plan"`
+	ExpectedSubscriptionVersion int64     `json:"expected_subscription_version"`
+	QuotedAt                    time.Time `json:"quoted_at"`
+	AcceptedProrationAmount     int64     `json:"accepted_proration_amount"`
+	Currency                    string    `json:"currency"`
+	IdempotencyKey              string    `json:"idempotency_key,omitempty"`
 }
 
 type cloudSubscriptionSeatPurchasePreviewRequest struct {
@@ -83,7 +116,7 @@ type cloudSubscriptionSeatPurchaseRequest struct {
 // before every billing mutation.
 func (h *Handler) requireCloudSubscriptionWorkspace(w http.ResponseWriter, r *http.Request, roles ...string) (string, string, bool) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return "", "", false
 	}
 	if !featureflags.BillingWorkspaceSubscriptionsEnabled(r.Context(), h.FeatureFlags) {
@@ -114,24 +147,24 @@ func (h *Handler) requireCloudSubscriptionWorkspace(w http.ResponseWriter, r *ht
 }
 
 func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) {
-	if h.CloudRuntime == nil || !h.CloudRuntime.Enabled() {
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
+	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return
 	}
-	resp, err := h.CloudRuntime.Do(r.Context(), cloudruntime.Request{
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
 		Path:      path,
 		Body:      body,
 		UserID:    userID,
-		RequestID: cloudRuntimeRequestID(r),
+		RequestID: cloudRequestID(r),
 		Op:        "billing",
 		Headers:   headers,
 	})
 	if err != nil {
-		writeCloudRuntimeError(w, r, err)
+		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudRuntimeResponse(w, resp)
+	writeCloudUserResponse(w, r, resp)
 }
 
 func cloudSubscriptionIdempotencyHeaders(r *http.Request) http.Header {
@@ -177,7 +210,7 @@ func (h *Handler) GetCloudWorkspaceSubscriptionSummary(w http.ResponseWriter, r 
 // GetCloudWorkspaceSubscriptionPrices forwards cloud's validated per-seat price
 // read so the client never hardcodes an amount that Stripe can change.
 //
-// Member-readable: seeing what Pro costs is not a privileged action, and cloud
+// Member-readable: seeing what a plan costs is not a privileged action, and cloud
 // scopes the read to a workspace this caller belongs to. Cloud returns only
 // currency, minor-unit amount and interval — Price and Product IDs stay server
 // side — and answers 503 when a configured Price cannot be validated, which the
@@ -199,7 +232,7 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -208,8 +241,16 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if !isCloudSubscriptionPaidPlan(in.Plan) {
+		writeError(w, http.StatusBadRequest, "plan must be pro or business")
+		return
+	}
 	if in.Interval != "month" && in.Interval != "year" {
 		writeError(w, http.StatusBadRequest, "interval must be month or year")
+		return
+	}
+	if in.AdditionalSeats < 0 || in.AdditionalSeats > maxCheckoutAdditionalSeats {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("additional_seats must be between 0 and %d", maxCheckoutAdditionalSeats))
 		return
 	}
 	idempotencyKey, ok := requireCloudSubscriptionIdempotencyKey(w, r, in.IdempotencyKey)
@@ -231,10 +272,12 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		return
 	}
 	upstreamBody, err := json.Marshal(cloudSubscriptionCheckoutUpstreamRequest{
-		WorkspaceID:    workspaceID,
-		Interval:       in.Interval,
-		IdempotencyKey: idempotencyKey,
-		CustomerEmail:  customerEmail,
+		WorkspaceID:     workspaceID,
+		Plan:            in.Plan,
+		Interval:        in.Interval,
+		IdempotencyKey:  idempotencyKey,
+		CustomerEmail:   customerEmail,
+		AdditionalSeats: in.AdditionalSeats,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build subscription request")
@@ -254,6 +297,19 @@ func (h *Handler) ReconcileCloudWorkspaceSubscriptionSeats(w http.ResponseWriter
 	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/seats/reconcile", userID, nil, nil)
 }
 
+// StartCloudWorkspaceSubscriptionTrial starts the Business trial of a
+// workspace created before automatic trials launched, from the launch popup or
+// the Billing page. Nothing is sent: Cloud decides whether the workspace may
+// start one (once, never after paying) and answers with the summary, or 409
+// trial_unavailable.
+func (h *Handler) StartCloudWorkspaceSubscriptionTrial(w http.ResponseWriter, r *http.Request) {
+	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
+	if !ok {
+		return
+	}
+	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil)
+}
+
 // PreviewCloudWorkspaceSubscriptionSeatPurchase accepts only an additive seat
 // count. Cloud reads the authoritative current quantity and returns Stripe's
 // estimated proration plus the next full recurring invoice.
@@ -262,7 +318,7 @@ func (h *Handler) PreviewCloudWorkspaceSubscriptionSeatPurchase(w http.ResponseW
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -292,7 +348,7 @@ func (h *Handler) PurchaseCloudWorkspaceSubscriptionSeats(w http.ResponseWriter,
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -326,6 +382,79 @@ func (h *Handler) PurchaseCloudWorkspaceSubscriptionSeats(w http.ResponseWriter,
 		http.Header{idempotencyKeyHeader: []string{key}})
 }
 
+// PreviewCloudWorkspaceSubscriptionPlanChange accepts only the target plan.
+// Cloud reads the current plan, interval and seats itself and returns Stripe's
+// proration for switching the subscription to the target plan's Price.
+func (h *Handler) PreviewCloudWorkspaceSubscriptionPlanChange(w http.ResponseWriter, r *http.Request) {
+	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
+	if !ok {
+		return
+	}
+	body, ok := readCloudJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var in cloudSubscriptionPlanChangePreviewRequest
+	if err := json.Unmarshal(body, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !isCloudSubscriptionPaidPlan(in.Plan) {
+		writeError(w, http.StatusBadRequest, "plan must be pro or business")
+		return
+	}
+	upstreamBody, err := json.Marshal(in)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to build plan change preview")
+		return
+	}
+	h.proxyCloudSubscription(w, r, http.MethodPost,
+		"/api/v1/subscriptions/"+workspaceID+"/plan-changes/preview", userID, upstreamBody, nil)
+}
+
+// ChangeCloudWorkspaceSubscriptionPlan forwards a user-confirmed plan change
+// quote. A downgrade's proration is a credit, so the accepted amount may be
+// negative. Cloud repeats the quote and owns concurrency, idempotency, and the
+// Stripe write.
+func (h *Handler) ChangeCloudWorkspaceSubscriptionPlan(w http.ResponseWriter, r *http.Request) {
+	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
+	if !ok {
+		return
+	}
+	body, ok := readCloudJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var in cloudSubscriptionPlanChangeRequest
+	if err := json.Unmarshal(body, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !isCloudSubscriptionPaidPlan(in.Plan) || in.ExpectedSubscriptionVersion < 1 ||
+		in.QuotedAt.IsZero() || !isASCIICurrency(in.Currency) {
+		writeError(w, http.StatusBadRequest, "invalid plan change confirmation")
+		return
+	}
+	key, ok := requireCloudSubscriptionIdempotencyKey(w, r, in.IdempotencyKey)
+	if !ok {
+		return
+	}
+	if len(key) > maxCloudSubscriptionPlanChangeIdempotencyKeyLength {
+		writeError(w, http.StatusBadRequest, "plan change idempotency key must be at most 200 bytes")
+		return
+	}
+	in.Currency = strings.ToLower(in.Currency)
+	in.IdempotencyKey = key
+	upstreamBody, err := json.Marshal(in)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to build plan change request")
+		return
+	}
+	h.proxyCloudSubscription(w, r, http.MethodPost,
+		"/api/v1/subscriptions/"+workspaceID+"/plan-changes", userID, upstreamBody,
+		http.Header{idempotencyKeyHeader: []string{key}})
+}
+
 func isASCIICurrency(value string) bool {
 	if len(value) != 3 {
 		return false
@@ -354,7 +483,7 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionPortal(w http.ResponseWriter, 
 // Returns the caller's wallet balance. Cloud reads `X-User-ID`; we
 // stamp it from the authenticated context.
 func (h *Handler) GetCloudBillingBalance(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/balance", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/balance", cloudProxyOptions{
 		withUserID: true,
 	})
 }
@@ -364,7 +493,7 @@ func (h *Handler) GetCloudBillingBalance(w http.ResponseWriter, r *http.Request)
 // The upstream supports `page` / `page_size`; we forward the query
 // string unchanged.
 func (h *Handler) ListCloudBillingTransactions(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/transactions", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/transactions", cloudProxyOptions{
 		withUserID: true,
 		withQuery:  true,
 	})
@@ -375,7 +504,7 @@ func (h *Handler) ListCloudBillingTransactions(w http.ResponseWriter, r *http.Re
 // Returns paginated topup / bonus batches for the owner; same query
 // shape as transactions.
 func (h *Handler) ListCloudBillingBatches(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/batches", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/batches", cloudProxyOptions{
 		withUserID: true,
 		withQuery:  true,
 	})
@@ -383,7 +512,7 @@ func (h *Handler) ListCloudBillingBatches(w http.ResponseWriter, r *http.Request
 
 // ListCloudBillingTopups forwards GET /api/v1/billing/topups.
 func (h *Handler) ListCloudBillingTopups(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/topups", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/topups", cloudProxyOptions{
 		withUserID: true,
 		withQuery:  true,
 	})
@@ -397,7 +526,7 @@ func (h *Handler) ListCloudBillingTopups(w http.ResponseWriter, r *http.Request)
 // header so cloud can audit who's listing tiers — and so the contract
 // stays uniform if pricing later differentiates per-customer.
 func (h *Handler) ListCloudBillingPriceTiers(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/price-tiers", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/price-tiers", cloudProxyOptions{
 		withUserID: true,
 	})
 }
@@ -405,10 +534,10 @@ func (h *Handler) ListCloudBillingPriceTiers(w http.ResponseWriter, r *http.Requ
 // CreateCloudBillingCheckoutSession forwards POST /api/v1/billing/checkout-sessions.
 //
 // Body shape (per upstream): `{tier_id, customer_email?}`. We don't
-// care about its contents — proxyCloudRuntime validates only that
+// care about its contents — proxyCloud validates only that
 // it's syntactically JSON and forwards the bytes.
 func (h *Handler) CreateCloudBillingCheckoutSession(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodPost, "/api/v1/billing/checkout-sessions", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodPost, "/api/v1/billing/checkout-sessions", cloudProxyOptions{
 		withUserID: true,
 		withBody:   true,
 	})
@@ -436,7 +565,7 @@ func (h *Handler) GetCloudBillingCheckoutSession(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "invalid session_id")
 		return
 	}
-	h.proxyCloudRuntime(w, r, http.MethodGet, "/api/v1/billing/checkout-sessions/"+sessionID, cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodGet, "/api/v1/billing/checkout-sessions/"+sessionID, cloudProxyOptions{
 		withUserID: true,
 	})
 }
@@ -468,20 +597,20 @@ func isValidStripeSessionID(s string) bool {
 // CreateCloudBillingPortalSession forwards POST /api/v1/billing/portal-sessions.
 //
 // Body shape is upstream-defined; can be empty. We treat it as
-// optional JSON: cloud_runtime helper rejects empty bodies on
+// optional JSON: proxyCloud rejects empty bodies on
 // withBody=true, so for portal-sessions we explicitly do NOT mark
 // withBody and also send no body upstream. If the upstream contract
 // later requires a body, switch this to withBody and let cloud
 // validate.
 func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http.Request) {
-	h.proxyCloudRuntime(w, r, http.MethodPost, "/api/v1/billing/portal-sessions", cloudRuntimeProxyOptions{
+	h.proxyCloud(w, r, http.MethodPost, "/api/v1/billing/portal-sessions", cloudProxyOptions{
 		withUserID: true,
 	})
 }
 
 // HandleCloudBillingStripeWebhook is the public ingress for Stripe
 // webhook deliveries. Three things are critical here and are *not*
-// shared with the standard proxyCloudRuntime path:
+// shared with the standard proxyCloud path:
 //
 //  1. NO authentication. Stripe POSTs from its own infrastructure;
 //     we don't have a user context and don't try to invent one.
@@ -503,12 +632,16 @@ func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http
 //
 // Two pre-checks happen BEFORE we read the body:
 //
-//   - Per-IP rate limit (mirrors HandleAutopilotWebhook). The
-//     endpoint is public; without rate limiting an attacker spraying
-//     bogus payloads forces an upstream round-trip per request and
-//     burns the cloud's webhook handling budget. A spray of bad
-//     signatures still counts toward this limit, so the fast-path
-//     429 stops the bleed.
+//   - Per-IP rate limits (mirrors HandleAutopilotWebhook). Every
+//     request consumes the high absolute ceiling. The low per-IP
+//     limiter only tracks bad-credential debt: a request is charged
+//     to it when the signature header is missing or the upstream
+//     rejects the signature (401), and the pre-check here never
+//     consumes it. Real Stripe deliveries share a handful of egress
+//     IPs — or, without MULTICA_TRUSTED_PROXIES, the load balancer's
+//     single IP — so charging every delivery would throttle real
+//     payments after a few checkouts a minute, while a spray of bad
+//     signatures still trips the fast-path 429.
 //
 //   - Mandatory `Stripe-Signature` header. Real Stripe deliveries
 //     always include it; absence ≡ not from Stripe. Returning 401
@@ -518,22 +651,27 @@ func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http
 //     missing-signature with 401 — so it does not change Stripe's
 //     own delivery dashboard view.
 func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http.Request) {
-	if h.CloudRuntime == nil || !h.CloudRuntime.Enabled() {
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
+	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return
 	}
 
-	// Per-IP rate limit BEFORE reading the body or hitting upstream.
-	// We deliberately reuse the same limiter as the autopilot
-	// webhook: both are public unauthenticated ingress with the same
-	// abuse profile, and budgeting them together gives a single knob
-	// to tune.
-	if h.WebhookIPRateLimiter != nil {
-		if ip := h.clientIPForRateLimit(r); ip != "" {
-			if !h.WebhookIPRateLimiter.Allow(r.Context(), ip) {
-				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
-				return
-			}
+	// Per-IP rate limits BEFORE reading the body or hitting upstream.
+	// We deliberately reuse the autopilot webhook's limiters: both are
+	// public unauthenticated ingress with the same abuse profile, and
+	// budgeting them together gives a single knob to tune.
+	ip := h.clientIPForRateLimit(r)
+	if ip != "" && h.WebhookAbsoluteIPRateLimiter != nil && !h.WebhookAbsoluteIPRateLimiter.Allow(r.Context(), ip) {
+		writeWebhookRateLimit(w, r, h.WebhookAbsoluteIPRateLimiter, ip, "absolute_ip", h.Metrics)
+		return
+	}
+	if ip != "" && h.WebhookIPRateLimiter != nil && !slidingWindowLimiterCheck(r.Context(), h.WebhookIPRateLimiter, ip) {
+		writeWebhookRateLimit(w, r, h.WebhookIPRateLimiter, ip, "bad_credential_ip", h.Metrics)
+		return
+	}
+	chargeBadCredential := func() {
+		if ip != "" && h.WebhookIPRateLimiter != nil {
+			h.WebhookIPRateLimiter.Allow(r.Context(), ip)
 		}
 	}
 
@@ -543,6 +681,7 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 	// presence rather than Get, so a header explicitly set to "" still
 	// counts as missing (matches the upstream's interpretation).
 	if len(r.Header.Values(stripeSignatureHeader)) == 0 {
+		chargeBadCredential()
 		writeError(w, http.StatusUnauthorized, "missing Stripe-Signature header")
 		return
 	}
@@ -569,13 +708,13 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 
 	// Forward Stripe-Signature verbatim, plus Stripe's original
 	// Content-Type (so the upstream sees the exact same header set
-	// it would if Stripe were calling it directly). cloudruntime's
+	// it would if Stripe were calling it directly). The cloud client's
 	// default Content-Type would override `application/json;
 	// charset=utf-8` to plain `application/json`; signature
 	// verification doesn't care (HMAC is over the body), but
 	// preserving the exact header is cheap and removes a debug-time
 	// "why does this header look different?" surprise. Caller-
-	// supplied Headers in cloudruntime.Request override defaults, so
+	// supplied Headers in cloudclient.Request override defaults, so
 	// putting Content-Type here is enough.
 	headers := http.Header{}
 	if sigs := r.Header.Values(stripeSignatureHeader); len(sigs) > 0 {
@@ -585,20 +724,24 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		headers["Content-Type"] = cts
 	}
 
-	resp, err := h.CloudRuntime.Do(r.Context(), cloudruntime.Request{
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    http.MethodPost,
 		Path:      "/api/v1/webhooks/stripe",
 		Body:      body,
 		Headers:   headers,
-		RequestID: cloudRuntimeRequestID(r),
+		RequestID: cloudRequestID(r),
 		Op:        "billing",
 		// Intentionally no UserID — webhook is unauthenticated by
 		// design; injecting an empty header would still be harmless,
 		// but staying explicit makes the contract obvious to readers.
 	})
 	if err != nil {
-		writeCloudRuntimeError(w, r, err)
+		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudRuntimeResponse(w, resp)
+	// Cloud answers 401 only when Stripe-Signature fails verification.
+	if resp.StatusCode == http.StatusUnauthorized {
+		chargeBadCredential()
+	}
+	writeCloudResponse(w, resp)
 }

@@ -263,7 +263,7 @@ function ScopeOption({
       onClick={onSelect}
       className={cn(
         "flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors",
-        selected ? "bg-background shadow-xs ring-1 ring-surface-border" : "hover:bg-accent/60",
+        selected ? "bg-background shadow-surface ring-1 ring-surface-border" : "hover:bg-accent/60",
       )}
     >
       <RadioDot selected={selected} />
@@ -299,11 +299,16 @@ export function HandoffFields({
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const labelOf = useStatusLabel(wsId);
+  const catalog = useIssueStatuses(wsId);
   const mode = modeOf(step.handler);
   // Not derived from the status key: a step for a status still to be created
   // goes by a draft id that need not be a valid element id.
   const instructionsId = useId();
-  const nextDefault = workflowNextStatus({ steps: workflow.steps.map((s) => ({ ...s, next_status_key: undefined })) }, step.status_key);
+  const nextDefault = workflowNextStatus(
+    { steps: workflow.steps.map((s) => ({ ...s, next_status_key: undefined })) },
+    step.status_key,
+    catalog.categoryOf,
+  );
   const nextDefaultLabel = defaultNextLabel ?? (nextDefault ? labelOf(nextDefault) : "");
   const choose = (m: HandoffMode) => {
     if (m === mode) return;
@@ -584,17 +589,13 @@ function NextBackFields({
           );
         })}
       </div>
-      <p className="text-caption leading-5 text-muted-foreground">
-        {t(($) => $.workflows.editor.next_hint)}
-        {onPreview && (
-          <>
-            {" "}
-            <button type="button" onClick={onPreview} className="text-brand hover:underline">
-              {t(($) => $.workflows.editor.preview_brief)}
-            </button>
-          </>
-        )}
-      </p>
+      {onPreview && (
+        <p className="text-caption leading-5">
+          <button type="button" onClick={onPreview} className="text-brand hover:underline">
+            {t(($) => $.workflows.editor.preview_brief)}
+          </button>
+        </p>
+      )}
     </div>
   );
 }

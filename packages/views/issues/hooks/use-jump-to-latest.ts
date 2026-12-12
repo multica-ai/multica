@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Drives the issue timeline's "Jump to latest" affordance (MUL-8324, MUL-8951).
+ * Drives the issue timeline's "Jump to latest" affordance (MUL-8324, MUL-8951,
+ * MUL-9303).
  *
- * `visible` is on while the newest entry is more than one screen away. With
- * `nearTopOnly` (mobile) the reader must also still be near the top of the
- * page; see `shouldShow`.
+ * `away` is on while the newest entry is more than one screen away, and stays
+ * on until the reader is within half a screen of the bottom, so the button
+ * does not flicker when the reader rests near the threshold or late content
+ * nudges the page. `visible` is `away`, plus — with `nearTopOnly` (mobile) —
+ * the reader still being near the top of the page; see `isNearTop`.
+ *
+ * `tailPending` says the timeline's last row has not been rendered yet. The
+ * virtualized timeline estimates every row it has not rendered at the height
+ * of the first row it measured, usually a one-line activity row, so
+ * `scrollHeight` can claim the bottom is close while screens of comments are
+ * still below. With the tail unrendered, at least the list's bottom overscan
+ * and the composer are below the viewport, which counts as away; once the
+ * tail renders, `scrollHeight` is exact below the viewport again.
  *
  * `jump` drives scrollTop to the bottom directly instead of asking Virtuoso
  * for the last index: with `customScrollParent`, writing scrollTop is what
@@ -18,20 +29,54 @@ export const JUMP_FOLLOW_MS = 2000;
 
 export function useJumpToLatest(
   scrollContainerEl: HTMLElement | null,
-  { nearTopOnly = false }: { nearTopOnly?: boolean } = {},
+  { nearTopOnly = false, tailPending = false }: { nearTopOnly?: boolean; tailPending?: boolean } = {},
 ) {
-  const [visible, setVisible] = useState(false);
+  const [state, setState] = useState(HIDDEN);
+  const awayRef = useRef(false);
+  const userInteractedRef = useRef(false);
   const cancelJumpRef = useRef<(() => void) | null>(null);
+
+  // Initial layout / Virtuoso measurement on a newly opened long issue should
+  // place the button silently; only animate entrance after the reader has
+  // started interacting with the page.
+  useEffect(() => {
+    userInteractedRef.current = false;
+    if (!scrollContainerEl) return;
+    const markInteracted = () => {
+      userInteractedRef.current = true;
+    };
+    const scrollerEvents = ["wheel", "touchstart", "pointerdown"] as const;
+    for (const type of scrollerEvents) {
+      scrollContainerEl.addEventListener(type, markInteracted, { passive: true, once: true });
+    }
+    const doc = scrollContainerEl.ownerDocument;
+    doc.addEventListener("keydown", markInteracted, { passive: true, once: true });
+    return () => {
+      for (const type of scrollerEvents) {
+        scrollContainerEl.removeEventListener(type, markInteracted);
+      }
+      doc.removeEventListener("keydown", markInteracted);
+    };
+  }, [scrollContainerEl]);
 
   useEffect(() => {
     if (!scrollContainerEl) {
-      setVisible(false);
+      awayRef.current = false;
+      setState(HIDDEN);
       return;
     }
     let frame = 0;
     const measure = () => {
       frame = 0;
-      setVisible(shouldShow(scrollContainerEl, nearTopOnly));
+      const away = tailPending || isAway(scrollContainerEl, awayRef.current);
+      awayRef.current = away;
+      const visible = away && (!nearTopOnly || isNearTop(scrollContainerEl));
+      setState((prev) => {
+        if (prev.away === away && prev.visible === visible) return prev;
+        const animateEnter =
+          visible && !prev.visible ? userInteractedRef.current : prev.animateEnter;
+        return { away, visible, animateEnter };
+      });
     };
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(measure);
@@ -48,7 +93,7 @@ export function useJumpToLatest(
       observer?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [scrollContainerEl, nearTopOnly]);
+  }, [scrollContainerEl, nearTopOnly, tailPending]);
 
   useEffect(() => () => cancelJumpRef.current?.(), []);
 
@@ -98,20 +143,31 @@ export function useJumpToLatest(
     frame = requestAnimationFrame(tick);
   }, [scrollContainerEl]);
 
-  return { visible, jump };
+  return { visible: state.visible, away: state.away, animateEnter: state.animateEnter, jump };
 }
 
+const HIDDEN = { away: false, visible: false, animateEnter: false };
+
 /**
- * Show while more than one screen is left below; short pages never show it.
- *
- * `nearTopOnly` also requires the viewport's top edge to be within the first
- * `SHOW_WITHIN_TOP_RATIO` of the page: on mobile the button covers the text
- * column, so once the reader has scrolled further on their own they are
- * reading, not hunting for the latest entry, and it gets out of the way.
+ * Away once more than a screen is left below; short pages never are. Once
+ * away, the reader has to come within `RETURN_WITHIN_SCREENS` of the bottom.
  */
-function shouldShow(el: HTMLElement, nearTopOnly: boolean) {
-  if (distanceFromBottom(el) <= el.clientHeight) return false;
-  return !nearTopOnly || el.scrollTop <= el.scrollHeight * SHOW_WITHIN_TOP_RATIO;
+function isAway(el: HTMLElement, wasAway: boolean) {
+  const threshold = wasAway ? el.clientHeight * RETURN_WITHIN_SCREENS : el.clientHeight;
+  return distanceFromBottom(el) > threshold;
+}
+
+/** How close to the bottom, in screens, counts as back at the latest entry. */
+const RETURN_WITHIN_SCREENS = 0.5;
+
+/**
+ * The viewport's top edge is within the first `SHOW_WITHIN_TOP_RATIO` of the
+ * page: on mobile the button covers the text column, so once the reader has
+ * scrolled further on their own they are reading, not hunting for the latest
+ * entry, and it gets out of the way.
+ */
+function isNearTop(el: HTMLElement) {
+  return el.scrollTop <= el.scrollHeight * SHOW_WITHIN_TOP_RATIO;
 }
 
 /** Share of the page the reader can scroll through before the button hides. */

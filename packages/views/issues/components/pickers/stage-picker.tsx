@@ -32,6 +32,7 @@ export function StagePicker({
   trigger: customTrigger,
   triggerRender,
   tooltip,
+  header,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   align,
@@ -45,6 +46,7 @@ export function StagePicker({
   triggerRender?: React.ReactElement;
   /** Hover tooltip naming the property; hidden while the picker is open. */
   tooltip?: React.ReactNode;
+  header?: React.ReactNode;
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
   align?: "start" | "center" | "end";
@@ -66,6 +68,7 @@ export function StagePicker({
       align={align}
       triggerRender={triggerRender}
       tooltip={tooltip}
+      header={header}
       trigger={
         customTrigger ?? (
           <>

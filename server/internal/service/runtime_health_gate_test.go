@@ -60,7 +60,8 @@ func TestStaleDispatchRecoveryHonorsBatchLimitWithStaleStatistics(t *testing.T) 
 			queries := db.New(tx)
 			params := db.ReclaimStaleDispatchedTasksForRuntimesParams{
 				RuntimeIds: []pgtype.UUID{runtimeID}, PrepareLeaseSecs: 60,
-				ClaimRecoverySecs: 30, RuntimeStaleSecs: RuntimeClaimFreshnessSeconds, MaxTasks: limit,
+				ClaimRecoverySecs: 30, DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+				MaxTasks: limit,
 			}
 			claimed := 0
 			for {
@@ -93,11 +94,13 @@ func TestStaleDispatchRecoveryHonorsBatchLimitWithStaleStatistics(t *testing.T) 
 	}
 }
 
-// TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery directly covers every
-// SQL release path that can hand work to a daemon. Offline, stale, or wrong
-// runtimes must leave the row untouched; a fresh scoped runtime may claim or
-// recover the exact task.
-func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
+// TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery directly covers every
+// SQL release path that can hand work to a daemon. Offline or wrong runtimes
+// must leave the row untouched; an online scoped runtime may claim or recover
+// the exact task. agent_runtime.status is the only liveness input: an online
+// row whose last_seen_at is old is still eligible, because last_seen_at is not
+// a heartbeat clock for online rows (MUL-10946).
+func TestRuntimeStatusGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
 	q := db.New(pool)
@@ -126,7 +129,6 @@ func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 			AgentID:          util.MustParseUUID(agentID),
 			RuntimeID:        util.MustParseUUID(runtime),
 			PrepareLeaseSecs: 60,
-			RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 		})
 	}
 	assertNoClaim := func(label, runtime string) {
@@ -149,17 +151,12 @@ func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	}
 	assertNoClaim("offline runtime", runtimeID)
 
-	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() - interval '10 minutes' WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("make runtime heartbeat stale: %v", err)
-	}
-	assertNoClaim("stale runtime heartbeat", runtimeID)
-
-	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("refresh runtime heartbeat: %v", err)
+	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() - interval '10 days' WHERE id = $1`, runtimeID); err != nil {
+		t.Fatalf("mark runtime online with an old last_seen_at: %v", err)
 	}
 	claimed, err := claim(runtimeID)
 	if err != nil {
-		t.Fatalf("fresh runtime claim: %v", err)
+		t.Fatalf("online runtime claim: %v", err)
 	}
 	if util.UUIDToString(claimed.ID) != taskID {
 		t.Fatalf("claimed task = %s, want %s", util.UUIDToString(claimed.ID), taskID)
@@ -179,10 +176,10 @@ func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	}
 	reclaimOne := func() (db.AgentTaskQueue, error) {
 		return q.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-			RuntimeID:         util.MustParseUUID(runtimeID),
-			PrepareLeaseSecs:  60,
-			ClaimRecoverySecs: 30,
-			RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
+			RuntimeID:          util.MustParseUUID(runtimeID),
+			PrepareLeaseSecs:   60,
+			ClaimRecoverySecs:  30,
+			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 		})
 	}
 
@@ -193,18 +190,12 @@ func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	if _, err := reclaimOne(); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("offline singular reclaim error = %v, want no rows", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() - interval '10 minutes' WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("make runtime stale before singular reclaim: %v", err)
-	}
-	if _, err := reclaimOne(); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("stale singular reclaim error = %v, want no rows", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("refresh runtime before singular reclaim: %v", err)
+	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() - interval '10 days' WHERE id = $1`, runtimeID); err != nil {
+		t.Fatalf("mark runtime online before singular reclaim: %v", err)
 	}
 	reclaimed, err := reclaimOne()
 	if err != nil {
-		t.Fatalf("fresh singular reclaim: %v", err)
+		t.Fatalf("online singular reclaim: %v", err)
 	}
 	if util.UUIDToString(reclaimed.ID) != taskID {
 		t.Fatalf("singular reclaimed task = %s, want %s", util.UUIDToString(reclaimed.ID), taskID)
@@ -215,11 +206,11 @@ func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 		t.Fatalf("mark runtime offline before batch reclaim: %v", err)
 	}
 	batchParams := db.ReclaimStaleDispatchedTasksForRuntimesParams{
-		RuntimeIds:        []pgtype.UUID{util.MustParseUUID(runtimeID)},
-		PrepareLeaseSecs:  60,
-		ClaimRecoverySecs: 30,
-		RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
-		MaxTasks:          10,
+		RuntimeIds:         []pgtype.UUID{util.MustParseUUID(runtimeID)},
+		PrepareLeaseSecs:   60,
+		ClaimRecoverySecs:  30,
+		DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+		MaxTasks:           10,
 	}
 	batch, err := q.ReclaimStaleDispatchedTasksForRuntimes(ctx, batchParams)
 	if err != nil {
@@ -228,12 +219,12 @@ func TestRuntimeHealthGatesClaimsAndStaleDispatchRecovery(t *testing.T) {
 	if len(batch) != 0 {
 		t.Fatalf("offline batch reclaimed %d tasks, want 0", len(batch))
 	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("refresh runtime before batch reclaim: %v", err)
+	if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() - interval '10 days' WHERE id = $1`, runtimeID); err != nil {
+		t.Fatalf("mark runtime online before batch reclaim: %v", err)
 	}
 	batch, err = q.ReclaimStaleDispatchedTasksForRuntimes(ctx, batchParams)
 	if err != nil {
-		t.Fatalf("fresh batch reclaim: %v", err)
+		t.Fatalf("online batch reclaim: %v", err)
 	}
 	if len(batch) != 1 || util.UUIDToString(batch[0].ID) != taskID {
 		t.Fatalf("batch reclaimed %d tasks, want task %s", len(batch), taskID)

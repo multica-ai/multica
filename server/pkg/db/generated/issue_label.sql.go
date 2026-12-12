@@ -188,15 +188,6 @@ func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) (Issue
 	return i, err
 }
 
-const deleteAgentLabelAssignmentsByAgent = `-- name: DeleteAgentLabelAssignmentsByAgent :exec
-DELETE FROM agent_to_label WHERE agent_id = $1
-`
-
-func (q *Queries) DeleteAgentLabelAssignmentsByAgent(ctx context.Context, agentID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteAgentLabelAssignmentsByAgent, agentID)
-	return err
-}
-
 const deleteAgentLabelAssignmentsByLabel = `-- name: DeleteAgentLabelAssignmentsByLabel :exec
 DELETE FROM agent_to_label WHERE label_id = $1
 `
@@ -223,6 +214,22 @@ WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1 AND kind = 'system
 // keep its labels.
 func (q *Queries) DeleteAgentLabelAssignmentsBySystemRuntimeAgents(ctx context.Context, runtimeID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteAgentLabelAssignmentsBySystemRuntimeAgents, runtimeID)
+	return err
+}
+
+const deleteBuilderAgentLabelAssignments = `-- name: DeleteBuilderAgentLabelAssignments :exec
+DELETE FROM agent_to_label
+WHERE agent_id = (
+    SELECT a.id FROM agent AS a
+    WHERE a.id = $1 AND a.kind = 'system' AND a.system_key LIKE 'agent_builder:%'
+)
+`
+
+// The labels of a builder session's hidden carrier agent, deleted with it.
+// Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+// strips that agent's labels.
+func (q *Queries) DeleteBuilderAgentLabelAssignments(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteBuilderAgentLabelAssignments, id)
 	return err
 }
 
@@ -397,7 +404,7 @@ SELECT l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.reso
             AND ($1::uuid[] IS NULL OR NOT EXISTS (
                 SELECT 1 FROM issue hidden_issue
                 WHERE hidden_issue.id = x.issue_id
-                  AND hidden_issue.project_id = ANY($1::uuid[])
+                  AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($1::uuid[])
             )))
         WHEN 'agent' THEN (SELECT COUNT(*) FROM agent_to_label x WHERE x.label_id = l.id)
         WHEN 'skill' THEN (SELECT COUNT(*) FROM skill_to_label x WHERE x.label_id = l.id)
@@ -572,63 +579,6 @@ func (q *Queries) ListLabelsBySkill(ctx context.Context, arg ListLabelsBySkillPa
 	for rows.Next() {
 		var i IssueLabel
 		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.Color,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ResourceType,
-			&i.Description,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLabelsForAgents = `-- name: ListLabelsForAgents :many
-SELECT atl.agent_id, l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.resource_type, l.description
-FROM issue_label l
-JOIN agent_to_label atl ON atl.label_id = l.id
-WHERE atl.agent_id = ANY($1::uuid[])
-  AND l.workspace_id = $2::uuid
-  AND l.resource_type = 'agent'
-ORDER BY atl.agent_id, LOWER(l.name) ASC
-`
-
-type ListLabelsForAgentsParams struct {
-	AgentIds    []pgtype.UUID `json:"agent_ids"`
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-}
-
-type ListLabelsForAgentsRow struct {
-	AgentID      pgtype.UUID        `json:"agent_id"`
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	Name         string             `json:"name"`
-	Color        string             `json:"color"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
-	ResourceType string             `json:"resource_type"`
-	Description  string             `json:"description"`
-}
-
-func (q *Queries) ListLabelsForAgents(ctx context.Context, arg ListLabelsForAgentsParams) ([]ListLabelsForAgentsRow, error) {
-	rows, err := q.db.Query(ctx, listLabelsForAgents, arg.AgentIds, arg.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListLabelsForAgentsRow{}
-	for rows.Next() {
-		var i ListLabelsForAgentsRow
-		if err := rows.Scan(
-			&i.AgentID,
 			&i.ID,
 			&i.WorkspaceID,
 			&i.Name,

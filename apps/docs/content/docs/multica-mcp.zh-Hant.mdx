@@ -1,0 +1,116 @@
+---
+title: Multica MCP
+description: 透過 OAuth 2.1、精選工具集、唯讀 Resources 與呼叫稽核日誌，將外部 AI 程式設計工具與任意 MCP 用戶端連接到 Multica 工作區。
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica 提供對外 **Streamable HTTP MCP 伺服器**，讓外部 AI 程式設計工具與各類 agent harness（如 OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 與自建 MCP 用戶端）直接讀寫工作區中的任務、文件、專案、智能體與小隊上下文。
+
+## 通用端點 URL
+
+開啟工作區內的 **設定 → Multica MCP**，複製目前工作區綁定的端點 URL：
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` 會將連線鎖定於單一工作區（建議）。
+- `/mcp` 可在瀏覽器授權確認頁中選擇目標工作區。
+- 自託管實例請將 `https://api.multica.ai` 替換為你的對外存取網址（`MULTICA_PUBLIC_URL` 或單一網域 Web 網址）。
+
+## 透過 OAuth 2.1 免金鑰連線（建議）
+
+Multica 完整實作標準 MCP **OAuth 2.1** 協定，包含 RFC 9728 受保護資源中繼資料、RFC 8414 授權伺服器中繼資料、RFC 7591 動態用戶端註冊（支援 HTTPS、本機回環 `http://127.0.0.1` / `localhost` 及 RFC 8252 合法原生自訂 scheme）、PKCE `S256` 與 Refresh Token 輪換重放偵測。首次連線時用戶端會開啟瀏覽器進行授權確認，無需複製靜態金鑰。
+
+### 通用 MCP JSON（OpenCode、Windsurf、Cline、Cursor 及自建 harness）
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+加入後在 Claude Code 中執行 `/mcp` 開啟瀏覽器授權頁面。
+
+### Codex
+
+寫入 `~/.codex/config.toml`：
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor 與 Claude.ai
+
+- **Cursor**：在 **設定 → Multica MCP** 點擊 **添加到 Cursor**，或將上方通用 JSON 寫入 `mcp.json`。
+- **Claude.ai**：在 **Settings → Connectors → Add custom connector** 貼上端點 URL。
+
+### 本機 CLI（stdio）
+
+若本機已完成 `multica login`，支援 stdio 的用戶端可直接沿用本機登入狀態，無需額外設定 OAuth 或靜態金鑰：
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+## 靜態金鑰備援（無瀏覽器或腳本環境）
+
+在 CI、腳本或不支援瀏覽器 OAuth 的用戶端中，可在 **設定 → Multica MCP** 展開 **無瀏覽器環境？改用靜態金鑰**，建立綁定單一工作區的唯讀（`mcp:read`）或讀寫（`mcp:read` + `mcp:write`）`mul_` 金鑰。此金鑰無法存取一般 REST API 或其他工作區。
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+靜態 MCP 金鑰僅會顯示一次。請勿提交到程式碼儲存庫或輸出到日誌；若懷疑外洩，請立即在 **設定 → Multica MCP** 中斷開連線。
+</Callout>
+
+## 工具集與唯讀 MCP Resources
+
+### 13 個精選工具
+
+唯讀工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`。
+
+寫入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+
+所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
+
+### 唯讀 MCP Resources
+
+支援 `@` 引用或資源瀏覽的用戶端可透過 `resources/templates/list`、`resources/list`（最近活躍的 20 筆資源）與 `resources/read` 讀取 Markdown 內容：
+
+- `multica://w/{slug}/issues/{identifier}` — 任務中繼資料、描述、置頂留言與近期討論摘要
+- `multica://w/{slug}/docs/{id}` — 文件中繼資料與完整 Markdown 內容
+- `multica://w/{slug}/projects/{id}` — 專案概覽、關聯文件與進行中任務
+
+## 已連線的用戶端與呼叫日誌
+
+- **已連線的用戶端**：在 **設定 → Multica MCP → 連線** 統一管理 OAuth 2.1 授權與 MCP 靜態金鑰；點擊 **中斷連線** 會立即撤銷對應授權與所有權杖。
+- **呼叫日誌**：在 **設定 → Multica MCP → 呼叫日誌** 檢視最近 30 天的外部 MCP 工具呼叫與資源讀取。每位成員皆可檢視自己的呼叫記錄，並依 **全部**、**僅寫入**、**僅失敗**（包含權限拒絕與失敗）與用戶端篩選；工作區 **Owner** 與 **Admin** 還可切換 **我的** 與 **全工作區** 視角。點擊任一列可展開診斷中繼資料與簡短摘要（如標題或評論摘錄），系統不會保存完整請求與回應內容及任何憑證。透過 `add_comment` 寫入的評論會在任務時間軸顯示 `via MCP`（或 `via MCP · <client>`）標記，評論作者（非訪客）點擊即可直達對應日誌項目。
+
+## 下一步
+
+- [認證與權杖](/auth-tokens) — 了解登入工作階段、PAT 與機器憑證邊界。
+- [使用 CLI](/cli) — 本機登入與 `multica mcp` 指令用法。
+- [安全模型](/security-model) — 工作區隔離與權限保護機制。

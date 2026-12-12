@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -68,12 +68,11 @@ vi.mock("@multica/views/platform", () => ({
 vi.mock("@multica/views/layout", () => ({
   AppBottomBar: () => null,
   AppRail: () => null,
+  RAIL_ICON_BUTTON_CLASS: "",
   AppShellProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   CompactNavSheet: () => null,
   GlobalShortcuts: () => null,
   NavigationProgress: () => null,
-  NewIssueButton: () => null,
-  SearchButton: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => null,
   // In a panel space the shell's toggleNav is the sidebar toggle.
@@ -86,8 +85,10 @@ vi.mock("@multica/views/modals/registry", () => ({ ModalRegistry: () => null }))
 vi.mock("@multica/views/search", () => ({
   SearchCommand: () => null,
 }));
-vi.mock("@multica/views/chat", () => ({ FloatingChat: () => null }));
+vi.mock("@multica/views/chat/floating-chat", () => ({ FloatingChat: () => null }));
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
+vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
 
@@ -116,12 +117,13 @@ vi.mock("./tab-content", () => ({
 
 const { DesktopShell } = await import("./desktop-layout");
 
-function renderShell() {
+function renderShell(desktopOverrides: Record<string, unknown> = {}) {
   (
     window as unknown as { desktopAPI: Record<string, unknown> }
   ).desktopAPI = {
     onNavigationGesture: () => () => {},
     onInboxOpen: () => () => {},
+    ...desktopOverrides,
   };
 
   const qc = new QueryClient({
@@ -156,7 +158,7 @@ describe("DesktopShell sidebar trigger", () => {
   it("keeps exactly one trigger and tells page headers not to add another", () => {
     const { container, getByTestId, queryByRole } = renderShell();
 
-    expect(container.querySelectorAll("[data-slot='sidebar-trigger']")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-sidebar='trigger']")).toHaveLength(1);
     expect(getByTestId("page-content")).toHaveAttribute(
       "data-external-trigger",
       "true",
@@ -167,7 +169,7 @@ describe("DesktopShell sidebar trigger", () => {
     expect(mainTopBar).toHaveStyle({ paddingLeft: "144px" });
 
     fireEvent.click(
-      container.querySelector('[data-slot="sidebar-trigger"]')!,
+      container.querySelector('[data-sidebar="trigger"]')!,
     );
     expect(getByTestId("page-content")).toHaveAttribute(
       "data-sidebar-state",
@@ -206,5 +208,36 @@ describe("DesktopShell sidebar trigger", () => {
       "expanded",
     );
     expect(mainTopBar).toHaveStyle({ paddingLeft: "200px" });
+  });
+
+  it("reclaims top-bar clearance in macOS fullscreen and marks Windows titleBarOverlay", () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    const { container, unmount } = renderShell({
+      appInfo: { version: "0.14.1", os: "macos" },
+      isFullScreen: () => false,
+      onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+        onFullScreen = cb;
+        return () => {
+          onFullScreen = null;
+        };
+      },
+    });
+
+    const mainTopBar = container.querySelector('[data-slot="main-top-bar"]');
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "144px" });
+    expect(mainTopBar).not.toHaveAttribute("data-titlebar-overlay");
+
+    act(() => onFullScreen?.(true));
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "68px" });
+    unmount();
+
+    const winRender = renderShell({
+      appInfo: { version: "0.14.1", os: "windows" },
+      isFullScreen: () => false,
+      onFullScreenChanged: () => () => {},
+    });
+    const winTopBar = winRender.container.querySelector('[data-slot="main-top-bar"]');
+    expect(winTopBar).toHaveStyle({ paddingLeft: "68px" });
+    expect(winTopBar).toHaveAttribute("data-titlebar-overlay", "true");
   });
 });

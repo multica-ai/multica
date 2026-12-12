@@ -189,7 +189,7 @@ function ManualForm({
         >
           {loading ? (
             <>
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
               {t(($) => $.create.manual.submitting)}
             </>
           ) : (
@@ -370,7 +370,7 @@ function UrlForm({
         >
           {loading ? (
             <>
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
               {submittingLabel}
             </>
           ) : (
@@ -790,7 +790,7 @@ function LocalForm({
         >
           {loading ? (
             <>
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
               {t(($) => $.create.local.importing)}
             </>
           ) : bulk ? (
@@ -921,8 +921,8 @@ export function CreateSkillDialog({
         className={cn(
           "flex flex-col gap-0 overflow-hidden p-0",
           wide
-            ? "!h-[min(600px,85vh)] !max-w-2xl !w-full"
-            : "!h-auto !max-h-[85vh] !max-w-md !w-full",
+            ? "!h-[min(600px,85%)] !max-w-2xl !w-full"
+            : "!h-auto !max-h-[85%] !max-w-md !w-full",
         )}
       >
         {/* Header */}

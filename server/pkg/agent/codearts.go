@@ -763,6 +763,10 @@ func buildCodeArtsMCPConfigContent(raw json.RawMessage) (string, error) {
 // discoverCodeArtsModels uses the model catalog command exposed by CodeArts.
 // CodeArts does not expose OpenCode variants, so variant metadata is removed.
 func discoverCodeArtsModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	return discoverCodeArtsModelsWithin(ctx, runtimeCmd, 15*time.Second)
+}
+
+func discoverCodeArtsModelsWithin(ctx context.Context, runtimeCmd Command, attemptTimeout time.Duration) ([]Model, error) {
 	if runtimeCmd.Path == "" {
 		runtimeCmd.Path = "codearts"
 	}
@@ -777,9 +781,10 @@ func discoverCodeArtsModels(ctx context.Context, runtimeCmd Command) ([]Model, e
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+	// A stalled verbose listing must leave the plain listing its own budget.
 	run := func(args ...string) []Model {
+		runCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		defer cancel()
 		cmd := runtimeCmd.exec(runCtx, args...)
 		hideAgentWindow(cmd)
 		cmd.Env = buildCodeArtsEnv(nil)
@@ -798,7 +803,9 @@ func discoverCodeArtsModels(ctx context.Context, runtimeCmd Command) ([]Model, e
 	return models, nil
 }
 
-var ansiControlSequenceRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))`)
+// The OSC body excludes ESC so a sequence ended by ST (ESC \) stops at its own
+// terminator instead of running on to the last one in the string.
+var ansiControlSequenceRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
 
 func sanitizeCLIOutput(raw string) string {
 	raw = ansiControlSequenceRe.ReplaceAllString(raw, "")

@@ -299,7 +299,11 @@ type delegatedFailureFixture struct {
 
 func seedDelegatedFailureFixture(t *testing.T) (*delegatedFailureFixture, *TaskService) {
 	t.Helper()
-	pool := newResolveOriginatorPool(t)
+	return seedDelegatedFailureFixtureIn(t, newResolveOriginatorPool(t))
+}
+
+func seedDelegatedFailureFixtureIn(t *testing.T, pool *pgxpool.Pool) (*delegatedFailureFixture, *TaskService) {
+	t.Helper()
 	ctx := context.Background()
 	workspaceID, userID, coordinatorID, issueID := seedAttributionFixture(t, pool)
 	if _, err := pool.Exec(ctx, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, issueID); err != nil {
@@ -468,8 +472,16 @@ func TestFailTaskFinalDelegatedFailureWakesCoordinatorOnce(t *testing.T) {
 	if parentID != f.sourceTrigger {
 		t.Fatalf("recovery comment parent_id = %q, want source trigger %s", parentID, f.sourceTrigger)
 	}
-	if strings.Contains(content, secret) || !strings.Contains(content, "[REDACTED API KEY]") {
-		t.Fatalf("recovery comment did not redact error: %q", content)
+	if strings.Contains(content, secret) || strings.Contains(content, util.UUIDToString(failedID)) || strings.Contains(content, "Untrusted error summary") {
+		t.Fatalf("recovery comment leaked internal diagnostic or secret into comment.content: %q", content)
+	}
+	sourceTask, err := svc.Queries.GetAgentTask(ctx, util.MustParseUUID(f.sourceTask))
+	if err != nil {
+		t.Fatalf("load source task: %v", err)
+	}
+	promptContent := DelegatedFailureRecoveryPromptContent(*failed, sourceTask)
+	if strings.Contains(promptContent, secret) || !strings.Contains(promptContent, "[REDACTED API KEY]") {
+		t.Fatalf("dynamic recovery prompt did not redact error: %q", promptContent)
 	}
 	var failedIssueComments int
 	if err := f.pool.QueryRow(ctx, `
@@ -1334,5 +1346,44 @@ func TestPendingDelegatedFailureSweepSkipsTriageSourceIssue(t *testing.T) {
 	sweepDelegatedFailureRecoveries(t, svc)
 	if n := f.recoveryTasks(t, failedID); n != 1 {
 		t.Fatalf("recovery tasks after accept = %d, want 1", n)
+	}
+}
+
+// A squad member's recovery run, after work it handed on failed, still counts
+// toward the squad's usage: it continues the member's squad-attributed run.
+func TestDelegatedFailureRecoveryKeepsSquadUsage(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	ctx := context.Background()
+	var squadID string
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO squad (workspace_id, name, description, leader_id, creator_id)
+		VALUES ($1, 'usage squad', '', $2, $3)
+		RETURNING id`, f.workspaceID, f.worker, f.userID).Scan(&squadID); err != nil {
+		t.Fatalf("seed squad: %v", err)
+	}
+	t.Cleanup(func() {
+		f.pool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, squadID)
+		f.pool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+	})
+	if _, err := f.pool.Exec(ctx, `INSERT INTO squad_member (squad_id, member_type, member_id) VALUES ($1, 'agent', $2)`, squadID, f.coordinator); err != nil {
+		t.Fatalf("seed squad member: %v", err)
+	}
+	// The member's own run was attributed to the squad, as a run the leader
+	// handed to it is.
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET usage_squad_id = $2 WHERE id = $1`, f.sourceTask, squadID); err != nil {
+		t.Fatalf("attribute source task: %v", err)
+	}
+	failedID := f.insertWorkerTask(t, "running", "comment", 1, 1)
+	if _, err := svc.FailTask(ctx, failedID, "worker failed", "", "", "", "agent_error.process_failure", false, "", ""); err != nil {
+		t.Fatalf("FailTask: %v", err)
+	}
+	var usageSquad string
+	if err := f.pool.QueryRow(ctx, `
+		SELECT COALESCE(COALESCE(usage_squad_id, squad_id)::text, '') FROM agent_task_queue
+		WHERE trigger_evidence_kind = 'delegated_failure' AND trigger_evidence_ref_id = $1`, failedID).Scan(&usageSquad); err != nil {
+		t.Fatalf("read recovery task: %v", err)
+	}
+	if usageSquad != squadID {
+		t.Fatalf("recovery run squad usage = %q, want %s", usageSquad, squadID)
 	}
 }

@@ -76,6 +76,71 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 	}
 }
 
+// TestBuildMetaSkillContentDocsFollowFlag pins that the `multica doc` command,
+// the Docs SSOT boundary in ## Output, and the mention://doc form reach the
+// brief only when the claim says the server serves Docs, so an older server
+// with Docs off never points agents at it.
+func TestBuildMetaSkillContentDocsFollowFlag(t *testing.T) {
+	t.Parallel()
+
+	for _, enabled := range []bool{false, true} {
+		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", DocsEnabled: enabled})
+		for _, line := range []string{
+			"`multica doc list|search|get|edit|update|move|history|restore|comment|folder`",
+			"mention://doc/<doc-id>",
+			"Workspace Docs are the shared knowledge base (SSOT)",
+			"Only run `multica doc create` or `multica doc folder create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one",
+			"Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.",
+		} {
+			if got := strings.Contains(out, line); got != enabled {
+				t.Errorf("DocsEnabled=%v: brief contains %q = %v\n---\n%s", enabled, line, got, out)
+			}
+		}
+		// The creation rule lives once, under ## Output; the command line only
+		// points at it, so a second copy is drift waiting to happen.
+		if enabled {
+			if n := strings.Count(out, "Only run `multica doc create`"); n != 1 {
+				t.Errorf("Docs creation rule appears %d times, want 1\n---\n%s", n, out)
+			}
+		}
+		if got := strings.Contains(out, "deliver those in your comment on the issue instead"); got != enabled {
+			t.Errorf("DocsEnabled=%v: issue Docs boundary points at the comment = %v\n---\n%s", enabled, got, out)
+		}
+		// MUL-10694: long deliverables stay in the comment body, where they
+		// can be annotated and searched, not in a `.md` attachment.
+		if strings.Contains(out, "<name>.md") {
+			t.Errorf("DocsEnabled=%v: issue brief routes long output to a Markdown attachment\n---\n%s", enabled, out)
+		}
+	}
+
+	// Run-only autopilot Output is text-only: its Docs boundary must stay
+	// present without pointing the agent at an issue comment.
+	apOut := buildMetaSkillContent("claude", TaskContextForEnv{AutopilotRunID: "run-1", DocsEnabled: true})
+	if !strings.Contains(apOut, "Workspace Docs are the shared knowledge base (SSOT)") {
+		t.Errorf("run-only autopilot brief missing Docs SSOT boundary\n---\n%s", apOut)
+	}
+	if strings.Contains(apOut, "on the issue instead") {
+		t.Errorf("run-only autopilot brief must not suggest issue delivery\n---\n%s", apOut)
+	}
+
+	// The `multica doc` command line points at the Output rule, so every kind
+	// that lists the command must carry the rule, pointing at its own surface.
+	for name, tc := range map[string]struct {
+		ctx  TaskContextForEnv
+		hint string
+	}{
+		"chat":        {TaskContextForEnv{ChatSessionID: "c-1", DocsEnabled: true}, "deliver those in your reply in this chat instead"},
+		"doc-comment": {TaskContextForEnv{DocID: "doc-1", DocsEnabled: true}, "deliver those in your reply in this discussion instead"},
+	} {
+		out := buildMetaSkillContent("claude", tc.ctx)
+		for _, want := range []string{"Workspace Docs are the shared knowledge base (SSOT)", tc.hint} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s brief missing %q\n---\n%s", name, want, out)
+			}
+		}
+	}
+}
+
 // TestBuildMetaSkillContentIssueBodyFormatting pins the shared issue-body
 // hierarchy rule across every task kind that can author an issue.
 func TestBuildMetaSkillContentIssueBodyFormatting(t *testing.T) {
@@ -304,6 +369,31 @@ func TestSlimQuickCreateAvailableCommands(t *testing.T) {
 		if strings.Contains(out, banned) {
 			t.Errorf("quick_create slim Available Commands should NOT advertise %q (hard guardrails forbid the call)", banned)
 		}
+	}
+}
+
+func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
+	t.Parallel()
+	for name, ctx := range map[string]TaskContextForEnv{
+		"comment":      {IssueID: "i", TriggerCommentID: "c"},
+		"assignment":   {IssueID: "i"},
+		"autopilot":    {AutopilotRunID: "r"},
+		"quick-create": {QuickCreatePrompt: "p"},
+		"chat":         {ChatSessionID: "c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agy := buildMetaSkillContent("antigravity", ctx)
+			if !strings.Contains(agy, "yield the model subturn while waiting") ||
+				strings.Contains(agy, "whatever a tool response promises") || strings.Contains(agy, "Never background-and-yield") {
+				t.Fatal("Antigravity model-subturn contract missing or contradicted")
+			}
+			for _, provider := range []string{"claude", "codex", "codebuddy", "hermes"} {
+				other := buildMetaSkillContent(provider, ctx)
+				if !strings.Contains(other, "Never background-and-yield") || strings.Contains(other, "yield the model subturn") {
+					t.Fatalf("%s inherited Antigravity's exception", provider)
+				}
+			}
+		})
 	}
 }
 

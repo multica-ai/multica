@@ -62,7 +62,7 @@ const MIN_CHECK_INTERVAL_MS = 5 * 1000;
  *
  * The server renews only its own UI session JWTs and answers 400 for anything
  * else (RefreshSession in server/internal/handler/session.go). A personal
- * access token (`mul_`), agent task token (`mat_`) or cloud-node PAT (`mcn_`)
+ * * access token (`mul_`) or agent task token (`mat_`)
  * still authenticates every other request, so it can legitimately sit in
  * `multica_token` — the local dev environment signs the browser in with its
  * profile's PAT. Those are opaque strings, never three-part JWTs, so the shape

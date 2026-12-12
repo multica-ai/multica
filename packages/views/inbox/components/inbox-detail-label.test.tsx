@@ -5,10 +5,8 @@ import en from "../../locales/en/inbox.json";
 import zhHansIssues from "../../locales/zh-Hans/issues.json";
 import { InboxDetailLabel } from "./inbox-detail-label";
 
-vi.mock("../../issues/components", () => ({
-  StatusIcon: () => null,
-  PriorityIcon: () => null,
-}));
+vi.mock("../../issues/components/status-icon", () => ({ StatusIcon: () => null }));
+vi.mock("../../issues/components/priority-icon", () => ({ PriorityIcon: () => null }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Someone" }),
 }));
@@ -90,19 +88,19 @@ describe("InboxDetailLabel quick-create outcomes", () => {
     expect(container.textContent).not.toMatch(/failed/i);
   });
 
-  it("still frames a confirmed failure as a failure", () => {
+  it("labels a confirmed failure as a failure without the raw runtime error", () => {
+    // The raw error (stderr, colour codes) moved to the detail
+    // pane's folded "Technical details"; the row only says it failed.
     const { container } = render(
       <InboxDetailLabel
         item={item({
           type: "quick_create_failed",
-          details: { error: "an active issue already exists: JKY-30 (blocked)" },
+          details: { error: "codex app-server no progress timeout after 1m0s: [2mERROR[0m" },
         })}
       />,
     );
 
-    expect(container.textContent).toBe(
-      "Failed: an active issue already exists: JKY-30 (blocked)",
-    );
+    expect(container.textContent).toBe(en.types.quick_create_failed);
   });
 
   it("falls back to the neutral type label when an unconfirmed row has no detail", () => {
@@ -147,5 +145,22 @@ describe("InboxDetailLabel localized values", () => {
 
     expect(container.textContent).toContain("8月21日");
     expect(container.textContent).not.toContain("Aug");
+  });
+});
+
+describe("InboxDetailLabel in a truncated row", () => {
+  // MUL-9407: an inline-flex wrapper is one atomic box. In a one-line row with
+  // text-overflow: ellipsis the browser hides the whole box once it does not
+  // fit, so the row read "Fy …". The label must stay plain inline text that
+  // truncates character by character.
+  it.each([
+    ["status_changed", "in_progress"],
+    ["priority_changed", "high"],
+  ] as const)("renders %s as plain inline text with spaced words", (type, to) => {
+    const { container } = render(<InboxDetailLabel item={item({ type, details: { to } })} />);
+    const label = container.firstElementChild as HTMLElement;
+
+    expect(label.className).not.toMatch(/\b(inline-)?flex\b/);
+    expect(label.textContent).toMatch(/\S\s+\S/);
   });
 });

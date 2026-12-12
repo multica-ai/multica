@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, X } from "@multica/ui/icons";
+import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Square, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import {
   Popover,
@@ -36,6 +38,7 @@ import { NoAgentBanner } from "./no-agent-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
+import { CollapsibleSlot } from "./collapsible-slot";
 import {
   pendingChatTasksOptions,
   chatKeys,
@@ -52,6 +55,7 @@ import { ChatWindowMessages } from "./chat-window-messages";
 import { ChatInput } from "./chat-input";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
+import { ChatWakeupStrip, useChatWakeups } from "./chat-wakeups";
 import { ChatAppRequests } from "../../common/app-requests";
 import { EmptyState } from "./chat-empty-state";
 import { SessionRenameInput } from "./session-rename-input";
@@ -92,6 +96,7 @@ export function ChatWindow() {
   useQuickActionsPendingTimeout(activeSessionId ?? null, quickActionsPending);
   // Toast when an accepted refresh later fails in the daemon (async half).
   useQuickActionsFailureToast(activeSessionId ?? null);
+  const wakeups = useChatWakeups(activeSessionId);
 
   // The window adds its own focus moments — opening it, and Ask Multica starting
   // a new chat — on top of the controller's new-chat nonce. Both counters only
@@ -168,7 +173,7 @@ export function ChatWindow() {
     "absolute z-50 flex flex-col overflow-hidden bg-surface-raised @container",
     isMobile
       ? "inset-x-0"
-      : "rounded-xl shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+      : "rounded-xl shadow-floating ring-1 ring-floating-border",
   );
   // Soft keyboards shrink only the *visual* viewport — the layout viewport
   // (and this panel's bottom-anchored parent) keeps its full height, so
@@ -177,13 +182,15 @@ export function ChatWindow() {
   // instead. While the keyboard is up, pin the panel to the visual
   // viewport: bottom glued to its bottom edge (occludedBottom tracks any
   // pan), height/maxHeight bounded by the visible strip, so the composer
-  // rides the keyboard's top edge.
+  // rides the keyboard's top edge. Both are measured against the content
+  // card the panel is positioned in, which the app shell keeps inside the
+  // safe area.
   //
   // Every branch writes the SAME style keys with explicit values: motion.div
   // applies styles imperatively and never unsets a key that merely
   // disappears from the style prop, so a conditional spread here would
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
-  const keyboard = useVisualViewportKeyboard();
+  const keyboard = useVisualViewportKeyboard(windowRef);
   const anchorRight = useChatWindowAnchor(windowRef, isOpen, renderWidth, isDragging);
   const containerStyle: React.CSSProperties = {
     transformOrigin: "bottom right",
@@ -232,6 +239,26 @@ export function ChatWindow() {
   const closeLabel = t(($) => $.window.close_tooltip);
   const sizeTransition =
     isDragging || reduceMotion ? { duration: 0 } : { type: "spring" as const, duration: 0.3, bounce: 0 };
+  const visibilityTransition = reduceMotion
+    ? { duration: 0 }
+    : isVisible
+      ? { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
+      : { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN };
+  const hiddenScale = isMobile || reduceMotion ? 1 : 0.96;
+  const hiddenY = reduceMotion ? 0 : 8;
+
+  const statusBanner = c.noAgent ? (
+    <NoAgentBanner />
+  ) : c.isAgentAccessRevoked ? (
+    <AgentAccessRevokedBanner agentName={activeAgent?.name} />
+  ) : c.isAgentArchived ? (
+    <ArchivedAgentBanner agentName={activeAgent?.name} />
+  ) : !c.isAgentRuntimeBound && activeAgent ? (
+    <RuntimeRequiredBanner agentId={activeAgent.id} agentName={activeAgent.name} />
+  ) : c.availability === "offline" || c.availability === "unstable" ? (
+    <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
+  ) : null;
+  const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
 
   return (
     <motion.div
@@ -241,15 +268,19 @@ export function ChatWindow() {
       aria-hidden={!isOpen}
       className={containerClass}
       style={containerStyle}
-      initial={{ opacity: 0, ...motionSize }}
+      initial={{ opacity: 0, scale: hiddenScale, y: hiddenY, ...motionSize }}
       animate={{
         opacity: isVisible ? 1 : 0,
+        scale: isVisible ? 1 : hiddenScale,
+        y: isVisible ? 0 : hiddenY,
         ...motionSize,
       }}
       transition={{
         width: sizeTransition,
         height: sizeTransition,
-        opacity: { duration: 0.15 },
+        opacity: visibilityTransition,
+        scale: visibilityTransition,
+        y: visibilityTransition,
       }}
     >
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
@@ -350,6 +381,7 @@ export function ChatWindow() {
             pendingTaskLoading={c.pendingTaskLoading}
             availability={c.availability}
             onQuickAction={(action) => c.handleSend(action.prompt)}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
             quickActionsDisabled={
               !!pendingTaskId ||
               c.isSessionArchived ||
@@ -380,27 +412,21 @@ export function ChatWindow() {
        *  We key off `noAgent` (the resolved-empty state) rather than
        *  `!activeAgent`, so the loading window between mount and the
        *  first agent-list response stays banner-free. */}
-      {c.noAgent ? (
-        <NoAgentBanner />
-      ) : c.isAgentAccessRevoked ? (
-        <AgentAccessRevokedBanner agentName={activeAgent?.name} />
-      ) : c.isAgentArchived ? (
-        <ArchivedAgentBanner agentName={activeAgent?.name} />
-      ) : !c.isAgentRuntimeBound && activeAgent ? (
-        <RuntimeRequiredBanner
-          agentId={activeAgent.id}
-          agentName={activeAgent.name}
-        />
-      ) : (
-        <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
-      )}
+      <CollapsibleSlot slotKey="chat-status-banner" visible={statusBanner !== null}>
+        {statusBanner}
+      </CollapsibleSlot>
 
       <div className="px-4">
         <ChatAppRequests sessionId={activeSessionId} />
       </div>
 
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+        <ChatWakeupStrip sessionId={activeSessionId} wakeups={wakeups} />
+      </CollapsibleSlot>
+
       <ChatQueue
         tasks={queuedTasks}
+        wakeups={wakeups}
         headStatus={pendingTask?.status}
         onSendNow={c.handleSendQueuedTaskNow}
         sendNowDisabled={c.isAgentAccessRevoked}
@@ -413,15 +439,19 @@ export function ChatWindow() {
        *  agent has been archived (read-only); locked out entirely when there's
        *  no agent (the EmptyState above carries the CTA). */}
       <ChatInput
+        hidden={!isOpen}
         onSend={c.handleSend}
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}
         isRunning={!!pendingTaskId}
         allowSubmitWhileRunning={pendingTask?.supports_queue === true}
+        canSteerWhileRunning={pendingTask?.can_supplement}
         disabled={
           c.isSessionArchived ||
           c.isAgentArchived ||
@@ -433,6 +463,7 @@ export function ChatWindow() {
         agentAccessRevoked={c.isAgentAccessRevoked}
         agentRuntimeRequired={!c.isAgentRuntimeBound}
         agentName={activeAgent?.name}
+        slashSkills={c.slashSkills}
         projects={c.projects}
         projectId={c.activeProjectId}
         onProjectChange={c.handleProjectChange}
@@ -594,7 +625,7 @@ function AgentPickerItem({
       />
       <span className="truncate flex-1">{agent.name}</span>
       {!runtimeBound && (
-        <span className="shrink-0 text-micro text-amber-600 dark:text-amber-400">
+        <span className="shrink-0 text-micro text-warning">
           {t(($) => $.window.agent_needs_runtime)}
         </span>
       )}
@@ -927,8 +958,8 @@ function SessionDropdown({
           ) : (
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
-                {isRunning && <Loader2 className="size-3 animate-spin" />}
-                {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
+                {isRunning && <Spinner aria-hidden className="size-3" />}
+                {showCompleted && !isRunning && <Check className="size-3 text-success" />}
                 {showUnread && !isRunning && !showCompleted && (
                   <span
                     aria-label={t(($) => $.window.unread)}
@@ -996,9 +1027,9 @@ function SessionDropdown({
             )}
             <span className="min-w-0 truncate text-body font-medium">{title}</span>
             {currentSessionRunning && (
-              <Loader2
+              <Spinner
                 aria-label={t(($) => $.session_history.row_subtitle.working)}
-                className="size-3 shrink-0 animate-spin text-muted-foreground"
+                className="size-3 text-muted-foreground"
               />
             )}
             <ChevronDown className="size-3 text-muted-foreground shrink-0" />
@@ -1009,7 +1040,7 @@ function SessionDropdown({
               title={t(($) => $.window.another_running)}
               className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption font-medium text-muted-foreground"
             >
-              <Loader2 className="size-3 animate-spin" />
+              <Spinner aria-hidden className="size-3" />
               {otherRunningCount > 1 && <span>{otherRunningCount}</span>}
             </span>
           ) : otherUnreadCount > 0 ? (

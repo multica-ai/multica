@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
@@ -35,8 +34,10 @@ func TestOutboundDB_SealedQuoteAndMemoryAnchor(t *testing.T) {
 
 func testOutboundSealedInput(t *testing.T, scenario string, restart bool) {
 	pool := dingtalkInstallTestDB(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	// No wall-clock budget: this checks what is delivered, not how fast, and a
+	// stalled CI runner must make it slower rather than fail. go test -timeout
+	// still bounds a real hang.
+	ctx := t.Context()
 	fx := dbfx.New(pool, "", "")
 	suffix := util.UUIDToString(dbid.NewV7())
 	fx.UserID = fx.User(t, "Sender", "dingtalk-sealed-"+suffix+"@multica.test")

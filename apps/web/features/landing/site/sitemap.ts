@@ -28,7 +28,7 @@ export const PRODUCT_GROUPS: PageGroup[] = [
       { slug: "cloud", title: "Multica Cloud", summary: "Run agents on cloud agent services, with no computer of yours left on." },
       { slug: "desktop", title: "Multica Desktop", summary: "A native app for macOS, Windows, and Linux that turns your computer into a runtime." },
       { slug: "cli", title: "Multica CLI", summary: "Connect a computer as a runtime and work with Multica from the shell." },
-      { slug: "chat", title: "Chat integrations", summary: "Work with agents from Slack, Feishu, DingTalk, WeCom, and Telegram." },
+      { slug: "chat", title: "Chat integrations", summary: "Work with agents from Slack, Lark, DingTalk, WeCom, Telegram, and WeChat." },
       { slug: "mobile", title: "Mobile", summary: "Your inbox, issues, and agent chats on iPhone." },
     ],
   },
@@ -108,6 +108,7 @@ const EXISTING_ROUTES = [
   "/download",
   "/licensing",
   "/privacy",
+  "/terms",
   "/usecases",
 ] as const;
 
@@ -213,6 +214,7 @@ export function buildFooterGroups(docsHref: string, nav: NavLabels, isLive: IsLi
           { label: nav.security, href: "/security" },
           { label: nav.licensing, href: "/licensing" },
           { label: nav.privacy, href: "/privacy" },
+          { label: nav.terms, href: "/terms" },
         ],
       },
     ],

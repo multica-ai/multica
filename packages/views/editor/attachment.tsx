@@ -35,8 +35,18 @@ import {
   Maximize2,
   Trash2,
 } from "@multica/ui/icons";
-import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { autoUpdate, computePosition, flip, hide, offset, shift } from "@floating-ui/dom";
 import { toast } from "sonner";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { api } from "@multica/core/api";
@@ -50,12 +60,23 @@ import {
 } from "@multica/core/types/attachment-url";
 import { useT } from "../i18n";
 import { DeferredTooltip } from "../common/deferred-tooltip";
-import { useContextMenuScope } from "../common/context-menu-scope";
+import {
+  ContextMenuScopeSubmenu,
+  findContextMenuScope,
+  useContextMenuScope,
+  useScopeSubmenuFocus,
+  type ResolvedContextMenuScope,
+} from "../common/context-menu-scope";
+import { dropdownPrimitives } from "../common/menu-primitives";
+import { CLOSED_ROW_MENU, yieldsToTextMenu, type RowMenuState } from "../common/point-menu";
 import { useAttachmentDownloadResolver } from "./attachment-download-context";
 import { useAttachmentPreview } from "./attachment-preview-modal";
 import { usePreviewSequence } from "./preview-sequence-context";
+import { useImageThumbnails } from "./image-thumbnails-context";
+import { OriginalImageMenu } from "./original-image-menu";
 import {
   isObjectURL,
+  useAttachmentThumbnailURL,
   useResignedInlineMedia,
 } from "./hooks/use-inline-media-url";
 import { useDownloadAttachment } from "./use-download-attachment";
@@ -89,6 +110,10 @@ export type AttachmentInput =
        */
       width?: number;
       height?: number;
+      /** User-chosen display width (px) from editor edge drag-resize. */
+      displayWidth?: number;
+      /** Optional inline caption (Markdown image `title`). */
+      caption?: string;
       /**
        * Structural hint from the call site: "this slot is definitionally an
        * image / file / ...". Bypasses `getPreviewKind` autodetect, which
@@ -109,6 +134,12 @@ export interface AttachmentProps {
   selected?: boolean;
   /** Editor hint — wired to Tiptap deleteNode(). */
   onDelete?: () => void;
+  /** Editor hint — wired to Tiptap updateAttributes({ displayWidth }). */
+  onResize?: (width: number | null) => void;
+  /** Editor hint — wired to Tiptap updateAttributes({ title }). */
+  onCaptionChange?: (caption: string) => void;
+  /** Editor hint — return focus to the document after pressing Enter in caption. */
+  onCaptionEnter?: () => void;
   /**
    * "block" (default) renders each kind at full width, as a body renders it.
    * "card" is the form a list of standalone attachments lays out: an image
@@ -129,6 +160,8 @@ interface Normalized {
   uploading: boolean;
   width?: number;
   height?: number;
+  displayWidth?: number;
+  caption?: string;
 }
 
 function recordImageFields(
@@ -196,6 +229,8 @@ function normalize(
     uploading: !!input.uploading,
     width: ownSize ? input.width : fromRecord.width,
     height: ownSize ? input.height : fromRecord.height,
+    displayWidth: input.displayWidth,
+    caption: input.caption,
   };
 }
 
@@ -295,13 +330,16 @@ export function Attachment({
   editable,
   selected,
   onDelete,
+  onResize,
+  onCaptionChange,
+  onCaptionEnter,
   layout = "block",
   badge,
   className,
 }: AttachmentProps) {
   const { t } = useT("editor");
   const copyLink = useCopyAttachmentLink();
-  const { resolveAttachment, openByUrl } = useAttachmentDownloadResolver();
+  const { resolveAttachment, openByUrl, isLoading: attachmentsLoading } = useAttachmentDownloadResolver();
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
   const cdnSigned = useConfigStore((s) => s.cdnSigned);
   const download = useDownloadAttachment();
@@ -316,20 +354,68 @@ export function Attachment({
     (state.filename || state.contentType
       ? getPreviewKind(state.contentType, state.filename)
       : null);
+  // Where the surface asks for thumbnails, a large image paints the server's
+  // downscaled copy and never loads its original; a failed thumbnail falls
+  // back to the original.
+  const preferThumbnails = useImageThumbnails();
+  const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null);
+  const thumbnailPath = state.record?.thumbnail_url ?? "";
+  const wantsThumbnail =
+    kind === "image" &&
+    preferThumbnails &&
+    !editable &&
+    !state.uploading &&
+    !!state.attachmentId &&
+    !!thumbnailPath &&
+    failedThumbnail !== thumbnailPath;
+  const thumbnail = useAttachmentThumbnailURL(
+    state.attachmentId ?? "",
+    thumbnailPath,
+    wantsThumbnail,
+  );
+  const showThumbnail = wantsThumbnail && !thumbnail.failed;
+  // When the surrounding issue's attachment list is still loading, hold managed
+  // inline image URLs briefly until the batch metadata arrives with signed
+  // download_urls and intrinsic dimensions — prevents premature N+1 re-sign
+  // requests and double downloads (MUL-10893).
+  const awaitingRecord =
+    kind === "image" &&
+    attachment.kind === "url" &&
+    !state.uploading &&
+    !state.record &&
+    attachmentsLoading &&
+    (attachmentIdFromDownloadURL(attachment.url) !== undefined ||
+      attachmentIdFromLocalUploadURL(attachment.url) !== undefined ||
+      attachmentIdFromStorageURL(attachment.url, cdnDomain) !== undefined);
   // The picked URL may still be the auth-gated API endpoint (reopened drafts
   // whose persisted record has no signed download_url). Upgrade it to a
   // freshly signed URL on clients that can't load the endpoint natively, or —
   // on deployments that have no signed URL to give — to an object URL built
   // from the authenticated byte fetch. Only the image branch renders a native
   // resource load, so only it opts into that byte fetch.
-  const { url: mediaUrl } = useResignedInlineMedia(
+  const { url: mediaUrl, pending: mediaPending } = useResignedInlineMedia(
     state.attachmentId,
     state.url,
     kind === "image",
+    { enabled: !showThumbnail && !awaitingRecord },
   );
+  // Never hand an unauthenticated /api/attachments/<id>/download URL to <img>
+  // while the upgrade is still in flight: on token-mode / cross-origin clients
+  // it immediately 401s, marks `data-loaded`, and flashes a broken-image icon
+  // before the signed/blob URL arrives (MUL-10893).
+  const imageSrc = awaitingRecord
+    ? ""
+    : showThumbnail
+      ? thumbnail.url
+      : mediaPending
+        ? ""
+        : mediaUrl;
+  const [imageMenu, setImageMenu] = useState<RowMenuState>(CLOSED_ROW_MENU);
+  const [outerScope, setOuterScope] = useState<ResolvedContextMenuScope["submenu"]>(null);
+  const outerScopeFocus = useScopeSubmenuFocus(outerScope);
   // Object URLs are session-local, so anything that hands a URL to the user or
   // to another surface keeps the durable pick instead.
-  const shareUrl = isObjectURL(mediaUrl) ? state.url : mediaUrl;
+  const shareUrl = !mediaUrl || isObjectURL(mediaUrl) ? state.url : mediaUrl;
 
   // Identity this attachment has in the surrounding surface's sequence: the
   // attachment id once the URL resolves to a record, otherwise the URL as the
@@ -386,7 +472,7 @@ export function Attachment({
 
   const canPreview =
     kind === "image"
-      ? !!mediaUrl
+      ? !!(mediaUrl || state.url)
       : !!shareUrl && canOpenPreview(kind, !!state.attachmentId);
   const canDownload = !!shareUrl || !!state.attachmentId;
   // Read-only content offers these on right-click too; an editor keeps its
@@ -417,23 +503,54 @@ export function Attachment({
   }, { content: !editable });
 
   if (kind === "image") {
+    const openImageMenu = (event: MouseEvent<HTMLElement>) => {
+      if (yieldsToTextMenu(event.target as Element)) return;
+      event.preventDefault();
+      // The comment around the image, read when the menu opens.
+      setOuterScope(findContextMenuScope(event.currentTarget.parentElement).submenu);
+      setImageMenu({ open: true, point: { x: event.clientX, y: event.clientY } });
+    };
     return (
       <>
         <ImageAttachmentView
-          src={mediaUrl}
+          src={imageSrc}
           linkUrl={shareUrl}
           alt={state.filename}
           uploading={state.uploading}
           width={state.width}
           height={state.height}
+          displayWidth={state.displayWidth}
+          caption={state.caption}
           editable={editable}
           selected={selected}
           onView={openPreview}
           onDownload={handleDownload}
           onDelete={onDelete}
+          onResize={onResize}
+          onCaptionChange={onCaptionChange}
+          onCaptionEnter={onCaptionEnter}
+          onError={showThumbnail ? () => setFailedThumbnail(thumbnailPath) : undefined}
+          onContextMenu={showThumbnail ? openImageMenu : undefined}
           scopeRef={scopeRef}
           className={cn(layout === "card" && "image-standalone", className)}
         />
+        {showThumbnail && imageMenu.point && (
+          <OriginalImageMenu
+            attachmentId={state.attachmentId!}
+            link={shareUrl}
+            menu={imageMenu}
+            onOpenChange={(open) => setImageMenu((current) => ({ ...current, open }))}
+            onView={openPreview}
+            onDownload={() => void handleDownload()}
+            trailing={
+              <ContextMenuScopeSubmenu
+                submenu={outerScopeFocus.submenu}
+                primitives={dropdownPrimitives}
+              />
+            }
+            finalFocus={outerScopeFocus.finalFocus}
+          />
+        )}
         {preview.modal}
       </>
     );
@@ -510,15 +627,26 @@ interface ImageAttachmentViewProps {
   uploading: boolean;
   width?: number;
   height?: number;
+  displayWidth?: number;
+  caption?: string;
   editable?: boolean;
   selected?: boolean;
   onView: () => void;
   onDownload: () => void | Promise<unknown>;
   onDelete?: () => void;
+  onResize?: (width: number | null) => void;
+  onCaptionChange?: (caption: string) => void;
+  onCaptionEnter?: () => void;
+  /** Called when `src` fails to load. */
+  onError?: () => void;
+  /** Replaces the host's right-click menu on the image. */
+  onContextMenu?: (event: MouseEvent<HTMLElement>) => void;
   /** Registers the image with the right-click menu. */
   scopeRef?: (element: HTMLElement | null) => void;
   className?: string;
 }
+
+const IMAGE_MIN_WIDTH = 160;
 
 function ImageAttachmentView({
   src,
@@ -527,18 +655,95 @@ function ImageAttachmentView({
   uploading,
   width,
   height,
+  displayWidth,
+  caption,
   editable,
   selected,
   onView,
   onDownload,
   onDelete,
+  onResize,
+  onCaptionChange,
+  onCaptionEnter,
+  onError,
+  onContextMenu,
   scopeRef,
   className,
 }: ImageAttachmentViewProps) {
   const { t } = useT("editor");
-  const { downloading, handleDownload } = useAttachmentDownloadState(onDownload);
   const copyLink = useCopyAttachmentLink();
   const handleCopyLink = () => copyLink(linkUrl);
+  const figureRef = useRef<HTMLSpanElement>(null);
+  const toolbarRef = useRef<HTMLSpanElement>(null);
+  const [toolbarActivation, setToolbarActivation] = useState<"hover-or-focus" | "touch" | null>(null);
+  const showToolbar = () => setToolbarActivation((activation) => activation ?? "hover-or-focus");
+  const hideToolbarIfIdle = (event?: "pointerleave" | "blur") => {
+    const figure = figureRef.current;
+    if (!figure) return;
+    const hovered = event !== "pointerleave" && figure.matches(":hover");
+    const keyboardFocused = event !== "blur" && figure.querySelector(":focus-visible") !== null;
+    setToolbarActivation((activation) => {
+      // A touch tap emits pointerleave as soon as the finger lifts.
+      if (activation === "touch") return event === "blur" ? null : activation;
+      return hovered || keyboardFocused ? activation : null;
+    });
+  };
+  // Chromium can omit pointerleave when the hovered download button becomes disabled.
+  const { downloading, handleDownload } = useAttachmentDownloadState(() =>
+    onDownload()?.finally(hideToolbarIfIdle),
+  );
+  const hasToolbar = !uploading && !!src;
+  const toolbarOpen = hasToolbar && (toolbarActivation !== null || downloading);
+
+  useEffect(() => {
+    const figure = figureRef.current;
+    if (toolbarActivation !== "touch" || !figure) return;
+
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (!event.composedPath().includes(figure)) {
+        setToolbarActivation((activation) => activation === "touch" ? null : activation);
+      }
+    };
+    const ownerDocument = figure.ownerDocument;
+    ownerDocument.addEventListener("pointerdown", onOutsidePointerDown, true);
+    return () => ownerDocument.removeEventListener("pointerdown", onOutsidePointerDown, true);
+  }, [toolbarActivation]);
+
+  useEffect(() => {
+    const figure = figureRef.current;
+    const toolbar = toolbarRef.current;
+    if (!toolbarOpen || !figure || !toolbar) return;
+
+    const boundary = { padding: 4, altBoundary: true };
+    let active = true;
+    toolbar.dataset.placement = "pending";
+    const cleanup = autoUpdate(figure, toolbar, () => {
+      void computePosition(figure, toolbar, {
+        strategy: "fixed",
+        placement: "top",
+        middleware: [
+          offset(4),
+          flip({ ...boundary, crossAxis: false }),
+          shift(({ rects }) => ({
+            ...boundary,
+            // After trying both sides, a tall figure can spare room for reachable controls.
+            crossAxis: rects.reference.height >= rects.floating.height * 2,
+          })),
+          hide(),
+        ],
+      }).then(({ x, y, placement, middlewareData }) => {
+        if (!active) return;
+        toolbar.style.setProperty("--image-toolbar-x", `${x}px`);
+        toolbar.style.setProperty("--image-toolbar-y", `${y}px`);
+        toolbar.dataset.placement = middlewareData.hide?.referenceHidden ? "pending" : placement;
+      });
+    });
+    return () => {
+      active = false;
+      cleanup();
+      delete toolbar.dataset.placement;
+    };
+  }, [toolbarOpen]);
 
   // Click on figure opens the preview only in non-editor / non-uploading
   // surfaces — inside the editor we let ProseMirror own the click for
@@ -556,38 +761,141 @@ function ImageAttachmentView({
   const imgRef = useCallback((img: HTMLImageElement | null) => {
     if (img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
   }, [src]);
+
+  // Edge drag-resize state (editable surfaces only).
+  const [dragState, setDragState] = useState<{ width: number; pct: number } | null>(null);
+  const [captionDraft, setCaptionDraft] = useState(caption ?? "");
+  const [captionFocused, setCaptionFocused] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!captionFocused) setCaptionDraft(caption ?? "");
+  }, [caption, captionFocused]);
+
+  const canResize = !!editable && !uploading && !!onResize;
+  const startResize = (side: "left" | "right", event: React.PointerEvent<HTMLSpanElement>) => {
+    if (!canResize || !figureRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resizeCleanupRef.current?.();
+    const handle = event.currentTarget;
+    handle.setPointerCapture?.(event.pointerId);
+    const startX = event.clientX;
+    const figureRect = figureRef.current.getBoundingClientRect();
+    const startWidth = figureRect.width;
+    const initialWidth = Math.round(startWidth);
+    const parentWidth =
+      figureRef.current.parentElement?.getBoundingClientRect().width || startWidth;
+    const maxWidth = Math.max(IMAGE_MIN_WIDTH, Math.round(parentWidth));
+    let latestWidth = initialWidth;
+    let moved = false;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      if (!moved && Math.abs(dx) < 2) return;
+      moved = true;
+      // Figures are centered inside `.image-node`, so pulling one edge grows
+      // both sides equally (2× delta keeps the edge pinned under the cursor).
+      const signed = side === "right" ? dx * 2 : -dx * 2;
+      latestWidth = Math.round(
+        Math.min(maxWidth, Math.max(IMAGE_MIN_WIDTH, startWidth + signed)),
+      );
+      const pct = Math.min(100, Math.max(1, Math.round((latestWidth / maxWidth) * 100)));
+      setDragState({ width: latestWidth, pct });
+    };
+
+    const onPointerUp = () => {
+      cleanup();
+      setDragState(null);
+      if (moved && latestWidth !== initialWidth) {
+        onResize?.(latestWidth);
+      }
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      setDragState(null);
+    };
+
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+  };
+
+  const activeWidth = dragState?.width ?? displayWidth;
   const sized = !!width && !!height;
-  const pending = !loaded && !sized && !uploading;
-  const sizeStyle = sized
-    ? ({
-        "--image-width": `${width}px`,
-        "--image-aspect": `${width! / height!}`,
-      } as CSSProperties)
-    : undefined;
+  const pending = !loaded && !sized && !uploading && !activeWidth;
+  const sizeStyle: CSSProperties | undefined = (() => {
+    const vars: Record<string, string> = {};
+    if (sized) {
+      vars["--image-width"] = `${width}px`;
+      vars["--image-aspect"] = `${width! / height!}`;
+    }
+    if (activeWidth) {
+      vars["--image-display-width"] = `${activeWidth}px`;
+    }
+    return Object.keys(vars).length > 0 ? (vars as CSSProperties) : undefined;
+  })();
+
+  const showCaptionEditor = !!editable && !uploading && !!onCaptionChange && (selected || captionFocused || !!captionDraft);
+  const showReadonlyCaption = !editable && !!caption;
 
   // DOM mirrors the original ReadonlyImage (span-only chain so it stays
   // valid HTML5 when rendered inside a markdown <p>). In editor surfaces
   // the NodeViewWrapper still emits its own outer .image-node div around
   // this — the duplicate `image-node` class is harmless.
   return (
-    <span ref={scopeRef} className="image-node">
+    <span ref={scopeRef} className="image-node" onContextMenu={onContextMenu}>
       <span
+        ref={figureRef}
         className={cn(
           "image-figure",
           selected && editable && "image-selected",
+          dragState && "image-resizing",
           className,
         )}
         data-clickable={clickable || undefined}
         data-sized={sized || undefined}
+        data-display-sized={activeWidth ? "" : undefined}
         data-pending={pending || undefined}
+        data-loading={!loaded || undefined}
         style={sizeStyle}
         contentEditable={false}
         onClick={clickable ? onView : undefined}
+        onPointerEnter={(event) => {
+          if (!editable || event.pointerType !== "touch") showToolbar();
+        }}
+        onPointerUp={(event) => {
+          if (editable && hasToolbar && event.pointerType === "touch") setToolbarActivation("touch");
+        }}
+        onPointerLeave={() => hideToolbarIfIdle("pointerleave")}
+        onFocus={showToolbar}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) hideToolbarIfIdle("blur");
+        }}
       >
         <img
           ref={imgRef}
           src={src || undefined}
-          alt={alt}
+          alt={src ? alt : ""}
+          aria-label={!src && alt ? alt : undefined}
           width={width}
           height={height}
           loading="lazy"
@@ -596,12 +904,52 @@ function ImageAttachmentView({
           className={cn("image-content", uploading && "image-uploading")}
           draggable={false}
           onLoad={() => setLoadedSrc(src)}
-          onError={() => setLoadedSrc(src)}
+          onError={() => {
+            setLoadedSrc(src);
+            onError?.();
+          }}
         />
-        {!uploading && src && (
+        {uploading && (
+          <>
+            <span className="image-upload-pill" aria-live="polite">
+              <Spinner className="size-3 text-muted-foreground" />
+              <span>{t(($) => $.upload.in_progress)}</span>
+            </span>
+            <span className="upload-progress-bar" aria-hidden="true">
+              <span className="upload-progress-bar-fill" />
+            </span>
+          </>
+        )}
+        {canResize && (
+          <>
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t(($) => $.image.resize_left)}
+              className="image-resize-handle image-resize-handle-left"
+              onPointerDown={(event) => startResize("left", event)}
+            />
+            <span
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t(($) => $.image.resize_right)}
+              className="image-resize-handle image-resize-handle-right"
+              onPointerDown={(event) => startResize("right", event)}
+            />
+          </>
+        )}
+        {dragState && (
+          <span className="image-width-badge" aria-live="polite">
+            {t(($) => $.image.resize_badge, {
+              width: dragState.width,
+              percent: dragState.pct,
+            })}
+          </span>
+        )}
+        {hasToolbar && (
           <span
+            ref={toolbarRef}
             className="image-toolbar"
-            style={downloading ? { opacity: 1 } : undefined}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
@@ -624,7 +972,7 @@ function ImageAttachmentView({
                   aria-label={t(($) => $.image.download)}
                 >
                   {downloading ? (
-                    <Loader2 className="size-3.5 animate-spin" />
+                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
                     <Download className="size-3.5" />
                   )}
@@ -652,6 +1000,51 @@ function ImageAttachmentView({
           </span>
         )}
       </span>
+      {showCaptionEditor && (
+        <span className="image-caption-wrap" contentEditable={false}>
+          <input
+            type="text"
+            value={captionDraft}
+            placeholder={t(($) => $.image.caption_placeholder)}
+            aria-label={t(($) => $.image.caption_label)}
+            className="image-caption-input"
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onPaste={(event) => event.stopPropagation()}
+            onCopy={(event) => event.stopPropagation()}
+            onCut={(event) => event.stopPropagation()}
+            onDrop={(event) => event.stopPropagation()}
+            onFocus={() => setCaptionFocused(true)}
+            onChange={(event) => setCaptionDraft(event.target.value)}
+            onBlur={() => {
+              setCaptionFocused(false);
+              const trimmed = captionDraft.trim();
+              if (trimmed !== (caption ?? "")) {
+                onCaptionChange?.(trimmed);
+              }
+            }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const trimmed = captionDraft.trim();
+                if (trimmed !== (caption ?? "")) {
+                  onCaptionChange?.(trimmed);
+                }
+                event.currentTarget.blur();
+                onCaptionEnter?.();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setCaptionDraft(caption ?? "");
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        </span>
+      )}
+      {showReadonlyCaption && (
+        <span className="image-caption-text">{caption}</span>
+      )}
     </span>
   );
 }

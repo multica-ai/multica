@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestListWorkspaceAgentTaskSnapshot covers the agent presence snapshot endpoint:
@@ -180,6 +182,84 @@ func TestListWorkspaceAgentTaskSnapshot(t *testing.T) {
 	}
 }
 
+func TestListWorkspaceAgentTaskSnapshotHydratesIssueMetadataAndPreservesRedaction(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	f := newPrivateProjectFixture(t)
+	agentID := seededHandlerTestAgent(t)
+
+	publicTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID,
+		"issue_id":   f.publicIssue,
+		"status":     "running",
+	})
+	secretTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID,
+		"issue_id":   f.secretIssue,
+		"status":     "running",
+	})
+
+	fetch := func(userID string) map[string]AgentTaskResponse {
+		t.Helper()
+		req := asUser(newRequest(http.MethodGet, "/api/agent-task-snapshot", nil), userID)
+		w := httptest.NewRecorder()
+		testHandler.ListWorkspaceAgentTaskSnapshot(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("ListWorkspaceAgentTaskSnapshot(%s): expected 200, got %d: %s", userID, w.Code, w.Body.String())
+		}
+		var rows []AgentTaskResponse
+		if err := json.NewDecoder(w.Body).Decode(&rows); err != nil {
+			t.Fatalf("decode snapshot: %v", err)
+		}
+		out := make(map[string]AgentTaskResponse, len(rows))
+		for _, r := range rows {
+			out[r.ID] = r
+		}
+		return out
+	}
+
+	// Insider sees hydrated identifier + title on both public and private issues.
+	insiderRows := fetch(f.insider)
+	pubForInsider, ok := insiderRows[publicTaskID]
+	if !ok {
+		t.Fatalf("insider missing public task %s", publicTaskID)
+	}
+	if pubForInsider.IssueIdentifier == "" || pubForInsider.IssueTitle != f.marker+" public issue" {
+		t.Errorf("insider public task metadata = (%q, %q), want non-empty identifier and %q",
+			pubForInsider.IssueIdentifier, pubForInsider.IssueTitle, f.marker+" public issue")
+	}
+	secForInsider, ok := insiderRows[secretTaskID]
+	if !ok {
+		t.Fatalf("insider missing secret task %s", secretTaskID)
+	}
+	if secForInsider.IssueIdentifier == "" || secForInsider.IssueTitle != f.marker+" secret issue" {
+		t.Errorf("insider secret task metadata = (%q, %q), want non-empty identifier and %q",
+			secForInsider.IssueIdentifier, secForInsider.IssueTitle, f.marker+" secret issue")
+	}
+
+	// Outsider sees hydrated public issue metadata, while the private-project
+	// task remains restricted with empty issue_identifier and issue_title.
+	outsiderRows := fetch(f.outsider)
+	pubForOutsider := outsiderRows[publicTaskID]
+	if pubForOutsider.IssueIdentifier == "" || pubForOutsider.IssueTitle != f.marker+" public issue" {
+		t.Errorf("outsider public task metadata = (%q, %q), want hydrated",
+			pubForOutsider.IssueIdentifier, pubForOutsider.IssueTitle)
+	}
+	secForOutsider, ok := outsiderRows[secretTaskID]
+	if !ok {
+		t.Fatalf("outsider missing restricted secret task %s", secretTaskID)
+	}
+	if !secForOutsider.Restricted {
+		t.Errorf("outsider secret task Restricted = false, want true")
+	}
+	if secForOutsider.IssueIdentifier != "" || secForOutsider.IssueTitle != "" {
+		t.Errorf("outsider secret task leaked metadata: identifier=%q title=%q",
+			secForOutsider.IssueIdentifier, secForOutsider.IssueTitle)
+	}
+}
+
 func TestListWorkspaceWorkingAgents(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -279,7 +359,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	// Insert source issues directly: this test is about the working-agent
 	// projection, so it must not inherit unrelated CreateIssue validation or
 	// side effects. The fixtures cover every direct My Issues relation plus
-	// all three squad-involvement branches.
+	// owned-leader squads (included) and non-leader squad memberships (excluded).
 	insertedIssueIDs := make([]string, 0, 6)
 	insertIssue := func(
 		title, creatorType, creatorID string,
@@ -457,25 +537,21 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 		{
 			name:      "mine defaults to any",
 			query:     "?type=issue&scope=mine",
-			wantCount: 5,
+			wantCount: 3,
 			wantIssueIDs: []string{
 				assignedIssueID,
 				ownedAgentIssueID,
-				directMemberSquadIssueID,
 				ownedLeaderSquadIssueID,
-				ownedMemberSquadIssueID,
 			},
 		},
 		{
 			name:      "mine any",
 			query:     "?type=issue&scope=mine&relation=any",
-			wantCount: 5,
+			wantCount: 3,
 			wantIssueIDs: []string{
 				assignedIssueID,
 				ownedAgentIssueID,
-				directMemberSquadIssueID,
 				ownedLeaderSquadIssueID,
-				ownedMemberSquadIssueID,
 			},
 		},
 		{
@@ -493,12 +569,10 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 		{
 			name:      "mine involved",
 			query:     "?type=issue&scope=mine&relation=involved",
-			wantCount: 4,
+			wantCount: 2,
 			wantIssueIDs: []string{
 				ownedAgentIssueID,
-				directMemberSquadIssueID,
 				ownedLeaderSquadIssueID,
-				ownedMemberSquadIssueID,
 			},
 		},
 	} {
@@ -566,6 +640,9 @@ func TestListWorkspaceWorkingAgentsRejectsInvalidFilters(t *testing.T) {
 		"/api/working-agents?type=issue&parent=not-a-uuid",
 		"/api/working-agents?type=chat&parent=00000000-0000-0000-0000-000000000000",
 		"/api/working-agents?type=issue&scope=mine&parent=00000000-0000-0000-0000-000000000000",
+		"/api/working-agents?type=issue&project=not-a-uuid",
+		"/api/working-agents?type=chat&project=00000000-0000-0000-0000-000000000000",
+		"/api/working-agents?type=issue&parent=00000000-0000-0000-0000-000000000000&project=00000000-0000-0000-0000-000000000000",
 	} {
 		t.Run(path, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -700,6 +777,36 @@ func TestListWorkspaceWorkingAgentsParentScope(t *testing.T) {
 		}
 		if _, ok := byID[siblingAgentID]; ok {
 			t.Errorf("childless issue must not return the sibling agent")
+		}
+	})
+
+	t.Run("project narrows to the project's issues", func(t *testing.T) {
+		var projectID string
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO project (workspace_id, title) VALUES ($1, 'working-agents-project')
+			RETURNING id
+		`, testWorkspaceID).Scan(&projectID); err != nil {
+			t.Fatalf("insert project: %v", err)
+		}
+		t.Cleanup(func() {
+			testPool.Exec(ctx, `UPDATE issue SET project_id = NULL WHERE project_id = $1`, projectID)
+			testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, projectID)
+		})
+		if _, err := testPool.Exec(ctx, `UPDATE issue SET project_id = $1 WHERE id = $2`, projectID, firstChildID); err != nil {
+			t.Fatalf("move issue into project: %v", err)
+		}
+
+		byID := read(t, "?type=issue&project="+projectID)
+
+		child, ok := byID[childAgentID]
+		if !ok {
+			t.Fatalf("agent running on the project's issue was not returned")
+		}
+		if child.RunningTaskCount != 1 || len(child.IssueIDs) != 1 || child.IssueIDs[0] != firstChildID {
+			t.Errorf("got %d running on %v, want 1 on [%s]", child.RunningTaskCount, child.IssueIDs, firstChildID)
+		}
+		if _, ok := byID[siblingAgentID]; ok {
+			t.Errorf("agent running outside the project must not be returned")
 		}
 	})
 

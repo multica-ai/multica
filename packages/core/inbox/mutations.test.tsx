@@ -8,10 +8,23 @@ import type { ReactNode } from "react";
 
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import type { InboxItem, InboxWorkspaceUnread } from "../types";
-import { useDeleteInbox, useMarkInboxRead, useMarkInboxUnread, useMarkIssueInboxRead, useUnarchiveInbox } from "./mutations";
+import type { InboxItem, InboxWorkspaceUnread, IssueStatusEntry, SnoozedInboxIssue } from "../types";
+import {
+  useArchiveAllInbox,
+  useArchiveAllReadInbox,
+  useArchiveCompletedInbox,
+  useDeleteInbox,
+  useMarkInboxRead,
+  useMarkInboxUnread,
+  useMarkIssueInboxRead,
+  useUnarchiveInbox,
+  undoUnsubscribeArchiveInbox,
+  useUnsubscribeArchiveInbox,
+} from "./mutations";
 import { inboxKeys, useInboxUnreadCount } from "./queries";
 import { onInboxSummaryInvalidate } from "./ws-updaters";
+import { issueStatusKeys } from "../issue-statuses/queries";
+import { issueKeys } from "../issues/queries";
 import { createQueryClient } from "../query-client";
 
 vi.mock("../hooks", () => ({
@@ -407,32 +420,40 @@ describe("unread summary is server-owned", () => {
     });
   });
 
-  it("does not move the badge from the list patch alone", async () => {
-    // A local recompute would read the patched list and write 0 here. It must
-    // not: the list cache proves only that the list loaded once, never that it
-    // is complete or concurrent with the summary — and once the list is
-    // paginated, one page cannot produce a workspace-wide count.
+  it("patches the unread badge by exact delta from the cached list and rolls back on failure", async () => {
+    // Delta-based (not list-length recompute): if the server summary reports 50
+    // unread groups across pages and 1 cached group flips from unread -> read,
+    // the badge moves to 49 immediately, rolls back to 50 on failure, and still
+    // invalidates on settle so server truth converges.
+    let rejectReq!: (err: Error) => void;
     setApiInstance({
-      markInboxRead: vi.fn(async (id: string) => item({ id, read: true })),
+      markInboxRead: vi.fn(
+        () =>
+          new Promise<InboxItem>((_res, rej) => {
+            rejectReq = rej;
+          }),
+      ),
     } as unknown as ApiClient);
     queryClient.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
       item({ id: "inbox-1", read: false, archived: false }),
     ]);
     queryClient.setQueryData<InboxWorkspaceUnread[]>(
       inboxKeys.unreadSummary(),
-      [{ workspace_id: WORKSPACE_ID, count: 1 }],
+      [{ workspace_id: WORKSPACE_ID, count: 50 }],
     );
 
     const { result } = renderHook(() => useMarkInboxRead(), {
       wrapper: createWrapper(queryClient),
     });
-    result.current.mutate("inbox-1");
+    act(() => result.current.mutate("inbox-1"));
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    // The row flipped immediately...
-    expect(listCache(queryClient)[0]?.read).toBe(true);
-    // ...and the badge was never written locally; only invalidated.
-    expect(summaryCount(queryClient)).toBe(1);
+    await waitFor(() => expect(listCache(queryClient)[0]?.read).toBe(true));
+    expect(summaryCount(queryClient)).toBe(49);
+
+    await act(async () => rejectReq(new Error("offline")));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(listCache(queryClient)[0]?.read).toBe(false);
+    expect(summaryCount(queryClient)).toBe(50);
     expect(
       queryClient
         .getQueryCache()
@@ -535,4 +556,261 @@ describe("unread summary is server-owned", () => {
       }
     },
   );
+});
+
+describe("useUnsubscribeArchiveInbox", () => {
+  function setup(api: Partial<ApiClient>) {
+    const qc = createQueryClient();
+    setApiInstance({ listInbox: vi.fn(() => new Promise(() => {})), ...api } as unknown as ApiClient);
+    qc.setQueryData(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "a", archived: false }),
+      item({ id: "b", archived: false }),
+      item({ id: "c", issue_id: "issue-2", archived: false }),
+    ]);
+    const { result } = renderHook(() => useUnsubscribeArchiveInbox(), { wrapper: createWrapper(qc) });
+    return { qc, result };
+  }
+
+  it("leaves the issue before archiving and takes its rows out at once", async () => {
+    const calls: string[] = [];
+    const { qc, result } = setup({
+      unsubscribeFromIssue: vi.fn(async (id: string) => { calls.push(`unsubscribe:${id}`); }),
+      archiveInbox: vi.fn(async (id: string) => { calls.push(`archive:${id}`); return {} as never; }),
+    });
+    act(() => result.current.mutate({ id: "a", issueId: "issue-1", scope: "issue" }));
+    await waitFor(() =>
+      expect(listCache(qc).map((i) => [i.id, i.archived])).toEqual([["a", true], ["b", true], ["c", false]]),
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(calls).toEqual(["unsubscribe:issue-1", "archive:a"]);
+  });
+
+  it("uses the subtree opt-out for scope subtree and refreshes subscriber lists", async () => {
+    const unsubscribeFromIssueSubtree = vi.fn(async () => {});
+    const { qc, result } = setup({ unsubscribeFromIssueSubtree, archiveInbox: vi.fn(async () => ({}) as never) });
+    qc.setQueryData(issueKeys.subscribers("issue-1"), []);
+    act(() => result.current.mutate({ id: "a", issueId: "issue-1", scope: "subtree" }));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(unsubscribeFromIssueSubtree).toHaveBeenCalledWith("issue-1");
+    expect(qc.getQueryState(issueKeys.subscribers("issue-1"))?.isInvalidated).toBe(true);
+  });
+
+  it("reports the result through its own callbacks after the caller unmounts", async () => {
+    for (const fail of [false, true]) {
+      let settle!: () => void;
+      let reject!: (e: Error) => void;
+      const request = new Promise<void>((res, rej) => { settle = res; reject = rej; });
+      const qc = createQueryClient();
+      setApiInstance({
+        listInbox: vi.fn(() => new Promise(() => {})),
+        listSubscribedIssueIds: vi.fn(async () => []),
+        unsubscribeFromIssue: vi.fn(() => request),
+        archiveInbox: vi.fn(async () => ({}) as never),
+      } as unknown as ApiClient);
+      const onSuccess = vi.fn();
+      const onError = vi.fn();
+      const { result, unmount } = renderHook(
+        () => useUnsubscribeArchiveInbox({ onSuccess, onError }),
+        { wrapper: createWrapper(qc) },
+      );
+      act(() => result.current.mutate({ id: "a", issueId: "issue-1", scope: "issue" }));
+      unmount();
+      await act(async () => { if (fail) reject(new Error("nope")); else settle(); });
+      await waitFor(() => expect((fail ? onError : onSuccess)).toHaveBeenCalledOnce());
+      expect(fail ? onSuccess : onError).not.toHaveBeenCalled();
+      qc.clear();
+    }
+  });
+
+  it("does not archive when the unsubscribe fails, and puts the rows back", async () => {
+    const archiveInbox = vi.fn(async () => ({}) as never);
+    const { qc, result } = setup({
+      unsubscribeFromIssue: vi.fn(async () => { throw new Error("nope"); }),
+      archiveInbox,
+    });
+    act(() => result.current.mutate({ id: "a", issueId: "issue-1", scope: "issue" }));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(archiveInbox).not.toHaveBeenCalled();
+    expect(listCache(qc).every((i) => !i.archived)).toBe(true);
+  });
+});
+
+describe("undoUnsubscribeArchiveInbox", () => {
+  it("restores the subscription as it was, never by subscribing again, then the item", async () => {
+    const calls: string[] = [];
+    const qc = createQueryClient();
+    const subscribeToIssue = vi.fn(async () => {});
+    setApiInstance({
+      subscribeToIssue,
+      undoUnsubscribeFromIssue: vi.fn(async (id: string) => { calls.push(`undo:${id}`); }),
+      unarchiveInbox: vi.fn(async (id: string) => { calls.push(`unarchive:${id}`); return {} as never; }),
+      listInbox: vi.fn(() => new Promise(() => {})),
+      listSubscribedIssueIds: vi.fn(async () => []),
+    } as unknown as ApiClient);
+    await undoUnsubscribeArchiveInbox(qc, WORKSPACE_ID, { id: "a", issueId: "issue-1" });
+    expect(calls).toEqual(["undo:issue-1", "unarchive:a"]);
+    expect(subscribeToIssue).not.toHaveBeenCalled();
+  });
+});
+
+describe("batch inbox archive mutations — optimistic updates & rollback", () => {
+  it("useArchiveAllReadInbox optimistically archives read groups only and rolls back on error", async () => {
+    const qc = createQueryClient();
+    let rejectReq!: (err: Error) => void;
+    setApiInstance({
+      archiveAllReadInbox: vi.fn(
+        () =>
+          new Promise<{ count: number }>((_res, rej) => {
+            rejectReq = rej;
+          }),
+      ),
+    } as unknown as ApiClient);
+
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "read-new", issue_id: "i-read", read: true, archived: false, created_at: "2026-06-15T10:00:00Z" }),
+      item({ id: "read-old", issue_id: "i-read", read: false, archived: false, created_at: "2026-06-15T09:00:00Z" }),
+      item({ id: "unread-new", issue_id: "i-unread", read: false, archived: false, created_at: "2026-06-15T10:00:00Z" }),
+      item({ id: "unread-old", issue_id: "i-unread", read: true, archived: false, created_at: "2026-06-15T09:00:00Z" }),
+    ]);
+
+    const { result } = renderHook(() => useArchiveAllReadInbox(), { wrapper: createWrapper(qc) });
+    act(() => result.current.mutate());
+
+    await waitFor(() =>
+      expect(listCache(qc).find((i) => i.id === "read-new")?.archived).toBe(true),
+    );
+    // Entire read issue group archived; unread group wholly untouched
+    expect(listCache(qc).find((i) => i.id === "read-old")?.archived).toBe(true);
+    expect(listCache(qc).find((i) => i.id === "unread-new")?.archived).toBe(false);
+    expect(listCache(qc).find((i) => i.id === "unread-old")?.archived).toBe(false);
+
+    await act(async () => rejectReq(new Error("boom")));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(listCache(qc).every((i) => !i.archived)).toBe(true);
+  });
+
+  it("useArchiveCompletedInbox archives built-in & custom terminal statuses, drops unread badge delta, and rolls back on error", async () => {
+    const qc = createQueryClient();
+    let rejectReq!: (err: Error) => void;
+    setApiInstance({
+      archiveCompletedInbox: vi.fn(
+        () =>
+          new Promise<{ count: number }>((_res, rej) => {
+            rejectReq = rej;
+          }),
+      ),
+    } as unknown as ApiClient);
+
+    const statuses: IssueStatusEntry[] = [
+      {
+        id: "st-shipped",
+        workspace_id: WORKSPACE_ID,
+        key: "shipped",
+        name: "Shipped",
+        description: "",
+        category: "done",
+        color: "#00aa00",
+        icon: null,
+        position: 10,
+        is_system: false,
+        archived_at: null,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ];
+    qc.setQueryData(issueStatusKeys.list(WORKSPACE_ID), { statuses });
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "done-unread", issue_id: "i-done", issue_status: "done", read: false, archived: false }),
+      item({ id: "custom-done", issue_id: "i-shipped", issue_status: "shipped", read: false, archived: false }),
+      item({ id: "open-unread", issue_id: "i-open", issue_status: "in_progress", read: false, archived: false }),
+    ]);
+    qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID), [
+      {
+        issue_id: "i-done",
+        item_id: "done-unread",
+        issue_status: "done",
+        snoozed_until: "2099-01-01T00:00:00Z",
+        snoozed_at: "2026-06-15T00:00:00Z",
+        updates: 0,
+      },
+      {
+        // Snoozed-only completed issue (absent from inboxKeys.list, mirroring ListInboxItems SQL)
+        issue_id: "i-snoozed-done",
+        item_id: "snoozed-done-item",
+        issue_status: "shipped",
+        snoozed_until: "2099-01-01T00:00:00Z",
+        snoozed_at: "2026-06-15T00:00:00Z",
+        updates: 0,
+      },
+      {
+        issue_id: "i-snoozed-open",
+        item_id: "snoozed-open-item",
+        issue_status: "in_progress",
+        snoozed_until: "2099-01-01T00:00:00Z",
+        snoozed_at: "2026-06-15T00:00:00Z",
+        updates: 0,
+      },
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: WORKSPACE_ID, count: 3 },
+    ]);
+
+    const { result } = renderHook(() => useArchiveCompletedInbox(), { wrapper: createWrapper(qc) });
+    act(() => result.current.mutate());
+
+    await waitFor(() =>
+      expect(listCache(qc).find((i) => i.id === "done-unread")?.archived).toBe(true),
+    );
+    expect(listCache(qc).find((i) => i.id === "custom-done")?.archived).toBe(true);
+    expect(listCache(qc).find((i) => i.id === "open-unread")?.archived).toBe(false);
+    expect(
+      qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))?.map((e) => e.issue_id),
+    ).toEqual(["i-snoozed-open"]);
+    // 2 completed unread groups archived -> badge drops from 3 to 1 immediately
+    expect(summaryCount(qc)).toBe(1);
+
+    await act(async () => rejectReq(new Error("failed")));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(listCache(qc).every((i) => !i.archived)).toBe(true);
+    expect(qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))).toHaveLength(3);
+    expect(summaryCount(qc)).toBe(3);
+  });
+
+  it("useArchiveAllInbox optimistically clears active rows and zeroes unread badge with error rollback", async () => {
+    const qc = createQueryClient();
+    let rejectReq!: (err: Error) => void;
+    setApiInstance({
+      archiveAllInbox: vi.fn(
+        () =>
+          new Promise<{ count: number }>((_res, rej) => {
+            rejectReq = rej;
+          }),
+      ),
+    } as unknown as ApiClient);
+
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "a1", issue_id: "i1", read: false, archived: false }),
+      item({ id: "a2", issue_id: "i2", read: true, archived: false }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: WORKSPACE_ID, count: 1 },
+      { workspace_id: "other-ws", count: 4 },
+    ]);
+
+    const { result } = renderHook(() => useArchiveAllInbox(), { wrapper: createWrapper(qc) });
+    act(() => result.current.mutate());
+
+    await waitFor(() => expect(listCache(qc).every((i) => i.archived)).toBe(true));
+    expect(summaryCount(qc)).toBeUndefined();
+    expect(
+      qc
+        .getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())
+        ?.find((w) => w.workspace_id === "other-ws")?.count,
+    ).toBe(4);
+
+    await act(async () => rejectReq(new Error("offline")));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(listCache(qc).every((i) => !i.archived)).toBe(true);
+    expect(summaryCount(qc)).toBe(1);
+  });
 });

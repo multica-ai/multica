@@ -5,11 +5,18 @@ import type { InboxItem } from "./inbox";
 import type { Comment, Reaction } from "./comment";
 import type { TimelineEntry } from "./activity";
 import type { Workspace, MemberWithUser, Invitation } from "./workspace";
-import type { Project } from "./project";
+import type { Project, ProjectResource } from "./project";
 import type { Label } from "./label";
 
 // WebSocket event types (matching Go server protocol/events.go)
 export type WSEventType =
+  | "doc:created"
+  | "doc:updated"
+  | "doc:deleted"
+  | "doc_folder:created"
+  | "doc_folder:updated"
+  | "doc_folder:deleted"
+  | "doc_comment:changed"
   | "issue:created"
   | "issue:updated"
   | "issue_attachments:changed"
@@ -64,6 +71,7 @@ export type WSEventType =
   | "chat:reply_notification"
   | "chat:quick_actions"
   | "chat:cancel_finalized"
+  | "chat:wakeup_changed"
   | "chat:session_created"
   | "chat:session_read"
   | "chat:session_deleted"
@@ -71,6 +79,9 @@ export type WSEventType =
   | "project:created"
   | "project:updated"
   | "project:deleted"
+  | "project_resource:created"
+  | "project_resource:updated"
+  | "project_resource:deleted"
   | "squad:created"
   | "squad:updated"
   | "squad:deleted"
@@ -128,8 +139,12 @@ export interface IssueUpdatedPayload {
   assignee_changed?: boolean;
   status_changed?: boolean;
   project_changed?: boolean;
+  stage_changed?: boolean;
   title_changed?: boolean;
   parent_changed?: boolean;
+  // A blocker edge was added or removed; the issue at its other end lists
+  // this one under `blocking`, so the change reaches past this issue.
+  blockers_changed?: boolean;
   prev_parent_issue_id?: string | null;
   // Both ends of a duplicate-mark change (MUL-7349). The mark is not on Issue,
   // so these tell the realtime layer whose duplicate relations to refresh.
@@ -265,19 +280,44 @@ export interface InboxBatchReadPayload {
 export interface InboxBatchArchivedPayload {
   recipient_id: string;
   count: number;
+  /** Set when the batch is one issue's notifications. */
+  issue_id?: string;
+  /**
+   * Why the server archived them on its own: "issue_status_terminal" when the
+   * recipient completed the issue, or "actor_acted" when they triggered an
+   * agent, commented on it, changed its status, or reassigned it. Older clients
+   * (v0.12.0 and earlier) only recognize these two values, so agent-triggered
+   * auto-archives keep `reason: "actor_acted"` and pass `trigger: "agent_triggered"`.
+   * Other values may appear; absent for user-requested batches.
+   */
+  reason?: string;
+  /**
+   * Optional finer-grained trigger for newer clients when `reason` remains
+   * `"actor_acted"` for backward compatibility (e.g. `"agent_triggered"`).
+   */
+  trigger?: string;
 }
 
-export interface CommentCreatedPayload {
+/**
+ * The issue's `updated_at` / `last_activity_at` after a comment write, sent
+ * beside `issue_revision`. Absent from older servers.
+ */
+export interface CommentIssueTouch {
+  issue_updated_at?: string;
+  issue_last_activity_at?: string;
+}
+
+export interface CommentCreatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentUpdatedPayload {
+export interface CommentUpdatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentDeletedPayload {
+export interface CommentDeletedPayload extends CommentIssueTouch {
   comment_id: string;
   issue_id: string;
   issue_revision?: number;
@@ -358,6 +398,12 @@ export interface TaskMessagePayload {
    */
   output_truncated?: boolean;
   created_at?: string;
+  /**
+   * The agent restricts its tool inputs and outputs and this reader is not
+   * allowed them: `input`, `output` and `content` were removed from this
+   * tool_use/tool_result by the server, not empty to begin with.
+   */
+  details_hidden?: boolean;
 }
 
 export interface TaskQueuedPayload {
@@ -397,6 +443,9 @@ export interface TaskRunningPayload {
 
 export interface TaskUsageUpdatedPayload {
   task_id: string;
+  issue_id?: string;
+  chat_session_id?: string;
+  doc_id?: string;
 }
 
 // task:waiting_local_directory fires when the daemon dequeues a task but
@@ -422,6 +471,8 @@ export interface TaskCompletedPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface TaskFailedPayload {
@@ -432,6 +483,8 @@ export interface TaskFailedPayload {
   status: string;
   failure_reason?: string;
   retry_pending?: boolean;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface TaskCancelledPayload {
@@ -440,6 +493,8 @@ export interface TaskCancelledPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface ReactionAddedPayload {
@@ -553,6 +608,17 @@ export interface ChatQuickActionsPayload {
  * draft-restores endpoint. All fields beyond the discriminator are optional —
  * treat defensively and fall back to a refetch.
  */
+/**
+ * A chat wakeup was created, changed, ended, or started a turn (`task_id`).
+ * Delivered only to the conversation's owner.
+ */
+export interface ChatWakeupChangedPayload {
+  chat_session_id: string;
+  wakeup_id: string;
+  status: string;
+  task_id?: string;
+}
+
 export interface ChatCancelFinalizedPayload {
   outcome: "stopped" | "restored";
   chat_session_id: string;
@@ -590,6 +656,21 @@ export interface ProjectUpdatedPayload {
 
 export interface ProjectDeletedPayload {
   project_id: string;
+}
+
+export interface ProjectResourceCreatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceUpdatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceDeletedPayload {
+  project_id: string;
+  resource_id: string;
 }
 
 export interface InvitationCreatedPayload {
@@ -698,6 +779,7 @@ export interface WSEventPayloadMap {
   "chat:reply_notification": ChatReplyNotificationPayload;
   "chat:quick_actions": ChatQuickActionsPayload;
   "chat:cancel_finalized": ChatCancelFinalizedPayload;
+  "chat:wakeup_changed": ChatWakeupChangedPayload;
   "chat:session_created": ChatSessionCreatedPayload;
   "chat:session_read": ChatSessionReadPayload;
   "chat:session_deleted": ChatSessionDeletedPayload;
@@ -705,6 +787,9 @@ export interface WSEventPayloadMap {
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
+  "project_resource:created": ProjectResourceCreatedPayload;
+  "project_resource:updated": ProjectResourceUpdatedPayload;
+  "project_resource:deleted": ProjectResourceDeletedPayload;
   "invitation:created": InvitationCreatedPayload;
   "invitation:accepted": InvitationAcceptedPayload;
   "invitation:declined": InvitationDeclinedPayload;

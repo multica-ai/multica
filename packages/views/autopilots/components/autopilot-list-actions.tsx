@@ -72,13 +72,19 @@ export function DeleteAutopilotsDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {t(($) => $.actions.delete_dialog.title)}
+            {rows.length === 1
+              ? t(($) => $.actions.delete_dialog.title)
+              : t(($) => $.actions.delete_dialog.title_multiple, { count: rows.length })}
           </DialogTitle>
           <DialogDescription>
-            {t(($) => $.actions.delete_dialog.description, {
-              count: rows.length,
-              name: rows[0]?.title ?? "",
-            })}
+            {rows.length === 1
+              ? t(($) => $.actions.delete_dialog.description_single, {
+                  name: rows[0]?.title ?? "",
+                })
+              : t(($) => $.actions.delete_dialog.description, {
+                  count: rows.length,
+                  name: rows[0]?.title ?? "",
+                })}
           </DialogDescription>
         </DialogHeader>
         <p className="text-caption text-muted-foreground">
@@ -103,7 +109,7 @@ export function DeleteAutopilotsDialog({
           >
             {deleting ? (
               <>
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+                <Loader2 className="mr-1 size-3.5 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.actions.delete_dialog.deleting)}
               </>
             ) : (
