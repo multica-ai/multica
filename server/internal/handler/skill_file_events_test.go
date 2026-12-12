@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,32 +19,32 @@ import (
 )
 
 // A supporting-file write is a change to the skill: it must bump the skill's
-// updated_at and announce skill:updated with the full file set, exactly like
-// PUT /api/skills/{id} does. Before this, clients holding the skill never
-// learned that a file had changed.
+// updated_at and announce a slim skill:updated payload (omitting SKILL.md body
+// and supporting-file contents so clients refetch on demand without bloating
+// realtime broadcasts).
 func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	skillID := insertHandlerTestSkill(t, "skill-file-events", "body")
 
 	var mu sync.Mutex
-	var updates []SkillWithFilesResponse
+	var updates []map[string]any
 	testHandler.Bus.Subscribe(protocol.EventSkillUpdated, func(e events.Event) {
 		payload, ok := e.Payload.(map[string]any)
 		if !ok {
 			return
 		}
-		skill, ok := payload["skill"].(SkillWithFilesResponse)
+		skill, ok := payload["skill"].(SkillSummaryResponse)
 		if !ok || skill.ID != skillID {
 			return
 		}
 		mu.Lock()
-		updates = append(updates, skill)
+		updates = append(updates, payload)
 		mu.Unlock()
 	})
-	lastUpdate := func() (SkillWithFilesResponse, int) {
+	lastUpdate := func() (map[string]any, int) {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(updates) == 0 {
-			return SkillWithFilesResponse{}, 0
+			return nil, 0
 		}
 		return updates[len(updates)-1], len(updates)
 	}
@@ -67,23 +69,36 @@ func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("UpsertSkillFile: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
+	var createdFile SkillFileResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &createdFile); err != nil {
+		t.Fatalf("decode UpsertSkillFile response: %v", err)
+	}
+	if createdFile.ID == "" {
+		t.Fatal("UpsertSkillFile returned empty file id")
+	}
 
 	got, n := lastUpdate()
 	if n != 1 {
 		t.Fatalf("expected 1 skill:updated after upsert, got %d", n)
 	}
-	if len(got.Files) != 1 || got.Files[0].Path != "notes/a.md" || got.Files[0].Content != "alpha" {
-		t.Fatalf("upsert event files = %+v, want the one upserted file", got.Files)
+	if got["skill_id"] != skillID {
+		t.Fatalf("upsert event skill_id = %v, want %s", got["skill_id"], skillID)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal upsert event: %v", err)
+	}
+	if strings.Contains(string(raw), `"content"`) || strings.Contains(string(raw), `"files"`) {
+		t.Fatalf("skill:updated payload should omit content and files, got %s", string(raw))
 	}
 	afterUpsert := updatedAt()
 	if !afterUpsert.After(before) {
 		t.Fatalf("upsert did not bump skill.updated_at: before %v, after %v", before, afterUpsert)
 	}
 
-	fileID := got.Files[0].ID
 	w = httptest.NewRecorder()
-	req = newRequest("DELETE", "/api/skills/"+skillID+"/files/"+fileID, nil)
-	req = withURLParams(req, "id", skillID, "fileId", fileID)
+	req = newRequest("DELETE", "/api/skills/"+skillID+"/files/"+createdFile.ID, nil)
+	req = withURLParams(req, "id", skillID, "fileId", createdFile.ID)
 	testHandler.DeleteSkillFile(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("DeleteSkillFile: expected 204, got %d: %s", w.Code, w.Body.String())
@@ -93,11 +108,89 @@ func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("expected 2 skill:updated after delete, got %d", n)
 	}
-	if len(got.Files) != 0 {
-		t.Fatalf("delete event files = %+v, want none", got.Files)
+	if got["skill_id"] != skillID {
+		t.Fatalf("delete event skill_id = %v, want %s", got["skill_id"], skillID)
 	}
 	if !updatedAt().After(afterUpsert) {
 		t.Fatal("delete did not bump skill.updated_at")
+	}
+}
+
+func TestSkillRealtimeEventsOmitContentAndFiles(t *testing.T) {
+	largeBody := strings.Repeat("skill-body-", 2048)
+	largeFile := strings.Repeat("supporting-file-", 2048)
+
+	var mu sync.Mutex
+	var captured []events.Event
+	capture := func(e events.Event) {
+		mu.Lock()
+		captured = append(captured, e)
+		mu.Unlock()
+	}
+	testHandler.Bus.Subscribe(protocol.EventSkillCreated, capture)
+	testHandler.Bus.Subscribe(protocol.EventSkillUpdated, capture)
+
+	w := httptest.NewRecorder()
+	createReq := newRequest("POST", "/api/skills", map[string]any{
+		"name":        "slim-broadcast-skill",
+		"description": "compact summary check",
+		"content":     largeBody,
+		"files": []map[string]any{
+			{"path": "ref/large.md", "content": largeFile},
+		},
+	})
+	testHandler.CreateSkill(w, createReq)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateSkill: expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var created SkillWithFilesResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode CreateSkill: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, created.ID)
+	})
+
+	w = httptest.NewRecorder()
+	updateReq := withURLParam(newRequest("PUT", "/api/skills/"+created.ID, map[string]any{
+		"description": "updated summary",
+		"content":     largeBody + "-v2",
+	}), "id", created.ID)
+	testHandler.UpdateSkill(w, updateReq)
+	if w.Code != http.StatusOK {
+		t.Fatalf("UpdateSkill: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawCreated, sawUpdated bool
+	for _, ev := range captured {
+		payload, ok := ev.Payload.(map[string]any)
+		if !ok || payload["skill_id"] != created.ID {
+			continue
+		}
+		if _, ok := payload["skill"].(SkillSummaryResponse); !ok {
+			t.Fatalf("%s event skill field has type %T, want SkillSummaryResponse", ev.Type, payload["skill"])
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal %s event: %v", ev.Type, err)
+		}
+		if strings.Contains(string(raw), "skill-body-") || strings.Contains(string(raw), "supporting-file-") {
+			t.Fatalf("%s event leaked skill or file content (%d bytes)", ev.Type, len(raw))
+		}
+		if strings.Contains(string(raw), `"content"`) || strings.Contains(string(raw), `"files"`) {
+			t.Fatalf("%s event included content/files keys: %s", ev.Type, string(raw))
+		}
+		if ev.Type == protocol.EventSkillCreated {
+			sawCreated = true
+		}
+		if ev.Type == protocol.EventSkillUpdated {
+			sawUpdated = true
+		}
+	}
+	if !sawCreated || !sawUpdated {
+		t.Fatalf("expected both skill:created (%v) and skill:updated (%v) for %s", sawCreated, sawUpdated, created.ID)
 	}
 }
 
