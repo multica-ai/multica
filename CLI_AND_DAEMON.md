@@ -210,6 +210,12 @@ file is in the way, and the refresh is additionally skipped when the daemon
 was launched by an external supervisor (systemd `INVOCATION_ID` for a unit
 that is not ours).
 
+On macOS, the LaunchAgent relaunches the daemon from the registered executable
+after an update. If the replacement fails during startup, the launcher tries
+up to three starts and reports the failed attempts in the macOS system log
+under `multica-daemon-launchd`. An already loaded LaunchAgent picks up the
+rewritten registration the next time it is loaded, normally at login.
+
 `daemon stop` stops the daemon but keeps the registration — it says nothing
 about the next boot; `autostart disable` is what turns that off. Disabling
 never disturbs a running daemon: on Linux the wants link is removed while

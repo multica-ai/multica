@@ -157,6 +157,9 @@ func main() {
 	}
 	cli.CleanupStaleUpdateArtifacts()
 	if err := rootCmd.Execute(); err != nil {
+		if err == errDaemonLaunchdHandoff {
+			os.Exit(daemonLaunchdHandoffExitStatus)
+		}
 		if err != errSilent {
 			fmt.Fprintln(os.Stderr, cli.FormatError(err, debugFlag))
 		}
