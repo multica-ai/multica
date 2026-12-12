@@ -421,7 +421,7 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 		// prose. What stays pinned: the fact, each boundary, each exception,
 		// and the handoff triple — the things an agent cannot infer.
 		"any run-owned work still active is orphaned",
-		"no background-completion wakeup",
+		"no background-completion wakeup — not from the platform and not from this harness either",
 		"whatever a tool response promises",
 		"Never background-and-yield",
 		"foreground tool calls that block",

@@ -11,7 +11,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -281,6 +283,7 @@ func runFakeClaudeSupplement() {
 		if prompt := read(); prompt["type"] != "user" {
 			os.Exit(19)
 		}
+		fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"original goal completed"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","result":"original goal completed"}`)
 		if _, err := reader.ReadBytes('\n'); err != io.EOF {
 			os.Exit(19)
@@ -322,6 +325,7 @@ func runFakeClaudeSupplement() {
 	if out := hook("Stop"); len(out) != 0 {
 		os.Exit(17)
 	}
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"original goal and tests completed"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","session_id":"claude-supplement","result":"original goal and tests completed"}`)
 	if _, err := reader.ReadBytes('\n'); err != io.EOF {
 		os.Exit(18)
@@ -428,6 +432,7 @@ func runFakeClaudePendingControlResult() {
 			os.Exit(23)
 		}
 	}
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","result":"done"}`)
 	for i := 0; i < 128; i++ {
 		fmt.Printf(`{"type":"log","log":{"level":"info","message":"%s"}}`+"\n", strings.Repeat("x", 4096))
@@ -518,6 +523,297 @@ func TestClaudeResultDrainsPendingControlReplies(t *testing.T) {
 			}
 			if !cancelRun && result.Output != "done" {
 				t.Fatalf("output = %q", result.Output)
+			}
+		})
+	}
+}
+
+// claudeBackgroundGuardHook builds a PreToolUse hook_callback with the given
+// tool input, the shape Claude Code 2.1.329 sends under bypassPermissions.
+func claudeBackgroundGuardHook(tool string, toolInput map[string]any) claudeSDKMessage {
+	request, _ := json.Marshal(map[string]any{
+		"subtype":     "hook_callback",
+		"callback_id": "multica-supplement-PreToolUse",
+		"input": map[string]any{
+			"hook_event_name": "PreToolUse",
+			"tool_name":       tool,
+			"tool_input":      toolInput,
+		},
+	})
+	return claudeSDKMessage{Type: "control_request", RequestID: "req-guard", Request: request}
+}
+
+// The PreToolUse background guard is the structural defence for
+// bypassPermissions (GH #11810): run_in_background never reaches the permission
+// channel there, but PreToolUse callbacks still arrive, so the daemon denies
+// the launch before it starts. Verified against the real CLI: the deny reason
+// becomes the tool result and the model retries in the foreground.
+func TestClaudeTurnDeniesBackgroundToolViaPreToolUseHook(t *testing.T) {
+	t.Parallel()
+
+	var written bytes.Buffer
+	turn := &claudeTurn{
+		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		controlErrors: make(chan error, 1),
+		cancel:        func() {},
+	}
+
+	turn.handleMessage(claudeBackgroundGuardHook("Bash", map[string]any{
+		"command": "sleep 60", "run_in_background": true,
+	}))
+	turn.controlWrites.Wait()
+
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	respInner := resp["response"].(map[string]any)
+	if respInner["request_id"] != "req-guard" {
+		t.Fatalf("expected request_id req-guard, got %v", respInner["request_id"])
+	}
+	inner := respInner["response"].(map[string]any)
+	hookOut := inner["hookSpecificOutput"].(map[string]any)
+	if hookOut["permissionDecision"] != "deny" {
+		t.Fatalf("expected permissionDecision deny, got %v", hookOut["permissionDecision"])
+	}
+	if hookOut["hookEventName"] != "PreToolUse" {
+		t.Fatalf("expected hookEventName PreToolUse, got %v", hookOut["hookEventName"])
+	}
+}
+
+// A foreground tool call must pass the guard untouched — the reply stays the
+// empty hook response (allow, no context), never a deny.
+func TestClaudeTurnAllowsForegroundToolViaPreToolUseHook(t *testing.T) {
+	t.Parallel()
+
+	var written bytes.Buffer
+	turn := &claudeTurn{
+		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		controlErrors: make(chan error, 1),
+		cancel:        func() {},
+	}
+
+	turn.handleMessage(claudeBackgroundGuardHook("Bash", map[string]any{
+		"command": "sleep 60", "run_in_background": false,
+	}))
+	turn.controlWrites.Wait()
+
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	inner := resp["response"].(map[string]any)["response"].(map[string]any)
+	if _, blocked := inner["hookSpecificOutput"]; blocked {
+		t.Fatalf("foreground call must not be denied, got %v", inner)
+	}
+	if behavior, ok := inner["behavior"]; ok {
+		t.Fatalf("hook callback must not get a permission-shaped reply, got behavior=%v", behavior)
+	}
+}
+
+// A hook callback with no supplement session still needs a HOOK-shaped reply.
+// Previously it fell through to handleControlRequest and got a permission
+// payload, which the CLI reads as an invalid hook response and waits out its
+// callback timeout on.
+func TestClaudeTurnAnswersHookCallbackWithoutSupplementSession(t *testing.T) {
+	t.Parallel()
+
+	var written bytes.Buffer
+	turn := &claudeTurn{
+		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		controlErrors: make(chan error, 1),
+		cancel:        func() {},
+	}
+
+	turn.handleMessage(claudeSupplementHook("UserPromptSubmit", ""))
+	turn.controlWrites.Wait()
+
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	respInner := resp["response"].(map[string]any)
+	inner := respInner["response"].(map[string]any)
+	if _, isPermission := inner["behavior"]; isPermission {
+		t.Fatalf("hook callback answered with a permission payload: %v", inner)
+	}
+	if _, isHook := inner["hookSpecificOutput"]; isHook {
+		t.Fatalf("empty hook reply should carry no context, got %v", inner)
+	}
+}
+
+// orphanReplyBuffer lets a test read what the orphan-hook reply goroutine
+// wrote without racing it — the reply is intentionally fire-and-forget, so
+// the test polls until the write lands.
+type orphanReplyBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *orphanReplyBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *orphanReplyBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
+func (b *orphanReplyBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+// After the turn ended (process parked), a hook callback aimed at the dead
+// turn must be answered immediately with an explicit block — never left for
+// the CLI's 30-second callback timeout to drop silently (observed twice in
+// production).
+func TestClaudeProcessBlocksOrphanUserPromptSubmitHook(t *testing.T) {
+	t.Parallel()
+
+	var written orphanReplyBuffer
+	proc := &claudeProcess{
+		inputWriter: &claudeInputWriter{w: &written},
+		logger:      slog.Default(),
+	}
+	proc.setActiveTurn(nil)
+
+	proc.dispatchMessage(claudeSupplementHook("UserPromptSubmit", ""))
+
+	deadline := time.After(3 * time.Second)
+	for written.Len() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("orphan hook callback was never answered")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	inner := resp["response"].(map[string]any)["response"].(map[string]any)
+	if inner["decision"] != "block" {
+		t.Fatalf("expected decision block for an orphan prompt, got %v", inner)
+	}
+}
+
+// Non-prompt orphan hooks (PreToolUse from a subagent, Stop, …) get the empty
+// allow response so the CLI proceeds without hanging or losing the session.
+func TestClaudeProcessAnswersOrphanOtherHooksWithEmptyReply(t *testing.T) {
+	t.Parallel()
+
+	var written orphanReplyBuffer
+	proc := &claudeProcess{
+		inputWriter: &claudeInputWriter{w: &written},
+		logger:      slog.Default(),
+	}
+
+	proc.dispatchMessage(claudeSupplementHook("PreToolUse", ""))
+
+	deadline := time.After(3 * time.Second)
+	for written.Len() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("orphan PreToolUse hook was never answered")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
+		t.Fatalf("unmarshal reply: %v", err)
+	}
+	inner := resp["response"].(map[string]any)["response"].(map[string]any)
+	if inner["decision"] == "block" {
+		t.Fatalf("non-prompt orphan hook must not be blocked, got %v", inner)
+	}
+}
+
+// Events that are not hook callbacks must not provoke an orphan reply.
+func TestClaudeProcessIgnoresNonHookEventsWithoutActiveTurn(t *testing.T) {
+	t.Parallel()
+
+	var written bytes.Buffer
+	proc := &claudeProcess{
+		inputWriter: &claudeInputWriter{w: &written},
+		logger:      slog.Default(),
+	}
+
+	proc.dispatchMessage(claudeSDKMessage{Type: "assistant", Message: json.RawMessage(`{"role":"assistant","content":[]}`)})
+
+	deadline := time.After(200 * time.Millisecond)
+	for written.Len() == 0 {
+		select {
+		case <-deadline:
+			return // nothing written: correct
+		case <-time.After(time.Millisecond):
+		}
+	}
+	t.Fatalf("non-hook event provoked a reply: %q", written.String())
+}
+
+// TestClaudeProcessDispatchNeverWritesAfterDetach pins the detach/handler
+// ordering: setActiveTurn(nil) (the run detaching its turn at terminal) must
+// not land between a dispatched handler starting and finishing. If it could,
+// a late provider event would run against a turn whose channels the run has
+// already closed and panic on a send to a closed channel. The handlers run
+// under turnMu for exactly this guarantee.
+func TestClaudeProcessDispatchNeverWritesAfterDetach(t *testing.T) {
+	for _, oldDispatch := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dispatch=%v", oldDispatch), func(t *testing.T) {
+			ch := make(chan Message, 2)
+			turn := &claudeTurn{msgCh: ch}
+			proc := &claudeProcess{activeTurn: turn}
+			turn.mu.Lock()
+			handled := make(chan any, 1)
+			go func() {
+				defer func() { handled <- recover() }()
+				msg := claudeSDKMessage{Type: "system", SessionID: "qa-late-event"}
+				if oldDispatch {
+					proc.dispatch(func(v *claudeTurn) { v.handleMessage(msg) })
+				} else {
+					proc.dispatchMessage(msg)
+				}
+			}()
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				buf := make([]byte, 1<<20)
+				n := runtime.Stack(buf, true)
+				if strings.Contains(string(buf[:n]), "(*claudeTurn).handleMessage") {
+					break
+				}
+				if time.Now().After(deadline) {
+					turn.mu.Unlock()
+					t.Fatal("handler not entered")
+				}
+				runtime.Gosched()
+			}
+			detached := make(chan struct{})
+			go func() { proc.setActiveTurn(nil); close(detached) }()
+			early := false
+			select {
+			case <-detached:
+				early = true
+			case <-time.After(50 * time.Millisecond):
+			}
+			if early {
+				close(ch)
+			}
+			turn.mu.Unlock()
+			panicValue := <-handled
+			<-detached
+			if !early {
+				close(ch)
+			}
+			if panicValue != nil {
+				t.Errorf("late provider event panicked after the completed turn detached: %v", panicValue)
 			}
 		})
 	}
