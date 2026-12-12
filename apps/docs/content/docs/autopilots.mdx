@@ -91,6 +91,8 @@ When one source sends several event types, add event filters to the trigger. Cli
 
 For example, with `workflow_run` as the event name and `completed, failed` as the actions, only those two kinds of `workflow_run` results are accepted. Multica recognizes the event and action from common request headers and payload fields, including GitHub's `X-GitHub-Event` and the `action` field in the body.
 
+A dot separates the event from its action: a filter on `deploy` with no actions also admits `deploy.anything`. Use `actions` to narrow it, and avoid dots in custom event names. Events that start with a known provider (`github.`, `gitlab.`, `bitbucket.`, `gitea.`) skip that first segment, so `github.workflow_run.completed` is event `workflow_run` with action `completed`.
+
 For GitLab, the event name is the `X-Gitlab-Event` header value exactly as GitLab sends it, such as `Merge Request Hook`, `Issue Hook`, or `Note Hook`, including spaces and capitals; the payload's `object_kind` (`merge_request`) doesn't match. Each listed action is compared with both `object_attributes.action` and `object_attributes.state`, and the rule matches if either value is listed. This rule accepts new, updated, and reopened merge requests and ignores merges and closes:
 
 ```json
@@ -122,6 +124,12 @@ Each rule can also carry `conditions` on payload fields: click **Add condition**
 Each rule supports up to 20 conditions. A field path can contain at most 256 characters, and an `in` list can contain at most 100 values. Creating or updating a trigger with an oversized condition returns HTTP 400.
 
 An empty array expanded by `*` satisfies `not_equals`; a missing path still fails. Event/action mismatches are recorded as `event_filtered`; matching events whose payload conditions fail are recorded as `payload_filtered`. Both return HTTP 200 without creating a run or issue. The delivery list shows the reason and first failing field; the detail shows the saved condition and actual value at receipt. Changing the trigger later does not change this snapshot. Previews are limited to 10 values of 256 characters each; open the raw body for the full value.
+
+**Signal-only triggers.** Set `"forward_payload": false` on a rule to start runs without handing the agent the sender's payload. When that rule matches, the run receives the event name with an empty `eventPayload` (`{}`); in create-issue mode the issue shows the event name and that empty payload. Actions and conditions still evaluate against the original payload, and the delivery record keeps the original body for auditing. Use it when a sender's content shouldn't reach the agent's prompt and the event name alone tells the agent what to do. Leaving the field out keeps today's behaviour; when several rules match, the first matching rule's setting applies.
+
+```json
+{ "event": "price-list-published", "forward_payload": false }
+```
 
 You can also configure these filters entirely through the CLI with `--event-filters-file`. Updating without either filter option preserves existing filters; `--clear-event-filters` explicitly removes them and accepts all events. See the [CLI examples](/cli#webhook-event-filters) for the JSON format and commands.
 
