@@ -185,6 +185,9 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	exerciseEvent(m, analytics.EventAutopilotRunFailed, map[string]any{"cadence": "manual", "trigger_kind": "manual"})
 	exerciseEvent(m, analytics.EventFeedbackSubmitted, map[string]any{"kind": "general", "platform": "web"})
 	exerciseEvent(m, analytics.EventContactSalesSubmitted, map[string]any{"form_source": "page"})
+	exerciseEvent(m, analytics.EventTrialStarted, map[string]any{"trial_source": "new_workspace"})
+	exerciseEvent(m, analytics.EventCheckoutStarted, map[string]any{"checkout_kind": "subscription", "plan": "pro", "interval": "year"})
+	exerciseEvent(m, analytics.EventCheckoutCompleted, map[string]any{"checkout_kind": "subscription", "plan": "pro", "interval": "year"})
 
 	// Direct Record* helpers (no PostHog event source).
 	m.RecordAutopilotRunSkipped("manual", "throttled")

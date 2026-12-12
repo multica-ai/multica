@@ -190,7 +190,7 @@ function ProjectAccessEditor({ project, onClose, changeAccess }: { project: Proj
             disabled={pending} canChangeScope={canManage} canUsePrivate={isPrivate || privateProjects.canAdd}
             canAdd={canManage && privateProjects.canAdd}
             notice={privateProjects.state === "read_only" || privateProjects.state === "unavailable"
-              ? <PaidFeatureNotice state={privateProjects.state} /> : null}
+              ? <PaidFeatureNotice state={privateProjects.state} feature="private_projects" workspaceId={wsId} /> : null}
             canRemove={(id) => canManage && id !== leadId && (isPrivate || id !== userId)}
             onAdd={async (id) => { if (isPrivate) return run({ type: "add", userId: id }); setDraftIds([...selected, id]); return true; }}
             onRemove={async (id) => {
@@ -248,7 +248,7 @@ export function ProjectAccessDraftPicker({ visibility, memberIds, leadId, member
       <PopoverContent side="top" align="end" className="max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto">
         <AccessFields visibility={visibility} onVisibilityChange={(value) => onChange(value, selected)} members={members} selected={selected} leadId={leadId} managerId={managerId} userId={userId}
           disabled={false} canChangeScope canUsePrivate={privateProjects.canAdd} canAdd={privateProjects.canAdd}
-          notice={privateProjects.state === "unavailable" ? <PaidFeatureNotice state="unavailable" /> : null}
+          notice={privateProjects.state === "unavailable" ? <PaidFeatureNotice state="unavailable" feature="private_projects" workspaceId={wsId} /> : null}
           canRemove={(id) => !fixed.includes(id)}
           onAdd={(id) => onChange(visibility, [...selected, id])}
           onRemove={(id) => onChange(visibility, selected.filter((value) => value !== id))} />

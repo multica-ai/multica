@@ -15,6 +15,7 @@ import { ApiError, errorCode } from "@multica/core/api";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
+  capturePricingViewed,
   useChangeWorkspacePlan,
   useCreateWorkspaceSubscriptionCheckout,
   useCreateWorkspaceSubscriptionPortal,
@@ -288,6 +289,8 @@ function BillingTabContent() {
     returnResult === "success",
   );
   const [syncTimedOut, setSyncTimedOut] = useState(false);
+  const pricingViewedRef = useRef<string | null>(null);
+  const billingTriggerSource = navigation.searchParams.get("from")?.trim() || undefined;
   const checkoutIntentRef = useRef<{
     wsId: string;
     plan: WorkspaceSubscriptionPaidPlan;
@@ -472,6 +475,19 @@ function BillingTabContent() {
   }, [awaitingHeldCheckoutAt, refetchSummary]);
 
   const entitlements = summaryQuery.data?.entitlement;
+  useEffect(() => {
+    if (!wsId || !summaryQuery.data) return;
+    if (pricingViewedRef.current === wsId) return;
+    pricingViewedRef.current = wsId;
+    capturePricingViewed({
+      surface: "billing_tab",
+      workspaceId: wsId,
+      plan: summaryQuery.data.entitlement.plan,
+      trialState: summaryQuery.data.trial?.state,
+      humanMembers: summaryQuery.data.humanMembers,
+      triggerSource: billingTriggerSource,
+    });
+  }, [billingTriggerSource, summaryQuery.data, wsId]);
   // Absent from an older Cloud; the row is then left out.
   const dashboardHistoryLimit = entitlements?.limits.dashboardHistoryDays;
   const dashboardHistoryDays =
@@ -917,6 +933,7 @@ function BillingTabContent() {
         interval: intent.interval,
         idempotencyKey: intent.key,
         ...(heldInvite ? { additionalSeats: 1 } : {}),
+        ...(billingTriggerSource ? { triggerSource: billingTriggerSource } : {}),
       });
       if (!response?.url) {
         setCheckoutConfirmOpen(false);

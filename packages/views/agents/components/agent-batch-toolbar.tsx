@@ -311,6 +311,7 @@ export function AgentBatchToolbar({
             canEdit
             hideFooter
             membersAccess={membersAccess}
+            workspaceId={wsId}
             lockedMemberPool={sharedMembers}
             onReadyChange={handleAccessReadyChange}
           />

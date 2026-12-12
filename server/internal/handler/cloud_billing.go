@@ -67,6 +67,9 @@ type cloudSubscriptionCheckoutRequest struct {
 	// invitations, so an invitation the Free member limit held back fits
 	// right after checkout (MUL-9488).
 	AdditionalSeats int `json:"additional_seats,omitempty"`
+	// TriggerSource is optional client-supplied funnel attribution (not
+	// forwarded to Cloud).
+	TriggerSource string `json:"trigger_source,omitempty"`
 }
 
 // maxCheckoutAdditionalSeats bounds the extra seats one checkout may add. The
@@ -146,10 +149,10 @@ func (h *Handler) requireCloudSubscriptionWorkspace(w http.ResponseWriter, r *ht
 	return util.UUIDToString(workspaceUUID), userID, true
 }
 
-func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) {
+func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) *cloudclient.Response {
 	if h.CloudClient == nil || !h.CloudClient.Enabled() {
 		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
-		return
+		return nil
 	}
 	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
@@ -162,9 +165,10 @@ func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request,
 	})
 	if err != nil {
 		writeCloudError(w, r, err)
-		return
+		return nil
 	}
 	writeCloudUserResponse(w, r, resp)
+	return resp
 }
 
 func cloudSubscriptionIdempotencyHeaders(r *http.Request) http.Header {
@@ -204,7 +208,9 @@ func (h *Handler) GetCloudWorkspaceSubscriptionSummary(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodGet, "/api/v1/subscriptions/"+workspaceID+"/summary", userID, nil, nil)
+	if resp := h.proxyCloudSubscription(w, r, http.MethodGet, "/api/v1/subscriptions/"+workspaceID+"/summary", userID, nil, nil); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.maybeRecordAutoTrialStarted(r.Context(), r, workspaceID, userID, resp.Body)
+	}
 }
 
 // GetCloudWorkspaceSubscriptionPrices forwards cloud's validated per-seat price
@@ -283,7 +289,9 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		writeError(w, http.StatusInternalServerError, "failed to build subscription request")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/checkout-sessions", userID, upstreamBody, cloudSubscriptionIdempotencyHeaders(r))
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/checkout-sessions", userID, upstreamBody, cloudSubscriptionIdempotencyHeaders(r)); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordSubscriptionCheckoutStarted(r.Context(), r, workspaceID, userID, in)
+	}
 }
 
 // ReconcileCloudWorkspaceSubscriptionSeats is a hint only: neither this
@@ -307,7 +315,9 @@ func (h *Handler) StartCloudWorkspaceSubscriptionTrial(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil)
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordManualTrialStarted(r.Context(), r, workspaceID, userID, resp.Body)
+	}
 }
 
 // PreviewCloudWorkspaceSubscriptionSeatPurchase accepts only an additive seat
@@ -744,4 +754,7 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		chargeBadCredential()
 	}
 	writeCloudResponse(w, resp)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordStripeCheckoutCompleted(r.Context(), body)
+	}
 }

@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   changePlan: vi.fn(),
   checkPlanChange: vi.fn(),
   startTrial: vi.fn(),
+  capturePricingViewed: vi.fn(),
   changePlanPending: false,
   refetch: vi.fn(),
   refetchSummary: vi.fn(),
@@ -165,6 +166,7 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
     mutateAsync: mocks.startTrial,
     isPending: false,
   }),
+  capturePricingViewed: (...args: unknown[]) => mocks.capturePricingViewed(...args),
 }));
 
 vi.mock("@multica/core/autopilots", () => ({
@@ -3090,6 +3092,37 @@ describe("BillingTab", () => {
       await user.click(screen.getByRole("button", { name: "Add seats" }));
       const dialog = await screen.findByRole("dialog", { name: "Add seats" });
       expect(dialog.querySelector("[data-slot='animated-height']")).not.toBeNull();
+    });
+  });
+
+  describe("commercialization analytics", () => {
+    it("emits pricing_viewed once per workspace and forwards ?from= triggerSource to checkout", async () => {
+      const user = userEvent.setup();
+      navigationState.search = "tab=billing&from=private_projects";
+      mocks.checkout.mockResolvedValueOnce({ url: "https://checkout.stripe.com/c/pay/cs_1" });
+
+      renderWithI18n(<BillingTab />);
+
+      await waitFor(() => expect(mocks.capturePricingViewed).toHaveBeenCalledTimes(1));
+      expect(mocks.capturePricingViewed).toHaveBeenCalledWith({
+        surface: "billing_tab",
+        workspaceId: "workspace-1",
+        plan: "free",
+        trialState: undefined,
+        humanMembers: 3,
+        triggerSource: "private_projects",
+      });
+
+      await user.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+      await user.click(screen.getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledTimes(1));
+      expect(mocks.checkout).toHaveBeenCalledWith(
+        expect.objectContaining({
+          plan: "business",
+          interval: "month",
+          triggerSource: "private_projects",
+        }),
+      );
     });
   });
 });
