@@ -1029,19 +1029,45 @@ var errGitHubRepositoryNotCovered = errors.New("github app installation does not
 // operator-actionable configuration gap, not a missing repository.
 var errGitHubAppPermissionsNotGranted = errors.New("github app installation has not granted the requested permissions")
 
+// Repository tokens carry what agent work needs: clone, push branches, open
+// pull requests, and comment on or close issues. Issues write is optional —
+// an installation that never granted it gets the core set instead of losing
+// managed credentials altogether.
+var (
+	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	repositoryTokenPermissionsWithIssues = map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
+)
+
+// mintWithOptionalIssuesWrite requests a token with issues write first and,
+// when GitHub refuses that set as ungranted, retries with the core set. A
+// refusal of the core set still surfaces errGitHubAppPermissionsNotGranted.
+func mintWithOptionalIssuesWrite(mint func(permissions map[string]string) (string, error)) (string, error) {
+	token, err := mint(repositoryTokenPermissionsWithIssues)
+	if errors.Is(err, errGitHubAppPermissionsNotGranted) {
+		return mint(repositoryTokenPermissions)
+	}
+	return token, err
+}
+
 // createRepositoryInstallationToken creates a 1-hour installation access
-// token locked to a single repository with the minimum permissions remote
-// work needs (clone, push branches, open pull requests). The request names
-// the repository explicitly, and the response must confirm exactly that
+// token locked to a single repository with repositoryTokenPermissions, plus
+// issues write when the installation grants it. The request names the
+// repository explicitly, and the response must confirm exactly that
 // repository; anything wider is discarded.
 func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string) (string, error) {
+	return mintWithOptionalIssuesWrite(func(permissions map[string]string) (string, error) {
+		return requestRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo, permissions)
+	})
+}
+
+func requestRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, permissions map[string]string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	// The repository list is explicit and singular: GitHub refuses a name the
 	// installation cannot access, so the grant can never widen past one repo.
 	body, err := json.Marshal(map[string]any{
 		"repositories": []string{repo},
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"permissions":  permissions,
 	})
 	if err != nil {
 		return "", err
