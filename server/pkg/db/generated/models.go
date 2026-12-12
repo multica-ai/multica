@@ -225,13 +225,13 @@ type AgentTaskQueue struct {
 	DocCommentID                pgtype.UUID        `json:"doc_comment_id"`
 	TranscriptPurgedAt          pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy          pgtype.UUID        `json:"transcript_purged_by"`
+	FirstDispatchedAt           pgtype.Timestamptz `json:"first_dispatched_at"`
 	EffectiveModel              pgtype.Text        `json:"effective_model"`
 	EffectiveThinkingLevel      pgtype.Text        `json:"effective_thinking_level"`
 	EffectiveRuntimeConfig      []byte             `json:"effective_runtime_config"`
 	EffectiveMaxConcurrentTasks pgtype.Int4        `json:"effective_max_concurrent_tasks"`
 	RuntimeConfigSource         pgtype.Text        `json:"runtime_config_source"`
 	RuntimeConfigHint           []byte             `json:"runtime_config_hint"`
-	FirstDispatchedAt           pgtype.Timestamptz `json:"first_dispatched_at"`
 	EffectiveServiceTier        pgtype.Text        `json:"effective_service_tier"`
 }
 
