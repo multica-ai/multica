@@ -98,6 +98,7 @@ Quando uma resposta direcionada ao bot cita uma mensagem que contém uma foto ou
 - `/clear` mantém o Chat atual do Multica e aplica um novo contexto visível para o agente à próxima mensagem não vazia. `/clear <message>` usa essa mensagem como primeiro turno após o limite de contexto; uma citação de resposta selecionada explicitamente permanece anexada.
 - `/issue <title>` cria uma tarefa no Multica; as linhas seguintes são usadas como sua descrição opcional. `/issue` sem título retorna instruções de uso.
 - Sufixos de comando do Telegram como `/issue@your_bot` são suportados em grupos.
+- Um comando dentro de uma mensagem encaminhada não é executado. A mensagem chega ao agente como contexto marcado como encaminhado.
 
 ### Respostas e conteúdo suportado
 
