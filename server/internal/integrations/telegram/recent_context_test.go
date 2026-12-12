@@ -239,3 +239,35 @@ func TestDispatchBuffersGroupMessagesForLaterMentions(t *testing.T) {
 		t.Fatalf("previous mention should appear as members saw it:\n%s", seen[2].Text)
 	}
 }
+
+// Telegram gives a message sent as the group or as a channel a placeholder bot
+// as its sender. The bot cannot act for it, since it names no member, but
+// members read it as part of the conversation.
+func TestDispatchBuffersMessagesSentAsAChat(t *testing.T) {
+	var seen []channel.InboundMessage
+	c := &telegramChannel{
+		botID: 999, botUsername: "my_bot",
+		handler: func(_ context.Context, msg channel.InboundMessage) error {
+			seen = append(seen, msg)
+			return nil
+		},
+		logger: testLogger(),
+		recent: newRecentContextBuffer(DefaultRecentContextSize),
+	}
+	admin := groupUpdate(1, &User{ID: 1087968824, IsBot: true, FirstName: "Group"}, "@my_bot release is on hold", nil, 0)
+	admin.Message.SenderChat = &Chat{ID: -100200, Type: "supergroup", Title: "Team"}
+	asChannel := groupUpdate(2, &User{ID: 136817688, IsBot: true, FirstName: "Channel"}, "until Monday", nil, 0)
+	asChannel.Message.SenderChat = &Chat{ID: -100300, Type: "channel", Title: "News"}
+	for _, u := range []Update{admin, asChannel, groupUpdate(3, &User{ID: 111, FirstName: "Ada"}, "@my_bot can we ship?", nil, 0)} {
+		if err := c.dispatch(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 1 {
+		t.Fatalf("handler calls = %+v, want only the member's", seen)
+	}
+	want := "<recent_context count=\"2\">\n[Team]: @my_bot release is on hold\n[News]: until Monday\n</recent_context>\n\ncan we ship?"
+	if seen[0].Text != want {
+		t.Errorf("Text =\n%s\nwant\n%s", seen[0].Text, want)
+	}
+}
