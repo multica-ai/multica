@@ -274,7 +274,8 @@
     "discard_dialog_title": "Descartar alterações não salvas?",
     "discard_dialog_description": "Você tem alterações não salvas nesta aba. Sair agora vai descartá-las.",
     "discard_keep": "Continuar editando",
-    "discard_confirm": "Descartar alterações"
+    "discard_confirm": "Descartar alterações",
+    "opencode_mode": "OpenCode"
   },
   "creation_studio": {
     "title": "Criar um agente",
@@ -787,6 +788,11 @@
       "account_for": "Conta para {{app}}",
       "connect_hint": "Conecte outra conta em Configurações se você não vir o app de que precisa.",
       "available_personal": "Sua conta"
+    },
+    "opencode_mode": {
+      "label": "Modo",
+      "placeholder": "Manter o modo atual da sessão",
+      "hint": "Use build, plan ou o ID de um modo personalizado. Um modo indisponível interrompe a execução."
     }
   },
   "char_counter": {

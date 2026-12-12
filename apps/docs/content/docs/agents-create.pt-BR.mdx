@@ -140,6 +140,20 @@ Variáveis críticas do runtime como `PATH`, `HOME` e `MULTICA_*` não podem ser
 
 Para alterar vários agentes de uma vez, por exemplo para trocar uma chave de API que eles compartilham, selecione-os na lista de agentes e escolha **Variáveis de ambiente**. Você pode definir ou remover as mesmas variáveis em todos; as que você não listar continuam como estão. Antes de aplicar, uma prévia mostra para cada agente quais variáveis serão adicionadas, sobrescritas ou removidas, e quais agentes serão ignorados por você não poder editá-los. Os valores nunca são exibidos, e a alteração de cada agente fica registrada na auditoria como uma edição individual. Execuções já em andamento continuam com os valores antigos.
 
+## Modo do OpenCode
+
+Em um agente OpenCode, abra **Configurações → OpenCode** e defina **Modo** como `build`, `plan` ou o ID de um modo personalizado definido no runtime. A próxima execução aplica a seleção por ACP, inclusive ao carregar uma sessão existente, e mantém a configuração MCP. Com Modo vazio, o ACP mantém o modo atual da sessão; uma nova sessão usa o padrão do OpenCode.
+
+Se o runtime não oferecer o modo ou recusar a troca, a execução falha antes de enviar o prompt. Selecionar um modo exige o transporte ACP integrado: remova argumentos personalizados que forcem `opencode run` e não force `MULTICA_OPENCODE_TRANSPORT=run`. Execuções já em andamento não mudam.
+
+A CLI e a API usam `runtime_config.mode`:
+
+```bash
+multica agent update <agent-id> --runtime-config '{"mode":"plan"}'
+```
+
+Esta opção substitui toda a configuração do runtime. Inclua as outras chaves que deseja manter.
+
 ## Argumentos personalizados e MCP
 
 Os argumentos personalizados são passados à ferramenta de código com IA como um array, item por item, sem expansão de shell. A validade de cada argumento depende da ferramenta; configurações de modelo que já possuem campo dedicado não precisam ser repetidas aqui.

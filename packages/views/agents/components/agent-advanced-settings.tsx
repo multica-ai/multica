@@ -30,6 +30,7 @@ import { McpConfigTab } from "./tabs/mcp-config-tab";
 import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
+import { OpencodeRuntimeConfigTab } from "./tabs/opencode-runtime-config-tab";
 import { AgentLifecycleSection } from "./agent-lifecycle-section";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 import { AgentAccessSettings } from "./agent-access-settings";
@@ -52,6 +53,7 @@ type SectionLabelKey =
   | "custom_args"
   | "runtime_config"
   | "qoder_agent"
+  | "opencode_mode"
   | "skills"
   | "mcp_config"
   | "composio_mcp";
@@ -124,6 +126,7 @@ export function AgentAdvancedSettings({
   );
 
   const qoderRuntime = runtime?.provider === "qoder_cloud";
+  const opencodeRuntime = runtime?.provider === "opencode";
 
   const settingsSections = useMemo(
     () =>
@@ -135,14 +138,16 @@ export function AgentAdvancedSettings({
         // showing it to anyone else guarantees a 403 on "Reveal & edit".
         // The server stays the boundary; this only removes a dead entry point.
         if (item.id === "env") return canEdit;
-        if (item.id === "runtime_config") return runtime?.provider === "openclaw";
+        if (item.id === "runtime_config") return runtime?.provider === "openclaw" || opencodeRuntime;
         return true;
       }).map((item) =>
         qoderRuntime && item.id === "runtime_config"
           ? { ...item, labelKey: "qoder_agent" as const }
+          : opencodeRuntime && item.id === "runtime_config"
+            ? { ...item, labelKey: "opencode_mode" as const }
           : item,
       ),
-    [canEdit, qoderRuntime, runtime?.provider],
+    [canEdit, qoderRuntime, opencodeRuntime, runtime?.provider],
   );
 
   const capabilitySections = useMemo(() => {
@@ -307,6 +312,14 @@ export function AgentAdvancedSettings({
                         canEdit={canEdit}
                         key={agent.id}
                         agent={agent}
+                        onSave={save}
+                        onDirtyChange={setDirty}
+                      />
+                    ) : opencodeRuntime ? (
+                      <OpencodeRuntimeConfigTab
+                        key={agent.id}
+                        agent={agent}
+                        canEdit={canEdit}
                         onSave={save}
                         onDirtyChange={setDirty}
                       />

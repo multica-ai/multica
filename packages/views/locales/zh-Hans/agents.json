@@ -261,7 +261,8 @@
     "discard_dialog_title": "放弃未保存的修改？",
     "discard_dialog_description": "当前标签页有未保存的修改，离开将丢弃这些修改。",
     "discard_keep": "继续编辑",
-    "discard_confirm": "放弃修改"
+    "discard_confirm": "放弃修改",
+    "opencode_mode": "OpenCode"
   },
   "creation_studio": {
     "title": "创建智能体",
@@ -764,6 +765,11 @@
       "account_for": "{{app}} 的账号",
       "connect_hint": "没看到想要的应用？前往设置连接账号。",
       "available_personal": "你的账号"
+    },
+    "opencode_mode": {
+      "label": "模式",
+      "placeholder": "保留当前会话模式",
+      "hint": "填写 build、plan 或自定义模式 ID。模式不可用时，运行会停止。"
     }
   },
   "char_counter": {

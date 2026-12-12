@@ -562,6 +562,17 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		}
 		c.sessionID = sessionID
 
+		sessionResult, err = opencodeACPSelectMode(runCtx, c.request, sessionID, opts.OpenCodeMode, sessionResult)
+		if err != nil {
+			status, errText, _ := classifyACPResumeFailure(runCtx, "opencode", "mode selection", err, timeout, b.cfg.Logger)
+			keep := sessionID
+			if setupFailureWithholdsSessionID(opts) {
+				keep = ""
+			}
+			result(status, errText, keep, false)
+			return
+		}
+
 		model, level := opencodeACPSplitModel(opts.Model, opts.ThinkingLevel)
 		options, err := opencodeACPSelectModel(runCtx, c.request, sessionID, model, sessionResult)
 		if err != nil {

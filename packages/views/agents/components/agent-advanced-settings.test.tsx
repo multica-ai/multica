@@ -47,6 +47,9 @@ vi.mock("./tabs/qoder-agent-tab", () => ({
 vi.mock("./tabs/runtime-config-tab", () => ({
   RuntimeConfigTab: () => <div>runtime-config-tab</div>,
 }));
+vi.mock("./tabs/opencode-runtime-config-tab", () => ({
+  OpencodeRuntimeConfigTab: ({ canEdit }: { canEdit: boolean }) => <div data-editable={canEdit}>opencode-mode-tab</div>,
+}));
 
 // Whether the Integrations section is worth showing depends on the
 // deployment having a channel integration configured. Each listing is
@@ -280,6 +283,14 @@ describe("AgentAdvancedSettings section lists", () => {
   it("offers Routing only on OpenClaw", () => {
     renderDialog([makeRuntime("openclaw")]);
     expect(screen.getByRole("tab", { name: "Routing" })).toBeInTheDocument();
+  });
+
+  it("opens the OpenCode mode editor with read-only access preserved", () => {
+    renderDialog([makeRuntime("opencode")], { canEdit: false, section: "runtime_config" });
+    expect(screen.getByRole("tab", { name: "OpenCode" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("opencode-mode-tab")).toHaveAttribute("data-editable", "false");
+    expect(screen.queryByText("runtime-config-tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Routing" })).not.toBeInTheDocument();
   });
 
   it("drops what the Qoder bridge rejects and names the Qoder Cloud Agents section", () => {

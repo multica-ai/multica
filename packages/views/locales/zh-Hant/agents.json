@@ -261,7 +261,8 @@
     "discard_dialog_title": "放棄未儲存的修改？",
     "discard_dialog_description": "當前 tab 有未儲存的修改，離開會丟棄這些修改。",
     "discard_keep": "繼續編輯",
-    "discard_confirm": "放棄修改"
+    "discard_confirm": "放棄修改",
+    "opencode_mode": "OpenCode"
   },
   "creation_studio": {
     "title": "建立 AI 代理",
@@ -764,6 +765,11 @@
       "account_for": "{{app}} 的帳號",
       "connect_hint": "找不到需要的應用程式？前往設定連線帳號。",
       "available_personal": "你的帳號"
+    },
+    "opencode_mode": {
+      "label": "模式",
+      "placeholder": "保留目前工作階段模式",
+      "hint": "填入 build、plan 或自訂模式 ID。模式無法使用時，執行會停止。"
     }
   },
   "char_counter": {

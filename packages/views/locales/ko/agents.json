@@ -261,7 +261,8 @@
     "discard_dialog_title": "저장하지 않은 변경사항을 버릴까요?",
     "discard_dialog_description": "이 탭에 저장하지 않은 변경사항이 있습니다. 지금 나가면 변경사항이 사라집니다.",
     "discard_keep": "계속 편집",
-    "discard_confirm": "변경사항 버리기"
+    "discard_confirm": "변경사항 버리기",
+    "opencode_mode": "OpenCode"
   },
   "create_dialog": {
     "name_label": "이름",
@@ -622,6 +623,11 @@
       "account_for": "{{app}} 계정",
       "connect_hint": "필요한 앱이 없나요? 설정에서 계정을 연결하세요.",
       "available_personal": "내 계정"
+    },
+    "opencode_mode": {
+      "label": "모드",
+      "placeholder": "현재 세션 모드 유지",
+      "hint": "build, plan 또는 사용자 지정 모드 ID를 입력하세요. 사용할 수 없는 모드이면 실행이 중단됩니다."
     }
   },
   "char_counter": {
