@@ -70,7 +70,7 @@ import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { ComposerDock, JumpToLatestButton } from "./composer-dock";
+import { BackToTopButton, ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -237,6 +237,7 @@ import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
 import { useJumpToLatest } from "../hooks/use-jump-to-latest";
+import { useBackToTop } from "../hooks/use-back-to-top";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
@@ -2208,6 +2209,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     nearTopOnly: isMobile,
     tailPending: timelineTail.issueId === id && timelineTail.pending,
   });
+  // All platforms: the ThreadMinimap rail reaches the top of the document
+  // only through its hover outline, and it is not rendered on mobile or in
+  // the peek.
+  const backToTop = useBackToTop(scrollContainerEl);
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
   const newComments = useNewCommentsWhileAway(normalizedTimeline, {
@@ -3954,6 +3959,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
+  const backToTopButton = backToTop.visible ? (
+    <BackToTopButton
+      key="back-to-top"
+      onClick={backToTop.toTop}
+      label={t(($) => $.timeline.back_to_top)}
+      animateEnter={backToTop.animateEnter}
+    />
+  ) : null;
+
   const showHeaderIssueActions = !guest && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
@@ -4864,17 +4878,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               card at the end of the scroll too — any padding left under a
               sticky box lifts it off its pinned spot over the last stretch
               of scroll. */}
-          {/* The composer dock: "Jump to latest" (MUL-8324, MUL-8951) floats
-              at the right edge just above the composer's top edge. With the
-              sticky composer it rides the composer itself; without it, it rides
-              a zero-height sticky anchor just above the composer, clear of a
-              phone's chat launcher. */}
+          {/* The composer dock: "Jump to latest" (MUL-8324, MUL-8951) at the
+              right edge and "Back to top" beside it float just above the
+              composer's top edge. With the sticky composer it rides the
+              composer itself; without it, it rides a zero-height sticky anchor
+              just above the composer, clear of a phone's chat launcher. */}
           <IssueAppRequests issueId={id} highlightId={highlightAppRequestId} highlightToken={highlightRequestToken} />
           {stickyComposer ? (
             <div aria-hidden className="grow" />
           ) : (
             <div className="sticky bottom-6 z-10 h-0 max-md:above-chat-launcher">
-              <ComposerDock className="bottom-0" jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-0" jump={jumpToLatestButton} top={backToTopButton} />
             </div>
           )}
           <div
@@ -4894,7 +4908,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} top={backToTopButton} />
             )}
             {!landingChromeHeld && (
               <CommentInput

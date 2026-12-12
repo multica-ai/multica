@@ -664,6 +664,7 @@
     "loading": "読み込み中...",
     "load_failed": "アクティビティを読み込めませんでした。",
     "jump_to_latest": "最新に移動",
+    "back_to_top": "先頭に戻る",
     "new_comments_other": "新しいコメント {{count}} 件",
     "quiet_runs_other": "が {{count}} 回実行、コメントなし",
     "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回",
