@@ -2161,20 +2161,15 @@ func githubFeaturesEnabled(ws db.Workspace) bool {
 // identifier, and false when the identifier is malformed or carries a prefix
 // that is not the workspace's. Case-insensitive: branch names are
 // conventionally lowercase while issue prefixes are uppercase.
+//
+// Parsing goes through splitIdentifier, which rejects numbers outside the
+// positive int32 range instead of wrapping them onto a different, real issue.
 func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
-	idx := strings.LastIndex(identifier, "-")
-	if idx < 0 {
+	parts := splitIdentifier(identifier)
+	if parts == nil || !strings.EqualFold(parts.prefix, prefix) {
 		return 0, false
 	}
-	gotPrefix, numStr := identifier[:idx], identifier[idx+1:]
-	if !strings.EqualFold(gotPrefix, prefix) {
-		return 0, false
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil {
-		return 0, false
-	}
-	return int32(n), true
+	return parts.number, true
 }
 
 // lookupIssueByIdentifier looks up an issue in the given workspace by its
