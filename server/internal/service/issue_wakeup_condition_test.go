@@ -621,6 +621,31 @@ func TestWakeupConditionValidation(t *testing.T) {
 	}
 }
 
+// untilFailureNoted repeats a failing scheduler pass until the rule shows its
+// failure note. dispatchFromTick writes that note, and then a scan-order
+// touch, with 100ms budgets so a busy rule row cannot stall the batch. On a
+// loaded runner either write can run out of budget: the pass leaves no note,
+// and a write the server already received can still hold the rule's row when
+// the next pass takes its 50ms lock wait. Every attempt is a real failed pass,
+// so the repetition only absorbs those best-effort writes.
+func untilFailureNoted(t *testing.T, f principalFixture, id pgtype.UUID, failPass func(), noted func(db.IssueWakeup) bool) {
+	t.Helper()
+	const attempts = 50
+	for i := 1; ; i++ {
+		failPass()
+		got, err := f.q.LocklessWakeup(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if noted(got) {
+			return
+		}
+		if i == attempts {
+			t.Fatalf("%d failed passes left no failure note: last_error=%+v", attempts, got.LastError)
+		}
+	}
+}
+
 // A check that loses its lock wait records an error; the next unmet check that commits clears it.
 func TestWakeupConditionCheckClearsAnEarlierFailure(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
@@ -632,31 +657,26 @@ func TestWakeupConditionCheckClearsAnEarlierFailure(t *testing.T) {
 		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
 	}
 
-	due()
-	tx, err := f.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(ctx, "SELECT 1 FROM issue WHERE id=$1 FOR UPDATE", issue); err != nil {
-		t.Fatal(err)
-	}
-	tickErr := s.TickWorkspaces(ctx, workspace)
-	if err = tx.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if tickErr == nil {
-		t.Fatal("a check blocked on its issue row reported no error")
-	}
-	failed, err := f.q.LocklessWakeup(ctx, w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !failed.LastError.Valid {
-		t.Fatal("the failed check recorded no error")
-	}
+	untilFailureNoted(t, f, w.ID, func() {
+		due()
+		tx, err := f.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "SELECT 1 FROM issue WHERE id=$1 FOR UPDATE", issue); err != nil {
+			t.Fatal(err)
+		}
+		tickErr := s.TickWorkspaces(ctx, workspace)
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if tickErr == nil {
+			t.Fatal("a check blocked on its issue row reported no error")
+		}
+	}, func(got db.IssueWakeup) bool { return got.LastError.Valid })
 
 	due()
-	if err = s.TickWorkspaces(ctx, workspace); err != nil {
+	if err := s.TickWorkspaces(ctx, workspace); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.q.LocklessWakeup(ctx, w.ID)
@@ -706,16 +726,13 @@ func TestWakeupConditionFailedCommitPreservesFailure(t *testing.T) {
 	if !got.LastError.Valid || got.LastError.String != "earlier dispatch failure" {
 		t.Fatalf("failed commit cleared the earlier failure: %+v", got.LastError)
 	}
-	if err := s.TickWorkspaces(ctx, parseTestUUID(t, f.WorkspaceID)); !errors.Is(err, commitErr) {
-		t.Fatalf("tick error=%v, want %v", err, commitErr)
-	}
-	got, err = f.q.LocklessWakeup(ctx, w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.LastError.Valid || got.LastError.String != commitErr.Error() {
-		t.Fatalf("failed pass did not record the current failure: %+v", got.LastError)
-	}
+	untilFailureNoted(t, f, w.ID, func() {
+		// A lock timeout is the previous pass's late write still holding the
+		// rule; only a pass that reached the failing commit can note commitErr.
+		if err := s.TickWorkspaces(ctx, parseTestUUID(t, f.WorkspaceID)); !errors.Is(err, commitErr) && !isLockTimeout(err) {
+			t.Fatalf("tick error=%v, want %v", err, commitErr)
+		}
+	}, func(got db.IssueWakeup) bool { return got.LastError.Valid && got.LastError.String == commitErr.Error() })
 	s.Tasks.TxStarter = f.Pool
 	if got := wakeTick(t, f, s, w.ID); got.LastError.Valid {
 		t.Fatalf("successful retry kept the commit failure: %+v", got.LastError)

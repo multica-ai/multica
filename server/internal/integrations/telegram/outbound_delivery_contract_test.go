@@ -97,16 +97,23 @@ func (a *auditBot) wantOne(t *testing.T) {
 	}
 }
 
-// Lease expiry is database time, which auditClock cannot move, so cases that
-// exercise a takeover shorten the lease and really wait it out. The lease also
-// sizes every provider call's budget (a third of it, see callContext), and that
-// budget covers real Postgres writes: the 33ms a 100ms lease left timed out a
-// send claim on a slow -race CI runner and failed the case (MUL-7547).
-const (
-	testLeaseTTL = 600 * time.Millisecond
-	// testLeaseLapse outlasts testLeaseTTL, so any lease taken before it has expired.
-	testLeaseLapse = testLeaseTTL + 150*time.Millisecond
-)
+// lapseDeliveryLease expires the turn's lease in the database, as if its holder
+// had stopped and the lease had run out. Lease expiry is database time, which
+// auditClock cannot move, so cases that exercise a takeover lapse the lease
+// here instead of waiting one out. A lease short enough to wait for would also
+// shrink every provider call's budget (a third of it, see callContext) to a
+// fraction of a second, which a Postgres write or a fake Bot API round trip on
+// a loaded -race runner can exceed (MUL-7547); a missed budget then ends
+// delivery early, often without an error.
+func lapseDeliveryLease(t *testing.T, turnID pgtype.UUID) {
+	t.Helper()
+	tag, err := testPool.Exec(context.Background(),
+		`UPDATE channel_reply_delivery SET owner_expires_at = now() - interval '1 second'
+		 WHERE turn_id = $1 AND owner_token IS NOT NULL`, turnID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("lapse delivery lease: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+}
 
 type auditClock struct{ nanos atomic.Int64 }
 
@@ -403,10 +410,6 @@ func TestAuditReplayAfterInterruptionBetweenChunks(t *testing.T) {
 	a, base, c, srv := auditSetup(t, bot)
 	q := &auditLedgerQueries{fakeTelegramOutboundQueries: base, row: db.ChatMessage{ID: telegramTestUUID(9)}}
 	a.q = q
-	// The interrupted process never releases its lease — it stops existing.
-	// Expiry is what frees the turn, and expiry is database time, so the test
-	// shortens the lease and really waits for it.
-	a.leaseTTL = testLeaseTTL
 	e := telegramTestEventFor(3, 2, strings.Repeat("A", maxMessageUnits)+"tail")
 	a.enqueueTerminalReply(e)
 	reply := a.terminalSessions[e.ChatSessionID].queue[0]
@@ -422,12 +425,13 @@ func TestAuditReplayAfterInterruptionBetweenChunks(t *testing.T) {
 	if reply.chunkIndex != 1 {
 		t.Fatal("first chunk was never sent")
 	}
-	// Simulate losing process memory before the next chunk. A replay-capable
-	// caller delivers the same completion against the same durable database.
-	time.Sleep(testLeaseLapse)
+	// Simulate losing process memory before the next chunk. The interrupted
+	// process never releases its lease — it stops existing — so expiry is what
+	// frees the turn. A replay-capable caller then delivers the same completion
+	// against the same durable database.
+	lapseDeliveryLease(t, reply.lease.turnID)
 	b := NewOutbound(q, nil, srv.URL, srv.Client(), nil)
 	b.now = c.now
-	b.leaseTTL = testLeaseTTL
 	b.enqueueTerminalReply(e)
 	auditDrain(t, b, c, e.ChatSessionID)
 	bot.mu.Lock()
