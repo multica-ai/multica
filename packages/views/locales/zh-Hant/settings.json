@@ -1923,7 +1923,13 @@
     "disconnect_failed": "無法中斷機器人連接。",
     "disconnect_title": "中斷訊息管道？",
     "disconnect_description": "此 AI 代理將不再接收來自 {{platform}} 的訊息。",
-    "agent_unavailable": "AI 代理已無法使用"
+    "agent_unavailable": "AI 代理已無法使用",
+    "default_bot_section_title": "收件匣通知機器人",
+    "default_bot_label": "收件匣通知預設機器人",
+    "default_bot_description": "帶有 AI 代理歸屬的通知會繼續使用該代理的機器人。其他通知會在你已連結此機器人時使用它，否則使用最近連結的機器人。",
+    "default_bot_most_recent": "最近連結的機器人",
+    "default_bot_save_failed": "儲存預設機器人失敗",
+    "wecom_bot": "WeCom 機器人"
   },
   "mcp_usage": {
     "agent_count_other": "已分配給 {{count}} 個 AI 代理",

@@ -1939,7 +1939,13 @@
     "disconnect_failed": "Não foi possível desconectar o bot.",
     "disconnect_title": "Desconectar canal de mensageria?",
     "disconnect_description": "Este agente deixará de receber mensagens do {{platform}}.",
-    "agent_unavailable": "Agente indisponível"
+    "agent_unavailable": "Agente indisponível",
+    "default_bot_section_title": "Bot de notificações da caixa de entrada",
+    "default_bot_label": "Bot padrão para notificações da caixa de entrada",
+    "default_bot_description": "Notificações específicas de agentes usam o bot desse agente. Outras notificações usam este bot quando ele está conectado e, caso contrário, o bot conectado mais recentemente.",
+    "default_bot_most_recent": "Bot conectado mais recentemente",
+    "default_bot_save_failed": "Não foi possível salvar o bot padrão",
+    "wecom_bot": "Bot WeCom"
   },
   "mcp_usage": {
     "agent_count_one": "Usado por {{count}} agente",

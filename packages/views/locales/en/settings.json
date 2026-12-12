@@ -1939,7 +1939,13 @@
     "disconnect_failed": "Could not disconnect the bot.",
     "disconnect_title": "Disconnect messaging channel?",
     "disconnect_description": "This agent will stop receiving messages from {{platform}}.",
-    "agent_unavailable": "Agent unavailable"
+    "agent_unavailable": "Agent unavailable",
+    "default_bot_section_title": "Inbox notification bot",
+    "default_bot_label": "Default bot for inbox notifications",
+    "default_bot_description": "Agent-specific notifications stay with that agent's bot. Other notifications use this bot when you have linked it, and otherwise use your most recently linked bot.",
+    "default_bot_most_recent": "Most recently linked bot",
+    "default_bot_save_failed": "Failed to save the default bot",
+    "wecom_bot": "WeCom bot"
   },
   "mcp_usage": {
     "agent_count_one": "Used by {{count}} agent",

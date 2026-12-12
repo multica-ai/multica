@@ -11,6 +11,7 @@ package wecom
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -60,6 +61,8 @@ type outboundQueries interface {
 	// own Multica profile, a room the deployment's (language.go).
 	languageLookup
 }
+
+const defaultChannelInstallationIDsSetting = "default_channel_installation_ids"
 
 // deliveryLookup is the pair of reads that turn a task id into the WeCom chat
 // its words go to: the delivery row the engine wrote when the question was
@@ -1080,6 +1083,10 @@ func (o *Outbound) memberBindingFor(ctx context.Context, item map[string]any, wo
 			o.logger.WarnContext(ctx, "wecom outbound: agent-bot binding lookup failed",
 				"error", err, "agent_id", uuidStringPub(agentID))
 		}
+	} else if binding, ok := o.defaultChannelBinding(ctx, workspaceID, recipientID); ok {
+		// A workspace default is used only for notifications without an
+		// acting agent. Agent-attributed notifications stay on the agent's bot.
+		return binding, false, nil
 	}
 	binding, err := o.q.FindChannelBindingForMember(ctx, db.FindChannelBindingForMemberParams{
 		WorkspaceID:   workspaceID,
@@ -1087,6 +1094,75 @@ func (o *Outbound) memberBindingFor(ctx context.Context, item map[string]any, wo
 		ChannelType:   channelTypeWecom,
 	})
 	return binding, false, err
+}
+
+// defaultChannelBinding resolves the workspace's selected WeCom installation
+// and checks whether this member has linked that bot. A missing setting,
+// stale installation, or missing member binding deliberately falls through to
+// FindChannelBindingForMember, which preserves the most-recently-bound route.
+func (o *Outbound) defaultChannelBinding(ctx context.Context, workspaceID, recipientID pgtype.UUID) (db.ChannelUserBinding, bool) {
+	workspace, err := o.q.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			o.logger.WarnContext(ctx, "wecom outbound: default bot workspace lookup failed",
+				"error", err, "workspace_id", uuidStringPub(workspaceID))
+		}
+		return db.ChannelUserBinding{}, false
+	}
+	installationID, ok := defaultChannelInstallationID(workspace.Settings, channelTypeWecom)
+	if !ok {
+		return db.ChannelUserBinding{}, false
+	}
+	installation, err := o.q.GetChannelInstallation(ctx, db.GetChannelInstallationParams{
+		ID:          installationID,
+		ChannelType: channelTypeWecom,
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			o.logger.WarnContext(ctx, "wecom outbound: default bot installation lookup failed",
+				"error", err, "workspace_id", uuidStringPub(workspaceID),
+				"installation_id", uuidStringPub(installationID))
+		}
+		return db.ChannelUserBinding{}, false
+	}
+	if installation.Status != string(InstallationActive) || installation.WorkspaceID != workspaceID {
+		return db.ChannelUserBinding{}, false
+	}
+	binding, err := o.q.FindChannelBindingForMemberOnAgentInstallation(ctx, db.FindChannelBindingForMemberOnAgentInstallationParams{
+		WorkspaceID:   workspaceID,
+		MulticaUserID: recipientID,
+		ChannelType:   channelTypeWecom,
+		AgentID:       installation.AgentID,
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			o.logger.WarnContext(ctx, "wecom outbound: default bot member binding lookup failed",
+				"error", err, "workspace_id", uuidStringPub(workspaceID),
+				"installation_id", uuidStringPub(installationID))
+		}
+		return db.ChannelUserBinding{}, false
+	}
+	return binding, true
+}
+
+func defaultChannelInstallationID(settings []byte, channelType string) (pgtype.UUID, bool) {
+	var stored map[string]json.RawMessage
+	if len(settings) == 0 || json.Unmarshal(settings, &stored) != nil {
+		return pgtype.UUID{}, false
+	}
+	var installations map[string]string
+	if json.Unmarshal(stored[defaultChannelInstallationIDsSetting], &installations) != nil {
+		return pgtype.UUID{}, false
+	}
+	raw := strings.TrimSpace(installations[channelType])
+	if raw == "" {
+		return pgtype.UUID{}, false
+	}
+	id, err := util.ParseUUID(raw)
+	if err != nil || !id.Valid {
+		return pgtype.UUID{}, false
+	}
+	return id, true
 }
 
 // inboxActorAgent reads the agent an inbox notification names as its actor,
