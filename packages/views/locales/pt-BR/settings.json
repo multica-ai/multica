@@ -188,6 +188,14 @@
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
+    },
+    "open_file": {
+      "title": "Abrir arquivos com",
+      "hint": "Usado ao abrir um arquivo a partir do diff de uma execução. Salvo neste dispositivo.",
+      "desktop_only": "Disponível somente no app para desktop.",
+      "finder": "Finder",
+      "explorer": "Explorador de Arquivos",
+      "file_manager": "Gerenciador de arquivos"
     }
   },
   "appearance": {
