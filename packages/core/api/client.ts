@@ -1073,16 +1073,17 @@ export class ApiClient {
       { endpoint: "GET /api/docs/search" },
     );
   }
-  async getDoc(id: string): Promise<Doc> {
+  async getDoc(id: string, options?: { flush?: boolean }): Promise<Doc> {
     return this.parseDoc(
-      await this.fetch<unknown>(`/api/docs/${id}`),
+      await this.fetch<unknown>(`/api/docs/${id}${options?.flush ? "?flush=true" : ""}`),
       "GET /api/docs/{id}",
     );
   }
-  async createDoc({ folderId, ...data }: CreateDocRequest): Promise<Doc> {
+  async createDoc({ folderId, ...data }: CreateDocRequest, scope?: WorkspaceScope): Promise<Doc> {
     return this.parseDoc(
       await this.fetch<unknown>("/api/docs", {
         method: "POST",
+        headers: workspaceHeader(scope),
         body: JSON.stringify({ ...data, folder_id: folderId }),
       }),
       "POST /api/docs",
