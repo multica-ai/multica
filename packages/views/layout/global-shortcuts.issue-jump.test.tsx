@@ -1,11 +1,14 @@
 import { act, cleanup, render } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCommandBarContextStore } from "@multica/core/command-bar";
 import { useModalStore } from "@multica/core/modals";
 import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import type { Issue } from "@multica/core/types";
+import { registerComposerFocus } from "../issues/components/composer-focus";
 import { registerTimelineJump } from "../issues/components/timeline-jump";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
+import { IssueShortcuts } from "../search/issue-shortcuts";
 import { GlobalShortcuts } from "./global-shortcuts";
 
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
@@ -19,6 +22,17 @@ vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
   useIsGuest: () => false,
 }));
+// IssueShortcuts reads the signed-in user to decide which verbs it may run;
+// a reader who is not signed in keeps its member queries off.
+vi.mock("@multica/core/auth", async (importOriginal) => {
+  const state = { user: null };
+  return {
+    ...(await importOriginal<typeof import("@multica/core/auth")>()),
+    useAuthStore: Object.assign((selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state), {
+      getState: () => state,
+    }),
+  };
+});
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
   useCurrentWorkspace: () => ({ id: "w" }),
@@ -157,6 +171,39 @@ describe("GlobalShortcuts issue jump", () => {
 
     press("g");
     press("i");
+    expect(adapter.push).toHaveBeenCalledWith("/w/inbox");
+    expect(jump.bottom).not.toHaveBeenCalled();
+  });
+
+  it("answers B with the Reply binding an older release let the reader save", () => {
+    openIssue("issue-1");
+    mountTimeline("issue-1");
+    const focus = vi.fn();
+    releases.push(registerComposerFocus("issue-1", focus));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <NavigationProvider value={adapter}>
+          <IssueShortcuts />
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+    // Before this default existed, Reply could be bound to B; that config comes
+    // back on upgrade, and the reader's own binding keeps the key.
+    act(() => useShortcutStore.setState({ overrides: { replyToIssue: createShortcutChord("B") } }));
+
+    expect(press("b").defaultPrevented).toBe(true);
+    expect(jump.bottom).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs a saved binding that shares its key with an earlier action's default", () => {
+    openIssue("issue-1");
+    mountTimeline("issue-1");
+    act(() =>
+      useShortcutStore.setState({ overrides: { goInbox: createShortcutChord("K", { primary: true }) } }),
+    );
+
+    expect(press("k", { metaKey: true }).defaultPrevented).toBe(true);
     expect(adapter.push).toHaveBeenCalledWith("/w/inbox");
     expect(jump.bottom).not.toHaveBeenCalled();
   });
