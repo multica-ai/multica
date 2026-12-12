@@ -23,7 +23,7 @@ import {
   type ShortcutChord,
 } from "@multica/core/shortcuts";
 import { useChatStore } from "@multica/core/chat";
-import { useSearchStore } from "@multica/core/command-bar";
+import { useSearchStore, useCommandBarContextStore } from "@multica/core/command-bar";
 import { useModalStore } from "@multica/core/modals";
 import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -33,6 +33,8 @@ import { useDropComposerFocusOnNavigation } from "../chat/components/use-chat-in
 import { canUseFloatingChatSurface } from "../chat/floating-chat-visibility";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { handleWorkspaceUndoKeyDown } from "../common/workspace-undo";
+import { timelineJumpFor } from "../issues/components/timeline-jump";
+import { issueTargetFromContexts } from "../search/issue-target";
 import { useAppShell } from "./app-shell-context";
 import { openCreateIssueForPath } from "./global-actions";
 import { useT } from "../i18n";
@@ -60,7 +62,11 @@ const GLOBAL_ACTIONS: readonly ShortcutActionId[] = [
   "goRuntimes",
   "goSkills",
   "goSettings",
+  "jumpToIssueBottom",
 ];
+
+/** The issue timeline jump, which claims its key only while a timeline is mounted. */
+const ISSUE_JUMPS = new Set<ShortcutActionId>(["jumpToIssueBottom"]);
 
 export function shouldIgnoreGlobalShortcutEvent(event: KeyboardEvent): boolean {
   return event.defaultPrevented || event.repeat || isImeComposing(event);
@@ -161,7 +167,21 @@ export function GlobalShortcuts() {
         depsRef.current.workspacePaths.chat(),
       );
 
+    // The jump for the timeline of the issue in front of the user, as R picks
+    // the composer. Read at press time, and null without a timeline (a list
+    // selection has none) so the key stays unclaimed and keeps its meaning.
+    const issueJump = (actionId: ShortcutActionId) => {
+      if (!ISSUE_JUMPS.has(actionId)) return null;
+      const contexts = useCommandBarContextStore.getState().entries.map((entry) => entry.context);
+      const target = issueTargetFromContexts(contexts);
+      return target?.kind === "single" ? timelineJumpFor(target.issue.id) : null;
+    };
+
     const run = (actionId: ShortcutActionId) => {
+      if (ISSUE_JUMPS.has(actionId)) {
+        issueJump(actionId)?.bottom();
+        return;
+      }
       const { navigation: nav, toggleNav: toggle, v1Enabled: isV1, workspacePaths: p } = depsRef.current;
       if (actionId === "openSearch") {
         useSearchStore.getState().toggle();
@@ -256,7 +276,16 @@ export function GlobalShortcuts() {
           return false;
         }
         if (!isShortcutActionAvailable(candidate, isGuest)) return false;
-        return shortcutMatchesEvent(getShortcut(candidate), event);
+        if (!shortcutMatchesEvent(getShortcut(candidate), event)) return false;
+        // Asked only once the chord matched, so an unrelated keypress never
+        // reads the contexts. A dialog or portal layer keeps its keys, as it
+        // does for the issue verbs (R, S, ...), and without a timeline for the
+        // issue in front of the user the key stays unclaimed.
+        if (ISSUE_JUMPS.has(candidate)) {
+          if (isPortalLayerShortcutTarget(event.target) || useModalStore.getState().modal) return false;
+          if (!issueJump(candidate)) return false;
+        }
+        return true;
       });
       if (!actionId) return;
 
@@ -278,7 +307,9 @@ export function GlobalShortcuts() {
       return GLOBAL_ACTIONS.flatMap((id) => {
         if (!isShortcutActionAvailable(id, isGuest)) return [];
         const shortcut = getShortcut(id);
-        return shortcut?.then ? [{ id, first: shortcutFirstStep(shortcut), then: shortcut.then }] : [];
+        if (!shortcut?.then) return [];
+        if (ISSUE_JUMPS.has(id) && !issueJump(id)) return [];
+        return [{ id, first: shortcutFirstStep(shortcut), then: shortcut.then }];
       });
     };
 

@@ -36,6 +36,8 @@ import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
+import { timelineJumpFor } from "./timeline-jump";
+import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 
 describe("IssueDetail (shared)", () => {
   beforeEach(() => {
@@ -1728,4 +1730,22 @@ describe("IssueDetail (shared)", () => {
       expectSidebarRequests(0);
     });
   });
+
+    it("registers its timeline for the Jump to bottom shortcut, and releases it on unmount", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      const adapter: ScrollRestorationAdapter = { get: () => undefined };
+      const { unmount } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+      expect(timelineJumpFor("issue-1")).not.toBeNull();
+      unmount();
+      expect(timelineJumpFor("issue-1")).toBeNull();
+    });
 });
