@@ -223,7 +223,7 @@ Repositórios também podem declarar diretórios de dependências ignorados pelo
 
 | Dados | Localização | Retenção |
 |---|---|---|
-| Registros de sessão do Codex (um por agente por tarefa) | `multica-sessions/` no home do Codex (padrão `~/.codex`) | Removidos após 14 dias sem uso; execuções posteriores nessa tarefa não poderão mais retomar a sessão anterior do Codex |
+| Registros de sessão do Codex (um por agente por tópico, linha de atribuição, chat ou documento) | `multica-sessions/` no home do Codex (padrão `~/.codex`) | Removidos após 14 dias sem uso; execuções posteriores nessa conversa não poderão mais retomar a sessão anterior do Codex |
 | Transcrições órfãs de projeto do Claude Code | `projects/` no diretório de configuração do Claude (`$CLAUDE_CONFIG_DIR` ou `~/.claude`) | Entradas que correspondem estritamente à raiz de workspaces deste daemon cujo diretório de tarefa não existe mais são removidas após 14 dias sem uso (`MULTICA_GC_CLAUDE_SESSION_TTL`; `0` as mantém) |
 | Registros de sessão do Hermes | `hermes-sessions/` no diretório de configuração do Multica (padrão `~/.multica`; `~/.multica/profiles/<name>` para um perfil nomeado) | Removidos após 14 dias sem uso |
 | Memória do Hermes (uma por agente) | `hermes-state/` no mesmo diretório | Removida após 90 dias sem uso |

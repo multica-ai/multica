@@ -127,7 +127,7 @@ If that state cannot be reproduced faithfully, including when there is more untr
 </Accordion>
 <Accordion title="The result is a branch in your repo" id="result-is-a-branch">
 
-There is one branch per issue rather than one per run: `agent/<agent>/<issue>` (a chat gets `agent/<agent>/chat-<session>`). The run's **Run details** panel shows the branch name (and lets you copy it); you can also find it with `git branch`. Review it with `git log` / `git diff`, and merge or cherry-pick it yourself. Multica never merges it for you.
+There is one branch per conversation rather than one per run: `agent/<agent>/<issue>` for issue assignment runs, `agent/<agent>/<issue>-<thread>` for each comment thread on an issue, `agent/<agent>/chat-<session>` for chats, and `agent/<agent>/doc-<doc>` for doc discussions. The run's **Run details** panel shows the branch name (and lets you copy it); you can also find it with `git branch`. Review it with `git log` / `git diff`, and merge or cherry-pick it yourself. Multica never merges it for you.
 
 `<agent>` comes from the agent's name: lowercased, with everything other than a–z and 0–9 turned into `-`, up to 30 characters. A name with no Latin letters or digits becomes `agent`. So Ops helper working on OPS-21 gets `agent/ops-helper/ops-21`, while an agent named 运营助手 gets `agent/agent/ops-21`. `<issue>` is the issue identifier in lowercase.
 
@@ -136,9 +136,9 @@ A run that failed partway still reports its branch: the agent's commits are on i
 </Accordion>
 <Accordion title="A follow-up continues where the last run stopped" id="follow-ups-continue-the-branch">
 
-The next comment on the same issue checks that branch out again, so the agent is standing on the work it just delivered instead of starting from `HEAD` with its own changes stranded on another branch. Only what you changed in your own directory since the last run is replayed on top; the branch already carries the rest. Merge the branch and the next run starts from your `HEAD` again.
+The next turn in the same thread (or assignment lane) checks that branch out again, so the agent is standing on the work it just delivered instead of starting from `HEAD` with its own changes stranded on another branch. Separate comment threads on the same issue get their own `agent/<agent>/<issue>-<thread>` branches so they can run concurrently without colliding; a new thread starts from your `HEAD` like a first run, not from another thread's or the assignment run's branch. Only what you changed in your own directory since the last run is replayed on top; the branch already carries the rest. Merge the branch and the next run starts from your `HEAD` again.
 
-If two runs on one issue overlap, the second one forks from the first's work onto `agent/<agent>/<issue>-<task>`, because git allows one worktree per branch.
+If two runs on the same conversation overlap, the second one forks from the first's work onto `<branch>-<task>`, because git allows one worktree per branch.
 
 </Accordion>
 <Accordion title="Commits to your local HEAD stay separate from uncommitted edits" id="committed-head-changes-stay-separate">

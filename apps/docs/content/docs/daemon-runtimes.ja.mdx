@@ -223,7 +223,7 @@ Multica が管理する作業ディレクトリを使う未アーカイブのチ
 
 | データ | 場所 | 保持 |
 |---|---|---|
-| Codex のセッション記録（エージェントとタスクごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、そのタスクの実行は以前の Codex セッションを再開できません |
+| Codex のセッション記録（エージェントのスレッド・割り当てレーン・チャット・ドキュメントごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、その会話の実行は以前の Codex セッションを再開できません |
 | Claude Code の孤立プロジェクト記録 | Claude 設定ディレクトリ（`$CLAUDE_CONFIG_DIR` または `~/.claude`）の `projects/` | このデーモンのワークスペースルート配下に厳密一致し、対応するタスクディレクトリが既に存在しない記録を 14 日間未使用で削除（`MULTICA_GC_CLAUDE_SESSION_TTL`、`0` で保持） |
 | Hermes のセッション記録 | Multica の設定ディレクトリ（既定は `~/.multica`、名前付きプロファイルは `~/.multica/profiles/<name>`）の `hermes-sessions/` | 14 日間使われないと削除 |
 | Hermes のメモリ（エージェントごとに 1 つ） | 同じディレクトリの `hermes-state/` | 90 日間使われないと削除 |

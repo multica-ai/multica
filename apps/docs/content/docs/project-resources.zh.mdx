@@ -128,7 +128,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Accordion>
 <Accordion title="结果是你仓库里的一个分支" id="result-is-a-branch">
 
-分支按任务而不是按每次执行来分：`agent/<agent>/<issue>`（chat 则是 `agent/<agent>/chat-<session>`）。本次运行的**详情**面板里会显示分支名（可直接复制），也可以用 `git branch` 找到它。用 `git log` / `git diff` review，然后自己决定 merge 还是 cherry-pick，Multica 不会替你合并。
+分支按会话而不是按每次运行来分：任务指派运行为 `agent/<agent>/<issue>`，任务下每个评论线程各自为 `agent/<agent>/<issue>-<thread>`，聊天为 `agent/<agent>/chat-<session>`，文档讨论为 `agent/<agent>/doc-<doc>`。本次运行的**详情**面板里会显示分支名（可直接复制），也可以用 `git branch` 找到它。用 `git log` / `git diff` review，然后自己决定 merge 还是 cherry-pick，Multica 不会替你合并。
 
 `<agent>` 由智能体名字得来：转成小写后只保留英文字母和数字，其余字符换成 `-`，最长 30 个字符；名字里没有英文字母和数字时写作 `agent`。所以"运营助手"处理 OPS-21 时，分支是 `agent/agent/ops-21`。`<issue>` 是小写的任务编号。
 
@@ -137,9 +137,9 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Accordion>
 <Accordion title="后续对话接着上一轮继续" id="follow-ups-continue-the-branch">
 
-同一个任务的下一条评论会重新 check out 这个分支，智能体站在自己刚交付的成果上继续做，不会从 `HEAD` 重新开始、把上一轮的改动落在另一个分支上。只有你在上一轮之后改动的部分会被重放上去，其余部分分支里已经有了。把分支 merge 掉之后，下一轮又会从你的 `HEAD` 重新开始。
+同一评论线程（或任务指派通道）的下一轮会重新 check out 对应分支，智能体站在自己刚交付的成果上继续做，不会从 `HEAD` 重新开始、把上一轮的改动落在另一个分支上；同一任务下的不同评论线程各自使用独立的 `agent/<agent>/<issue>-<thread>` 分支，因此可以并发运行而不冲突；新开的评论线程会像首次运行一样从你的 `HEAD` 开始，不会接着其他线程或任务指派运行的分支。只有你在上一轮之后改动的部分会被重放上去，其余部分分支里已经有了。把分支 merge 掉之后，下一轮又会从你的 `HEAD` 重新开始。
 
-同一个任务上有两次执行重叠时，后一个会从前一个的成果分叉到 `agent/<agent>/<issue>-<task>`，因为 git 规定一个分支只能有一棵 worktree。
+同一会话上有两次运行重叠时，后一个会从前一个的成果分叉到 `<branch>-<task>`，因为 git 规定一个分支只能有一棵 worktree。
 
 </Accordion>
 <Accordion title="提交到本地 HEAD 的改动和未提交的改动分开处理" id="committed-head-changes-stay-separate">

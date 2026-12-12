@@ -223,7 +223,7 @@ Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés p
 
 | Donnée | Emplacement | Conservation |
 |---|---|---|
-| Historiques de session Codex (un par agent et par tâche) | `multica-sessions/` dans le répertoire Codex (par défaut `~/.codex`) | Supprimés après 14 jours sans usage ; les exécutions suivantes sur cette tâche ne peuvent plus reprendre l'ancienne session Codex |
+| Historiques de session Codex (un par agent et par fil, voie d'attribution, chat ou document) | `multica-sessions/` dans le répertoire Codex (par défaut `~/.codex`) | Supprimés après 14 jours sans usage ; les exécutions suivantes dans cette conversation ne peuvent plus reprendre l'ancienne session Codex |
 | Transcriptions orphelines de projet Claude Code | `projects/` dans le répertoire de configuration Claude (`$CLAUDE_CONFIG_DIR` ou `~/.claude`) | Les entrées correspondant strictement à la racine des espaces de travail de ce daemon dont le répertoire de tâche n'existe plus sont supprimées après 14 jours sans usage (`MULTICA_GC_CLAUDE_SESSION_TTL` ; `0` les conserve) |
 | Historiques de session Hermes | `hermes-sessions/` dans le répertoire de configuration Multica (par défaut `~/.multica` ; `~/.multica/profiles/<name>` pour un profil nommé) | Supprimés après 14 jours sans usage |
 | Mémoire Hermes (une par agent) | `hermes-state/` dans le même répertoire | Supprimée après 90 jours sans usage |
