@@ -51,4 +51,15 @@ describe("CommandInput", () => {
     expect(callerKeyDown).toHaveBeenCalledTimes(1);
     expect(ancestorKeyDown).toHaveBeenCalledTimes(1);
   });
+
+  it("focuses the input when clicking the surrounding search header", async () => {
+    const user = userEvent.setup();
+    renderInput();
+    const wrapper = document.querySelector("[data-slot='command-input-wrapper']") as HTMLElement;
+    const input = screen.getByPlaceholderText("search");
+
+    expect(document.activeElement).not.toBe(input);
+    await user.click(wrapper);
+    expect(document.activeElement).toBe(input);
+  });
 });

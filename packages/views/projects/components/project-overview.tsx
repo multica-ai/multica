@@ -220,6 +220,9 @@ export function ProjectOverviewBody({
             key={project.id}
             value={project.description || ""}
             placeholder={t(($) => $.detail.description_placeholder)}
+            enableSlashCommands
+            slashCommandMode="blocks"
+            showBlockHandles
             onUpdate={(md) => onUpdate({ description: md || null })}
             debounceMs={1500}
             // Switching tabs or leaving the page within the debounce must keep

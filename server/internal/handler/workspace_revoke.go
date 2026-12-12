@@ -261,6 +261,17 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		return empty, err
 	}
 
+	// Private docs and folders are visible only to their owner (and guests are
+	// excluded from docs), so drop them on removal or demotion while leaving
+	// workspace-visible docs untouched.
+	deletedPrivateDocIDs, err := qtx.DeletePrivateDocsByOwner(ctx, db.DeletePrivateDocsByOwnerParams{
+		WorkspaceID: workspaceID,
+		OwnerID:     userID,
+	})
+	if err != nil {
+		return empty, err
+	}
+
 	// issue_subscriber carries no FK either (same MUL-3515 rule as the two
 	// prunes above), and MUL-5483 gave agents a path that writes member
 	// subscriber rows on their own initiative. Dropping them in this tx is what
@@ -402,6 +413,11 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	// still waiting only once the cancellations are final.
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelled(ctx, cancelledAppRequests...)
+	}
+	for _, docID := range deletedPrivateDocIDs {
+		if err := h.TaskService.CancelTasksForDoc(ctx, docID); err != nil {
+			slog.Warn("revoke member: cancel private doc runs failed", "doc_id", uuidToString(docID), "error", err)
+		}
 	}
 
 	return result, nil

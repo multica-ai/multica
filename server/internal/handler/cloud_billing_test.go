@@ -2,12 +2,12 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
@@ -1109,39 +1109,102 @@ func TestStripeWebhookDisabledReturnsForbidden(t *testing.T) {
 	}
 }
 
-// TestStripeWebhookRateLimited pins the per-IP rate-limit fast
-// path. With a denying limiter installed the handler must 429
-// BEFORE consulting upstream. Mirrors HandleAutopilotWebhook's
-// behaviour: the public webhook ingress sits behind the same
-// WebhookIPRateLimiter so a flood of bogus requests doesn't burn
-// cloud-side budget.
-func TestStripeWebhookRateLimited(t *testing.T) {
-	proxy := &fakeCloudProxy{enabled: true}
-	useCloudProxy(t, proxy)
+// useStripeWebhookLimiters installs fresh per-test limiters so budgets
+// don't leak between tests sharing testHandler.
+func useStripeWebhookLimiters(t *testing.T, badCredential, absolute int) {
+	t.Helper()
+	prevIP := testHandler.WebhookIPRateLimiter
+	prevAbs := testHandler.WebhookAbsoluteIPRateLimiter
+	testHandler.WebhookIPRateLimiter = NewMemoryWebhookIPRateLimiter(WebhookRateLimit{Limit: badCredential, Window: time.Minute})
+	testHandler.WebhookAbsoluteIPRateLimiter = NewMemoryWebhookAbsoluteIPRateLimiter(WebhookRateLimit{Limit: absolute, Window: time.Minute})
+	t.Cleanup(func() {
+		testHandler.WebhookIPRateLimiter = prevIP
+		testHandler.WebhookAbsoluteIPRateLimiter = prevAbs
+	})
+}
 
-	prevLimiter := testHandler.WebhookIPRateLimiter
-	testHandler.WebhookIPRateLimiter = denyingWebhookIPRateLimiter{}
-	t.Cleanup(func() { testHandler.WebhookIPRateLimiter = prevLimiter })
-
+func postStripeWebhook(sig string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/stripe",
 		strings.NewReader(`{"id":"evt"}`))
-	req.Header.Set("Stripe-Signature", "t=1,v1=deadbeef")
+	if sig != "" {
+		req.Header.Set("Stripe-Signature", sig)
+	}
 	req.RemoteAddr = "203.0.113.7:1234"
 	w := httptest.NewRecorder()
 	testHandler.HandleCloudBillingStripeWebhook(w, req)
+	return w
+}
 
+// TestStripeWebhookValidDeliveriesSkipBadCredentialLimit pins that real
+// Stripe deliveries never consume the low per-IP budget. Without
+// MULTICA_TRUSTED_PROXIES every delivery shares the load balancer's IP,
+// so charging valid deliveries would 429 real payments after a few
+// checkouts a minute.
+func TestStripeWebhookValidDeliveriesSkipBadCredentialLimit(t *testing.T) {
+	proxy := &fakeCloudProxy{
+		enabled: true,
+		resp:    &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"received":true}`)},
+	}
+	useCloudProxy(t, proxy)
+	useStripeWebhookLimiters(t, 2, 1000)
+
+	for i := 0; i < 10; i++ {
+		if w := postStripeWebhook("t=1,v1=deadbeef"); w.Code != http.StatusOK {
+			t.Fatalf("delivery %d: status = %d, body = %s", i, w.Code, w.Body.String())
+		}
+	}
+}
+
+// TestStripeWebhookBadSignaturesTripRateLimit pins the bad-credential
+// fast path: missing signatures and upstream 401s are charged to the
+// per-IP limiter, and once it is exhausted the handler 429s BEFORE
+// consulting upstream — even for a request that carries a signature.
+func TestStripeWebhookBadSignaturesTripRateLimit(t *testing.T) {
+	proxy := &fakeCloudProxy{
+		enabled: true,
+		resp:    &cloudclient.Response{StatusCode: http.StatusUnauthorized, Body: []byte(`{"error":"invalid stripe signature"}`)},
+	}
+	useCloudProxy(t, proxy)
+	useStripeWebhookLimiters(t, 2, 1000)
+
+	if w := postStripeWebhook(""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("missing signature: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if w := postStripeWebhook("t=1,v1=bad"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("bad signature: status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	proxy.called = false
+	w := postStripeWebhook("t=1,v1=bad")
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if w.Header().Get("Retry-After") == "" {
+		t.Error("429 must carry Retry-After")
 	}
 	if proxy.called {
 		t.Fatal("upstream must not be called when rate limited")
 	}
 }
 
-// denyingWebhookIPRateLimiter is the smallest possible limiter that
-// always says "no". It exists to drive the 429 branch without
-// requiring a Redis test instance — the limiter interface is the
-// same one HandleAutopilotWebhook uses.
-type denyingWebhookIPRateLimiter struct{}
+// TestStripeWebhookAbsoluteCeiling pins the emergency ceiling that every
+// request consumes, valid or not.
+func TestStripeWebhookAbsoluteCeiling(t *testing.T) {
+	proxy := &fakeCloudProxy{
+		enabled: true,
+		resp:    &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"received":true}`)},
+	}
+	useCloudProxy(t, proxy)
+	useStripeWebhookLimiters(t, 1000, 1)
 
-func (denyingWebhookIPRateLimiter) Allow(_ context.Context, _ string) bool { return false }
+	if w := postStripeWebhook("t=1,v1=deadbeef"); w.Code != http.StatusOK {
+		t.Fatalf("first delivery: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	proxy.called = false
+	if w := postStripeWebhook("t=1,v1=deadbeef"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if proxy.called {
+		t.Fatal("upstream must not be called when rate limited")
+	}
+}

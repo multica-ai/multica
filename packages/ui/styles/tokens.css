@@ -14,6 +14,7 @@
     --color-surface-selected: var(--surface-selected);
     --color-surface-selected-foreground: var(--surface-selected-foreground);
     --color-surface-border: var(--surface-border);
+    --color-backdrop-scrim: var(--backdrop-scrim);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -65,6 +66,14 @@
     --radius-2xl: calc(var(--radius) * 2);
     --radius-3xl: calc(var(--radius) * 2.5);
     --radius-4xl: calc(var(--radius) * 3);
+    /* Elevation shadows mapped from the light/dark surface variables. */
+    --shadow-surface: var(--surface-shadow);
+    --shadow-menu: var(--menu-shadow);
+    --shadow-floating: var(--floating-shadow);
+    --shadow-tooltip: var(--tooltip-shadow);
+    /* Shared UI motion curves (motion.md: UI_EASE_OUT / UI_EASE_IN). */
+    --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-ui-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -119,28 +128,40 @@
     /* section headings — was text-lg */
     --text-title: calc(18px * var(--font-scale, 1));
     --text-title--line-height: calc(28px * var(--font-scale, 1));
+    --text-title--letter-spacing: -0.01em;
     /* card and dialog titles — was text-xl */
     --text-title-lg: calc(20px * var(--font-scale, 1));
     --text-title-lg--line-height: calc(28px * var(--font-scale, 1));
+    --text-title-lg--letter-spacing: -0.015em;
     /* page titles — was text-2xl */
     --text-display-sm: calc(24px * var(--font-scale, 1));
     --text-display-sm--line-height: calc(32px * var(--font-scale, 1));
+    --text-display-sm--letter-spacing: -0.02em;
     /* hero numbers and empty-state headlines — was text-3xl (30px) */
     --text-display: calc(36px * var(--font-scale, 1));
     --text-display--line-height: calc(40px * var(--font-scale, 1));
+    --text-display--letter-spacing: -0.025em;
 }
 
 :root {
-    /* Dialog motion, shared by popup and backdrop. */
-    --dialog-enter-duration: 100ms;
+    /* Dialog motion, shared by popup and backdrop (motion.md: exit shorter than enter, UI_EASE_OUT -> UI_EASE_IN). */
+    --dialog-enter-duration: 150ms;
     --dialog-exit-duration: 100ms;
     --dialog-enter-easing: cubic-bezier(0.23, 1, 0.32, 1);
-    --dialog-exit-easing: ease;
+    --dialog-exit-easing: cubic-bezier(0.4, 0, 1, 1);
     /* Nav panel collapse, shared by the space panel and list columns. The
        first frame also pays for the toggle's render and the page relayout, so
        the curve starts soft instead of jumping. */
     --nav-panel-duration: 220ms;
     --nav-panel-easing: ease;
+    /* Layering scale (z-index) — keeps floating overlays, sticky chrome,
+       and popovers on a predictable ladder instead of ad-hoc z-[100] or
+       scattered inline zIndex values. */
+    --z-sticky: 10;
+    --z-chrome: 20;
+    --z-overlay: 40;
+    --z-popover: 50;
+    --z-devtools: 100;
 
     color-scheme: light;
     /* Button geometry. Text and icon-only buttons share the height ladder.
@@ -169,8 +190,11 @@
     --surface-selected: oklch(0.95 0.002 286.375);
     --surface-selected-foreground: oklch(0.141 0.005 285.823);
     --surface-border: oklch(0.92 0.004 286.32);
+    /* Modal backdrop scrim for Dialog, AlertDialog, and Sheet. Split by mode
+       so dark overlays actually dim the canvas and isolate focus. */
+    --backdrop-scrim: oklch(0 0 0 / 18%);
     --surface-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
-    --floating-shadow: 0 16px 40px rgb(15 23 42 / 0.14), 0 3px 10px rgb(15 23 42 / 0.08);
+    --floating-shadow: 0 20px 50px -12px rgb(15 23 42 / 0.14), 0 4px 14px -2px rgb(15 23 42 / 0.06);
 
     /* Below `md` the chat launcher is an overlay pinned to the dashboard's
        bottom-right corner on every workspace page, so that corner is not
@@ -283,18 +307,19 @@
 
 .dark {
     color-scheme: dark;
-    --app-shell: oklch(0.155 0.005 285.823);
-    --page-canvas: oklch(0.18 0.005 285.823);
-    --surface: oklch(0.21 0.006 285.885);
+    --app-shell: oklch(0.148 0.005 285.823);
+    --page-canvas: oklch(0.175 0.005 285.823);
+    --surface: oklch(0.205 0.006 285.885);
     --surface-foreground: oklch(0.985 0 0);
-    --surface-raised: oklch(0.235 0.007 285.885);
-    --surface-hover: oklch(0.274 0.006 286.033);
-    --surface-selected: oklch(0.3 0.006 286.033);
+    --surface-raised: oklch(0.248 0.007 285.885);
+    --surface-hover: oklch(0.286 0.006 286.033);
+    --surface-selected: oklch(0.308 0.006 286.033);
     --surface-selected-foreground: oklch(0.985 0 0);
-    --surface-border: oklch(1 0 0 / 10%);
-    --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 1px 1px rgb(0 0 0 / 0.16);
-    --floating-shadow: 0 20px 48px rgb(0 0 0 / 0.46), 0 4px 12px rgb(0 0 0 / 0.28);
-    --menu-shadow: 0 10px 28px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.18);
+    --surface-border: oklch(1 0 0 / 9%);
+    --backdrop-scrim: oklch(0 0 0 / 55%);
+    --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.26);
+    --floating-shadow: inset 0 1px 0 0 oklch(1 0 0 / 8%), 0 28px 64px -10px rgb(0 0 0 / 0.72), 0 8px 22px -4px rgb(0 0 0 / 0.44);
+    --menu-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.54), 0 4px 10px -2px rgb(0 0 0 / 0.32);
     --tooltip: oklch(0.3 0.006 286.033);
     --tooltip-shadow: 0 0 0 1px oklch(1 0 0 / 10%), 0 8px 24px rgb(0 0 0 / 0.4);
     --background: var(--page-canvas);
@@ -305,16 +330,16 @@
     --popover-foreground: oklch(0.985 0 0);
     --primary: oklch(0.92 0.004 286.32);
     --primary-foreground: oklch(0.21 0.006 285.885);
-    --secondary: oklch(0.274 0.006 286.033);
+    --secondary: oklch(0.286 0.006 286.033);
     --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.274 0.006 286.033);
+    --muted: oklch(0.286 0.006 286.033);
     --muted-foreground: oklch(0.705 0.015 286.067);
     /* Same role as light mode, mirrored: fainter means darker here. 0.60 is
        the darkest step still clearing 3:1 on every dark surface, worst case
-       --surface-selected at 3.45:1. The step away from muted (0.105 L) matches
+       --surface-selected at 3.36:1. The step away from muted (0.105 L) matches
        light mode's, so a chevron reads equally quiet in both themes. */
     --faint-foreground: oklch(0.60 0.015 286.067);
-    --accent: oklch(0.274 0.006 286.033);
+    --accent: oklch(0.286 0.006 286.033);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 6%);
@@ -329,11 +354,11 @@
     --chart-3: oklch(0.52 0.10 255);
     --chart-4: oklch(0.42 0.06 255);
     --chart-5: oklch(0.32 0.03 255);
-    --sidebar: oklch(0.21 0.006 285.885);
+    --sidebar: oklch(0.205 0.006 285.885);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.274 0.006 286.033);
+    --sidebar-accent: oklch(0.286 0.006 286.033);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.552 0.016 285.938);

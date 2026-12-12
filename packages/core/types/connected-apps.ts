@@ -19,6 +19,14 @@ export type AppActionPolicy = "allow" | "confirm" | "block";
  * `custom` only the apps an admin listed. */
 export type AppCatalogMode = "all" | "curated" | "custom";
 
+export interface AppConnectionMetadata {
+  brand?: "feishu" | "lark" | string;
+  app_id?: string;
+  account_name?: string;
+  granted_domains?: string[];
+  granted_scopes?: string[];
+}
+
 export interface AppConnection {
   id: string;
   toolkit_slug: string;
@@ -28,6 +36,8 @@ export interface AppConnection {
   last_used_at: string | null;
   /** Saved account rules still block one or more action classes. */
   actions_blocked?: boolean;
+  /** Non-secret metadata for CLI apps such as Feishu / Lark. */
+  metadata?: AppConnectionMetadata;
 }
 
 export interface AgentApp {
@@ -87,6 +97,65 @@ export interface AppCatalogEntry {
   allowed?: boolean;
   /** "key" when connecting asks the member for an API key or token. */
   connect_method?: "oauth" | "key";
+  /** Non-Composio app backend ("multica_remote" | "multica_cli"). */
+  provider?: string;
+}
+
+export interface LarkDomainPreset {
+  key: string;
+  recommended: boolean;
+  scopes: string[];
+}
+
+export interface LarkExistingAppInfo {
+  app_id: string;
+  brand: "feishu" | "lark" | string;
+  status: string;
+  account_name?: string;
+  granted_domains?: string[];
+  granted_scopes?: string[];
+}
+
+export interface LarkDomainsResponse {
+  domains: LarkDomainPreset[];
+  existing_app?: LarkExistingAppInfo | null;
+}
+
+export interface LarkRegisterBeginResponse {
+  session_token: string;
+  verification_url: string;
+  user_code: string;
+  expires_in: number;
+  interval: number;
+  brand: "feishu" | "lark" | string;
+}
+
+export interface LarkRegisterPollResponse {
+  status: "pending" | "ready" | "expired" | "denied" | "error";
+  session_token?: string;
+  brand?: "feishu" | "lark" | string;
+  app_id?: string;
+  interval?: number;
+  message?: string;
+}
+
+export interface LarkAuthBeginResponse {
+  session_token: string;
+  verification_url: string;
+  user_code: string;
+  expires_in: number;
+  interval: number;
+  brand: "feishu" | "lark" | string;
+  app_id: string;
+  scopes: string[];
+  domains: string[];
+}
+
+export interface LarkAuthPollResponse {
+  status: "pending" | "connected" | "expired" | "denied" | "error";
+  interval?: number;
+  message?: string;
+  connection?: AppConnection;
 }
 
 export type AppCallOutcome =

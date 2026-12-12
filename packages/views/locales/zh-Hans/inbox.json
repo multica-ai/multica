@@ -68,6 +68,10 @@
     "original_input": "原始输入",
     "retry_with_context": "保留上下文重试",
     "edit_advanced": "在完整表单中编辑",
+    "quick_create_failed_title": "创建任务失败",
+    "quick_create_failed_body": "智能体这次没把任务建出来，内容没丢，可以重新提交。",
+    "technical_details": "技术详情",
+    "resubmit": "重新提交",
     "autopilot_quota_exceeded_body": "当前周期的 {{limit}} 次自动化执行额度已用完。在 {{resetAt}} 重置、升级套餐或加购之前，后续自动化执行将不会启动。",
     "app_tool_calls_quota_exceeded_body": "本工作区本月的 {{limit}} 次应用调用已用完。在 {{resetAt}} 重置、升级套餐或增加席位之前，智能体无法调用应用工具。",
     "app_tool_calls_quota_action": "管理账单",
@@ -131,7 +135,6 @@
     "reacted_to_comment": "用 {{emoji}} 回应了你的评论",
     "commented": "评论了",
     "created_with_agent": "通过智能体创建：{{identifier}}",
-    "failed_with_detail": "失败：{{detail}}",
     "autopilot_quota_blocked": "执行已被阻止：额度已用完",
     "app_tool_calls_quota_blocked": "本月智能体无法再调用应用工具",
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束"

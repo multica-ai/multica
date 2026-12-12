@@ -282,12 +282,13 @@ func gatewayTools() []map[string]any {
 		},
 		{
 			"name":        toolRequestConnection,
-			"description": "Ask for an app account that shows not_connected: your own account goes to the person who triggered this run, a team account to the workspace admins. Also adds an app you do not have yet. End your turn after calling it.",
+			"description": "Ask for an app account that shows not_connected (or missing Feishu/Lark scopes): your own account goes to the person who triggered this run, a team account to the workspace admins. Also adds an app you do not have yet. End your turn after calling it.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"app":     str("App slug from apps_list, or the slug of an app you do not have yet, e.g. googlecalendar"),
-					"summary": str("One sentence: why you need this app."),
+					"app":     str("App slug from apps_list, or the slug of an app you do not have yet, e.g. googlecalendar or feishu"),
+					"summary": str("One sentence: why you need this app or additional permission."),
+					"scopes":  str("Optional space- or comma-separated OAuth scopes to add for an already-connected Feishu / Lark account, e.g. 'mail:user_mailbox.message:readonly'."),
 				},
 				"required": []string{"app"},
 			},
@@ -334,7 +335,7 @@ func (s *Service) callTool(ctx context.Context, rn *run, name string, args map[s
 		}
 		return s.toolRun(ctx, rn, argString(args, "tool"), toolArgs, argString(args, "summary"))
 	case toolRequestConnection:
-		return s.toolRequestConnection(ctx, rn, argString(args, "app"), argString(args, "summary"))
+		return s.toolRequestConnection(ctx, rn, argString(args, "app"), argString(args, "summary"), argString(args, "scopes"))
 	}
 	return textResult("unknown tool "+name, true)
 }
@@ -366,6 +367,8 @@ func (s *Service) toolListApps(ctx context.Context, rn *run) map[string]any {
 		}
 		if remote, ok := s.RemoteApp(slug); ok {
 			view.Name, view.Server = remote.Name, remote.Slug
+		} else if s.IsCLIApp(slug) {
+			view.Name, view.Server = LarkAppName, "lark-cli"
 		}
 		out = append(out, view)
 	}
@@ -409,6 +412,9 @@ func (s *Service) toolSearch(ctx context.Context, rn *run, slug, query string) m
 	}
 	if remote, ok := s.RemoteApp(slug); ok {
 		return remoteServerHint(remote)
+	}
+	if s.IsCLIApp(slug) {
+		return cliAppHint()
 	}
 	tools, err := s.composio.ListToolkitTools(ctx, slug)
 	if err != nil {
@@ -470,6 +476,9 @@ func (s *Service) toolGet(ctx context.Context, rn *run, toolSlug string) map[str
 	if remote, ok := s.RemoteApp(app.ToolkitSlug); ok {
 		return remoteServerHint(remote)
 	}
+	if s.IsCLIApp(app.ToolkitSlug) {
+		return cliAppHint()
+	}
 	tool, err := s.composio.GetTool(ctx, app.ToolkitSlug, toolSlug)
 	if err != nil {
 		return textResult("tool not found", true)
@@ -496,6 +505,9 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 	slug := NormalizeSlug(app.ToolkitSlug)
 	if remote, ok := s.RemoteApp(slug); ok {
 		return remoteServerHint(remote)
+	}
+	if s.IsCLIApp(slug) {
+		return cliAppHint()
 	}
 	tool, err := s.composio.GetTool(ctx, slug, toolSlug)
 	if err != nil {
@@ -573,14 +585,41 @@ func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call
 	return nil
 }
 
-func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summary string) map[string]any {
+func cliAppHint() map[string]any {
+	return textResult("Feishu / Lark is a CLI app. Run `lark-cli` directly in your shell (sidecar auth is pre-configured by Multica; run `lark-cli skills list` to inspect built-in guidance). Use apps_request_connection if the account is not connected or missing scopes.", true)
+}
+
+func parseRequestedScopes(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range fields {
+		f = strings.TrimSpace(f)
+		if f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summary, rawScopes string) map[string]any {
 	slug = NormalizeSlug(slug)
 	app, ok := rn.apps[slug]
 	if !ok {
 		return s.requestNewApp(ctx, rn, slug, summary)
 	}
-	if _, err := s.resolveAccount(ctx, rn.workspaceID, rn.triggeredBy, slug, app.AccountScope); err == nil {
-		return textResult("the account is already connected; use the app directly", false)
+	requestedScopes := parseRequestedScopes(rawScopes)
+	isIncrementalScopes := s.IsCLIApp(slug) && len(requestedScopes) > 0
+	if !isIncrementalScopes {
+		if _, err := s.resolveAccount(ctx, rn.workspaceID, rn.triggeredBy, slug, app.AccountScope); err == nil {
+			return textResult("the account is already connected; use the app directly", false)
+		}
 	}
 	if !rn.triggeredBy.Valid {
 		if app.AccountScope == ScopeTeam {
@@ -588,13 +627,20 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 		}
 		return textResult("no person triggered this run, so nobody can be asked to connect an account", true)
 	}
-	req, err := s.createRequest(ctx, rn, KindConnect, app, "", "", map[string]any{}, summary)
+	reqArgs := map[string]any{}
+	if len(requestedScopes) > 0 {
+		reqArgs["scopes"] = requestedScopes
+	}
+	req, err := s.createRequest(ctx, rn, KindConnect, app, "", "", reqArgs, summary)
 	if err != nil {
 		return textResult("could not send the connection request", true)
 	}
 	who := "the person who triggered this run is"
 	if app.AccountScope == ScopeTeam {
 		who = "the workspace admins are"
+	}
+	if isIncrementalScopes {
+		return textResult(fmt.Sprintf("requested: %s asked to grant additional %s permissions (%s) (request %s). End your turn now; you will be resumed after authorization.", who, slug, strings.Join(requestedScopes, ", "), util.UUIDToString(req.ID)), false)
 	}
 	return textResult(fmt.Sprintf("requested: %s asked to connect %s (request %s). End your turn now; you will be resumed after it is connected.", who, slug, util.UUIDToString(req.ID)), false)
 }
@@ -635,6 +681,9 @@ func (s *Service) requestNewApp(ctx context.Context, rn *run, slug, summary stri
 // knownToolkit reports whether slug names a real app: a curated one, or one
 // the provider lists tools for.
 func (s *Service) knownToolkit(ctx context.Context, slug string) (bool, error) {
+	if s.IsCLIApp(slug) {
+		return true, nil
+	}
 	if _, ok := Curated(slug); ok {
 		return true, nil
 	}

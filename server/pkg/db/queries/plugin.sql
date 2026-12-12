@@ -79,12 +79,6 @@ VALUES ($1, $2, $3, $4, $5);
 SELECT * FROM plugin_package_file
 WHERE version_id = $1 AND path = $2;
 
--- name: ListPluginPackageFilePaths :many
--- Paths and sizes only: the publisher's file list never needs the bytes.
-SELECT path, size_bytes, sha256 FROM plugin_package_file
-WHERE version_id = $1
-ORDER BY path ASC;
-
 -- name: DeletePluginPackageFilesByPackage :exec
 DELETE FROM plugin_package_file
 WHERE version_id IN (SELECT id FROM plugin_package_version WHERE package_id = $1);
@@ -326,9 +320,6 @@ ON CONFLICT (workspace_id, name) DO UPDATE SET
     updated_at = now()
 WHERE skill.plugin_installation_id = EXCLUDED.plugin_installation_id
 RETURNING *;
-
--- name: ListPluginSkills :many
-SELECT * FROM skill WHERE plugin_installation_id = $1 ORDER BY name ASC;
 
 -- name: DeletePluginSkillsByInstallation :exec
 DELETE FROM skill WHERE plugin_installation_id = $1;

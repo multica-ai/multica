@@ -1,0 +1,142 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestBuildMCPBridgeConfig(t *testing.T) {
+	cfgSlug := buildMCPBridgeConfig("https://api.multica.ai/", "mul_abc", "acme", "1.2.3", nil)
+	if cfgSlug.EndpointURL != "https://api.multica.ai/w/acme/mcp" {
+		t.Fatalf("slug EndpointURL = %q, want /w/acme/mcp", cfgSlug.EndpointURL)
+	}
+	if cfgSlug.WorkspaceHeader != "" {
+		t.Fatalf("slug WorkspaceHeader = %q, want empty", cfgSlug.WorkspaceHeader)
+	}
+
+	wsUUID := "a05b0e10-ee7a-4603-a72d-a548b2390cb2"
+	cfgUUID := buildMCPBridgeConfig("https://api.multica.ai", "mul_abc", wsUUID, "1.2.3", nil)
+	if cfgUUID.EndpointURL != "https://api.multica.ai/mcp" {
+		t.Fatalf("uuid EndpointURL = %q, want /mcp", cfgUUID.EndpointURL)
+	}
+	if cfgUUID.WorkspaceHeader != wsUUID {
+		t.Fatalf("uuid WorkspaceHeader = %q, want %q", cfgUUID.WorkspaceHeader, wsUUID)
+	}
+}
+
+func TestServeMCPStdio_ForwardsRequestsAndNotifications(t *testing.T) {
+	var seenAuth, seenWS, seenPath string
+	var callCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		seenAuth = r.Header.Get("Authorization")
+		seenWS = r.Header.Get("X-Workspace-ID")
+		seenPath = r.URL.Path
+
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Method == "notifications/initialized" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"result\": {\"ok\": true}\n}"))
+	}))
+	defer srv.Close()
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		"",
+	}, "\n")
+
+	var out, errOut bytes.Buffer
+	wsUUID := "a05b0e10-ee7a-4603-a72d-a548b2390cb2"
+	cfg := buildMCPBridgeConfig(srv.URL, "mul_secret_token", wsUUID, "0.9.0", srv.Client())
+	if err := serveMCPStdio(context.Background(), strings.NewReader(input), &out, &errOut, cfg); err != nil {
+		t.Fatalf("serveMCPStdio: %v", err)
+	}
+
+	if callCount != 2 {
+		t.Fatalf("callCount = %d, want 2", callCount)
+	}
+	if seenAuth != "Bearer mul_secret_token" {
+		t.Fatalf("Authorization = %q, want Bearer mul_secret_token", seenAuth)
+	}
+	if seenWS != wsUUID || seenPath != "/mcp" {
+		t.Fatalf("workspace header=%q path=%q", seenWS, seenPath)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("stdout lines = %d, want 1 (notification must not print); got: %q", len(lines), out.String())
+	}
+	if lines[0] != `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}` {
+		t.Fatalf("compacted response = %q", lines[0])
+	}
+}
+
+func TestServeMCPStdio_SynthesizesJSONRPCErrorOnHTTPFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid token"}`))
+	}))
+	defer srv.Close()
+
+	var out, errOut bytes.Buffer
+	cfg := buildMCPBridgeConfig(srv.URL, "mul_bad_token", "acme", "0.9.0", srv.Client())
+	if err := serveMCPStdio(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":"req-7","method":"tools/list"}`+"\n"), &out, &errOut, cfg); err != nil {
+		t.Fatalf("serveMCPStdio: %v", err)
+	}
+
+	var resp struct {
+		ID    string `json:"id"`
+		Error struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal synthesized error: %v (raw: %s)", err, out.String())
+	}
+	if resp.ID != "req-7" || resp.Error.Code != -32000 || !strings.Contains(resp.Error.Message, "HTTP 401") {
+		t.Fatalf("unexpected error response: %+v", resp)
+	}
+	if strings.Contains(out.String(), "mul_bad_token") || strings.Contains(errOut.String(), "mul_bad_token") {
+		t.Fatal("raw token leaked into stdout/stderr")
+	}
+}
+
+func TestServeMCPStdio_ForwardsInitializeClientName(t *testing.T) {
+	var seenClients []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenClients = append(seenClients, r.Header.Get("X-MCP-Client"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+	}))
+	defer srv.Close()
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"codex-cli","version":"0.1.0"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`,
+		"",
+	}, "\n")
+
+	var out, errOut bytes.Buffer
+	cfg := buildMCPBridgeConfig(srv.URL, "mul_tok", "acme", "0.9.0", srv.Client())
+	if err := serveMCPStdio(context.Background(), strings.NewReader(input), &out, &errOut, cfg); err != nil {
+		t.Fatalf("serveMCPStdio: %v", err)
+	}
+	if len(seenClients) != 2 || seenClients[0] != "codex-cli" || seenClients[1] != "codex-cli" {
+		t.Fatalf("seen X-MCP-Client headers = %v, want [codex-cli codex-cli]", seenClients)
+	}
+}
