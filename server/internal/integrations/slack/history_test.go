@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -444,6 +445,83 @@ func TestChannelOverviewLimitClamp(t *testing.T) {
 	}
 	if fc.lastHistory.Limit != maxHistoryLimit {
 		t.Errorf("limit = %d, want clamp to %d", fc.lastHistory.Limit, maxHistoryLimit)
+	}
+}
+
+func TestHistoryFileMessages(test *testing.T) {
+	root := threadParent("U1", "", "50.000000", 1, "52.000000")
+	root.Files = []slack.File{{Name: "plot.png"}}
+	marker := msg("U1", "", "51.000000")
+	marker.SubType = "channel_join"
+	captioned := msg("U2", "  Updated figures  ", "52.000000")
+	captioned.Files = []slack.File{{Name: "chart.png"}, {Name: "data.csv"}}
+	outside := msg("U3", "", "53.000000")
+	outside.Files = []slack.File{{}}
+	client := &fakeHistoryClient{
+		historyMsgs: []slack.Message{outside, captioned, marker, root},
+		repliesMsgs: []slack.Message{root, marker, captioned, outside},
+	}
+	queries := &fakeHistoryQueries{binding: groupBinding(root.Timestamp), inst: activeSlackInstall()}
+	history := newTestHistory(queries, client)
+	opts := channel.HistoryOptions{Limit: 4, Until: outside.Timestamp}
+
+	checkPage := func(test *testing.T, page channel.HistoryPage) {
+		test.Helper()
+		if len(page.Messages) != 2 {
+			test.Fatalf("want only the two uploads, got %+v", page.Messages)
+		}
+		first, second := page.Messages[0], page.Messages[1]
+		if first.TS != root.Timestamp || first.AuthorID != root.User || first.Text != "[file]" {
+			test.Errorf("file-only message = %+v", first)
+		}
+		if second.TS != captioned.Timestamp || second.Text != "Updated figures\n[2 files]" {
+			test.Errorf("captioned message = %+v", second)
+		}
+		if page.NextCursor != root.Timestamp {
+			test.Errorf("cursor = %q, want %q", page.NextCursor, root.Timestamp)
+		}
+	}
+	test.Run("channel", func(test *testing.T) {
+		page, err := history.ChannelOverview(test.Context(), uid(9), opts)
+		if err != nil {
+			test.Fatal(err)
+		}
+		checkPage(test, page)
+		parent := page.Messages[0]
+		if parent.ThreadID != root.Timestamp || parent.ReplyCount != 1 || parent.LatestReply != captioned.Timestamp {
+			test.Errorf("thread parent = %+v", parent)
+		}
+	})
+	test.Run("thread", func(test *testing.T) {
+		page, err := history.Thread(test.Context(), uid(9), "", opts)
+		if err != nil {
+			test.Fatal(err)
+		}
+		checkPage(test, page)
+		if page.ThreadID != root.Timestamp || page.Messages[0].ThreadID != "" {
+			test.Errorf("thread metadata = %+v", page)
+		}
+	})
+}
+
+func TestFlattenSlackTextWithFiles(test *testing.T) {
+	caption := strings.Repeat("界", maxDerivedTextLen+1)
+	message := msg("U1", caption, "50.000000")
+	message.Files = []slack.File{{}}
+	message.Attachments = []slack.Attachment{{Text: "Card"}}
+	message.Blocks = slack.Blocks{BlockSet: []slack.Block{
+		slack.NewHeaderBlock(slack.NewTextBlockObject(slack.PlainTextType, "Header", false, false)),
+	}}
+	if got := flattenSlackText(message); got != caption+"\n[file]" {
+		test.Error("expected the full caption and file marker")
+	}
+	message.Text = " "
+	if got := flattenSlackText(message); got != "Card\n[file]" {
+		test.Errorf("card with file = %q", got)
+	}
+	message.Attachments = nil
+	if got := flattenSlackText(message); got != "Header\n[file]" {
+		test.Errorf("blocks with file = %q", got)
 	}
 }
 

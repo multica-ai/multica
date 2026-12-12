@@ -150,6 +150,8 @@ DM、または Bot を @ メンションしたチャンネルのメッセージ�
 
 これには `files:read` scope が必要です。添付ファイル対応より前にインストールした app の場合は、手順 1 の注意書きを参照してください。1 ファイルあたり 20 MiB 以下、1 メッセージにつき最大 10 件です。サイズ超過、アップロード処理中、または Slack 以外（Google Drive や Dropbox のリンクなど）にあるファイルはスキップされますが、メッセージ本文はエージェントに渡ります。
 
+`multica chat history` と `multica chat thread` では、ファイルが 1 件なら `[file]`、複数なら `[2 files]` のように件数が表示されます。説明文があればその後に表示されます。これらのコマンドはファイルをダウンロードしません。
+
 ### `@Multica /help` でコマンドを確認する
 
 DM、チャンネル、スレッドで `@Multica /help` を送信すると、`@Multica /help`、`@Multica /new [メッセージ]`、`@Multica /clear [メッセージ]`、`@Multica /issue <タイトル>`（2 行目以降は説明）が表示されます。Multica は直接返信し、Chat や実行を作成せず、現在の Chat も変更しません。

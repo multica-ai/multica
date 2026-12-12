@@ -507,33 +507,49 @@ func normalizePage(ctx context.Context, client historyClient, logger *slog.Logge
 	return channel.HistoryPage{Messages: out}
 }
 
+// flattenSlackText renders a Slack message to the plain-text body the history
+// contract promises (channel.HistoryMessage.Text). Report only the file count,
+// independently of how the message body was recovered.
+func flattenSlackText(message slack.Message) string {
+	text := strings.TrimSpace(message.Text)
+	if text == "" {
+		text = slackFallbackText(message.Attachments, message.Blocks)
+	}
+	if len(message.Files) == 0 {
+		return text
+	}
+	marker := "[file]"
+	if len(message.Files) > 1 {
+		marker = fmt.Sprintf("[%d files]", len(message.Files))
+	}
+	if text == "" {
+		return marker
+	}
+	return text + "\n" + marker
+}
+
 // maxDerivedTextLen caps text recovered from attachments/blocks so a verbose
 // alert card cannot flood the agent's context. It applies only to the fallback
 // path; a normal top-level message body is passed through untouched.
 const maxDerivedTextLen = 4000
 
-// flattenSlackText renders a Slack message to the plain-text body the history
-// contract promises (channel.HistoryMessage.Text). Alerting/webhook bots
+// slackFallbackText recovers the message body. Alerting/webhook bots
 // (Grafana cards, incoming webhooks) carry their whole body in attachments or
 // Block Kit blocks and leave the top-level Text empty; without this fallback
 // such a message is indistinguishable from a join/system marker and gets
-// dropped (MUL-3931 / #4803). Order: top-level text, then each attachment's
+// dropped (MUL-3931 / #4803). Order: each attachment's
 // rendered text/fields, then last-resort fallback text, then a best-effort
-// blocks flatten. Returns "" only when nothing renderable exists — a real
-// system marker.
-func flattenSlackText(m slack.Message) string {
-	if t := strings.TrimSpace(m.Text); t != "" {
-		return t
-	}
-	parts := make([]string, 0, len(m.Attachments)+1)
-	for i := range m.Attachments {
-		if t := attachmentText(m.Attachments[i]); t != "" {
-			parts = append(parts, t)
+// blocks flatten.
+func slackFallbackText(attachments []slack.Attachment, blocks slack.Blocks) string {
+	parts := make([]string, 0, len(attachments)+1)
+	for index := range attachments {
+		if text := attachmentText(attachments[index]); text != "" {
+			parts = append(parts, text)
 		}
 	}
 	if len(parts) == 0 {
-		if t := flattenBlocks(m.Blocks); t != "" {
-			parts = append(parts, t)
+		if text := flattenBlocks(blocks); text != "" {
+			parts = append(parts, text)
 		}
 	}
 	return truncateRunes(strings.TrimSpace(strings.Join(parts, "\n")), maxDerivedTextLen)
