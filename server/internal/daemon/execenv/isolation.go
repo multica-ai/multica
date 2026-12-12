@@ -67,7 +67,10 @@ type preparationResponse struct {
 
 // preparationErrorKindOpenclawCLITimeout marks a helper failure caused by the
 // local openclaw CLI missing its deadline (ErrOpenclawCLITimeout).
-const preparationErrorKindOpenclawCLITimeout = "openclaw_cli_timeout"
+const (
+	preparationErrorKindOpenclawCLITimeout      = "openclaw_cli_timeout"
+	preparationErrorKindReuseEnvRootUnavailable = "reuse_env_root_unavailable"
+)
 
 // preparationKindError re-attaches a sentinel to an error that crossed the
 // helper boundary as text, so the daemon's classifier sees the same
@@ -84,10 +87,14 @@ func (e *preparationKindError) Unwrap() error { return e.kind }
 // preparationErrorKind names the class of err for the wire, or "" when it has
 // none.
 func preparationErrorKind(err error) string {
-	if errors.Is(err, ErrOpenclawCLITimeout) {
+	switch {
+	case errors.Is(err, ErrOpenclawCLITimeout):
 		return preparationErrorKindOpenclawCLITimeout
+	case errors.Is(err, ErrReuseEnvRootUnavailable):
+		return preparationErrorKindReuseEnvRootUnavailable
+	default:
+		return ""
 	}
-	return ""
 }
 
 // rehydratePreparationError rebuilds a typed error from the wire pair. An
@@ -97,6 +104,8 @@ func rehydratePreparationError(message, kind string) error {
 	switch kind {
 	case preparationErrorKindOpenclawCLITimeout:
 		return &preparationKindError{msg: message, kind: ErrOpenclawCLITimeout}
+	case preparationErrorKindReuseEnvRootUnavailable:
+		return &preparationKindError{msg: message, kind: ErrReuseEnvRootUnavailable}
 	default:
 		return errors.New(message)
 	}

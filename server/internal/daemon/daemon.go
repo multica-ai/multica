@@ -6486,7 +6486,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		defer d.markActiveEnvRoot(resolvedEnvRoot)()
 	}
 	if task.PriorWorkDir != "" {
-		if priorRoot := filepath.Dir(task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
+		if priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
 			defer d.markActiveEnvRoot(priorRoot)()
 		}
 	}
@@ -7877,7 +7877,8 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	prov, err := execenv.ReadManagedEnvProvenance(filepath.Dir(workdir))
 	if err != nil || prov.ManagedBy != execenv.ManagedEnvProvenanceManagedBy ||
 		prov.WorkspaceID != task.WorkspaceID ||
-		prov.AgentID != task.AgentID {
+		prov.AgentID != task.AgentID ||
+		prov.LocalWorktreeSource != "" {
 		return "", false
 	}
 
@@ -7924,6 +7925,187 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		return "", false
 	}
 	return workdir, true
+}
+
+// priorEnvRootForGuard derives the env root directory to pin in activeEnvRoots
+// from task.PriorWorkDir. Managed tasks run in <ws>/<task>/workdir while
+// local_directory worktree tasks run in <ws>/<task>/worktree (or a subdirectory
+// beneath it). Walking from workspacesRoot finds the <ws>/<task> root for both.
+func priorEnvRootForGuard(workspacesRoot, priorWorkDir string) string {
+	if priorWorkDir == "" {
+		return ""
+	}
+	if workspacesRoot != "" {
+		// Spell the root through the configured workspaces root, the same way
+		// the GC scan reaches it, so both sides derive one envRootGuardKey. The
+		// canonical root can differ in spelling (a Windows 8.3 short name in
+		// the configured root expands to its long form) and would then leave
+		// the root unguarded.
+		if _, relRoot, ok := resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir); ok {
+			return filepath.Join(workspacesRoot, relRoot)
+		}
+	}
+	return filepath.Dir(priorWorkDir)
+}
+
+// resolveWorktreePriorEnvRoot parses a prior local_directory worktree WorkDir
+// (<workspacesRoot>/<ws>/<task>/worktree[/<subdir>]) into its canonical
+// <ws>/<task> env root and two-segment path relative to workspacesRoot.
+// Uses ResolveSymlinksBestEffort on priorWorkDir because Finalize removes the
+// trailing worktree directory after each run while keeping the env root on disk.
+func resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir string) (canonicalRoot, relRoot string, ok bool) {
+	if workspacesRoot == "" || priorWorkDir == "" {
+		return "", "", false
+	}
+	canonicalWorkspacesRoot, err := util.ResolveSymlinks(workspacesRoot)
+	if err != nil {
+		return "", "", false
+	}
+	resolvedPrior, err := resolveWithCanonicalExistingPrefix(priorWorkDir)
+	if err != nil {
+		return "", "", false
+	}
+	rel, err := filepath.Rel(canonicalWorkspacesRoot, resolvedPrior)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 3 || parts[0] == "" || parts[1] == "" || parts[2] != execenv.LocalWorktreeDirName {
+		return "", "", false
+	}
+	relRoot = filepath.Join(parts[0], parts[1])
+	return filepath.Join(canonicalWorkspacesRoot, relRoot), relRoot, true
+}
+
+// resolveWithCanonicalExistingPrefix resolves p the way ResolveSymlinks
+// would, except that a missing tail is allowed: the longest existing prefix is
+// resolved with util.ResolveSymlinks and the missing components are
+// re-attached. ResolveSymlinksBestEffort alone keeps the existing prefix in
+// its input spelling, so on Windows a workspaces root reached through an 8.3
+// short name would not be relative to the canonical (long-name) workspaces
+// root and the prior env root would be rejected.
+func resolveWithCanonicalExistingPrefix(p string) (string, error) {
+	resolved, err := util.ResolveSymlinksBestEffort(p)
+	if err != nil {
+		return "", err
+	}
+	prefix, tail := resolved, ""
+	for {
+		if _, statErr := os.Lstat(prefix); statErr == nil {
+			break
+		}
+		parent := filepath.Dir(prefix)
+		if parent == prefix {
+			return resolved, nil
+		}
+		tail = filepath.Join(filepath.Base(prefix), tail)
+		prefix = parent
+	}
+	canonicalPrefix, err := util.ResolveSymlinks(prefix)
+	if err != nil {
+		return "", err
+	}
+	if tail == "" {
+		return canonicalPrefix, nil
+	}
+	return filepath.Join(canonicalPrefix, tail), nil
+}
+
+func sameLocalWorktreeSourcePath(a, b string) bool {
+	a = filepath.Clean(a)
+	b = filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// shouldReusePriorLocalWorktreeRoot reports whether a worktree-mode
+// local_directory task may reuse the env root of a prior run on the same
+// conversation so its git worktree is recreated at the exact same directory
+// path (issue #12301). Reusing the env root keeps prior_workdir == workdir so
+// cwd-keyed CLI sessions resume cleanly and avoids creating a new task
+// directory per turn.
+//
+// Eligibility requires:
+//   - a prior workdir shaped <workspacesRoot>/<ws>/<task>/worktree[/<subdir>],
+//   - an existing env root strictly two levels below workspacesRoot (no symlink
+//     escape),
+//   - Prepare-time .managed_env.json provenance matching workspace, agent,
+//     conversation scope (issue/chat/doc), and the canonical local_directory
+//     source path.
+//
+// Absence of the trailing worktree directory is checked separately under the
+// env-root lock in lockReusablePriorLocalWorktreeRoot, so a follow-up that
+// arrives while the previous run is still finalizing waits for the lock rather
+// than declining immediately, while a preserved worktree left behind by a
+// failed Finalize is never overwritten.
+func shouldReusePriorLocalWorktreeRoot(task Task, localAssignment *localDirectoryAssignment, workspacesRoot string) (string, string, bool) {
+	if task.PriorWorkDir == "" || !localAssignment.UsesWorktree() {
+		return "", "", false
+	}
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
+		return "", "", false
+	}
+	canonicalRoot, _, ok := resolveWorktreePriorEnvRoot(workspacesRoot, task.PriorWorkDir)
+	if !ok {
+		return "", "", false
+	}
+	canonicalWorkspacesRoot, err := util.ResolveSymlinks(workspacesRoot)
+	if err != nil {
+		return "", "", false
+	}
+	resolvedRoot, err := util.ResolveSymlinks(canonicalRoot)
+	if err != nil {
+		return "", "", false
+	}
+	verifiedRel, err := filepath.Rel(canonicalWorkspacesRoot, resolvedRoot)
+	if err != nil || !filepath.IsLocal(verifiedRel) {
+		return "", "", false
+	}
+	verifiedParts := strings.Split(verifiedRel, string(filepath.Separator))
+	if len(verifiedParts) != 2 || verifiedParts[0] == "" || verifiedParts[1] == "" {
+		return "", "", false
+	}
+	info, err := os.Stat(resolvedRoot)
+	if err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	prov, err := execenv.ReadManagedEnvProvenance(resolvedRoot)
+	if err != nil || prov.ManagedBy != execenv.ManagedEnvProvenanceManagedBy ||
+		prov.WorkspaceID != task.WorkspaceID ||
+		prov.AgentID != task.AgentID ||
+		prov.LocalWorktreeSource == "" {
+		return "", "", false
+	}
+	wantSource := localAssignment.RealPath
+	if resolved, err := util.ResolveSymlinks(localAssignment.AbsPath); err == nil {
+		wantSource = resolved
+	}
+	if !sameLocalWorktreeSourcePath(prov.LocalWorktreeSource, wantSource) {
+		return "", "", false
+	}
+	if task.IssueID != "" {
+		if prov.IssueID != task.IssueID {
+			return "", "", false
+		}
+		// Match the managed-workdir lane check: legacy roots may be claimed
+		// by the server-matched lane once, then Prepare pins them to that lane.
+		if (prov.ThreadScoped || prov.CommentThreadID != "") && prov.CommentThreadID != task.CommentThreadID {
+			return "", "", false
+		}
+		return resolvedRoot, verifiedRel, true
+	}
+	if task.DocID != "" {
+		if prov.DocID != task.DocID {
+			return "", "", false
+		}
+		return resolvedRoot, verifiedRel, true
+	}
+	if prov.ChatSessionID != task.ChatSessionID {
+		return "", "", false
+	}
+	return resolvedRoot, verifiedRel, true
 }
 
 // gateCodexResumeToRolloutPresence drops the prior Codex session when its
@@ -8399,6 +8581,92 @@ func (d *Daemon) lockReusablePriorEnvRoot(ctx context.Context, task Task, localA
 		return nil, "", nil, false, nil
 	}
 	return claim, workDir, lockedInfo, true, nil
+}
+
+// lockReusablePriorLocalWorktreeRoot validates and takes the exclusion lock on
+// a prior worktree-mode local_directory env root, mirroring the TOCTOU-safe
+// pinned-Root locking discipline of lockReusablePriorEnvRoot.
+//
+// Once the lock is held, it verifies that the trailing worktree directory is
+// absent: a normal Finalize removes it, whereas an existing worktree directory
+// indicates a preserved recovery worktree from a failed Finalize that must not
+// be overwritten.
+//
+// When eligible, it returns the env root spelled through d.cfg.WorkspacesRoot
+// (verified via os.SameFile against lockedInfo) so consecutive turns launch
+// CLIs with a character-for-character identical cwd even when WorkspacesRoot
+// contains a symlink (such as /var -> /private/var on macOS).
+func (d *Daemon) lockReusablePriorLocalWorktreeRoot(ctx context.Context, task Task, localAssignment *localDirectoryAssignment) (*execenv.EnvRootClaim, string, os.FileInfo, bool, error) {
+	wsRoot, err := os.OpenRoot(d.cfg.WorkspacesRoot)
+	if err != nil {
+		return nil, "", nil, false, nil
+	}
+	defer wsRoot.Close()
+
+	priorRoot, rel, ok := shouldReusePriorLocalWorktreeRoot(task, localAssignment, d.cfg.WorkspacesRoot)
+	if !ok {
+		return nil, "", nil, false, nil
+	}
+
+	validatedInfo, err := os.Stat(priorRoot)
+	if err != nil {
+		return nil, "", nil, false, nil
+	}
+
+	if reuseLockTestHook != nil {
+		reuseLockTestHook()
+	}
+
+	lockStartedAt := time.Now()
+	claim, lockedInfo, err := d.lockEnvRootForReuseWaitingOutTheBusyWindow(ctx, wsRoot, rel, priorRoot, task)
+	switch {
+	case errors.Is(err, errPriorEnvRootWaitAborted):
+		return nil, "", nil, false, context.Cause(ctx)
+	case errors.Is(err, execenv.ErrEnvRootBusy):
+		d.logger.Info("prior worktree env root is still in use after waiting for it; starting a fresh environment",
+			"task", task.ID, "prior_root", filepath.Base(priorRoot),
+			"waited", time.Since(lockStartedAt).Round(time.Millisecond), "budget", d.envRootBusyWait)
+		return nil, "", nil, false, nil
+	case err != nil:
+		d.logger.Warn("could not lock prior worktree env root; starting a fresh environment",
+			"task", task.ID, "error", err)
+		return nil, "", nil, false, nil
+	case claim == nil:
+		return nil, "", nil, false, nil
+	}
+
+	if !os.SameFile(validatedInfo, lockedInfo) {
+		d.logger.Info("prior worktree env root changed identity before it could be claimed; starting a fresh environment",
+			"task", task.ID)
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+
+	recheckedRoot, recheckedRel, stillOK := shouldReusePriorLocalWorktreeRoot(task, localAssignment, d.cfg.WorkspacesRoot)
+	if !stillOK || recheckedRoot != priorRoot {
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+	currentInfo, err := os.Stat(recheckedRoot)
+	if err != nil || !os.SameFile(lockedInfo, currentInfo) {
+		d.logger.Info("prior worktree env root changed identity while being claimed; starting a fresh environment",
+			"task", task.ID)
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+
+	if _, wtStatErr := wsRoot.Lstat(filepath.Join(recheckedRel, execenv.LocalWorktreeDirName)); !errors.Is(wtStatErr, os.ErrNotExist) {
+		d.logger.Info("prior worktree directory still exists (preserved recovery worktree?); starting a fresh environment",
+			"task", task.ID, "prior_root", filepath.Base(priorRoot))
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+
+	useRoot := filepath.Join(d.cfg.WorkspacesRoot, recheckedRel)
+	if useInfo, statErr := os.Stat(useRoot); statErr != nil || !os.SameFile(lockedInfo, useInfo) {
+		useRoot = recheckedRoot
+	}
+	return claim, useRoot, lockedInfo, true, nil
 }
 
 // envRootBusyRetryInterval is how often the wait below re-tries the lock. The
@@ -8952,11 +9220,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	defer d.markActiveEnvRoot(resolvedRoot)()
 	if task.PriorWorkDir != "" {
-		priorRoot := filepath.Dir(task.PriorWorkDir)
-		if priorRoot != resolvedRoot {
+		priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir)
+		if priorRoot != "" && priorRoot != resolvedRoot {
 			defer d.markActiveEnvRoot(priorRoot)()
 		}
 	}
+
+	// Resolve any local_directory assignment here so runTask knows whether
+	// this run uses worktree mode (which may reuse a prior conversation env
+	// root without creating an empty task directory under resolvedRoot).
+	// handleTask already validated + locked the path for worker tasks; leader
+	// tasks intentionally skip the assignment.
+	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 
 	// Claim the env root HERE, in the daemon parent, and hold it for the whole
 	// task run, for the same lifetime as the active guard above.
@@ -8967,11 +9242,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// *os.File cannot cross its JSON response back to us. Claiming there would
 	// leave the agent running with no protection at all — which is exactly the
 	// re-dispatch window this guards.
-	envClaim, err := execenv.ClaimEnvRoot(taskRootDirParams(d.cfg.WorkspacesRoot, task))
-	if err != nil {
-		return TaskResult{}, fmt.Errorf("claim execution environment: %w", err)
+	//
+	// Worktree-mode local_directory tasks defer ClaimEnvRoot until after they
+	// check whether the prior conversation's env root can be reused, so
+	// consecutive turns on the same issue reuse one directory without creating
+	// an empty <issue>-<task_id> directory per turn (issue #12301).
+	var envClaim *execenv.EnvRootClaim
+	if !localAssignment.UsesWorktree() {
+		envClaim, err = execenv.ClaimEnvRoot(taskRootDirParams(d.cfg.WorkspacesRoot, task))
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("claim execution environment: %w", err)
+		}
+		defer envClaim.Release()
 	}
-	defer envClaim.Release()
 
 	// Try to reuse the workdir from a previous task on the same (agent, issue) pair.
 	var env *execenv.Environment
@@ -8989,14 +9272,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "openclaw" {
 		openclawBin = entry.Path
 	}
-	// Resolve any local_directory assignment again here so runTask can plumb
-	// LocalWorkDir into execenv. handleTask already validated + locked the
-	// path for worker tasks; leader tasks intentionally skip the assignment.
-	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
-	// Reuse intentionally skipped for local_directory tasks: the prior
-	// WorkDir is the user's own path (always present) but the reuse path
-	// loses the envRoot association the GC loop needs, and re-running
-	// Prepare against a stable user path is cheap (no clone, no copy).
+	// In-place local_directory tasks skip Reuse intentionally: the prior
+	// WorkDir is already the user's stable directory, and re-running Prepare
+	// against it is cheap (no clone, no copy). Worktree-mode local_directory
+	// tasks reuse the prior conversation's env root below so the recreated
+	// worktree lands at the exact same directory path.
 	// Leader tasks have no localAssignment; shouldReusePriorWorkdir separately
 	// requires Prepare-time managed-env provenance and a daemon-owned marker
 	// before allowing reuse, so a pre-fix leader session recorded against
@@ -9203,70 +9483,91 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		reasonixEnv = sanitizeAgentEnv(agentEnvOverrides)
 	}
 	envReused := false
-	priorClaim, priorWorkDir, lockedPriorInfo, reusable, reuseErr := d.lockReusablePriorEnvRoot(ctx, task, localAssignment, envClaim.RootDir())
-	if reuseErr != nil {
-		// Cancelled while waiting for the previous run to let go of its
-		// directory. Ending here IS the behaviour: falling through would
-		// prepare a whole environment — repo checkout included — for a task
-		// nobody is waiting for any more.
-		return TaskResult{}, reuseErr
-	}
-	if reusable {
-		defer priorClaim.Release()
-		// Deterministic seam for the last-window regression: tests swap the
-		// directory here, after the claim is settled and before Reuse resolves
-		// the path by name.
-		if reuseBeforeUseTestHook != nil {
-			reuseBeforeUseTestHook()
+	var (
+		priorWorktreeClaim      *execenv.EnvRootClaim
+		priorWorktreeRoot       string
+		lockedPriorWorktreeInfo os.FileInfo
+		reuseLocalWorktree      bool
+	)
+	if localAssignment.UsesWorktree() {
+		var reuseErr error
+		priorWorktreeClaim, priorWorktreeRoot, lockedPriorWorktreeInfo, reuseLocalWorktree, reuseErr = d.lockReusablePriorLocalWorktreeRoot(ctx, task, localAssignment)
+		if reuseErr != nil {
+			return TaskResult{}, reuseErr
 		}
-		var err error
-		env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
-			WorkspacesRoot: d.cfg.WorkspacesRoot,
-			WorkspaceID:    task.WorkspaceID,
-			Profile:        d.cfg.Profile,
-			// The canonical path the lock was taken on. Handing Reuse the raw
-			// PriorWorkDir instead would re-resolve it, so the directory we
-			// locked and the directory we use could differ.
-			WorkDir:               priorWorkDir,
-			Provider:              provider,
-			CodexVersion:          codexVersion,
-			ResumeSessionID:       task.PriorSessionID,
-			OpenclawBin:           openclawBin,
-			McpConfig:             effectiveMcpConfig,
-			CursorMcpAuthSource:   cursorMcpAuthSource,
-			CursorMcpAuthStore:    cursorMcpAuthStore,
-			CursorUserDataDir:     cursorUserDataDir,
-			OpenclawGateway:       openclawGateway,
-			HermesSourceHome:      hermesSourceHome,
-			HermesSourceMustExist: hermesSourceMustExist,
-			HermesEnv:             hermesEnv,
-			HermesMemoryStore:     hermesMemoryStore,
-			HermesSessionStore:    hermesSessionStore,
-			ReasonixEnv:           reasonixEnv,
-			CodexCustomArgs:       codexSandboxArgs,
-			Task:                  taskCtx,
-		})
-		if err != nil {
-			return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
+		if reuseLocalWorktree {
+			defer func() {
+				if priorWorktreeClaim != nil {
+					priorWorktreeClaim.Release()
+				}
+			}()
 		}
-		// Reuse resolves priorWorkDir by name, so confirm what it actually
-		// opened is still the directory we hold the lock on. An fd cannot cross
-		// into the preparation helper process, so the name is the only thing
-		// that can be handed over; this turns "silently ran somewhere else"
-		// into "declined and started clean". See lockReusablePriorEnvRoot for
-		// what remains uncovered.
-		if env != nil && lockedPriorInfo != nil {
-			usedInfo, statErr := os.Stat(filepath.Dir(env.WorkDir))
-			if statErr != nil || !os.SameFile(lockedPriorInfo, usedInfo) {
-				// No "task" field here: taskLog already carries the full id.
-				taskLog.Info("reused workdir is not the directory that was claimed; starting a fresh environment")
-				env = nil
+	} else {
+		priorClaim, priorWorkDir, lockedPriorInfo, reusable, reuseErr := d.lockReusablePriorEnvRoot(ctx, task, localAssignment, envClaim.RootDir())
+		if reuseErr != nil {
+			// Cancelled while waiting for the previous run to let go of its
+			// directory. Ending here IS the behaviour: falling through would
+			// prepare a whole environment — repo checkout included — for a task
+			// nobody is waiting for any more.
+			return TaskResult{}, reuseErr
+		}
+		if reusable {
+			defer priorClaim.Release()
+			// Deterministic seam for the last-window regression: tests swap the
+			// directory here, after the claim is settled and before Reuse resolves
+			// the path by name.
+			if reuseBeforeUseTestHook != nil {
+				reuseBeforeUseTestHook()
 			}
+			var err error
+			env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
+				WorkspacesRoot: d.cfg.WorkspacesRoot,
+				WorkspaceID:    task.WorkspaceID,
+				Profile:        d.cfg.Profile,
+				// The canonical path the lock was taken on. Handing Reuse the raw
+				// PriorWorkDir instead would re-resolve it, so the directory we
+				// locked and the directory we use could differ.
+				WorkDir:               priorWorkDir,
+				Provider:              provider,
+				CodexVersion:          codexVersion,
+				ResumeSessionID:       task.PriorSessionID,
+				OpenclawBin:           openclawBin,
+				McpConfig:             effectiveMcpConfig,
+				CursorMcpAuthSource:   cursorMcpAuthSource,
+				CursorMcpAuthStore:    cursorMcpAuthStore,
+				CursorUserDataDir:     cursorUserDataDir,
+				OpenclawGateway:       openclawGateway,
+				HermesSourceHome:      hermesSourceHome,
+				HermesSourceMustExist: hermesSourceMustExist,
+				HermesEnv:             hermesEnv,
+				HermesMemoryStore:     hermesMemoryStore,
+				HermesSessionStore:    hermesSessionStore,
+				ReasonixEnv:           reasonixEnv,
+				CodexCustomArgs:       codexSandboxArgs,
+				Task:                  taskCtx,
+			})
+			if err != nil {
+				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
+			}
+			// Reuse resolves priorWorkDir by name, so confirm what it actually
+			// opened is still the directory we hold the lock on. An fd cannot cross
+			// into the preparation helper process, so the name is the only thing
+			// that can be handed over; this turns "silently ran somewhere else"
+			// into "declined and started clean". See lockReusablePriorEnvRoot for
+			// what remains uncovered.
+			if env != nil && lockedPriorInfo != nil {
+				usedInfo, statErr := os.Stat(filepath.Dir(env.WorkDir))
+				if statErr != nil || !os.SameFile(lockedPriorInfo, usedInfo) {
+					// No "task" field here: taskLog already carries the full id.
+					taskLog.Info("reused workdir is not the directory that was claimed; starting a fresh environment")
+					env = nil
+				}
+			}
+			// Reuse can decline (nil) and fall through to a fresh Prepare below.
+			// Whether it did decides whether an env-root-scoped session store — the
+			// Hermes overlay's task-local state.db — carried over from the prior task.
+			envReused = env != nil
 		}
-		// Reuse can decline (nil) and fall through to a fresh Prepare below.
-		// Whether it did decides whether an env-root-scoped session store — the
-		// Hermes overlay's task-local state.db — carried over from the prior task.
-		envReused = env != nil
 	}
 	if env == nil {
 		var err error
@@ -9278,8 +9579,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			TaskID:          task.ID,
 			IssueIdentifier: task.IssueIdentifier,
 			AgentName:       agentName,
-			// This run already holds the claim (envClaim above) and the reset
-			// it implies; preparation must not try to take it again.
+			// This run already holds the claim (envClaim or priorWorktreeClaim)
+			// and any reset it implies; preparation must not try to take it again.
 			EnvRootPreclaimed:     true,
 			Provider:              provider,
 			CodexVersion:          codexVersion,
@@ -9299,137 +9600,191 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Task:                  taskCtx,
 		}
 		if localAssignment.UsesWorktree() {
-			if err := prepareCtx.Err(); err != nil {
-				return TaskResult{}, err
-			}
 			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
-			// Take the per-path mutex for the snapshot alone, then hand it
-			// straight back — long enough to read a consistent tree, short
-			// enough that worktree tasks still overlap for the run itself.
-			//
-			// A worktree task skips this lock for its execution, but the
-			// snapshot is the one moment it READS the user's directory, and the
-			// same real path can be attached to another project as an in_place
-			// resource (each project may attach it once, so several can).
-			// Snapshotting underneath a running in_place task would capture a
-			// half-written tree plus that task's in-flight sidecars.
-			//
-			// Because an in_place holder can run for tens of minutes, waiting
-			// inside prepareCtx would fail the worktree task at
-			// taskPrepareTimeout (5m) and burn its retries while holding an
-			// execution slot. Park outside prepareCtx instead: disarm the
-			// pre-wait prepare deadline on contention, release the execution
-			// slot while parked, keep the server-side prepare lease alive only
-			// while parked, and start a fresh prepare deadline and lease
-			// extender once the snapshot lock and execution slot are held.
-			//
-			// Cancellation reuses ctx directly — handleTask already runs
-			// watchTaskCancellation on runCtx before invoking runTask, so
-			// starting a second watcher here would keep polling alongside it
-			// and race on server-side cancellation.
-			slotLease := taskSlotLeaseFromContext(ctx)
-			var (
-				waitCounted   bool
-				stopWaitLease func()
-				release       func()
-				lockErr       error
-			)
+			var freshPrepareCancels []context.CancelFunc
 			defer func() {
-				if stopWaitLease != nil {
-					stopWaitLease()
+				for _, cancel := range freshPrepareCancels {
+					cancel()
 				}
 			}()
-			onWait := func(holder string) {
-				// Retrying the path after capacity becomes available can
-				// contend again. Keep one wait lifecycle while returning the
-				// slot on every conflict.
-				if waitCounted {
+			prepareWorktree := func(params execenv.PrepareParams) (*execenv.Environment, error) {
+				if err := prepareCtx.Err(); err != nil {
+					return nil, err
+				}
+				// Take the per-path mutex for the snapshot alone, then hand it
+				// straight back — long enough to read a consistent tree, short
+				// enough that worktree tasks still overlap for the run itself.
+				//
+				// A worktree task skips this lock for its execution, but the
+				// snapshot is the one moment it READS the user's directory, and the
+				// same real path can be attached to another project as an in_place
+				// resource (each project may attach it once, so several can).
+				// Snapshotting underneath a running in_place task would capture a
+				// half-written tree plus that task's in-flight sidecars.
+				//
+				// Because an in_place holder can run for tens of minutes, waiting
+				// inside prepareCtx would fail the worktree task at
+				// taskPrepareTimeout (5m) and burn its retries while holding an
+				// execution slot. Park outside prepareCtx instead: disarm the
+				// pre-wait prepare deadline on contention, release the execution
+				// slot while parked, keep the server-side prepare lease alive only
+				// while parked, and start a fresh prepare deadline and lease
+				// extender once the snapshot lock and execution slot are held.
+				//
+				// Cancellation reuses ctx directly — handleTask already runs
+				// watchTaskCancellation on runCtx before invoking runTask, so
+				// starting a second watcher here would keep polling alongside it
+				// and race on server-side cancellation.
+				slotLease := taskSlotLeaseFromContext(ctx)
+				var (
+					waitCounted   bool
+					stopWaitLease func()
+					release       func()
+					lockErr       error
+				)
+				defer func() {
+					if stopWaitLease != nil {
+						stopWaitLease()
+					}
+				}()
+				onWait := func(holder string) {
+					// Retrying the path after capacity becomes available can
+					// contend again. Keep one wait lifecycle while returning the
+					// slot on every conflict.
+					if waitCounted {
+						if slotLease != nil {
+							slotLease.release()
+						}
+						return
+					}
+					// Extend the prepare lease for the parked wait before disarming
+					// the pre-wait prepare deadline so there is no gap in lease
+					// renewal while parked, while ordinary unparked prepare steps
+					// still stop renewing at taskPrepareTimeout.
+					stopWaitLease = d.startTaskPrepareLeaseExtender(ctx, task, taskLog)
+					cancelPrepare()
+					stopPrepareLease()
+					d.resourceWaitTasks.Add(1)
+					d.setActiveTaskPhase(task.ID, healthTaskPhaseWaitingDir)
+					waitCounted = true
 					if slotLease != nil {
 						slotLease.release()
 					}
-					return
+					reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
+					if holder != "" {
+						reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
+					}
+					taskLog.Info("local_directory: worktree snapshot waiting for holder",
+						"holder", holder)
+					if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {
+						// Non-fatal: the wait still happens, the UI just won't
+						// show the explicit "waiting" badge.
+						taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
+					}
 				}
-				// Extend the prepare lease for the parked wait before disarming
-				// the pre-wait prepare deadline so there is no gap in lease
-				// renewal while parked, while ordinary unparked prepare steps
-				// still stop renewing at taskPrepareTimeout.
-				stopWaitLease = d.startTaskPrepareLeaseExtender(ctx, task, taskLog)
-				cancelPrepare()
-				stopPrepareLease()
-				d.resourceWaitTasks.Add(1)
-				d.setActiveTaskPhase(task.ID, healthTaskPhaseWaitingDir)
-				waitCounted = true
-				if slotLease != nil {
-					slotLease.release()
-				}
-				reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
-				if holder != "" {
-					reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
-				}
-				taskLog.Info("local_directory: worktree snapshot waiting for holder",
-					"holder", holder)
-				if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {
-					// Non-fatal: the wait still happens, the UI just won't
-					// show the explicit "waiting" badge.
-					taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
-				}
-			}
-			for {
-				release, lockErr = d.localPathLocks.Acquire(ctx, localAssignment.RealPath, task.ID, onWait)
-				if lockErr != nil {
-					break
-				}
-				if slotLease == nil {
-					break
-				}
-				acquired, acquireErr := slotLease.tryAcquire(ctx)
-				if acquireErr != nil {
+				for {
+					release, lockErr = d.localPathLocks.Acquire(ctx, localAssignment.RealPath, task.ID, onWait)
+					if lockErr != nil {
+						break
+					}
+					if slotLease == nil {
+						break
+					}
+					acquired, acquireErr := slotLease.tryAcquire(ctx)
+					if acquireErr != nil {
+						release()
+						release = nil
+						lockErr = acquireErr
+						break
+					}
+					if acquired {
+						slot = slotLease.index
+						break
+					}
+					// Never hold the path lock while blocking on execution capacity.
 					release()
 					release = nil
-					lockErr = acquireErr
-					break
+					taskLog.Debug("local_directory: worktree snapshot waiting for execution capacity")
+					if lockErr = slotLease.acquire(ctx); lockErr != nil {
+						break
+					}
 				}
-				if acquired {
-					slot = slotLease.index
-					break
+				if waitCounted {
+					d.resourceWaitTasks.Add(-1)
+					d.setActiveTaskPhase(task.ID, healthTaskPhaseRunning)
 				}
-				// Never hold the path lock while blocking on execution capacity.
+				if lockErr != nil {
+					if stopWaitLease != nil {
+						stopWaitLease()
+					}
+					return nil, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
+						localAssignment.AbsPath, lockErr)
+				}
+				if waitCounted {
+					// Start a fresh prepare budget and prepare-scoped lease
+					// extender now that the snapshot lock and execution capacity
+					// are actually held, then stop the parked-wait lease extender.
+					var freshCancel context.CancelFunc
+					prepareCtx, freshCancel = context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
+					freshPrepareCancels = append(freshPrepareCancels, freshCancel)
+					cancelPrepare = freshCancel
+					stopPrepareLease = d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
+					if stopWaitLease != nil {
+						stopWaitLease()
+						stopWaitLease = nil
+					}
+				}
+				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params)
 				release()
-				release = nil
-				taskLog.Debug("local_directory: worktree snapshot waiting for execution capacity")
-				if lockErr = slotLease.acquire(ctx); lockErr != nil {
-					break
+				if prepErr != nil {
+					if params.ReuseEnvRoot != "" && errors.Is(prepErr, execenv.ErrReuseEnvRootUnavailable) {
+						return nil, prepErr
+					}
+					return nil, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", prepErr))
+				}
+				return prepared, nil
+			}
+			if reuseLocalWorktree {
+				if reuseBeforeUseTestHook != nil {
+					reuseBeforeUseTestHook()
+				}
+				reuseParams := prepParams
+				reuseParams.ReuseEnvRoot = priorWorktreeRoot
+				env, err = prepareWorktree(reuseParams)
+				if err != nil {
+					if errors.Is(err, execenv.ErrReuseEnvRootUnavailable) {
+						taskLog.Info("prior worktree env root became unavailable; starting a fresh environment")
+						priorWorktreeClaim.Release()
+						priorWorktreeClaim = nil
+						env = nil
+					} else {
+						return TaskResult{}, err
+					}
+				} else if env != nil && lockedPriorWorktreeInfo != nil {
+					usedInfo, statErr := os.Stat(env.RootDir)
+					if statErr != nil || !os.SameFile(lockedPriorWorktreeInfo, usedInfo) {
+						taskLog.Info("reused worktree env root is not the directory that was claimed; starting a fresh environment")
+						env.LocalWorktree.Discard(taskLog)
+						priorWorktreeClaim.Release()
+						priorWorktreeClaim = nil
+						env = nil
+					} else {
+						envReused = true
+						taskLog.Info("local_directory: reusing stable worktree path",
+							"workdir", env.WorkDir, "env_root", env.RootDir)
+					}
 				}
 			}
-			if waitCounted {
-				d.resourceWaitTasks.Add(-1)
-				d.setActiveTaskPhase(task.ID, healthTaskPhaseRunning)
-			}
-			if lockErr != nil {
-				if stopWaitLease != nil {
-					stopWaitLease()
+			if env == nil {
+				envClaim, err = execenv.ClaimEnvRoot(taskRootDirParams(d.cfg.WorkspacesRoot, task))
+				if err != nil {
+					return TaskResult{}, fmt.Errorf("claim execution environment: %w", err)
 				}
-				return TaskResult{}, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
-					localAssignment.AbsPath, lockErr)
-			}
-			if waitCounted {
-				// Start a fresh prepare budget and prepare-scoped lease
-				// extender now that the snapshot lock and execution capacity
-				// are actually held, then stop the parked-wait lease extender.
-				var freshCancel context.CancelFunc
-				prepareCtx, freshCancel = context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
-				defer freshCancel()
-				cancelPrepare = freshCancel
-				stopPrepareLease = d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
-				if stopWaitLease != nil {
-					stopWaitLease()
-					stopWaitLease = nil
+				defer envClaim.Release()
+				env, err = prepareWorktree(prepParams)
+				if err != nil {
+					return TaskResult{}, err
 				}
-			}
-			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
-			release()
-			if err != nil {
-				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", err))
 			}
 		} else {
 			if localAssignment != nil {

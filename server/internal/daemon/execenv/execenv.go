@@ -53,6 +53,13 @@ type PrepareParams struct {
 	// JSON boundary back to the daemon. The claim therefore has to be held by
 	// the parent, whose lifetime is the task run.
 	EnvRootPreclaimed bool
+	// ReuseEnvRoot, when non-empty alongside EnvRootPreclaimed and
+	// LocalWorktree, prepares the worktree inside an existing conversation
+	// env root that the caller has already validated and locked. Reusing the
+	// prior env root keeps the worktree path stable across turns so cwd-keyed
+	// CLI sessions resume cleanly and avoids creating a new task directory per
+	// turn.
+	ReuseEnvRoot string
 	// Profile is the daemon's profile name (empty = default). It namespaces the
 	// per-issue Codex session store so a second profile-daemon sharing the same
 	// ~/.codex cannot see or GC this daemon's stores (MUL-4424).
@@ -463,15 +470,28 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		return nil, fmt.Errorf("execenv: task ID is required")
 	}
 
-	envRoot, err := ResolveRootDir(RootDirParams{
-		WorkspacesRoot:  params.WorkspacesRoot,
-		WorkspaceID:     params.WorkspaceID,
-		WorkspaceSlug:   params.WorkspaceSlug,
-		TaskID:          params.TaskID,
-		IssueIdentifier: params.IssueIdentifier,
-	})
-	if err != nil {
-		return nil, err
+	var envRoot string
+	var err error
+	if params.ReuseEnvRoot != "" {
+		if !params.EnvRootPreclaimed || params.LocalWorktree == nil {
+			return nil, fmt.Errorf("execenv: ReuseEnvRoot requires EnvRootPreclaimed and LocalWorktree")
+		}
+		info, statErr := os.Stat(params.ReuseEnvRoot)
+		if statErr != nil || !info.IsDir() {
+			return nil, fmt.Errorf("execenv: reuse env root %s: %w", params.ReuseEnvRoot, ErrReuseEnvRootUnavailable)
+		}
+		envRoot = params.ReuseEnvRoot
+	} else {
+		envRoot, err = ResolveRootDir(RootDirParams{
+			WorkspacesRoot:  params.WorkspacesRoot,
+			WorkspaceID:     params.WorkspaceID,
+			WorkspaceSlug:   params.WorkspaceSlug,
+			TaskID:          params.TaskID,
+			IssueIdentifier: params.IssueIdentifier,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Self-heal the root-level daemon marker on every task start so a marker
@@ -663,19 +683,24 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// follow-up can be claimed the instant the prior task completes — before
 	// the prior handler writes .gc_meta.json — so reuse eligibility must be
 	// provable from an artifact that exists the moment the env is created. Only
-	// managed (non-local_directory) issue, chat and doc discussion envs get this
-	// marker; that is exactly the set with a durable conversation scope. Non-fatal: a write failure
+	// managed issue, chat and doc discussion envs, including local worktrees,
+	// get this marker; in-place local directories do not. Non-fatal: a write failure
 	// only costs the next follow-up its session reuse (it falls back to a fresh
 	// session), which must never block dispatching this task.
 	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
+		var localWorktreeSource string
+		if localWorktree != nil {
+			localWorktreeSource = localWorktree.SourcePath
+		}
 		if err := WriteManagedEnvProvenance(envRoot, ManagedEnvProvenance{
-			WorkspaceID:     params.WorkspaceID,
-			IssueID:         params.Task.IssueID,
-			CommentThreadID: params.Task.CommentThreadID,
-			ThreadScoped:    params.Task.IssueID != "",
-			ChatSessionID:   params.Task.ChatSessionID,
-			DocID:           params.Task.DocID,
-			AgentID:         params.Task.AgentID,
+			WorkspaceID:         params.WorkspaceID,
+			IssueID:             params.Task.IssueID,
+			CommentThreadID:     params.Task.CommentThreadID,
+			ThreadScoped:        params.Task.IssueID != "",
+			ChatSessionID:       params.Task.ChatSessionID,
+			DocID:               params.Task.DocID,
+			AgentID:             params.Task.AgentID,
+			LocalWorktreeSource: localWorktreeSource,
 		}); err != nil && logger != nil {
 			logger.Warn("execenv: write managed env provenance failed (non-fatal); a follow-up may start a fresh session", "error", err)
 		}
@@ -714,16 +739,22 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// (service.LoadAgentSkillBundles), so a claimed task's AgentSkills is never
 	// empty and the skill-less branch is effectively unreachable in production.
 	// Emptying an agent's own skill list is NOT a way to opt out of the overlay.
-	if params.Provider == "hermes" && len(params.Task.AgentSkills) > 0 {
+	if params.Provider == "hermes" {
 		hermesHome := filepath.Join(envRoot, "hermes-home")
-		sessions, err := prepareHermesHomeTracked(hermesHome, params.HermesSourceHome, params.HermesSourceMustExist, params.Task.AgentSkills, params.HermesEnv, params.HermesMemoryStore, params.HermesSessionStore, logger, env.SkillDirectories)
-		if err != nil {
-			return nil, fmt.Errorf("execenv: prepare hermes-home: %w", err)
-		}
-		env.HermesHome = sessions.Home
-		if sessions.Mounted {
-			env.HermesSessionStore = params.HermesSessionStore
-			env.HermesSessionHistoryPresent = sessions.HistoryPresent
+		if len(params.Task.AgentSkills) > 0 {
+			sessions, err := prepareHermesHomeTracked(hermesHome, params.HermesSourceHome, params.HermesSourceMustExist, params.Task.AgentSkills, params.HermesEnv, params.HermesMemoryStore, params.HermesSessionStore, logger, env.SkillDirectories)
+			if err != nil {
+				return nil, fmt.Errorf("execenv: prepare hermes-home: %w", err)
+			}
+			env.HermesHome = sessions.Home
+			if sessions.Mounted {
+				env.HermesSessionStore = params.HermesSessionStore
+				env.HermesSessionHistoryPresent = sessions.HistoryPresent
+			}
+		} else if params.ReuseEnvRoot != "" {
+			if err := os.RemoveAll(hermesHome); err != nil && logger != nil {
+				logger.Warn("execenv: remove stale hermes-home failed", "error", err)
+			}
 		}
 	}
 	if params.Provider == "qwenpaw" {
@@ -1299,9 +1330,8 @@ const ManagedEnvProvenanceManagedBy = "multica-daemon-managed-env"
 // eligibility off .gc_meta.json therefore raced: the successor read a
 // not-yet-written file and started a fresh session (MUL-4886). This marker is
 // on disk from the moment the env is created, so the successor can prove reuse
-// safety inside that window. It is written only for non-local managed issue or
-// chat envs, so its presence is itself the "safe to reuse, not a user
-// local_directory" assertion; see shouldReusePriorWorkdir.
+// safety inside that window. It is written for managed conversation envs and
+// local worktrees, never for an in-place user local_directory.
 type ManagedEnvProvenance struct {
 	ManagedBy       string `json:"managed_by"`
 	WorkspaceID     string `json:"workspace_id"`
@@ -1311,11 +1341,16 @@ type ManagedEnvProvenance struct {
 	ChatSessionID   string `json:"chat_session_id,omitempty"`
 	DocID           string `json:"doc_id,omitempty"`
 	AgentID         string `json:"agent_id"`
+	// LocalWorktreeSource records the canonical local_directory path for
+	// worktree-mode tasks. It distinguishes a local-worktree env root from a
+	// standard managed workdir root and prevents reuse if the project's
+	// local_directory resource changes.
+	LocalWorktreeSource string `json:"local_worktree_source,omitempty"`
 }
 
 // WriteManagedEnvProvenance persists the reuse-eligibility marker at the env
-// root. Callers must only invoke it for non-local_directory resumable envs, since
-// the file's presence is the non-local assertion. ManagedBy is stamped here so
+// root. Callers must only invoke it for managed resumable envs, including local
+// worktrees, never for in-place local directories. ManagedBy is stamped here so
 // callers cannot forget the discriminator.
 func WriteManagedEnvProvenance(envRoot string, p ManagedEnvProvenance) error {
 	if envRoot == "" {
@@ -1453,6 +1488,11 @@ func ClaimEnvRoot(params RootDirParams) (*EnvRootClaim, error) {
 // the reuse path it is a reason to fall back to a fresh Prepare, not to fail
 // the task.
 var ErrEnvRootBusy = errors.New("env root is held by a running execution")
+
+// ErrReuseEnvRootUnavailable reports that a pre-validated reusable env root is
+// no longer present when Prepare opens it, so the caller should fall back to a
+// fresh env root.
+var ErrReuseEnvRootUnavailable = errors.New("reusable env root is unavailable")
 
 // LockEnvRootForReuse takes the exclusion half of a claim, without the identity
 // half, for a task continuing in a PRIOR task's directory.
