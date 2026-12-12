@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,10 +121,56 @@ func TestRichMessageReachesTheAgentAsText(t *testing.T) {
 		}
 	})
 
+	t.Run("a command for the bot in a group", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{"message_id":2,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},
+			"rich_message":{"blocks":[{"type":"paragraph","text":[{"type":"bot_command","text":"/status@my_bot","bot_command":"/status@my_bot"}]}]}}`)
+		if len(received) != 1 || !received[0].AddressedToBot {
+			t.Errorf("received = %+v", received)
+		}
+	})
+
+	// The address of a link is shown to the agent but is not a mention.
+	t.Run("a link to the bot does not address it", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{"message_id":2,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},
+			"rich_message":{"blocks":[{"type":"paragraph","text":["read ",{"type":"url","text":"here","url":"https://example.com/@my_bot"}]}]}}`)
+		for _, m := range received {
+			if m.AddressedToBot {
+				t.Errorf("addressed by a link: %+v", m)
+			}
+		}
+	})
+
+	t.Run("forwarded in a private chat", func(t *testing.T) {
+		received, notices := receiveRichMessage(t, `{`+private+`"forward_origin":{"type":"hidden_user","date":1,"sender_user_name":"AI"},
+			"rich_message":{"blocks":[{"type":"paragraph","text":"/clear the answer"}]}}`)
+		if len(received) != 1 || notices != 0 || !strings.Contains(received[0].Text, "<forwarded_message>\n/clear the answer\n</forwarded_message>") {
+			t.Errorf("received %+v and %d notices", received, notices)
+		}
+	})
+
+	t.Run("in the recent group window", func(t *testing.T) {
+		var m Message
+		if err := json.Unmarshal([]byte(`{"message_id":1,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},
+			"rich_message":{"blocks":[{"type":"heading","size":1,"text":"Plan"},{"type":"paragraph","text":"ship it"}]}}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got := recentEntryFromMessage(&m).Text; got != "# Plan\n\nship it" {
+			t.Errorf("recent entry = %q", got)
+		}
+	})
+
+	t.Run("styling and links keep their spacing", func(t *testing.T) {
+		received, _ := receiveRichMessage(t, `{`+private+`"rich_message":{"blocks":[{"type":"paragraph","text":["a",{"type":"bold","text":" "},"b ",{"type":"url","text":"","url":"https://x.dev"}]}]}}`)
+		if len(received) != 1 || received[0].Text != "a b https://x.dev" {
+			t.Errorf("received = %+v", received)
+		}
+	})
+
 	// Telegram changes these types between versions. One message it cannot
 	// read must not stop the bot from receiving the others.
 	t.Run("unreadable content is answered, not an error", func(t *testing.T) {
-		for _, rich := range []string{`"?"`, `{"blocks":"?"}`, `{"blocks":[null,{}]}`} {
+		for _, rich := range []string{`"?"`, `{"blocks":"?"}`, `{"blocks":[null,{}]}`,
+			`{"blocks":[{"type":"heading","size":2,"text":42}]}`, `{"blocks":[{"type":"pre","text":""}]}`, `{"blocks":[{"type":"blockquote","blocks":[]}]}`} {
 			received, notices := receiveRichMessage(t, `{`+private+`"rich_message":`+rich+`}`)
 			if len(received) != 0 || notices != 1 {
 				t.Errorf("%s: received %d messages and %d notices, want 0 and 1", rich, len(received), notices)

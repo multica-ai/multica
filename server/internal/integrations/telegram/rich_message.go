@@ -3,11 +3,21 @@ package telegram
 import (
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
-// richMessage is a rich message's content as Markdown. Telegram sends one as a
-// tree of blocks, and leaves the message's text empty.
-type richMessage string
+// richMessage is a rich message's content. Telegram sends one as a tree of
+// blocks, and leaves the message's text empty; inbound reads it through
+// messageText, classifyMessage and mentionsBot.
+type richMessage struct {
+	// text is the content as Markdown, with the address of each link after
+	// its text.
+	text string
+	// mentions are the usernames and bot commands it mentions, such as
+	// "@my_bot" and "/status@my_bot". Only these address the bot: an address
+	// in text that happens to contain "@my_bot" does not.
+	mentions []string
+}
 
 // UnmarshalJSON never fails: an error here would fail the whole batch of
 // updates, again on every retry. Like the types below, it keeps what it can
@@ -17,18 +27,36 @@ func (r *richMessage) UnmarshalJSON(data []byte) error {
 		Blocks []richBlock `json:"blocks"`
 	}
 	_ = json.Unmarshal(data, &raw)
-	*r = richMessage(joinBlocks(raw.Blocks))
+	var tree any
+	_ = json.Unmarshal(data, &tree)
+	*r = richMessage{text: joinBlocks(raw.Blocks), mentions: richMentions(tree, nil)}
 	return nil
 }
 
-// useRichText gives a rich message, and one it replies to, the text a plain
-// message has, so everything that reads a message's text covers it.
-func (m *Message) useRichText() {
-	for ; m != nil; m = m.ReplyToMessage {
-		if m.Text == "" {
-			m.Text = string(m.RichMessage)
+// richMentions collects the mention and bot command rich texts in a decoded
+// rich message.
+func richMentions(node any, out []string) []string {
+	switch v := node.(type) {
+	case []any:
+		for _, child := range v {
+			out = richMentions(child, out)
+		}
+	case map[string]any:
+		switch v["type"] {
+		case "mention":
+			if username, _ := v["username"].(string); username != "" {
+				out = append(out, "@"+username)
+			}
+		case "bot_command":
+			if command, _ := v["bot_command"].(string); command != "" {
+				out = append(out, command)
+			}
+		}
+		for _, child := range v {
+			out = richMentions(child, out)
 		}
 	}
+	return out
 }
 
 // richBlock is one block as Markdown.
@@ -60,6 +88,13 @@ func (b *richBlock) UnmarshalJSON(data []byte) error {
 	switch raw.Type {
 	case "anchor", "buttons":
 		return nil
+	case "heading", "pre", "blockquote", "expandable_blockquote", "pullquote":
+		if strings.TrimSpace(joinBlocks([]richBlock{richBlock(body), richBlock(raw.Credit)})) == "" {
+			// Nothing to show; the type alone says nothing to the agent.
+			return nil
+		}
+	}
+	switch raw.Type {
 	case "heading":
 		body = strings.Repeat("#", min(max(raw.Size, 1), 6)) + " " + body
 	case "pre":
@@ -75,7 +110,7 @@ func (b *richBlock) UnmarshalJSON(data []byte) error {
 			if mark == "" || mark == "•" {
 				mark = "-"
 			}
-			indent := "\n" + strings.Repeat(" ", len(mark)+1)
+			indent := "\n" + strings.Repeat(" ", utf8.RuneCountInString(mark)+1)
 			if item.HasCheckbox && item.IsChecked {
 				mark += " [x]"
 			} else if item.HasCheckbox {
@@ -149,9 +184,17 @@ func (t *richText) UnmarshalJSON(data []byte) error {
 	}
 	_ = json.Unmarshal(data, &raw)
 	out := string(raw.Text) + raw.Emoji + raw.Expression
-	if raw.URL != "" && raw.URL != out {
+	switch {
+	case raw.URL == "" || raw.URL == out:
+	case strings.TrimSpace(out) == "":
+		out = raw.URL
+	default:
 		out += " (" + raw.URL + ")"
 	}
-	*t = richText(joinBlocks([]richBlock{richBlock(out), richBlock(raw.Credit)}))
+	if raw.Credit != "" {
+		// Only a caption has a credit; it goes on its own line.
+		out = joinBlocks([]richBlock{richBlock(out), richBlock(raw.Credit)})
+	}
+	*t = richText(out)
 	return nil
 }

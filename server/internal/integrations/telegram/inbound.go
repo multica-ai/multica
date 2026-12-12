@@ -321,7 +321,7 @@ func telegramChatType(t string) (channel.ChatType, bool) {
 // locations, polls, …) is what the caller answers with the unsupported notice.
 func classifyMessage(m *Message) channel.MsgType {
 	switch {
-	case m.Text != "":
+	case m.Text != "", m.RichMessage.text != "":
 		return channel.MsgTypeText
 	case len(m.Photo) > 0:
 		return channel.MsgTypeImage
@@ -363,6 +363,13 @@ func mentionsBot(m *Message, botUsername string) bool {
 			if strings.EqualFold(value, wantMention) || commandTargetsBot(value, botUsername) {
 				return true
 			}
+		}
+	}
+	// A rich message marks its mentions itself. Its text is not searched: it
+	// carries the address of every link.
+	for _, mention := range m.RichMessage.mentions {
+		if strings.EqualFold(mention, wantMention) || commandTargetsBot(mention, botUsername) {
+			return true
 		}
 	}
 	// Telegram normally supplies entities. Keep a boundary-aware fallback for
@@ -488,13 +495,17 @@ func commandTargetsBot(command, botUsername string) bool {
 	return at >= 0 && strings.EqualFold(command[at+1:], botUsername)
 }
 
-// messageText returns the message's text or caption with the address of every
-// hidden link written after its text, as "text (url)" like Lark. Telegram
-// carries the address only in the entity.
+// messageText returns the message's text, caption or rich message content
+// with the address of every hidden link written after its text, as
+// "text (url)" like Lark. Telegram carries the address only in the entity.
 func messageText(m *Message) string {
 	text, entities := m.Text, m.Entities
 	if text == "" {
 		text, entities = m.Caption, m.CaptionEntities
+	}
+	if text == "" {
+		// A rich message has neither; its links are already written out.
+		return m.RichMessage.text
 	}
 	after := map[int]string{}
 	for _, entity := range entities {

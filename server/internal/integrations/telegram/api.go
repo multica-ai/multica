@@ -405,9 +405,6 @@ func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error)
 		}
 		return nil, err
 	}
-	for i := range updates {
-		updates[i].Message.useRichText()
-	}
 	return updates, nil
 }
 
