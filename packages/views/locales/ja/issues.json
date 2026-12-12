@@ -886,6 +886,7 @@
     "recipient_state_queued": "待機中",
     "recipient_count_other": "{{count}} 個のエージェントが受け取ります",
     "restart_send": "停止して送信",
+    "review_recipient": "選択した実行を確認できませんでした。送信する前に宛先を確認してください。",
     "restart_failed": "現在の実行を停止できませんでした。メッセージは送信されていません。",
     "reply_action": "返信",
     "actions_label": "コメントの操作",

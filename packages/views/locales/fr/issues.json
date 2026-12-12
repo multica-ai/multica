@@ -914,6 +914,7 @@
     "recipient_count_one": "{{count}} agent recevra ce message",
     "recipient_count_other": "{{count}} agents recevront ce message",
     "restart_send": "Arrêter et envoyer",
+    "review_recipient": "Vérifiez le destinataire avant l’envoi. L’exécution sélectionnée n’a pas pu être confirmée.",
     "restart_failed": "Impossible d'arrêter l'exécution en cours. Votre message n'a pas été envoyé.",
     "reply_action": "Répondre",
     "actions_label": "Actions du commentaire",

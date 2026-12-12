@@ -886,6 +886,7 @@
     "recipient_state_queued": "排队中",
     "recipient_count_other": "{{count}} 个智能体会收到",
     "restart_send": "停止并发送",
+    "review_recipient": "无法确认选中的运行。请核对接收方后再发送。",
     "restart_failed": "没能停止当前运行，消息还没有发送。",
     "reply_action": "回复",
     "actions_label": "评论操作",
