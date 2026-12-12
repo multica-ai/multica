@@ -31,6 +31,7 @@ func TestRunTask_WorktreeSnapshotWaitDoesNotHitPrepareTimeout(t *testing.T) {
 	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
 IFS= read -r _
 printf '%s\n' '{"type":"system","session_id":"session-wt-wait"}'
+printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-wt-wait","result":"done"}'
 `))
 
