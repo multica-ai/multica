@@ -2170,7 +2170,9 @@ func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
 	if !strings.EqualFold(gotPrefix, prefix) {
 		return 0, false
 	}
-	n, err := strconv.Atoi(numStr)
+	// Parse at 32 bits so an out-of-range number is rejected instead of
+	// wrapping onto a different, real issue number.
+	n, err := strconv.ParseInt(numStr, 10, 32)
 	if err != nil {
 		return 0, false
 	}
