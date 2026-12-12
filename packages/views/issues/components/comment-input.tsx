@@ -1,5 +1,6 @@
 "use client";
 
+import { useCommentRuntimeOriginator } from "./comment-runtime-originator";
 import { useRef, useState, useEffect, useMemo } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { Info } from "@multica/ui/icons";
@@ -53,6 +54,7 @@ interface CommentInputProps {
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
     attachments?: Attachment[],
+    ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
   ) => Promise<string | boolean>;
   /** Called after the server accepts the comment and the composer is cleared. */
   onAccepted?: (commentId: string) => void;
@@ -96,6 +98,7 @@ function CommentInput({
   // Subscribe to the persisted draft so text written into it from outside
   // this composer shows up even while it is mounted.
   const draftKey = `new:${issueId}` as const;
+  const runtimeOriginator = useCommentRuntimeOriginator(draftKey);
   const [initialDraft] = useState(() =>
     useCommentDraftStore.getState().getDraft(draftKey),
   );
@@ -249,12 +252,14 @@ function CommentInput({
               suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
               activeAttachments,
+              ...runtimeOriginator.requestArgs(content),
             )
           : onSubmit(
               content,
               activeIds.length > 0 ? activeIds : undefined,
               suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
+              ...runtimeOriginator.requestArgs(content),
             );
       if (optimistic) {
         const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
@@ -289,6 +294,7 @@ function CommentInput({
       });
     },
     onAccepted: () => {
+      runtimeOriginator.clear();
       // Success may only consume the entry it submitted (MUL-5181 P0): edits
       // made while the request was in flight — or by a reopened composer after
       // this one unmounted — survive both in the store and in the editor.
@@ -370,6 +376,7 @@ function CommentInput({
           onReady={lazy.onReady}
           placeholder={placeholder}
           onUpdate={(md) => {
+            runtimeOriginator.prune(md);
             setContent(md);
             setIsEmpty(!md.trim());
             // Debounced upstream (debounceMs=100). Persist on every tick so a
@@ -383,6 +390,8 @@ function CommentInput({
           onUploadingChange={uploadGate.onUploadingChange}
           debounceMs={100}
           currentIssueId={issueId}
+          enableRuntimeAgentMentions
+          onMentionSelect={runtimeOriginator.select}
           attachments={pendingAttachments}
           enableSlashCommands={!guest}
           slashCommandMode="command"

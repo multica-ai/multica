@@ -17,7 +17,6 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useReducedMotion } from "@multica/core/appearance";
 import { api } from "@multica/core/api";
-import { isAgentRuntimeBound } from "@multica/core/agents";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -26,13 +25,7 @@ import {
   handleRowActivationKey,
   type RowActionItem,
 } from "../../common/row-actions-menu";
-import {
-  PickerEmpty,
-  PickerItem,
-  PickerSection,
-  PropertyPicker,
-} from "../../issues/components/pickers/property-picker";
-import { matchesPinyin } from "../../editor/extensions/pinyin-match";
+import { AgentPicker } from "./new-chat-button";
 import { OfflineBanner } from "./offline-banner";
 import { NoAgentBanner } from "./no-agent-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
@@ -503,45 +496,19 @@ export function AgentDropdown({
   onSelect: (agent: Agent) => void;
 }) {
   const { t } = useT("chat");
-  const [open, setOpen] = useState(false);
-  const [filter, setFilter] = useState("");
-  // Split into the user's own agents and everyone else so the menu groups
-  // them — matches the old AgentSelector layout.
-  const { mine, others } = useMemo(() => {
-    const mine: Agent[] = [];
-    const others: Agent[] = [];
-    for (const a of agents) {
-      if (a.owner_id === userId) mine.push(a);
-      else others.push(a);
-    }
-    return { mine, others };
-  }, [agents, userId]);
-
-  const query = filter.trim().toLowerCase();
-  const matches = (name: string) =>
-    !query || name.toLowerCase().includes(query) || matchesPinyin(name, query);
-  const filteredMine = mine.filter((agent) => matches(agent.name));
-  const filteredOthers = others.filter((agent) => matches(agent.name));
-
-  const handlePick = (agent: Agent) => {
-    onSelect(agent);
-    setOpen(false);
-  };
 
   if (!activeAgent) {
     return <span className="text-caption text-muted-foreground">{t(($) => $.window.no_agents)}</span>;
   }
 
   return (
-    <PropertyPicker
-      open={open}
-      onOpenChange={setOpen}
-      width="w-64"
-      align="start"
+    <AgentPicker
+      agents={agents}
+      userId={userId}
+      currentAgentId={activeAgent.id}
+      onSelect={onSelect}
       side="top"
-      searchable
-      searchPlaceholder={t(($) => $.window.agent_filter_placeholder)}
-      onSearchChange={setFilter}
+      align="start"
       triggerRender={
         <button
           type="button"

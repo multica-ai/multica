@@ -1281,7 +1281,9 @@
       "recent_group": "Recentes",
       "members_group": "Membros",
       "agents_group": "Agentes",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "agent_runtime_required": "Vincule um runtime antes de atribuir trabalho a este agente",
+      "squad_runtime_required": "Vincule um runtime ao líder deste squad antes de atribuir trabalho"
     },
     "start_date": {
       "trigger_label": "Data de início",

@@ -175,7 +175,9 @@
     "rename_title": "Renomear agente",
     "rename_required": "O nome é obrigatório",
     "description_placeholder": "O que este agente faz?",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "prop_recommended_runtime": "CLI recomendada",
+    "section_execution_hint": "Escolha o runtime, o modelo, o nível de raciocínio, a velocidade e o limite de execuções paralelas."
   },
   "overview": {
     "attention_queued_one": "{{count}} execução está na fila enquanto o runtime está indisponível.",
@@ -241,7 +243,11 @@
     "service_tier_standard_description": "Velocidade padrão e uso padrão",
     "service_tier_tooltip": "Velocidade · {{value}}",
     "service_tier_clear": "Padrão do runtime",
-    "service_tier_clear_title": "Limpar a substituição de velocidade e deixar a configuração local do Codex decidir"
+    "service_tier_clear_title": "Limpar a substituição de velocidade e deixar a configuração local do Codex decidir",
+    "cli_empty": "Nenhuma CLI",
+    "cli_none": "Sem CLI",
+    "cli_tooltip": "CLI · {{name}}",
+    "cli_tooltip_none": "CLI · nenhuma selecionada"
   },
   "model_dropdown": {
     "label": "Modelo",
@@ -251,7 +257,8 @@
     "managed_by_runtime_title": "A seleção de modelo é gerenciada por este runtime.",
     "managed_by_runtime_hint": "Configure o modelo no host do runtime (ex.: o Hermes lê do próprio arquivo de configuração).",
     "discovery_failed": "falha na descoberta",
-    "clear_full": "Limpar seleção (usar padrão do provedor)"
+    "clear_full": "Limpar seleção (usar padrão do provedor)",
+    "recommended_label": "Modelo recomendado"
   },
   "tabs": {
     "work": "Trabalho",
@@ -419,7 +426,8 @@
       "member_fix": "Peça a um administrador para corrigir",
       "footer_selected": "Selecionado:",
       "cancel": "Cancelar",
-      "next": "Avançar"
+      "next": "Avançar",
+      "continue_smart": "Sem computador? Use um runtime inteligente"
     }
   },
   "create_dialog": {
@@ -462,7 +470,18 @@
     },
     "avatar": {
       "change_aria": "Alterar avatar",
-      "remove_aria": "Remover avatar"
+      "remove_aria": "Remover avatar",
+      "upload_aria": "Enviar avatar",
+      "select_image_toast": "Selecione um arquivo de imagem.",
+      "upload_failed_toast": "Falha ao enviar avatar"
+    },
+    "recommended_runtime_label": "CLI recomendada",
+    "share_runtime": {
+      "fixed_desc": "Todos executam este agente com a configuração do runtime vinculado.",
+      "fixed_title": "Runtime fixo",
+      "label": "Política de runtime",
+      "smart_desc": "Cada solicitante usa seu próprio runtime. O modelo configurado deve estar disponível nesse runtime.",
+      "smart_title": "Runtime inteligente"
     }
   },
   "conversation_starters": {
@@ -769,7 +788,14 @@
       "cancel_failed_toast": "Falha ao cancelar execução",
       "started_prefix": "Iniciada {{when}}",
       "dispatched_prefix": "Enviada {{when}}",
-      "queued_prefix": "Na fila {{when}}"
+      "queued_prefix": "Na fila {{when}}",
+      "caller_filter_label": "Solicitante",
+      "caller_filter_all": "Qualquer pessoa",
+      "caller_filter_search": "Buscar membros",
+      "caller_filter_members": "Membros",
+      "caller_filter_clear_aria": "Limpar filtro de solicitante",
+      "summary_load_failed": "Não foi possível carregar o resumo de 30 dias deste solicitante.",
+      "retry": "Tentar novamente"
     },
     "connected_apps": {
       "loading": "Carregando apps...",
@@ -1153,5 +1179,34 @@
     "partial_toast": "Atualizados: {{updated}}; com falha: {{failed}}. Seus dados foram mantidos para tentar de novo.",
     "unconfirmed_toast": "Não foi possível confirmar o resultado. Confira as variáveis de ambiente dos agentes antes de tentar de novo.",
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
+  "runtime_config": {
+    "confirm_notice": "Entendi",
+    "confirming_notice": "Salvando...",
+    "current_concurrency": "Concorrência",
+    "current_model": "Modelo",
+    "current_runtime": "Runtime",
+    "current_section": "Minha configuração atual",
+    "current_speed": "Velocidade",
+    "current_strategy": "Estratégia de configuração",
+    "current_thinking": "Raciocínio",
+    "load_failed": "Falha ao carregar a configuração atual.",
+    "loading": "Carregando a configuração atual...",
+    "not_editable": "Adicione um runtime primeiro.",
+    "notice_required": "Este agente usou seu runtime com as configurações recomendadas ou padrão. Revise e salve sua própria configuração aqui, se necessário.",
+    "notice_seen_failed_toast": "Falha ao confirmar o aviso de runtime",
+    "resolution": {
+      "model_unavailable": "Modelo do runtime indisponível",
+      "no_user_runtime": "Adicione um runtime primeiro",
+      "runtime_offline": "Runtime offline",
+      "runtime_unavailable": "Runtime indisponível"
+    },
+    "save_failed_toast": "Falha ao salvar a configuração atual",
+    "saved_toast": "Configuração atual salva",
+    "strategy_custom": "Personalizada",
+    "strategy_recommended": "Recomendada",
+    "template_model_reset_toast": "O modelo {{model}} não está mais no catálogo deste runtime. A seleção foi removida para usar o padrão do runtime."
+  },
+  "runtime_policy": {
+    "smart": "Inteligente"
   }
 }
