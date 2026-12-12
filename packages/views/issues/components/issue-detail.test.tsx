@@ -671,6 +671,7 @@ vi.mock("@multica/core/hooks/use-file-upload", () => ({
 vi.mock("@multica/core/realtime", () => ({
   useWSEvent: vi.fn(),
   useWSReconnect: vi.fn(),
+  useRegisterPrimaryIssueDetail: vi.fn(),
   useWS: () => ({ subscribe: vi.fn(() => () => {}), onReconnect: vi.fn(() => () => {}) }),
   WSProvider: ({ children }: { children: React.ReactNode }) => children,
   useRealtimeSync: () => {},
