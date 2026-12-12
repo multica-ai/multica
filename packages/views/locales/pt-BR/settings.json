@@ -569,6 +569,10 @@
         "label": "Ir para Configurações",
         "description": "Abrir as configurações do espaço de trabalho."
       },
+      "jumpToIssueTop": {
+        "label": "Ir para o topo",
+        "description": "Rola a tarefa diante de você até o primeiro item."
+      },
       "voiceInput": {
         "label": "Entrada de voz",
         "description": "Ditar no campo de texto usado por último. Segure para falar."

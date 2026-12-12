@@ -750,6 +750,7 @@ const mockTimeline: TimelineEntry[] = [
 // ---------------------------------------------------------------------------
 
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
+import { timelineJumpFor } from "./timeline-jump";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { READING_COLUMN } from "../../layout/reading-column";
@@ -5517,6 +5518,133 @@ describe("IssueDetail (shared)", () => {
     });
     expect(subIssues.querySelector("number-flow-react")).toBeNull();
     expect(within(subIssues).getByText("1/2")).toBeInTheDocument();
+  });
+
+  // Runs last in this file on purpose: a jump that scrolls the timeline queues
+  // late renders and a follow loop that keep the jsdom event loop busy for a
+  // moment, and the quick-jump tests above poll for a landing on a one-second
+  // budget.
+  describe("Jump to top shortcut", () => {
+    /** jsdom has no layout: state the scroller's geometry, and read scrollTop back. */
+    const geometry = (scroller: HTMLElement, start: number) => {
+      let top = start;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      return () => top;
+    };
+
+    it("registers its timeline for the Jump to top shortcut, and releases it on unmount", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      const adapter: ScrollRestorationAdapter = { get: () => undefined };
+      const { unmount } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+      expect(timelineJumpFor("issue-1")).not.toBeNull();
+      unmount();
+      expect(timelineJumpFor("issue-1")).toBeNull();
+    });
+
+    it("takes the Jump to top shortcut to the very top while new comments wait, and leaves the filter alone", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      // A process event alongside the comments is what offers the timeline filter.
+      mockApiObj.listTimeline.mockResolvedValue([
+        {
+          type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+          action: "created", details: {}, created_at: "2026-01-15T00:00:00Z",
+        },
+        ...mockTimeline,
+      ] as TimelineEntry[]);
+      const queryClient = createTestQueryClient();
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+
+      // The reader is more than a screen away from both ends.
+      const scroller = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const top = geometry(scroller, 2000);
+      fireEvent.scroll(scroller);
+      await screen.findByRole("button", { name: "Jump to latest" });
+
+      // Four comments arrive while the reader is away.
+      act(() => {
+        queryClient.setQueryData<TimelineEntry[]>(["issues", "timeline", "issue-1"], (old) => [
+          ...(old ?? []),
+          ...[41, 42, 43, 44].map((n) => ({
+            ...mockTimeline[0]!,
+            id: `comment-${n}`,
+            actor_id: "user-2",
+            content: `Timeline entry ${n}`,
+            created_at: `2026-01-19T00:0${n - 41}:00Z`,
+          })),
+        ]);
+      });
+      await screen.findByRole("button", { name: "4 new comments" });
+
+      const activityTab = screen.getByRole("tab", { name: /Activity/i });
+      fireEvent.click(activityTab);
+      await waitFor(() => expect(activityTab).toHaveAttribute("aria-selected", "true"));
+
+      act(() => timelineJumpFor("issue-1")!.top());
+
+      // The very top. The filter the reader chose, and the comments the pill
+      // counts, are the pill's business.
+      expect(top()).toBe(0);
+      expect(activityTab).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("button", { name: "4 new comments" })).toBeInTheDocument();
+    });
+
+    it("stays at the top while the pill's jump is still following the bottom", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+
+      const scroller = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const top = geometry(scroller, 2000);
+      fireEvent.scroll(scroller);
+      const pill = await screen.findByRole("button", { name: "Jump to latest" });
+
+      // The pill pins the bottom and keeps following it for a moment.
+      fireEvent.click(pill);
+      expect(top()).toBe(4800);
+
+      act(() => timelineJumpFor("issue-1")!.top());
+      expect(top()).toBe(0);
+
+      // Frames the follow window would have used to pull the reader back.
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 60));
+      });
+      expect(top()).toBe(0);
+    });
   });
 
 });

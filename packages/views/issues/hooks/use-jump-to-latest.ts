@@ -143,7 +143,12 @@ export function useJumpToLatest(
     frame = requestAnimationFrame(tick);
   }, [scrollContainerEl]);
 
-  return { visible: state.visible, away: state.away, animateEnter: state.animateEnter, jump };
+  // Ends a running follow window without moving the scroll, so a shortcut that
+  // takes the reader elsewhere is not pulled back to the bottom by the pill's
+  // jump. Any key press already ends the window; this covers the rest.
+  const cancel = useCallback(() => cancelJumpRef.current?.(), []);
+
+  return { visible: state.visible, away: state.away, animateEnter: state.animateEnter, jump, cancel };
 }
 
 const HIDDEN = { away: false, visible: false, animateEnter: false };

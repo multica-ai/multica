@@ -563,6 +563,10 @@
         "label": "設定へ移動",
         "description": "ワークスペース設定を開きます。"
       },
+      "jumpToIssueTop": {
+        "label": "先頭へ移動",
+        "description": "目の前のタスクを最初の項目までスクロールします。"
+      },
       "voiceInput": {
         "label": "音声入力",
         "description": "最後に使った入力欄に口述します。長押しで話します。"

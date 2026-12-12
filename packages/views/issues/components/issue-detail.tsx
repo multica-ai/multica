@@ -241,6 +241,7 @@ import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { FindBar } from "./find-bar";
+import { registerTimelineJump } from "./timeline-jump";
 import {
   AnimatedRightSidebar,
   getAnimatedRightSidebarInitialOpen,
@@ -2472,6 +2473,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       jumpLatest();
     }
   }, [firstNewCommentId, clearNewComments, effectiveTimelineFilter, jumpToMinimapTarget, jumpLatest]);
+  // The Jump to top shortcut reaches this timeline through the registry, as R
+  // reaches the composer. It writes scrollTop directly so Virtuoso materializes
+  // the head rows, and ends any follow window the pill's jump left running so
+  // the top stays where it was sent. The timeline filter is left alone.
+  const topRef = useRef(() => {});
+  topRef.current = () => {
+    jumpToLatest.cancel();
+    if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
+  };
+  useEffect(() => registerTimelineJump(id, { top: () => topRef.current() }), [id]);
   const jumpToLatestLabel = newComments.ids.length > 0
     ? t(($) => $.timeline.new_comments, { count: newComments.ids.length })
     : t(($) => $.timeline.jump_to_latest);
