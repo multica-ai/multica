@@ -344,6 +344,26 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			completionGuardError,
 		)
 
+		// A terminal result with no assistant activity at all means the turn
+		// never started, so the result text is the CLI's own diagnostics —
+		// never a model answer (GH #11810: a UserPromptSubmit hook rejection
+		// on resume surfaces as "UserPromptSubmit operation blocked by hook",
+		// 1.2 KB of prose with zero assistant events, and reporting completed
+		// shipped those diagnostics as the task's output). Report failed with
+		// the diagnostics and the dropped prompt as clues. A turn that produced
+		// no text but DID run keeps the pre-existing empty-output contract
+		// (GH #6462); a slash-command prompt keeps the empty-reply semantics of
+		// #11830 (/compact legitimately completes with no assistant events) —
+		// this only fires when a natural-language prompt's model never spoke
+		// and never called a tool.
+		if finalStatus == "completed" && !claudePromptIsSlashCommand(prompt) && assistantEventCount == 0 && toolUseCount == 0 {
+			finalStatus = "failed"
+			finalOutput = ""
+			finalError = "claude finished without the model ever starting a turn (0 assistant events, 0 tool uses); " +
+				"its result text is CLI diagnostics, not model output — result: " + claudePromptClue(finalResultText) +
+				"; the prompt was likely dropped by a failed hook — dropped prompt: " + claudePromptClue(prompt)
+		}
+
 		// Attach the stderr tail to any non-empty failure message; callers
 		// upstream surface this as the task's error field, which is the only
 		// place users see it. A process that exited has been reaped, so
@@ -601,7 +621,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		supplements := t.supplements
 		t.mu.Unlock()
 		var reply func(io.Writer) error
-		if supplements != nil {
+		if reply == nil && supplements != nil {
 			reply, _ = supplements.prepareHook(msg)
 		}
 		t.controlMu.Lock()
@@ -1085,6 +1105,32 @@ type claudeSDKMessage struct {
 type claudeLogEntry struct {
 	Level   string `json:"level"`
 	Message string `json:"message"`
+}
+
+// claudePromptIsSlashCommand reports whether the run's prompt is a CLI slash
+// command rather than a natural-language task. A slash command can
+// legitimately return an empty result with no assistant activity (/compact
+// after its own command started, GH #11830), which must stay completed; a
+// natural-language prompt that ends with zero assistant events and zero tool
+// uses never ran at all.
+func claudePromptIsSlashCommand(prompt string) bool {
+	return strings.HasPrefix(strings.TrimSpace(prompt), "/")
+}
+
+// claudePromptClue reduces the turn's prompt to a bounded single-line clue for
+// an error message. The task error field is the only place users see a failed
+// run, and its reader is the prompt's own author, so echoing a bounded prefix
+// tells them WHICH message was dropped. Whitespace collapses so a multiline
+// prompt cannot flood the field; the cap is runes, not bytes, so a CJK prompt
+// is never cut mid-character.
+func claudePromptClue(prompt string) string {
+	const claudePromptClueMaxRunes = 200
+	compact := strings.Join(strings.Fields(prompt), " ")
+	runes := []rune(compact)
+	if len(runes) > claudePromptClueMaxRunes {
+		return string(runes[:claudePromptClueMaxRunes]) + "…"
+	}
+	return compact
 }
 
 type claudeMessageContent struct {
