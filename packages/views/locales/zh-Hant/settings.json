@@ -1475,6 +1475,22 @@
     "scan_error_rate_limited": "嘗試次數過多，請幾分鐘後再試。",
     "byo_failed_toast": "無法連線企業微信機器人"
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "在 MAX 中與代理互傳文字訊息。",
+    "bot_token_label": "機器人權杖"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "在 eXpress 中與代理互傳文字訊息。",
+    "server_url_label": "企業伺服器 URL",
+    "bot_id_label": "機器人 ID",
+    "bot_secret_label": "機器人密鑰",
+    "callback_hint": "在 eXpress 管理入口網站中，將機器人協定設為版本 4，然後輸入此回呼 URL。",
+    "copy_callback_url": "複製回呼 URL",
+    "callback_url_copied": "已複製回呼 URL",
+    "callback_url_copy_failed": "無法複製回呼 URL"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中與 AI 代理對話，或用 /issue 建立任務。",

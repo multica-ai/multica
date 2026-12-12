@@ -1486,6 +1486,22 @@
     "scan_error_already_connected": "Este agente ya tiene un bot de WeCom conectado. Desconéctalo primero.",
     "scan_error_rate_limited": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo."
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "Intercambia mensajes de texto con agentes en MAX.",
+    "bot_token_label": "Token del bot"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "Intercambia mensajes de texto con agentes en eXpress.",
+    "server_url_label": "URL del servidor corporativo",
+    "bot_id_label": "ID del bot",
+    "bot_secret_label": "Secreto del bot",
+    "callback_hint": "En el portal de administración de eXpress, selecciona la versión 4 del protocolo del bot e introduce esta URL de devolución de llamada.",
+    "copy_callback_url": "Copiar URL de devolución de llamada",
+    "callback_url_copied": "URL de devolución de llamada copiada",
+    "callback_url_copy_failed": "No se pudo copiar la URL de devolución de llamada"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chatea con agentes en Telegram o usa /issue para crear una tarea.",

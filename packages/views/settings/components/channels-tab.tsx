@@ -182,7 +182,9 @@ export function ChannelsTab() {
             <span>
               {t(($) => $.wecom.section_title)},{" "}
               {t(($) => $.telegram.section_title)},{" "}
-              {t(($) => $.weixin.section_title)}
+              {t(($) => $.weixin.section_title)},{" "}
+              {t(($) => $.max.section_title)},{" "}
+              {t(($) => $.express.section_title)}
             </span>
             <span className="text-muted-foreground">
               {t(($) => $.channels.admin_only)}

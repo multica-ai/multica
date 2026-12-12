@@ -5,14 +5,16 @@ import { SlackMark } from "./slack-mark";
 import { TelegramMark } from "./telegram-mark";
 import { WecomMark } from "./wecom-mark";
 
-type IntegrationChannel = "lark" | "slack" | "dingtalk" | "wecom" | "telegram" | "weixin";
+import { MaxMark } from "./max-mark";
+import { ExpressMark } from "./express-mark";
+import type { ChannelIntegration } from "./settings-navigation";
 
 // Every channel gets its own brand mark, never a generic lucide glyph: the icon
 // is what tells a reader which platform the section belongs to, and a stand-in
 // speech bubble or plug says nothing (see WecomMark, #6585). lucide-react ships
 // no brand icons, so a new channel needs its own `*-mark.tsx` before it can be
 // listed here.
-export function IntegrationChannelIcon({ channel }: { channel: IntegrationChannel }) {
+export function IntegrationChannelIcon({ channel }: { channel: ChannelIntegration }) {
   const icon = {
     lark: <LarkMark className="h-4 w-4" />,
     slack: <SlackMark className="h-4 w-4" />,
@@ -20,6 +22,8 @@ export function IntegrationChannelIcon({ channel }: { channel: IntegrationChanne
     wecom: <WecomMark className="h-4 w-4" />,
     weixin: <WeChat className="h-4 w-4" />,
     telegram: <TelegramMark className="h-4 w-4" />,
+    max: <MaxMark className="h-4 w-4" />,
+    express: <ExpressMark className="h-4 w-4" />,
   }[channel];
 
   return (

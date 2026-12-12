@@ -257,6 +257,9 @@ services:
       # the operator needs to set here.
       MULTICA_TELEGRAM_SECRET_KEY: ${MULTICA_TELEGRAM_SECRET_KEY:-}
       MULTICA_WEIXIN_SECRET_KEY: ${MULTICA_WEIXIN_SECRET_KEY:-}
+      MULTICA_MAX_SECRET_KEY: ${MULTICA_MAX_SECRET_KEY:-}
+      MULTICA_EXPRESS_SECRET_KEY: ${MULTICA_EXPRESS_SECRET_KEY:-}
+      MULTICA_EXPRESS_ALLOWED_HOSTS: ${MULTICA_EXPRESS_ALLOWED_HOSTS:-}
       # Tool steps shown in the streamed reply: auto (default; details in
       # private chats, kind of work in groups), off, summary or detail.
       MULTICA_TELEGRAM_TOOL_PROGRESS: ${MULTICA_TELEGRAM_TOOL_PROGRESS:-}

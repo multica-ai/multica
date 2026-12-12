@@ -38,7 +38,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	"github.com/multica-ai/multica/server/internal/integrations/express"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
+	"github.com/multica-ai/multica/server/internal/integrations/max"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -1431,6 +1433,41 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("telegram integration", "MULTICA_TELEGRAM_SECRET_KEY", err)
 	}
 
+	// Webhook channels have no persistent connection for the supervisor to own.
+	callbackBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/")
+	if callbackBaseURL == "" {
+		callbackBaseURL = appURLFromEnv()
+	}
+	if key, err := secretbox.LoadKey("MULTICA_MAX_SECRET_KEY"); err == nil {
+		if box, boxErr := newSecretBox("MULTICA_MAX_SECRET_KEY", key); boxErr != nil {
+			slog.Error("max: encryption setup failed", "error", boxErr)
+		} else if install, installErr := max.NewInstallService(queries, pool, box, callbackBaseURL); installErr != nil {
+			slog.Error("max: install service setup failed", "error", installErr)
+		} else {
+			binding := max.NewBindingTokenService(queries, pool)
+			channelRouter.Register(max.TypeMax, max.NewMaxResolverSet(queries, pool, max.NewReplier(install, binding, appURLFromEnv())))
+			outbound := max.NewOutbound(queries, install, slog.Default())
+			outbound.Register(bus)
+			h.MaxInstall, h.MaxBindingTokens = install, binding
+			h.MaxChannel, h.MaxOutbound = max.NewChannel(install, channelRouter.Handle), outbound
+			slog.Info("MAX integration enabled (authenticated webhooks)")
+		}
+	} else {
+		logSecretboxGateDisabled("MAX integration", "MULTICA_MAX_SECRET_KEY", err)
+	}
+	if key, err := secretbox.LoadKey("MULTICA_EXPRESS_SECRET_KEY"); err == nil {
+		if box, boxErr := newSecretBox("MULTICA_EXPRESS_SECRET_KEY", key); boxErr != nil {
+			slog.Error("express: encryption setup failed", "error", boxErr)
+		} else {
+			h.Express = express.NewService(queries, pool, box, channelRouter, appURLFromEnv(), callbackBaseURL, slog.Default())
+			channelRouter.Register(express.TypeExpress, h.Express.ResolverSet())
+			h.Express.Register(bus)
+			slog.Info("eXpress integration enabled (authenticated Bot API v4 callbacks)")
+		}
+	} else {
+		logSecretboxGateDisabled("eXpress integration", "MULTICA_EXPRESS_SECRET_KEY", err)
+	}
+
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
 	// composio_mcp_apps feature flag. The env var is the project-scoped key the
 	// standalone SDK authenticates Composio with (sent as x-api-key; the project
@@ -1784,6 +1821,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Post("/api/webhooks/autopilots/{token}", h.HandleAutopilotWebhook)
 	// GitHub App webhook (no Multica auth — requests are authenticated via
 	// HMAC-SHA256 signature in the handler) and post-install setup callback.
+	// Provider authentication is checked by each handler before processing.
+	r.Post("/api/integrations/max/{installationId}/webhook", h.MaxWebhook)
+	r.Post("/api/integrations/express/{installationId}/command", h.ExpressCommand)
+	r.Post("/api/integrations/express/{installationId}/notification/callback", h.ExpressNotificationCallback)
+	r.Get("/api/integrations/express/{installationId}/status", h.ExpressStatus)
 	r.Post("/api/webhooks/github", h.HandleGitHubWebhook)
 	r.Get("/api/github/setup", h.GitHubSetupCallback)
 	// Slack OAuth callback (no Multica auth in the path — it is hit by Slack's
@@ -2256,6 +2298,21 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/weixin/installations/{installationId}", h.RevokeWeixinInstallation)
 				})
 
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
+					r.Use(handler.RequireHumanActor)
+					r.Get("/max/installations", h.ListMaxInstallations)
+					r.Get("/express/installations", h.ExpressListInstallations)
+				})
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(handler.RequireHumanActor)
+					r.Post("/max/install", h.RegisterMaxBot)
+					r.Delete("/max/installations/{installationId}", h.RevokeMaxInstallation)
+					r.Post("/express/install", h.ExpressInstall)
+					r.Delete("/express/installations/{installationId}", h.ExpressDeleteInstallation)
+				})
+
 				// Telegram integration. Same admin/member split as Slack:
 				// listing is member-visible; install + revoke are admin-only.
 				r.Group(func(r chi.Router) {
@@ -2299,6 +2356,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// workspace-scoped, identity from the session, token proves only
 		// "this Telegram user id requested binding".
 		r.With(handler.RequireHumanActor).Post("/api/telegram/binding/redeem", h.RedeemTelegramBindingToken)
+		r.With(handler.RequireHumanActor).Post("/api/max/bind", h.RedeemMaxBindingToken)
+		r.With(handler.RequireHumanActor).Post("/api/express/bind", h.ExpressBind)
 
 		// Composio integration (MUL-3720). User-scoped (no workspace context):
 		// a connection belongs to a user. These four require a logged-in

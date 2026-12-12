@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   search: "tab=channels",
   replace: vi.fn(),
   open: vi.fn(),
+  copy: vi.fn(),
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/permissions", () => ({
@@ -43,6 +44,7 @@ vi.mock("../../navigation/context", async (original) => ({
   }),
 }));
 vi.mock("../../platform", () => ({ openExternal: state.open }));
+vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: state.copy }));
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
     <span data-testid={`avatar-${actorId}`} />
@@ -65,6 +67,9 @@ vi.mock("@multica/core/api", async (original) => ({
       "registerDingTalkBYO",
       "registerWecomBYO",
       "registerTelegramBot",
+      "listChannelInstallations",
+      "registerChannelBot",
+      "deleteChannelInstallation",
       "deleteLarkInstallation",
       "deleteSlackInstallation",
       "deleteDingTalkInstallation",
@@ -132,6 +137,8 @@ beforeEach(() => {
   ] as const) {
     vi.mocked(api[name]).mockResolvedValue(listing() as never);
   }
+  vi.mocked(api.listChannelInstallations).mockResolvedValue(listing() as never);
+  state.copy.mockResolvedValue(true);
   vi.mocked(api.listAgents).mockResolvedValue([agent, otherAgent]);
   vi.mocked(api.listAgentDingTalkGroups).mockResolvedValue({
     groups: [],
@@ -347,6 +354,30 @@ describe("agent messaging channels", () => {
     show(<AgentChannelsSection agent={agent} />);
     await screen.findAllByRole("button", { name: "Add messaging channel" });
     expect(screen.queryByText("Telegram")).toBeNull();
+  });
+
+  it.each(["admin", "member"] as const)("shows eXpress callback controls only for administrators (%s)", async (role) => {
+    state.role = role;
+    const webhookUrl = "https://multica.example.test/api/express/webhooks/i1";
+    vi.mocked(api.listChannelInstallations).mockImplementation(async (provider) =>
+      listing(provider === "express" ? [{ ...active, webhook_url: webhookUrl }] : []) as never,
+    );
+    show(<AgentChannelsSection agent={agent} />);
+    await screen.findByText("eXpress");
+    const copy = screen.queryByRole("button", { name: "Copy callback URL" });
+    if (role === "member") {
+      expect(copy).toBeNull();
+      expect(screen.queryByText(webhookUrl)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Manage eXpress" })).toBeNull();
+      return;
+    }
+    expect(screen.getByText(webhookUrl)).toBeInTheDocument();
+    fireEvent.click(copy!);
+    expect(state.copy).toHaveBeenCalledWith(webhookUrl);
+    fireEvent.click(screen.getByRole("button", { name: "Manage eXpress" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(api.deleteChannelInstallation).toHaveBeenCalledWith("express", "ws-1", "i1"));
   });
 
   it.each(["lark", "slack", "dingtalk", "wecom", "telegram", "weixin"] as const)(
@@ -585,6 +616,40 @@ describe("shared connection dialog", () => {
     },
   );
 
+  it.each([
+    ["max", "MAX", [["Bot token", " secret "]], { bot_token: "secret" }],
+    ["express", "eXpress", [
+      ["Corporate server URL", "https://messenger.example.test"],
+      ["Bot ID", " bot-id "],
+      ["Bot secret", " secret "],
+    ], { server_url: "https://messenger.example.test", bot_id: "bot-id", bot_secret: "secret" }],
+  ] as const)("submits %s credentials through the channel API", async (provider, name, fields, payload) => {
+    const onClose = vi.fn();
+    vi.mocked(api.registerChannelBot).mockResolvedValue(active as never);
+    show(<ChannelConnectDialog agents={[agent]} initialAgent={agent} initialChannel={provider} open onOpenChange={onClose} />);
+    const option = await screen.findByRole("button", { name });
+    await waitFor(() => expect(option).toBeEnabled());
+    fireEvent.click(option);
+    for (const [label, value] of fields) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    expect(screen.getByLabelText(fields.at(-1)![0])).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(api.registerChannelBot).toHaveBeenCalledWith(provider, "ws-1", agent.id, payload));
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(false));
+  });
+
+  it.each([["max", "MAX"], ["express", "eXpress"]] as const)(
+    "does not let a member connect %s even when they own the agent",
+    async (provider, name) => {
+      state.role = "member";
+      show(<ChannelConnectDialog agents={[agent]} initialAgent={agent} initialChannel={provider} open onOpenChange={vi.fn()} />);
+      const option = await screen.findByRole("button", { name: new RegExp(name) });
+      expect(option).toBeDisabled();
+      expect(api.registerChannelBot).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps inputs and localized WeCom errors after rejected credentials", async () => {
     vi.mocked(api.registerWecomBYO).mockRejectedValue(
       new ApiError("English server detail", 400, "Bad Request", {
@@ -667,7 +732,7 @@ describe("workspace overview", () => {
     );
     expect(state.replace).toHaveBeenCalledWith("/acme/settings?tab=channels");
     expect(screen.getByText("Who can connect")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(8);
   });
 
   it("reports failed reads as unavailable and keeps a retry control", async () => {

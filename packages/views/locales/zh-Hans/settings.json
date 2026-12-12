@@ -1475,6 +1475,22 @@
     "scan_error_rate_limited": "尝试次数过多，请几分钟后再试。",
     "byo_failed_toast": "无法连接企业微信机器人"
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "在 MAX 中与智能体互发文本消息。",
+    "bot_token_label": "机器人令牌"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "在 eXpress 中与智能体互发文本消息。",
+    "server_url_label": "企业服务器 URL",
+    "bot_id_label": "机器人 ID",
+    "bot_secret_label": "机器人密钥",
+    "callback_hint": "在 eXpress 管理门户中，将机器人协议设为版本 4，然后输入此回调 URL。",
+    "copy_callback_url": "复制回调 URL",
+    "callback_url_copied": "已复制回调 URL",
+    "callback_url_copy_failed": "无法复制回调 URL"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "在 Telegram 中与智能体对话，或用 /issue 创建任务。",

@@ -41,6 +41,8 @@ export function ChannelDisconnectDialog({
         wecom: api.deleteWecomInstallation.bind(api),
         telegram: api.deleteTelegramInstallation.bind(api),
         weixin: api.deleteWeixinInstallation.bind(api),
+        max: api.deleteChannelInstallation.bind(api, "max"),
+        express: api.deleteChannelInstallation.bind(api, "express"),
       }[channel];
       await revoke(installation.workspace_id, installation.id);
       await qc.invalidateQueries({

@@ -1,0 +1,28 @@
+---
+title: eXpress 機器人整合
+description: 透過經過驗證的 Webhook 將機器人連接至 Multica 智能體。
+---
+
+## 設定
+
+工作區擁有者或管理員在 **Agents → Messaging → Add messaging channel** 中連接機器人。
+
+部署需要訊息平台能存取的固定回呼網址。設定 `MULTICA_PUBLIC_URL`、`MULTICA_APP_URL` 及下列加密金鑰。使用 `openssl rand -base64 32` 為各平台產生獨立金鑰，然後重新啟動伺服器。
+
+```bash
+MULTICA_EXPRESS_SECRET_KEY=
+```
+
+請 CTS 管理員建立使用 Bot API v4 的機器人。在 Multica 輸入 Bot ID、Secret key 及企業伺服器的 HTTPS 網址，將顯示的回呼基礎網址複製到 CTS 設定。端點為 `/command`、`/notification/callback` 及 `/status`。請保持憑證驗證啟用。
+
+若 CTS 主機名稱解析至私人網路，管理員必須將完整主機名稱加入 `MULTICA_EXPRESS_ALLOWED_HOSTS`，多個名稱以逗號分隔。TLS 驗證保持啟用，回環及鏈路本機位址仍被禁止。
+
+## 使用與限制
+
+私訊機器人，開啟一次性帳號連結網址，以工作區成員身分登入，再傳送訊息。在群組中必須明確提及機器人。每則訊息均會檢查成員身分和智能體呼叫權限。
+
+僅接收文字並傳送完整最終回覆。不支援檔案、語音、互動卡片或串流工具進度。命令包括 `/help`、`/new`、`/clear` 和 `/issue <title>`。中斷連線會停止收發，現有聊天保留。
+
+自動化測試使用本機 HTTP 協定測試服務。正式使用前仍須另外驗證真實機器人及 CTS 環境。
+
+[API](https://docs.express.ms/chatbots/developer-guide/api/bot-api/)

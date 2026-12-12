@@ -1608,6 +1608,25 @@ func (q *Queries) GetChannelChatSessionBindingBySessionAny(ctx context.Context, 
 	return i, err
 }
 
+const getChannelInboundDedupState = `-- name: GetChannelInboundDedupState :one
+SELECT processed_at FROM channel_inbound_message_dedup
+WHERE installation_id = $1 AND message_id = $2
+`
+
+type GetChannelInboundDedupStateParams struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	MessageID      string      `json:"message_id"`
+}
+
+// Webhook senders must retry an active claim rather than ACK work that has
+// not yet reached durable persistence. Only a processed duplicate is final.
+func (q *Queries) GetChannelInboundDedupState(ctx context.Context, arg GetChannelInboundDedupStateParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getChannelInboundDedupState, arg.InstallationID, arg.MessageID)
+	var processed_at pgtype.Timestamptz
+	err := row.Scan(&processed_at)
+	return processed_at, err
+}
+
 const getChannelInstallation = `-- name: GetChannelInstallation :one
 SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
 WHERE id = $1 AND channel_type = $2
@@ -2236,6 +2255,97 @@ func (q *Queries) ListChannelOutboundMessagesByIDs(ctx context.Context, arg List
 			&i.TaskID,
 			&i.OutboundKind,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingWebhookChannelReplies = `-- name: ListPendingWebhookChannelReplies :many
+WITH RECURSIVE chain(candidate_id, ancestor_id, parent_id) AS (
+    SELECT task.id, task.id, task.retry_of_task_id
+    FROM channel_task_delivery AS candidate
+    JOIN agent_task_queue AS task ON task.id = candidate.task_id
+    JOIN channel_installation AS installation ON installation.id = candidate.installation_id
+    LEFT JOIN channel_reply_delivery AS own_receipt ON own_receipt.task_id = task.id
+    WHERE candidate.channel_type = $1
+      AND installation.channel_type = $1
+      AND installation.status = 'active'
+      AND task.status IN ('completed', 'failed', 'cancelled')
+      AND task.completed_at < now() - INTERVAL '5 seconds'
+      AND (own_receipt.turn_id IS NULL OR own_receipt.phase <> 'settled')
+      AND NOT EXISTS (SELECT 1 FROM agent_task_queue AS retry WHERE retry.retry_of_task_id = task.id)
+    UNION ALL
+    SELECT chain.candidate_id, parent.id, parent.retry_of_task_id
+    FROM agent_task_queue AS parent
+    JOIN chain ON parent.id = chain.parent_id
+)
+SELECT task.id AS task_id, task.status, task.chat_session_id,
+       reply.id AS message_id, COALESCE(reply.content, '')::text AS content
+FROM chain
+JOIN agent_task_queue AS task ON task.id = chain.candidate_id
+JOIN channel_task_delivery AS delivery ON delivery.task_id = task.id
+JOIN channel_installation AS installation ON installation.id = delivery.installation_id
+LEFT JOIN channel_reply_delivery AS receipt ON receipt.turn_id = chain.ancestor_id
+LEFT JOIN LATERAL (
+    SELECT message.id, message.content FROM chat_message AS message
+    WHERE message.task_id = task.id AND message.role = 'assistant'
+    ORDER BY message.created_at DESC, message.id DESC LIMIT 1
+) AS reply ON true
+WHERE chain.parent_id IS NULL
+  AND delivery.channel_type = $1
+  AND installation.channel_type = $1
+  AND installation.status = 'active'
+  AND task.status IN ('completed', 'failed', 'cancelled')
+  AND (task.chat_input_task_id IS NULL OR EXISTS (
+      SELECT 1 FROM chat_message AS input
+      WHERE input.task_id = task.chat_input_task_id
+        AND input.role = 'user' AND input.channel_ingested
+  ))
+  AND task.completed_at < now() - INTERVAL '5 seconds'
+  AND (task.status <> 'completed' OR reply.id IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue AS retry WHERE retry.retry_of_task_id = task.id)
+  AND (receipt.turn_id IS NULL OR (
+      receipt.phase <> 'settled'
+      AND (receipt.owner_token IS NULL OR receipt.owner_expires_at <= now())
+      AND receipt.updated_at < now() - INTERVAL '30 seconds'
+  ))
+ORDER BY task.completed_at ASC, task.id ASC
+LIMIT 100
+`
+
+type ListPendingWebhookChannelRepliesRow struct {
+	TaskID        pgtype.UUID `json:"task_id"`
+	Status        string      `json:"status"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	MessageID     pgtype.UUID `json:"message_id"`
+	Content       string      `json:"content"`
+}
+
+// Recover terminal channel work after process restart or bounded queue
+// overflow. Live events remain the fast path. A cooldown prevents a provider
+// outage from turning the reconciler into a busy loop; an expired send keeps
+// its unknown outcome and is never replayed by the delivery owner.
+func (q *Queries) ListPendingWebhookChannelReplies(ctx context.Context, channelType string) ([]ListPendingWebhookChannelRepliesRow, error) {
+	rows, err := q.db.Query(ctx, listPendingWebhookChannelReplies, channelType)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingWebhookChannelRepliesRow{}
+	for rows.Next() {
+		var i ListPendingWebhookChannelRepliesRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.Status,
+			&i.ChatSessionID,
+			&i.MessageID,
+			&i.Content,
 		); err != nil {
 			return nil, err
 		}

@@ -1311,6 +1311,22 @@
     "connection_actions": "{{url}} 작업",
     "webhook_done": "저장했습니다"
   },
+  "max": {
+    "section_title": "MAX",
+    "page_description": "MAX에서 에이전트와 텍스트 메시지를 주고받으세요.",
+    "bot_token_label": "봇 토큰"
+  },
+  "express": {
+    "section_title": "eXpress",
+    "page_description": "eXpress에서 에이전트와 텍스트 메시지를 주고받으세요.",
+    "server_url_label": "기업 서버 URL",
+    "bot_id_label": "봇 ID",
+    "bot_secret_label": "봇 시크릿",
+    "callback_hint": "eXpress 관리자 포털에서 봇 프로토콜을 버전 4로 설정하고 이 콜백 URL을 입력하세요.",
+    "copy_callback_url": "콜백 URL 복사",
+    "callback_url_copied": "콜백 URL을 복사했습니다",
+    "callback_url_copy_failed": "콜백 URL을 복사하지 못했습니다"
+  },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",

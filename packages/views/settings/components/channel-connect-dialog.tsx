@@ -319,62 +319,44 @@ function ChannelCredentials({
     botId: "",
     secret: "",
     botName: "",
+    serverUrl: "",
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fields: {
+  type CredentialField = {
     key: keyof typeof values;
     label: string;
     secret?: boolean;
+    url?: boolean;
     optional?: boolean;
-  }[] =
-    channel === "slack"
-      ? [
-          {
-            key: "token",
-            label: t(($) => $.slack.byo_bot_token_label),
-            secret: true,
-          },
-          {
-            key: "appToken",
-            label: t(($) => $.slack.byo_app_token_label),
-            secret: true,
-          },
-        ]
-      : channel === "dingtalk"
-        ? [
-            {
-              key: "clientId",
-              label: t(($) => $.dingtalk.byo_appkey_label),
-              secret: true,
-            },
-            {
-              key: "clientSecret",
-              label: t(($) => $.dingtalk.byo_appsecret_label),
-              secret: true,
-            },
-          ]
-        : channel === "wecom"
-          ? [
-              { key: "botId", label: t(($) => $.wecom.byo_bot_id_label) },
-              {
-                key: "secret",
-                label: t(($) => $.wecom.byo_secret_label),
-                secret: true,
-              },
-              {
-                key: "botName",
-                label: t(($) => $.wecom.byo_bot_name_label),
-                optional: true,
-              },
-            ]
-          : [
-              {
-                key: "token",
-                label: t(($) => $.telegram.bot_token_label),
-                secret: true,
-              },
-            ];
+  };
+  const fieldSets: Record<typeof channel, CredentialField[]> = {
+    slack: [
+      { key: "token", label: t(($) => $.slack.byo_bot_token_label), secret: true },
+      { key: "appToken", label: t(($) => $.slack.byo_app_token_label), secret: true },
+    ],
+    dingtalk: [
+      { key: "clientId", label: t(($) => $.dingtalk.byo_appkey_label), secret: true },
+      { key: "clientSecret", label: t(($) => $.dingtalk.byo_appsecret_label), secret: true },
+    ],
+    wecom: [
+      { key: "botId", label: t(($) => $.wecom.byo_bot_id_label) },
+      { key: "secret", label: t(($) => $.wecom.byo_secret_label), secret: true },
+      { key: "botName", label: t(($) => $.wecom.byo_bot_name_label), optional: true },
+    ],
+    telegram: [
+      { key: "token", label: t(($) => $.telegram.bot_token_label), secret: true },
+    ],
+    max: [
+      { key: "token", label: t(($) => $.max.bot_token_label), secret: true },
+    ],
+    express: [
+      { key: "serverUrl", label: t(($) => $.express.server_url_label), url: true },
+      { key: "botId", label: t(($) => $.express.bot_id_label) },
+      { key: "secret", label: t(($) => $.express.bot_secret_label), secret: true },
+    ],
+  };
+  const fields = fieldSets[channel];
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -386,26 +368,29 @@ function ChannelCredentials({
       const v = Object.fromEntries(
         Object.entries(values).map(([key, value]) => [key, value.trim()]),
       ) as typeof values;
-      const installation =
-        channel === "slack"
-          ? await api.registerSlackBYO(wsId, agentId, {
-              bot_token: v.token,
-              app_token: v.appToken,
-            })
-          : channel === "dingtalk"
-            ? await api.registerDingTalkBYO(wsId, agentId, {
-                client_id: v.clientId,
-                client_secret: v.clientSecret,
-              })
-            : channel === "wecom"
-              ? await api.registerWecomBYO(wsId, agentId, {
-                  bot_id: v.botId,
-                  secret: v.secret,
-                  bot_name: v.botName || undefined,
-                })
-              : await api.registerTelegramBot(wsId, agentId, {
-                  bot_token: v.token,
-                });
+      const install = {
+        slack: () => api.registerSlackBYO(wsId, agentId, {
+          bot_token: v.token,
+          app_token: v.appToken,
+        }),
+        dingtalk: () => api.registerDingTalkBYO(wsId, agentId, {
+          client_id: v.clientId,
+          client_secret: v.clientSecret,
+        }),
+        wecom: () => api.registerWecomBYO(wsId, agentId, {
+          bot_id: v.botId,
+          secret: v.secret,
+          bot_name: v.botName || undefined,
+        }),
+        telegram: () => api.registerTelegramBot(wsId, agentId, { bot_token: v.token }),
+        max: () => api.registerChannelBot("max", wsId, agentId, { bot_token: v.token }),
+        express: () => api.registerChannelBot("express", wsId, agentId, {
+          bot_id: v.botId,
+          bot_secret: v.secret,
+          server_url: v.serverUrl,
+        }),
+      };
+      const installation = await install[channel]();
       if (!installation.id || installation.status !== "active")
         throw new Error(t(($) => $.channels.connect_failed));
       await qc.invalidateQueries({
@@ -451,7 +436,7 @@ function ChannelCredentials({
           <Label htmlFor={`channel-${field.key}`}>{field.label}</Label>
           <Input
             id={`channel-${field.key}`}
-            type={field.secret ? "password" : "text"}
+            type={field.secret ? "password" : field.url ? "url" : "text"}
             autoComplete="off"
             spellCheck={false}
             required={!field.optional}

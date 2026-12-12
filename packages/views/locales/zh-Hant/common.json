@@ -103,6 +103,20 @@
     "error_not_member": "你登入的 Multica 帳號不是當前工作區成員。",
     "error_unknown": "出現未知錯誤。請稍後再試，如反覆失敗請聯絡工作區管理員。"
   },
+  "bot_channel_bind": {
+    "page_title": "繫結你的 {{platform}} 帳號",
+    "redeeming": "正在繫結…",
+    "needs_auth_description": "登入以將你的 {{platform}} 帳號連線至你的 Multica 帳號。",
+    "sign_in": "登入",
+    "done_title": "帳號已關聯",
+    "done_description": "你在 {{platform}} 中發給機器人的下一條訊息將直達 AI 代理。可以關閉此頁面了。",
+    "error_title": "繫結未完成",
+    "error_missing_token": "連結缺少 token。請在 {{platform}} 中再給機器人發一條訊息以獲取新連結。",
+    "error_expired": "連結無效或已過期。請再給機器人發一條訊息以獲取新連結。",
+    "error_already_bound": "此 {{platform}} 帳號已關聯到另一個 Multica 帳號。請先從該帳號解除關聯，再於此處重新關聯。",
+    "error_not_member": "當前登入的 Multica 帳號不是該工作區的成員。",
+    "error_unknown": "出了點問題。請重試；若問題持續，請聯絡工作區管理員。"
+  },
   "telegram_bind": {
     "page_title": "繫結你的 Telegram 帳號",
     "redeeming": "正在繫結…",

@@ -293,6 +293,11 @@ import type {
   BeginWecomInstallResponse,
   WecomInstallStatusResponse,
   RedeemWecomBindingTokenResponse,
+  BotChannelProvider,
+  BotChannelCredentials,
+  BotChannelInstallation,
+  BotChannelInstallationsResponse,
+  BotChannelBindingResponse,
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
@@ -523,6 +528,12 @@ import {
   ListLarkInstallationsResponseSchema,
   EMPTY_LIST_LARK_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE,
+  BotChannelInstallationSchema,
+  BotChannelInstallationsResponseSchema,
+  BotChannelBindingResponseSchema,
+  EMPTY_BOT_CHANNEL_INSTALLATION,
+  EMPTY_BOT_CHANNEL_INSTALLATIONS,
+  EMPTY_BOT_CHANNEL_BINDING,
   TelegramInstallationSchema,
   ListTelegramInstallationsResponseSchema,
   RedeemTelegramBindingTokenResponseSchema,
@@ -6976,6 +6987,63 @@ export class ApiClient {
 
   async deleteWeixinInstallation(workspaceId: string, installationId: string): Promise<void> {
     await this.fetch(`/api/workspaces/${workspaceId}/weixin/installations/${installationId}`, { method: "DELETE" });
+  }
+
+  async listChannelInstallations(
+    provider: BotChannelProvider,
+    workspaceId: string,
+  ): Promise<BotChannelInstallationsResponse> {
+    try {
+      const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/${provider}/installations`);
+      return parseWithFallback(
+        raw,
+        BotChannelInstallationsResponseSchema,
+        EMPTY_BOT_CHANNEL_INSTALLATIONS,
+        { endpoint: `GET /api/workspaces/:id/${provider}/installations` },
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return EMPTY_BOT_CHANNEL_INSTALLATIONS;
+      throw error;
+    }
+  }
+
+  async registerChannelBot<P extends BotChannelProvider>(
+    provider: P,
+    workspaceId: string,
+    agentId: string,
+    body: BotChannelCredentials[P],
+  ): Promise<BotChannelInstallation> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/${provider}/install?${search}`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+    return parseWithFallback(raw, BotChannelInstallationSchema, EMPTY_BOT_CHANNEL_INSTALLATION, {
+      endpoint: `POST /api/workspaces/:id/${provider}/install`,
+    });
+  }
+
+  async deleteChannelInstallation(
+    provider: BotChannelProvider,
+    workspaceId: string,
+    installationId: string,
+  ): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/${provider}/installations/${installationId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async redeemChannelBindingToken(
+    provider: BotChannelProvider,
+    token: string,
+  ): Promise<BotChannelBindingResponse> {
+    const raw = await this.fetch<unknown>(`/api/${provider}/bind`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    return parseWithFallback(raw, BotChannelBindingResponseSchema, EMPTY_BOT_CHANNEL_BINDING, {
+      endpoint: `POST /api/${provider}/bind`,
+    });
   }
 
   async listTelegramInstallations(

@@ -72,6 +72,9 @@ import type {
   BeginWecomInstallResponse,
   WecomInstallStatusResponse,
   RedeemWecomBindingTokenResponse,
+  BotChannelInstallation,
+  BotChannelInstallationsResponse,
+  BotChannelBindingResponse,
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
@@ -4848,6 +4851,42 @@ export const EMPTY_REDEEM_WECOM_BINDING_TOKEN_RESPONSE: RedeemWecomBindingTokenR
   installation_id: "",
   wecom_user_id: "",
 };
+
+export const BotChannelInstallationSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  agent_id: z.string().default(""),
+  bot_id: z.string().default(""),
+  bot_username: z.string().default(""),
+  installer_user_id: z.string().default(""),
+  status: z.enum(["active", "revoked"]).catch("revoked"),
+  installed_at: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+  webhook_url: z.string().optional(),
+  server_url: z.string().optional(),
+});
+
+export const EMPTY_BOT_CHANNEL_INSTALLATION: BotChannelInstallation =
+  BotChannelInstallationSchema.parse({ id: "" });
+
+export const BotChannelInstallationsResponseSchema = z.object({
+  installations: z.array(BotChannelInstallationSchema).default([]),
+  configured: z.boolean().default(false),
+  install_supported: z.boolean().default(false),
+});
+
+export const EMPTY_BOT_CHANNEL_INSTALLATIONS: BotChannelInstallationsResponse =
+  BotChannelInstallationsResponseSchema.parse({});
+
+export const BotChannelBindingResponseSchema = z.object({
+  status: z.enum(["bound", ""]).catch(""),
+  workspace_id: z.string().default(""),
+  installation_id: z.string().default(""),
+});
+
+export const EMPTY_BOT_CHANNEL_BINDING: BotChannelBindingResponse =
+  BotChannelBindingResponseSchema.parse({});
 
 export const TelegramInstallationSchema = z.object({
   id: z.string(),

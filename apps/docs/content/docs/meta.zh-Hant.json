@@ -50,6 +50,8 @@
     "slack-bot-integration",
     "dingtalk-bot-integration",
     "weixin-bot-integration",
+    "max-bot-integration",
+    "express-bot-integration",
     "telegram-bot-integration",
     "github-integration",
     "vcs-integration",

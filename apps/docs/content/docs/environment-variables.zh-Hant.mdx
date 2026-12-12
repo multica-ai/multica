@@ -229,6 +229,9 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | 釘釘 | `MULTICA_DINGTALK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
 | 企業微信 | `MULTICA_WECOM_SECRET_KEY` | base64 編碼的 32 位元組智慧機器人金鑰加密金鑰 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
+| MAX | `MULTICA_MAX_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
+| eXpress | `MULTICA_EXPRESS_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
+| eXpress CTS | `MULTICA_EXPRESS_ALLOWED_HOSTS` | 若 CTS 主機名稱解析至私人網路，管理員必須將完整主機名稱加入 `MULTICA_EXPRESS_ALLOWED_HOSTS`，多個名稱以逗號分隔。TLS 驗證保持啟用，回環及鏈路本機位址仍被禁止。 |
 | 微信 | `MULTICA_WEIXIN_SECRET_KEY` | base64 編碼的 32 位元組金鑰，用於加密 iLink 憑據、登入狀態與回覆上下文；未設定時不開放微信連線 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |
