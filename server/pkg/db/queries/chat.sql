@@ -737,12 +737,27 @@ WITH pending AS (
       AND task_id IS NULL
       AND message_kind != 'channel_command'
 )
-SELECT pending.context_revision, generation.initiator_user_id
+SELECT pending.context_revision,
+       generation.initiator_user_id,
+       COALESCE(generation.open_access, FALSE) AS open_access
 FROM pending
 LEFT JOIN channel_chat_context_generation AS generation
   ON generation.chat_session_id = $1
  AND generation.revision = pending.context_revision
 ORDER BY pending.context_revision;
+
+-- name: IsChannelChatTaskOpenAccess :one
+-- Whether a channel chat task ran on a context generation whose initiator was
+-- admitted by group open access rather than resolved to their own account.
+-- A chat wakeup created during such a turn fires later in the same
+-- conversation, so it has to inherit the verdict. No row means the task is
+-- not a channel chat task (or has no generation): an ordinary member's turn.
+SELECT COALESCE(generation.open_access, FALSE)
+FROM agent_task_queue AS task
+JOIN channel_chat_context_generation AS generation
+  ON generation.chat_session_id = task.chat_session_id
+ AND generation.revision = task.channel_context_revision
+WHERE task.id = $1;
 
 -- name: DeferChatTaskForSealedPendingMedia :one
 -- Closes the enqueue-vs-append race: under READ COMMITTED a media message can

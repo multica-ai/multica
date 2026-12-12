@@ -1343,7 +1343,10 @@
     "install_error_installer_bind": "已安装 Bot，但未能绑定你的飞书身份。请重试或联系管理员。",
     "install_error_session_lost": "安装会话已失效或丢失，请重新扫码。",
     "install_error_forbidden": "你已没有在此工作区安装飞书机器人的权限，请联系工作区管理员。",
-    "install_error_generic": "安装失败，请重试。"
+    "install_error_generic": "安装失败，请重试。",
+    "group_open_access_label": "允许群聊中的任何人 @ 这个机器人",
+    "group_open_access_description": "打开后，机器人所在群聊里的任何人都可以 @ 它并得到回复，无需加入工作区或绑定账号。私聊不受影响；这类消息无法使用安装者的已连接应用。",
+    "group_open_access_failed": "无法更新群聊访问设置"
   },
   "slack": {
     "section_title": "Slack",

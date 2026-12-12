@@ -1353,7 +1353,10 @@
     "install_error_installer_bind": "Le bot a été installé, mais votre identité Lark n'a pas pu être associée. Réessayez ou contactez le support.",
     "install_error_session_lost": "La session d'installation a expiré ou a été perdue. Scannez à nouveau pour recommencer.",
     "install_error_forbidden": "Vous n'avez plus la permission d'installer des bots Lark dans cet espace de travail. Demandez à un administrateur de l'espace de travail pour continuer.",
-    "install_error_generic": "Échec de l'installation. Réessayez."
+    "install_error_generic": "Échec de l'installation. Réessayez.",
+    "group_open_access_label": "Autoriser toute personne d'un groupe à @-mentionner ce bot",
+    "group_open_access_description": "Toute personne présente dans un groupe où se trouve ce bot peut le @-mentionner et obtenir une réponse sans rejoindre l'espace de travail ni lier un compte. Les messages privés ne changent pas, et ces messages ne peuvent pas utiliser les applications connectées de l'installateur.",
+    "group_open_access_failed": "Impossible de mettre à jour l'accès aux groupes"
   },
   "slack": {
     "section_title": "Slack",

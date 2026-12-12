@@ -104,7 +104,7 @@ WHERE id = $3
         OR ws_lease_expires_at < now()
         OR ws_lease_token = $1
   )
-RETURNING id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at
+RETURNING id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by
 `
 
 type AcquireChannelWSLeaseParams struct {
@@ -131,6 +131,9 @@ func (q *Queries) AcquireChannelWSLease(ctx context.Context, arg AcquireChannelW
 		&i.InstalledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
 	)
 	return i, err
 }
@@ -158,9 +161,9 @@ WITH closed AS (
            NOT $4::boolean,
            TRUE
     FROM advanced
-    RETURNING chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id
+    RETURNING chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, open_access
 )
-SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id FROM opened
+SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, open_access FROM opened
 `
 
 type AdvanceChannelChatContextGenerationParams struct {
@@ -182,6 +185,7 @@ type AdvanceChannelChatContextGenerationRow struct {
 	LastMessageID          pgtype.Text        `json:"last_message_id"`
 	LastThreadID           pgtype.Text        `json:"last_thread_id"`
 	LastSenderID           pgtype.Text        `json:"last_sender_id"`
+	OpenAccess             bool               `json:"open_access"`
 }
 
 // Opens a new agent-visible context while retaining the same Multica Chat.
@@ -207,6 +211,7 @@ func (q *Queries) AdvanceChannelChatContextGeneration(ctx context.Context, arg A
 		&i.LastMessageID,
 		&i.LastThreadID,
 		&i.LastSenderID,
+		&i.OpenAccess,
 	)
 	return i, err
 }
@@ -1466,7 +1471,7 @@ func (q *Queries) FindReusableChannelUserBinding(ctx context.Context, arg FindRe
 }
 
 const getChannelChatContextGeneration = `-- name: GetChannelChatContextGeneration :one
-SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id FROM channel_chat_context_generation
+SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, open_access FROM channel_chat_context_generation
 WHERE chat_session_id = $1
   AND revision = $2
 `
@@ -1491,6 +1496,7 @@ func (q *Queries) GetChannelChatContextGeneration(ctx context.Context, arg GetCh
 		&i.LastMessageID,
 		&i.LastThreadID,
 		&i.LastSenderID,
+		&i.OpenAccess,
 	)
 	return i, err
 }
@@ -1609,7 +1615,7 @@ func (q *Queries) GetChannelChatSessionBindingBySessionAny(ctx context.Context, 
 }
 
 const getChannelInstallation = `-- name: GetChannelInstallation :one
-SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
+SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by FROM channel_installation
 WHERE id = $1 AND channel_type = $2
 `
 
@@ -1636,12 +1642,15 @@ func (q *Queries) GetChannelInstallation(ctx context.Context, arg GetChannelInst
 		&i.InstalledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
 	)
 	return i, err
 }
 
 const getChannelInstallationByAppID = `-- name: GetChannelInstallationByAppID :one
-SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
+SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by FROM channel_installation
 WHERE channel_type = $1
   AND config ->> 'app_id' = $2::text
 `
@@ -1675,12 +1684,15 @@ func (q *Queries) GetChannelInstallationByAppID(ctx context.Context, arg GetChan
 		&i.InstalledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
 	)
 	return i, err
 }
 
 const getChannelInstallationInWorkspace = `-- name: GetChannelInstallationInWorkspace :one
-SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
+SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by FROM channel_installation
 WHERE id = $1
   AND workspace_id = $2
   AND channel_type = $3
@@ -1708,6 +1720,9 @@ func (q *Queries) GetChannelInstallationInWorkspace(ctx context.Context, arg Get
 		&i.InstalledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
 	)
 	return i, err
 }
@@ -2011,7 +2026,7 @@ func (q *Queries) IsChannelMessageTypingActive(ctx context.Context, arg IsChanne
 }
 
 const listActiveChannelInstallations = `-- name: ListActiveChannelInstallations :many
-SELECT ci.id, ci.workspace_id, ci.agent_id, ci.channel_type, ci.config, ci.status, ci.ws_lease_token, ci.ws_lease_expires_at, ci.installer_user_id, ci.installed_at, ci.created_at, ci.updated_at FROM channel_installation ci
+SELECT ci.id, ci.workspace_id, ci.agent_id, ci.channel_type, ci.config, ci.status, ci.ws_lease_token, ci.ws_lease_expires_at, ci.installer_user_id, ci.installed_at, ci.created_at, ci.updated_at, ci.group_open_access_enabled, ci.group_open_access_updated_at, ci.group_open_access_updated_by FROM channel_installation ci
 JOIN workspace w ON w.id = ci.workspace_id
 JOIN agent a ON a.id = ci.agent_id
 WHERE ci.status = 'active'
@@ -2053,6 +2068,9 @@ func (q *Queries) ListActiveChannelInstallations(ctx context.Context, channelTyp
 			&i.InstalledAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GroupOpenAccessEnabled,
+			&i.GroupOpenAccessUpdatedAt,
+			&i.GroupOpenAccessUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -2065,7 +2083,7 @@ func (q *Queries) ListActiveChannelInstallations(ctx context.Context, channelTyp
 }
 
 const listAllActiveChannelInstallations = `-- name: ListAllActiveChannelInstallations :many
-SELECT ci.id, ci.workspace_id, ci.agent_id, ci.channel_type, ci.config, ci.status, ci.ws_lease_token, ci.ws_lease_expires_at, ci.installer_user_id, ci.installed_at, ci.created_at, ci.updated_at FROM channel_installation ci
+SELECT ci.id, ci.workspace_id, ci.agent_id, ci.channel_type, ci.config, ci.status, ci.ws_lease_token, ci.ws_lease_expires_at, ci.installer_user_id, ci.installed_at, ci.created_at, ci.updated_at, ci.group_open_access_enabled, ci.group_open_access_updated_at, ci.group_open_access_updated_by FROM channel_installation ci
 JOIN workspace w ON w.id = ci.workspace_id
 JOIN agent a ON a.id = ci.agent_id
 WHERE ci.status = 'active'
@@ -2103,6 +2121,9 @@ func (q *Queries) ListAllActiveChannelInstallations(ctx context.Context) ([]Chan
 			&i.InstalledAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GroupOpenAccessEnabled,
+			&i.GroupOpenAccessUpdatedAt,
+			&i.GroupOpenAccessUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -2161,7 +2182,7 @@ func (q *Queries) ListChannelChatSessionBindingsBySessions(ctx context.Context, 
 }
 
 const listChannelInstallationsByWorkspace = `-- name: ListChannelInstallationsByWorkspace :many
-SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
+SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by FROM channel_installation
 WHERE workspace_id = $1
   AND channel_type = $2
 ORDER BY created_at ASC
@@ -2196,6 +2217,9 @@ func (q *Queries) ListChannelInstallationsByWorkspace(ctx context.Context, arg L
 			&i.InstalledAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GroupOpenAccessEnabled,
+			&i.GroupOpenAccessUpdatedAt,
+			&i.GroupOpenAccessUpdatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -2248,7 +2272,7 @@ func (q *Queries) ListChannelOutboundMessagesByIDs(ctx context.Context, arg List
 }
 
 const lockChannelChatContextGenerationByRevision = `-- name: LockChannelChatContextGenerationByRevision :one
-SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id FROM channel_chat_context_generation
+SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, open_access FROM channel_chat_context_generation
 WHERE chat_session_id = $1
   AND revision = $2
 FOR UPDATE
@@ -2274,6 +2298,7 @@ func (q *Queries) LockChannelChatContextGenerationByRevision(ctx context.Context
 		&i.LastMessageID,
 		&i.LastThreadID,
 		&i.LastSenderID,
+		&i.OpenAccess,
 	)
 	return i, err
 }
@@ -2669,11 +2694,10 @@ func (q *Queries) ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg
 	return id, err
 }
 
-const recordChannelInboundDrop = `-- name: RecordChannelInboundDrop :exec
-
+const recordChannelInboundAccepted = `-- name: RecordChannelInboundAccepted :exec
 INSERT INTO channel_inbound_audit (
     installation_id, channel_type, channel_chat_id, event_type,
-    channel_event_id, channel_message_id, drop_reason, id
+    channel_event_id, channel_message_id, channel_sender_id, actor_kind, id
 ) VALUES (
     $4,
     $1,
@@ -2681,19 +2705,70 @@ INSERT INTO channel_inbound_audit (
     $2,
     $6,
     $7,
+    $8,
     $3,
-    COALESCE($8::uuid, gen_random_uuid())
+    COALESCE($9::uuid, gen_random_uuid())
+)
+`
+
+type RecordChannelInboundAcceptedParams struct {
+	ChannelType      string      `json:"channel_type"`
+	EventType        string      `json:"event_type"`
+	ActorKind        pgtype.Text `json:"actor_kind"`
+	InstallationID   pgtype.UUID `json:"installation_id"`
+	ChannelChatID    pgtype.Text `json:"channel_chat_id"`
+	ChannelEventID   pgtype.Text `json:"channel_event_id"`
+	ChannelMessageID pgtype.Text `json:"channel_message_id"`
+	ChannelSenderID  pgtype.Text `json:"channel_sender_id"`
+	ID               pgtype.UUID `json:"id"`
+}
+
+// The write path for an inbound event the pipeline admitted, which today is
+// only a sender let in by group open access. Same non-content shape as a drop
+// row: no body, drop_reason stays NULL, and actor_kind names the identity the
+// sender was admitted under.
+func (q *Queries) RecordChannelInboundAccepted(ctx context.Context, arg RecordChannelInboundAcceptedParams) error {
+	_, err := q.db.Exec(ctx, recordChannelInboundAccepted,
+		arg.ChannelType,
+		arg.EventType,
+		arg.ActorKind,
+		arg.InstallationID,
+		arg.ChannelChatID,
+		arg.ChannelEventID,
+		arg.ChannelMessageID,
+		arg.ChannelSenderID,
+		arg.ID,
+	)
+	return err
+}
+
+const recordChannelInboundDrop = `-- name: RecordChannelInboundDrop :exec
+
+INSERT INTO channel_inbound_audit (
+    installation_id, channel_type, channel_chat_id, event_type,
+    channel_event_id, channel_message_id, channel_sender_id, drop_reason, id
+) VALUES (
+    $4,
+    $1,
+    $5,
+    $2,
+    $6,
+    $7,
+    $8,
+    $3,
+    COALESCE($9::uuid, gen_random_uuid())
 )
 `
 
 type RecordChannelInboundDropParams struct {
 	ChannelType      string      `json:"channel_type"`
 	EventType        string      `json:"event_type"`
-	DropReason       string      `json:"drop_reason"`
+	DropReason       pgtype.Text `json:"drop_reason"`
 	InstallationID   pgtype.UUID `json:"installation_id"`
 	ChannelChatID    pgtype.Text `json:"channel_chat_id"`
 	ChannelEventID   pgtype.Text `json:"channel_event_id"`
 	ChannelMessageID pgtype.Text `json:"channel_message_id"`
+	ChannelSenderID  pgtype.Text `json:"channel_sender_id"`
 	ID               pgtype.UUID `json:"id"`
 }
 
@@ -2711,6 +2786,7 @@ func (q *Queries) RecordChannelInboundDrop(ctx context.Context, arg RecordChanne
 		arg.ChannelChatID,
 		arg.ChannelEventID,
 		arg.ChannelMessageID,
+		arg.ChannelSenderID,
 		arg.ID,
 	)
 	return err
@@ -3056,14 +3132,16 @@ func (q *Queries) RetireChannelChatSessionBinding(ctx context.Context, arg Retir
 
 const setChannelChatContextInitiator = `-- name: SetChannelChatContextInitiator :one
 UPDATE channel_chat_context_generation
-SET initiator_user_id = $1
-WHERE chat_session_id = $2
-  AND revision = $3
+SET initiator_user_id = $1,
+    open_access       = $2
+WHERE chat_session_id = $3
+  AND revision = $4
 RETURNING initiator_user_id
 `
 
 type SetChannelChatContextInitiatorParams struct {
 	InitiatorUserID pgtype.UUID `json:"initiator_user_id"`
+	OpenAccess      bool        `json:"open_access"`
 	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
 	Revision        int64       `json:"revision"`
 }
@@ -3071,8 +3149,16 @@ type SetChannelChatContextInitiatorParams struct {
 // Snapshots the latest authenticated sender whose durable input belongs to a
 // generation. Crash recovery must use this identity rather than the sender of
 // a later generation that happened to re-arm the lost debounce timer.
+// open_access travels with it: a recovered window must still know that the
+// initiator was let in by group open access, so the run does not attach that
+// member's connected apps to a turn a stranger started.
 func (q *Queries) SetChannelChatContextInitiator(ctx context.Context, arg SetChannelChatContextInitiatorParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, setChannelChatContextInitiator, arg.InitiatorUserID, arg.ChatSessionID, arg.Revision)
+	row := q.db.QueryRow(ctx, setChannelChatContextInitiator,
+		arg.InitiatorUserID,
+		arg.OpenAccess,
+		arg.ChatSessionID,
+		arg.Revision,
+	)
 	var initiator_user_id pgtype.UUID
 	err := row.Scan(&initiator_user_id)
 	return initiator_user_id, err
@@ -3114,6 +3200,58 @@ func (q *Queries) SetChannelChatContextReplyTarget(ctx context.Context, arg SetC
 		arg.Revision,
 	)
 	return err
+}
+
+const setChannelInstallationGroupOpenAccess = `-- name: SetChannelInstallationGroupOpenAccess :one
+UPDATE channel_installation
+SET group_open_access_enabled   = $1,
+    group_open_access_updated_at = now(),
+    group_open_access_updated_by = $2,
+    updated_at                   = now()
+WHERE id = $3
+  AND workspace_id = $4
+  AND channel_type = $5
+RETURNING id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by
+`
+
+type SetChannelInstallationGroupOpenAccessParams struct {
+	Enabled     bool        `json:"enabled"`
+	UpdatedBy   pgtype.UUID `json:"updated_by"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ChannelType string      `json:"channel_type"`
+}
+
+// Turns the installation's group open access on or off. Scoped by workspace and
+// channel_type like every other per-channel lookup, so a caller cannot flip
+// another workspace's or another platform's installation by guessing its id.
+func (q *Queries) SetChannelInstallationGroupOpenAccess(ctx context.Context, arg SetChannelInstallationGroupOpenAccessParams) (ChannelInstallation, error) {
+	row := q.db.QueryRow(ctx, setChannelInstallationGroupOpenAccess,
+		arg.Enabled,
+		arg.UpdatedBy,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.ChannelType,
+	)
+	var i ChannelInstallation
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.ChannelType,
+		&i.Config,
+		&i.Status,
+		&i.WsLeaseToken,
+		&i.WsLeaseExpiresAt,
+		&i.InstallerUserID,
+		&i.InstalledAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
+	)
+	return i, err
 }
 
 const setChannelInstallationStatus = `-- name: SetChannelInstallationStatus :exec
@@ -3288,7 +3426,7 @@ ON CONFLICT (workspace_id, agent_id, channel_type) DO UPDATE SET
     status            = 'active',
     installed_at      = now(),
     updated_at        = now()
-RETURNING id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at
+RETURNING id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at, group_open_access_enabled, group_open_access_updated_at, group_open_access_updated_by
 `
 
 type UpsertChannelInstallationParams struct {
@@ -3344,6 +3482,9 @@ func (q *Queries) UpsertChannelInstallation(ctx context.Context, arg UpsertChann
 		&i.InstalledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GroupOpenAccessEnabled,
+		&i.GroupOpenAccessUpdatedAt,
+		&i.GroupOpenAccessUpdatedBy,
 	)
 	return i, err
 }

@@ -430,6 +430,20 @@ UPDATE channel_installation
 SET status = $2, updated_at = now()
 WHERE id = $1;
 
+-- name: SetChannelInstallationGroupOpenAccess :one
+-- Turns the installation's group open access on or off. Scoped by workspace and
+-- channel_type like every other per-channel lookup, so a caller cannot flip
+-- another workspace's or another platform's installation by guessing its id.
+UPDATE channel_installation
+SET group_open_access_enabled   = @enabled,
+    group_open_access_updated_at = now(),
+    group_open_access_updated_by = @updated_by,
+    updated_at                   = now()
+WHERE id = @id
+  AND workspace_id = @workspace_id
+  AND channel_type = @channel_type
+RETURNING *;
+
 -- name: BackfillChannelInstallationRegionToFeishuLark :execrows
 -- Operator repair, feishu-only: flip every feishu installation still
 -- carrying region='feishu' to 'lark'. Called only on deployments whose
@@ -794,8 +808,12 @@ WHERE chat_session_id = @chat_session_id
 -- Snapshots the latest authenticated sender whose durable input belongs to a
 -- generation. Crash recovery must use this identity rather than the sender of
 -- a later generation that happened to re-arm the lost debounce timer.
+-- open_access travels with it: a recovered window must still know that the
+-- initiator was let in by group open access, so the run does not attach that
+-- member's connected apps to a turn a stranger started.
 UPDATE channel_chat_context_generation
-SET initiator_user_id = @initiator_user_id
+SET initiator_user_id = @initiator_user_id,
+    open_access       = @open_access
 WHERE chat_session_id = @chat_session_id
   AND revision = @revision
 RETURNING initiator_user_id;
@@ -1003,7 +1021,7 @@ WHERE received_at < $1;
 -- column — only routing / identity / drop_reason / timestamp.
 INSERT INTO channel_inbound_audit (
     installation_id, channel_type, channel_chat_id, event_type,
-    channel_event_id, channel_message_id, drop_reason, id
+    channel_event_id, channel_message_id, channel_sender_id, drop_reason, id
 ) VALUES (
     sqlc.narg('installation_id'),
     $1,
@@ -1011,6 +1029,27 @@ INSERT INTO channel_inbound_audit (
     $2,
     sqlc.narg('channel_event_id'),
     sqlc.narg('channel_message_id'),
+    sqlc.narg('channel_sender_id'),
+    $3,
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+);
+
+-- name: RecordChannelInboundAccepted :exec
+-- The write path for an inbound event the pipeline admitted, which today is
+-- only a sender let in by group open access. Same non-content shape as a drop
+-- row: no body, drop_reason stays NULL, and actor_kind names the identity the
+-- sender was admitted under.
+INSERT INTO channel_inbound_audit (
+    installation_id, channel_type, channel_chat_id, event_type,
+    channel_event_id, channel_message_id, channel_sender_id, actor_kind, id
+) VALUES (
+    sqlc.narg('installation_id'),
+    $1,
+    sqlc.narg('channel_chat_id'),
+    $2,
+    sqlc.narg('channel_event_id'),
+    sqlc.narg('channel_message_id'),
+    sqlc.narg('channel_sender_id'),
     $3,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 );

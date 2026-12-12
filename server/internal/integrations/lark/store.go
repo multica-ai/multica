@@ -59,6 +59,13 @@ type Installation struct {
 	UpdatedAt              pgtype.Timestamptz
 	BotUnionID             pgtype.Text
 	Region                 string
+	// GroupOpenAccessEnabled lets anyone who can @-mention the bot in a group
+	// chat it belongs to get a reply without being a workspace member. Read
+	// from the row the inbound pipeline loads for every message, so turning it
+	// off takes effect on the next one.
+	GroupOpenAccessEnabled   bool
+	GroupOpenAccessUpdatedAt pgtype.Timestamptz
+	GroupOpenAccessUpdatedBy pgtype.UUID
 }
 
 // UserBinding is the flat view of a channel_user_binding row. ChannelUserID is
@@ -182,6 +189,10 @@ func installationFromRow(row db.ChannelInstallation) (Installation, error) {
 		UpdatedAt:              row.UpdatedAt,
 		BotUnionID:             textOrNull(cfg.BotUnionID),
 		Region:                 cfg.Region,
+
+		GroupOpenAccessEnabled:   row.GroupOpenAccessEnabled,
+		GroupOpenAccessUpdatedAt: row.GroupOpenAccessUpdatedAt,
+		GroupOpenAccessUpdatedBy: row.GroupOpenAccessUpdatedBy,
 	}, nil
 }
 

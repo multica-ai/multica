@@ -474,6 +474,7 @@ type ChannelChatContextGeneration struct {
 	LastMessageID          pgtype.Text        `json:"last_message_id"`
 	LastThreadID           pgtype.Text        `json:"last_thread_id"`
 	LastSenderID           pgtype.Text        `json:"last_sender_id"`
+	OpenAccess             bool               `json:"open_access"`
 }
 
 type ChannelChatSessionBinding struct {
@@ -504,8 +505,10 @@ type ChannelInboundAudit struct {
 	EventType        string             `json:"event_type"`
 	ChannelEventID   pgtype.Text        `json:"channel_event_id"`
 	ChannelMessageID pgtype.Text        `json:"channel_message_id"`
-	DropReason       string             `json:"drop_reason"`
+	DropReason       pgtype.Text        `json:"drop_reason"`
 	ReceivedAt       pgtype.Timestamptz `json:"received_at"`
+	ChannelSenderID  pgtype.Text        `json:"channel_sender_id"`
+	ActorKind        pgtype.Text        `json:"actor_kind"`
 }
 
 type ChannelInboundMessageDedup struct {
@@ -517,18 +520,21 @@ type ChannelInboundMessageDedup struct {
 }
 
 type ChannelInstallation struct {
-	ID               pgtype.UUID        `json:"id"`
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	AgentID          pgtype.UUID        `json:"agent_id"`
-	ChannelType      string             `json:"channel_type"`
-	Config           []byte             `json:"config"`
-	Status           string             `json:"status"`
-	WsLeaseToken     pgtype.Text        `json:"ws_lease_token"`
-	WsLeaseExpiresAt pgtype.Timestamptz `json:"ws_lease_expires_at"`
-	InstallerUserID  pgtype.UUID        `json:"installer_user_id"`
-	InstalledAt      pgtype.Timestamptz `json:"installed_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	AgentID                  pgtype.UUID        `json:"agent_id"`
+	ChannelType              string             `json:"channel_type"`
+	Config                   []byte             `json:"config"`
+	Status                   string             `json:"status"`
+	WsLeaseToken             pgtype.Text        `json:"ws_lease_token"`
+	WsLeaseExpiresAt         pgtype.Timestamptz `json:"ws_lease_expires_at"`
+	InstallerUserID          pgtype.UUID        `json:"installer_user_id"`
+	InstalledAt              pgtype.Timestamptz `json:"installed_at"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	GroupOpenAccessEnabled   bool               `json:"group_open_access_enabled"`
+	GroupOpenAccessUpdatedAt pgtype.Timestamptz `json:"group_open_access_updated_at"`
+	GroupOpenAccessUpdatedBy pgtype.UUID        `json:"group_open_access_updated_by"`
 }
 
 type ChannelMediaPendingObject struct {

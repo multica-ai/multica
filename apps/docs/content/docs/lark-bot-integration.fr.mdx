@@ -51,7 +51,7 @@ Revenez dans Feishu et renvoyez le message.
 </Step>
 </Steps>
 
-C'est cette association qui permet à Multica de savoir de quel membre de l'espace de travail provient un message. Les non-membres ne peuvent pas utiliser le bot.
+C'est cette association qui permet à Multica de savoir de quel membre de l'espace de travail provient un message. Les non-membres ne peuvent pas utiliser le bot, sauf si l'accès ouvert aux groupes est activé pour ce bot, comme décrit ci-dessous.
 
 ## Confier du travail à l'agent dans Feishu
 
@@ -67,6 +67,11 @@ En message direct comme en groupe, le prompt de chaque exécution indique aussi 
 
 Lorsque plusieurs messages sont regroupés dans une seule exécution, `message_id` désigne le dernier message de ce lot et `sender_open_id` son expéditeur. Lors de la récupération d'une ancienne exécution dans un sujet, `thread_id` peut être présent sans `message_id`.
 
+### Autoriser toute personne d'un groupe à @mentionner le bot
+
+Chaque bot dispose d'un interrupteur **Autoriser toute personne d'un groupe à @-mentionner ce bot** dans la section **Messagerie** de l'agent. Il est désactivé par défaut. Une fois activé, toute personne présente dans un groupe où se trouve ce bot peut le @mentionner et obtenir une réponse sans rejoindre l'espace de travail ni associer un compte. Le propriétaire de l'agent et les propriétaires/administrateurs de l'espace de travail peuvent le basculer ; le changement s'applique dès le message suivant, dans tous les groupes où se trouve ce bot.
+
+Un tel message s'exécute avec les permissions d'espace de travail de la personne qui a installé le bot : il atteint donc tout ce que ce compte peut atteindre. L'exécution qu'il déclenche ne peut pas utiliser les applications connectées de cette personne, et les messages directs exigent toujours l'association de compte. Chacun de ces messages est enregistré avec son expéditeur, son groupe et son horodatage.
 ### Créer une tâche
 
 Envoyez :
