@@ -1530,6 +1530,8 @@
       "offline_notice": "Start the local daemon to clean up storage.",
       "loading": "Checking local storage...",
       "load_failed": "Unable to check storage",
+      "error_daemon_unavailable": "스토리지를 확인하려면 로컬 데몬을 시작하세요.",
+      "error_reveal_failed": "이 폴더를 열 수 없습니다.",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
