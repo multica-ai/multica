@@ -166,6 +166,7 @@ Permissões de repositório:
 Assine os seguintes eventos:
 
 - **Pull request**;
+- **Pull request reviews** e **Pull request review comments**, que espelham feedback de revisão acionável nas tarefas abertas vinculadas e acionam o agente desenvolvedor responsável (até duas rodadas automáticas consecutivas por PR antes de pausar para revisão humana);
 - **Check suite**, **Check run** e **Status**, que acionam atualizações de CI e de capacidade de merge.
 
 Os snapshots de PR usam as APIs REST de Pull requests, Checks e Commit statuses. Acesso a Contents não é necessário. Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa. Atualizações acionadas por webhooks, eventos de CI e a varredura periódica leem apenas PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks, de modo que uma instalação com muitos outros PRs consome proporcionalmente menos do seu limite de API.
