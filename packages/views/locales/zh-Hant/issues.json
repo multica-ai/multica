@@ -935,7 +935,24 @@
       "selection_failed": "未能獲取選中文字。請在同一條評論或任務描述內重新選擇後再試。",
       "source_label": "{{name}} 的評論",
       "edit": "編輯批註 {{number}}",
-      "note_placeholder": "新增意見..."
+      "note_placeholder": "新增意見...",
+      "send_failed": "回覆傳送失敗，批註已保留。",
+      "retry": "重試",
+      "sent": "回覆已傳送 · {{agent}} 會在下次執行時處理",
+      "view_reply": "查看回覆",
+      "side_after": "改後",
+      "side_before": "改前",
+      "lines_single": "第 {{line}} 行（{{side}}）",
+      "lines_range": "第 {{start}}–{{end}} 行（{{side}}）",
+      "line_label_after": "批註改後第 {{line}} 行",
+      "line_label_before": "批註改前第 {{line}} 行",
+      "edit_short": "編輯",
+      "remove_short": "移除",
+      "cancel": "取消",
+      "reply_target": "在「{{thread}}」中回覆 {{agent}}",
+      "reply_target_issue": "在此事項中回覆 {{agent}}",
+      "go_to_reply": "前往回覆",
+      "sending": "傳送中…"
     }
   },
   "agent_activity": {

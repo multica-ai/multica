@@ -935,7 +935,24 @@
       "selection_failed": "未能获取选中文字。请在同一条评论或任务描述内重新选择后再试。",
       "source_label": "{{name}} 的评论",
       "edit": "编辑批注 {{number}}",
-      "note_placeholder": "添加意见..."
+      "note_placeholder": "添加意见...",
+      "send_failed": "回复发送失败，批注已保留。",
+      "retry": "重试",
+      "sent": "回复已发送 · {{agent}} 会在下次运行时处理",
+      "view_reply": "查看回复",
+      "side_after": "改后",
+      "side_before": "改前",
+      "lines_single": "第 {{line}} 行（{{side}}）",
+      "lines_range": "第 {{start}}–{{end}} 行（{{side}}）",
+      "line_label_after": "批注改后第 {{line}} 行",
+      "line_label_before": "批注改前第 {{line}} 行",
+      "edit_short": "编辑",
+      "remove_short": "移除",
+      "cancel": "取消",
+      "reply_target": "在\"{{thread}}\"中回复 {{agent}}",
+      "reply_target_issue": "在此事项中回复 {{agent}}",
+      "go_to_reply": "前往回复",
+      "sending": "发送中..."
     }
   },
   "agent_activity": {

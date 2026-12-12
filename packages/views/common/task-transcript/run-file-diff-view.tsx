@@ -31,6 +31,7 @@ import {
   ExternalLink,
   Folder,
   Lock,
+  MessageSquare,
   RotateCw,
   ShieldOff,
   type IconComponent,
@@ -72,6 +73,8 @@ import {
   useOpenLocalFileAction,
 } from "../../platform/use-open-local-file";
 import { shortenTracePath } from "./trace-event-presenter";
+import { useRunAnnotations } from "./run-diff-annotations";
+import { fileAnnotationsOf, useFileLineAnnotations } from "./run-file-line-annotations";
 import { languageForPath } from "./diff-highlight";
 import { useT } from "../../i18n";
 import {
@@ -241,6 +244,15 @@ function RunFiles({
       });
     });
   }, [runtimeHealth, wsId, taskId, collectionId, queryClient]);
+  // The annotation list opens a note in its file: make sure that file is open.
+  const annotations = useRunAnnotations();
+  const editRequest = annotations?.editRequest;
+  useEffect(() => {
+    if (!editRequest || !annotations) return;
+    const fileId = annotations.annotations.find((a) => a.id === editRequest.id)?.diff?.fileId;
+    if (fileId) setExpanded((current) => (current.has(fileId) ? current : new Set(current).add(fileId)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens once
+  }, [editRequest]);
   const collectionStatus = collection
     ? fileChangesStatus(collection)
     : "unavailable";
@@ -658,6 +670,8 @@ function FileCard({
   onToggle: () => void;
 }) {
   const { t } = useT("agents");
+  const { t: tIssues } = useT("issues");
+  const noteCount = fileAnnotationsOf(useRunAnnotations(), collectionId, file.id).length;
   const [forceHuge, setForceHuge] = useState(false);
   const hasBody =
     bodyAllowed &&
@@ -796,6 +810,15 @@ function FileCard({
             />
           ) : null}
         </div>
+        {noteCount > 0 ? (
+          <span
+            data-testid="run-file-diff-note-count"
+            className="pointer-events-none relative z-[1] flex shrink-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-micro text-brand"
+          >
+            <MessageSquare aria-hidden className="size-3" />
+            {tIssues(($) => $.reply.annotations.count, { count: noteCount })}
+          </span>
+        ) : null}
         {file.insertions !== undefined && file.deletions !== undefined ? (
           <span className="pointer-events-none relative z-1 ml-auto flex shrink-0 items-center gap-1.5 pl-2 font-mono text-caption tabular-nums">
             <span className="text-success">+{file.insertions}</span>
@@ -931,7 +954,14 @@ function FileCard({
                     {t(($) => $.transcript.net_redacted)}
                   </p>
                 ) : null}
-                <MountedDiff file={data} mode={mode} />
+                <MountedDiff
+                  file={data}
+                  manifest={file}
+                  annotatable={!huge && !hugeBody}
+                  collectionId={collectionId}
+                  rootLabel={rootLabel}
+                  mode={mode}
+                />
               </>
             )}
           </>
@@ -943,10 +973,20 @@ function FileCard({
 
 function MountedDiff({
   file,
+  manifest,
+  annotatable,
+  collectionId,
+  rootLabel,
   mode,
 }: {
   file: RunFileChangeBody;
+  /** The listed file the body belongs to; its digest anchors notes. */
+  manifest: RunFileChange;
+  collectionId: string | null;
+  rootLabel: string;
   mode: GitHubSplitMode;
+  /** Oversized bodies, even once shown, take no line notes. */
+  annotatable: boolean;
 }) {
   const { t } = useT("agents");
   const collapsed = useMemo(
@@ -958,8 +998,17 @@ function MountedDiff({
   );
   const [expanded, expand] = useExpandedCollapseIds();
   const items = useRenderedDiffItems(collapsed, expanded);
+  const lineSelection = useFileLineAnnotations({
+    enabled: annotatable,
+    file: manifest,
+    collectionId,
+    rootLabel,
+    items,
+    mode,
+  });
   return (
     <GitHubSplitDiff
+      lineSelection={lineSelection}
       items={items}
       mode={mode}
       gutter="tint"

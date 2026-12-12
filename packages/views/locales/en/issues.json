@@ -964,7 +964,24 @@
       "selection_failed": "Could not capture the selection. Select text within one comment or description and try again.",
       "source_label": "Comment by {{name}}",
       "edit": "Edit annotation {{number}}",
-      "note_placeholder": "Add a comment..."
+      "note_placeholder": "Add a comment...",
+      "send_failed": "Couldn't send the reply. Your annotations are kept.",
+      "retry": "Retry",
+      "sent": "Reply sent · {{agent}} picks it up in its next run",
+      "view_reply": "View reply",
+      "side_after": "after",
+      "side_before": "before",
+      "lines_single": "line {{line}} ({{side}})",
+      "lines_range": "lines {{start}}–{{end}} ({{side}})",
+      "line_label_after": "Annotate new line {{line}}",
+      "line_label_before": "Annotate old line {{line}}",
+      "edit_short": "Edit",
+      "remove_short": "Remove",
+      "cancel": "Cancel",
+      "reply_target": "Reply to {{agent}} in “{{thread}}”",
+      "reply_target_issue": "Reply to {{agent}} on this issue",
+      "go_to_reply": "Go to reply",
+      "sending": "Sending..."
     }
   },
   "agent_activity": {

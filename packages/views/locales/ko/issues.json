@@ -935,7 +935,24 @@
       "selection_failed": "선택한 텍스트를 가져오지 못했습니다. 같은 댓글이나 설명 안에서 텍스트를 다시 선택하세요.",
       "source_label": "{{name}}의 댓글",
       "edit": "주석 {{number}} 편집",
-      "note_placeholder": "의견 추가…"
+      "note_placeholder": "의견 추가…",
+      "send_failed": "답글을 보내지 못했습니다. 주석은 유지됩니다.",
+      "retry": "다시 시도",
+      "sent": "답글을 보냈습니다 · {{agent}}이(가) 다음 실행에서 반영합니다",
+      "view_reply": "답글 보기",
+      "side_after": "변경 후",
+      "side_before": "변경 전",
+      "lines_single": "{{line}}번째 줄 ({{side}})",
+      "lines_range": "{{start}}–{{end}}번째 줄 ({{side}})",
+      "line_label_after": "변경 후 {{line}}번째 줄에 주석 달기",
+      "line_label_before": "변경 전 {{line}}번째 줄에 주석 달기",
+      "edit_short": "편집",
+      "remove_short": "삭제",
+      "cancel": "취소",
+      "reply_target": "“{{thread}}”에서 {{agent}}에게 답글",
+      "reply_target_issue": "이 이슈에서 {{agent}}에게 답글",
+      "go_to_reply": "답글로 이동",
+      "sending": "보내는 중…"
     }
   },
   "agent_activity": {

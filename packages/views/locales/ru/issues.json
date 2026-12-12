@@ -1021,7 +1021,24 @@
       "edit": "Изменить аннотацию {{number}}",
       "note_placeholder": "Добавить комментарий…",
       "count_few": "{{count}} аннотации",
-      "count_many": "{{count}} аннотаций"
+      "count_many": "{{count}} аннотаций",
+      "send_failed": "Не удалось отправить ответ. Аннотации сохранены.",
+      "retry": "Повторить",
+      "sent": "Ответ отправлен · {{agent}} учтёт его при следующем запуске",
+      "view_reply": "Открыть ответ",
+      "side_after": "после",
+      "side_before": "до",
+      "lines_single": "строка {{line}} ({{side}})",
+      "lines_range": "строки {{start}}–{{end}} ({{side}})",
+      "line_label_after": "Аннотировать новую строку {{line}}",
+      "line_label_before": "Аннотировать старую строку {{line}}",
+      "edit_short": "Изменить",
+      "remove_short": "Удалить",
+      "cancel": "Отмена",
+      "reply_target": "Ответить {{agent}} в «{{thread}}»",
+      "reply_target_issue": "Ответить {{agent}} в этой задаче",
+      "go_to_reply": "К ответу",
+      "sending": "Отправка…"
     }
   },
   "agent_activity": {

@@ -943,7 +943,24 @@
       "selection_failed": "No se ha podido capturar la selección. Selecciona texto dentro de un comentario o descripción e inténtalo de nuevo.",
       "source_label": "Comentario de {{name}}",
       "edit": "Editar anotación {{number}}",
-      "note_placeholder": "Añadir un comentario…"
+      "note_placeholder": "Añadir un comentario…",
+      "send_failed": "No se pudo enviar la respuesta. Tus anotaciones se conservan.",
+      "retry": "Reintentar",
+      "sent": "Respuesta enviada · {{agent}} la retomará en su próxima ejecución",
+      "view_reply": "Ver respuesta",
+      "side_after": "después",
+      "side_before": "antes",
+      "lines_single": "línea {{line}} ({{side}})",
+      "lines_range": "líneas {{start}}–{{end}} ({{side}})",
+      "line_label_after": "Anotar la línea nueva {{line}}",
+      "line_label_before": "Anotar la línea anterior {{line}}",
+      "edit_short": "Editar",
+      "remove_short": "Quitar",
+      "cancel": "Cancelar",
+      "reply_target": "Responder a {{agent}} en «{{thread}}»",
+      "reply_target_issue": "Responder a {{agent}} en esta incidencia",
+      "go_to_reply": "Ir a la respuesta",
+      "sending": "Enviando…"
     }
   },
   "agent_activity": {

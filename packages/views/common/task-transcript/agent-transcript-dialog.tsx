@@ -115,7 +115,16 @@ import {
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
 import { RunFileDiffView } from "./run-file-diff-view";
-import { fileChangesOptions, fileChangesStatus } from "@multica/core/agents/file-changes";
+import { fileChangeBodyKey, fileChangesOptions, fileChangesStatus } from "@multica/core/agents/file-changes";
+import type { ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
+import {
+  RunAnnotationBar,
+  RunAnnotationsScope,
+  useRunAnnotationTarget,
+  useViewReply,
+} from "./run-diff-annotations";
+import { diffSourceUnchanged } from "./run-file-line-annotations";
+import { composerFocusFor, replyFocusFor } from "../../issues/components/composer-focus";
 import { ContextReceiptButton } from "./context-receipt";
 import {
   base64ByteLength,
@@ -487,6 +496,44 @@ export function AgentTranscriptDialog({
     }
   }
   const [agentInfo, setAgentInfo] = useState<Agent | null>(null);
+  // Notes on changed lines join the reply draft of the run's thread. No
+  // target — a run with no issue, a viewer who cannot comment, hidden or
+  // cleared file changes — means no line affordance at all.
+  const displayAgentName = agentName || agentInfo?.name || "";
+  const annotationTarget = useRunAnnotationTarget(
+    task,
+    displayAgentName,
+    open && !purge && firstChangesPage !== undefined && !firstChangesPage.detailsHidden &&
+      firstChangesPage.reason !== "log_cleared",
+  );
+  const closeForIssue = useCallback(() => {
+    setFilesOpen(false);
+    onOpenChange(false);
+  }, [onOpenChange]);
+  const viewReply = useViewReply(task.issue_id, closeForIssue);
+  const annotationSourceChanged = (annotation: ReplyAnnotation) => {
+    const anchor = annotation.diff;
+    if (!anchor) return false;
+    const collectionId = firstChangesPage?.collectionId ?? null;
+    const file = fileChangesQuery.data?.pages
+      .flatMap((page) => page.files)
+      .find((candidate) => candidate.id === anchor.fileId);
+    if (!diffSourceUnchanged(annotation, file, collectionId)) return true;
+    return queryClient.getQueryState(fileChangeBodyKey(wsId, task.id, collectionId, anchor.fileId))?.status === "error";
+  };
+  const goToReply = () => {
+    if (!annotationTarget) return;
+    const { draftKey, issueId, replyCommentId } = annotationTarget;
+    const focus = replyFocusFor(draftKey) ?? (draftKey.startsWith("new:") ? composerFocusFor(issueId) : null);
+    if (!focus && replyCommentId && viewReply) {
+      // The thread's reply box is not mounted (scrolled away, or another
+      // page): open the thread on the issue instead.
+      viewReply(replyCommentId);
+      return;
+    }
+    closeForIssue();
+    if (focus) setTimeout(focus, 0);
+  };
   const [runtimeInfo, setRuntimeInfo] = useState<AgentRuntime | null>(null);
   const workdirCopyTarget = useMemo(
     () => resolveWorkdirCopyTarget([task]),
@@ -1527,6 +1574,12 @@ export function AgentTranscriptDialog({
 
         {/* ── Steps, and the inspector when one is selected ───────────── */}
         {filesOpen ? (
+          <RunAnnotationsScope
+            target={annotationTarget}
+            multiRoot={(firstChangesPage?.roots.length ?? 0) > 1}
+            onViewReply={viewReply}
+          >
+          {(annotationsValue) => (<>
           <RunFileDiffView
             taskId={task.id}
             agentName={agentName || agentInfo?.name || ""}
@@ -1537,6 +1590,16 @@ export function AgentTranscriptDialog({
               fileChipRef.current?.focus();
             }}
           />
+          {annotationsValue ? (
+            <RunAnnotationBar
+              value={annotationsValue}
+              narrow={isMobile}
+              sourceChanged={annotationSourceChanged}
+              onGoToReply={goToReply}
+            />
+          ) : null}
+          </>)}
+          </RunAnnotationsScope>
         ) : (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">

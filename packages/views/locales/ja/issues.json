@@ -935,7 +935,24 @@
       "selection_failed": "選択範囲を取得できませんでした。同じコメントまたは説明の中で文字を選び直してください。",
       "source_label": "{{name}} のコメント",
       "edit": "注釈 {{number}} を編集",
-      "note_placeholder": "コメントを追加…"
+      "note_placeholder": "コメントを追加…",
+      "send_failed": "返信を送信できませんでした。注釈は保持されています。",
+      "retry": "再試行",
+      "sent": "返信を送信しました · {{agent}} は次の実行で対応します",
+      "view_reply": "返信を表示",
+      "side_after": "変更後",
+      "side_before": "変更前",
+      "lines_single": "{{line}} 行目（{{side}}）",
+      "lines_range": "{{start}}–{{end}} 行目（{{side}}）",
+      "line_label_after": "変更後の {{line}} 行目に注釈を付ける",
+      "line_label_before": "変更前の {{line}} 行目に注釈を付ける",
+      "edit_short": "編集",
+      "remove_short": "削除",
+      "cancel": "キャンセル",
+      "reply_target": "「{{thread}}」で {{agent}} に返信",
+      "reply_target_issue": "この課題で {{agent}} に返信",
+      "go_to_reply": "返信へ移動",
+      "sending": "送信中…"
     }
   },
   "agent_activity": {

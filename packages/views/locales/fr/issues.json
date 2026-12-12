@@ -964,7 +964,24 @@
       "selection_failed": "Impossible de capturer la sélection. Sélectionnez du texte dans un seul commentaire ou une seule description, puis réessayez.",
       "source_label": "Commentaire de {{name}}",
       "edit": "Modifier l'annotation {{number}}",
-      "note_placeholder": "Ajouter un commentaire…"
+      "note_placeholder": "Ajouter un commentaire…",
+      "send_failed": "Impossible d'envoyer la réponse. Vos annotations sont conservées.",
+      "retry": "Réessayer",
+      "sent": "Réponse envoyée · {{agent}} la prendra en compte à sa prochaine exécution",
+      "view_reply": "Voir la réponse",
+      "side_after": "après",
+      "side_before": "avant",
+      "lines_single": "ligne {{line}} ({{side}})",
+      "lines_range": "lignes {{start}}–{{end}} ({{side}})",
+      "line_label_after": "Annoter la nouvelle ligne {{line}}",
+      "line_label_before": "Annoter l'ancienne ligne {{line}}",
+      "edit_short": "Modifier",
+      "remove_short": "Retirer",
+      "cancel": "Annuler",
+      "reply_target": "Répondre à {{agent}} dans « {{thread}} »",
+      "reply_target_issue": "Répondre à {{agent}} sur ce ticket",
+      "go_to_reply": "Aller à la réponse",
+      "sending": "Envoi…"
     }
   },
   "agent_activity": {
