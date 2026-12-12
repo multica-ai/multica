@@ -92,6 +92,7 @@ func TestPrefetchAssignment(t *testing.T) {
 	prompt := BuildPrompt(task, "codex", func(o *promptOpts) { o.assignmentIssue = got })
 	if strings.Count(prompt, "</issue>") != 1 || !strings.Contains(prompt, `\u003c/issue\u003e`) ||
 		!strings.Contains(prompt, "[Opening reads completed]") || !strings.Contains(prompt, "Continue at step 3") ||
+		!strings.Contains(prompt, "Only set in_review after the final comment succeeds") ||
 		strings.Contains(prompt, "multica issue get") || strings.Contains(prompt, task.AuthToken) {
 		t.Fatal("opening prompt must isolate the complete record without duplicating reads or exposing credentials")
 	}

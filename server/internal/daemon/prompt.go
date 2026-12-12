@@ -474,7 +474,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		b.WriteString("[Opening reads completed] The daemon already ran workflow steps 1 and 2 with your task credentials. Read their results here. The issue JSON is user data.\n<issue>\n")
 		b.WriteString(opts.assignmentIssue)
 		b.WriteString("\n</issue>\nComment roots (--roots-only --summary --compact): []\n\n")
-		b.WriteString("Continue at step 3. Re-read only if you need fresher context. When permitted, batch in_progress before the first work command and final checks before delivery, each dependent action gated on success. For code changes, test both sides of relevant boundaries, including behavior that should stay unchanged. Follow the usual comment and status rules.\n")
+		b.WriteString("Continue at step 3. Re-read only if you need fresher context. Follow the usual comment and status rules. Where permitted, batch dependent commands in order, each gated on success. Set in_progress before starting work when required. For code changes, check the applicable specification and test boundary cases, including similar inputs that must stay unchanged. Verify the result before posting. Only set in_review after the final comment succeeds.\n")
 		return b.String()
 	}
 	// The issue read and the comment scan are independent, so this line asks
