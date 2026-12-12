@@ -3694,7 +3694,7 @@ describe("IssueDetail (shared)", () => {
         expect(document.getElementById("comment-comment-2")).not.toBeNull();
         expect(contentEditorMounts.count).toBe(0);
         expect(await screen.findByDisplayValue("Add JWT auth to the backend")).toBeInTheDocument();
-        expect(contentEditorMounts.count).toBe(1);
+        await waitFor(() => expect(contentEditorMounts.count).toBe(1));
       } finally {
         vi.unstubAllGlobals();
       }
