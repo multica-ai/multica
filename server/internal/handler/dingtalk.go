@@ -130,12 +130,14 @@ func (h *Handler) dingtalkAgentVisibility(
 //   - configured: at-rest encryption key is set (DingTalkInstall != nil).
 //   - install_supported: kept for the management UI; true whenever configured,
 //     since a BYO install needs only the at-rest key.
+//   - scan_install_supported: lets newer clients offer QR setup alongside BYO.
 func (h *Handler) ListDingTalkInstallations(w http.ResponseWriter, r *http.Request) {
 	if h.DingTalkInstall == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"installations":     []DingTalkInstallationResponse{},
-			"configured":        false,
-			"install_supported": false,
+			"installations":          []DingTalkInstallationResponse{},
+			"configured":             false,
+			"install_supported":      false,
+			"scan_install_supported": false,
 		})
 		return
 	}
@@ -200,9 +202,10 @@ func (h *Handler) ListDingTalkInstallations(w http.ResponseWriter, r *http.Reque
 		out = append(out, response)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"installations":     out,
-		"configured":        true,
-		"install_supported": true,
+		"installations":          out,
+		"configured":             true,
+		"install_supported":      true,
+		"scan_install_supported": h.DingTalkScan != nil,
 	})
 }
 
@@ -573,37 +576,7 @@ func (h *Handler) RegisterDingTalkBYO(w http.ResponseWriter, r *http.Request) {
 		writeFeatureDisabled(w, "dingtalk_not_configured", "dingtalk integration not enabled")
 		return
 	}
-	userID, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-	wsUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace id")
-	if !ok {
-		return
-	}
-	agentIDStr := strings.TrimSpace(r.URL.Query().Get("agent_id"))
-	if agentIDStr == "" {
-		writeError(w, http.StatusBadRequest, "agent_id is required")
-		return
-	}
-	agentUUID, ok := parseUUIDOrBadRequest(w, agentIDStr, "agent_id")
-	if !ok {
-		return
-	}
-	// Resolve and authorize the target agent at the boundary so a wrong agent_id
-	// is a clear 404 and an unrelated member cannot connect a bot to it.
-	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
-		ID:          agentUUID,
-		WorkspaceID: wsUUID,
-	})
-	if err != nil {
-		writeError(w, http.StatusNotFound, "agent not found in this workspace")
-		return
-	}
-	if !h.canManageAgent(w, r, agent) {
-		return
-	}
-	initiatorUUID, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	target, ok := h.authorizeDingTalkInstallTarget(w, r)
 	if !ok {
 		return
 	}
@@ -613,9 +586,9 @@ func (h *Handler) RegisterDingTalkBYO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, err := h.DingTalkInstall.RegisterBYO(r.Context(), dingtalk.RegisterBYOParams{
-		WorkspaceID: wsUUID,
-		AgentID:     agentUUID,
-		InitiatorID: initiatorUUID,
+		WorkspaceID: target.WorkspaceID,
+		AgentID:     target.AgentID,
+		InitiatorID: target.InitiatorID,
 		AppKey:      body.ClientID,
 		AppSecret:   body.ClientSecret,
 	})
@@ -644,7 +617,7 @@ func (h *Handler) RegisterDingTalkBYO(w http.ResponseWriter, r *http.Request) {
 	// Broadcast so every open client (Settings, Agent Integrations, other tabs)
 	// invalidates its installations query and shows the new bot — matching the
 	// revoke event and Slack's install semantics.
-	h.publishDingTalkInstallationCreated(row, userID)
+	h.publishDingTalkInstallationCreated(row, uuidToString(target.InitiatorID))
 	writeJSON(w, http.StatusOK, dingtalkInstallationToResponse(row))
 }
 

@@ -1435,7 +1435,14 @@
     "byo_appkey_label": "AppKey (client id)",
     "byo_appsecret_label": "AppSecret (client secret)",
     "group_mentions_few": "{{count}} упоминания",
-    "group_mentions_many": "{{count}} упоминаний"
+    "group_mentions_many": "{{count}} упоминаний",
+    "scan_option_title": "Сканировать QR-код",
+    "scan_manual_option": "Ввести данные приложения",
+    "scan_instructions": "Отсканируйте QR-код в приложении DingTalk и подтвердите доступ для бота.",
+    "scan_expired": "Срок действия QR-кода истёк.",
+    "scan_failed": "Не удалось подтвердить доступ в DingTalk. Получите новый код или введите данные приложения.",
+    "scan_conflict": "Этот бот или агент уже подключён к DingTalk.",
+    "scan_retry": "Получить новый код"
   },
   "wecom": {
     "section_title": "WeCom",

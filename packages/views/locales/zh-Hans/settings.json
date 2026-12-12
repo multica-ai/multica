@@ -1402,7 +1402,14 @@
     "toast_disconnect_failed": "断开失败",
     "byo_dialog_title": "连接钉钉机器人",
     "byo_appkey_label": "AppKey（client id）",
-    "byo_appsecret_label": "AppSecret（client secret）"
+    "byo_appsecret_label": "AppSecret（client secret）",
+    "scan_option_title": "扫码连接",
+    "scan_manual_option": "输入应用凭据",
+    "scan_instructions": "用钉钉 App 扫码，并按提示授权机器人。",
+    "scan_expired": "二维码已过期。",
+    "scan_failed": "钉钉授权失败。请获取新二维码，或输入应用凭据。",
+    "scan_conflict": "该机器人或智能体已经有钉钉连接。",
+    "scan_retry": "重新获取二维码"
   },
   "wecom": {
     "section_title": "企业微信",

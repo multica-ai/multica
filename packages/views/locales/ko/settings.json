@@ -1770,7 +1770,14 @@
     "toast_disconnect_failed": "연결 해제에 실패했어요",
     "byo_dialog_title": "DingTalk 봇 연결",
     "byo_appkey_label": "AppKey(client id)",
-    "byo_appsecret_label": "AppSecret(client secret)"
+    "byo_appsecret_label": "AppSecret(client secret)",
+    "scan_option_title": "QR 코드 스캔",
+    "scan_manual_option": "앱 자격 증명 입력",
+    "scan_instructions": "DingTalk 앱으로 QR 코드를 스캔하고 로봇을 승인하세요.",
+    "scan_expired": "QR 코드가 만료되었습니다.",
+    "scan_failed": "DingTalk 승인에 실패했습니다. 새 코드를 받거나 앱 자격 증명을 입력하세요.",
+    "scan_conflict": "이 로봇 또는 에이전트는 이미 DingTalk에 연결되어 있습니다.",
+    "scan_retry": "새 코드 받기"
   },
   "wecom": {
     "section_title": "WeCom",

@@ -1402,7 +1402,14 @@
     "toast_disconnect_failed": "切断に失敗しました",
     "byo_dialog_title": "DingTalk ボットを接続",
     "byo_appkey_label": "AppKey（client id）",
-    "byo_appsecret_label": "AppSecret（client secret）"
+    "byo_appsecret_label": "AppSecret（client secret）",
+    "scan_option_title": "QR コードをスキャン",
+    "scan_manual_option": "アプリ認証情報を入力",
+    "scan_instructions": "DingTalk アプリで QR コードをスキャンし、ロボットを認証します。",
+    "scan_expired": "QR コードの有効期限が切れました。",
+    "scan_failed": "DingTalk の認証に失敗しました。新しいコードを取得するか、アプリ認証情報を入力してください。",
+    "scan_conflict": "このロボットまたはエージェントはすでに DingTalk に接続されています。",
+    "scan_retry": "新しいコードを取得"
   },
   "wecom": {
     "section_title": "WeCom",

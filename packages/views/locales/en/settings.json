@@ -1413,7 +1413,14 @@
     "toast_disconnect_failed": "Disconnect failed",
     "byo_dialog_title": "Connect a DingTalk bot",
     "byo_appkey_label": "AppKey (Client ID)",
-    "byo_appsecret_label": "AppSecret (Client Secret)"
+    "byo_appsecret_label": "AppSecret (Client Secret)",
+    "scan_option_title": "Scan QR code",
+    "scan_manual_option": "Enter app credentials",
+    "scan_instructions": "Scan with the DingTalk app and authorize the robot.",
+    "scan_expired": "This QR code has expired.",
+    "scan_failed": "DingTalk authorization failed. Try a new code or enter app credentials.",
+    "scan_conflict": "This robot or agent already has a DingTalk connection.",
+    "scan_retry": "Get a new code"
   },
   "wecom": {
     "section_title": "WeCom",

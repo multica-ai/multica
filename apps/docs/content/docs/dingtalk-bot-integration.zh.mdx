@@ -16,6 +16,12 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 智能体所有者或工作区 owner/admin 可以把智能体接入钉钉。一个智能体对应一个钉钉 Bot。
 
+### 扫码连接 [#scan-qr-code]
+
+打开 **智能体 → 消息渠道 → 添加消息渠道 → 钉钉**，选择 **扫码连接**。用钉钉 App 扫码，然后按提示授权机器人。确认后 Multica 会把机器人接入当前智能体。二维码过期后，点击 **重新获取二维码**。
+
+如果你已在钉钉开发者后台配置 Stream 模式机器人，选择 **输入应用凭据**，按下方步骤连接。
+
 <Steps>
 <Step>
 
@@ -48,14 +54,11 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 3. 填入 **AppKey** 和 **AppSecret** 后提交。
 
 </Step>
-<Step>
+</Steps>
 
 ### 关联钉钉账号与 Multica 平台账号 [#5-关联钉钉账号与-multica-平台账号]
 
 在钉钉上跟 Bot 私聊，或者在群里 @ Bot，触发一次关联请求。Bot 会在私聊里发来一个链接（有效期约 15 分钟），点击后看到连接成功的提示即完成关联。
-
-</Step>
-</Steps>
 
 ## 在钉钉中交代工作 [#在钉钉中给智能体交代工作]
 

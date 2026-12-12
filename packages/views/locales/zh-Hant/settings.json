@@ -1402,7 +1402,14 @@
     "toast_disconnect_failed": "斷開失敗",
     "byo_dialog_title": "連線釘釘機器人",
     "byo_appkey_label": "AppKey（client id）",
-    "byo_appsecret_label": "AppSecret（client secret）"
+    "byo_appsecret_label": "AppSecret（client secret）",
+    "scan_option_title": "掃碼連線",
+    "scan_manual_option": "輸入應用程式憑證",
+    "scan_instructions": "用釘釘 App 掃描 QR 碼，並依照提示授權機器人。",
+    "scan_expired": "QR 碼已過期。",
+    "scan_failed": "釘釘授權失敗。請取得新的 QR 碼，或輸入應用程式憑證。",
+    "scan_conflict": "這個機器人或 AI 代理已有釘釘連線。",
+    "scan_retry": "重新取得 QR 碼"
   },
   "wecom": {
     "section_title": "企業微信",

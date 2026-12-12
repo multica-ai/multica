@@ -383,9 +383,10 @@ type Handler struct {
 	// "link your Slack account" prompt (MUL-3666). Nil unless Slack is
 	// configured (MULTICA_SLACK_SECRET_KEY set).
 	SlackBindingTokens *slack.BindingTokenService
-	// DingTalkInstall owns the bring-your-own-app DingTalk lifecycle. It is nil
+	// DingTalkInstall owns the DingTalk robot installation lifecycle. It is nil
 	// unless MULTICA_DINGTALK_SECRET_KEY is configured.
 	DingTalkInstall *dingtalk.InstallService
+	DingTalkScan    *dingtalk.ScanService
 	// DingTalkBindingTokens mints and redeems the single-use account-link tokens.
 	DingTalkBindingTokens *dingtalk.BindingTokenService
 	// SlackHistory backs the agent-facing `multica chat history` command: it
