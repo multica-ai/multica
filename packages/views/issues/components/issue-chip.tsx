@@ -1,11 +1,11 @@
 "use client";
 
-import { ApiError } from "@multica/core/api";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { issueListOptions, issueDetailOptions } from "@multica/core/issues/queries";
+import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { issueKeys, issueListOptions, issueSummaryOptions } from "@multica/core/issues/queries";
+import type { Issue } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { StatusIcon } from "./status-icon";
 
@@ -52,25 +52,61 @@ export interface IssueChipProps {
 const BASE_CLASS =
   "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1.5 rounded-md border mx-0.5 px-2 py-0.5 text-caption";
 
-/** The issue a chip shows, from the issue list cache or, past its first page,
- *  the issue's own query. Undefined until it loads, or when it is gone. */
+/** Observe a cached detail query's immutable state without mounting a
+ *  QueryObserver (which would pin it from GC and force `isStale: false` under
+ *  `enabled: false` in TanStack Query v5). */
+function useCachedIssueDetailState(wsId: string, issueId: string) {
+  const queryClient = useQueryClient();
+  const detailHash = useMemo(
+    () => hashKey(issueKeys.detail(wsId, issueId)),
+    [wsId, issueId],
+  );
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      queryClient.getQueryCache().subscribe((event) => {
+        if (event.query.queryHash === detailHash) {
+          onStoreChange();
+        }
+      }),
+    [queryClient, detailHash],
+  );
+  const getSnapshot = useCallback(
+    () => queryClient.getQueryCache().get<Issue>(detailHash)?.state,
+    [queryClient, detailHash],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** The issue a chip shows, from the issue list cache, a fresh detail cache
+ *  entry, or the batched lightweight summary query. Undefined until it loads,
+ *  or when it is gone. */
 export function useChipIssue(issueId: string) {
   const wsId = useWorkspaceId();
   const { data: issues = [] } = useQuery(issueListOptions(wsId));
   const listIssue = issues.find((i) => i.id === issueId);
 
-  // Fallback fetch for issues outside the list's first page (the first
-  // ISSUE_PAGE_SIZE issues across all categories).
-  const { data: detailIssue } = useQuery({
-    ...issueDetailOptions(wsId, issueId),
-    enabled: !listIssue,
-    // Recover transient failures on focus without repeatedly fetching missing
-    // issues. Hydrated queries stay fresh until invalidated (staleTime: Infinity).
-    refetchOnWindowFocus: (query) =>
-      !(query.state.error instanceof ApiError && query.state.error.status === 404),
+  // Reuse an already-hydrated, non-invalidated detail cache entry without
+  // triggering a detail request. Once invalidated (e.g. WS reconnect), fall
+  // through to the batched summary query so the chip refreshes instead of
+  // pinning stale data.
+  const detailState = useCachedIssueDetailState(wsId, issueId);
+  const detailIssue = detailState?.data;
+  const freshDetailIssue =
+    detailIssue && !detailState.isInvalidated ? detailIssue : undefined;
+
+  // Fallback batched summary fetch for issues outside the list's first page.
+  // Missing items resolve to `null` (success state), so `refetchOnWindowFocus`
+  // only retries transient failures without refetching hydrated or missing chips.
+  const { data: summaryIssue } = useQuery({
+    ...issueSummaryOptions(wsId, issueId),
+    enabled: !listIssue && !freshDetailIssue,
+    refetchOnWindowFocus: true,
   });
 
-  return listIssue ?? detailIssue;
+  if (listIssue) return listIssue;
+  if (freshDetailIssue) return freshDetailIssue;
+  if (summaryIssue !== undefined) return summaryIssue ?? undefined;
+  return detailIssue;
 }
 
 export function IssueChip({

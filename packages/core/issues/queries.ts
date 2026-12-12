@@ -4,9 +4,10 @@ import {
   queryOptions,
   type QueryClient,
 } from "@tanstack/react-query";
-import { api, ApiError } from "../api";
+import { api } from "../api";
 import type {
   Issue,
+  IssueSummary,
   IssueAssigneeType,
   IssueStatusCategory,
   IssueTableFacetsRequest,
@@ -21,6 +22,10 @@ import type {
 import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
 import { issueColumnCategory } from "./status-category";
+import {
+  batchFetchIssueSummaryById,
+  batchFetchIssueSummaryByIdentifier,
+} from "./summary-batcher";
 
 export function issueTasksOptions(issueId: string, includeDescendants = false, view: "timeline" | "history" = "timeline") {
   const key = includeDescendants ? issueKeys.subtreeTasks(issueId) : issueKeys.tasks(issueId);
@@ -129,9 +134,17 @@ export const issueKeys = {
     [...issueKeys.sidebarAll(wsId), source, request, limit] as const,
   detail: (wsId: string, id: string) =>
     [...issueKeys.all(wsId), "detail", id] as const,
-  /** Resolve a bare issue identifier (e.g. "MUL-123") to an issue. */
+  /** Prefix for every per-issue lightweight summary query in a workspace. */
+  summaryAll: (wsId: string) =>
+    [...issueKeys.all(wsId), "summary"] as const,
+  summary: (wsId: string, id: string) =>
+    [...issueKeys.summaryAll(wsId), id] as const,
+  /** Prefix for every identifier lookup query in a workspace. */
+  identifierAll: (wsId: string) =>
+    [...issueKeys.all(wsId), "identifier"] as const,
+  /** Resolve a bare issue identifier (e.g. "MUL-123") to an issue summary. */
   identifier: (wsId: string, identifier: string) =>
-    [...issueKeys.all(wsId), "identifier", identifier] as const,
+    [...issueKeys.identifierAll(wsId), identifier] as const,
   /** Prefix for every per-issue duplicate-relation query in a workspace. */
   duplicatesAll: (wsId: string) =>
     [...issueKeys.all(wsId), "duplicates"] as const,
@@ -491,41 +504,39 @@ export function issueDetailOptions(wsId: string, id: string) {
   });
 }
 
+export function issueSummaryOptions(wsId: string, id: string) {
+  return queryOptions({
+    queryKey: issueKeys.summary(wsId, id),
+    queryFn: () => batchFetchIssueSummaryById(wsId, id),
+  });
+}
+
 /**
- * Resolve a bare issue identifier ("MUL-123") to its issue, or `null`.
+ * Resolve a bare issue identifier ("MUL-123") to its issue summary, or `null`.
  *
- * Backs the Linear-style autolink. This is an EXACT lookup, so it goes to
- * `GET /api/issues/{identifier}` — the server parses `PREFIX-NUMBER`, checks
- * the prefix against the workspace's own `issue_prefix`, and reads the issue
- * through the unique `(workspace_id, number)` index. A non-existent or
- * wrong-prefix identifier 404s, which maps to `null` here and renders as
- * plain text — the same contract the previous implementation had.
- *
- * It deliberately does NOT use `/api/issues/search`: that endpoint runs the
- * workspace-wide full-text query (title/description/comment `LIKE`, ranking,
- * and snippet subqueries) which is orders of magnitude more expensive than a
- * point read, and autolink resolution was the dominant caller of it
- * (MUL-6268).
- *
- * Server state → TanStack Query; the key includes `wsId` and the identifier,
- * so identical identifiers across the app share one request. Caller gates
- * `enabled` (identifier shape + workspace prefix).
+ * Backs the Linear-style autolink. Batches concurrent lookups within the same
+ * workspace through `POST /api/issues/summaries` (with 60s single-GET fallback
+ * during rolling deploys) and pre-warms `issueKeys.summary(wsId, summary.id)`
+ * so the rendered `<IssueChip>` hits cache with zero follow-up requests.
  */
 export function issueIdentifierOptions(wsId: string, identifier: string) {
   return queryOptions({
     queryKey: issueKeys.identifier(wsId, identifier),
-    // Keep this small, cacheable lookup alive when the last mention unmounts.
-    // A remount can then share its request instead of aborting and restarting it.
-    queryFn: async () => {
-      try {
-        return await api.getIssue(identifier);
-      } catch (err) {
-        // Unknown identifier / wrong workspace prefix → render as plain text.
-        // Any other failure (401/5xx) must keep propagating so the query
-        // can retry instead of being cached as "no such issue".
-        if (err instanceof ApiError && err.status === 404) return null;
-        throw err;
+    queryFn: async ({ client }) => {
+      const summary = await batchFetchIssueSummaryByIdentifier(wsId, identifier);
+      if (summary) {
+        client.setQueryData<IssueSummary>(issueKeys.summary(wsId, summary.id), (prev) => {
+          if (
+            prev?.revision !== undefined &&
+            summary.revision !== undefined &&
+            summary.revision < prev.revision
+          ) {
+            return prev;
+          }
+          return summary;
+        });
       }
+      return summary;
     },
     // Identifier→issue mapping is effectively immutable; avoid refetch churn
     // when the same key renders across many comments/messages.

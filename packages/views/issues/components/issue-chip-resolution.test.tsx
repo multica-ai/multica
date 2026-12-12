@@ -9,7 +9,7 @@ import { IssueChip } from "./issue-chip";
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
-  api: { getIssue: vi.fn() },
+  api: { getIssue: vi.fn(), getIssueSummaries: vi.fn() },
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -46,6 +46,7 @@ describe("IssueChip detail fallback on window focus", () => {
       { byStatus: { unstarted: { issues: [], total: 0 } } },
     );
     vi.mocked(api.getIssue).mockReset();
+    vi.mocked(api.getIssueSummaries).mockReset();
     focusManager.setFocused(true);
   });
 
@@ -68,19 +69,19 @@ describe("IssueChip detail fallback on window focus", () => {
     act(() => focusManager.setFocused(true));
   }
 
-  it("recovers an exhausted detail fetch when the window regains focus", async () => {
-    vi.mocked(api.getIssue).mockRejectedValue(
+  it("recovers an exhausted summary fetch when the window regains focus", async () => {
+    vi.mocked(api.getIssueSummaries).mockRejectedValue(
       new ApiError("Unavailable", 503, "Unavailable"),
     );
     renderChip();
     await waitFor(() => {
       expect(
-        queryClient.getQueryState(issueKeys.detail(issue.workspace_id, issue.id))?.status,
+        queryClient.getQueryState(issueKeys.summary(issue.workspace_id, issue.id))?.status,
       ).toBe("error");
     });
     expect(screen.queryByText(issue.title)).not.toBeInTheDocument();
 
-    vi.mocked(api.getIssue).mockResolvedValue(issue);
+    vi.mocked(api.getIssueSummaries).mockResolvedValue({ summaries: [issue] });
     blurAndRefocus();
 
     await screen.findByText(issue.title);
@@ -88,23 +89,21 @@ describe("IssueChip detail fallback on window focus", () => {
   });
 
   it("does not refetch a missing issue on repeated focus", async () => {
-    vi.mocked(api.getIssue).mockRejectedValue(
-      new ApiError("Not found", 404, "NotFound"),
-    );
+    vi.mocked(api.getIssueSummaries).mockResolvedValue({ summaries: [] });
     renderChip();
     await waitFor(() => {
       expect(
-        queryClient.getQueryState(issueKeys.detail(issue.workspace_id, issue.id))?.status,
-      ).toBe("error");
+        queryClient.getQueryState(issueKeys.summary(issue.workspace_id, issue.id))?.status,
+      ).toBe("success");
     });
-    expect(api.getIssue).toHaveBeenCalledTimes(2);
+    expect(api.getIssueSummaries).toHaveBeenCalledTimes(1);
 
     for (let i = 0; i < 2; i++) {
       blurAndRefocus();
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 60));
       });
-      expect(api.getIssue).toHaveBeenCalledTimes(2);
+      expect(api.getIssueSummaries).toHaveBeenCalledTimes(1);
     }
 
     expect(screen.getByText(issue.identifier)).toBeInTheDocument();
@@ -113,15 +112,15 @@ describe("IssueChip detail fallback on window focus", () => {
   });
 
   it("does not refetch an already hydrated chip on focus", async () => {
-    vi.mocked(api.getIssue).mockResolvedValue(issue);
+    vi.mocked(api.getIssueSummaries).mockResolvedValue({ summaries: [issue] });
     renderChip();
     await screen.findByText(issue.title);
 
     blurAndRefocus();
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 60));
     });
 
-    expect(api.getIssue).toHaveBeenCalledTimes(1);
+    expect(api.getIssueSummaries).toHaveBeenCalledTimes(1);
   });
 });

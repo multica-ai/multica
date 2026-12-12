@@ -24,6 +24,7 @@ var guestRoutes = compileGuestRoutes([]string{
 	// Reading issues in the guest's projects.
 	"GET /api/issues",
 	"POST /api/issues/query",
+	"POST /api/issues/summaries",
 	"POST /api/issues/table/groups",
 	"POST /api/issues/table/rows",
 	"POST /api/issues/table/facets",

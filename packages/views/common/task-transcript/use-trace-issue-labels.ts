@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueSummaryOptions } from "@multica/core/issues/queries";
 import type { TraceEvent } from "./trace-event-presenter";
 import { collectTraceIssueIds, replaceTraceIssueIds } from "./trace-issue-labels";
 
@@ -10,7 +10,7 @@ export function useTraceIssueLabels(wsId: string, issueId: string, events: reado
   const ids = useMemo(() => collectTraceIssueIds(issueId, events), [issueId, events]);
   const issues = useQueries({
     queries: ids.map((id) => ({
-      ...issueDetailOptions(wsId, id),
+      ...issueSummaryOptions(wsId, id),
       enabled: enabled && !!wsId,
       staleTime: 60_000,
       retry: false,

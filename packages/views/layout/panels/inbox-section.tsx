@@ -35,7 +35,7 @@ import {
 import { deduplicateInboxItems, useInboxUnreadCount } from "@multica/core/inbox/queries";
 import { inboxRowTime, inboxSnoozeReturnedAt } from "@multica/core/inbox/snooze";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueSummaryOptions } from "@multica/core/issues/queries";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
@@ -1412,7 +1412,7 @@ function SnoozedSectionRow({
   const locale = useLocale();
   const p = useWorkspacePaths();
   // The list carries the title and status; only an older server's leaves the row to fetch the issue.
-  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, entry.issue_id), enabled: !entry.issue_title });
+  const { data: issue } = useQuery({ ...issueSummaryOptions(wsId, entry.issue_id), enabled: !entry.issue_title });
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const backAt = formatSnoozeTime(new Date(entry.snoozed_until), new Date(), locale);
   const title = issue?.title ?? entry.issue_title ?? entry.issue_identifier ?? "";
@@ -1724,7 +1724,11 @@ function InboxRowCard({
   const timeAgo = useTimeAgo();
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(item.workspace_id);
   const statusLabelOf = useStatusLabel(item.workspace_id);
-  const { data: issue } = useQuery({ ...issueDetailOptions(item.workspace_id, item.issue_id ?? ""), enabled: !!item.issue_id });
+  const { data: issue } = useQuery({
+    ...issueSummaryOptions(item.workspace_id, item.issue_id ?? ""),
+    enabled: !!item.issue_id && item.issue_identifier === undefined,
+  });
+  const issueIdentifier = item.issue_identifier ?? issue?.identifier;
   const unread = item.read !== true;
   // A comment gets its own block, so the line above names only the kind.
   const comment = item.type === "new_comment" && item.body ? item.body : null;
@@ -1757,7 +1761,7 @@ function InboxRowCard({
             className="size-3.5 shrink-0"
           />
           <span className="truncate">
-            {issue?.identifier ? `${issue.identifier} · ` : ""}
+            {issueIdentifier ? `${issueIdentifier} · ` : ""}
             {statusLabelOf(status)}
           </span>
         </div>

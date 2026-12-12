@@ -13,7 +13,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueSummaryOptions } from "@multica/core/issues/queries";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
@@ -118,7 +118,7 @@ function AgentAvatar({ agent, detail }: { agent: Agent; detail: AgentPresenceDet
 /** "MUL-8317 Redesign the sidebar" for the issue the agent is running, if any. */
 function useRunningIssue(wsId: string, task: AgentTask | undefined) {
   const issueId = task?.issue_id ?? "";
-  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, issueId), enabled: !!issueId });
+  const { data: issue } = useQuery({ ...issueSummaryOptions(wsId, issueId), enabled: !!issueId });
   return issue ?? null;
 }
 

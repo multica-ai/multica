@@ -33,7 +33,7 @@ import {
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueSummaryOptions } from "@multica/core/issues/queries";
 import { AppLink } from "../../../navigation";
 import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
 import { VirtuosoSeed } from "../../../common/virtuoso-seed";
@@ -507,7 +507,7 @@ function useTaskRowModel(task: AgentTask) {
   const hasIssue = task.issue_id !== "";
   const wsId = useWorkspaceId();
   const { data: issue } = useQuery({
-    ...issueDetailOptions(wsId, task.issue_id),
+    ...issueSummaryOptions(wsId, task.issue_id),
     enabled: hasIssue,
   });
   const isTerminalStatus =

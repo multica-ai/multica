@@ -16,6 +16,7 @@ import type {
   ListIssuesResponse,
 } from "../types";
 import { findIssueLocation, removeIssueFromBuckets } from "./cache-helpers";
+import { removeIssueSummaryProjections } from "./projection-sync";
 import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import { issueKeys } from "./queries";
 import { useRecentIssuesStore } from "./stores/recent-issues-store";
@@ -193,6 +194,7 @@ export function cleanupDeletedIssueCaches(
   invalidateDeletedIssueParentCaches(qc, wsId, metadata);
 
   qc.removeQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+  removeIssueSummaryProjections(qc, wsId, issueId);
   qc.removeQueries({ queryKey: issueKeys.timeline(issueId) });
   qc.removeQueries({ queryKey: issueKeys.subscribers(issueId) });
   qc.removeQueries({ queryKey: issueKeys.usage(issueId) });

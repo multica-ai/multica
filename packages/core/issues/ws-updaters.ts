@@ -245,11 +245,12 @@ function freshestCachedIssueRevision(
   issueId: string,
 ): number | undefined {
   let freshest = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId))?.revision;
-  const consider = (issue: Issue | undefined) => {
+  const consider = (issue: Pick<Issue, "revision"> | null | undefined) => {
     if (issue?.revision !== undefined && (freshest === undefined || issue.revision > freshest)) {
       freshest = issue.revision;
     }
   };
+  consider(qc.getQueryData<Pick<Issue, "revision"> | null>(issueKeys.summary(wsId, issueId)));
   for (const [, data] of bucketedListEntries(qc, wsId)) {
     consider(findIssueLocation(data, issueId)?.issue);
   }

@@ -273,3 +273,24 @@ export interface Issue {
   /** Present only on issue detail responses for issues created by an autopilot. */
   autopilot_origin?: IssueAutopilotOrigin;
 }
+
+/** Lightweight issue projection returned by `POST /api/issues/summaries`. */
+export interface IssueSummary {
+  id: string;
+  workspace_id: string;
+  number: number;
+  identifier: string;
+  title: string;
+  status: IssueStatus;
+  status_category?: IssueStatusCategory;
+  status_name?: string;
+  priority: IssuePriority;
+  assignee_type: IssueAssigneeType | null;
+  assignee_id: string | null;
+  project_id: string | null;
+  revision?: number;
+}
+
+export interface GetIssueSummariesResponse {
+  summaries: IssueSummary[];
+}

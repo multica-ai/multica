@@ -98,12 +98,6 @@ function installFakeChildApi(
   setApiInstance({ listChildIssues } as unknown as ApiClient);
 }
 
-function installFakeIssueApi(
-  getIssue: (id: string, options?: { signal?: AbortSignal }) => Promise<Issue>,
-) {
-  setApiInstance({ getIssue } as unknown as ApiClient);
-}
-
 describe("childIssuesOptions", () => {
   it("refetches a cached snapshot when the parent issue is opened again", async () => {
     const qc = new QueryClient({
@@ -629,25 +623,28 @@ describe("issueIdentifierOptions", () => {
     vi.restoreAllMocks();
   });
 
-  it("resolves the identifier through the exact-lookup endpoint, not search", async () => {
-    const getIssue = vi
-      .fn<(id: string, options?: { signal?: AbortSignal }) => Promise<Issue>>()
-      .mockResolvedValue(makeIssue(7));
-    installFakeIssueApi(getIssue);
+  it("resolves the identifier through the batch summaries endpoint, not search", async () => {
+    const issue7 = makeIssue(7);
+    const getIssueSummaries = vi
+      .fn<ApiClient["getIssueSummaries"]>()
+      .mockResolvedValue({ summaries: [issue7] });
+    setApiInstance({ getIssueSummaries } as unknown as ApiClient);
 
     const data = await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
 
     expect(data?.id).toBe("issue-7");
-    expect(getIssue).toHaveBeenCalledTimes(1);
-    expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
+    expect(getIssueSummaries).toHaveBeenCalledTimes(1);
+    expect(getIssueSummaries).toHaveBeenCalledWith(WS_ID, {
+      ids: [],
+      identifiers: ["MUL-7"],
+    });
   });
 
-  it("returns null on 404 (unknown number or wrong workspace prefix)", async () => {
-    // The server enforces the prefix now: TES-7 in a MUL workspace 404s.
-    const getIssue = vi
-      .fn<(id: string) => Promise<Issue>>()
-      .mockRejectedValue(new ApiError("issue not found", 404, "Not Found"));
-    installFakeIssueApi(getIssue);
+  it("returns null when omitted by summaries (unknown number or wrong workspace prefix)", async () => {
+    const getIssueSummaries = vi
+      .fn<ApiClient["getIssueSummaries"]>()
+      .mockResolvedValue({ summaries: [] });
+    setApiInstance({ getIssueSummaries } as unknown as ApiClient);
 
     const data = await qc.fetchQuery(issueIdentifierOptions(WS_ID, "TES-7"));
 
@@ -655,10 +652,10 @@ describe("issueIdentifierOptions", () => {
   });
 
   it("propagates non-404 failures instead of caching them as 'no such issue'", async () => {
-    const getIssue = vi
-      .fn<(id: string) => Promise<Issue>>()
+    const getIssueSummaries = vi
+      .fn<ApiClient["getIssueSummaries"]>()
       .mockRejectedValue(new ApiError("boom", 500, "Internal Server Error"));
-    installFakeIssueApi(getIssue);
+    setApiInstance({ getIssueSummaries } as unknown as ApiClient);
 
     await expect(
       qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-9")),
@@ -668,20 +665,13 @@ describe("issueIdentifierOptions", () => {
   it.each(["found", "missing"] as const)(
     "shares a pending %s lookup across rapid observer remounts and caches its result",
     async (outcome) => {
-      let resolveLookup!: (issue: Issue) => void;
-      let rejectLookup!: (error: Error) => void;
-      let abortedLookups = 0;
-      const getIssue = vi
-        .fn<(id: string, options?: { signal?: AbortSignal }) => Promise<Issue>>()
-        .mockImplementation((_id, options) => new Promise((resolve, reject) => {
+      let resolveLookup!: (res: { summaries: Issue[] }) => void;
+      const getIssueSummaries = vi
+        .fn<ApiClient["getIssueSummaries"]>()
+        .mockImplementation(() => new Promise((resolve) => {
           resolveLookup = resolve;
-          rejectLookup = reject;
-          options?.signal?.addEventListener("abort", () => {
-            abortedLookups++;
-            reject(new DOMException("Unmounted", "AbortError"));
-          }, { once: true });
         }));
-      installFakeIssueApi(getIssue);
+      setApiInstance({ getIssueSummaries } as unknown as ApiClient);
 
       const options = issueIdentifierOptions(WS_ID, "MUL-7");
       // Streaming rich content can remove the last mention observer before
@@ -692,13 +682,13 @@ describe("issueIdentifierOptions", () => {
         unsubscribe();
       }
 
-      expect(getIssue).toHaveBeenCalledTimes(1);
-      expect(abortedLookups).toBe(0);
       const completed = qc.fetchQuery(options);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(getIssueSummaries).toHaveBeenCalledTimes(1);
       if (outcome === "found") {
-        resolveLookup(makeIssue(7));
+        resolveLookup({ summaries: [makeIssue(7)] });
       } else {
-        rejectLookup(new ApiError("issue not found", 404, "Not Found"));
+        resolveLookup({ summaries: [] });
       }
       const expected = outcome === "found" ? makeIssue(7) : null;
       await expect(completed).resolves.toEqual(expected);
@@ -706,7 +696,7 @@ describe("issueIdentifierOptions", () => {
       const observer = new QueryObserver(qc, options);
       const unsubscribe = observer.subscribe(() => {});
       expect(observer.getCurrentResult().data).toEqual(expected);
-      expect(getIssue).toHaveBeenCalledTimes(1);
+      expect(getIssueSummaries).toHaveBeenCalledTimes(1);
       unsubscribe();
     },
   );

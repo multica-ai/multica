@@ -27,6 +27,11 @@ import {
   type IssueTableRowCache,
 } from "./cache-coordinator";
 import { issueChangedDims } from "./surface/membership";
+import {
+  createBatchSummaryProjectionCollector,
+  invalidateIssueSummaryProjections,
+  rollbackIssueSummaryProjections,
+} from "./projection-sync";
 import { addIssueToBuckets } from "./cache-helpers";
 import {
   cleanupDeletedIssueCaches,
@@ -406,6 +411,7 @@ export function useUpdateIssue() {
       // every loaded owner projection after rollback. A revision conflict is
       // the common case, but transport/5xx failures have the same interleave.
       qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, vars.id) });
+      invalidateIssueSummaryProjections(qc, wsId, vars.id);
       qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
@@ -637,6 +643,7 @@ interface BatchUpdateSnapshots {
   prevTableRows?: Iterable<readonly [QueryKey, unknown]>;
   prevSidebarLists?: Iterable<readonly [QueryKey, unknown]>;
   prevDetailById?: Iterable<readonly [string, unknown]>;
+  summaryProjections?: unknown;
   prevInboxList?: unknown;
   prevArchivedInboxCaches?: Iterable<readonly [QueryKey, unknown]>;
   prevChildren?: Iterable<readonly [string, unknown]>;
@@ -651,6 +658,7 @@ export function useBatchUpdateIssues() {
     for (const [key, snapshot] of ctx?.prevTableRows ?? []) qc.setQueryData(key, snapshot);
     for (const [key, snapshot] of ctx?.prevSidebarLists ?? []) qc.setQueryData(key, snapshot);
     for (const [id, snapshot] of ctx?.prevDetailById ?? []) qc.setQueryData(issueKeys.detail(wsId, id), snapshot);
+    rollbackIssueSummaryProjections(qc, ctx?.summaryProjections);
     if (ctx?.prevInboxList !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prevInboxList);
     for (const [key, snapshot] of ctx?.prevArchivedInboxCaches ?? []) qc.setQueryData(key, snapshot);
     for (const [parentId, snapshot] of ctx?.prevChildren ?? []) {
@@ -711,6 +719,7 @@ export function useBatchUpdateIssues() {
       >();
       const prevSidebarListByHash = new Map<string, [QueryKey, ListIssuesResponse]>();
       const prevDetailById = new Map<string, Issue>();
+      const summaryProjections = createBatchSummaryProjectionCollector();
       let prevInboxList: InboxItem[] | undefined;
       let prevArchivedInboxCaches: [QueryKey, ArchivedInboxCache | undefined][] | undefined;
       const staleKeys: QueryKey[] = [];
@@ -743,6 +752,7 @@ export function useBatchUpdateIssues() {
           }
         }
         if (change.prevDetail) prevDetailById.set(id, change.prevDetail);
+        summaryProjections.capture(change.summaryProjections);
         if (prevInboxList === undefined && change.prevInboxList !== undefined) {
           prevInboxList = change.prevInboxList;
         }
@@ -780,6 +790,7 @@ export function useBatchUpdateIssues() {
         prevTableRows: [...prevTableRowByHash.values()],
         prevSidebarLists: [...prevSidebarListByHash.values()],
         prevDetailById,
+        summaryProjections: summaryProjections.finish(),
         prevInboxList,
         prevArchivedInboxCaches,
         inboxWrite,
@@ -800,6 +811,7 @@ export function useBatchUpdateIssues() {
       qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
       for (const id of ids) qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, id) });
+      invalidateIssueSummaryProjections(qc, wsId, ids);
     },
     onSettled: (_data, err, _vars, ctx) => {
       settleInboxAfterIssueWrite(qc, wsId, ctx?.inboxWrite, err !== null);

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
   IssueSchema,
+  GetIssueSummariesResponseSchema,
+  EMPTY_ISSUE_SUMMARIES_RESPONSE,
   AppConfigSchema,
   WecomInstallationSchema,
   ListWecomInstallationsResponseSchema,
@@ -2732,5 +2734,52 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("GetIssueSummariesResponseSchema compatibility", () => {
+  it("parses valid summaries, preserves unknown fields, and degrades malformed optionals", () => {
+    const parsed = parseWithFallback(
+      {
+        summaries: [
+          {
+            id: "issue-1",
+            workspace_id: "ws-1",
+            number: 7,
+            identifier: "ENG-7",
+            title: "Summary",
+            status: "in_progress",
+            status_category: "started",
+            status_name: 123,
+            priority: "high",
+            revision: "bad",
+            future_field: true,
+          },
+        ],
+      },
+      GetIssueSummariesResponseSchema,
+      EMPTY_ISSUE_SUMMARIES_RESPONSE,
+      { endpoint: "POST /api/issues/summaries" },
+    );
+    expect(parsed.summaries).toHaveLength(1);
+    expect(parsed.summaries[0]).toMatchObject({
+      id: "issue-1",
+      identifier: "ENG-7",
+      status_name: "",
+      assignee_type: null,
+      assignee_id: null,
+      project_id: null,
+      revision: undefined,
+    });
+  });
+
+  it("falls back to EMPTY_ISSUE_SUMMARIES_RESPONSE on malformed payloads", () => {
+    const parsed = parseWithFallback(
+      { summaries: "not-an-array" },
+      GetIssueSummariesResponseSchema,
+      EMPTY_ISSUE_SUMMARIES_RESPONSE,
+      { endpoint: "POST /api/issues/summaries" },
+    );
+    expect(parsed).toEqual(EMPTY_ISSUE_SUMMARIES_RESPONSE);
   });
 });

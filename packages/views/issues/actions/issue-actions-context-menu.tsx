@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
-import type { AgentTask, Issue } from "@multica/core/types";
+import type { AgentTask, Issue, IssueSummary } from "@multica/core/types";
 import { useCancelIssueRun } from "@multica/core/issues/mutations";
 import {
   ContextMenu,
@@ -48,13 +48,13 @@ import { useT } from "../../i18n";
  */
 
 interface ActiveMenu {
-  issue: Issue;
+  issue: Issue | IssueSummary;
   position: { x: number; y: number };
   /** The object around the issue — a comment around a mention. */
   submenu: ResolvedContextMenuScope["submenu"];
 }
 
-type OpenIssueContextMenu = (issue: Issue, event: React.MouseEvent) => void;
+type OpenIssueContextMenu = (issue: Issue | IssueSummary, event: React.MouseEvent) => void;
 
 const IssueContextMenuContext = createContext<OpenIssueContextMenu | null>(
   null,
@@ -257,7 +257,7 @@ export function useOpenIssueContextMenu(): OpenIssueContextMenu {
 }
 
 interface IssueActionsContextMenuProps {
-  issue: Issue;
+  issue: Issue | IssueSummary;
   /** A single React element the menu trigger behavior is grafted onto. */
   children: ReactElement<{
     onContextMenu?: (e: React.MouseEvent) => void;

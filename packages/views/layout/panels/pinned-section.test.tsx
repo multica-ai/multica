@@ -46,7 +46,10 @@ vi.mock("@multica/core/pins/mutations", () => ({
   useDeletePin: () => ({ mutate: state.deletePin }),
   useReorderPins: () => ({ mutate: vi.fn() }),
 }));
-vi.mock("@multica/core/issues/queries", () => ({ issueDetailOptions: () => ({ queryKey: ["issue"] }) }));
+vi.mock("@multica/core/issues/queries", () => ({
+  issueDetailOptions: () => ({ queryKey: ["issue"] }),
+  issueSummaryOptions: () => ({ queryKey: ["issue"] }),
+}));
 vi.mock("@multica/core/projects/queries", () => ({ projectDetailOptions: () => ({ queryKey: ["project"] }) }));
 vi.mock("@multica/core/issue-views/queries", () => ({
   issueViewDetailOptions: () => ({ queryKey: ["view"] }),

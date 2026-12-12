@@ -33,13 +33,14 @@ import type { ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
-import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
+import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema, GetIssueSummariesResponseSchema, EMPTY_ISSUE_SUMMARIES_RESPONSE } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
 import type {
   Issue,
+  GetIssueSummariesResponse,
   IssuePriority,
   CreateIssueRequest,
   MoveIssueRequest,
@@ -2037,10 +2038,23 @@ export class ApiClient {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/disable`, { method: "POST" });
   }
 
-  async getIssue(id: string, options?: { signal?: AbortSignal }): Promise<Issue> {
+  async getIssue(
+    id: string,
+    options?: { signal?: AbortSignal; workspaceId?: string },
+  ): Promise<Issue> {
+    const headers = options?.workspaceId
+      ? workspaceHeader({ workspaceId: options.workspaceId })
+      : undefined;
+    const init: ApiRequestInit | undefined =
+      options?.signal || headers
+        ? {
+            ...(options?.signal ? { signal: options.signal } : {}),
+            ...(headers ? { headers } : {}),
+          }
+        : undefined;
     const raw = await this.fetch<unknown>(
       `/api/issues/${encodeURIComponent(id)}`,
-      options?.signal ? { signal: options.signal } : undefined,
+      init,
     );
     const issue = parseWithFallback<Issue | null>(raw, IssueSchema, null, {
       endpoint: "GET /api/issues/:id",
@@ -2050,6 +2064,27 @@ export class ApiClient {
       throw new Error("GET /api/issues/:id returned a malformed issue");
     }
     return issue;
+  }
+
+  async getIssueSummaries(
+    workspaceId: string,
+    params: { ids?: string[]; identifiers?: string[] },
+  ): Promise<GetIssueSummariesResponse> {
+    const raw = await this.fetch<unknown>("/api/issues/summaries", {
+      method: "POST",
+      readOnly: true,
+      headers: workspaceHeader({ workspaceId }),
+      body: JSON.stringify({
+        ids: params.ids ?? [],
+        identifiers: params.identifiers ?? [],
+      }),
+    });
+    return parseWithFallback(
+      raw,
+      GetIssueSummariesResponseSchema,
+      EMPTY_ISSUE_SUMMARIES_RESPONSE,
+      { endpoint: "POST /api/issues/summaries" },
+    );
   }
 
   async createIssue(

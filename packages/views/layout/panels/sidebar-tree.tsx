@@ -18,7 +18,7 @@ import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-st
 import { issueUnreadTarget, useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { Issue, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
+import type { Issue, IssueSummary, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
 import { AppLink, useWarmRoute } from "../../navigation";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { StatusIcon } from "../../issues/components/status-icon";
@@ -519,7 +519,7 @@ export function SidebarIssueStatus({
   label,
   className,
 }: {
-  issue: Issue;
+  issue: Issue | IssueSummary;
   color: string | null;
   icon: string | null;
   label: string;
@@ -563,7 +563,7 @@ function SidebarStatusPicker({
   issue,
   ...picker
 }: {
-  issue: Issue;
+  issue: Issue | IssueSummary;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   trigger: React.ReactNode;

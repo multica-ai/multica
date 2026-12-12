@@ -37,7 +37,12 @@ const state = vi.hoisted(() => ({
   unsnooze: vi.fn(() => Promise.resolve()),
 }));
 
-const apiMock = vi.hoisted(() => ({ listInbox: vi.fn(), listArchivedInboxPage: vi.fn(), getIssue: vi.fn() }));
+const apiMock = vi.hoisted(() => ({
+  listInbox: vi.fn(),
+  listArchivedInboxPage: vi.fn(),
+  getIssue: vi.fn(),
+  getIssueSummaries: vi.fn(() => Promise.resolve({ summaries: [] })),
+}));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: apiMock,
@@ -196,6 +201,8 @@ beforeEach(() => {
   apiMock.listArchivedInboxPage.mockReset();
   apiMock.listArchivedInboxPage.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
   apiMock.getIssue.mockReset();
+  apiMock.getIssueSummaries.mockReset();
+  apiMock.getIssueSummaries.mockResolvedValue({ summaries: [] });
   // Rows with the actor line; the compact default has tests of its own.
   useSidebarTreeStore.setState({ inboxCollapsed: false, inboxSettings: { ...DEFAULT_SIDEBAR_INBOX_SETTINGS, compact: false } });
   useInboxFilterStore.getState().clearFilters("ws-1");

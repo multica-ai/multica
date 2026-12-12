@@ -22,3 +22,4 @@ export {
 export * from "./wakeups";
 
 export * from "./sub-issue-create";
+export { resetIssueSummaryBatcherForTest } from "./summary-batcher";

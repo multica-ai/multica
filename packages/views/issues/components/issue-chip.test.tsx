@@ -4,7 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import { IssueChip } from "./issue-chip";
 
 vi.mock("@tanstack/react-query", () => ({
+  hashKey: (key: readonly unknown[]) => JSON.stringify(key),
   useQuery: vi.fn(),
+  useQueryClient: () => ({
+    getQueryCache: () => ({
+      subscribe: () => () => {},
+      get: () => undefined,
+    }),
+  }),
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -20,9 +27,15 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
+  issueKeys: {
+    detail: (wsId: string, issueId: string) => ["issues", wsId, "detail", issueId],
+  },
   issueListOptions: () => ({ queryKey: ["issues"] }),
   issueDetailOptions: (_workspaceId: string, issueId: string) => ({
     queryKey: ["issue", issueId],
+  }),
+  issueSummaryOptions: (_workspaceId: string, issueId: string) => ({
+    queryKey: ["issue-summary", issueId],
   }),
 }));
 

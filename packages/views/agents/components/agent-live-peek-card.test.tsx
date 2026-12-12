@@ -79,7 +79,7 @@ vi.mock("@tanstack/react-query", async () => {
       if (root === "workspaces" && marker === "agent-task-snapshot") {
         return { data: mockSnapshot.current, isLoading: false };
       }
-      if (root === "issues" && marker === "detail") {
+      if (root === "issues" && (marker === "detail" || marker === "summary")) {
         return {
           data: opts.enabled ? mockIssue.current : undefined,
           isLoading: false,

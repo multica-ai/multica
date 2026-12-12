@@ -21,7 +21,11 @@ import { TeamPanel } from "./team-panel";
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
-  api: { getIssue: vi.fn(() => new Promise(() => {})), getBaseUrl: () => "http://localhost" },
+  api: {
+    getIssue: vi.fn(() => new Promise(() => {})),
+    getIssueSummaries: vi.fn(() => new Promise(() => {})),
+    getBaseUrl: () => "http://localhost",
+  },
 }));
 
 const WS = "ws-test";
@@ -61,6 +65,7 @@ let qc: QueryClient;
 
 beforeEach(() => {
   vi.mocked(api.getIssue).mockClear();
+  vi.mocked(api.getIssueSummaries).mockClear();
   useSidebarTreeStore.setState({ workingCollapsed: false, needsAttentionCollapsed: false });
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   registerAuthStore(
@@ -159,7 +164,7 @@ function seedAgents(count: number, status: "running" | "queued" = "running") {
 
 describe("TeamPanel agent previews", () => {
   it("previews five of 100 working agents, retaining the total and only fetching visible issue labels", async () => {
-    const getIssue = vi.mocked(api.getIssue);
+    const getIssueSummaries = vi.mocked(api.getIssueSummaries);
     seedAgents(100);
     renderPanel([runtime()]);
 
@@ -167,7 +172,9 @@ describe("TeamPanel agent previews", () => {
     expect(working.getByText("100")).toBeInTheDocument();
     expect(working.getAllByRole("link")).toHaveLength(5);
     expect(working.queryByText("running agent 6")).not.toBeInTheDocument();
-    await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(getIssueSummaries).toHaveBeenCalledTimes(1));
+    expect(getIssueSummaries.mock.calls[0]?.[1]?.ids).toHaveLength(5);
+    expect(api.getIssue).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: /^All agents/ })).toBeInTheDocument();
 
     fireEvent.click(working.getByRole("button", { name: "Show 95 more..." }));

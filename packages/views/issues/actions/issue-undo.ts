@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Issue, UpdateIssueRequest } from "@multica/core/types";
+import type { Issue, IssueSummary, UpdateIssueRequest } from "@multica/core/types";
 import {
   findCachedIssue,
   revertBatchIssues,
@@ -61,12 +61,16 @@ function hasOwn(obj: object, key: string): boolean {
  * - Excluded: create/delete flows, text edits (title/description), blockers,
  *   and duplicate links.
  */
+function isFullIssue(issue: Issue | IssueSummary): issue is Issue {
+  return "position" in issue && "parent_issue_id" in issue;
+}
+
 export function captureSingleIssueUndoSnapshot(
   qc: QueryClient | undefined,
   wsId: string,
   issueId: string,
   updates: Partial<UpdateIssueRequest>,
-  options: { isMove?: boolean; fallbackIssue?: Issue | null } = {},
+  options: { isMove?: boolean; fallbackIssue?: Issue | IssueSummary | null } = {},
 ): SingleIssueUndoSnapshot | null {
   if (!qc) return null;
   const current =
@@ -112,7 +116,7 @@ export function captureSingleIssueUndoSnapshot(
     changedKinds.push("project");
   }
 
-  if (options.isMove) {
+  if (options.isMove && isFullIssue(current)) {
     if (
       hasOwn(updates, "parent_issue_id") &&
       (updates.parent_issue_id ?? null) !== (current.parent_issue_id ?? null)

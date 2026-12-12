@@ -24,6 +24,22 @@ vi.mock("@multica/core/hooks", () => ({
 
 vi.mock("@multica/core/api", () => ({ api: {
   getIssue: vi.fn((id: string) => Promise.resolve({ id, title: `Issue ${id}`, identifier: id })),
+  getIssueSummaries: vi.fn((_wsId: string, params: { ids?: string[] }) =>
+    Promise.resolve({
+      summaries: (params.ids ?? []).map((id) => ({
+        id,
+        workspace_id: "ws-1",
+        number: 1,
+        title: `Issue ${id}`,
+        identifier: id,
+        status: "todo",
+        priority: "none",
+        assignee_type: null,
+        assignee_id: null,
+        project_id: null,
+      })),
+    }),
+  ),
 } }));
 
 // Keep transcript internals out of history pagination tests while exposing
@@ -110,6 +126,7 @@ beforeEach(() => {
   agentTasksRef.current = () => new Promise<unknown>(() => {});
   activityRef.current = [];
   vi.mocked(api.getIssue).mockClear();
+  vi.mocked(api.getIssueSummaries).mockClear();
 });
 
 describe("agent outcome presentation", () => {
@@ -359,8 +376,12 @@ describe("AgentWorkSections windowed history", () => {
       fireEvent.click(screen.getByRole("button", { name: /Show more/ }));
     }
     await screen.findAllByText("Issue issue-10");
-    expect(vi.mocked(api.getIssue).mock.calls.length).toBeLessThan(30);
-    expect(vi.mocked(api.getIssue).mock.calls.filter(([id]) => id === "issue-0")).toHaveLength(1);
+    const requestedIds = vi
+      .mocked(api.getIssueSummaries)
+      .mock.calls.flatMap(([, params]) => params.ids ?? []);
+    expect(requestedIds.length).toBeLessThan(30);
+    expect(requestedIds.filter((id) => id === "issue-0")).toHaveLength(1);
+    expect(vi.mocked(api.getIssueSummaries).mock.calls.length).toBeLessThanOrEqual(4);
     expect(screen.queryByText("Issue issue-104")).not.toBeInTheDocument();
   });
 });

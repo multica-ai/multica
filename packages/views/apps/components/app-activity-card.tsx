@@ -5,7 +5,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { appActivityOptions } from "@multica/core/connected-apps";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueSummaryOptions } from "@multica/core/issues/queries";
 import type { AppAccountScope, AppToolCall } from "@multica/core/types";
 import { toolLabel } from "../../issues/components/app-call-chips";
 import { AppLink } from "../../navigation";
@@ -79,7 +79,7 @@ function ActivityRow({ call, slug }: { call: ScopedCall; slug: string }) {
 function IssueRef({ issueId }: { issueId: string }) {
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const issue = useQuery(issueDetailOptions(wsId, issueId));
+  const issue = useQuery(issueSummaryOptions(wsId, issueId));
   return (
     <AppLink href={paths.issueDetail(issueRouteRef({ id: issueId, identifier: issue.data?.identifier }))} className="hover:text-foreground hover:underline">
       {issue.data?.identifier ?? "…"}

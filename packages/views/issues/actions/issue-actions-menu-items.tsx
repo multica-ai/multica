@@ -33,7 +33,7 @@ import {
 } from "@multica/ui/icons";
 import { useIssueDeletion } from "@multica/core/issues/use-issue-deletion";
 import { useIsGuest } from "@multica/core/permissions";
-import type { AgentTask, Issue } from "@multica/core/types";
+import type { AgentTask, Issue, IssueSummary } from "@multica/core/types";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { resolveWorkdirCopyTarget } from "@multica/core/issues";
 import { todayDateOnly, addDaysDateOnly, formatDateOnly } from "@multica/core/issues/date";
@@ -70,7 +70,7 @@ import { useLocale, useT } from "../../i18n";
 export { contextPrimitives, dropdownPrimitives, type MenuPrimitives };
 
 interface IssueActionsMenuItemsProps {
-  issue: Issue;
+  issue: Issue | IssueSummary;
   actions: UseIssueActionsResult;
   primitives: MenuPrimitives;
   /** Closes the surrounding menu. Menu items close it themselves; the
@@ -195,6 +195,11 @@ export function IssueActionsMenuItems({
       toast.success(t(($) => $.detail.workdir_path_copied));
     });
   }, [workdirCopyTarget, t]);
+
+  const startDate = "start_date" in issue ? issue.start_date : null;
+  const dueDate = "due_date" in issue ? issue.due_date : null;
+  const parentIssueId = "parent_issue_id" in issue ? issue.parent_issue_id : null;
+  const deletable = "creator_type" in issue && canDelete(issue);
 
   const copyIdentifier = () => {
     void copyText(issue.identifier).then((ok) => {
@@ -338,7 +343,7 @@ export function IssueActionsMenuItems({
                   <CalendarClock className="h-3.5 w-3.5" />
                   <ItemLabel
                     label={t(($) => $.actions.start_date)}
-                    value={issue.start_date ? formatDate(issue.start_date) : undefined}
+                    value={startDate ? formatDate(startDate) : undefined}
                   />
                 </P.SubTrigger>
                 <P.SubContent>
@@ -351,7 +356,7 @@ export function IssueActionsMenuItems({
                   <P.Item onClick={() => updateField({ start_date: addDaysDateOnly(7) })}>
                     {t(($) => $.actions.start_next_week)}
                   </P.Item>
-                  {issue.start_date && (
+                  {startDate && (
                     <>
                       <P.Separator />
                       <P.Item onClick={() => updateField({ start_date: null })}>
@@ -368,7 +373,7 @@ export function IssueActionsMenuItems({
                   <Calendar className="h-3.5 w-3.5" />
                   <ItemLabel
                     label={t(($) => $.actions.due_date)}
-                    value={issue.due_date ? formatDate(issue.due_date) : undefined}
+                    value={dueDate ? formatDate(dueDate) : undefined}
                   />
                 </P.SubTrigger>
                 <P.SubContent>
@@ -381,7 +386,7 @@ export function IssueActionsMenuItems({
                   <P.Item onClick={() => updateField({ due_date: addDaysDateOnly(7) })}>
                     {t(($) => $.actions.due_next_week)}
                   </P.Item>
-                  {issue.due_date && (
+                  {dueDate && (
                     <>
                       <P.Separator />
                       <P.Item onClick={() => updateField({ due_date: null })}>
@@ -488,7 +493,7 @@ export function IssueActionsMenuItems({
                 <ArrowUp className="h-3.5 w-3.5" />
                 {t(($) => $.actions.set_parent_issue)}
               </P.Item>
-              {issue.parent_issue_id && (
+              {parentIssueId && (
                 <P.Item onClick={removeParent}>
                   <Unlink className="h-3.5 w-3.5" />
                   {t(($) => $.actions.remove_parent_issue)}
@@ -532,8 +537,8 @@ export function IssueActionsMenuItems({
               <P.Separator />
 
               <P.Item
-                disabled={!canDelete(issue)}
-                title={!canDelete(issue) ? t(($) => $.batch.delete_restricted) : undefined}
+                disabled={!deletable}
+                title={!deletable ? t(($) => $.batch.delete_restricted) : undefined}
                 variant="destructive"
                 onClick={() => openDeleteConfirm({ onDeletedFallbackPath })}
               >
@@ -582,7 +587,7 @@ export function SubmenuPanel({ children }: { children: ReactNode }) {
   );
 }
 
-function AssigneeName({ issue }: { issue: Issue }) {
+function AssigneeName({ issue }: { issue: Issue | IssueSummary }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   if (!issue.assignee_type || !issue.assignee_id) return <>{t(($) => $.actions.unassigned)}</>;

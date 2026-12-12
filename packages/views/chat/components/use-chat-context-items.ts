@@ -4,9 +4,9 @@ import { issueStatusCategory } from "@multica/core/issues";
 import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueSummaryOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
-import type { Issue, Project } from "@multica/core/types";
+import type { Issue, IssueSummary, Project } from "@multica/core/types";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { useNavigation } from "../../navigation";
 
@@ -59,10 +59,10 @@ function recentEntryToMentionItem(entry: RecentContextEntry): MentionItem {
   };
 }
 
-function hydrateRecentEntry(entry: RecentContextEntry, data: Issue | Project | undefined): MentionItem {
+function hydrateRecentEntry(entry: RecentContextEntry, data: Issue | IssueSummary | Project | null | undefined): MentionItem {
   if (!data) return recentEntryToMentionItem(entry);
   return entry.type === "issue"
-    ? issueToMentionItem(data as Issue, "recent")
+    ? issueToMentionItem(data as Issue | IssueSummary, "recent")
     : projectToMentionItem(data as Project, "recent");
 }
 
@@ -102,7 +102,7 @@ export function useChatContextItems(wsId: string): MentionItem[] {
   const recentQueries = useQueries({
     queries: visibleRecentEntries.map((entry) => ({
       ...(entry.type === "issue"
-        ? issueDetailOptions(wsId, entry.id)
+        ? issueSummaryOptions(wsId, entry.id)
         : projectDetailOptions(wsId, entry.id)),
       staleTime: 30_000,
     })),
@@ -115,7 +115,7 @@ export function useChatContextItems(wsId: string): MentionItem[] {
 
     const hidden = new Set(currentItems.map(mentionKey));
     const recentItems = visibleRecentEntries
-      .map((entry, index) => hydrateRecentEntry(entry, recentQueries[index]?.data as Issue | Project | undefined))
+      .map((entry, index) => hydrateRecentEntry(entry, recentQueries[index]?.data as Issue | IssueSummary | Project | null | undefined))
       .filter((item) => !hidden.has(mentionKey(item)))
       .slice(0, MAX_RECENT_MENTION_ITEMS);
 

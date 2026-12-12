@@ -29,6 +29,10 @@ import {
   listFilterDependsOn,
   type IssueChangedDims,
 } from "./surface/membership";
+import {
+  applyIssueSummaryProjections,
+  rollbackIssueSummaryProjections,
+} from "./projection-sync";
 import type {
   InboxItem,
   Issue,
@@ -60,6 +64,7 @@ export interface IssueCacheChangeResult {
   prevTableRows: [QueryKey, IssueTableRowCache][];
   prevSidebarLists: [QueryKey, ListIssuesResponse][];
   prevDetail: Issue | undefined;
+  summaryProjections?: unknown;
   prevInboxList: InboxItem[] | undefined;
   prevArchivedInboxCaches: [QueryKey, ArchivedInboxCache | undefined][] | undefined;
   /** Loaded list keys whose server result may have drifted (membership
@@ -321,7 +326,7 @@ export function applyIssueChange(
     /** Optional per-cache admission guard. Realtime uses this to reject a
      *  non-increasing revision in a fresh cache while still healing another
      *  loaded projection that holds an older revision of the same issue. */
-    acceptCurrent?: (current: Issue) => boolean;
+    acceptCurrent?: (current: Pick<Issue, "revision">) => boolean;
   },
 ): IssueCacheChangeResult {
   const { changed, baseIssue, acceptCurrent = () => true } = opts;
@@ -533,6 +538,7 @@ export function applyIssueChange(
     });
     if (!prevIssue) prevIssue = prevDetail;
   }
+  const summaryProjections = applyIssueSummaryProjections(qc, wsId, id, patch, acceptCurrent);
 
   // Inbox rows carry snapshots of the issue fields used by presentation and
   // filtering. The issue is the real state, so the projections follow every
@@ -572,6 +578,7 @@ export function applyIssueChange(
     prevTableRows,
     prevSidebarLists,
     prevDetail,
+    summaryProjections,
     prevInboxList,
     prevArchivedInboxCaches,
     staleKeys,
@@ -592,6 +599,7 @@ export function rollbackIssueChange(
     | "prevTableRows"
     | "prevSidebarLists"
     | "prevDetail"
+    | "summaryProjections"
     | "prevInboxList"
     | "prevArchivedInboxCaches"
   >,
@@ -611,6 +619,7 @@ export function rollbackIssueChange(
   if (result.prevDetail !== undefined) {
     qc.setQueryData(issueKeys.detail(wsId, id), result.prevDetail);
   }
+  rollbackIssueSummaryProjections(qc, result.summaryProjections);
   if (result.prevInboxList !== undefined) {
     qc.setQueryData(inboxKeys.list(wsId), result.prevInboxList);
   }

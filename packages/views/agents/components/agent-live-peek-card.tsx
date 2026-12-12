@@ -12,7 +12,7 @@ import {
   agentTaskSnapshotOptions,
   useAgentPresenceDetail,
 } from "@multica/core/agents";
-import { issueDetailOptions } from "@multica/core/issues";
+import { issueSummaryOptions } from "@multica/core/issues";
 import type { AgentTask } from "@multica/core/types";
 import { AlertTriangle } from "@multica/ui/icons";
 import { AppLink } from "../../navigation";
@@ -180,7 +180,7 @@ function CurrentIssueRow({
   // a running issue id. snapshot already gives us the id; this hook just
   // resolves the human identifier (MUL-123) + title.
   const { data: issue } = useQuery({
-    ...issueDetailOptions(wsId, issueId ?? ""),
+    ...issueSummaryOptions(wsId, issueId ?? ""),
     enabled: !!issueId,
   });
 

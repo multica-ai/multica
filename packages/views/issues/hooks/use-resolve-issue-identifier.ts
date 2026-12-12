@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
-import type { Issue } from "@multica/core/types";
+import type { IssueSummary } from "@multica/core/types";
 
 /**
  * Resolve a bare issue identifier ("MUL-123") to a real issue in the current
@@ -21,7 +21,7 @@ import type { Issue } from "@multica/core/types";
  * When the prefix is unknown (workspace list still loading) we fall through to
  * the query and let the exact-match filter in `issueIdentifierOptions` decide.
  */
-export function useResolveIssueIdentifier(identifier: string): Issue | null {
+export function useResolveIssueIdentifier(identifier: string): IssueSummary | null {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const prefix = workspace?.issue_prefix;

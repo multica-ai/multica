@@ -4,7 +4,7 @@ import { subIssueCreateDefaults } from "@multica/core/issues";
 import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Issue, UpdateIssueRequest } from "@multica/core/types";
+import type { Issue, IssueSummary, UpdateIssueRequest } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -56,7 +56,7 @@ export interface UseIssueActionsResult {
  * early-returned on a missing issue. Returned handlers are safe no-ops when
  * `issue` is null.
  */
-export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
+export function useIssueActions(issue: Issue | IssueSummary | null): UseIssueActionsResult {
   const { t } = useT("issues");
   const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();

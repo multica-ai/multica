@@ -18,14 +18,14 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { ApiError } from "@multica/core/api";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { issueDetailOptions } from "@multica/core/issues/queries";
+import { usePinnedIssueSummaryQuery } from "./pinned-issue-summary";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { pinListOptions } from "@multica/core/pins/queries";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { useDeletePin, useReorderPins } from "@multica/core/pins/mutations";
 import { useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
-import type { Issue, PinnedItem } from "@multica/core/types";
+import type { Issue, IssueSummary, PinnedItem } from "@multica/core/types";
 import { AppLink } from "../../navigation";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -227,7 +227,7 @@ function SortablePinItem({
   labelSuffix?: React.ReactNode;
   trailing?: React.ReactNode;
   /** A pinned issue's row opens the issue context menu on right-click. */
-  issue?: Issue;
+  issue?: Issue | IssueSummary;
 }) {
   const { t } = useT("layout");
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pin.id });
@@ -330,7 +330,7 @@ function PinRow({
   const inFlight = Boolean(agents || waitingWakeup);
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
-  const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
+  const issueQuery = usePinnedIssueSummaryQuery(wsId, pin.item_id, isIssue);
   const projectQuery = useQuery({
     ...projectDetailOptions(wsId, pin.item_id),
     enabled: pin.item_type === "project",
