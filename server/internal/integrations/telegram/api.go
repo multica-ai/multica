@@ -182,6 +182,7 @@ type Message struct {
 	Entities        []MessageEntity `json:"entities,omitempty"`
 	Caption         string          `json:"caption,omitempty"`
 	CaptionEntities []MessageEntity `json:"caption_entities,omitempty"`
+	RichMessage     richMessage     `json:"rich_message,omitempty"`
 	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
 	ExternalReply   *ExternalReply  `json:"external_reply,omitempty"`
 	Quote           *TextQuote      `json:"quote,omitempty"`
@@ -224,6 +225,24 @@ type MessageOrigin struct {
 type TextQuote struct {
 	Text     string `json:"text"`
 	IsManual bool   `json:"is_manual,omitempty"`
+}
+
+// UnmarshalJSON reads a passage picked out of a rich message, which Telegram
+// sends as rich texts with the text left empty, into Text.
+func (q *TextQuote) UnmarshalJSON(data []byte) error {
+	type textQuote TextQuote
+	var raw struct {
+		textQuote
+		RichTexts richText `json:"rich_texts"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*q = TextQuote(raw.textQuote)
+	if q.Text == "" {
+		q.Text = mentionMarks.Replace(string(raw.RichTexts))
+	}
+	return nil
 }
 
 // PhotoSize is one rendition of a photo message.
