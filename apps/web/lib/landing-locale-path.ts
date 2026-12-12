@@ -9,19 +9,33 @@ import type { SupportedLocale } from "@multica/core/i18n";
  */
 
 /** Prefix → the locale its pages render in. */
-export const LANDING_PATH_PREFIXES = { zh: "zh-Hans", ko: "ko", ja: "ja" } as const satisfies Record<
-  string,
-  SupportedLocale
->;
+export const LANDING_PATH_PREFIXES = {
+  zh: "zh-Hans",
+  ko: "ko",
+  ja: "ja",
+  "pt-br": "pt-BR",
+} as const satisfies Record<string, SupportedLocale>;
 
 type LandingPathPrefix = keyof typeof LANDING_PATH_PREFIXES;
 /** The languages the marketing site has a URL for. */
 export type LandingPathLocale = "en" | (typeof LANDING_PATH_PREFIXES)[LandingPathPrefix];
 
-const PREFIX_FOR: Record<LandingPathLocale, string> = { en: "", "zh-Hans": "zh", ko: "ko", ja: "ja" };
+const PREFIX_FOR: Record<LandingPathLocale, string> = {
+  en: "",
+  "zh-Hans": "zh",
+  ko: "ko",
+  ja: "ja",
+  "pt-BR": "pt-br",
+};
 
 /** `hreflang` value (BCP 47) for each language's URL. */
-export const HREFLANG: Record<LandingPathLocale, string> = { en: "en", "zh-Hans": "zh-Hans", ko: "ko", ja: "ja" };
+export const HREFLANG: Record<LandingPathLocale, string> = {
+  en: "en",
+  "zh-Hans": "zh-Hans",
+  ko: "ko",
+  ja: "ja",
+  "pt-BR": "pt-BR",
+};
 
 /** First path segments served by `app/(landing)`, besides the root. */
 export const LANDING_ROUTES: ReadonlySet<string> = new Set([
@@ -42,6 +56,18 @@ export const LANDING_ROUTES: ReadonlySet<string> = new Set([
   "solutions",
   "terms",
   "usecases",
+]);
+
+/** Portuguese copy covers the published marketing pages. */
+const PT_BR_PATHS: ReadonlySet<string> = new Set([
+  "/",
+  "/about",
+  "/changelog",
+  "/contact-sales",
+  "/download",
+  "/licensing",
+  "/privacy",
+  "/terms",
 ]);
 
 function firstSegment(pathname: string): string {
@@ -66,13 +92,16 @@ export function splitLandingLocale(pathname: string): { locale: LandingPathLocal
   const prefix = firstSegment(pathname);
   if (!isPrefix(prefix)) return null;
   const path = pathname.slice(prefix.length + 1) || "/";
-  return isLandingPath(path) ? { locale: LANDING_PATH_PREFIXES[prefix], path } : null;
+  const locale = LANDING_PATH_PREFIXES[prefix];
+  if (landingPathLocale(locale, path) !== locale) return null;
+  return isLandingPath(path) ? { locale, path } : null;
 }
 
 /** The marketing-site language a locale reads: Traditional Chinese reads the Chinese pages, untranslated locales English. */
-export function landingPathLocale(locale: SupportedLocale): LandingPathLocale {
+export function landingPathLocale(locale: SupportedLocale, path = "/"): LandingPathLocale {
   if (locale === "zh-Hans" || locale === "zh-Hant") return "zh-Hans";
   if (locale === "ko" || locale === "ja") return locale;
+  if (locale === "pt-BR" && PT_BR_PATHS.has(path)) return locale;
   return "en";
 }
 
@@ -93,7 +122,7 @@ export function localizeHref(locale: SupportedLocale, href: string): string {
   const cut = href.search(/[?#]/);
   const path = cut === -1 ? href : href.slice(0, cut);
   if (splitLandingLocale(path) || !isLandingPath(path)) return href;
-  return withPrefix(landingPathLocale(locale), path) + (cut === -1 ? "" : href.slice(cut));
+  return withPrefix(landingPathLocale(locale, path), path) + (cut === -1 ? "" : href.slice(cut));
 }
 
 /** The page path behind a marketing URL, with any language prefix removed. */
@@ -101,10 +130,11 @@ export function stripLandingLocale(pathname: string): string {
   return splitLandingLocale(pathname)?.path ?? pathname;
 }
 
-/** Every language's URL for an unprefixed page, keyed by `hreflang`, with English as `x-default`. */
+/** Translated URLs for an unprefixed page, keyed by `hreflang`, with English as `x-default`. */
 export function landingAlternates(path: string, origin = ""): Record<string, string> {
   const languages: Record<string, string> = {};
   for (const locale of Object.keys(PREFIX_FOR) as LandingPathLocale[]) {
+    if (landingPathLocale(locale, path) !== locale) continue;
     languages[HREFLANG[locale]] = origin + withPrefix(locale, path);
   }
   languages["x-default"] = origin + path;

@@ -1,6 +1,7 @@
 import { createEnDict } from "./en";
 import { createJaDict } from "./ja";
 import { createKoDict } from "./ko";
+import { createPtBrDict } from "./pt-br";
 import { createZhDict } from "./zh";
 import {
   toLandingDictionaryLocale,
@@ -16,6 +17,7 @@ const dictionaryFactories: Record<
   en: createEnDict,
   ja: createJaDict,
   ko: createKoDict,
+  "pt-BR": createPtBrDict,
   zh: createZhDict,
 };
 
