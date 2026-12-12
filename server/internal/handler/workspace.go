@@ -1905,6 +1905,8 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			name: "delete plugin data",
 			run:  func() error { return qtx.DeleteWorkspacePluginData(ctx, wsID) },
 		},
+		{name: "recent agent selections", run: func() error { return qtx.DeleteRecentAgentSelectionsByWorkspace(ctx, requester.WorkspaceID) }},
+		{name: "personal agent runtime configs", run: func() error { return qtx.DeleteAgentUserRuntimeConfigsByWorkspace(ctx, requester.WorkspaceID) }},
 		{
 			name: "delete agents",
 			run:  func() error { return qtx.DeleteWorkspaceAgents(ctx, wsID) },
