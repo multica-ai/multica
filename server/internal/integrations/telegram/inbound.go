@@ -139,10 +139,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		return channel.InboundMessage{}, false
 	}
 
-	text := m.Text
-	if text == "" {
-		text = m.Caption
-	}
+	text := messageText(m)
 	msgType := classifyMessage(m)
 	media := mediaFromMessage(m)
 
@@ -373,10 +370,7 @@ func normalizePrivateText(text, botUsername string) string {
 // their text. CommandText remains the sender's own cleaned instruction so
 // commands inside the quoted message stay historical.
 func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, media *inboundMedia) string {
-	quotedText := quoted.Text
-	if quotedText == "" {
-		quotedText = quoted.Caption
-	}
+	quotedText := messageText(quoted)
 	if media != nil {
 		quotedText = leadWithPlaceholder(media.Placeholder, quotedText)
 	} else if strings.TrimSpace(quotedText) == "" {
@@ -424,6 +418,37 @@ func enrichWithRecentContext(instruction string, m *Message, recent recentContex
 func commandTargetsBot(command, botUsername string) bool {
 	at := strings.LastIndexByte(command, '@')
 	return at >= 0 && strings.EqualFold(command[at+1:], botUsername)
+}
+
+// messageText returns the message's text or caption with the address of every
+// hidden link written after its text, as "text (url)" like Lark. Telegram
+// carries the address only in the entity.
+func messageText(m *Message) string {
+	text, entities := m.Text, m.Entities
+	if text == "" {
+		text, entities = m.Caption, m.CaptionEntities
+	}
+	after := map[int]string{}
+	for _, entity := range entities {
+		if entity.Type != "text_link" || entity.URL == "" {
+			continue
+		}
+		label, ok := messageEntityText(text, entity)
+		label = strings.TrimRight(label, " \t\r\n")
+		if !ok || label == entity.URL {
+			continue
+		}
+		after[entity.Offset+len(utf16.Encode([]rune(label)))] = " (" + entity.URL + ")"
+	}
+	if len(after) == 0 {
+		return text
+	}
+	var out []uint16
+	for i, unit := range utf16.Encode([]rune(text)) {
+		out = append(out, unit)
+		out = append(out, utf16.Encode([]rune(after[i+1]))...)
+	}
+	return string(utf16.Decode(out))
 }
 
 func messageEntityText(text string, entity MessageEntity) (string, bool) {
