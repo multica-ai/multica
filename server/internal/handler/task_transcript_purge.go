@@ -14,8 +14,8 @@ type TaskTranscriptPurgeResponse struct {
 	MessagesDeleted    int64  `json:"messages_deleted"`
 }
 
-// PurgeTaskTranscript clears a finished run's log: every transcript row and
-// the run's final output. Redaction at ingest only catches secrets it can
+// PurgeTaskTranscript clears a finished run's log: every transcript row, the
+// run's final output and the files the run changed. Redaction at ingest only catches secrets it can
 // recognize, so this is how an admin removes one it missed. The run itself,
 // its status, timing and usage stay.
 //
@@ -60,6 +60,14 @@ func (h *Handler) PurgeTaskTranscript(w http.ResponseWriter, r *http.Request) {
 	deleted, err := qtx.DeleteTaskMessages(r.Context(), task.ID)
 	if err != nil {
 		slog.Error("purge task transcript: delete failed", "task_id", uuidToString(task.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to clear run log")
+		return
+	}
+	// The run's file changes are part of its log: the manifest names the
+	// files the run touched and directory-root bodies are tool output. Later
+	// uploads see the purge marker set above and drop themselves.
+	if _, err := qtx.DeleteRunFileChangesForTask(r.Context(), task.ID); err != nil {
+		slog.Error("purge task transcript: file changes failed", "task_id", uuidToString(task.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to clear run log")
 		return
 	}

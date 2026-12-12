@@ -28,7 +28,14 @@ const (
 	// digest_mismatch: the content about to be served does not match the
 	// capture-time anchor in the manifest. Never rendered as a diff.
 	fileChangeCodeDigestMismatch = "digest_mismatch"
+	// details_hidden: the agent restricts tool details and the viewer is not
+	// one of the people allowed them.
+	fileChangeCodeDetailsHidden = "details_hidden"
 )
+
+// fileChangeReasonLogCleared is the collection reason for a run whose log an
+// admin cleared: the file changes went with it.
+const fileChangeReasonLogCleared = "log_cleared"
 
 // writeFileChangeError answers a relay failure. Relay outcomes are per-request
 // truth — a purged record stays purged, an offline runtime recovers within
@@ -113,6 +120,22 @@ func (h *Handler) SaveRunFileChanges(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// An admin cleared this run's log, which removed its file changes. A late
+	// or retried upload must not put them back; acknowledge and drop, the way
+	// message ingest does. The row lock serializes this with the clear.
+	purgedAt, err := qtx.LockTaskForRunFileChanges(r.Context(), task.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, 404, "task not found")
+		} else {
+			writeError(w, 500, "persist file changes failed")
+		}
+		return
+	}
+	if purgedAt.Valid {
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	rows, err := qtx.SaveRunFileChanges(r.Context(), db.SaveRunFileChangesParams{WorkspaceID: wsID, TaskID: task.ID, CollectionID: id, Manifest: manifest, Bodies: body})
 	if err != nil {
 		writeError(w, 500, "persist file changes failed")
@@ -130,7 +153,7 @@ func (h *Handler) SaveRunFileChanges(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) loadRunFileChanges(w http.ResponseWriter, r *http.Request) (rundiff.Collection, db.AgentTaskQueue, pgtype.UUID, bool) {
 	empty := rundiff.Empty("", "unavailable", "legacy_no_baseline")
-		taskID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "taskId"), "task_id")
+	taskID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "taskId"), "task_id")
 	if !ok {
 		return empty, db.AgentTaskQueue{}, pgtype.UUID{}, false
 	}
@@ -151,6 +174,11 @@ func (h *Handler) loadRunFileChanges(w http.ResponseWriter, r *http.Request) (ru
 	wsID := parseUUID(ws)
 	if !h.requireTaskVisible(w, r, ws, task, http.StatusNotFound, "task not found") {
 		return empty, db.AgentTaskQueue{}, pgtype.UUID{}, false
+	}
+	// A cleared log has no file changes to show. The clear deleted the row;
+	// this keeps any row a racing writer left from ever being served.
+	if task.TranscriptPurgedAt.Valid {
+		return rundiff.Empty("", "unavailable", fileChangeReasonLogCleared), task, wsID, true
 	}
 	raw, err := h.Queries.GetRunFileChanges(r.Context(), db.GetRunFileChangesParams{WorkspaceID: wsID, TaskID: taskID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -176,8 +204,20 @@ func (h *Handler) loadRunFileChanges(w http.ResponseWriter, r *http.Request) (ru
 	return c, task, wsID, true
 }
 func (h *Handler) ListRunFileChanges(w http.ResponseWriter, r *http.Request) {
-	c, _, _, ok := h.loadRunFileChanges(w, r)
+	c, task, ws, ok := h.loadRunFileChanges(w, r)
 	if !ok {
+		return
+	}
+	// The file list is tool output: paths, per-file counts and bodies follow
+	// the agent's tool_details_visibility like the run log does. A viewer who
+	// may not read them gets the totals only.
+	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+	if err != nil && !isNotFound(err) {
+		writeError(w, 500, "load file changes failed")
+		return
+	}
+	if audience.restricted && !audience.allows(h.toolDetailsReader(r, uuidToString(ws))) {
+		writeJSON(w, 200, c.WithoutDetails())
 		return
 	}
 	offset, limit := 0, 100
@@ -216,6 +256,13 @@ func (h *Handler) GetRunFileChange(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Fail closed: a viewer the agent's tool-details audience does not name,
+	// or any failure to read that audience, gets no file at all.
+	if !h.allowsRunFileDetails(r, task, ws) {
+		h.logFileChangeRelay(r, task.ID, chi.URLParam(r, "fileId"), fileChangeCodeDetailsHidden, start)
+		writeFileChangeError(w, http.StatusForbidden, fileChangeCodeDetailsHidden, "file changes are visible to the agent's owner and workspace admins only")
+		return
+	}
 	id := chi.URLParam(r, "fileId")
 	var file *rundiff.File
 	for i := range c.Files {
@@ -239,6 +286,16 @@ func (h *Handler) GetRunFileChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.relayFileChangeBody(w, r, task, file, start)
+}
+
+// allowsRunFileDetails reports whether the request may read the run's file
+// paths and bodies. Any failure to read the audience denies.
+func (h *Handler) allowsRunFileDetails(r *http.Request, task db.AgentTaskQueue, ws pgtype.UUID) bool {
+	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+	if err != nil {
+		return false
+	}
+	return !audience.restricted || audience.allows(h.toolDetailsReader(r, uuidToString(ws)))
 }
 
 func (h *Handler) fileChangeRootKind(c *rundiff.Collection, rootID string) string {
