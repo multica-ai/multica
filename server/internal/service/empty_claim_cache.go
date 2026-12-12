@@ -3,10 +3,10 @@ package service
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strconv"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -70,7 +70,8 @@ const emptyClaimRedisTimeout = 250 * time.Millisecond
 // single-node dev / tests with no REDIS_URL degrade cleanly to direct
 // DB lookups.
 type EmptyClaimCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	breaker *redisresilience.CircuitBreaker
 }
 
 // NewEmptyClaimCache returns a cache backed by rdb. Pass nil to
@@ -80,7 +81,7 @@ func NewEmptyClaimCache(rdb redis.UniversalClient) *EmptyClaimCache {
 	if rdb == nil {
 		return nil
 	}
-	return &EmptyClaimCache{rdb: rdb}
+	return &EmptyClaimCache{rdb: rdb, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func emptyClaimKey(runtimeID string) string     { return emptyClaimCachePrefix + runtimeID }
@@ -126,6 +127,10 @@ func (c *EmptyClaimCache) Probe(ctx context.Context, runtimeIDs []string) []Empt
 	if c == nil || len(runtimeIDs) == 0 {
 		return probes
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return probes
+	}
 	type probeCmds struct {
 		empty, version *redis.StringCmd
 	}
@@ -152,13 +157,17 @@ func (c *EmptyClaimCache) Probe(ctx context.Context, runtimeIDs []string) []Empt
 		queued = true
 	}
 	if !queued {
+		if isProbe {
+			c.breaker.ReleaseProbe()
+		}
 		return probes
 	}
 	// Exec reports the first failed command, and a missing key (redis.Nil)
 	// counts as one. Anything else (a connection error, a timeout) leaves the
 	// whole probe unknown: every runtime falls back to the DB.
 	if _, err := pipe.Exec(bctx); err != nil && !errors.Is(err, redis.Nil) {
-		slog.Warn("empty_claim_cache: probe failed; falling back to DB", "error", err, "runtimes", len(runtimeIDs))
+		redisresilience.Observe(ctx, c.breaker, isProbe, err)
+		redisresilience.DefaultLogLimiter().Warn("empty_claim_cache:probe", "empty_claim_cache: probe failed; falling back to DB", "error", err, "runtimes", len(runtimeIDs))
 		return probes
 	}
 
@@ -195,8 +204,9 @@ func (c *EmptyClaimCache) Probe(ctx context.Context, runtimeIDs []string) []Empt
 		}
 		probes[i].Empty = emptyVer == curVer
 	}
+	redisresilience.Observe(ctx, c.breaker, isProbe, probeErr)
 	if probeErr != nil {
-		slog.Warn("empty_claim_cache: probe failed; falling back to DB", "error", probeErr, "runtimes", len(runtimeIDs))
+		redisresilience.DefaultLogLimiter().Warn("empty_claim_cache:probe", "empty_claim_cache: probe failed; falling back to DB", "error", probeErr, "runtimes", len(runtimeIDs))
 	}
 	return probes
 }
@@ -228,6 +238,10 @@ func (c *EmptyClaimCache) MarkEmptyMany(ctx context.Context, observedVersions ma
 	if c == nil || len(observedVersions) == 0 {
 		return
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return
+	}
 	bctx, cancel := c.bounded(ctx)
 	defer cancel()
 	pipe := c.rdb.Pipeline()
@@ -242,10 +256,15 @@ func (c *EmptyClaimCache) MarkEmptyMany(ctx context.Context, observedVersions ma
 		queued = true
 	}
 	if !queued {
+		if isProbe {
+			c.breaker.ReleaseProbe()
+		}
 		return
 	}
-	if _, err := pipe.Exec(bctx); err != nil {
-		slog.Warn("empty_claim_cache: set failed", "error", err, "runtimes", len(observedVersions))
+	_, err := pipe.Exec(bctx)
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("empty_claim_cache:set", "empty_claim_cache: set failed", "error", err, "runtimes", len(observedVersions))
 	}
 }
 
@@ -266,7 +285,9 @@ func (c *EmptyClaimCache) Bump(ctx context.Context, runtimeID string) {
 	pipe := c.rdb.Pipeline()
 	pipe.Incr(bctx, emptyClaimVersion(runtimeID))
 	pipe.Expire(bctx, emptyClaimVersion(runtimeID), emptyClaimVersionTTL)
-	if _, err := pipe.Exec(bctx); err != nil {
-		slog.Warn("empty_claim_cache: bump failed; entry will expire on TTL", "error", err)
+	_, err := pipe.Exec(bctx)
+	redisresilience.Observe(ctx, c.breaker, false, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("empty_claim_cache:bump", "empty_claim_cache: bump failed; entry will expire on TTL", "error", err)
 	}
 }

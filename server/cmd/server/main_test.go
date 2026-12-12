@@ -62,8 +62,8 @@ func TestShardedRelayConfigFromEnvDerivesSafeRetention(t *testing.T) {
 	t.Setenv("REALTIME_RELAY_STREAM_TTL", "")
 
 	cfg := shardedRelayConfigFromEnv()
-	if cfg.StreamMaxLen != 2000 {
-		t.Fatalf("stream max len = %d, want 2000", cfg.StreamMaxLen)
+	if cfg.StreamMaxLen != 1000 {
+		t.Fatalf("stream max len = %d, want 1000", cfg.StreamMaxLen)
 	}
 	if cfg.TrimHorizon != 40*time.Minute {
 		t.Fatalf("trim horizon = %s, want 40m", cfg.TrimHorizon)

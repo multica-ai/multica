@@ -3,10 +3,10 @@ package service
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strconv"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -65,14 +65,15 @@ return #members
 // Redis errors always mean "check PostgreSQL now", so the cache can only reduce
 // load; it is never authoritative for task recovery.
 type ReclaimCheckCache struct {
-	rdb redis.UniversalClient
+	rdb     redis.UniversalClient
+	breaker *redisresilience.CircuitBreaker
 }
 
 func NewReclaimCheckCache(rdb redis.UniversalClient) *ReclaimCheckCache {
 	if rdb == nil {
 		return nil
 	}
-	return &ReclaimCheckCache{rdb: rdb}
+	return &ReclaimCheckCache{rdb: rdb, breaker: redisresilience.DefaultCacheBreaker()}
 }
 
 func reclaimCheckScheduleKey(runtimeID string) string {
@@ -112,6 +113,10 @@ func (c *ReclaimCheckCache) DueRuntimeIDs(ctx context.Context, runtimeIDs []stri
 	if c == nil {
 		return validRuntimeIDs
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return validRuntimeIDs
+	}
 
 	bctx, cancel := c.bounded(ctx)
 	defer cancel()
@@ -126,7 +131,8 @@ func (c *ReclaimCheckCache) DueRuntimeIDs(ctx context.Context, runtimeIDs []stri
 	}
 	_, err := backstopPipe.Exec(bctx)
 	if err != nil && !errors.Is(err, redis.Nil) {
-		slog.Warn("reclaim_check_cache: backstop read failed; falling back to DB", "error", err)
+		redisresilience.Observe(ctx, c.breaker, isProbe, err)
+		redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:backstop", "reclaim_check_cache: backstop read failed; falling back to DB", "error", err)
 		return validRuntimeIDs
 	}
 	backstops := make([]string, len(backstopCommands))
@@ -137,7 +143,8 @@ func (c *ReclaimCheckCache) DueRuntimeIDs(ctx context.Context, runtimeIDs []stri
 			continue
 		}
 		if err != nil {
-			slog.Warn("reclaim_check_cache: backstop result failed; falling back to DB", "error", err)
+			redisresilience.Observe(ctx, c.breaker, isProbe, err)
+			redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:backstop", "reclaim_check_cache: backstop result failed; falling back to DB", "error", err)
 			return validRuntimeIDs
 		}
 		backstops[i] = value
@@ -181,13 +188,15 @@ func (c *ReclaimCheckCache) DueRuntimeIDs(ctx context.Context, runtimeIDs []stri
 	}
 	if len(scheduleCommands) > 0 {
 		if _, err := pipe.Exec(bctx); err != nil {
-			slog.Warn("reclaim_check_cache: schedule read failed; falling back to DB", "error", err)
+			redisresilience.Observe(ctx, c.breaker, isProbe, err)
+			redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:schedule", "reclaim_check_cache: schedule read failed; falling back to DB", "error", err)
 			return validRuntimeIDs
 		}
 		for _, command := range scheduleCommands {
 			count, err := command.count.Result()
 			if err != nil {
-				slog.Warn("reclaim_check_cache: schedule result failed; falling back to DB", "error", err)
+				redisresilience.Observe(ctx, c.breaker, isProbe, err)
+				redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:schedule", "reclaim_check_cache: schedule result failed; falling back to DB", "error", err)
 				return validRuntimeIDs
 			}
 			if count > 0 {
@@ -195,6 +204,7 @@ func (c *ReclaimCheckCache) DueRuntimeIDs(ctx context.Context, runtimeIDs []stri
 			}
 		}
 	}
+	redisresilience.Observe(ctx, c.breaker, isProbe, nil)
 	dueRuntimeIDs := make([]string, 0, len(validRuntimeIDs))
 	for i, runtimeID := range validRuntimeIDs {
 		if due[i] {
@@ -225,19 +235,25 @@ func (c *ReclaimCheckCache) track(ctx context.Context, runtimeID, taskID string,
 	if c == nil || runtimeID == "" || taskID == "" || checkAfter.IsZero() {
 		return
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return
+	}
 	bctx, cancel := c.bounded(ctx)
 	defer cancel()
 	key := reclaimCheckScheduleKey(runtimeID)
 	if onlyLater {
-		if err := c.rdb.Eval(
+		err := c.rdb.Eval(
 			bctx,
 			reclaimCheckTrackLaterScript,
 			[]string{key},
 			taskID,
 			checkAfter.UnixMilli(),
 			ReclaimCheckScheduleTTL.Milliseconds(),
-		).Err(); err != nil {
-			slog.Warn("reclaim_check_cache: extend hint failed; DB fallback remains active", "error", err)
+		).Err()
+		redisresilience.Observe(ctx, c.breaker, isProbe, err)
+		if err != nil {
+			redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:extend", "reclaim_check_cache: extend hint failed; DB fallback remains active", "error", err)
 		}
 		return
 	}
@@ -245,8 +261,10 @@ func (c *ReclaimCheckCache) track(ctx context.Context, runtimeID, taskID string,
 	member := redis.Z{Score: float64(checkAfter.UnixMilli()), Member: taskID}
 	pipe.ZAdd(bctx, key, member)
 	pipe.Expire(bctx, key, ReclaimCheckScheduleTTL)
-	if _, err := pipe.Exec(bctx); err != nil {
-		slog.Warn("reclaim_check_cache: track failed; DB fallback remains active", "error", err)
+	_, err := pipe.Exec(bctx)
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:track", "reclaim_check_cache: track failed; DB fallback remains active", "error", err)
 	}
 }
 
@@ -257,10 +275,16 @@ func (c *ReclaimCheckCache) Forget(ctx context.Context, runtimeID, taskID string
 	if c == nil || runtimeID == "" || taskID == "" {
 		return
 	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
+		return
+	}
 	bctx, cancel := c.bounded(ctx)
 	defer cancel()
-	if err := c.rdb.ZRem(bctx, reclaimCheckScheduleKey(runtimeID), taskID).Err(); err != nil {
-		slog.Warn("reclaim_check_cache: forget failed; stale hint will expire", "error", err)
+	err := c.rdb.ZRem(bctx, reclaimCheckScheduleKey(runtimeID), taskID).Err()
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:forget", "reclaim_check_cache: forget failed; stale hint will expire", "error", err)
 	}
 }
 
@@ -273,6 +297,10 @@ func (c *ReclaimCheckCache) Forget(ctx context.Context, runtimeID, taskID string
 // Redis; any excess due hints remain due and fail open to another DB pass.
 func (c *ReclaimCheckCache) MarkChecked(ctx context.Context, runtimeIDs []string, checkedThrough, retryAfter time.Time) {
 	if c == nil || len(runtimeIDs) == 0 {
+		return
+	}
+	allowed, isProbe := redisresilience.AllowDegradable(ctx, c.breaker)
+	if !allowed {
 		return
 	}
 	if retryAfter.IsZero() || !retryAfter.After(checkedThrough) {
@@ -297,7 +325,15 @@ func (c *ReclaimCheckCache) MarkChecked(ctx context.Context, runtimeIDs []string
 		)
 		pipe.Set(bctx, reclaimCheckBackstopKey(runtimeID), checkedMillis, ReclaimCheckBackstopInterval)
 	}
-	if _, err := pipe.Exec(bctx); err != nil {
-		slog.Warn("reclaim_check_cache: mark checked failed; falling back to DB", "error", err)
+	if pipe.Len() == 0 {
+		if isProbe {
+			c.breaker.ReleaseProbe()
+		}
+		return
+	}
+	_, err := pipe.Exec(bctx)
+	redisresilience.Observe(ctx, c.breaker, isProbe, err)
+	if err != nil {
+		redisresilience.DefaultLogLimiter().Warn("reclaim_check_cache:mark_checked", "reclaim_check_cache: mark checked failed; falling back to DB", "error", err)
 	}
 }

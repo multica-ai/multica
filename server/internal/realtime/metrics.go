@@ -28,9 +28,17 @@ type Metrics struct {
 	// post-auth read path.
 	InboundTooLargeTotal atomic.Int64
 
+	// TaskMessageTruncatedTotal counts outbound task:message frames truncated
+	// in the WebSocket projection layer to stay within size budgets.
+	TaskMessageTruncatedTotal atomic.Int64
+
 	// Per-event-type send counters keyed by event type string.
 	// Value is *atomic.Int64.
 	eventSent sync.Map
+
+	// Per-event-type oversized Redis relay frame counters keyed by event type.
+	// Value is *atomic.Int64.
+	redisOversizedFrames sync.Map
 
 	// Per-scope subscribe / unsubscribe / deny counters. Keyed by scope
 	// type string ("workspace", "user", "task", "chat"). Value is
@@ -102,6 +110,21 @@ func (m *Metrics) RecordEvent(eventType string) {
 		return
 	}
 	loadOrInitCounter(&m.eventSent, eventType).Add(1)
+}
+
+// RecordRedisOversizedFrame increments the per-event-type counter for frames
+// skipped from Redis relay XADD because they exceeded the frame size limit.
+func (m *Metrics) RecordRedisOversizedFrame(eventType string) {
+	if eventType == "" {
+		eventType = "unknown"
+	}
+	loadOrInitCounter(&m.redisOversizedFrames, eventType).Add(1)
+}
+
+// RedisOversizedFramesByType returns a copy of oversized frame counts by event
+// type for Prometheus collection and diagnostics.
+func (m *Metrics) RedisOversizedFramesByType() map[string]int64 {
+	return snapshotCounters(&m.redisOversizedFrames)
 }
 
 // SubscribesTotal returns the per-scope-type counter for successful subscribes.
@@ -211,6 +234,7 @@ func (m *Metrics) Snapshot() map[string]any {
 		"messages_dropped_total":            m.MessagesDroppedTotal.Load(),
 		"membership_removals_dropped_total": m.MembershipRemovalDroppedTotal.Load(),
 		"inbound_too_large_total":           m.InboundTooLargeTotal.Load(),
+		"task_message_truncated_total":      m.TaskMessageTruncatedTotal.Load(),
 		"events_sent_by_type":               snapshotCounters(&m.eventSent),
 		"subscribes_total":                  snapshotCounters(&m.subscribeTotal),
 		"unsubscribes_total":                snapshotCounters(&m.unsubscribeTotal),
@@ -236,6 +260,7 @@ func (m *Metrics) Snapshot() map[string]any {
 			"max_memory_bytes":        m.RedisMaxMemoryBytes.Load(),
 			"evicted_keys":            m.RedisEvictedKeys.Load(),
 			"streams":                 m.RedisStreamObservations(),
+			"oversized_frames_total":  snapshotCounters(&m.redisOversizedFrames),
 			"last_error":              m.lastRedisErr(),
 		},
 	}
@@ -251,7 +276,9 @@ func (m *Metrics) Reset() {
 	m.MessagesSentTotal.Store(0)
 	m.MessagesDroppedTotal.Store(0)
 	m.InboundTooLargeTotal.Store(0)
+	m.TaskMessageTruncatedTotal.Store(0)
 	m.eventSent.Range(func(k, _ any) bool { m.eventSent.Delete(k); return true })
+	m.redisOversizedFrames.Range(func(k, _ any) bool { m.redisOversizedFrames.Delete(k); return true })
 	m.subscribeTotal.Range(func(k, _ any) bool { m.subscribeTotal.Delete(k); return true })
 	m.unsubscribeTotal.Range(func(k, _ any) bool { m.unsubscribeTotal.Delete(k); return true })
 	m.subscribeDeniedTotal.Range(func(k, _ any) bool { m.subscribeDeniedTotal.Delete(k); return true })

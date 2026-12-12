@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/oklog/ulid/v2"
 	"github.com/redis/go-redis/v9"
 )
@@ -152,6 +153,7 @@ type RedisRelay struct {
 
 	daemonRuntime DaemonRuntimeDeliverer
 	wecomOutbound WecomOutboundDeliverer
+	writeBreaker  *redisresilience.CircuitBreaker
 }
 
 type scopeConsumer struct {
@@ -191,6 +193,7 @@ func NewRedisRelayWithClientsAndConfig(hub *Hub, writeRDB, readRDB redis.Univers
 		consumers:         make(map[scopeKey]*scopeConsumer),
 		streamsWithoutTTL: make(map[string]struct{}),
 		ttlScanSeen:       make(map[string]struct{}),
+		writeBreaker:      redisresilience.DefaultRelayWriteBreaker(),
 	}
 }
 
@@ -298,8 +301,15 @@ func (r *RedisRelay) publish(scopeType, scopeID, exclude string, frame []byte) {
 }
 
 func (r *RedisRelay) publishWithID(scopeType, scopeID, exclude string, frame []byte, id string) error {
-	ev := newEnvelope(r.nodeID, scopeType, scopeID, exclude, frame, id)
+	if !allowRelayFrameSize(scopeType, scopeID, frame, r.retention.MaxFrameBytes) {
+		return nil
+	}
 	stream := StreamKey(scopeType, scopeID)
+	allowed, isProbe := allowRelayWrite(r.writeBreaker, "realtime/redis", scopeType, scopeID, stream)
+	if !allowed {
+		return redisresilience.ErrCircuitOpen
+	}
+	ev := newEnvelope(r.nodeID, scopeType, scopeID, exclude, frame, id)
 	args := &redis.XAddArgs{
 		Stream: stream,
 		MaxLen: r.retention.StreamMaxLen,
@@ -307,14 +317,13 @@ func (r *RedisRelay) publishWithID(scopeType, scopeID, exclude string, frame []b
 		Values: envelopeRedisValues(ev),
 	}
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := relayWriteContext()
 	defer cancel()
 	if err := r.writeRDB.XAdd(ctx, args).Err(); err != nil {
-		M.RedisXAddErrors.Add(1)
-		M.SetRedisLastError(err.Error())
-		slog.Warn("realtime/redis: XADD failed", "error", err, "scope", scopeType, "scope_id", scopeID)
+		observeRelayWriteError(r.writeBreaker, isProbe, "realtime/redis", "realtime/redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID)
 		return err
 	}
+	r.writeBreaker.RecordSuccess(isProbe)
 	M.RedisXAddTotal.Add(1)
 	M.RedisLastXAddLagMicros.Store(time.Since(start).Microseconds())
 	if r.retention.StreamTTLEnabled {

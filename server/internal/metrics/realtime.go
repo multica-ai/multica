@@ -16,6 +16,7 @@ type RealtimeCollector struct {
 	messagesSentTotal      *prometheus.Desc
 	messagesDropped        *prometheus.Desc
 	inboundTooLarge        *prometheus.Desc
+	taskMessageTruncated   *prometheus.Desc
 	redisConnected         *prometheus.Desc
 	redisXAddTotal         *prometheus.Desc
 	redisXAddErrors        *prometheus.Desc
@@ -33,6 +34,7 @@ type RealtimeCollector struct {
 	redisEvictedKeys       *prometheus.Desc
 	redisStreamEntries     *prometheus.Desc
 	redisStreamPTTL        *prometheus.Desc
+	redisOversizedFrames   *prometheus.Desc
 }
 
 func NewRealtimeCollector(m *realtime.Metrics) *RealtimeCollector {
@@ -46,6 +48,7 @@ func NewRealtimeCollector(m *realtime.Metrics) *RealtimeCollector {
 		messagesSentTotal:      newRealtimeDesc("messages_sent_total", "Total realtime messages sent."),
 		messagesDropped:        newRealtimeDesc("messages_dropped_total", "Total realtime messages dropped."),
 		inboundTooLarge:        newRealtimeDesc("inbound_too_large_total", "Total realtime connections closed for exceeding the inbound message size limit."),
+		taskMessageTruncated:   newRealtimeDesc("task_message_truncated_total", "Total outbound task:message realtime frames truncated to stay within size budgets."),
 		redisConnected:         newRealtimeDesc("redis_connected", "Whether the realtime Redis relay is connected."),
 		redisXAddTotal:         newRealtimeDesc("redis_xadd_total", "Total Redis XADD operations by the realtime relay."),
 		redisXAddErrors:        newRealtimeDesc("redis_xadd_errors_total", "Total Redis XADD errors by the realtime relay."),
@@ -63,6 +66,7 @@ func NewRealtimeCollector(m *realtime.Metrics) *RealtimeCollector {
 		redisEvictedKeys:       newRealtimeDesc("redis_evicted_keys", "Redis instance evicted_keys sampled by the realtime relay."),
 		redisStreamEntries:     prometheus.NewDesc("multica_realtime_redis_stream_entries", "Current entry count of a sampled relay stream.", []string{"stream"}, nil),
 		redisStreamPTTL:        prometheus.NewDesc("multica_realtime_redis_stream_pttl_milliseconds", "Remaining relay stream TTL in milliseconds; -1 means no TTL and -2 means missing.", []string{"stream"}, nil),
+		redisOversizedFrames:   prometheus.NewDesc("multica_realtime_redis_oversized_frames_total", "Total realtime frames skipped from Redis relay XADD for exceeding the maximum frame size.", []string{"event_type"}, nil),
 	}
 }
 
@@ -79,6 +83,7 @@ func (c *RealtimeCollector) Describe(ch chan<- *prometheus.Desc) {
 		c.messagesSentTotal,
 		c.messagesDropped,
 		c.inboundTooLarge,
+		c.taskMessageTruncated,
 		c.redisConnected,
 		c.redisXAddTotal,
 		c.redisXAddErrors,
@@ -96,6 +101,7 @@ func (c *RealtimeCollector) Describe(ch chan<- *prometheus.Desc) {
 		c.redisEvictedKeys,
 		c.redisStreamEntries,
 		c.redisStreamPTTL,
+		c.redisOversizedFrames,
 	} {
 		ch <- desc
 	}
@@ -113,6 +119,7 @@ func (c *RealtimeCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.messagesSentTotal, prometheus.CounterValue, float64(m.MessagesSentTotal.Load()))
 	ch <- prometheus.MustNewConstMetric(c.messagesDropped, prometheus.CounterValue, float64(m.MessagesDroppedTotal.Load()))
 	ch <- prometheus.MustNewConstMetric(c.inboundTooLarge, prometheus.CounterValue, float64(m.InboundTooLargeTotal.Load()))
+	ch <- prometheus.MustNewConstMetric(c.taskMessageTruncated, prometheus.CounterValue, float64(m.TaskMessageTruncatedTotal.Load()))
 	ch <- prometheus.MustNewConstMetric(c.redisConnected, prometheus.GaugeValue, boolFloat(m.RedisConnected.Load()))
 	ch <- prometheus.MustNewConstMetric(c.redisXAddTotal, prometheus.CounterValue, float64(m.RedisXAddTotal.Load()))
 	ch <- prometheus.MustNewConstMetric(c.redisXAddErrors, prometheus.CounterValue, float64(m.RedisXAddErrors.Load()))
@@ -132,6 +139,9 @@ func (c *RealtimeCollector) Collect(ch chan<- prometheus.Metric) {
 	for stream, observation := range m.RedisStreamObservations() {
 		ch <- prometheus.MustNewConstMetric(c.redisStreamEntries, prometheus.GaugeValue, float64(observation.Entries), stream)
 		ch <- prometheus.MustNewConstMetric(c.redisStreamPTTL, prometheus.GaugeValue, float64(observation.PTTLMillis), stream)
+	}
+	for eventType, count := range m.RedisOversizedFramesByType() {
+		ch <- prometheus.MustNewConstMetric(c.redisOversizedFrames, prometheus.CounterValue, float64(count), eventType)
 	}
 }
 
