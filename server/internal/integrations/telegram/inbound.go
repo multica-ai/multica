@@ -208,8 +208,8 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if quoted != nil && addressed {
 		quotedMedia = mediaFromMessage(quoted)
 	}
-	quotedHuman := m.ReplyToMessage != nil && m.ReplyToMessage.From != nil && !m.ReplyToMessage.From.IsBot
-	quotesMessage := external || (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesOther := m.ReplyToMessage != nil && !repliedToBot
+	quotesMessage := external || (chatType == channel.ChatTypeGroup && mentioned && quotesOther) || quotedMedia != nil
 	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
 	hasSelectedContext := quotesMessage || quotesPart
 	if quotesPart {
@@ -412,12 +412,6 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 	} else if strings.TrimSpace(quotedText) == "" {
 		quotedText = "[empty or non-text message]"
 	}
-	sender := "Unknown user"
-	if quoted.From != nil {
-		if name := senderDisplayName(quoted.From); name != "" {
-			sender = name
-		}
-	}
 	// Telegram names no message id for one quoted from a private chat or a
 	// basic group.
 	id := ""
@@ -425,7 +419,7 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 		id = fmt.Sprintf(" message_id=%q", messageKey(chatID, quoted.MessageID))
 	}
 	block := fmt.Sprintf("<quoted_message%s sender=%q type=%q>\n%s\n</quoted_message>",
-		id, sender, classifyMessage(quoted), quotedText)
+		id, messageSender(quoted), classifyMessage(quoted), quotedText)
 	return prependBlock(block, instruction)
 }
 
@@ -577,6 +571,20 @@ func isTelegramUsernameByte(b byte) bool {
 
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+}
+
+// messageSender names who a message is from as members see it: the group or
+// channel it was sent as, else the user.
+func messageSender(m *Message) string {
+	if m.SenderChat != nil && m.SenderChat.Title != "" {
+		return m.SenderChat.Title
+	}
+	if m.From != nil {
+		if name := senderDisplayName(m.From); name != "" {
+			return name
+		}
+	}
+	return "Unknown user"
 }
 
 // senderDisplayName renders "First Last" or the username as fallback.

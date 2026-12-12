@@ -175,7 +175,8 @@ type Message struct {
 	MigrateFromChatID int64 `json:"migrate_from_chat_id,omitempty"`
 
 	MessageID       int64           `json:"message_id"`
-	From            *User           `json:"from"`
+	From            *User           `json:"from"`                  // a placeholder, usually a bot, when SenderChat is set
+	SenderChat      *Chat           `json:"sender_chat,omitempty"` // set when sent as the group (an anonymous admin) or as a channel
 	Chat            Chat            `json:"chat"`
 	Date            int64           `json:"date"`
 	Text            string          `json:"text"`

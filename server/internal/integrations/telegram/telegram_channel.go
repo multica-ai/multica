@@ -131,6 +131,11 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 	}
 	msg, ok := inboundFromUpdateWithContext(u, c.botID, c.botUsername, c.recent)
 	if !ok {
+		// A message sent as the group or a channel names no member to run
+		// anything for, but it is part of the conversation.
+		if u.Message != nil && u.Message.SenderChat != nil {
+			c.bufferMessage(u.Message)
+		}
 		return nil
 	}
 	c.recordRecent(u.Message, msg)
@@ -178,7 +183,14 @@ func chatMigration(m *Message) (from, to string, ok bool) {
 // because the next @-mention wants the conversation as members saw it. p2p
 // messages are never buffered: a 1:1 chat is already one continuous session.
 func (c *telegramChannel) recordRecent(m *Message, msg channel.InboundMessage) {
-	if c.recent == nil || m == nil || msg.Source.ChatType != channel.ChatTypeGroup {
+	if m == nil || msg.Source.ChatType != channel.ChatTypeGroup {
+		return
+	}
+	c.bufferMessage(m)
+}
+
+func (c *telegramChannel) bufferMessage(m *Message) {
+	if c.recent == nil {
 		return
 	}
 	var threadID int64
