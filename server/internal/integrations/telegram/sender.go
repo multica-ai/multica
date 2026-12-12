@@ -80,7 +80,7 @@ func (s *sender) Send(ctx context.Context, out channel.OutboundMessage) (channel
 	}
 
 	var lastID string
-	for _, chunk := range chunkMessage(out.Text, maxMessageUnits) {
+	for _, chunk := range chunkMessage(layoutTables(out.Text), maxMessageUnits) {
 		var reply *replyParameters
 		if replyTo != 0 {
 			reply = &replyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
