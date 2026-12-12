@@ -2,9 +2,9 @@ import type { SupportedLocale } from "@multica/core/i18n";
 export { docsHrefForLocale } from "@/lib/docs-href";
 
 export type Locale = SupportedLocale;
-export type LandingDictionaryLocale = "en" | "zh" | "ko" | "ja";
+export type LandingDictionaryLocale = "en" | "zh" | "ko" | "ja" | "pt-BR";
 
-export const locales: Locale[] = ["en", "zh-Hans", "ko", "ja"];
+export const locales: Locale[] = ["en", "zh-Hans", "ko", "ja", "pt-BR"];
 
 export const localeLabels: Record<Locale, string> = {
   en: "English",
@@ -14,8 +14,7 @@ export const localeLabels: Record<Locale, string> = {
   "zh-Hant": "\u7e41\u9ad4\u4e2d\u6587",
   ko: "\ud55c\uad6d\uc5b4",
   ja: "\u65e5\u672c\u8a9e",
-  // The landing dictionary has no French, Spanish, Russian or Brazilian Portuguese variant yet.
-  // `locales` above still offers four languages; these labels satisfy the Record type.
+  // French, Spanish and Russian are supported by the app, but use English on the site.
   fr: "FR",
   es: "ES",
   ru: "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
@@ -25,8 +24,7 @@ export const localeLabels: Record<Locale, string> = {
 export function toLandingDictionaryLocale(
   locale: Locale,
 ): LandingDictionaryLocale {
-  if (locale === "ko") return "ko";
-  if (locale === "ja") return "ja";
+  if (locale === "ko" || locale === "ja" || locale === "pt-BR") return locale;
   return isZhLocale(locale) ? "zh" : "en";
 }
 
