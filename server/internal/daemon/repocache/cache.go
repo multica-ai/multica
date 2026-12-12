@@ -84,6 +84,7 @@ var agentGitExcludePatterns = []string{
 	".pi",
 	".omp",
 	".zcode",
+	".agents/plugins/multica/",
 }
 
 const repoCacheGitTimeout = 10 * time.Minute

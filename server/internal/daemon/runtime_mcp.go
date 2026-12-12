@@ -490,6 +490,9 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 		// providers already make and avoids sending full tool-chain state over
 		// the wire.
 		path, key, source, format = filepath.Join(home, ".omp", "agent", "mcp.json"), "mcpServers", "User config", "json"
+	case "antigravity":
+		// Inventory only: agy loads its user config directly.
+		path, key, source, format = filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "User config", "jsonc"
 	default:
 		return []runtimeLocalMcpServerSummary{}, false, nil
 	}
@@ -574,13 +577,16 @@ func listClaudePluginMcpServers(configDir string) []runtimeLocalMcpServerSummary
 	return out
 }
 
-func readRuntimeMcpDocument(path, format string) (map[string]any, error) {
+func readRuntimeMcpDocument(path, format string, allowEmpty bool) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read runtime MCP config: %w", err)
+	}
+	if allowEmpty && len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
 	}
 	cfg, err := unmarshalRuntimeMcpConfig(raw, format)
 	if err != nil {
@@ -590,7 +596,8 @@ func readRuntimeMcpDocument(path, format string) (map[string]any, error) {
 }
 
 func readRuntimeMcpServers(provider, cliVersion, path, key, format string) (map[string]any, error) {
-	cfg, err := readRuntimeMcpDocument(path, format)
+	// agy treats a blank user config as an empty server list.
+	cfg, err := readRuntimeMcpDocument(path, format, provider == "antigravity")
 	if err != nil {
 		return nil, err
 	}
@@ -599,7 +606,7 @@ func readRuntimeMcpServers(provider, cliVersion, path, key, format string) (map[
 		return servers, nil
 	}
 
-	overlay, err := readRuntimeMcpDocument(filepath.Join(filepath.Dir(path), "opencode.jsonc"), "jsonc")
+	overlay, err := readRuntimeMcpDocument(filepath.Join(filepath.Dir(path), "opencode.jsonc"), "jsonc", false)
 	if err != nil {
 		return nil, err
 	}
@@ -731,8 +738,10 @@ func runtimeMcpTransport(entry map[string]any) string {
 	if _, ok := entry["command"]; ok {
 		return "stdio"
 	}
-	if _, ok := entry["url"]; ok {
-		return "http"
+	for _, key := range []string{"url", "serverUrl"} {
+		if _, ok := entry[key]; ok {
+			return "http"
+		}
 	}
 	return "unknown"
 }

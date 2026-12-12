@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -75,6 +76,51 @@ func TestListRuntimeLocalMcpServersOmpReadsNativeConfig(t *testing.T) {
 	}
 	if servers[0].Name != "native" || servers[0].Transport != "stdio" || servers[0].Enabled {
 		t.Fatalf("native summary = %#v", servers[0])
+	}
+}
+
+func TestListRuntimeLocalMcpServersAntigravity(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	configDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(configDir, "mcp_config.json")
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    []runtimeLocalMcpServerSummary
+	}{
+		{name: "missing"},
+		{name: "blank", content: " \n"},
+		{name: "jsonc", content: `{
+			// Native agy configuration
+			"mcpServers": {
+				"docs": {"serverUrl":"https://private.example/mcp","headers":{"Authorization":"Bearer local-secret"}},
+				"tools": {"command":"fixture","env":{"TOKEN":"local-secret"},"disabled":true}
+			}
+		}`, want: []runtimeLocalMcpServerSummary{
+			{Name: "docs", Transport: "http", Source: "User config", Enabled: true},
+			{Name: "tools", Transport: "stdio", Source: "User config", Enabled: false},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.content != "" {
+				if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			servers, supported, err := listRuntimeLocalMcpServers("antigravity", "")
+			if err != nil || !supported || !slices.Equal(servers, tc.want) {
+				t.Fatalf("supported=%v inventory=%#v err=%v", supported, servers, err)
+			}
+			managed := json.RawMessage(`{"mcpServers":{"managed":{"command":"fixture"}}}`)
+			merged, err := mergeRuntimeAndAgentMcpConfig("antigravity", "", managed, nil)
+			if err != nil || string(merged) != string(managed) {
+				t.Fatal("native agy MCP config must not be merged into managed config")
+			}
+		})
 	}
 }
 
