@@ -7,6 +7,7 @@ import { nextContentWidth, useAppearanceStore, useReducedMotion } from "@multica
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import {
+  findSavedShortcutAction,
   formatShortcut,
   getShortcut,
   isEditableShortcutTarget,
@@ -263,6 +264,9 @@ export function GlobalShortcuts() {
       // Non-editable Cmd+Z / Z workspace undo runs before general shortcuts
       // and yields to active Inbox undo toasts on plain Z.
       if (!isGuest && handleWorkspaceUndoKeyDown(event, currentWorkspaceId)) return;
+      // Asked once per keypress, and only for a key some action answers.
+      let saved: ShortcutActionId | null | undefined;
+      const savedOwner = () => (saved === undefined ? (saved = findSavedShortcutAction(event)) : saved);
       const actionId = GLOBAL_ACTIONS.find((candidate) => {
         const action = SHORTCUT_ACTION_BY_ID[candidate];
         if (!action.allowInEditable && isEditableShortcutTarget(event.target)) {
@@ -277,6 +281,11 @@ export function GlobalShortcuts() {
         }
         if (!isShortcutActionAvailable(candidate, isGuest)) return false;
         if (!shortcutMatchesEvent(getShortcut(candidate), event)) return false;
+        // A binding the reader saved owns the key: a default this version added
+        // on the same key must not take it from the action they chose. The key
+        // then reaches that action's own listener, or keeps its meaning.
+        const owner = savedOwner();
+        if (owner !== null && owner !== candidate) return false;
         // Asked only once the chord matched, so an unrelated keypress never
         // reads the contexts. A dialog or portal layer keeps its keys, as it
         // does for the issue verbs (R, S, ...), and without a timeline for the
