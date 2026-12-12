@@ -1908,7 +1908,7 @@
   },
   "channels": {
     "breadcrumb": "Trilha de navegação",
-    "add": "Adicionar canal de mensageria",
+    "empty": "Nenhum canal de mensageria conectado",
     "connect": "Conectar",
     "disconnect": "Desconectar",
     "open": "Abrir",

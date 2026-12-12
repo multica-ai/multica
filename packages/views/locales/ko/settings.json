@@ -1892,7 +1892,7 @@
   },
   "channels": {
     "breadcrumb": "탐색 경로",
-    "add": "메시지 채널 추가",
+    "empty": "연결된 메시지 채널이 없습니다",
     "connect": "연결",
     "disconnect": "연결 해제",
     "open": "열기",

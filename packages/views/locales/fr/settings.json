@@ -1908,7 +1908,7 @@
   },
   "channels": {
     "breadcrumb": "Fil d'Ariane",
-    "add": "Ajouter un canal de messagerie",
+    "empty": "Aucun canal de messagerie connecté",
     "connect": "Connecter",
     "disconnect": "Déconnecter",
     "open": "Ouvrir",
