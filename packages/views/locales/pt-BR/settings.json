@@ -1178,6 +1178,8 @@
   },
   "workspace": {
     "section_general": "Detalhes do espaço de trabalho",
+    "mention_all_label": "Permitir menções @todos",
+    "mention_all_description": "Quando desativado, @todos em comentários e descrições deixa de enviar uma notificação na caixa de entrada para cada membro e some da lista de menções.",
     "logo_label": "Logo do espaço de trabalho",
     "change_logo_aria": "Alterar logo do espaço de trabalho",
     "click_logo_hint": "Clique no logo para enviar uma imagem ou criar um ícone de texto",
