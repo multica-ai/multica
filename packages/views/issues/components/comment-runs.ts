@@ -155,7 +155,7 @@ export function buildCommentRunView(
         }),
       )];
       const candidates = ids.flatMap((id) => id && comments.has(id) ? [comments.get(id)!] : []);
-      const latestCandidateId = () => [...candidates].sort((a, b) => b.created_at.localeCompare(a.created_at)
+      const latestCandidateId = (entries = candidates) => [...entries].sort((a, b) => b.created_at.localeCompare(a.created_at)
         || (timelineOrder.get(b.id) ?? -1) - (timelineOrder.get(a.id) ?? -1))[0]?.id;
       const resolvedTriggerId = resolveRedirectedAnchorId(source.trigger_comment_id, anchorRedirects);
       // Task events can arrive before their comments. Preserve the intended
@@ -163,17 +163,16 @@ export function buildCommentRunView(
       anchorId = resolvedTriggerId && ids.includes(resolvedTriggerId)
         ? resolvedTriggerId
         : latestCandidateId() ?? ids.find((id) => !!id);
-      // A same-thread batch answers its latest covered input: the comment its
-      // reply hangs under and quotes when the two are apart (MUL-7628). Before
-      // claim, a newly coalesced trigger moves the anchor down. After claim,
-      // `ids` comes from delivered_comment_ids and freezes the anchor at the
-      // actual delivery boundary. Wait for missing comments instead of guessing
-      // their thread; historical batches spanning several threads retain their
-      // trigger.
-      const root = candidates[0] && threadRoot(candidates[0].id);
-      if (root && candidates.length === ids.filter(Boolean).length
-        && candidates.every((entry) => threadRoot(entry.id) === root)) {
-        anchorId = latestCandidateId();
+      // The planned/delivered batch owns the thread. Supplements in that
+      // thread advance its anchor; a cross-thread steer must not send it back
+      // to the trigger. Without a base batch, retain supplement-only placement.
+      // Wait for missing base comments; historical cross-thread batches keep
+      // their trigger rather than acquiring a new owner.
+      const baseAnchorIds = [...new Set(baseIds.filter((id): id is string => !!id))];
+      const anchorIds = baseAnchorIds.length > 0 ? baseAnchorIds : ids.filter((id): id is string => !!id);
+      const root = anchorIds[0] && threadRoot(anchorIds[0]);
+      if (root && anchorIds.every((id) => threadRoot(id) === root)) {
+        anchorId = latestCandidateId(candidates.filter((entry) => threadRoot(entry.id) === root));
       }
       const priorAnchor = resolveRedirectedAnchorId(priorAnchors.get(source.id), anchorRedirects);
       if (priorAnchor && ids.includes(priorAnchor) && candidates.length < ids.filter(Boolean).length) {
