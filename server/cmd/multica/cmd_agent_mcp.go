@@ -26,30 +26,31 @@ var agentMcpCmd = &cobra.Command{
 }
 
 var agentMcpListCmd = &cobra.Command{
-	Use:   "list <agent-id>",
+	Use:   "list <agent-name|id>",
 	Short: "List the workspace MCP servers assigned to an agent",
 	Args:  exactArgs(1),
 	RunE:  runAgentMcpList,
 }
 
 var agentMcpAddCmd = &cobra.Command{
-	Use:   "add <agent-id> <server-id>",
+	Use:   "add <agent-name|id> <server-name|id>",
 	Short: "Give a workspace MCP server to an agent",
-	Long: "Assigns a workspace MCP server to this agent, enabled. Take the server " +
-		"id from 'multica workspace mcp list'. Adding one twice is a no-op.",
-	Args: exactArgs(2),
-	RunE: runAgentMcpAdd,
+	Long: "Assigns a workspace MCP server to this agent, enabled. Agents and servers " +
+		"can be identified by name or ID. Adding one twice is a no-op.",
+	Example: "  multica agent mcp add assistant example --workspace my-workspace",
+	Args:    exactArgs(2),
+	RunE:    runAgentMcpAdd,
 }
 
 var agentMcpEnableCmd = &cobra.Command{
-	Use:   "enable <agent-id> <server-id>",
+	Use:   "enable <agent-name|id> <server-name|id>",
 	Short: "Turn an assigned MCP server back on for this agent",
 	Args:  exactArgs(2),
 	RunE:  runAgentMcpEnable,
 }
 
 var agentMcpDisableCmd = &cobra.Command{
-	Use:   "disable <agent-id> <server-id>",
+	Use:   "disable <agent-name|id> <server-name|id>",
 	Short: "Turn an assigned MCP server off for this agent",
 	Long: "Stops the agent from receiving this server without dropping the " +
 		"assignment, so turning it back on later is one command.",
@@ -58,7 +59,7 @@ var agentMcpDisableCmd = &cobra.Command{
 }
 
 var agentMcpRemoveCmd = &cobra.Command{
-	Use:   "remove <agent-id> <server-id>",
+	Use:   "remove <agent-name|id> <server-name|id>",
 	Short: "Take a workspace MCP server away from an agent",
 	Long: "Removes the assignment. The workspace library entry itself is " +
 		"untouched and other agents keep theirs.",
@@ -79,6 +80,7 @@ func init() {
 	} {
 		cmd.Flags().String("output", "table", "Output format: table or json")
 	}
+	agentMcpCmd.PersistentFlags().String("workspace", "", "Target workspace ID, slug, or ID prefix")
 }
 
 func agentMcpPath(agentID string, parts ...string) string {
@@ -89,36 +91,56 @@ func agentMcpPath(agentID string, parts ...string) string {
 	return path
 }
 
-func runAgentMcpList(cmd *cobra.Command, args []string) error {
-	agentID := strings.TrimSpace(args[0])
+func agentMcpClient(ctx context.Context, cmd *cobra.Command) (*cli.APIClient, mcpWorkspace, error) {
+	ws := mcpWorkspace{Label: "unspecified"}
+	if cmd.Flags().Changed("workspace") || strings.TrimSpace(resolveWorkspaceID(cmd)) != "" {
+		var err error
+		ws, err = resolveMcpWorkspace(ctx, cmd, nil)
+		if err != nil {
+			return nil, mcpWorkspace{}, err
+		}
+	}
 	client, err := newAPIClient(cmd)
+	if err != nil {
+		return nil, mcpWorkspace{}, err
+	}
+	client.WorkspaceID = ws.ID
+	return client, ws, nil
+}
+
+func runAgentMcpList(cmd *cobra.Command, args []string) error {
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	client, ws, err := agentMcpClient(ctx, cmd)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
+	agentID, err := resolveAgent(ctx, client, strings.TrimSpace(args[0]))
+	if err != nil {
+		return mcpWorkspaceError(ws, err)
+	}
 
 	var servers []workspaceMcpServer
 	if err := client.GetJSON(ctx, agentMcpPath(agentID), &servers); err != nil {
-		return fmt.Errorf("list agent mcp servers: %w", err)
+		return mcpWorkspaceError(ws, fmt.Errorf("list agent mcp servers: %w", err))
 	}
 	return printWorkspaceMcpServers(cmd, servers)
 }
 
 func runAgentMcpAdd(cmd *cobra.Command, args []string) error {
-	agentID, serverID := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
-	client, err := newAPIClient(cmd)
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	client, ws, agentID, serverID, err := resolveAgentMcpArgs(ctx, cmd, args)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
 
 	var servers []workspaceMcpServer
 	body := map[string]any{"server_id": serverID}
 	if err := client.PostJSON(ctx, agentMcpPath(agentID), body, &servers); err != nil {
-		return fmt.Errorf("add agent mcp server: %w", err)
+		return mcpWorkspaceError(ws, fmt.Errorf("add agent mcp server: %w", err))
 	}
+	printMcpWorkspace(cmd, ws)
 	return printWorkspaceMcpServers(cmd, servers)
 }
 
@@ -131,34 +153,50 @@ func runAgentMcpDisable(cmd *cobra.Command, args []string) error {
 }
 
 func setAgentMcpEnabled(cmd *cobra.Command, args []string, enabled bool) error {
-	agentID, serverID := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
-	client, err := newAPIClient(cmd)
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	client, ws, agentID, serverID, err := resolveAgentMcpArgs(ctx, cmd, args)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
 
 	var servers []workspaceMcpServer
 	body := map[string]any{"enabled": enabled}
 	if err := client.PutJSON(ctx, agentMcpPath(agentID, serverID, "enabled"), body, &servers); err != nil {
-		return fmt.Errorf("update agent mcp server: %w", err)
+		return mcpWorkspaceError(ws, fmt.Errorf("update agent mcp server: %w", err))
 	}
+	printMcpWorkspace(cmd, ws)
 	return printWorkspaceMcpServers(cmd, servers)
 }
 
 func runAgentMcpRemove(cmd *cobra.Command, args []string) error {
-	agentID, serverID := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
-	client, err := newAPIClient(cmd)
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	client, ws, agentID, serverID, err := resolveAgentMcpArgs(ctx, cmd, args)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
 
 	var servers []workspaceMcpServer
 	if err := client.DeleteJSONResponse(ctx, agentMcpPath(agentID, serverID), &servers); err != nil {
-		return fmt.Errorf("remove agent mcp server: %w", err)
+		return mcpWorkspaceError(ws, fmt.Errorf("remove agent mcp server: %w", err))
 	}
+	printMcpWorkspace(cmd, ws)
 	return printWorkspaceMcpServers(cmd, servers)
+}
+
+func resolveAgentMcpArgs(ctx context.Context, cmd *cobra.Command, args []string) (*cli.APIClient, mcpWorkspace, string, string, error) {
+	client, ws, err := agentMcpClient(ctx, cmd)
+	if err != nil {
+		return nil, ws, "", "", err
+	}
+	agentID, err := resolveAgent(ctx, client, strings.TrimSpace(args[0]))
+	if err != nil {
+		return nil, ws, "", "", mcpWorkspaceError(ws, err)
+	}
+	serverID, err := resolveMcpServer(ctx, client, args[1])
+	if err != nil {
+		return nil, ws, "", "", mcpWorkspaceError(ws, err)
+	}
+	return client, ws, agentID, serverID, nil
 }
