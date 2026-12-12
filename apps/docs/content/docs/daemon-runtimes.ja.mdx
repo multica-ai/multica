@@ -148,11 +148,10 @@ Claude Code と Codex のランタイムのページには**利用上限**も表
 | Claude Code | `~/.claude.json`（デーモンの環境またはエージェントの `custom_env` で `CLAUDE_CONFIG_DIR` が設定されている場合は `$CLAUDE_CONFIG_DIR/.claude.json`。相対パスの `CLAUDE_CONFIG_DIR` は読み込みません）の `mcpServers` と、有効なプラグインの MCP サーバー |
 | Codex | `$CODEX_HOME/config.toml`（既定は `~/.codex/config.toml`）の `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` の `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` と、同じディレクトリの `opencode.jsonc` の `mcp`（既定は `~/.config/opencode/`）。JSONC ファイルが優先されます。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`、または `$OPENCLAW_STATE_DIR/openclaw.json`（既定は `~/.openclaw/openclaw.json`）の `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` または `codearts_cli.jsonc` の `mcp` |
 
-CodeBuddy、Kimi CLI、Pi は起動時に自分でユーザーレベルの設定を読み込み、Multica が渡す設定と組み合わせます。デーモンが先に統合すると同じサーバーが 2 回起動するため、これらのツールでは統合しません。CodeBuddy は名前が重なった場合 Multica が渡した方を使います。表にないほかのツールは、エージェントの設定だけを受け取ります。
+CodeBuddy、Kimi CLI、OpenCode、Pi は起動時に自分でユーザーレベルの設定を読み込み、Multica が渡す設定と組み合わせます。デーモンが先に統合すると同じサーバーが 2 回起動するため、これらのツールでは統合しません。CodeBuddy は名前が重なった場合 Multica が渡した方を使います。表にないほかのツールは、エージェントの設定だけを受け取ります。
 
 統合はランタイムのコンピューター上で行われ、ローカルのサーバーのコマンド、URL、ヘッダー、環境変数はアップロードされません。エージェントの **MCP** タブの「ランタイムから継承」には、サーバー名、トランスポート、取得元、有効かどうかだけが表示されます。エージェント側の同名サーバーに上書きされたものには「Multica で上書き」と表示されます。ローカルの設定ファイルを解析できない場合、デーモンは警告をログに残し、その実行はエージェントの設定だけを使います。
 

@@ -32,11 +32,21 @@ func effectiveServerNames(t *testing.T, provider string, bound []handler.Workspa
 	}
 	var doc struct {
 		McpServers map[string]any `json:"mcpServers"`
+		Mcp        map[string]any `json:"mcp"`
 	}
 	if err := json.Unmarshal(merged, &doc); err != nil {
 		t.Fatalf("unmarshal merged document %s: %v", merged, err)
 	}
-	return doc.McpServers
+	// The OpenCode adapter reads both containers, so the effective set is
+	// their union.
+	servers := make(map[string]any, len(doc.McpServers)+len(doc.Mcp))
+	for name, server := range doc.Mcp {
+		servers[name] = server
+	}
+	for name, server := range doc.McpServers {
+		servers[name] = server
+	}
+	return servers
 }
 
 func writeOpencodeRuntimeConfig(t *testing.T, servers string) {
@@ -66,26 +76,27 @@ func TestWorkspaceResolveThenRuntimeMergeKeepsLegacyOpencodeServers(t *testing.T
 		[]handler.WorkspaceMcpBinding{{Name: "shared", Config: json.RawMessage(`{"url":"https://shared.example"}`)}},
 		`{"mcp":{"private":{"command":"private-server"}}}`)
 
-	for _, name := range []string{"runtime-local", "shared", "private"} {
+	// runtime-local is absent because OpenCode loads it from its own config;
+	// the daemon does not copy it into the task config.
+	for _, name := range []string{"shared", "private"} {
 		if _, ok := servers[name]; !ok {
 			t.Errorf("effective set is missing %q: %v", name, servers)
 		}
 	}
-	if len(servers) != 3 {
-		t.Fatalf("effective set = %v, want runtime-local + shared + private", servers)
+	if len(servers) != 2 {
+		t.Fatalf("effective set = %v, want shared + private", servers)
 	}
 }
 
 // The same agent with nothing assigned to it must be untouched: the resolver
-// passes the agent config through verbatim, so the daemon still takes its
-// legacy-container fallback.
+// passes the agent config through verbatim, and so does the daemon.
 func TestWorkspaceResolveWithoutBoundServersLeavesLegacyOpencodeAgentAlone(t *testing.T) {
 	writeOpencodeRuntimeConfig(t, `{"runtime-local":{"command":"runtime-server"}}`)
 
 	servers := effectiveServerNames(t, "opencode", nil, `{"mcp":{"private":{"command":"private-server"}}}`)
 
-	if len(servers) != 2 || servers["private"] == nil || servers["runtime-local"] == nil {
-		t.Fatalf("effective set = %v, want runtime-local + private", servers)
+	if len(servers) != 1 || servers["private"] == nil {
+		t.Fatalf("effective set = %v, want private", servers)
 	}
 }
 
