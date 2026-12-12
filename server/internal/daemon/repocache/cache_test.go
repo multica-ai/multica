@@ -1168,6 +1168,9 @@ func TestLocalCloneArgsOnlyDisablesHardlinksOnWindows(t *testing.T) {
 			args := localCloneArgs(tt.goos, barePath, checkoutPath)
 			got := false
 			for _, arg := range args {
+				if arg == "--local" || arg == "-l" {
+					t.Fatalf("localCloneArgs(%q) must not force %q, which makes cross-filesystem hardlink fallback fail (args: %v)", tt.goos, arg, args)
+				}
 				if arg == "--no-hardlinks" {
 					got = true
 				}
