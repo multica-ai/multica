@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "缓存命中",
+    "speed": "输出速度",
+    "cache_label": "缓存命中率 · {{days}}天",
+    "speed_label": "输出速度 · {{days}}天",
+    "cache_daily": "每日缓存命中率",
+    "cache_weekly": "每周缓存命中率",
+    "speed_daily": "每日输出速度",
+    "speed_weekly": "每周输出速度",
+    "read": "读取 {{reads}}",
+    "savings": "读取 {{reads}} · 预计节省 {{savings}}",
+    "no_input": "暂无输入数据",
+    "no_samples": "暂无计时样本",
+    "timed": "{{count}} 次计时",
+    "ttft": "首字 {{wait}} · {{count}} 次计时"
+  },
   "kpi": {
     "cost_label": "费用 · {{days}}天",
     "tokens_label": "Token · {{days}}天",

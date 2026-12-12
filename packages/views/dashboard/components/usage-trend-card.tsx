@@ -25,8 +25,17 @@ import {
 } from "../utils";
 import { Segmented, type Dim } from "./dashboard-shared";
 import { DimSegmented } from "./dim-segmented";
+export interface TrendMetric {
+  key: string;
+  label: string;
+  dailyTitle: string;
+  weeklyTitle: string;
+  isEmpty: (weekly: boolean) => boolean;
+  emptyMessage: string;
+  renderChart: (weekly: boolean) => React.ReactNode;
+}
 
-type UsageMetric = "tokens" | "cost" | "time" | "tasks";
+type BuiltInUsageMetric = "tokens" | "cost" | "time" | "tasks";
 
 /**
  * Spend over time: one x-axis, four metrics behind a toggle so the reader can
@@ -48,6 +57,7 @@ export function UsageTrendCard({
   weeklyTime,
   weeklyTasks,
   lessThanMinuteLabel,
+  extraMetrics = [],
 }: {
   allowedDims: readonly Dim[];
   dailyCost: ReturnType<typeof aggregateDailyCost>;
@@ -59,9 +69,10 @@ export function UsageTrendCard({
   weeklyTime: ReturnType<typeof aggregateWeeklyTime>;
   weeklyTasks: ReturnType<typeof aggregateWeeklyTasks>;
   lessThanMinuteLabel: string;
+  extraMetrics?: readonly TrendMetric[];
 }) {
   const { t } = useT("usage");
-  const [metric, setMetric] = useState<UsageMetric>("tokens");
+  const [metric, setMetric] = useState<string>("tokens");
   const [dim, setDim] = useState<Dim>("daily");
   // Derived, never reset: when the range narrows to 1d the card simply draws
   // the one dimension that range allows, and a later widening restores the
@@ -69,6 +80,17 @@ export function UsageTrendCard({
   // card forget it.
   const effectiveDim: Dim = allowedDims.includes(dim) ? dim : allowedDims[0]!;
   const weekly = effectiveDim === "weekly";
+
+  const activeExtraMetric =
+    extraMetrics.find((m) => m.key === metric) ?? null;
+  const effectiveMetric: string =
+    activeExtraMetric ||
+    metric === "tokens" ||
+    metric === "cost" ||
+    metric === "time" ||
+    metric === "tasks"
+      ? metric
+      : ("tokens" satisfies BuiltInUsageMetric);
 
   // Empty-state is per-metric so each toggle option independently decides
   // whether it has data — e.g. tokens recorded but no terminal runs yet
@@ -85,30 +107,39 @@ export function UsageTrendCard({
   );
   const totalSeconds = timeData.reduce((sum, d) => sum + d.totalSeconds, 0);
   const totalTasks = tasksData.reduce((sum, d) => sum + d.completed + d.failed, 0);
-  const isEmpty =
-    metric === "cost"
+  const isEmpty = activeExtraMetric
+    ? activeExtraMetric.isEmpty(weekly)
+    : effectiveMetric === "cost"
       ? totalCost === 0
-      : metric === "tokens"
+      : effectiveMetric === "tokens"
         ? totalTokens === 0
-        : metric === "time"
+        : effectiveMetric === "time"
           ? totalSeconds === 0
           : totalTasks === 0;
 
-  const title = weekly
-    ? metric === "cost"
-      ? t(($) => $.weekly.title_cost)
-      : metric === "tokens"
-        ? t(($) => $.weekly.title_tokens)
-        : metric === "time"
-          ? t(($) => $.weekly.title_time)
-          : t(($) => $.weekly.title_tasks)
-    : metric === "cost"
-      ? t(($) => $.daily.title_cost)
-      : metric === "tokens"
-        ? t(($) => $.daily.title_tokens)
-        : metric === "time"
-          ? t(($) => $.daily.title_time)
-          : t(($) => $.daily.title_tasks);
+  const title = activeExtraMetric
+    ? weekly
+      ? activeExtraMetric.weeklyTitle
+      : activeExtraMetric.dailyTitle
+    : weekly
+      ? effectiveMetric === "cost"
+        ? t(($) => $.weekly.title_cost)
+        : effectiveMetric === "tokens"
+          ? t(($) => $.weekly.title_tokens)
+          : effectiveMetric === "time"
+            ? t(($) => $.weekly.title_time)
+            : t(($) => $.weekly.title_tasks)
+      : effectiveMetric === "cost"
+        ? t(($) => $.daily.title_cost)
+        : effectiveMetric === "tokens"
+          ? t(($) => $.daily.title_tokens)
+          : effectiveMetric === "time"
+            ? t(($) => $.daily.title_time)
+            : t(($) => $.daily.title_tasks);
+
+  const emptyMessage = activeExtraMetric
+    ? activeExtraMetric.emptyMessage
+    : t(($) => $.daily.no_data);
 
   return (
     <div className="rounded-lg border bg-card p-4">
@@ -117,13 +148,14 @@ export function UsageTrendCard({
         <div className="flex flex-wrap items-center gap-2">
           <Segmented
             label={t(($) => $.daily.metric_label)}
-            value={metric}
+            value={effectiveMetric}
             onChange={setMetric}
             options={[
-              { label: t(($) => $.daily.metric_tokens), value: "tokens" as const },
-              { label: t(($) => $.daily.metric_cost), value: "cost" as const },
-              { label: t(($) => $.daily.metric_time), value: "time" as const },
-              { label: t(($) => $.daily.metric_tasks), value: "tasks" as const },
+              { label: t(($) => $.daily.metric_tokens), value: "tokens" },
+              { label: t(($) => $.daily.metric_cost), value: "cost" },
+              { label: t(($) => $.daily.metric_time), value: "time" },
+              { label: t(($) => $.daily.metric_tasks), value: "tasks" },
+              ...extraMetrics.map((m) => ({ label: m.label, value: m.key })),
             ]}
           />
           <DimSegmented allowedDims={allowedDims} value={effectiveDim} onChange={setDim} />
@@ -134,15 +166,17 @@ export function UsageTrendCard({
           <div className="flex aspect-[3/1] flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 p-6 text-center">
             <BarChart3 className="h-5 w-5 text-faint-foreground" />
             <p className="text-caption text-muted-foreground">
-              {t(($) => $.daily.no_data)}
+              {emptyMessage}
             </p>
           </div>
+        ) : activeExtraMetric ? (
+          activeExtraMetric.renderChart(weekly)
         ) : weekly ? (
-          metric === "cost" ? (
+          effectiveMetric === "cost" ? (
             <WeeklyCostChart data={weeklyCost} />
-          ) : metric === "tokens" ? (
+          ) : effectiveMetric === "tokens" ? (
             <WeeklyTokensChart data={weeklyTokens} />
-          ) : metric === "time" ? (
+          ) : effectiveMetric === "time" ? (
             <WeeklyTimeChart
               data={weeklyTime}
               formatY={(s) => formatDuration(s, lessThanMinuteLabel)}
@@ -151,11 +185,11 @@ export function UsageTrendCard({
           ) : (
             <WeeklyTasksChart data={weeklyTasks} />
           )
-        ) : metric === "cost" ? (
+        ) : effectiveMetric === "cost" ? (
           <DailyCostChart data={dailyCost} />
-        ) : metric === "tokens" ? (
+        ) : effectiveMetric === "tokens" ? (
           <DailyTokensChart data={dailyTokens} />
-        ) : metric === "time" ? (
+        ) : effectiveMetric === "time" ? (
           <DailyTimeChart
             data={dailyTime}
             formatY={(s) => formatDuration(s, lessThanMinuteLabel)}

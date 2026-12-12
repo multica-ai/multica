@@ -90,24 +90,23 @@ export function formatTokens(n: number): string {
   return `${Number(scaled.toFixed(1))}${unit.suffix}`;
 }
 
-/**
- * Whole-number prompt-cache hit rate across mutually exclusive input buckets.
- * Callers must sum each bucket before calling so the result is a ratio of sums,
- * never an average of per-row percentages. Output tokens are not input-side
- * traffic and therefore do not belong in the denominator.
- *
- * Returns null when no input-side usage was reported. Round ordinary values to
- * the nearest percent, but reserve 100% for a genuinely complete cache hit.
- */
+/** Sum mutually exclusive input buckets before computing a rate for a group. */
+export function rawCacheHitRatePercent(
+  inputTokens: number,
+  cacheReadTokens: number,
+  cacheWriteTokens: number,
+): number | null {
+  const total = inputTokens + cacheReadTokens + cacheWriteTokens;
+  return total > 0 ? (cacheReadTokens / total) * 100 : null;
+}
+
 export function cacheHitRatePercent(
   inputTokens: number,
   cacheReadTokens: number,
   cacheWriteTokens: number,
 ): number | null {
-  const inputSideTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
-  if (inputSideTokens <= 0) return null;
-
-  const percent = (cacheReadTokens / inputSideTokens) * 100;
+  const percent = rawCacheHitRatePercent(inputTokens, cacheReadTokens, cacheWriteTokens);
+  if (percent === null) return null;
   return percent === 100 ? 100 : Math.min(Math.round(percent), 99);
 }
 

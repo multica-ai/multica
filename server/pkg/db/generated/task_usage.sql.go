@@ -90,7 +90,7 @@ func (q *Queries) GetIssueUsageSummary(ctx context.Context, issueID pgtype.UUID)
 }
 
 const getTaskUsage = `-- name: GetTaskUsage :many
-SELECT id, task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at, updated_at, cost_usd_ticks, credits_micros FROM task_usage
+SELECT id, task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at, updated_at, cost_usd_ticks, credits_micros, generation_duration_ms, ttft_ms_sum, ttft_sample_count FROM task_usage
 WHERE task_id = $1
 ORDER BY model
 `
@@ -117,6 +117,9 @@ func (q *Queries) GetTaskUsage(ctx context.Context, taskID pgtype.UUID) ([]TaskU
 			&i.UpdatedAt,
 			&i.CostUsdTicks,
 			&i.CreditsMicros,
+			&i.GenerationDurationMs,
+			&i.TtftMsSum,
+			&i.TtftSampleCount,
 		); err != nil {
 			return nil, err
 		}
@@ -729,6 +732,12 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
+    SUM(timed_output_tokens)::bigint AS timed_output_tokens,
+    SUM(generation_duration_ms)::bigint AS generation_duration_ms,
+    SUM(ttft_ms_sum)::bigint AS ttft_ms_sum,
+    SUM(ttft_sample_count)::bigint AS ttft_sample_count,
+    SUM(timed_task_count)::bigint AS timed_task_count,
+    task_usage_merge_speed_bins(array_agg(speed_bins) FILTER (WHERE speed_bins IS NOT NULL))::jsonb AS speed_bins,
     SUM(task_count)::int             AS task_count
 FROM task_usage_hourly
 WHERE workspace_id = $1
@@ -764,6 +773,12 @@ type ListDashboardUsageByAgentRow struct {
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens int64       `json:"uncosted_cache_write_tokens"`
+	TimedOutputTokens        int64       `json:"timed_output_tokens"`
+	GenerationDurationMs     int64       `json:"generation_duration_ms"`
+	TtftMsSum                int64       `json:"ttft_ms_sum"`
+	TtftSampleCount          int64       `json:"ttft_sample_count"`
+	TimedTaskCount           int64       `json:"timed_task_count"`
+	SpeedBins                []byte      `json:"speed_bins"`
 	TaskCount                int32       `json:"task_count"`
 }
 
@@ -809,6 +824,12 @@ func (q *Queries) ListDashboardUsageByAgent(ctx context.Context, arg ListDashboa
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,
 			&i.UncostedCacheWriteTokens,
+			&i.TimedOutputTokens,
+			&i.GenerationDurationMs,
+			&i.TtftMsSum,
+			&i.TtftSampleCount,
+			&i.TimedTaskCount,
+			&i.SpeedBins,
 			&i.TaskCount,
 		); err != nil {
 			return nil, err
@@ -836,6 +857,12 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
+    SUM(timed_output_tokens)::bigint AS timed_output_tokens,
+    SUM(generation_duration_ms)::bigint AS generation_duration_ms,
+    SUM(ttft_ms_sum)::bigint AS ttft_ms_sum,
+    SUM(ttft_sample_count)::bigint AS ttft_sample_count,
+    SUM(timed_task_count)::bigint AS timed_task_count,
+    task_usage_merge_speed_bins(array_agg(speed_bins) FILTER (WHERE speed_bins IS NOT NULL))::jsonb AS speed_bins,
     SUM(task_count)::int             AS task_count
 FROM task_usage_hourly
 WHERE workspace_id = $1
@@ -872,6 +899,12 @@ type ListDashboardUsageBySquadRow struct {
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens int64       `json:"uncosted_cache_write_tokens"`
+	TimedOutputTokens        int64       `json:"timed_output_tokens"`
+	GenerationDurationMs     int64       `json:"generation_duration_ms"`
+	TtftMsSum                int64       `json:"ttft_ms_sum"`
+	TtftSampleCount          int64       `json:"ttft_sample_count"`
+	TimedTaskCount           int64       `json:"timed_task_count"`
+	SpeedBins                []byte      `json:"speed_bins"`
 	TaskCount                int32       `json:"task_count"`
 }
 
@@ -908,6 +941,12 @@ func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboa
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,
 			&i.UncostedCacheWriteTokens,
+			&i.TimedOutputTokens,
+			&i.GenerationDurationMs,
+			&i.TtftMsSum,
+			&i.TtftSampleCount,
+			&i.TimedTaskCount,
+			&i.SpeedBins,
 			&i.TaskCount,
 		); err != nil {
 			return nil, err
@@ -934,6 +973,12 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
+    SUM(timed_output_tokens)::bigint AS timed_output_tokens,
+    SUM(generation_duration_ms)::bigint AS generation_duration_ms,
+    SUM(ttft_ms_sum)::bigint AS ttft_ms_sum,
+    SUM(ttft_sample_count)::bigint AS ttft_sample_count,
+    SUM(timed_task_count)::bigint AS timed_task_count,
+    task_usage_merge_speed_bins(array_agg(speed_bins) FILTER (WHERE speed_bins IS NOT NULL))::jsonb AS speed_bins,
     SUM(task_count)::int             AS task_count
 FROM task_usage_hourly
 WHERE workspace_id = $1
@@ -970,6 +1015,12 @@ type ListDashboardUsageDailyRow struct {
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
 	UncostedCacheWriteTokens int64       `json:"uncosted_cache_write_tokens"`
+	TimedOutputTokens        int64       `json:"timed_output_tokens"`
+	GenerationDurationMs     int64       `json:"generation_duration_ms"`
+	TtftMsSum                int64       `json:"ttft_ms_sum"`
+	TtftSampleCount          int64       `json:"ttft_sample_count"`
+	TimedTaskCount           int64       `json:"timed_task_count"`
+	SpeedBins                []byte      `json:"speed_bins"`
 	TaskCount                int32       `json:"task_count"`
 }
 
@@ -1019,6 +1070,12 @@ func (q *Queries) ListDashboardUsageDaily(ctx context.Context, arg ListDashboard
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,
 			&i.UncostedCacheWriteTokens,
+			&i.TimedOutputTokens,
+			&i.GenerationDurationMs,
+			&i.TtftMsSum,
+			&i.TtftSampleCount,
+			&i.TimedTaskCount,
+			&i.SpeedBins,
 			&i.TaskCount,
 		); err != nil {
 			return nil, err
@@ -1154,8 +1211,8 @@ func (q *Queries) ListTaskUsageByIDs(ctx context.Context, taskIds []pgtype.UUID)
 }
 
 const upsertTaskUsage = `-- name: UpsertTaskUsage :exec
-INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks, credits_micros, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks, credits_micros, generation_duration_ms, ttft_ms_sum, ttft_sample_count, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
 ON CONFLICT (task_id, provider, model)
 DO UPDATE SET
     input_tokens = EXCLUDED.input_tokens,
@@ -1164,19 +1221,25 @@ DO UPDATE SET
     cache_write_tokens = EXCLUDED.cache_write_tokens,
     cost_usd_ticks = EXCLUDED.cost_usd_ticks,
     credits_micros = EXCLUDED.credits_micros,
+    generation_duration_ms = EXCLUDED.generation_duration_ms,
+    ttft_ms_sum = EXCLUDED.ttft_ms_sum,
+    ttft_sample_count = EXCLUDED.ttft_sample_count,
     updated_at = now()
 `
 
 type UpsertTaskUsageParams struct {
-	TaskID           pgtype.UUID `json:"task_id"`
-	Provider         string      `json:"provider"`
-	Model            string      `json:"model"`
-	InputTokens      int64       `json:"input_tokens"`
-	OutputTokens     int64       `json:"output_tokens"`
-	CacheReadTokens  int64       `json:"cache_read_tokens"`
-	CacheWriteTokens int64       `json:"cache_write_tokens"`
-	CostUsdTicks     pgtype.Int8 `json:"cost_usd_ticks"`
-	CreditsMicros    pgtype.Int8 `json:"credits_micros"`
+	TaskID               pgtype.UUID `json:"task_id"`
+	Provider             string      `json:"provider"`
+	Model                string      `json:"model"`
+	InputTokens          int64       `json:"input_tokens"`
+	OutputTokens         int64       `json:"output_tokens"`
+	CacheReadTokens      int64       `json:"cache_read_tokens"`
+	CacheWriteTokens     int64       `json:"cache_write_tokens"`
+	CostUsdTicks         pgtype.Int8 `json:"cost_usd_ticks"`
+	CreditsMicros        pgtype.Int8 `json:"credits_micros"`
+	GenerationDurationMs int64       `json:"generation_duration_ms"`
+	TtftMsSum            int64       `json:"ttft_ms_sum"`
+	TtftSampleCount      int64       `json:"ttft_sample_count"`
 }
 
 // Bumps `updated_at` on INSERT and on conflict so the hourly-rollup worker
@@ -1198,6 +1261,9 @@ func (q *Queries) UpsertTaskUsage(ctx context.Context, arg UpsertTaskUsageParams
 		arg.CacheWriteTokens,
 		arg.CostUsdTicks,
 		arg.CreditsMicros,
+		arg.GenerationDurationMs,
+		arg.TtftMsSum,
+		arg.TtftSampleCount,
 	)
 	return err
 }

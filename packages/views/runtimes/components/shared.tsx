@@ -7,6 +7,7 @@ import {
   WifiOff,
   type IconComponent,
 } from "@multica/ui/icons";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Badge } from "@multica/ui/components/ui/badge";
 import type { RuntimeHealth } from "@multica/core/runtimes";
 import { ProviderLogo } from "./provider-logo";
@@ -172,11 +173,13 @@ export function KpiCard({
   value,
   hint,
   accent,
+  compact = false,
 }: {
   label: string;
   value: React.ReactNode;
   hint?: React.ReactNode;
   accent?: "brand" | "success" | "default";
+  compact?: boolean;
 }) {
   const valueClass =
     accent === "brand"
@@ -185,15 +188,31 @@ export function KpiCard({
         ? "text-success"
         : "";
   return (
-    <div className="flex flex-col gap-2 p-5">
-      <div className="text-micro font-medium uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
-      <div className={`text-display font-semibold leading-none tabular-nums ${valueClass}`}>
+    <div className={compact ? "row-span-3 grid min-w-0 grid-rows-subgrid gap-y-1.5 bg-card p-4" : "flex flex-col gap-2 p-5"}>
+      <TruncatedTooltip content={compact ? label : null} focusable>
+        <div
+          className={compact
+            ? "truncate text-micro font-medium uppercase text-muted-foreground"
+            : "text-micro font-medium uppercase tracking-wider text-muted-foreground"}
+        >
+          {label}
+        </div>
+      </TruncatedTooltip>
+      <div
+        className={`${compact ? "text-display-sm" : "text-display"} whitespace-nowrap font-semibold leading-none tabular-nums ${valueClass}`}
+      >
         {value}
       </div>
       {hint != null && (
-        <div className="text-caption text-muted-foreground">{hint}</div>
+        <TruncatedTooltip content={compact ? hint : null} side="bottom" focusable>
+          <div
+            className={compact
+              ? "truncate text-caption text-muted-foreground"
+              : "text-caption text-muted-foreground"}
+          >
+            {hint}
+          </div>
+        </TruncatedTooltip>
       )}
     </div>
   );

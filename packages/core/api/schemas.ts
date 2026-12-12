@@ -2249,7 +2249,18 @@ const CostSplitShape = {
   uncosted_cache_write_tokens: z.number().optional(),
 };
 
+const optionalCount = z.number().int().nonnegative().optional().catch(undefined);
+const timingShape = {
+  timed_output_tokens: optionalCount,
+  generation_duration_ms: optionalCount,
+  ttft_ms_sum: optionalCount,
+  ttft_sample_count: optionalCount,
+  timed_task_count: optionalCount,
+  speed_bins: z.record(z.string().regex(/^-?\d+$/), z.number().int().positive()).optional().catch(undefined),
+};
+
 const DashboardUsageDailySchema = z.object({
+  ...timingShape,
   date: z.string().default(""),
   provider: z.string().default(""),
   model: z.string().default(""),
@@ -2264,6 +2275,7 @@ const DashboardUsageDailySchema = z.object({
 export const DashboardUsageDailyListSchema = z.array(DashboardUsageDailySchema);
 
 const DashboardUsageByAgentSchema = z.object({
+  ...timingShape,
   agent_id: z.string().default(""),
   provider: z.string().default(""),
   model: z.string().default(""),

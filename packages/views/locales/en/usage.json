@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "Cache hit",
+    "speed": "Speed",
+    "cache_label": "Cache hit rate · {{days}}D",
+    "speed_label": "Output speed · {{days}}D",
+    "cache_daily": "Daily cache hit rate",
+    "cache_weekly": "Weekly cache hit rate",
+    "speed_daily": "Daily output speed",
+    "speed_weekly": "Weekly output speed",
+    "read": "{{reads}} read",
+    "savings": "{{reads}} cached · ≈{{savings}} saved",
+    "no_input": "No input data",
+    "no_samples": "No timed samples",
+    "timed": "Timed runs · {{count}}",
+    "ttft": "TTFT {{wait}} · {{count}} timed"
+  },
   "kpi": {
     "cost_label": "Cost · {{days}}D",
     "tokens_label": "Tokens · {{days}}D",

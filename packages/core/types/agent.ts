@@ -1234,7 +1234,16 @@ export interface RuntimeUsageByHour {
 // client can disambiguate bare model ids that collide across providers
 // (e.g. Cursor's `auto` vs another provider's `auto`) when pricing. Cost
 // stays client-side via the model pricing table.
-export interface DashboardUsageDaily {
+export interface DashboardTiming {
+  timed_output_tokens?: number;
+  generation_duration_ms?: number;
+  ttft_ms_sum?: number;
+  ttft_sample_count?: number;
+  timed_task_count?: number;
+  speed_bins?: Record<string, number>;
+}
+
+export interface DashboardUsageDaily extends DashboardTiming {
   date: string;
   provider: string;
   model: string;
@@ -1253,7 +1262,7 @@ export interface DashboardUsageDaily {
 // Per-(agent, model) token totals for the workspace dashboard. Identical
 // wire shape to RuntimeUsageByAgent — the client folds by agent_id and
 // sums cost.
-export interface DashboardUsageByAgent {
+export interface DashboardUsageByAgent extends DashboardTiming {
   agent_id: string;
   provider: string;
   model: string;
