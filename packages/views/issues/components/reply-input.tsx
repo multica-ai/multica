@@ -199,8 +199,6 @@ function ReplyInput({
     previewContent,
   });
   useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate() }), [lazy]);
-  const activateRef = useRef(lazy.activate);
-  activateRef.current = lazy.activate;
   useEffect(() => (draftKey ? registerReplyFocus(draftKey, () => {
     activateRef.current();
     composerRef.current?.scrollIntoView({ block: "center" });
