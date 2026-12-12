@@ -78,6 +78,37 @@ var patterns = []secretPattern{
 
 	// Generic key=value patterns for common secret env var names
 	{regexp.MustCompile(`(?i)(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*\S+`), "[REDACTED CREDENTIAL]"},
+
+	// Passwords the rule above misses: passwd, a quoted key ("password": "..."),
+	// a full-width colon, and the Chinese labels 密码 / 口令. The value stops at
+	// a quote, a space or a non-ASCII character, so the label and any sentence
+	// around it stay readable. PWD is left out on purpose: shells export the
+	// working directory under that name.
+	{regexp.MustCompile(`(?i)((?:\b(?:passwd|password)|密码|口令)["']?[ \t]*[:=：][ \t]*["']?)[!#-&(-_a-~]+`), "${1}[REDACTED]"},
+}
+
+// Markdown escapes "_" and "-" inside words, so an agent comment can carry
+// mul\_<hex> or ghp\_<...>, which no pattern above matches, or a JWT whose
+// signature has an escaped "_", which the JWT rule masks only up to the
+// backslash, leaving the rest of the credential in place. A run containing
+// such escapes is unescaped and scanned; if the plain run holds a secret,
+// the whole escaped run is replaced.
+var (
+	markdownEscapes = strings.NewReplacer(`\_`, "_", `\-`, "-")
+	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+)?(?:[a-z0-9._~+/=-]|\\[_-])+`)
+)
+
+func redactEscapedRuns(s string, depth int) string {
+	if !strings.Contains(s, `\_`) && !strings.Contains(s, `\-`) {
+		return s
+	}
+	return escapedRun.ReplaceAllStringFunc(s, func(run string) string {
+		plain := markdownEscapes.Replace(run)
+		if plain != run && redactText(plain, depth) != plain {
+			return "[REDACTED CREDENTIAL]"
+		}
+		return run
+	})
 }
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
@@ -175,6 +206,7 @@ func Text(s string) string {
 }
 
 func redactText(s string, depth int) string {
+	s = redactEscapedRuns(s, depth)
 	for _, p := range patterns {
 		s = p.re.ReplaceAllString(s, p.replacement)
 	}
