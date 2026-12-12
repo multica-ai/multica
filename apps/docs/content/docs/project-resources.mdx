@@ -136,7 +136,7 @@ A run that failed partway still reports its branch: the agent's commits are on i
 </Accordion>
 <Accordion title="A follow-up continues where the last run stopped" id="follow-ups-continue-the-branch">
 
-The next turn in the same thread (or assignment lane) checks that branch out again, so the agent is standing on the work it just delivered instead of starting from `HEAD` with its own changes stranded on another branch. Separate comment threads on the same issue get their own `agent/<agent>/<issue>-<thread>` branches so they can run concurrently without colliding. Only what you changed in your own directory since the last run is replayed on top; the branch already carries the rest. Merge the branch and the next run starts from your `HEAD` again.
+The next turn in the same thread (or assignment lane) checks that branch out again, so the agent is standing on the work it just delivered instead of starting from `HEAD` with its own changes stranded on another branch. Separate comment threads on the same issue get their own `agent/<agent>/<issue>-<thread>` branches so they can run concurrently without colliding; a new thread starts from your `HEAD` like a first run, not from another thread's or the assignment run's branch. Only what you changed in your own directory since the last run is replayed on top; the branch already carries the rest. Merge the branch and the next run starts from your `HEAD` again.
 
 If two runs on the same conversation overlap, the second one forks from the first's work onto `<branch>-<task>`, because git allows one worktree per branch.
 

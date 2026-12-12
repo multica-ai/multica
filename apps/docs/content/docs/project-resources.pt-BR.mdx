@@ -136,7 +136,7 @@ Uma execução que falhou no meio do caminho ainda relata sua branch: os commits
 </Accordion>
 <Accordion title="Uma continuação retoma de onde a última execução parou" id="follow-ups-continue-the-branch">
 
-A próxima rodada no mesmo tópico (ou na linha de atribuição) faz checkout dessa mesma branch novamente, para que o agente parta do trabalho que acabou de entregar em vez de recomeçar do `HEAD` deixando as próprias alterações isoladas em outra branch. Tópicos de comentários separados na mesma tarefa recebem suas próprias branches `agent/<agent>/<issue>-<thread>` para executar simultaneamente sem conflito. Apenas o que você alterou no seu diretório desde a última execução é reproduzido por cima; a branch já carrega o restante. Faça merge da branch e a execução seguinte volta a partir do seu `HEAD`.
+A próxima rodada no mesmo tópico (ou na linha de atribuição) faz checkout dessa mesma branch novamente, para que o agente parta do trabalho que acabou de entregar em vez de recomeçar do `HEAD` deixando as próprias alterações isoladas em outra branch. Tópicos de comentários separados na mesma tarefa recebem suas próprias branches `agent/<agent>/<issue>-<thread>` para executar simultaneamente sem conflito. Um tópico novo começa a partir do seu `HEAD`, como uma primeira execução, e não da branch de outro tópico ou da execução de atribuição. Apenas o que você alterou no seu diretório desde a última execução é reproduzido por cima; a branch já carrega o restante. Faça merge da branch e a execução seguinte volta a partir do seu `HEAD`.
 
 Se duas execuções na mesma conversa se sobrepuserem, a segunda bifurca a partir do trabalho da primeira em `<branch>-<task>`, pois o git permite apenas um worktree por branch.
 
