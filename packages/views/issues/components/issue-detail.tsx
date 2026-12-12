@@ -170,6 +170,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useRegisterPrimaryIssueDetail } from "@multica/core/realtime";
 import {
   useProjectWorkflow,
 } from "@multica/core/issue-workflows";
@@ -1260,6 +1261,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // Issue navigation — read from TQ list cache
   const wsId = useWorkspaceId();
+  useRegisterPrimaryIssueDetail(wsId, id);
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   // A guest (MUL-9420) reads and comments; it edits nothing and sees no runs.

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useRegisterPrimaryIssueDetail } from "@multica/core/realtime";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
@@ -90,6 +91,11 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   const {
     canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry, hasLoaded,
   } = useCanonicalIssue(wsId, routeId);
+  const recoveryIssueKey =
+    loadFailed || isResolving || (!issue && !notFound)
+      ? (canonicalId ?? routeId)
+      : null;
+  useRegisterPrimaryIssueDetail(wsId, recoveryIssueKey);
   const highlight = useHighlightHash();
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
