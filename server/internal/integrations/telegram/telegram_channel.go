@@ -30,6 +30,8 @@ type telegramChannel struct {
 	handler     channel.InboundHandler
 	logger      *slog.Logger
 	moveChat    ChatMover
+	// retryDelay is pollRetryDelay; a field so a test need not wait it out.
+	retryDelay time.Duration
 	// recent buffers the group messages this loop has seen so an @-mention can
 	// carry the surrounding conversation (see recent_context.go). Nil disables.
 	recent *recentContextBuffer
@@ -43,9 +45,14 @@ type telegramChannel struct {
 	albums         AlbumLedger
 }
 
-// pollRetryDelay spaces retries after a transient getUpdates failure inside
-// one Connect attempt before giving the error to the Supervisor's backoff.
-const pollRetryDelay = 2 * time.Second
+const (
+	// pollRetryDelay spaces retries after a transient getUpdates failure
+	// inside one Connect attempt.
+	pollRetryDelay = 2 * time.Second
+	// maxPollFailures is how many polls in a row may fail before Connect
+	// gives the error to the Supervisor's backoff.
+	maxPollFailures = 5
+)
 
 func (c *telegramChannel) Type() channel.Type { return TypeTelegram }
 
@@ -81,6 +88,7 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 	// reconnect relies on. next is the update after the newest one read.
 	var next int64
 	albums := newAlbumBuffer(c.albums)
+	failures := 0
 	for {
 		offset, timeout := next, longPollTimeoutSecs
 		if oldest, ok := albums.oldestUpdateID(); ok {
@@ -109,14 +117,19 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 				}
 				continue
 			}
-			// Transient network/API failure: one spaced retry loop inside the
-			// attempt keeps a momentary blip from churning the Supervisor's
-			// backoff; persistent failure still escalates via repeated errors.
-			c.logger.WarnContext(ctx, "telegram: getUpdates failed", "bot_id", c.botID, "error", err)
-			if !sleepCtx(ctx, pollRetryDelay) {
+			// A dropped request or a 5xx is usually over by the next poll, so it
+			// is retried here: the Supervisor would build a new channel, and the
+			// group messages this one remembers (recent) would be gone. What
+			// Telegram refuses, or what keeps failing, still goes to its backoff.
+			failures++
+			c.logger.WarnContext(ctx, "telegram: getUpdates failed", "bot_id", c.botID, "error", err, "failures", failures)
+			if !sleepCtx(ctx, c.retryDelay) {
 				return nil
 			}
-			return fmt.Errorf("telegram: getUpdates: %w", err)
+			if isDefiniteRejection(err) || failures >= maxPollFailures {
+				return fmt.Errorf("telegram: getUpdates: %w", err)
+			}
+			continue
 		}
 		for _, u := range updates {
 			if u.UpdateID < next {
@@ -147,6 +160,7 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 			}
 			return err
 		}
+		failures = 0
 	}
 }
 
@@ -476,6 +490,7 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			api:            newBotAPI(deps.APIBase, token, deps.HTTPClient),
 			handler:        cfg.Handler,
 			logger:         logger,
+			retryDelay:     pollRetryDelay,
 			recent:         newRecentContextBuffer(deps.RecentContextSize),
 			acceptsMedia:   deps.AcceptsMedia,
 			moveChat:       deps.MoveChat,

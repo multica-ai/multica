@@ -524,6 +524,81 @@ func TestConnectDispatchesAndAdvancesOffset(t *testing.T) {
 	}
 }
 
+func TestConnectKeepsGroupContextThroughAFailedPoll(t *testing.T) {
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body getUpdatesParams
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		n := calls.Add(1)
+		if n > 1 && body.Offset != 11 {
+			t.Errorf("poll %d offset = %d, want 11", n, body.Offset)
+		}
+		switch n {
+		case 1:
+			_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":10,"message":{"message_id":1,"from":{"id":42,"first_name":"Ann"},"chat":{"id":-100,"type":"supergroup"},"text":"the deploy is red"}}]}`))
+		case 2:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":502,"description":"Bad Gateway"}`))
+		case 3:
+			_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":11,"message":{"message_id":2,"from":{"id":43,"first_name":"Bob"},"chat":{"id":-100,"type":"supergroup"},"text":"@my_bot can you look?","entities":[{"type":"mention","offset":0,"length":7}]}}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var asked string
+	ch := &telegramChannel{
+		botID: 999, botUsername: "my_bot", logger: testLogger(),
+		api:    newBotAPI(srv.URL, "123:abc", srv.Client()),
+		recent: newRecentContextBuffer(DefaultRecentContextSize),
+		handler: func(_ context.Context, m channel.InboundMessage) error {
+			if m.AddressedToBot {
+				asked = m.Text
+				cancel()
+			}
+			return nil
+		},
+	}
+	if err := ch.Connect(ctx); err != nil {
+		t.Fatalf("one failed poll ended the connection: %v", err)
+	}
+	if !strings.Contains(asked, "the deploy is red") {
+		t.Fatalf("the message before the failed poll is missing from the turn:\n%s", asked)
+	}
+}
+
+func TestConnectGivesUpOnALastingFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, response string
+		polls          int64
+	}{
+		{"keeps failing", `{"ok":false,"error_code":502,"description":"Bad Gateway"}`, maxPollFailures},
+		{"token refused", `{"ok":false,"error_code":401,"description":"Unauthorized"}`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			defer srv.Close()
+			ch := &telegramChannel{
+				botID: 999, logger: testLogger(),
+				api:     newBotAPI(srv.URL, "123:abc", srv.Client()),
+				handler: func(context.Context, channel.InboundMessage) error { return nil },
+			}
+			if err := ch.Connect(context.Background()); err == nil {
+				t.Fatal("Connect returned nil")
+			}
+			if got := calls.Load(); got != tc.polls {
+				t.Fatalf("polled %d times, want %d", got, tc.polls)
+			}
+		})
+	}
+}
+
 func TestChunkMessagePrefersNewlines(t *testing.T) {
 	text := strings.Repeat("a", 60) + "\n" + strings.Repeat("b", 60)
 	chunks := chunkMessage(text, 100)
