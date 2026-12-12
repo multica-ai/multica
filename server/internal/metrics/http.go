@@ -92,8 +92,8 @@ func NewHTTPMetrics() *HTTPMetrics {
 			Namespace: "multica",
 			Subsystem: "http",
 			Name:      "requests_by_client_total",
-			Help:      "HTTP requests by calling client (X-Client-Platform) for a fixed set of high-volume routes; all other routes are counted as route=\"other\".",
-		}, []string{"platform", "method", "route"}),
+			Help:      "HTTP requests by calling client (X-Client-Platform) for a fixed set of high-volume routes; all other routes are counted as route=\"other\". task_bound is whether the request carried X-Task-ID, i.e. came from an agent task rather than a standalone script or app.",
+		}, []string{"platform", "method", "route", "task_bound"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica",
 			Subsystem: "http",
@@ -134,6 +134,11 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 		m.inFlight.Inc()
 		defer m.inFlight.Dec()
 
+		// The CLI sends X-Task-ID while running inside an agent task. Read it
+		// before the handler chain: auth rewrites it on the shared header map.
+		// Presence only, so the label stays true/false.
+		taskBound := strconv.FormatBool(r.Header.Get("X-Task-ID") != "")
+
 		start := time.Now()
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
@@ -156,6 +161,7 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 			NormalizePlatform(r.Header.Get(middleware.HeaderClientPlatform)),
 			clientMethodLabel(r.Method),
 			clientRouteLabel(route),
+			taskBound,
 		).Inc()
 		m.duration.With(labels).Observe(time.Since(start).Seconds())
 		if route == daemonWorkspaceRoutePattern {
