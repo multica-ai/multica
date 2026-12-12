@@ -1009,6 +1009,7 @@
       "agent_blocked": "Aguardando resposta humana",
       "api_invalid_request": "Rejeitada pela API do modelo",
       "skill_bundle_unavailable": "Não foi possível baixar as skills do agente",
+      "skill_bundle_rejected": "Download das skills rejeitado",
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",
       "runtime_access_denied": "Este agente não pode executar no seu runtime privado e não pôde responder. Torne o runtime público ou vincule/copie o agente para um runtime que o proprietário possa usar.",
