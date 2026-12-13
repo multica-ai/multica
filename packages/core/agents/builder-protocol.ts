@@ -307,6 +307,8 @@ export function mergeBuilderDraft(
     // itself, so an unchanged model simply preserves them.
     thinkingLevel: model === current.model ? current.thinkingLevel : "",
     serviceTier: model === current.model ? current.serviceTier : "",
+    qoderContextWindow:
+      model === current.model ? current.qoderContextWindow : null,
     skillIds: new Set(skillIds),
     permissionScope: scope,
     memberIds: new Set(scope === "members" ? memberIds : []),

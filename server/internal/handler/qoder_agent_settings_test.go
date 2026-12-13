@@ -27,8 +27,11 @@ func TestQoderAgentWritesValidateEffectiveSettings(t *testing.T) {
 		return testutil.Call(t, handler, withURLParam(newRequest(http.MethodPut, "/api/agents/"+agentID+path, body), "id", agentID))
 	}
 
+	// Model selection is now supported, but it is validated against the live
+	// Qoder catalog. This fixture has no Qoder connection, so the write is
+	// refused with 409 instead of the old "model is not an override" 400.
+	put(testHandler.UpdateAgent, qoderAgent, "", map[string]any{"model": "gpt-5"}).Want(http.StatusConflict)
 	for name, body := range map[string]map[string]any{
-		"model":       {"model": "gpt-5"},
 		"custom args": {"custom_args": []string{"--verbose"}},
 		"mcp config":  {"mcp_config": map[string]any{"mcpServers": map[string]any{"x": map[string]any{"command": "x"}}}},
 	} {
@@ -39,7 +42,7 @@ func TestQoderAgentWritesValidateEffectiveSettings(t *testing.T) {
 	put(testHandler.UpdateAgent, qoderAgent, "", map[string]any{"description": "still fine"}).Want(http.StatusOK)
 	put(testHandler.UpdateAgent, qoderAgent, "", map[string]any{"model": ""}).Want(http.StatusOK)
 
-	put(testHandler.UpdateAgent, modelAgent, "", map[string]any{"runtime_id": qoderRuntime, "runtime_config": map[string]any{"qoder_agent_id": "agent_1"}}).Want(http.StatusBadRequest)
+	put(testHandler.UpdateAgent, modelAgent, "", map[string]any{"runtime_id": qoderRuntime, "runtime_config": map[string]any{"qoder_agent_id": "agent_1"}}).Want(http.StatusConflict)
 
 	put(testHandler.UpdateAgentEnv, qoderAgent, "/env", map[string]any{"custom_env": map[string]string{"API_KEY": "x"}}).Want(http.StatusBadRequest)
 	put(testHandler.SetAgentSkills, qoderAgent, "/skills", map[string]any{"skill_ids": []string{skillID}}).Want(http.StatusBadRequest)
