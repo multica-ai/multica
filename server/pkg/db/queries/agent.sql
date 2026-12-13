@@ -880,8 +880,8 @@ FROM coverage;
 --   thread-concurrency-v1, MUL-11008), issue tasks serialize per
 --   (issue, agent, comment_thread_id): same thread stays serial, different
 --   threads (and the NULL assignment lane) run concurrently within the agent
---   and runtime capacity caps. A step-bound assignment waits for active
---   runs on earlier steps to finish before it takes over.
+--   and runtime capacity caps. On named workflows and Defaults with handoffs,
+--   assignments wait for active runs on other steps to finish.
 -- - When @allow_thread_concurrency is false (legacy daemons), issue tasks keep
 --   per-(issue, agent) serialization so older daemons never collide on shared
 --   session stores or workdirs during rolling upgrades.
@@ -934,6 +934,28 @@ WHERE id = (
                     atq.comment_thread_id IS NULL
                     AND atq.workflow_step IS NOT NULL
                     AND active.workflow_step IS DISTINCT FROM atq.workflow_step
+                    AND EXISTS (
+                      SELECT 1
+                      FROM issue i
+                      JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
+                      JOIN LATERAL (
+                        SELECT iw.is_default, iw.steps
+                        FROM issue_workflow iw
+                        WHERE iw.workspace_id = p.workspace_id
+                          AND (iw.id = p.workflow_id OR iw.is_default)
+                        ORDER BY (p.workflow_id IS NOT NULL AND iw.id = p.workflow_id) DESC
+                        LIMIT 1
+                      ) w ON TRUE
+                      WHERE i.id = atq.issue_id
+                        AND (
+                          NOT w.is_default
+                          OR EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(w.steps) AS step
+                            WHERE step->'handler'->>'type' IN ('agent', 'squad', 'member', 'project_lead', 'creator')
+                          )
+                        )
+                    )
                   )
                 )
               )

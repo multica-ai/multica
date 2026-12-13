@@ -209,4 +209,35 @@ func TestWorkflowRunRelay(t *testing.T) {
 			t.Fatalf("idle blocked issue acquired %d tasks", got)
 		}
 	})
+
+	checkAssignment := func(t *testing.T, project any, wait bool) {
+		t.Helper()
+		issueID := dbfx.Issue(t, "Cross-step assignment", testutil.Cols{"project_id": project, "status": "todo"})
+		dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID)
+		postMention(t, issueID)
+		old := claim(t, 1)
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1", old)
+		updateIssueForTest(t, issueID, map[string]any{
+			"status": "in_progress", "assignee_type": "agent", "assignee_id": agentID,
+		}).Want(http.StatusOK)
+		if wait {
+			claim(t, 0)
+			cancel(t, old)
+		}
+		claim(t, 1)
+	}
+	t.Run("no project with a workspace handoff", func(t *testing.T) {
+		checkAssignment(t, nil, false)
+	})
+	t.Run("projects without handoffs", func(t *testing.T) {
+		setColumnHandoff(t, projectID, "in_review", map[string]any{"handler": map[string]any{"type": "none"}}).Want(http.StatusOK)
+		t.Run("default", func(t *testing.T) {
+			checkAssignment(t, projectID, false)
+		})
+		t.Run("named", func(t *testing.T) {
+			wf := createTestWorkflow(t, "Relay "+workflowTestSuffix(), "todo", "in_progress")
+			setProjectWorkflow(t, projectID, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
+			checkAssignment(t, projectID, true)
+		})
+	})
 }
