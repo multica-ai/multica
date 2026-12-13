@@ -13,11 +13,7 @@
     "history": "歷史",
     "more": "更多",
     "copy_link": "複製連結",
-    "open_folder": "開啟資料夾頁",
-    "new_workspace_doc": "新增工作區文件",
-    "new_workspace_folder": "新增工作區資料夾",
-    "new_private_doc": "新增個人文件",
-    "new_private_folder": "新增個人資料夾"
+    "open_folder": "開啟資料夾頁"
   },
   "errors": {
     "move": "無法移動項目",
@@ -62,8 +58,7 @@
     "section_workspace": "工作區",
     "section_private": "僅自己",
     "private_empty": "僅自己可見的私密文件",
-    "new_workspace_doc": "新增工作區文件",
-    "new_private_doc": "新增個人文件"
+    "new_in_section": "在「{{section}}」中新增"
   },
   "editor": {
     "placeholder": "開始寫，或輸入 / 叫出命令...",

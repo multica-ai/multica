@@ -1,12 +1,16 @@
 "use client";
 
-import { Fragment, useMemo, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronRight, EyeOff, Trash2 } from "@multica/ui/icons";
+import { useMemo, useState, type CSSProperties } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { ChevronRight, EyeOff, Trash2 } from "@multica/ui/icons";
+import { UI_SPRING_GENTLE } from "@multica/ui/lib/motion";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatTokens } from "../../runtimes/utils";
 import { useT } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import {
   DELETED_AGENTS_ROW_ID,
   DELETED_SQUADS_ROW_ID,
@@ -81,6 +85,7 @@ export function Leaderboard({
 }) {
   const { t } = useT("usage");
   const { t: tSquads } = useT("squads");
+  const reduceMotion = useReducedMotion();
   const [sortBy, setSortBy] = useState<LeaderboardSort>("tokens");
   const [showAll, setShowAll] = useState(false);
   const [expandedSquads, setExpandedSquads] = useState<Record<string, boolean>>({});
@@ -197,8 +202,10 @@ export function Leaderboard({
     const isLeader = !!opts?.leaderId && row.agentId === opts.leaderId;
 
     return (
-      <li
+      <motion.li
         key={opts?.keyPrefix ? `${opts.keyPrefix}:${row.agentId}` : row.agentId}
+        layout={reduceMotion ? false : "position"}
+        transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_GENTLE }}
         className={`${LEADERBOARD_GRID} px-4 ${opts?.indented ? "bg-muted/25 py-1.5" : "py-2"}`}
         style={LEADERBOARD_GRID_STYLE}
       >
@@ -263,7 +270,7 @@ export function Leaderboard({
         </div>
         <div className="relative h-2 overflow-hidden rounded-full bg-muted">
           <div
-            className={`h-full rounded-full transition-[width] duration-300 ease-out ${
+            className={`h-full rounded-full transition-[width] duration-200 ease-ui-out motion-reduce:transition-none ${
               opts?.indented ? "bg-chart-3" : "bg-chart-1"
             }`}
             style={{ width: `${pct}%` }}
@@ -291,7 +298,7 @@ export function Leaderboard({
         >
           {isDeletedBucket ? "—" : row.taskCount}
         </div>
-      </li>
+      </motion.li>
     );
   };
 
@@ -427,7 +434,7 @@ export function Leaderboard({
                     );
                     const canExpand = row.members.length > 0;
                     const expanded = canExpand && !!expandedSquads[row.squadId];
-                    const sortedMembers = expanded
+                    const sortedMembers = canExpand
                       ? row.members.toSorted(
                           (a, b) => SORT_METRIC[sortBy](b) - SORT_METRIC[sortBy](a),
                         )
@@ -442,9 +449,13 @@ export function Leaderboard({
                       });
 
                     return (
-                      <Fragment key={row.squadId}>
-                        <li
-                          className={`${LEADERBOARD_GRID} px-4 py-2 ${expanded ? "bg-muted/40" : ""}`}
+                      <motion.li
+                        key={row.squadId}
+                        layout={reduceMotion ? false : "position"}
+                        transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_GENTLE }}
+                      >
+                        <div
+                          className={`${LEADERBOARD_GRID} px-4 py-2 transition-colors duration-150 ease-ui-out motion-reduce:transition-none ${expanded ? "bg-muted/40" : ""}`}
                           style={LEADERBOARD_GRID_STYLE}
                         >
                           <div className="flex min-w-0 items-center gap-2">
@@ -458,11 +469,12 @@ export function Leaderboard({
                                 })}
                                 className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                               >
-                                {expanded ? (
-                                  <ChevronDown className="size-3.5" />
-                                ) : (
-                                  <ChevronRight className="size-3.5" />
-                                )}
+                                <ChevronRight
+                                  className={`size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none ${
+                                    expanded ? "rotate-90" : ""
+                                  }`}
+                                  aria-hidden="true"
+                                />
                               </button>
                             ) : (
                               <span className="size-5 shrink-0" aria-hidden="true" />
@@ -500,7 +512,7 @@ export function Leaderboard({
                           </div>
                           <div className="relative h-2 overflow-hidden rounded-full bg-muted">
                             <div
-                              className="h-full rounded-full bg-chart-1 transition-[width] duration-300 ease-out"
+                              className="h-full rounded-full bg-chart-1 transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
@@ -524,18 +536,22 @@ export function Leaderboard({
                           >
                             {row.taskCount}
                           </div>
-                        </li>
-                        {expanded
-                          ? sortedMembers.map((member) =>
-                              renderAgentRow(member, {
-                                indented: true,
-                                parentMaxValue: Math.max(value, 1),
-                                leaderId: squad?.leader_id,
-                                keyPrefix: row.squadId,
-                              }),
-                            )
-                          : null}
-                      </Fragment>
+                        </div>
+                        {canExpand ? (
+                          <PanelDisclosure open={expanded}>
+                            <ul className="divide-y border-t">
+                              {sortedMembers.map((member) =>
+                                renderAgentRow(member, {
+                                  indented: true,
+                                  parentMaxValue: Math.max(value, 1),
+                                  leaderId: squad?.leader_id,
+                                  keyPrefix: row.squadId,
+                                }),
+                              )}
+                            </ul>
+                          </PanelDisclosure>
+                        ) : null}
+                      </motion.li>
                     );
                   })}
             </ul>

@@ -899,19 +899,16 @@
       "approx_chars": "약 {{value}}자",
       "approx_words": "약 {{value}}단어"
     },
-    "reader": {
-      "open_button": "읽기 모드",
-      "open_action": "읽기 모드로 열기",
-      "dialog_label": "{{name}}의 댓글 · 읽기 모드",
-      "reading_minutes": "약 {{minutes}}분 소요",
-      "go_to_reply": "답글 쓰기",
-      "find_action": "댓글 내 검색",
-      "locate_action": "댓글로 이동",
-      "close_action": "닫기"
-    },
     "sending": "전송 중...",
     "retry_send": "다시 시도",
-    "discard_failed": "삭제"
+    "discard_failed": "삭제",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "외부 MCP를 통해 작성됨",
+      "tooltip_client": "클라이언트: {{client}}",
+      "tooltip_view_log": "MCP 로그 보기"
+    }
   },
   "reply": {
     "recipients_changed": "답글 대상이 변경되었습니다. 받는 사람을 확인한 뒤 다시 보내 주세요.",

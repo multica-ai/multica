@@ -62,16 +62,6 @@ SELECT (
     )
     OR EXISTS (
         SELECT 1
-        FROM comment c
-        WHERE c.issue_id = $1::uuid
-          AND c.author_type = 'system'
-          AND c.type = 'progress_update'
-          AND c.source_task_id IS NOT NULL
-          AND c.recovery_settled_at IS NULL
-          AND c.deleted_at IS NULL
-    )
-    OR EXISTS (
-        SELECT 1
         FROM issue_wakeup w
         WHERE w.issue_id = $1::uuid
           AND w.enabled
@@ -148,8 +138,7 @@ type IssueHasActiveWorkParams struct {
 //     - running / waiting_local_directory always count;
 //     - queued / dispatched / deferred count only while the target runtime is
 //     online (offline runtimes must not block settlement indefinitely).
-//  2. An unsettled delegated failure recovery outbox comment on this issue.
-//  3. An active continuation wakeup on this issue:
+//  2. An active continuation wakeup on this issue:
 //     - enabled one-shot user/agent wakeup with an unexpired expires_at
 //     (e.g. --until-pr checks), excluding continuous/recurring rules and
 //     stale wakeups without expires_at;
@@ -157,6 +146,11 @@ type IssueHasActiveWorkParams struct {
 //     issue has an active task;
 //     - enabled blockers_done system rule while at least one open blocker
 //     issue has an active task.
+//
+// Delegated failure recovery is not a separate condition: a dispatched
+// recovery is a leader task (condition 1), and a recovery signal that was
+// never dispatched must not hold settlement until the max-silence fallback
+// (MUL-10967).
 func (q *Queries) IssueHasActiveWork(ctx context.Context, arg IssueHasActiveWorkParams) (bool, error) {
 	row := q.db.QueryRow(ctx, issueHasActiveWork, arg.IssueID, arg.ExcludeTaskID)
 	var has_active_work bool
@@ -165,7 +159,7 @@ func (q *Queries) IssueHasActiveWork(ctx context.Context, arg IssueHasActiveWork
 }
 
 const latestLiveAgentCommentForTask = `-- name: LatestLiveAgentCommentForTask :one
-SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
 FROM comment
 WHERE issue_id = $1::uuid
   AND workspace_id = $2::uuid
@@ -211,6 +205,8 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 		&i.PinnedAt,
 		&i.PinnedByType,
 		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
 	)
 	return i, err
 }

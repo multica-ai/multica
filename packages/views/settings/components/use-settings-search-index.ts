@@ -202,12 +202,6 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
-        anchor: "inbox-bar",
-        title: t(($) => $.preferences.inbox_bar.title),
-        description: t(($) => $.preferences.inbox_bar.hint),
-      },
-      {
-        tab: "preferences",
         anchor: "issue",
         title: t(($) => $.preferences.issue_fields_title),
         description: t(($) => $.issue.description),
@@ -424,6 +418,11 @@ export function useSettingsSearchIndex(
         tab: "mcp",
         title: t(($) => $.page.tabs.mcp),
         description: t(($) => $.mcp.description),
+      },
+      {
+        tab: "multica-mcp",
+        title: t(($) => $.page.tabs.multica_mcp),
+        description: t(($) => $.multica_mcp.description),
       },
     ];
     // Rows without an anchor describe a whole page: fold their copy into the

@@ -899,19 +899,16 @@
       "approx_chars": "約 {{value}} 文字",
       "approx_words": "約 {{value}} 語"
     },
-    "reader": {
-      "open_button": "リーダーモード",
-      "open_action": "リーダーモードで開く",
-      "dialog_label": "{{name}} のコメント · リーダーモード",
-      "reading_minutes": "約 {{minutes}} 分",
-      "go_to_reply": "返信する",
-      "find_action": "コメント内を検索",
-      "locate_action": "コメントへ移動",
-      "close_action": "閉じる"
-    },
     "sending": "送信中...",
     "retry_send": "再試行",
-    "discard_failed": "破棄"
+    "discard_failed": "破棄",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "外部 MCP 経由で投稿",
+      "tooltip_client": "クライアント: {{client}}",
+      "tooltip_view_log": "MCP ログを表示"
+    }
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",

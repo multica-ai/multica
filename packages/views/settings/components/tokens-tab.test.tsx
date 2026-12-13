@@ -33,7 +33,7 @@ vi.mock("sonner", () => ({
   toast: toastMock,
 }));
 
-import { TokensTab } from "./tokens-tab";
+import { TokensTab, isMcpOnlyToken } from "./tokens-tab";
 
 const EXISTING_TOKEN: PersonalAccessToken = {
   id: "tok-1",
@@ -146,5 +146,31 @@ describe("TokensTab inline creation & convergence flow", () => {
       expect(screen.queryByText("Existing CLI")).not.toBeInTheDocument();
     });
     expect(screen.getByText("No API tokens yet.")).toBeInTheDocument();
+  });
+
+  it("identifies MCP-only tokens accurately and hides them from the API tokens list", async () => {
+    expect(isMcpOnlyToken({ scopes: ["mcp:read"] })).toBe(true);
+    expect(isMcpOnlyToken({ scopes: ["mcp:read", "mcp:write"] })).toBe(true);
+    expect(isMcpOnlyToken({ scopes: ["full"] })).toBe(false);
+    expect(isMcpOnlyToken({ scopes: undefined })).toBe(false);
+    expect(isMcpOnlyToken({ scopes: [] })).toBe(false);
+
+    apiMock.listPersonalAccessTokens.mockResolvedValueOnce([
+      EXISTING_TOKEN,
+      {
+        id: "tok-mcp",
+        name: "Claude Code · Acme",
+        token_prefix: "mul_mcp1",
+        scopes: ["mcp:read", "mcp:write"],
+        workspace_id: "ws-1",
+        expires_at: null,
+        last_used_at: null,
+        created_at: "2026-10-02T00:00:00Z",
+      },
+    ]);
+
+    renderWithI18n(<TokensTab />);
+    expect(await screen.findByText("Existing CLI")).toBeInTheDocument();
+    expect(screen.queryByText("Claude Code · Acme")).not.toBeInTheDocument();
   });
 });

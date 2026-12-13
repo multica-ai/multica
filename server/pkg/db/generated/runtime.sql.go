@@ -479,9 +479,9 @@ type FailTasksForOfflineRuntimesParams struct {
 // medium network partition must not terminate a daemon process that is still
 // running locally; a real daemon restart is recovered separately through
 // RecoverOrphanedTasksForRuntime. Bounded per tick so a large recovery backlog
-// cannot monopolise the sweeper transaction. last_seen_at is normally set by
-// the first heartbeat; updated_at is only the fallback for a never-heartbeated
-// runtime, and a forced-offline write starts its grace from that update.
+// cannot monopolise the sweeper transaction. Every offline transition stamps
+// last_seen_at, so the grace counts from the last moment the runtime was known
+// alive; updated_at is only the fallback for a legacy row that never reported.
 func (q *Queries) FailTasksForOfflineRuntimes(ctx context.Context, arg FailTasksForOfflineRuntimesParams) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, failTasksForOfflineRuntimes, arg.ReconnectGraceSecs, arg.MaxPerTick)
 	if err != nil {
@@ -640,7 +640,7 @@ func (q *Queries) FindLegacyRuntimesByDaemonID(ctx context.Context, arg FindLega
 
 const forceOfflineRuntimesByIDs = `-- name: ForceOfflineRuntimesByIDs :many
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = ANY($1::uuid[]) AND status = 'online'
 RETURNING id, workspace_id, owner_id, daemon_id, provider
 `
@@ -658,7 +658,8 @@ type ForceOfflineRuntimesByIDsRow struct {
 // sweeper cannot demote a runtime that just heartbeated): this variant is
 // used by intentional revocation paths — e.g. removing a workspace member —
 // where the caller has already decided the runtime should be offline
-// regardless of recent liveness.
+// regardless of recent liveness. The row was online until this write, so
+// last_seen_at is stamped now: reconnect grace and GC count from here.
 func (q *Queries) ForceOfflineRuntimesByIDs(ctx context.Context, runtimeIds []pgtype.UUID) ([]ForceOfflineRuntimesByIDsRow, error) {
 	rows, err := q.db.Query(ctx, forceOfflineRuntimesByIDs, runtimeIds)
 	if err != nil {
@@ -2040,10 +2041,13 @@ func (q *Queries) SelectStaleOnlineRuntimes(ctx context.Context, staleSeconds fl
 
 const setAgentRuntimeOffline = `-- name: SetAgentRuntimeOffline :exec
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = $1
 `
 
+// The daemon is telling us it is going away, so it was seen just now. Every
+// offline transition stamps last_seen_at: reconnect grace and runtime GC age
+// offline rows by last_seen_at, and must not inherit an older value (MUL-10946).
 func (q *Queries) SetAgentRuntimeOffline(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, setAgentRuntimeOffline, id)
 	return err
@@ -2053,6 +2057,7 @@ const setAgentRuntimeOfflineWithReason = `-- name: SetAgentRuntimeOfflineWithRea
 UPDATE agent_runtime
 SET status = 'offline',
     metadata = metadata || jsonb_build_object('offline_reason', $2::jsonb),
+    last_seen_at = now(),
     updated_at = now()
 WHERE id = $1
 `

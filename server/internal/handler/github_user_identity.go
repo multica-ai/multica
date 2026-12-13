@@ -375,7 +375,7 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 		ID    int64  `json:"id"`
 		Login string `json:"login"`
 	}
-	if err := getGitHubOwnershipJSON(ctx, client, userToken, strings.TrimRight(githubAPIBase, "/")+"/user", &ghUser); err != nil || ghUser.ID <= 0 || strings.TrimSpace(ghUser.Login) == "" {
+	if err := getGitHubOwnershipJSON(ctx, client, "/user", userToken, &ghUser); err != nil || ghUser.ID <= 0 || strings.TrimSpace(ghUser.Login) == "" {
 		slog.WarnContext(r.Context(), "github user identity: fetch /user failed", "error", err)
 		fail("verification_failed")
 		return
@@ -443,17 +443,24 @@ func parseGitHubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 }
 
 // createRepositoriesInstallationToken mints a 1-hour installation token scoped
-// strictly to the requested list of repositories under a single installation.
+// strictly to the requested list of repositories under a single installation,
+// with the same permissions as createRepositoryInstallationToken.
 // Any response containing repositories outside the requested set is refused.
 func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string) (string, error) {
 	if len(repos) == 1 {
 		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0])
 	}
+	return mintWithOptionalIssuesWrite(func(permissions map[string]string) (string, error) {
+		return requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
+	})
+}
+
+func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	body, err := json.Marshal(map[string]any{
 		"repositories": repos,
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"permissions":  permissions,
 	})
 	if err != nil {
 		return "", err

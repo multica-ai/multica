@@ -108,7 +108,7 @@ multica --debug login
 </Tab>
 </Tabs>
 
-Se isso funcionar, defina `GODEBUG=tlsmlkem=0` permanentemente para o usuário que executa a CLI e o daemon — no Windows, execute `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` e abra um novo terminal — e depois reinicie o daemon ou o aplicativo Desktop. Aumentar `MULTICA_HTTP_TIMEOUT` não ajuda: ele não controla o handshake. A correção definitiva está na rede: atualize ou reconfigure o dispositivo ou software que descarta handshakes TLS fragmentados.
+Se isso funcionar, execute `multica config set disable_tls_mlkem true` e depois reinicie o daemon ou o aplicativo Desktop. A partir daí, todos os comandos da CLI e o daemon, inclusive um daemon iniciado no login, deixam de enviar o compartilhamento de chave pós-quântico, e as execuções que o daemon inicia herdam `GODEBUG=tlsmlkem=0`. A configuração vale para um perfil: para um perfil nomeado, adicione `--profile <name>`, e para o daemon embutido no Desktop, adicione `--profile desktop-<host>`, igual à pasta em `~/.multica/profiles/`. Todas as conexões TLS desses processos, não só as com o servidor Multica, passam a usar apenas a troca de chaves clássica. Um `GODEBUG` que já define `tlsmlkem` tem prioridade. Aumentar `MULTICA_HTTP_TIMEOUT` não ajuda: ele não controla o handshake. A correção definitiva está na rede: atualize ou reconfigure o dispositivo ou software que descarta handshakes TLS fragmentados.
 
 </Accordion>
 <Accordion title={<>A CLI falha com <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">

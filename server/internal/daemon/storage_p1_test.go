@@ -119,7 +119,7 @@ func TestPruneClaudeOrphanSessionsStrictScopeAndGrace(t *testing.T) {
 			t.Fatal(err)
 		}
 		f := filepath.Join(dir, "session.jsonl")
-		if err := os.WriteFile(f, []byte(`{"type":"user"}`+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(f, transcriptOwnershipLine(t, cwd), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.Chtimes(f, mtime, mtime)

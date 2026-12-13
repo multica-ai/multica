@@ -59,6 +59,8 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 **PR 合并后，任务状态改为** 对所有代码托管平台生效，包括[自托管 Git 代码托管](/vcs-integration)。
 
+在 **托管 Bot 身份** 模式下，每位成员可在 **设置 → 个人资料** 的 **Git 身份** 中配置个人署名：点击 **关联 GitHub** 自动同步 GitHub 用户名与 noreply 邮箱（使智能体提交计入个人贡献），或点击 **填写** 手动设置提交姓名与邮箱（适用于 GitLab、自托管 Git 或不关联 GitHub 的场景）。Multica 不会自动使用你的 Multica 登录邮箱。
+
 ## 让 PR 关联到任务
 
 最简单的做法，是把任务编号写进分支名或 PR 标题。例如任务为 `MUL-123`：
@@ -95,7 +97,7 @@ Resolves MUL-123
 - CI 状态：全部通过（带计数）、若干个失败（点名失败的 check），或若干个进行中；没有配置任何 check 的 PR 不显示这一项，"没有 check"不会被当成通过；
 - 可合并性：可合并（仅当 GitHub 报告合并状态为 clean）、有冲突、blocked 或 behind。
 
-CI 状态和可合并性来自 Multica 从 GitHub API 拉取的快照，两者互相独立；已合并或已关闭的 PR 不再显示这两项。GitHub 暂时不可用时，卡片保留上一次的快照并标记为过期。
+CI 状态和可合并性来自 Multica 从 GitHub API 拉取的快照，两者互相独立；已合并或已关闭的 PR 不再显示这两项。GitHub 暂时不可用时，卡片保留上一次的快照并标记为过期。Multica 只为关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR 刷新快照：webhook、CI 事件和定期刷新都会跳过其他 PR，因此安装的 GitHub API 配额只花在 Multica 用到的 PR 上。
 
 列表下方有一行说明接下来会发生什么，例如"等待 #19 合并后改为 已完成"，或者哪个 PR 已关闭、未合并。只有一个 PR 等待合并时，改为直接显示在它那一行，例如“合并后 → 已完成”。工作区设置为不改变、或者任务已经是目标状态时，不显示这行说明。
 
@@ -166,7 +168,7 @@ Repository permissions：
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用于触发 CI 与可合并性刷新。
 
-PR 快照通过 Pull requests、Checks 和 Commit statuses 的 REST API 获取，不需要 Contents 权限。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。
+PR 快照通过 Pull requests、Checks 和 Commit statuses 的 REST API 获取，不需要 Contents 权限。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
 
 <Callout type="warning">
 这里需要的是 **Webhook secret**，不是 OAuth Client secret。两边填写的 Webhook secret 不一致时，GitHub delivery 会返回 `401 invalid signature`。

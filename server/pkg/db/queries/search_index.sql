@@ -4,46 +4,74 @@
 
 -- name: GetSearchIndexManifest :one
 -- Taken before any snapshot page, so every write the pages might miss is newer
--- than this snapshot and reaches the client through the change log. The byte
--- totals let the client reject a workspace too large for its memory budget
--- before downloading it; octet_length reads the stored length, so TOASTed
--- bodies are not decompressed. Rows in hidden_project_ids are left out, as
--- the snapshot leaves them out.
-WITH ws AS (SELECT @workspace_id::uuid AS id, sqlc.narg('hidden_project_ids')::uuid[] AS hidden),
-visible_issue AS (
-    SELECT i.id, i.title, i.description FROM issue i, ws
-    WHERE i.workspace_id = ws.id
-      AND (ws.hidden IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(ws.hidden)))
-),
-visible_comment AS (
-    SELECT c.content FROM comment c
-    JOIN visible_issue vi ON vi.id = c.issue_id, ws
-    WHERE c.workspace_id = ws.id AND c.deleted_at IS NULL
-),
-visible_project AS (
-    SELECT p.title, p.description FROM project p, ws
-    WHERE p.workspace_id = ws.id AND (ws.hidden IS NULL OR NOT (p.id = ANY(ws.hidden)))
+-- than this snapshot and reaches the client through the change log. Issue and
+-- comment totals come from ListSearchIndexWorkspaceIssueSizes in the same
+-- transaction. octet_length reads the stored length, so TOASTed bodies are
+-- not decompressed. Projects in hidden_project_ids are left out, as the
+-- snapshot leaves them out.
+WITH visible_project AS (
+    SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0) AS bytes
+    FROM project p
+    WHERE p.workspace_id = @workspace_id
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (p.id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 )
 SELECT
     pg_current_snapshot()::text AS snapshot,
-    (SELECT count(*) FROM visible_issue)::bigint AS issue_count,
-    (SELECT COALESCE(sum(octet_length(title) + COALESCE(octet_length(description), 0)), 0)
-        FROM visible_issue)::bigint AS issue_bytes,
-    (SELECT count(*) FROM visible_comment)::bigint AS comment_count,
-    (SELECT COALESCE(sum(octet_length(content)), 0) FROM visible_comment)::bigint AS comment_bytes,
     (SELECT count(*) FROM visible_project)::bigint AS project_count,
-    (SELECT COALESCE(sum(octet_length(title) + COALESCE(octet_length(description), 0)), 0)
-        FROM visible_project)::bigint AS project_bytes;
+    (SELECT COALESCE(sum(bytes), 0) FROM visible_project)::bigint AS project_bytes;
 
 -- name: GetSearchIndexCurrentSnapshot :one
 SELECT pg_current_snapshot()::text AS snapshot;
 
--- name: ListSearchIndexIssuesPage :many
--- Pages by the unique (workspace_id, number) index.
-SELECT * FROM issue
-WHERE workspace_id = @workspace_id AND number > @after_number
-ORDER BY number
+-- name: ListSearchIndexIssueSizes :many
+-- Sizes what a snapshot page would carry for each issue after after_number,
+-- in the unique (workspace_id, number) order, without reading any body: the
+-- issue's title and description, its jsonb fields, and the count and length
+-- of its live comments. The comment lookup is by issue_id alone: adding
+-- workspace_id lets the planner AND in the workspace index, which then scans
+-- every comment of the workspace once per issue.
+SELECT i.id, i.number, i.project_id,
+       (octet_length(i.title) + COALESCE(octet_length(i.description), 0))::bigint AS text_bytes,
+       (COALESCE(pg_column_size(i.metadata), 0) + COALESCE(pg_column_size(i.properties), 0))::bigint AS field_bytes,
+       c.comment_count, c.comment_bytes
+FROM issue i
+CROSS JOIN LATERAL (
+    SELECT count(*)::bigint AS comment_count,
+           COALESCE(sum(octet_length(cm.content)), 0)::bigint AS comment_bytes
+    FROM comment cm
+    WHERE cm.issue_id = i.id AND cm.deleted_at IS NULL
+) c
+WHERE i.workspace_id = @workspace_id AND i.number > @after_number
+ORDER BY i.number
 LIMIT @page_limit;
+
+-- name: ListSearchIndexWorkspaceIssueSizes :many
+-- The sizes ListSearchIndexIssueSizes reports, for every issue of the
+-- workspace at once (in no particular order): the workspace's live comments
+-- are read in one pass and grouped by issue, instead of one lookup per issue.
+-- Only lengths leave each scan (OFFSET 0 keeps them from being flattened
+-- away), so the grouping never holds a body.
+SELECT i.id, i.number, i.project_id, i.text_bytes, i.field_bytes,
+       COALESCE(c.comment_count, 0)::bigint AS comment_count,
+       COALESCE(c.comment_bytes, 0)::bigint AS comment_bytes
+FROM (
+    SELECT iss.id, iss.number, iss.project_id,
+           (octet_length(iss.title) + COALESCE(octet_length(iss.description), 0))::bigint AS text_bytes,
+           (COALESCE(pg_column_size(iss.metadata), 0) + COALESCE(pg_column_size(iss.properties), 0))::bigint AS field_bytes
+    FROM issue iss
+    WHERE iss.workspace_id = @workspace_id
+    OFFSET 0
+) i
+LEFT JOIN (
+    SELECT issue_id, count(*)::bigint AS comment_count, sum(len)::bigint AS comment_bytes
+    FROM (
+        SELECT cm.issue_id, octet_length(cm.content) AS len
+        FROM comment cm
+        WHERE cm.workspace_id = @workspace_id AND cm.deleted_at IS NULL
+        OFFSET 0
+    ) cl
+    GROUP BY issue_id
+) c ON c.issue_id = i.id;
 
 -- name: ListSearchIndexIssuesByIDs :many
 SELECT * FROM issue

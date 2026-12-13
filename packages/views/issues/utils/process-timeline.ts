@@ -10,9 +10,6 @@ export const QUIET_ONLY_FOLD_MIN = 2;
 /** Trailing process block shows at most this many recent events by default. */
 export const TRAILING_PROCESS_VISIBLE_LIMIT = 4;
 
-/** Activity-only filter shows at most this many recent rows before a single top toggle. */
-export const ACTIVITY_FILTER_VISIBLE_LIMIT = 20;
-
 /** One non-discussion event on the unified process track. */
 export type ProcessEvent =
   | { kind: "activity"; entry: TimelineEntry }
@@ -347,21 +344,4 @@ export function buildActivityOnlyStream(
     i += 1;
   }
   return rows;
-}
-
-/**
- * Cap the Activity-only stream to the {@link ACTIVITY_FILTER_VISIBLE_LIMIT}
- * most recent rows by default so long-lived issues never flood the tab.
- */
-export function sliceActivityStream(
-  rows: readonly ActivityStreamRow[],
-  showOlder: boolean,
-): { hiddenOlderCount: number; visibleRows: readonly ActivityStreamRow[] } {
-  if (!showOlder && rows.length > ACTIVITY_FILTER_VISIBLE_LIMIT) {
-    return {
-      hiddenOlderCount: rows.length - ACTIVITY_FILTER_VISIBLE_LIMIT,
-      visibleRows: rows.slice(-ACTIVITY_FILTER_VISIBLE_LIMIT),
-    };
-  }
-  return { hiddenOlderCount: 0, visibleRows: rows };
 }

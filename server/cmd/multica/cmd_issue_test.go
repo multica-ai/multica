@@ -1651,13 +1651,7 @@ func TestRunIssuePullRequestsListsLinkedPRsAsJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPaths = append(gotPaths, r.URL.Path)
 		switch r.URL.Path {
-		case "/api/issues/MUL-2818":
-			json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-uuid",
-				"identifier": "MUL-2818",
-				"title":      "CLI PR lookup",
-			})
-		case "/api/issues/issue-uuid/pull-requests":
+		case "/api/issues/MUL-2818/pull-requests":
 			json.NewEncoder(w).Encode(map[string]any{
 				"pull_requests": []map[string]any{
 					{
@@ -1693,7 +1687,8 @@ func TestRunIssuePullRequestsListsLinkedPRsAsJSON(t *testing.T) {
 		t.Fatalf("runIssuePullRequests: %v", err)
 	}
 
-	if want := []string{"/api/issues/MUL-2818", "/api/issues/issue-uuid/pull-requests"}; fmt.Sprint(gotPaths) != fmt.Sprint(want) {
+	// The endpoint takes the key, so no resolve GET precedes it (MUL-11037).
+	if want := []string{"/api/issues/MUL-2818/pull-requests"}; fmt.Sprint(gotPaths) != fmt.Sprint(want) {
 		t.Fatalf("paths = %v, want %v", gotPaths, want)
 	}
 	var payload map[string]any
@@ -1721,13 +1716,7 @@ func TestRunIssueUsageReturnsTokenSummaryAsJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPaths = append(gotPaths, r.URL.Path)
 		switch r.URL.Path {
-		case "/api/issues/MUL-2818":
-			json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-uuid",
-				"identifier": "MUL-2818",
-				"title":      "CLI usage lookup",
-			})
-		case "/api/issues/issue-uuid/usage":
+		case "/api/issues/MUL-2818/usage":
 			json.NewEncoder(w).Encode(map[string]any{
 				"total_input_tokens":       float64(3800),
 				"total_output_tokens":      float64(11700),
@@ -1763,7 +1752,8 @@ func TestRunIssueUsageReturnsTokenSummaryAsJSON(t *testing.T) {
 		t.Fatalf("runIssueUsage: %v", err)
 	}
 
-	if want := []string{"/api/issues/MUL-2818", "/api/issues/issue-uuid/usage"}; fmt.Sprint(gotPaths) != fmt.Sprint(want) {
+	// The endpoint takes the key, so no resolve GET precedes it (MUL-11037).
+	if want := []string{"/api/issues/MUL-2818/usage"}; fmt.Sprint(gotPaths) != fmt.Sprint(want) {
 		t.Fatalf("paths = %v, want %v", gotPaths, want)
 	}
 	var payload map[string]any
@@ -1808,13 +1798,7 @@ func TestFormatIssueUsageTokensDistinguishesUnreportedRuns(t *testing.T) {
 func TestRunIssueUsageTableKeepsNonterminalUsage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-2818":
-			json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-uuid",
-				"identifier": "MUL-2818",
-				"title":      "CLI usage lookup",
-			})
-		case "/api/issues/issue-uuid/usage":
+		case "/api/issues/MUL-2818/usage":
 			json.NewEncoder(w).Encode(map[string]any{
 				"total_input_tokens":       40000,
 				"total_output_tokens":      0,
@@ -1849,13 +1833,7 @@ func TestRunIssueUsageTableKeepsNonterminalUsage(t *testing.T) {
 func TestRunIssueUsageTableSeparatesRunsFromMeteredRuns(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/issues/MUL-2818":
-			json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-uuid",
-				"identifier": "MUL-2818",
-				"title":      "CLI usage lookup",
-			})
-		case "/api/issues/issue-uuid/usage":
+		case "/api/issues/MUL-2818/usage":
 			json.NewEncoder(w).Encode(map[string]any{
 				"total_input_tokens":       0,
 				"total_output_tokens":      0,
@@ -2221,6 +2199,103 @@ func TestResolveIssueRef(t *testing.T) {
 		}
 	})
 
+}
+
+func TestResolveIssuePathRef(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected HTTP call: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	client := cli.NewAPIClient(srv.URL, "ws-1", "test-token")
+
+	for input, want := range map[string]string{
+		"MUL-1852":                             "MUL-1852",
+		" mul-0042 ":                           "MUL-42",
+		"1881A167-4BB6-4602-944B-F40CE4192FE6": "1881a167-4bb6-4602-944b-f40ce4192fe6",
+	} {
+		got, err := resolveIssuePathRef(context.Background(), client, input)
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", input, err)
+		}
+		if got.ID != want || got.Display != want {
+			t.Fatalf("%q: got %#v, want ID and Display %q", input, got, want)
+		}
+	}
+	if _, err := resolveIssuePathRef(context.Background(), client, "1881"); err == nil || !strings.Contains(err.Error(), "short UUID prefix") {
+		t.Fatalf("short prefix: got %v, want the resolveIssueRef rejection", err)
+	}
+}
+
+// TestIssueReadCommandsByKeySkipResolveGET pins MUL-11037: the read commands
+// below only put the issue into the path of an endpoint that accepts the key,
+// so a key must not cost a GET /api/issues/<key> to learn the UUID first, and
+// `issue get <key>` must fetch the issue once rather than twice.
+func TestIssueReadCommandsByKeySkipResolveGET(t *testing.T) {
+	const issueUUID = "1881a167-4bb6-4602-944b-f40ce4192fe6"
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/api/issues/MUL-7":
+			json.NewEncoder(w).Encode(map[string]any{"id": issueUUID, "identifier": "MUL-7", "title": "t"})
+		case "/api/issues/MUL-7/children":
+			json.NewEncoder(w).Encode(map[string]any{"issues": []any{}})
+		case "/api/issues/MUL-7/usage", "/api/issues/MUL-7/pull-requests":
+			json.NewEncoder(w).Encode(map[string]any{})
+		case "/api/issues/MUL-7/comments", "/api/issues/MUL-7/task-runs", "/api/issues/MUL-7/timeline",
+			"/api/issues/MUL-7/subscribers", "/api/issues/" + issueUUID + "/pinned-comments":
+			w.Write([]byte("[]"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	jsonCmd := func(use string, boolFlags ...string) *cobra.Command {
+		cmd := &cobra.Command{Use: use}
+		cmd.Flags().String("output", "json", "")
+		for _, name := range boolFlags {
+			cmd.Flags().Bool(name, false, "")
+		}
+		return cmd
+	}
+	timelineCmd := newIssueTimelineTestCmd()
+	_ = timelineCmd.Flags().Set("output", "json")
+
+	for _, tc := range []struct {
+		name string
+		run  func() error
+		want []string
+	}{
+		{"get", func() error { return runIssueGet(newIssueGetTestCmd("json", false), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7", "GET /api/issues/" + issueUUID + "/pinned-comments"}},
+		{"comment list", func() error { return runIssueCommentList(newIssueCommentListTestCmd(), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/comments"}},
+		{"runs", func() error { return runIssueRuns(jsonCmd("runs", "active", "siblings", "full-id"), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/task-runs"}},
+		{"timeline", func() error { return runIssueTimeline(timelineCmd, []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/timeline"}},
+		{"children", func() error { return runIssueChildren(jsonCmd("children"), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/children"}},
+		{"usage", func() error { return runIssueUsage(jsonCmd("usage"), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/usage"}},
+		{"pull-requests", func() error { return runIssuePullRequests(jsonCmd("pull-requests"), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/pull-requests"}},
+		{"subscriber list", func() error { return runIssueSubscriberList(jsonCmd("list"), []string{"mul-7"}) },
+			[]string{"GET /api/issues/MUL-7/subscribers"}},
+	} {
+		gotPaths = nil
+		if _, err := captureStdout(t, tc.run); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if fmt.Sprint(gotPaths) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: requests = %v, want %v", tc.name, gotPaths, tc.want)
+		}
+	}
 }
 
 func TestFetchAutopilotCandidatesPaginates(t *testing.T) {
@@ -3527,8 +3602,6 @@ func TestRunIssueGetIncludesPinnedComments(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/issues/MUL-1":
-				json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
-			case "/api/issues/issue-1":
 				json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "title": "t"})
 			case "/api/issues/issue-1/pinned-comments":
 				pinnedHandler(w, r)
@@ -3604,18 +3677,10 @@ func TestRunIssueGetIncludesPinnedComments(t *testing.T) {
 //     modes; it may only combine with --since.
 //
 // These cases must fail before any HTTP round-trip — verified by an
-// httptest server that fatals if /api/issues/<key>/comments is hit.
+// httptest server that fails the test on any request (a key resolves
+// locally, so not even a resolve GET is expected).
 func TestRunIssueCommentListFlagGuards(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// resolveIssueRef hits GET /api/issues/<ref>; everything else means
-		// the guard let an invalid combination through to the wire.
-		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/issues/") && !strings.Contains(r.URL.Path, "/comments") {
-			json.NewEncoder(w).Encode(map[string]any{
-				"id":         "issue-1",
-				"identifier": "MUL-1",
-			})
-			return
-		}
 		t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
 		http.Error(w, "unexpected", http.StatusInternalServerError)
 	}))
@@ -4834,9 +4899,7 @@ func TestIssueReadCommandsUseInjectedTaskToken(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"issues": []any{}, "total": 0})
 		case "/api/issues/MUL-46":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-46", "title": "Task isolation"})
-		case "/api/issues/issue-uuid":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-uuid", "identifier": "MUL-46", "title": "Task isolation"})
-		case "/api/issues/issue-uuid/task-runs":
+		case "/api/issues/MUL-46/task-runs":
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		default:
 			http.NotFound(w, r)
@@ -4864,8 +4927,8 @@ func TestIssueReadCommandsUseInjectedTaskToken(t *testing.T) {
 		t.Fatalf("issue runs: %v", err)
 	}
 
-	if len(gotPaths) != 6 {
-		t.Fatalf("request paths = %v, want issue list + get resolution/get/pinned comments + runs resolution/list", gotPaths)
+	if len(gotPaths) != 4 {
+		t.Fatalf("request paths = %v, want issue list + get/pinned comments + runs list", gotPaths)
 	}
 }
 

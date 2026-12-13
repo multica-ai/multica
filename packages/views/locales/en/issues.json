@@ -927,19 +927,16 @@
       "approx_chars": "~{{value}} chars",
       "approx_words": "~{{value}} words"
     },
-    "reader": {
-      "open_button": "Reading mode",
-      "open_action": "Open in reading mode",
-      "dialog_label": "{{name}}’s comment — Reading mode",
-      "reading_minutes": "~{{minutes}} min read",
-      "go_to_reply": "Reply",
-      "find_action": "Find in comment",
-      "locate_action": "Jump to comment",
-      "close_action": "Close"
-    },
     "sending": "Sending...",
     "retry_send": "Retry",
-    "discard_failed": "Discard"
+    "discard_failed": "Discard",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "Posted via external MCP",
+      "tooltip_client": "Client: {{client}}",
+      "tooltip_view_log": "View MCP log"
+    }
   },
   "reply": {
     "recipients_changed": "Reply target changed. Review the recipients before sending again.",

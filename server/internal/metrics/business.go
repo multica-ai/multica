@@ -91,6 +91,10 @@ type BusinessMetrics struct {
 	agentRuntimeLookup            *prometheus.CounterVec
 	issueMetadataMutation         *prometheus.CounterVec
 	issueMetadataMutationDuration *prometheus.HistogramVec
+	// taskSupplementClaim counts daemon supplement claims by how they were
+	// answered, so the share served without a database read is visible
+	// (MUL-10995).
+	taskSupplementClaim *prometheus.CounterVec
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -324,6 +328,10 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Namespace: "multica", Subsystem: "issue_metadata", Name: "mutation_duration_seconds",
 			Help: "Duration of issue metadata database work by operation and bounded result, including fallback reads after conditional no-ops.", Buckets: chatClaimResumeQueryDurationBuckets,
 		}, metricLabels("multica_issue_metadata_mutation_duration_seconds")),
+		taskSupplementClaim: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "task_supplement", Name: "claim_total",
+			Help: "Total daemon supplement claims by result: gate_hit (answered without a database read), empty (read found nothing), claimed.",
+		}, metricLabels("multica_task_supplement_claim_total")),
 		activeTasks: map[string]activeTaskLabels{},
 		events:      newBusinessEventMetrics(),
 	}
@@ -340,6 +348,9 @@ func NewBusinessMetrics() *BusinessMetrics {
 		for _, result := range AllRuntimeLookupResults() {
 			m.agentRuntimeLookup.WithLabelValues(source, result).Add(0)
 		}
+	}
+	for _, result := range []string{TaskSupplementClaimGateHit, TaskSupplementClaimEmpty, TaskSupplementClaimClaimed} {
+		m.taskSupplementClaim.WithLabelValues(result).Add(0)
 	}
 	return m
 }
@@ -386,6 +397,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.agentRuntimeLookup,
 		m.issueMetadataMutation,
 		m.issueMetadataMutationDuration,
+		m.taskSupplementClaim,
 	}, m.events.collectors()...)
 }
 
@@ -409,6 +421,28 @@ func (m *BusinessMetrics) RecordIssueMetadataMutation(op, result string, duratio
 	}
 	m.issueMetadataMutation.WithLabelValues(op, result).Inc()
 	m.issueMetadataMutationDuration.WithLabelValues(op, result).Observe(duration.Seconds())
+}
+
+// Results of RecordTaskSupplementClaim.
+const (
+	TaskSupplementClaimGateHit = "gate_hit"
+	TaskSupplementClaimEmpty   = "empty"
+	TaskSupplementClaimClaimed = "claimed"
+)
+
+// RecordTaskSupplementClaim counts one successful supplement claim response.
+// gate_hit was answered without a database read; empty read the database and
+// found nothing; claimed handed the daemon a message.
+func (m *BusinessMetrics) RecordTaskSupplementClaim(result string) {
+	if m == nil {
+		return
+	}
+	switch result {
+	case TaskSupplementClaimGateHit, TaskSupplementClaimEmpty, TaskSupplementClaimClaimed:
+	default:
+		return
+	}
+	m.taskSupplementClaim.WithLabelValues(result).Inc()
 }
 
 func (m *BusinessMetrics) RecordEntitlementConfigError() {

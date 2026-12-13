@@ -16,6 +16,7 @@ import {
   CircleCheck,
   CircleDot,
   Clock,
+  Copy,
   Ellipsis,
   FileText,
   Flag,
@@ -140,6 +141,7 @@ const SAMPLE = {
   webApp: "Web app",
   desktopApp: "Desktop app",
   agent: "Builder",
+  mcpUrl: "https://api.multica.ai/w/acme/mcp",
 };
 
 /* ── Community themes: the theme store ─────────────────────────────── */
@@ -994,6 +996,49 @@ function BlockEditingArt() {
   );
 }
 
+/* ── Multica MCP: the endpoint URL, and a comment an MCP client posted ── */
+
+function MulticaMcpArt() {
+  const { t } = useT("settings");
+  const { t: tIssues } = useT("issues");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[21.5rem]">
+        <div className="px-4 pt-3.5 pb-10">
+          <div className="flex items-center gap-2">
+            <span className="text-label font-medium">{t(($) => $.multica_mcp.endpoint_label)}</span>
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.multica_mcp.oauth_badge)}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-2.5 py-1.5 font-mono text-caption">
+              {SAMPLE.mcpUrl}
+            </span>
+            <span className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium ring-1 ring-border">
+              <Copy className="size-3.5" />
+              {t(($) => $.multica_mcp.copy_url)}
+            </span>
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[5.9rem] left-[5.5rem] w-[16rem] p-2.5">
+        <div className="flex items-center gap-2">
+          <CommentAvatarArt name={SAMPLE.author} />
+          <span className="shrink-0 text-label font-medium">{SAMPLE.author}</span>
+          <span className="inline-flex min-w-0 items-center truncate rounded-sm border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+            {tIssues(($) => $.comment.mcp_source.badge_with_client, { client: t(($) => $.multica_mcp.clients.claude) })}
+          </span>
+        </div>
+        <div className="mt-1 pl-7">
+          <TextLine words={[40, 56, 30, 44]} />
+        </div>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1011,3 +1056,4 @@ export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRel
 export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
 export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: PinnedCommentsArt };
 export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEditingArt };
+export const MULTICA_MCP_HERO: WhatsNewHero = { ground: "ice", Art: MulticaMcpArt };

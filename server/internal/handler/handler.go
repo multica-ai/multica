@@ -284,6 +284,10 @@ type Handler struct {
 	// correct delivery scope for a single-node deployment.
 	DaemonPendingWork    DaemonPendingWorkNotifier
 	DaemonTaskSupplement DaemonTaskSupplementNotifier
+	// TaskSupplementClaimGate answers idle supplement polls without a
+	// database read (MUL-10995). Nil (no Redis) sends every poll to the
+	// database.
+	TaskSupplementClaimGate TaskSupplementClaimGate
 	// ModelCatalogCache serves the last known good model list for a runtime so
 	// the picker can render without waiting for a daemon round trip
 	// (stale-while-revalidate, MUL-5444). Nil-safe: every call site treats a nil
@@ -543,6 +547,9 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	)
 
 	taskSvc := service.NewTaskService(queries, txStarter, hub, bus, daemonHub)
+	if daemonHub != nil {
+		taskSvc.TerminalWakeup = daemonHub
+	}
 	taskSvc.Analytics = analyticsClient
 	taskSvc.SourceContextStorage = store
 	// Chat follow-up suggestions run through the same internal LLM layer that
@@ -1078,9 +1085,30 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	return middleware.CapMachineRole(ctx, h.Queries, member)
 }
 
+// patBoundToOtherWorkspace reports whether r was authenticated by a
+// workspace-bound personal access token whose workspace is not workspaceID
+// (MUL-10994). Such a token acts only in its own workspace, whatever other
+// workspaces its user belongs to. WorkspaceMiddleware enforces this for
+// workspace-scoped routes; handlers that resolve the workspace themselves
+// (daemon, attachment, upload, and plugin routes) must check it here. An
+// unparseable workspaceID counts as a different workspace.
+func patBoundToOtherWorkspace(r *http.Request, workspaceID string) bool {
+	pat, ok := middleware.PersonalAccessTokenFromContext(r.Context())
+	if !ok || pat.WorkspaceID == "" {
+		return false
+	}
+	boundUUID, boundErr := util.ParseUUID(pat.WorkspaceID)
+	wsUUID, wsErr := util.ParseUUID(workspaceID)
+	return boundErr != nil || wsErr != nil || boundUUID != wsUUID
+}
+
 func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string) (db.Member, bool) {
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspace_id is required")
+		return db.Member{}, false
+	}
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusNotFound, notFoundMsg)
 		return db.Member{}, false
 	}
 

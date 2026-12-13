@@ -46,6 +46,11 @@ import { SettingsSection, SettingsTab } from "./settings-layout";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
 
+export function isMcpOnlyToken(token: Pick<PersonalAccessToken, "scopes">): boolean {
+  const scopes = token.scopes;
+  return Array.isArray(scopes) && scopes.length > 0 && !scopes.includes("full");
+}
+
 interface RevealedToken {
   id: string;
   value: string;
@@ -267,7 +272,7 @@ function TokenRow({
           {!isRevealed ? (
             <div
               data-slot="token-revoke-action"
-              className="shrink-0 transition-[opacity,translate] duration-150 ease-ui-out [@media(hover:hover)]:translate-x-1 [@media(hover:hover)]:opacity-0 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 motion-reduce:transition-none"
+              className="shrink-0 transition-[opacity,translate] duration-150 ease-ui-out [@media(hover:hover)]:translate-x-1 [@media(hover:hover)]:opacity-0 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 motion-reduce:translate-x-0 motion-reduce:transition-none"
             >
               <Button
                 type="button"
@@ -347,7 +352,7 @@ export function TokensTab() {
   const loadTokens = useCallback(async () => {
     try {
       const list = await api.listPersonalAccessTokens();
-      setTokens(list);
+      setTokens(list.filter((item) => !isMcpOnlyToken(item)));
       setTokensLoadFailed(false);
     } catch (e) {
       setTokensLoadFailed(true);

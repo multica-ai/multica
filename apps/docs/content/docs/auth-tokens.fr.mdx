@@ -19,13 +19,15 @@ Les cookies du navigateur ne sont pas faits pour être copiés dans des scripts 
 
 Un jeton d'accès personnel (PAT) commence par `mul_` et représente votre compte. Il peut accéder à tous les espaces de travail et à toutes les API auxquels vous avez accès : protégez-le comme un mot de passe.
 
-Lorsque vous créez un jeton dans **Paramètres → Jetons d'API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois la boîte de dialogue fermée, Multica ne conserve que :
+Lorsque vous créez un jeton dans **Paramètres → Jetons d'API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois fermé, Multica ne conserve que :
 
 - le hachage du jeton ;
 - les premiers caractères, pour l'identifier ;
 - le nom, la date de création, la date d'expiration et la date de dernière utilisation.
 
 La valeur complète ne peut pas être récupérée. Si vous la perdez, révoquez l'ancien jeton et créez-en un nouveau.
+
+Les jetons statiques `mul_` limités à [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, liés à un seul espace de travail) sont créés et révoqués dans **Paramètres → Multica MCP** plutôt que dans **Paramètres → Jetons d'API**, et ne peuvent pas accéder aux endpoints REST, daemon ou WebSocket généraux.
 
 <Callout type="warning">
 Ne mettez pas de PAT dans des dépôts, des tâches, des commentaires, des captures d'écran ou des journaux, et ne le passez pas directement dans des commandes shell qui sont conservées.
@@ -75,11 +77,15 @@ Dans les scripts, récupérez le jeton depuis un gestionnaire de secrets ou une 
 
 Si un jeton a pu fuiter, révoquez-le immédiatement dans **Paramètres → Jetons d'API**. Une fois révoqué, le PAT ne peut plus jamais être utilisé, et les autres machines et scripts qui l'avaient enregistré perdent également l'accès.
 
+## Jetons OAuth 2.1 de Multica MCP
+
+Les clients MCP externes connectés via [Multica MCP](/multica-mcp) OAuth 2.1 reçoivent un jeton d'accès `moa_` valable 1 heure et un jeton de rafraîchissement rotatif `mor_` valable 30 jours (la réutilisation d'un jeton de rafraîchissement déjà renouvelé ou révoqué révoque immédiatement toute la famille d'autorisations). Les jetons `moa_` fonctionnent uniquement sur les endpoints MCP et sont refusés sur les routes REST et daemon. Déconnectez un client à tout moment dans **Paramètres → Multica MCP → Connexions** pour révoquer immédiatement son autorisation et ses jetons.
+
 ## Jetons temporaires pour les exécutions d'agents
 
 Lorsque le daemon prend en charge une exécution, le serveur crée pour celle-ci un jeton temporaire préfixé par `mat_`. Il est lié à l'utilisateur, à l'espace de travail, à l'agent et à l'exécution en cours, reste valide 24 heures au maximum et est supprimé à la fin de l'exécution.
 
-Le daemon injecte ce jeton temporaire dans l'outil de codage IA au lieu de transmettre le PAT de l'utilisateur à l'agent. Les requêtes effectuées par l'agent sont donc enregistrées comme des actions de l'agent. Une exécution `mat_` agit avec le rôle d'espace de travail le plus bas parmi le propriétaire du runtime, le propriétaire de l'agent, le membre déclencheur et le membre responsable, et les exécutions sans initiateur humain (exécutions déclenchées par le système ou déclencheur d'automatisation sans créateur enregistré, par exemple) sont plafonnées au rôle `member`. Les opérations sensibles — paramètres de l'espace de travail, bibliothèque partagée de serveurs MCP, profils de runtime personnalisés, connexions VCS, routes de compte/membres/invitations et champs de permissions ou de secrets d'agent — refusent les identifiants machine (`mat_`, `mdt_`) et exigent un identifiant humain.
+Le daemon injecte ce jeton temporaire dans l'outil de codage IA au lieu de transmettre le PAT de l'utilisateur à l'agent. Les requêtes effectuées par l'agent sont donc enregistrées comme des actions de l'agent. Une exécution `mat_` agit avec le rôle d'espace de travail le plus bas parmi le propriétaire du runtime, le propriétaire de l'agent, le membre déclencheur et le membre responsable, et les exécutions sans initiateur humain (exécutions déclenchées par le système ou déclencheur d'automatisation sans créateur enregistré, par exemple) sont plafonnées au rôle `member`. Les opérations sensibles — paramètres de l'espace de travail, bibliothèque partagée de serveurs MCP, profils de runtime personnalisés, connexions VCS, routes de compte/membres/invitations et champs de permissions ou de secrets d'agent — refusent les identifiants machine (`mat_`, `mdt_` et identifiants MCP) et exigent un identifiant humain.
 
 Ces jetons sont créés automatiquement par le serveur ; les utilisateurs n'ont jamais besoin de les enregistrer ni de les gérer.
 
@@ -95,6 +101,7 @@ Les installations Cloud, auto-hébergées et Desktop classiques n'ont jamais bes
 
 ## Étapes suivantes
 
+- [Multica MCP](/multica-mcp) — connecter des clients MCP externes via OAuth 2.1 ou des jetons statiques dédiés.
 - [Utiliser le CLI](/cli) — `login`, `auth status` et configuration des profils.
 - [Daemon et runtimes](/daemon-runtimes) — où a lieu le renouvellement des PAT.
 - [Configuration de la connexion et de l'inscription](/auth-setup) — configuration côté serveur de la durée de vie des sessions et des restrictions d'inscription.

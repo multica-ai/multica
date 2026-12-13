@@ -219,3 +219,22 @@ export function taskContextReceiptOptions(wsId: string, taskId: string) {
     staleTime: 60_000,
   });
 }
+
+export const taskUsageKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "task-usage"] as const,
+  detail: (wsId: string, taskId: string) =>
+    [...taskUsageKeys.all(wsId), taskId] as const,
+};
+
+/**
+ * One run's token usage, for the transcript dialog opened from a surface whose
+ * task list does not carry usage. A live run's figure moves with every
+ * task:usage snapshot, which invalidates this key for that task.
+ */
+export function taskUsageOptions(wsId: string, taskId: string) {
+  return queryOptions({
+    queryKey: taskUsageKeys.detail(wsId, taskId),
+    queryFn: () => api.getTaskUsage(taskId),
+    enabled: !!wsId && !!taskId,
+  });
+}

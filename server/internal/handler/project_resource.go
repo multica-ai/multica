@@ -248,10 +248,16 @@ func daemonAdvertisesWorktree(runtimes []db.AgentRuntime, daemonID string) bool 
 	return runtimeHasCapability(newest.Metadata, protocol.DaemonCapabilityLocalWorktreeV1)
 }
 
-// runtimeSeenAfter orders two rows of the same daemon by last_seen_at. A row
+// runtimeSeenAfter orders two rows of the same daemon: an online row wins over
+// an offline one, then the later last_seen_at wins. Status comes first because
+// last_seen_at is not a heartbeat clock for online rows (MUL-10946): an online
+// row is by definition served by the binary running on the machine now. A row
 // that never reported (NULL) sorts oldest, so a live row always wins over one
 // that never checked in.
 func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
+	if candidateOnline, currentOnline := candidate.Status == "online", current.Status == "online"; candidateOnline != currentOnline {
+		return candidateOnline
+	}
 	if !candidate.LastSeenAt.Valid {
 		return false
 	}
@@ -268,8 +274,9 @@ func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
 // row reflects the binary currently running there.
 func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string {
 	current := ""
-	var currentSeen pgtype.Timestamptz
-	for _, rt := range runtimes {
+	var currentRow *db.AgentRuntime
+	for i := range runtimes {
+		rt := &runtimes[i]
 		if !rt.DaemonID.Valid || rt.DaemonID.String != daemonID {
 			continue
 		}
@@ -277,9 +284,9 @@ func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string 
 		if v == "" {
 			continue
 		}
-		if current == "" || (rt.LastSeenAt.Valid && rt.LastSeenAt.Time.After(currentSeen.Time)) {
+		if currentRow == nil || runtimeSeenAfter(rt, currentRow) {
 			current = v
-			currentSeen = rt.LastSeenAt
+			currentRow = rt
 		}
 	}
 	return current

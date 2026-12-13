@@ -927,19 +927,16 @@
       "approx_chars": "~{{value}} caracteres",
       "approx_words": "~{{value}} palavras"
     },
-    "reader": {
-      "open_button": "Modo leitura",
-      "open_action": "Abrir no modo leitura",
-      "dialog_label": "Comentário de {{name}} — Modo leitura",
-      "reading_minutes": "~{{minutes}} min de leitura",
-      "go_to_reply": "Responder",
-      "find_action": "Buscar no comentário",
-      "locate_action": "Ir para o comentário",
-      "close_action": "Fechar"
-    },
     "sending": "Enviando...",
     "retry_send": "Tentar novamente",
-    "discard_failed": "Descartar"
+    "discard_failed": "Descartar",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "Publicado via MCP externo",
+      "tooltip_client": "Cliente: {{client}}",
+      "tooltip_view_log": "Ver log MCP"
+    }
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",

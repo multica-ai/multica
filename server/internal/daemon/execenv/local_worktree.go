@@ -144,10 +144,19 @@ func (p LocalWorktreeParams) owner() branchOwner {
 // conversation to continue and get "", "".
 func localWorktreeConversation(params PrepareParams) (key, id string) {
 	if params.Task.IssueID != "" {
-		if params.IssueIdentifier != "" {
-			return params.IssueIdentifier, params.Task.IssueID
+		baseKey := params.IssueIdentifier
+		if baseKey == "" {
+			baseKey = taskKey(params.Task.IssueID)
 		}
-		return taskKey(params.Task.IssueID), params.Task.IssueID
+		// Give each comment thread its own worktree branch so parallel threads
+		// of the same (issue, agent) never collide on one checked-out branch
+		// (MUL-11008). Assignment runs (empty CommentThreadID) keep the
+		// existing issue branch name.
+		if params.Task.CommentThreadID != "" {
+			return baseKey + "-" + taskKey(params.Task.CommentThreadID),
+				params.Task.IssueID + ":" + params.Task.CommentThreadID
+		}
+		return baseKey, params.Task.IssueID
 	}
 	if params.Task.ChatSessionID != "" {
 		return "chat-" + taskKey(params.Task.ChatSessionID), params.Task.ChatSessionID

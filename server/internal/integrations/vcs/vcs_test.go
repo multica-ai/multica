@@ -356,6 +356,31 @@ func TestForgejoStatusTimestamp(t *testing.T) {
 	}
 }
 
+// Gitea/Forgejo report "skipped" for an Actions job skipped by its `if:`.
+// It must count as a pass, like GitHub's skipped check runs and GitLab's
+// skipped pipelines; as pending it holds checks_finished open forever.
+func TestForgejoStatusStateNormalization(t *testing.T) {
+	p, _ := For("forgejo")
+	cases := map[string]string{
+		"success": "passed",
+		"warning": "passed",
+		"skipped": "passed",
+		"failure": "failed",
+		"error":   "failed",
+		"pending": "pending",
+		"":        "pending",
+	}
+	for in, want := range cases {
+		st, err := p.ParseCIStatus([]byte(`{"sha":"abc","context":"ci","state":"` + in + `"}`))
+		if err != nil {
+			t.Fatalf("ParseCIStatus(%q): %v", in, err)
+		}
+		if st.State != want {
+			t.Errorf("state %q -> %q, want %q", in, st.State, want)
+		}
+	}
+}
+
 func TestGitlabRepositoryReadable(t *testing.T) {
 	cases := []struct {
 		status int

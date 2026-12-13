@@ -899,19 +899,16 @@
       "approx_chars": "約 {{value}} 字",
       "approx_words": "約 {{value}} 詞"
     },
-    "reader": {
-      "open_button": "閱讀模式",
-      "open_action": "在閱讀模式中開啟",
-      "dialog_label": "{{name}} 的評論 · 閱讀模式",
-      "reading_minutes": "約 {{minutes}} 分鐘閱讀",
-      "go_to_reply": "去回覆",
-      "find_action": "內文搜尋",
-      "locate_action": "定位到評論",
-      "close_action": "關閉"
-    },
     "sending": "傳送中...",
     "retry_send": "重試",
-    "discard_failed": "捨棄"
+    "discard_failed": "捨棄",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "透過外部 MCP 寫入",
+      "tooltip_client": "用戶端：{{client}}",
+      "tooltip_view_log": "檢視對應 MCP 日誌"
+    }
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",
