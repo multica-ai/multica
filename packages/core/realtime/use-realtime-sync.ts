@@ -123,6 +123,7 @@ import type {
   IssueAttachmentsChangedPayload,
   IssueLabelsChangedPayload,
   IssueUnreadChangedPayload,
+  IssueWakeupSummaryRow,
   IssueMetadataChangedPayload,
   IssuePropertiesChangedPayload,
   InboxNewPayload,
@@ -1507,6 +1508,17 @@ export function useRealtimeSync(
           if (payload.parent_changed) refreshSystemWakeups(wsId, payload.prev_parent_issue_id);
         }
         if (payload.status_changed || payload.assignee_changed) refreshSystemWakeups(wsId, issue.id);
+        // Closing an issue disables its rules without wakeup activity, so the
+        // summary refreshes when an issue it lists changes status.
+        const summariesKey = ["issue-wakeup-summaries", wsId];
+        if (
+          payload.status_changed &&
+          qc.getQueryData<IssueWakeupSummaryRow[]>(summariesKey)?.some((row) => row.issue_id === issue.id)
+        ) {
+          debouncedRefresh(`issue-wakeup-summaries:${wsId}`, () => {
+            qc.invalidateQueries({ queryKey: summariesKey });
+          });
+        }
         onIssueUpdated(qc, wsId, issue, {
           assigneeChanged: payload.assignee_changed,
           statusChanged: payload.status_changed,

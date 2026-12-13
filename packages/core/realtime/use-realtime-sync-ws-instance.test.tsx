@@ -1499,6 +1499,28 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
 
     qc.clear();
   });
+
+  it("refreshes the summary when an issue it lists changes status (closing disables rules without wakeup activity)", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = vi.mocked(ws.on).mock.calls.find(([name]) => name === "issue:updated")?.[1] as (
+      payload: unknown,
+    ) => void;
+    const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const isStale = () => qc.getQueryState(key)?.isInvalidated;
+    qc.setQueryData(key, [{ issue_id: "waiting", id: "w-1", active_count: 1, event_count: 1 }]);
+
+    // An issue without rules, or an edit that is not a status change, leaves it alone.
+    act(() => handler({ issue: { id: "other", status: "done" }, status_changed: true }));
+    act(() => handler({ issue: { id: "waiting", title: "Renamed" }, title_changed: true }));
+    await new Promise((r) => setTimeout(r, 350));
+    expect(isStale()).toBe(false);
+
+    act(() => handler({ issue: { id: "waiting", status: "done" }, status_changed: true }));
+    await waitFor(() => expect(isStale()).toBe(true));
+    qc.clear();
+  });
 });
 
 describe("useRealtimeSync — per-issue wakeup freshness", () => {
