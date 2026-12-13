@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 连接 GitHub 后，Multica 根据任务编号自动关联 pull request。任务详情中可直接查看 PR 状态、改动规模、CI 结果和合并冲突。
 
-在**沿用运行节点本机身份**（兼容）模式下，GitHub 集成仅读取安装时授权的仓库；启用**托管 Bot 身份**后，GitHub App 还会签发单仓短效凭证，用于以 Multica Bot 身份推送分支并创建 pull request。
+在**沿用运行节点本机身份**（兼容）模式下，GitHub 集成仅读取安装时授权的仓库；启用**托管 Bot 身份**后，GitHub App 还会签发仓库级短效凭证，用于以 Multica Bot 身份推送分支、创建 pull request，并在安装授予 **Issues: Read and write** 时评论或关闭 GitHub issue。
 
 自部署的 Multica 还可以并行连接自托管的 Forgejo、Gitea 或 GitLab 实例，获得同样的 PR 自动关联、合并后改状态和 CI 展示，入口在 **设置 → 代码**，详见[自托管 Git 代码托管](/vcs-integration)。Multica Cloud 不提供该入口。
 
@@ -158,7 +158,9 @@ Repository permissions：
 | 权限 | 级别 |
 |---|---|
 | Metadata | Read-only |
-| Pull requests | Read-only |
+| Contents | Read and write（**托管 Bot 身份**必需；仅使用只读 PR 关联和 CI 快照时不需要） |
+| Pull requests | Read and write（**托管 Bot 身份**必需；仅使用 PR 关联和 CI 快照时 Read-only 即可） |
+| Issues | 可选，Read and write；允许**托管 Bot 身份**下的智能体评论或关闭 GitHub issue（未授予时自动回退为仅请求 Contents 与 Pull requests 权限） |
 | Checks | Read-only；用于显示 CI 状态 |
 | Commit statuses | Read-only；用于汇总 legacy status 形式的 CI |
 | Actions | 可选，Read-only；同一提交上，被同一工作流的新运行取代的已取消运行不再计入 CI 状态 |
@@ -168,7 +170,7 @@ Repository permissions：
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用于触发 CI 与可合并性刷新。
 
-PR 快照通过 Pull requests、Checks 和 Commit statuses 的 REST API 获取，不需要 Contents 权限。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
+仅获取 PR 快照时通过 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 权限；启用**托管 Bot 身份**则需要 Contents 与 Pull requests 的写权限（Issues 写权限可选）。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
 
 <Callout type="warning">
 这里需要的是 **Webhook secret**，不是 OAuth Client secret。两边填写的 Webhook secret 不一致时，GitHub delivery 会返回 `401 invalid signature`。
