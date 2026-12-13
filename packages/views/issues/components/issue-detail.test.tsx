@@ -1986,6 +1986,42 @@ describe("IssueDetail (shared)", () => {
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
 
+  it("opens a run's log from its earlier comment without making that comment the run's jump target", async () => {
+    const taskId = "5b3f9e2d-8a0c-4f3b-8d2e-23456789abcd";
+    const task: AgentTask = {
+      id: taskId, agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+      status: "completed", priority: 0, created_at: "2026-01-16T00:00:00Z",
+      started_at: "2026-01-16T00:00:00Z", dispatched_at: "2026-01-16T00:00:00Z", completed_at: "2026-01-16T00:03:00Z",
+      result: null, error: null, trigger_comment_id: "comment-1", delivered_comment_ids: ["comment-1"],
+    };
+    const root = mockTimeline[0]!;
+    const early: TimelineEntry = { ...mockTimeline[1]!, id: "run-early", parent_id: root.id, source_task_id: taskId,
+      content: "Found the cause.", created_at: "2026-01-16T00:01:00Z" };
+    const late: TimelineEntry = { ...mockTimeline[1]!, id: "run-late", parent_id: root.id, source_task_id: taskId,
+      content: "Fix is ready.", created_at: "2026-01-16T00:02:00Z" };
+    mockApiObj.listTimeline.mockResolvedValue([root, early, late]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+    mockApiObj.listTaskMessages.mockResolvedValue([]);
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={createTestQueryClient()}>
+          <IssueDetail issueId="issue-1" defaultSidebarOpen={false} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await screen.findByText(late.content!);
+    const earlyRow = container.querySelector("#comment-run-early") as HTMLElement;
+    const lateRow = container.querySelector("#comment-run-late") as HTMLElement;
+    await waitFor(() => expect(within(lateRow).getByRole("button", { name: "Open full log" })).toBeInTheDocument());
+    const earlyLog = within(earlyRow).getByRole("button", { name: "Open full log" });
+    expect(container.querySelectorAll(`[data-run-id="${taskId}"]`)).toHaveLength(1);
+    expect(lateRow.querySelector(`[data-run-id="${taskId}"]`)).not.toBeNull();
+    expect(mockApiObj.listTaskMessages).not.toHaveBeenCalledWith(taskId);
+    fireEvent.click(earlyLog);
+    await screen.findByRole("dialog");
+    expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
+  });
+
   it("places one coalesced queued block after the batch's latest reply", async () => {
     const root = mockTimeline[0]!;
     const first = { ...mockTimeline[1]!, id: "queued-first", parent_id: root.id,

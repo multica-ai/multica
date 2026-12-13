@@ -2,7 +2,7 @@ import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegate
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { groupTimelineWithProcess } from "../utils/process-timeline";
 import { activityLabels } from "./activity-text";
-import { buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
+import { buildCommentRunView, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
 // Shallow array equality by element identity. Used to reuse the previous
@@ -50,11 +50,15 @@ export function issueTimelineIndex(
 function buildIndex(
   timeline: readonly TimelineEntry[],
   tasks: readonly AgentTask[],
-  previous: { commentRuns: Map<string, CommentRun[]>; timelineView: { threadReplies: Map<string, TimelineEntry[]> } } | null,
+  previous: {
+    commentRuns: Map<string, CommentRun[]>;
+    earlierLogs: Map<string, Map<string, CommentRunLog>>;
+    timelineView: { threadReplies: Map<string, TimelineEntry[]> };
+  } | null,
 ) {
   const { entries: normalizedTimeline, anchorRedirects } = normalizeDelegatedFailureTimeline(timeline);
-  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = buildCommentRunView(
-    tasks, normalizedTimeline, previous?.commentRuns, anchorRedirects,
+  const { runs: commentRuns, timeline: displayTimeline, standaloneRuns, earlierLogs } = buildCommentRunView(
+    tasks, normalizedTimeline, previous?.commentRuns, anchorRedirects, previous?.earlierLogs,
   );
   // Group entries: top-level = activities + root comments; replies are
   // bucketed under their parent's id and rendered nested inside CommentCard.
@@ -161,5 +165,5 @@ function buildIndex(
   }
 
   const timelineView = { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById) };
-  return { normalizedTimeline, commentRuns, displayTimeline, timelineView };
+  return { normalizedTimeline, commentRuns, earlierLogs, displayTimeline, timelineView };
 }

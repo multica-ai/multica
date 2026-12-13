@@ -1724,7 +1724,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [desktopPage, timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
   const previousIndex = useRef<IssueTimelineIndex | null>(null);
-  const { normalizedTimeline, commentRuns, displayTimeline, timelineView } = useMemo(() => {
+  const { normalizedTimeline, commentRuns, earlierLogs, displayTimeline, timelineView } = useMemo(() => {
     const index = issueTimelineIndex(timeline, commentTasks, previousIndex.current);
     previousIndex.current = index;
     return index;
@@ -3682,6 +3682,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             latestCommentId: threadContainsComment(reply.id, runReplies, latestCommentId) ? latestCommentId ?? undefined : undefined,
             deepLinkTargetId: threadContainsComment(reply.id, runReplies, highlightTargetId) ? highlightTargetId : undefined,
             runs: commentRuns.get(reply.id) ?? EMPTY_COMMENT_RUNS,
+            earlierLogs: earlierLogs.get(reply.id),
             enteringRunIds: enteringRunIdsByThread.get(reply.id),
           } : undefined} />}
       </div>;
@@ -3706,6 +3707,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             issueId={id}
             replyScrollParent={scrollContainerEl}
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}
+            earlierLogs={earlierLogs.get(item.id)}
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}
