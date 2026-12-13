@@ -137,7 +137,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 		if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
 			slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
 		}
-	case willRun:
+	case willRun || (trigger.WorkflowRelay && !suppressRun):
 		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote)
 		if reason == ReasonInvocationNotAllowed {
 			if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
@@ -215,7 +215,16 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
-		_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		actor := memberActorUserID(actorType, actorID)
+		var err error
+		if trigger.WorkflowRelay {
+			_, err = h.TaskService.EnqueueWorkflowRelay(ctx, issue, handoffNote, actor)
+		} else {
+			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, actor)
+			if trigger.WorkflowRelayOnDuplicate && errors.Is(err, service.ErrDuplicatePendingTask) {
+				_, err = h.TaskService.EnqueueWorkflowRelay(ctx, issue, handoffNote, actor)
+			}
+		}
 		if err == nil {
 			return DispatchQueued, ReasonQueued
 		}
@@ -277,7 +286,8 @@ type IssueTriggerPreviewRequest struct {
 	Status       *string `json:"status"`
 	// ProjectID places a create preview in a project, so its workflow's
 	// starting status and starting-step handoff apply. (MUL-7420)
-	ProjectID *string `json:"project_id,omitempty"`
+	ProjectID   *string `json:"project_id,omitempty"`
+	SuppressRun bool    `json:"suppress_run,omitempty"`
 }
 
 // IssueTriggerPreviewItem is one issue that WILL start a run under the
@@ -350,7 +360,7 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 
 	appendTrigger := func(issue db.Issue, in service.IssueTriggerInput) {
 		probe := h.issueTriggerPreviewProbe(r, actorType, actorID, workspaceID, issue)
-		if trigger, ok := h.IssueService.WillEnqueueRun(r.Context(), in, probe); ok {
+		if trigger, ok := h.IssueService.WillEnqueueRun(r.Context(), in, probe); ok && !req.SuppressRun {
 			resp.Triggers = append(resp.Triggers, IssueTriggerPreviewItem{
 				IssueID: uuidToString(trigger.IssueID),
 				AgentID: uuidToString(trigger.AgentID),

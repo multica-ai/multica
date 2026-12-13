@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -73,12 +74,14 @@ type IssueTriggerInput struct {
 // log it so a run that silently did not start can be explained (#10845).
 // Writes that never start a run leave it empty.
 type IssueRunTrigger struct {
-	IssueID         pgtype.UUID
-	AgentID         pgtype.UUID
-	AssigneeType    string
-	Source          RunEnqueueSource
-	WorkflowHandoff bool
-	DeclineReason   dispatch.ReasonCode
+	IssueID                  pgtype.UUID
+	AgentID                  pgtype.UUID
+	AssigneeType             string
+	Source                   RunEnqueueSource
+	WorkflowHandoff          bool
+	WorkflowRelay            bool
+	WorkflowRelayOnDuplicate bool
+	DeclineReason            dispatch.ReasonCode
 }
 
 func declineRun(reason dispatch.ReasonCode) (IssueRunTrigger, bool) {
@@ -133,6 +136,9 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	prevStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, in.PrevStatus)
 
 	var source RunEnqueueSource
+	relayStep := issue.AssigneeType.String == "agent" && in.StatusChanged &&
+		s.isWorkflowRelayStep(ctx, issue, currentStatus)
+	continuationOnly := false
 	switch {
 	case in.IsCreate || in.AssigneeChanged:
 		source = RunSourceAssign
@@ -140,8 +146,25 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		currentStatus != "backlog" &&
 		currentStatus != "done" && currentStatus != "cancelled":
 		source = RunSourceStatus
+	case relayStep:
+		source = RunSourceStatus
+		continuationOnly = true
 	default:
 		return IssueRunTrigger{}, false
+	}
+
+	blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+	if err != nil || blocked {
+		return IssueRunTrigger{}, false
+	}
+
+	// An idle step change requests no run, so it has nothing to decline.
+	var canRebind, needsRelay bool
+	if continuationOnly {
+		canRebind, needsRelay = s.workflowTaskContinuation(ctx, issue)
+		if !canRebind && !needsRelay {
+			return IssueRunTrigger{}, false
+		}
 	}
 
 	// Triage is stricter than the backlog parking lot: backlog defers a run,
@@ -152,10 +175,6 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	// Leaving Triage needs no case of its own. Triage is not a status, so accept
 	// clears this field and then takes the ordinary create / assign path; there
 	// is no "was in triage" transition for this predicate to recognise.
-	blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	if err != nil || blocked {
-		return IssueRunTrigger{}, false
-	}
 	if issue.TriageState.Valid {
 		return declineRun(dispatch.ReasonIssueInTriage)
 	}
@@ -182,23 +201,38 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 			return declineRun(dispatch.ReasonAgentRuntimeRequired)
 		}
 		if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(issue.AssigneeID) {
+			if continuationOnly {
+				return IssueRunTrigger{}, false
+			}
 			return declineRun(dispatch.ReasonAlreadyActive)
 		}
 		if source == RunSourceAssign && !in.IsCreate && !in.EnteredHandoffStep && probe.SuppressActiveSelfAssignment != nil &&
 			probe.SuppressActiveSelfAssignment(issue.AssigneeID) {
 			return declineRun(dispatch.ReasonAlreadyActive)
 		}
-		// A step entered under the agent's own run queues behind it; one
-		// already queued covers the new step too.
-		if (source == RunSourceStatus || in.EnteredHandoffStep) && s.hasPendingRun(ctx, issue.ID, issue.AssigneeID) {
-			return declineRun(dispatch.ReasonCoalesced)
+		trigger := IssueRunTrigger{
+			IssueID: issue.ID, AgentID: issue.AssigneeID, AssigneeType: "agent", Source: source,
 		}
-		return IssueRunTrigger{
-			IssueID:      issue.ID,
-			AgentID:      issue.AssigneeID,
-			AssigneeType: "agent",
-			Source:       source,
-		}, true
+		if !continuationOnly {
+			pending := (source == RunSourceStatus || in.EnteredHandoffStep) &&
+				s.hasPendingRun(ctx, issue.ID, issue.AssigneeID)
+			if !pending {
+				trigger.WorkflowRelayOnDuplicate = relayStep
+				return trigger, true
+			}
+			if relayStep {
+				canRebind, needsRelay = s.workflowTaskContinuation(ctx, issue)
+			}
+			if !canRebind && !needsRelay {
+				return declineRun(dispatch.ReasonCoalesced)
+			}
+		}
+		trigger.WorkflowRelay = true
+		trigger.Source = RunSourceStatus
+		if canRebind {
+			trigger.DeclineReason = dispatch.ReasonCoalesced
+		}
+		return trigger, needsRelay
 
 	case "squad":
 		// Pair-scoped self-assignment suppression intentionally applies only to
@@ -243,6 +277,28 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		}, true
 	}
 	return IssueRunTrigger{}, false
+}
+
+func (s *IssueService) workflowTaskContinuation(ctx context.Context, issue db.Issue) (canRebind, needsRelay bool) {
+	plan, err := s.Queries.InspectWorkflowTaskContinuation(ctx, db.InspectWorkflowTaskContinuationParams{
+		IssueID: issue.ID, AgentID: issue.AssigneeID, NewStep: issue.Status,
+	})
+	if err != nil {
+		return false, false
+	}
+	return plan.CanRebind.Bool, plan.NeedsRelay.Bool
+}
+
+func (s *IssueService) isWorkflowRelayStep(ctx context.Context, issue db.Issue, effectiveStatus string) bool {
+	switch effectiveStatus {
+	case "backlog", "blocked", "done", "cancelled":
+		return false
+	}
+	if !issue.ProjectID.Valid {
+		return false
+	}
+	def, _, err := issueworkflow.ForProject(ctx, s.Queries, issue.WorkspaceID, issue.ProjectID)
+	return err == nil && def != nil && (!def.IsDefault || def.HandsOffAnywhere())
 }
 
 // hasPendingRun reports whether the agent already holds a queued or dispatched

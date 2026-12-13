@@ -1677,6 +1677,11 @@ WHERE id = (
                 AND (
                   NOT $4::boolean
                   OR active.comment_thread_id IS NOT DISTINCT FROM atq.comment_thread_id
+                  OR (
+                    atq.comment_thread_id IS NULL
+                    AND atq.workflow_step IS NOT NULL
+                    AND active.workflow_step IS DISTINCT FROM atq.workflow_step
+                  )
                 )
               )
               OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
@@ -1713,7 +1718,8 @@ type ClaimAgentTaskParams struct {
 //     thread-concurrency-v1, MUL-11008), issue tasks serialize per
 //     (issue, agent, comment_thread_id): same thread stays serial, different
 //     threads (and the NULL assignment lane) run concurrently within the agent
-//     and runtime capacity caps.
+//     and runtime capacity caps. A step-bound assignment waits for active
+//     runs on earlier steps to finish before it takes over.
 //   - When @allow_thread_concurrency is false (legacy daemons), issue tasks keep
 //     per-(issue, agent) serialization so older daemons never collide on shared
 //     session stores or workdirs during rolling upgrades.
@@ -5438,6 +5444,44 @@ func (q *Queries) HasTaskForIssue(ctx context.Context, issueID pgtype.UUID) (boo
 	return exists, err
 }
 
+const inspectWorkflowTaskContinuation = `-- name: InspectWorkflowTaskContinuation :one
+WITH candidates AS (
+    SELECT workflow_step = $1::text AS current_step,
+           comment_thread_id IS NULL AND status IN ('queued', 'deferred') AS rebindable
+    FROM agent_task_queue
+    WHERE issue_id = $2 AND agent_id = $3
+      AND workflow_step IS NOT NULL AND squad_id IS NULL AND context->>'wakeup_id' IS NULL
+      AND (status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+           OR (status = 'deferred' AND context->>'workflow_handoff_revision' IS NOT NULL))
+), coverage AS (
+    SELECT count(*) FILTER (WHERE current_step) AS current_tasks,
+           count(*) FILTER (WHERE NOT current_step AND rebindable) AS rebindable_tasks,
+           count(*) FILTER (WHERE NOT current_step AND NOT rebindable) AS other_tasks
+    FROM candidates
+)
+SELECT current_tasks = 0 AND rebindable_tasks > 0 AS can_rebind,
+       current_tasks = 0 AND rebindable_tasks = 0 AND other_tasks > 0 AS needs_relay
+FROM coverage
+`
+
+type InspectWorkflowTaskContinuationParams struct {
+	NewStep string      `json:"new_step"`
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+type InspectWorkflowTaskContinuationRow struct {
+	CanRebind  pgtype.Bool `json:"can_rebind"`
+	NeedsRelay pgtype.Bool `json:"needs_relay"`
+}
+
+func (q *Queries) InspectWorkflowTaskContinuation(ctx context.Context, arg InspectWorkflowTaskContinuationParams) (InspectWorkflowTaskContinuationRow, error) {
+	row := q.db.QueryRow(ctx, inspectWorkflowTaskContinuation, arg.NewStep, arg.IssueID, arg.AgentID)
+	var i InspectWorkflowTaskContinuationRow
+	err := row.Scan(&i.CanRebind, &i.NeedsRelay)
+	return i, err
+}
+
 const isTaskSessionRetired = `-- name: IsTaskSessionRetired :one
 SELECT EXISTS (
     SELECT 1 FROM agent_task_queue r
@@ -9061,6 +9105,39 @@ func (q *Queries) RebindAgentBuilderRuntime(ctx context.Context, arg RebindAgent
 		&i.ToolDetailsVisibility,
 	)
 	return i, err
+}
+
+const rebindQueuedWorkflowTask = `-- name: RebindQueuedWorkflowTask :execrows
+UPDATE agent_task_queue
+SET workflow_step = $1::text
+WHERE id = (
+    SELECT t.id FROM agent_task_queue t
+    JOIN issue i ON i.id = t.issue_id
+    WHERE t.issue_id = $2 AND t.agent_id = $3
+      AND i.status = $1::text AND i.assignee_type = 'agent' AND i.assignee_id = t.agent_id
+      AND t.comment_thread_id IS NULL AND t.workflow_step <> $1::text
+      AND (t.status = 'queued'
+           OR (t.status = 'deferred' AND t.context->>'workflow_handoff_revision' IS NOT NULL))
+      AND t.squad_id IS NULL AND t.context->>'wakeup_id' IS NULL
+    ORDER BY t.priority DESC, t.created_at, t.id
+    LIMIT 1
+    FOR UPDATE OF t
+)
+`
+
+type RebindQueuedWorkflowTaskParams struct {
+	NewStep string      `json:"new_step"`
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// Wait for a concurrent claim and recheck eligibility before rewriting the step.
+func (q *Queries) RebindQueuedWorkflowTask(ctx context.Context, arg RebindQueuedWorkflowTaskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rebindQueuedWorkflowTask, arg.NewStep, arg.IssueID, arg.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const reclaimStaleDispatchedTaskForRuntime = `-- name: ReclaimStaleDispatchedTaskForRuntime :one
