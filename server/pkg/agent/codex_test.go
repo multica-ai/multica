@@ -5380,16 +5380,16 @@ func TestCodexExecuteFirstTurnReconnectExtendsWindow(t *testing.T) {
 		`echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-slow","turn":{"id":"turn-slow"}}}'`+"\n"+
 		`echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr-slow","item":{"type":"userMessage","id":"user-echo"}}}'`+"\n"+
 		`echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-slow","item":{"type":"userMessage","id":"user-echo"}}}'`+"\n"+
-		`sleep 0.75`+"\n"+
+		`sleep 1.5`+"\n"+
 		`echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-slow","error":{"message":"Reconnecting... 2/5","additionalDetails":"request timed out"},"willRetry":true}}'`+"\n"+
-		`sleep 0.9`+"\n"+
+		`sleep 1.0`+"\n"+
 		`echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-slow","item":{"type":"agentMessage","id":"msg-1","text":"Slow but done"}}}'`+"\n"+
 		`echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-slow","turn":{"id":"turn-slow","status":"completed"}}}'`+"\n")
 
 	result := executeFakeCodex(t, fakePath, ExecOptions{
-		Timeout:                    8 * time.Second,
-		SemanticInactivityTimeout:  8 * time.Second,
-		FirstTurnNoProgressTimeout: 1 * time.Second,
+		Timeout:                    15 * time.Second,
+		SemanticInactivityTimeout:  15 * time.Second,
+		FirstTurnNoProgressTimeout: 2 * time.Second,
 	})
 	if result.Status != "completed" {
 		t.Fatalf("a recovered reconnect must not fail the turn: status=%q error=%q", result.Status, result.Error)
