@@ -10,12 +10,17 @@ const picker = vi.hoisted(() => ({
   props: null as null | { runtimes: AgentRuntime[]; canEdit?: boolean },
 }));
 const mockInitiateListModels = vi.hoisted(() => vi.fn());
+const mockListQoderModels = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/api", () => ({
   api: {
     initiateListModels: (...args: unknown[]) => mockInitiateListModels(...args),
     getListModelsResult: vi.fn(),
+    listQoderModels: (...args: unknown[]) => mockListQoderModels(...args),
   },
+}));
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "workspace-1",
 }));
 vi.mock("../../common/avatar-upload-control", () => ({
   AvatarUploadControl: () => <div data-testid="avatar-upload" />,
@@ -83,18 +88,23 @@ describe("AgentDetailInspector and the Qoder runtime", () => {
   beforeEach(() => {
     picker.props = null;
     mockInitiateListModels.mockReset();
+    mockListQoderModels.mockReset();
+    mockListQoderModels.mockResolvedValue([]);
   });
   afterEach(cleanup);
 
-  it("locks the runtime and drops model overrides for a Qoder agent", () => {
+  it("locks the runtime and offers Qoder session model overrides", () => {
     renderInspector(qoder);
     expect(picker.props?.canEdit).toBe(false);
-    expect(screen.queryByText("Model")).toBeNull();
+    expect(screen.getByText("Model")).toBeInTheDocument();
     expect(
-      screen.getByText("Model, tools and skills are set on the agent in Qoder Cloud Agents."),
+      screen.getByText(
+        "Tools and skills are set on the agent in Qoder Cloud Agents. Model, reasoning effort and context window here apply only to this Multica agent's sessions; leave them empty to follow the Qoder Agent.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Concurrency")).toHaveValue(6);
     expect(mockInitiateListModels).not.toHaveBeenCalled();
+    expect(mockListQoderModels).toHaveBeenCalled();
   });
 
   it("does not offer the Qoder runtime to other agents", () => {

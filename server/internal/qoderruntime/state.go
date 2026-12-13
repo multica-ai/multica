@@ -24,17 +24,26 @@ type run struct {
 	// PriorSessionID is the session of this agent's previous run on the same
 	// issue or chat.
 	// An idle prior session is continued instead of creating a new one.
-	PriorSessionID     string           `json:"prior_session_id,omitempty"`
-	Continued          bool             `json:"continued,omitempty"`
-	Deadline           time.Time        `json:"deadline"`
-	SubmissionDeadline time.Time        `json:"submission_deadline,omitempty"`
-	RetryAt            time.Time        `json:"retry_at,omitempty"`
-	AgentID            string           `json:"agent_id,omitempty"`
-	Page               string           `json:"page,omitempty"`
-	TaskID             string           `json:"task_id"`
-	SessionID          string           `json:"session_id,omitempty"`
-	Prompt             string           `json:"prompt,omitempty"`
-	Resources          []map[string]any `json:"resources,omitempty"`
+	PriorSessionID     string    `json:"prior_session_id,omitempty"`
+	Continued          bool      `json:"continued,omitempty"`
+	Deadline           time.Time `json:"deadline"`
+	SubmissionDeadline time.Time `json:"submission_deadline,omitempty"`
+	RetryAt            time.Time `json:"retry_at,omitempty"`
+	AgentID            string    `json:"agent_id,omitempty"`
+	// Model, ThinkingLevel and ContextWindow are session-level overrides
+	// applied with a Session agent patch before this run's message. All empty
+	// means the Qoder Agent's own configuration is used.
+	Model         string `json:"model,omitempty"`
+	ThinkingLevel string `json:"thinking_level,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+	// AppliedModelPatch is the fingerprint of the model override already
+	// applied to this run's session; it keeps a retry from patching twice.
+	AppliedModelPatch string           `json:"applied_model_patch,omitempty"`
+	Page              string           `json:"page,omitempty"`
+	TaskID            string           `json:"task_id"`
+	SessionID         string           `json:"session_id,omitempty"`
+	Prompt            string           `json:"prompt,omitempty"`
+	Resources         []map[string]any `json:"resources,omitempty"`
 	// Files are attachments uploaded to Qoder Files. An issue run uploads every
 	// issue attachment again, so it never continues a session with them. A
 	// chat run carries only its message's files (MountFiles), mounted one by

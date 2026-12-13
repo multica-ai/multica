@@ -8,7 +8,7 @@ import { runtimeKeys } from "./queries";
 import { workspaceKeys } from "../workspace/queries";
 import { agentTaskSnapshotKeys } from "../agents/queries";
 import type { QoderInput } from "./qoder-schema";
-export type { QoderInput, QoderConnection, QoderRegion } from "./qoder-schema";
+export type { QoderInput, QoderConnection, QoderRegion, QoderModel } from "./qoder-schema";
 export {
   QODER_REGIONS,
   DEFAULT_CONCURRENCY,
@@ -86,6 +86,13 @@ export const qoderAgentsOptions = (wsId: string) =>
     queryKey: ["qoder", wsId, "agents"],
     queryFn: () => api.listQoderAgents(wsId),
     staleTime: 30_000,
+  });
+
+export const qoderModelsOptions = (wsId: string) =>
+  queryOptions({
+    queryKey: ["qoder", wsId, "models"],
+    queryFn: () => api.listQoderModels(wsId),
+    staleTime: 60_000,
   });
 
 export function useQoderEnvironments(wsId: string) {

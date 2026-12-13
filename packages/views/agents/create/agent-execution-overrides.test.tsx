@@ -9,6 +9,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type {
   RuntimeDevice,
   RuntimeModel,
@@ -18,17 +19,24 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enAgents from "../../locales/en/agents.json";
 import enCommon from "../../locales/en/common.json";
 import enIssues from "../../locales/en/issues.json";
+import enRuntimes from "../../locales/en/runtimes.json";
 
 const mockInitiateListModels = vi.hoisted(() => vi.fn());
 const mockGetListModelsResult = vi.hoisted(() => vi.fn());
+const mockListQoderModels = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/api", () => ({
   api: {
     initiateListModels: (...args: unknown[]) => mockInitiateListModels(...args),
     getListModelsResult: (...args: unknown[]) =>
       mockGetListModelsResult(...args),
+    listQoderModels: (...args: unknown[]) => mockListQoderModels(...args),
   },
   ApiError: class ApiError extends Error {},
+}));
+
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "workspace-1",
 }));
 
 import type { AgentDraft } from "@multica/core/agents";
@@ -69,6 +77,7 @@ function listResult(models: RuntimeModel[]): RuntimeModelListRequest {
 
 const baseDraft: AgentDraft = {
   qoderAgentId: "",
+  qoderContextWindow: null,
   name: "Fast Codex",
   description: "",
   instructions: "",
@@ -95,7 +104,7 @@ function renderOverrides(
     <I18nProvider
       locale="en"
       resources={{
-        en: { common: enCommon, agents: enAgents, issues: enIssues },
+        en: { common: enCommon, agents: enAgents, issues: enIssues, runtimes: enRuntimes },
       }}
     >
       <QueryClientProvider client={queryClient}>
@@ -118,9 +127,51 @@ describe("AgentExecutionOverrides", () => {
     vi.clearAllMocks();
     mockInitiateListModels.mockResolvedValue(listResult([FAST_MODEL]));
     mockGetListModelsResult.mockResolvedValue(listResult([FAST_MODEL]));
+    mockListQoderModels.mockResolvedValue([]);
   });
 
   afterEach(cleanup);
+
+  it("offers Qoder model, effort and context choices per Qoder Agent", async () => {
+    mockListQoderModels.mockResolvedValue([
+      {
+        id: "ultimate",
+        displayName: "Ultimate",
+        efforts: ["low", "high"],
+        defaultEffort: "high",
+        availableContextWindows: [200000, 400000],
+        defaultContextWindow: 200000,
+        maxInputTokens: 1000000,
+      },
+    ]);
+    const { onChange } = renderOverrides({
+      runtime: { ...ONLINE_RUNTIME, provider: "qoder_cloud" },
+      draft: { ...baseDraft, model: "", qoderAgentId: "agent_1" },
+    });
+
+    await screen.findByText("Model");
+    await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
+    const user = userEvent.setup();
+    const triggers = screen.getAllByText("Follow Qoder Agent default");
+    await user.click(triggers[0]!.closest("button")!);
+    await user.click(await screen.findByRole("option", { name: "Ultimate" }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "ultimate",
+        thinkingLevel: "",
+        qoderContextWindow: null,
+      }),
+    );
+  });
+
+  it("reports a failed Qoder model catalog instead of hiding it", async () => {
+    mockListQoderModels.mockRejectedValue(new Error("catalog unavailable"));
+    renderOverrides({
+      runtime: { ...ONLINE_RUNTIME, provider: "qoder_cloud" },
+      draft: { ...baseDraft, model: "", qoderAgentId: "agent_1" },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("catalog unavailable");
+  });
 
   it("offers Kiro effort during agent creation", async () => {
     const model: RuntimeModel = {

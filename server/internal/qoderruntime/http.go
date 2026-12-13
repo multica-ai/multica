@@ -52,6 +52,11 @@ func newAPI(base, token, workspace string) (*api, error) {
 
 // Errors deliberately omit remote bodies and URLs, which may echo credentials or task content.
 func (a *api) call(ctx context.Context, method, path string, in, out any) error {
+	return a.callHeaders(ctx, method, path, nil, in, out)
+}
+
+// callHeaders is call with extra request headers, used by Qoder beta endpoints.
+func (a *api) callHeaders(ctx context.Context, method, path string, headers map[string]string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -60,7 +65,7 @@ func (a *api) call(ctx context.Context, method, path string, in, out any) error 
 		}
 		body = bytes.NewReader(b)
 	}
-	return a.do(ctx, method, path, "application/json", body, out)
+	return a.do(ctx, method, path, "application/json", headers, body, out)
 }
 
 // upload posts one file as multipart/form-data under the "file" field, with
@@ -86,10 +91,10 @@ func (a *api) upload(ctx context.Context, path, name string, data []byte, fields
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return a.do(ctx, http.MethodPost, path, w.FormDataContentType(), &body, out)
+	return a.do(ctx, http.MethodPost, path, w.FormDataContentType(), nil, &body, out)
 }
 
-func (a *api) do(ctx context.Context, method, path, contentType string, body io.Reader, out any) error {
+func (a *api) do(ctx context.Context, method, path, contentType string, headers map[string]string, body io.Reader, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, a.base+path, body)
 	if err != nil {
 		return fmt.Errorf("build API request: %w", err)
@@ -97,6 +102,9 @@ func (a *api) do(ctx context.Context, method, path, contentType string, body io.
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
 	if a.workspace != "" {
 		req.Header.Set("X-Workspace-ID", a.workspace)
 	}

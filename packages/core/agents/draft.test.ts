@@ -17,6 +17,7 @@ import {
 
 const draft = (): AgentDraft => ({
   qoderAgentId: "",
+  qoderContextWindow: null,
   name: "Old name",
   description: "Old description",
   instructions: "Old instructions",
@@ -363,12 +364,20 @@ it("persists a per-agent QCA binding and clears it on runtime change", () => {
   const current = { ...draft(), qoderAgentId: "agent_qca" };
   expect(buildCreateAgentRequest({ draft: current, runtimeId: current.runtimeId }).runtime_config).toEqual({ qoder_agent_id: "agent_qca" });
   expect(applyDraftRuntimeChange(current, "another-runtime").qoderAgentId).toBe("");
+  expect(
+    buildCreateAgentRequest({
+      draft: { ...current, qoderContextWindow: 400000 },
+      runtimeId: current.runtimeId,
+      runtimeProvider: "qoder_cloud",
+    }).runtime_config,
+  ).toEqual({ qoder_agent_id: "agent_qca", qoder_context_window: 400000 });
 });
 
-it("drops settings a Qoder runtime cannot run from a draft started elsewhere", () => {
+it("keeps Qoder model overrides but drops settings a Qoder runtime cannot run", () => {
   const current: AgentDraft = {
     ...draft(),
     qoderAgentId: "agent_qca",
+    qoderContextWindow: null,
     thinkingLevel: "high",
     serviceTier: "priority",
     conversationStarters: [{ label: "Plan", prompt: "Plan it" }],
@@ -380,8 +389,8 @@ it("drops settings a Qoder runtime cannot run from a draft started elsewhere", (
     duplicateSource: sourceAgent(),
   });
   expect(request).toMatchObject({ runtime_config: { qoder_agent_id: "agent_qca" }, skill_ids: [] });
-  expect(request.model).toBeUndefined();
-  expect(request.thinking_level).toBeUndefined();
+  expect(request.model).toBe("model-1");
+  expect(request.thinking_level).toBe("high");
   expect(request.service_tier).toBeUndefined();
   expect(request.conversation_starters).toEqual([{ label: "Plan", prompt: "Plan it" }]);
   expect(request).not.toHaveProperty("custom_args");

@@ -175,7 +175,7 @@
     "rename_required": "El nombre es obligatorio",
     "description_placeholder": "¿Qué hace este agente?",
     "cancel": "Cancelar",
-    "qoder_execution_note": "El modelo, las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents."
+    "qoder_execution_note": "Las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents. El modelo, el esfuerzo y la ventana de contexto de aquí solo se aplican a las sesiones de este agente de Multica; déjalos vacíos para usar el agente de Qoder."
   },
   "overview": {
     "attention_queued_one": "{{count}} ejecución está en cola mientras el runtime no está disponible.",

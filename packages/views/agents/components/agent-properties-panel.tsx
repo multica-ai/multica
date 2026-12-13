@@ -12,6 +12,7 @@ import {
   type AgentPresenceDetail,
   effectiveAccessScope,
   qoderAgentId,
+  qoderContextWindowFromConfig,
   summarizeActivityWindow,
   useWorkspaceActivityMap,
 } from "@multica/core/agents";
@@ -29,6 +30,7 @@ import { CHIP_CLASS } from "./inspector/chip";
 import { ModelPicker } from "./inspector/model-picker";
 import { RuntimePicker } from "./inspector/runtime-picker";
 import { ThinkingPropRow } from "./inspector/thinking-prop-row";
+import { QoderModelFields } from "./qoder-model-fields";
 import { useExecutionControls } from "./inspector/use-execution-controls";
 import { AgentPerformanceSummary, SuccessRate } from "./tabs/activity-tab";
 
@@ -151,13 +153,36 @@ export function AgentPropertiesPanel({
         {/* A Qoder agent's model lives on its agent in Qoder Cloud Agents; the
             bound agent id is what identifies it here. */}
         {qoderRuntime ? (
-          <ObjectProperty label={tr(($) => $.qoder.agent)}>
-            <Value>
-              <span className="truncate font-mono">
-                {qoderAgentId(agent.runtime_config) || "—"}
-              </span>
-            </Value>
-          </ObjectProperty>
+          <>
+            <ObjectProperty label={tr(($) => $.qoder.agent)}>
+              <Value>
+                <span className="truncate font-mono">
+                  {qoderAgentId(agent.runtime_config) || "—"}
+                </span>
+              </Value>
+            </ObjectProperty>
+            <div className="py-1">
+              <QoderModelFields
+                stacked
+                disabled={!canEdit}
+                value={{
+                  model: agent.model ?? "",
+                  thinkingLevel: agent.thinking_level ?? "",
+                  contextWindow: qoderContextWindowFromConfig(agent.runtime_config),
+                }}
+                onChange={(next) =>
+                  update({
+                    model: next.model,
+                    thinking_level: next.thinkingLevel,
+                    runtime_config: {
+                      ...agent.runtime_config,
+                      qoder_context_window: next.contextWindow,
+                    },
+                  })
+                }
+              />
+            </div>
+          </>
         ) : (
           <>
             <ObjectProperty label={t(($) => $.inspector.prop_model)}>

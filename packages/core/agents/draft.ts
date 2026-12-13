@@ -1,4 +1,4 @@
-import { qoderAgentId } from "./qoder-runtime-config";
+import { qoderAgentId, qoderContextWindowFromConfig } from "./qoder-runtime-config";
 import { isRuntimeUsableForUser } from "../runtimes/access";
 import type {
   Agent,
@@ -33,6 +33,8 @@ export interface AgentDraft {
   avatarUrl: string | null;
   runtimeId: string;
   qoderAgentId: string;
+  /** Session-level Qoder context-window override; null follows the Qoder Agent. */
+  qoderContextWindow: number | null;
   model: string;
   /** Runtime-native reasoning/effort token, scoped to `model`. */
   thinkingLevel: string;
@@ -53,6 +55,7 @@ export const EMPTY_AGENT_DRAFT: AgentDraft = {
   avatarUrl: null,
   runtimeId: "",
   qoderAgentId: "",
+  qoderContextWindow: null,
   model: "",
   thinkingLevel: "",
   serviceTier: "",
@@ -79,6 +82,7 @@ export function applyDraftRuntimeChange(
     ...draft,
     runtimeId,
     qoderAgentId: "",
+    qoderContextWindow: null,
     model: "",
     thinkingLevel: "",
     serviceTier: "",
@@ -207,6 +211,9 @@ export function buildDuplicateDraft(
       ? (source.runtime_id as string)
       : options.fallbackRuntimeId,
     qoderAgentId: keepsRuntime ? qoderAgentId(source.runtime_config) : "",
+    qoderContextWindow: keepsRuntime
+      ? qoderContextWindowFromConfig(source.runtime_config)
+      : null,
     model: keepsRuntime ? source.model ?? "" : "",
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
@@ -232,13 +239,12 @@ export function buildCreateAgentRequest(options: {
 }): CreateAgentRequest {
   const { runtimeId, runtimeProvider, template, duplicateSource } = options;
   const qoder = runtimeProvider === QODER_PROVIDER;
-  // The Qoder bridge refuses skills and execution overrides, and the form
-  // hides them once Qoder is chosen.
+  // Qoder refuses skills and a service tier, and the form hides them once
+  // Qoder is chosen. Model, thinking level and context window are supported as
+  // session-level overrides.
   const draft: AgentDraft = qoder
     ? {
         ...options.draft,
-        model: "",
-        thinkingLevel: "",
         serviceTier: "",
         skillIds: new Set(),
       }
@@ -259,7 +265,16 @@ export function buildCreateAgentRequest(options: {
       : {}),
     avatar_url: draft.avatarUrl ?? undefined,
     runtime_id: runtimeId,
-    ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
+    ...(draft.qoderAgentId
+      ? {
+          runtime_config: {
+            qoder_agent_id: draft.qoderAgentId,
+            ...(qoder && draft.qoderContextWindow != null
+              ? { qoder_context_window: draft.qoderContextWindow }
+              : {}),
+          },
+        }
+      : {}),
     model: draft.model.trim() || undefined,
     thinking_level: draft.thinkingLevel.trim() || undefined,
     service_tier: draft.serviceTier.trim() || undefined,

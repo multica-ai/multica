@@ -26,8 +26,8 @@ func (b *Bridge) prepare(ctx context.Context, t *claimedTask) (*run, error) {
 	if len(t.RemoteMCPConnections) > 0 || len(t.ConnectedApps) > 0 || len(t.PluginHookTools) > 0 {
 		return nil, fmt.Errorf("Multica connected apps and runtime MCP tools are not supported by the Qoder bridge")
 	}
-	if t.Agent != nil && (hasCustomSkills(t.Agent.Skills) || len(t.Agent.SkillRefs) > 0 || len(t.Agent.CustomEnv) > 0 || len(t.Agent.CustomArgs) > 0 || len(t.Agent.McpConfig) > 0 && string(t.Agent.McpConfig) != "null" && string(t.Agent.McpConfig) != "{}" || t.Agent.Model != "" || t.Agent.ThinkingLevel != "" || t.Agent.ServiceTier != "") {
-		return nil, fmt.Errorf("configure skills, tools, credentials and model on the Qoder Agent; Multica execution overrides are not supported by this bridge")
+	if t.Agent != nil && (hasCustomSkills(t.Agent.Skills) || len(t.Agent.SkillRefs) > 0 || len(t.Agent.CustomEnv) > 0 || len(t.Agent.CustomArgs) > 0 || len(t.Agent.McpConfig) > 0 && string(t.Agent.McpConfig) != "null" && string(t.Agent.McpConfig) != "{}" || t.Agent.ServiceTier != "") {
+		return nil, fmt.Errorf("configure skills, tools and credentials on the Qoder Agent; Multica execution overrides are not supported by this bridge")
 	}
 	if t.Agent == nil {
 		return nil, fmt.Errorf("associate an agent from Qoder Cloud Agents in the Multica agent runtime configuration")
@@ -37,6 +37,12 @@ func (b *Bridge) prepare(ctx context.Context, t *claimedTask) (*run, error) {
 		return nil, err
 	}
 	r.AgentID = binding.AgentID
+	r.Model = strings.TrimSpace(t.Agent.Model)
+	r.ThinkingLevel = strings.TrimSpace(t.Agent.ThinkingLevel)
+	r.ContextWindow = binding.ContextWindow
+	if r.Model == "" && (r.ThinkingLevel != "" || r.ContextWindow != 0) {
+		return nil, fmt.Errorf("select a Qoder model before setting its effort or context window")
+	}
 	if quickCreate {
 		// Quick-create attachments stay blocked, matching the modal and API guards.
 		if len(t.QuickCreateAttachmentIDs) > 0 {
@@ -178,8 +184,11 @@ type Repository struct {
 
 // AgentConfig is the runtime_config of a Multica agent bound to Qoder.
 type AgentConfig struct {
-	AgentID    string      `json:"qoder_agent_id"`
-	Repository *Repository `json:"repository,omitempty"`
+	AgentID string `json:"qoder_agent_id"`
+	// ContextWindow is a session-level override; zero follows the Qoder
+	// Agent's default context window.
+	ContextWindow int         `json:"qoder_context_window,omitempty"`
+	Repository    *Repository `json:"repository,omitempty"`
 }
 
 // ParseAgentConfig validates the Qoder binding stored on a Multica agent.
@@ -187,6 +196,9 @@ func ParseAgentConfig(raw json.RawMessage) (AgentConfig, error) {
 	var cfg AgentConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil || !ValidAgentID(cfg.AgentID) {
 		return cfg, fmt.Errorf("associate an agent from Qoder Cloud Agents in the Multica agent runtime configuration")
+	}
+	if cfg.ContextWindow < 0 || cfg.ContextWindow > 10_000_000 {
+		return cfg, fmt.Errorf("invalid Qoder context window")
 	}
 	if cfg.Repository != nil && cfg.Repository.URL != "" {
 		if _, err := repositoryResource(*cfg.Repository); err != nil {

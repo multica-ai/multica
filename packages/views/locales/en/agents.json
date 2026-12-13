@@ -159,7 +159,7 @@
   "inspector": {
     "section_profile": "Profile",
     "section_execution": "Execution",
-    "qoder_execution_note": "Model, tools and skills are set on the agent in Qoder Cloud Agents.",
+    "qoder_execution_note": "Tools and skills are set on the agent in Qoder Cloud Agents. Model, reasoning effort and context window here apply only to this Multica agent's sessions; leave them empty to follow the Qoder Agent.",
     "section_access": "Access",
     "section_properties": "Properties",
     "prop_runtime": "Runtime",
