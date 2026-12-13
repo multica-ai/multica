@@ -13,7 +13,10 @@ export function workspaceWakeupSummariesOptions(workspaceId: string) {
     queryKey: ["issue-wakeup-summaries", workspaceId],
     queryFn: () => api.listIssueWakeupSummaries(),
     enabled: !!workspaceId,
-    staleTime: 10_000,
+    // Matches the issue surface's fallback poll. Every card and sidebar row
+    // observes this key; with a shorter staleTime, each row a virtualized
+    // list mounts while scrolling would refetch it.
+    staleTime: 60_000,
   });
 }
 

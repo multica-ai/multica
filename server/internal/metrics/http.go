@@ -48,6 +48,7 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/issues/{id}/wakeups":        {},
 	"/api/issues/{id}/system-wakeups": {},
 	"/api/issues/table/rows":          {},
+	"/api/issue-wakeup-summaries":     {},
 }
 
 // ClientRouteAllowList returns the routes split by client on
