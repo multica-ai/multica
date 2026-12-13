@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"syscall"
@@ -9,6 +10,8 @@ import (
 )
 
 type failedPiProcessTracker struct{ signalled, closed bool }
+
+func (*failedPiProcessTracker) exitCheck([]int) func(context.Context) bool { return nil }
 
 func (*failedPiProcessTracker) unobservedTools() bool { return false }
 
@@ -110,6 +113,62 @@ func TestPiCleanupSignalRaceRequiresFinalVerification(t *testing.T) {
 			err := c.finish(&exec.Cmd{}, func() {}, func() {}, 0)
 			if (err != nil) != (tc.verificationErr != nil) {
 				t.Fatalf("cleanup err=%v, verification err=%v", err, tc.verificationErr)
+			}
+		})
+	}
+}
+
+type delayedPiTracker struct {
+	failedPiProcessTracker
+	live, unobserved                   bool
+	snapshotErr, signalErr, inspectErr error
+}
+
+func (p *delayedPiTracker) snapshot(bool) error         { return p.snapshotErr }
+func (p *delayedPiTracker) signal(syscall.Signal) error { return p.signalErr }
+func (p *delayedPiTracker) unobservedTools() bool       { return p.unobserved }
+func (p *delayedPiTracker) remaining() ([]int, error)   { return []int{42}, p.inspectErr }
+func (p *delayedPiTracker) exitCheck(pids []int) func(context.Context) bool {
+	return func(context.Context) bool {
+		return len(pids) == 1 && pids[0] == 42 && !p.live
+	}
+}
+
+func TestPiCleanupDelayedExit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		tracker   delayedPiTracker
+		wantCheck bool
+	}{
+		{"delayed exit", delayedPiTracker{}, true},
+		{"incomplete discovery", delayedPiTracker{snapshotErr: syscall.EPERM}, false},
+		{"signal failed", delayedPiTracker{signalErr: syscall.EPERM}, false},
+		{"inspection failed", delayedPiTracker{inspectErr: syscall.EPERM}, false},
+		{"unobserved tool", delayedPiTracker{unobserved: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &tc.tracker
+			p.live = true
+			observed := make(chan struct{})
+			close(observed)
+			c := &piRunCleanup{tracker: p, done: make(chan struct{}), stop: make(chan struct{}), observed: observed}
+			// Exhaust the initial confirmation budget without a wall-clock sleep.
+			if err := c.finalize(&exec.Cmd{}, func() {}, func() {}, 0, 0, true); err == nil || !p.closed {
+				t.Fatalf("initial cleanup err=%v, closed=%v", err, p.closed)
+			}
+			c.observe("tool_execution_start") // buffered until after finalization
+			check := c.exitCheck()
+			if (check != nil) != tc.wantCheck {
+				t.Fatalf("recheck available=%v, want %v", check != nil, tc.wantCheck)
+			}
+			if check != nil {
+				if check(t.Context()) {
+					t.Fatal("confirmed a live process")
+				}
+				p.live = false
+				if !check(t.Context()) {
+					t.Fatal("failed to confirm delayed exit")
+				}
 			}
 		})
 	}

@@ -574,11 +574,15 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, startTaskTimeout)
 	defer cancel()
-	err := c.postJSONWithRetry(ctx, path, map[string]any{
+	body := map[string]any{
 		"runtime_id":    task.RuntimeID,
 		"capabilities":  capabilities,
 		"dispatched_at": task.DispatchedAt,
-	}, decodeResponse, startTaskRetrySchedule)
+	}
+	if task.confirmedPiCleanup != nil {
+		body["confirmed_pi_cleanup"] = task.confirmedPiCleanup
+	}
+	err := c.postJSONWithRetry(ctx, path, body, decodeResponse, startTaskRetrySchedule)
 	var reqErr *requestError
 	if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusConflict {
 		return false, fmt.Errorf("%w: %w", errStartClaimRejected, err)
@@ -856,6 +860,7 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		PiRecheckProvider:     report.piRecheckProvider,
 	}
 	// Older servers automatically replay a provider_network failure. Keep the
 	// original server-error label on the wire when the turn cannot be verified.

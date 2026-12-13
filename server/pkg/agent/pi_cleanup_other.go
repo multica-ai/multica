@@ -3,12 +3,15 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"syscall"
 )
 
 type piGroupProcessTracker struct{ cmd *exec.Cmd }
+
+func (*piGroupProcessTracker) exitCheck([]int) func(context.Context) bool { return nil }
 
 func (*piGroupProcessTracker) unobservedTools() bool { return false }
 

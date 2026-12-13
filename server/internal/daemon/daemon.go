@@ -289,6 +289,7 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	piRecheckProvider  string
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
@@ -770,6 +771,7 @@ type Daemon struct {
 	// Sticky for this process: a finished task can leave independent processes
 	// behind even after activeTasks reaches zero.
 	cleanupUnconfirmed atomic.Bool
+	piCleanupChecks    sync.Map // piCleanupScope -> *piCleanupCheck
 	// runningTasks counts live provider execution sessions, beginning only after
 	// backend.Execute returns. It can briefly lag the server-side running state,
 	// which starts during preparation before provider launch. resourceWaitTasks
@@ -7146,6 +7148,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			piRecheckProvider:     result.PiRecheckProvider,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {
@@ -9643,7 +9646,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if supplementSupported {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityTaskSupplementV1)
 	}
-	taskSupplementNegotiated, err := d.client.StartTask(prepareCtx, task, taskCapabilities...)
+	taskSupplementNegotiated, err := d.startTask(prepareCtx, task, provider, taskCapabilities...)
 	if err != nil {
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
@@ -10432,7 +10435,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	switch result.Status {
 	case "cleanup_unconfirmed":
 		return TaskResult{
-			Status: "blocked", Comment: result.Error, SessionID: result.SessionID,
+			PiRecheckProvider: d.rememberPiCleanup(task, provider, result.RecheckProcessCleanup),
+			Status:            "blocked", Comment: result.Error, SessionID: result.SessionID,
 			WorkDir: env.WorkDir, EnvRoot: env.RootDir, Usage: usageEntries,
 			FailureReason: taskfailure.ReasonProcessCleanupUnconfirmed.String(),
 		}, nil

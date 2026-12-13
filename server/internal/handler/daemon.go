@@ -23,9 +23,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -5173,9 +5173,10 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Capabilities []string `json:"capabilities"`
-		RuntimeID    string   `json:"runtime_id"`
-		DispatchedAt string   `json:"dispatched_at"`
+		Capabilities       []string                        `json:"capabilities"`
+		RuntimeID          string                          `json:"runtime_id"`
+		DispatchedAt       string                          `json:"dispatched_at"`
+		ConfirmedPiCleanup *protocol.PiCleanupConfirmation `json:"confirmed_pi_cleanup,omitempty"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -5217,6 +5218,25 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusConflict, "previous run is still stopping; task was requeued")
 		return
+	}
+	if prior := req.ConfirmedPiCleanup; prior != nil && !legacy &&
+		(prior.Provider == "pi" || prior.Provider == "omp") && slices.Contains(req.Capabilities, protocol.DaemonCapabilityPiProcessCleanupV1) {
+		priorID, ok := parseUUIDOrBadRequest(w, prior.TaskID, "confirmed_pi_cleanup.task_id")
+		if !ok {
+			return
+		}
+		generation, err := time.Parse(time.RFC3339Nano, prior.DispatchedAt)
+		if err != nil || generation.Nanosecond()%1000 != 0 {
+			writeError(w, http.StatusBadRequest, "invalid prior cleanup claim timestamp")
+			return
+		}
+		if err := h.Queries.ConfirmPiTaskProcessCleanup(r.Context(), db.ConfirmPiTaskProcessCleanupParams{
+			TaskID: priorID, DispatchedAt: pgtype.Timestamptz{Time: generation, Valid: true}, Provider: prior.Provider,
+			CandidateID: claim.ID, RuntimeID: claim.RuntimeID, CandidateDispatchedAt: claim.DispatchedAt,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not record prior process cleanup")
+			return
+		}
 	}
 	blocked, blockErr := h.Queries.TaskBlockedByProcessCleanup(r.Context(), startTask.ID)
 	if blockErr != nil {
@@ -5396,6 +5416,9 @@ func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 }
 
 func sanitizeTaskFailRequest(req *protocol.TaskFailRequest) {
+	if req.PiRecheckProvider != "pi" && req.PiRecheckProvider != "omp" {
+		req.PiRecheckProvider = ""
+	}
 	req.Error = util.SanitizeTextForPostgres(req.Error)
 	req.SessionID = util.SanitizeTextForPostgres(req.SessionID)
 	req.WorkDir = util.SanitizeTextForPostgres(req.WorkDir)

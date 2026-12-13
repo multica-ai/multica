@@ -305,6 +305,8 @@ Pour le contexte interne que le daemon injecte dans les exécutions des agents, 
 
 L'ordre de priorité est : option de ligne de commande → variable d'environnement → `~/.multica/config.json` → valeur par défaut intégrée. Pour le comportement du watchdog, consultez [Daemon et runtimes](/daemon-runtimes).
 
+Sous Linux et macOS, si une exécution Pi ou omp échoue uniquement parce que des processus suivis restent actifs après les dix secondes de nettoyage, le même démon vérifie à nouveau leur identité aux démarrages suivants. Les exécutions automatiques de cet agent sur ce runtime peuvent reprendre dès que le démon confirme l’arrêt de tous les processus suivis. L’exécution initiale reste en échec. Si des informations manquent, notamment après un redémarrage du démon, vérifiez les processus en arrière-plan avant de relancer manuellement l’exécution. Une exécution manuelle réussie lève le blocage.
+
 ### Nettoyage et conservation [#gc]
 
 Le daemon nettoie régulièrement les répertoires des exécutions, les caches de dépôts, les historiques de session et les répertoires temporaires ; ce qui est supprimé et quand est décrit dans [Nettoyage et conservation](/daemon-runtimes#cleanup). Les durées acceptent la syntaxe Go, plus `d` pour les jours (par exemple `14d` ou `1d12h`).

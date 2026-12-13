@@ -2,13 +2,19 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -43,6 +49,9 @@ func TestPiCleanupUnconfirmedOutranksCancellation(t *testing.T) {
 			if err != nil || result.Status != "cleanup_unconfirmed" {
 				t.Fatalf("manual=%v omitted=%v result=%+v err=%v", manual, omitted, result, err)
 			}
+			if result.RecheckProcessCleanup != nil {
+				t.Fatal("missing process identities produced a cleanup check")
+			}
 			// A drained task may still leave processes behind; even a later
 			// empty shutdown drain must retain that uncertainty.
 			var tasks sync.WaitGroup
@@ -69,4 +78,70 @@ func TestPiCleanupCancelAcknowledgement(t *testing.T) {
 			t.Fatal("confirmed cleanup was not acknowledged")
 		}
 	}
+}
+
+func TestPiCleanupRecheckOnStart(t *testing.T) {
+	client := NewClient("https://daemon.test")
+	d := &Daemon{client: client}
+	prior := startTestClaim()
+	prior.AgentID = "agent"
+	exited := false
+	provider := d.rememberPiCleanup(prior, "omp", func(context.Context) bool { return exited })
+	var failure protocol.TaskFailRequest
+	var got *protocol.PiCleanupConfirmation
+	client.client.Transport = startTaskTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/fail") {
+			if err := json.NewDecoder(r.Body).Decode(&failure); err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}
+		var body struct {
+			Confirmation *protocol.PiCleanupConfirmation `json:"confirmed_pi_cleanup"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		got = body.Confirmation
+		code := http.StatusOK
+		if got == nil {
+			code = http.StatusConflict
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
+	})
+	d.reportTaskResult(t.Context(), prior.ID, TaskResult{
+		Status: "blocked", FailureReason: "cleanup_unconfirmed", PiRecheckProvider: provider,
+	}, slog.Default())
+	if failure.PiRecheckProvider != "omp" || failure.FailureReason != "cleanup_unconfirmed" {
+		t.Fatalf("missing recheck marker on failure: %+v", failure)
+	}
+	start := func(task Task, provider string, want bool) {
+		t.Helper()
+		_, err := d.startTask(t.Context(), task, provider, protocol.DaemonCapabilityPiProcessCleanupV1)
+		if !want {
+			if got != nil || !errors.Is(err, errStartClaimRejected) {
+				t.Fatalf("unexpected confirmation=%+v err=%v", got, err)
+			}
+			return
+		}
+		if err != nil || got == nil || got.TaskID != prior.ID || got.DispatchedAt != prior.DispatchedAt || got.Provider != "omp" {
+			t.Fatalf("confirmation=%+v err=%v", got, err)
+		}
+	}
+	next := prior
+	next.ID = "queued"
+	next.DispatchedAt = "2026-09-17T09:01:00Z"
+	start(next, "omp", false)
+	exited = true
+	other := next
+	other.AgentID = "other"
+	start(other, "omp", false)
+	other = next
+	other.RuntimeID = "other"
+	start(other, "omp", false)
+	start(next, "pi", false)
+	next.ID = "successor"
+	start(next, "omp", true)
+	next.ID = "later"
+	start(next, "omp", false) // the accepted check was retired
 }

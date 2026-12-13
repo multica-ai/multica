@@ -1470,6 +1470,11 @@ SET status = 'failed',
     branch_name = COALESCE(sqlc.narg('branch_name'), branch_name),
     session_rollout_missing = sqlc.arg('session_rollout_missing'),
     retired_session_id = COALESCE(sqlc.narg('retired_session_id'), retired_session_id),
+    result = CASE WHEN sqlc.narg('failure_reason') = 'cleanup_unconfirmed'
+                  AND result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+                  AND @pi_recheck_provider::text IN ('pi', 'omp')
+                  THEN result || jsonb_build_object('pi_recheck_provider', @pi_recheck_provider::text)
+                  ELSE result END,
     prepare_lease_expires_at = NULL
 WHERE id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
 RETURNING *;

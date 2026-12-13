@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -175,5 +176,35 @@ func TestPiCleanupRuntimeExitBeforeToolOwnershipConfirmed(t *testing.T) {
 	}
 	if err := cleanup.toolOwnershipError(); err == nil {
 		t.Fatal("unfinished tool ownership was reported as confirmed after runtime exit")
+	}
+}
+
+func TestPiCleanupExitCheckUsesBirthIdentity(t *testing.T) {
+	self, err := readCursorUnixProcessInfo(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = piProcessActive(self, func(int) (cursorUnixProcessInfo, error) {
+		return cursorUnixProcessInfo{}, syscall.EPERM
+	})
+	if err == nil {
+		t.Fatal("inspection failure was treated as exit")
+	}
+	reused := self
+	reused.start++
+	tracker := piUnixProcessTracker{known: map[int]piTrackedProcess{self.pid: {info: self}}}
+	if tracker.exitCheck(nil) != nil || tracker.exitCheck([]int{self.pid, -1}) != nil {
+		t.Fatal("accepted missing or incomplete identity evidence")
+	}
+	live := tracker.exitCheck([]int{self.pid})
+	tracker.known[self.pid] = piTrackedProcess{info: reused}
+	exited := tracker.exitCheck([]int{self.pid})
+	if live(t.Context()) || !exited(t.Context()) {
+		t.Fatal("failed to distinguish retained and reused PID")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if exited(ctx) {
+		t.Fatal("expired check confirmed exit")
 	}
 }

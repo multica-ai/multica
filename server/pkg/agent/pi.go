@@ -988,6 +988,8 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			DurationMs: duration.Milliseconds(),
 			SessionID:  sessionPath,
 			Usage:      usage,
+
+			RecheckProcessCleanup: cleanup.exitCheck(),
 			// Only a run that asked to resume can have had a resume refused.
 			// On a cold run the phrase cannot appear anyway, but stating the
 			// precondition keeps this honest against Result.ResumeRejected's

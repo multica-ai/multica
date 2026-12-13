@@ -5759,6 +5759,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			BranchName:            pgtype.Text{String: report.BranchName, Valid: report.BranchName != ""},
 			SessionRolloutMissing: report.SessionRolloutMissing,
 			RetiredSessionID:      pgtype.Text{String: report.RetiredSessionID, Valid: report.RetiredSessionID != ""},
+			PiRecheckProvider:     report.PiRecheckProvider,
 		})
 		if errors.Is(err, pgx.ErrNoRows) && failureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
 			t, err = qtx.FailCancelledTaskProcessCleanup(ctx, db.FailCancelledTaskProcessCleanupParams{ID: taskID, ErrorMessage: errMsg})

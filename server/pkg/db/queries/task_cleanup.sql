@@ -1,8 +1,7 @@
 -- name: TaskBlockedByProcessCleanup :one
 -- A cleanup failure fences this agent on this runtime, including already queued
--- work and future scheduled runs. Only a NEW explicit manual rerun can cross
--- the fence; its successful completion allows later automated work again.
--- Existing failure and result fields are the durable safety markers.
+-- work and future scheduled runs. Exclude only individually verified exits
+-- before selecting the latest remaining fence. Manual recovery still applies.
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue candidate
@@ -15,7 +14,11 @@ SELECT EXISTS (
         FROM agent_task_queue unsafe
         WHERE unsafe.agent_id = candidate.agent_id
           AND unsafe.runtime_id = candidate.runtime_id
-          AND (unsafe.failure_reason = 'cleanup_unconfirmed'
+          AND ((unsafe.failure_reason = 'cleanup_unconfirmed'
+                AND (unsafe.status = 'failed'
+                     AND unsafe.result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+                     AND unsafe.result->>'pi_recheck_provider' IN ('pi', 'omp')
+                     AND unsafe.result->'pi_cleanup_confirmed' = 'true'::jsonb) IS NOT TRUE)
             OR (unsafe.status = 'cancelled' AND unsafe.result->>'process_cleanup_pending' = 'true'
                 AND unsafe.completed_at <= now() - interval '30 seconds'))
         ORDER BY unsafe.completed_at DESC, unsafe.id DESC
@@ -33,6 +36,26 @@ SELECT EXISTS (
             AND (manual.id = candidate.id OR manual.status = 'completed')
       )
 );
+
+-- name: ConfirmPiTaskProcessCleanup :exec
+-- Bind both claims to the same agent and runtime. A stale confirmation can
+-- never release a different failure or change the original terminal outcome.
+UPDATE agent_task_queue prior
+SET result = prior.result || '{"pi_cleanup_confirmed":true}'::jsonb
+FROM agent_task_queue candidate
+JOIN agent_runtime runtime ON runtime.id = candidate.runtime_id
+WHERE candidate.id = @candidate_id
+  AND candidate.runtime_id = @runtime_id
+  AND candidate.dispatched_at = @candidate_dispatched_at
+  AND candidate.status IN ('dispatched', 'waiting_local_directory')
+  AND runtime.provider IN ('pi', 'omp') AND runtime.provider = @provider
+  AND prior.id = @task_id AND prior.dispatched_at = @dispatched_at
+  AND prior.runtime_id = candidate.runtime_id AND prior.agent_id = candidate.agent_id
+  AND prior.status = 'failed' AND prior.failure_reason = 'cleanup_unconfirmed'
+  AND prior.started_at IS NOT NULL
+  AND prior.result->>'pi_recheck_provider' = runtime.provider
+  AND prior.result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+  AND prior.result->'pi_cleanup_confirmed' IS DISTINCT FROM 'true'::jsonb;
 
 -- name: FailCancelledTaskProcessCleanup :one
 -- The daemon's cancellation acknowledgement can discover that local work did

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ type piProcessTracker interface {
 	snapshot(bool) error
 	signal(syscall.Signal) error
 	remaining() ([]int, error)
+	exitCheck([]int) func(context.Context) bool
 	unobservedTools() bool
 	close()
 }
@@ -25,17 +27,19 @@ type piProcessTracker interface {
 // Process groups alone do not own Pi's detached Unix tools. This is bounded,
 // best-effort discovery, not containment of arbitrary double-forking programs.
 type piRunCleanup struct {
-	mu               sync.Mutex
-	tracker          piProcessTracker
-	err              error
-	tools            atomic.Int32
-	once             sync.Once
-	done             chan struct{}
-	stop             chan struct{}
-	observed         chan struct{}
-	exited           chan struct{}
-	finished         bool
-	lostToolAncestry bool
+	mu                sync.Mutex
+	tracker           piProcessTracker
+	err               error
+	tools             atomic.Int32
+	once              sync.Once
+	done              chan struct{}
+	stop              chan struct{}
+	observed          chan struct{}
+	exited            chan struct{}
+	finished          bool
+	lostToolAncestry  bool
+	observationFailed bool
+	checkExit         func(context.Context) bool
 }
 
 func newPiRunCleanup(cmd *exec.Cmd) *piRunCleanup {
@@ -72,6 +76,7 @@ func (c *piRunCleanup) snapshot() {
 	if err := c.tracker.snapshot(c.tools.Load() > 0); err != nil {
 		// Discovery can recover on a later observation. Only the final cleanup
 		// verification may turn this run into an unconfirmed-cleanup failure.
+		c.observationFailed = true
 		slog.Warn("Pi process observation failed; will verify at cleanup", "error", err)
 	}
 }
@@ -94,11 +99,11 @@ func (c *piRunCleanup) observe(event string) {
 // finish joins cancellation, provider-error expiry and interrupted tools.
 // A normal completion releases handles and pipes without signalling processes.
 func (c *piRunCleanup) finish(cmd *exec.Cmd, closeStdin, closePipes func(), grace time.Duration) error {
-	return c.finalize(cmd, closeStdin, closePipes, grace, true)
+	return c.finalize(cmd, closeStdin, closePipes, grace, piCleanupBudget, true)
 }
 
 func (c *piRunCleanup) complete(closeStdin, closePipes func()) error {
-	return c.finalize(nil, closeStdin, closePipes, 0, false)
+	return c.finalize(nil, closeStdin, closePipes, 0, 0, false)
 }
 
 // Call after finalization and after draining the tool events still in the pipe.
@@ -109,7 +114,15 @@ func (c *piRunCleanup) toolOwnershipError() error {
 	return nil
 }
 
-func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), grace time.Duration, terminate bool) error {
+// Like toolOwnershipError, decide only after draining the final tool events.
+func (c *piRunCleanup) exitCheck() func(context.Context) bool {
+	if c.tools.Load() > 0 && c.tracker.unobservedTools() {
+		return nil
+	}
+	return c.checkExit
+}
+
+func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), grace, budget time.Duration, terminate bool) error {
 	c.once.Do(func() {
 		defer close(c.done)
 		close(c.stop)
@@ -123,8 +136,9 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 			closeStdin()
 			return
 		}
-		deadline := time.Now().Add(piCleanupBudget)
+		deadline := time.Now().Add(budget)
 		if err := c.tracker.snapshot(c.tools.Load() > 0); err != nil {
+			c.observationFailed = true
 			slog.Warn("Pi process observation failed before termination", "error", err)
 		}
 		// If the runtime exited before this scan finished, its untracked tools
@@ -138,10 +152,13 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 		graceEnd := time.Now().Add(grace)
 		for time.Now().Before(graceEnd) {
 			remaining, err := c.tracker.remaining()
-			if err == nil && len(remaining) == 0 {
+			if err != nil {
+				c.observationFailed = true
+			} else if len(remaining) == 0 {
 				break
 			}
 			if err := c.tracker.snapshot(c.tools.Load() > 0); err != nil {
+				c.observationFailed = true
 				slog.Warn("Pi process observation failed during termination", "error", err)
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -164,6 +181,11 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 				break
 			}
 			if time.Now().After(deadline) {
+				// Preserve only a clean timeout. A later exit cannot repair gaps
+				// in discovery or prove ownership of an untracked descendant.
+				if c.err == nil && signalErr == nil && !c.observationFailed {
+					c.checkExit = c.tracker.exitCheck(remaining)
+				}
 				c.err = errors.Join(c.err, signalErr, fmt.Errorf("processes still active: %v", remaining))
 				break
 			}

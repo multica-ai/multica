@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -171,18 +172,56 @@ func (p *piUnixProcessTracker) signal(sig syscall.Signal) error {
 func (p *piUnixProcessTracker) remaining() ([]int, error) {
 	var remaining []int
 	for pid, proc := range p.known {
-		current, err := readCursorUnixProcessInfo(pid)
-		if piProcessMissing(pid, err) {
-			continue
-		}
+		active, err := piProcessActive(proc.info, readCursorUnixProcessInfo)
 		if err != nil {
 			return remaining, fmt.Errorf("inspect owned process %d: %w", pid, err)
 		}
-		if current.start == proc.info.start && !current.zombie {
+		if active {
 			remaining = append(remaining, pid)
 		}
 	}
 	return remaining, nil
+}
+
+func piProcessActive(owned cursorUnixProcessInfo, read func(int) (cursorUnixProcessInfo, error)) (bool, error) {
+	current, err := read(owned.pid)
+	if piProcessMissing(owned.pid, err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if current.pid != owned.pid || current.start == 0 {
+		return false, errors.New("missing process identity")
+	}
+	return current.start == owned.start && !current.zombie, nil
+}
+
+// Copy birth identities only. The tracker closes its signalling handles on
+// schedule, and a later claim must never signal a potentially reused PID.
+func (p *piUnixProcessTracker) exitCheck(remaining []int) func(context.Context) bool {
+	if len(remaining) == 0 {
+		return nil
+	}
+	owned := make([]cursorUnixProcessInfo, 0, len(remaining))
+	for _, pid := range remaining {
+		info := p.known[pid].info
+		if pid <= 0 || info.pid != pid || info.start == 0 {
+			return nil
+		}
+		owned = append(owned, info)
+	}
+	return func(ctx context.Context) bool {
+		for _, info := range owned {
+			if ctx.Err() != nil {
+				return false
+			}
+			if active, err := piProcessActive(info, readCursorUnixProcessInfo); err != nil || active {
+				return false
+			}
+		}
+		return ctx.Err() == nil
+	}
 }
 
 func (p *piUnixProcessTracker) close() {

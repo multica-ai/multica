@@ -23,6 +23,48 @@ func (q *Queries) ClearTaskProcessCleanupPending(ctx context.Context, id pgtype.
 	return err
 }
 
+const confirmPiTaskProcessCleanup = `-- name: ConfirmPiTaskProcessCleanup :exec
+UPDATE agent_task_queue prior
+SET result = prior.result || '{"pi_cleanup_confirmed":true}'::jsonb
+FROM agent_task_queue candidate
+JOIN agent_runtime runtime ON runtime.id = candidate.runtime_id
+WHERE candidate.id = $1
+  AND candidate.runtime_id = $2
+  AND candidate.dispatched_at = $3
+  AND candidate.status IN ('dispatched', 'waiting_local_directory')
+  AND runtime.provider IN ('pi', 'omp') AND runtime.provider = $4
+  AND prior.id = $5 AND prior.dispatched_at = $6
+  AND prior.runtime_id = candidate.runtime_id AND prior.agent_id = candidate.agent_id
+  AND prior.status = 'failed' AND prior.failure_reason = 'cleanup_unconfirmed'
+  AND prior.started_at IS NOT NULL
+  AND prior.result->>'pi_recheck_provider' = runtime.provider
+  AND prior.result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+  AND prior.result->'pi_cleanup_confirmed' IS DISTINCT FROM 'true'::jsonb
+`
+
+type ConfirmPiTaskProcessCleanupParams struct {
+	CandidateID           pgtype.UUID        `json:"candidate_id"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	CandidateDispatchedAt pgtype.Timestamptz `json:"candidate_dispatched_at"`
+	Provider              string             `json:"provider"`
+	TaskID                pgtype.UUID        `json:"task_id"`
+	DispatchedAt          pgtype.Timestamptz `json:"dispatched_at"`
+}
+
+// Bind both claims to the same agent and runtime. A stale confirmation can
+// never release a different failure or change the original terminal outcome.
+func (q *Queries) ConfirmPiTaskProcessCleanup(ctx context.Context, arg ConfirmPiTaskProcessCleanupParams) error {
+	_, err := q.db.Exec(ctx, confirmPiTaskProcessCleanup,
+		arg.CandidateID,
+		arg.RuntimeID,
+		arg.CandidateDispatchedAt,
+		arg.Provider,
+		arg.TaskID,
+		arg.DispatchedAt,
+	)
+	return err
+}
+
 const failCancelledTaskProcessCleanup = `-- name: FailCancelledTaskProcessCleanup :one
 UPDATE agent_task_queue
 SET status = 'failed',
@@ -255,7 +297,11 @@ SELECT EXISTS (
         FROM agent_task_queue unsafe
         WHERE unsafe.agent_id = candidate.agent_id
           AND unsafe.runtime_id = candidate.runtime_id
-          AND (unsafe.failure_reason = 'cleanup_unconfirmed'
+          AND ((unsafe.failure_reason = 'cleanup_unconfirmed'
+                AND (unsafe.status = 'failed'
+                     AND unsafe.result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+                     AND unsafe.result->>'pi_recheck_provider' IN ('pi', 'omp')
+                     AND unsafe.result->'pi_cleanup_confirmed' = 'true'::jsonb) IS NOT TRUE)
             OR (unsafe.status = 'cancelled' AND unsafe.result->>'process_cleanup_pending' = 'true'
                 AND unsafe.completed_at <= now() - interval '30 seconds'))
         ORDER BY unsafe.completed_at DESC, unsafe.id DESC
@@ -276,9 +322,8 @@ SELECT EXISTS (
 `
 
 // A cleanup failure fences this agent on this runtime, including already queued
-// work and future scheduled runs. Only a NEW explicit manual rerun can cross
-// the fence; its successful completion allows later automated work again.
-// Existing failure and result fields are the durable safety markers.
+// work and future scheduled runs. Exclude only individually verified exits
+// before selecting the latest remaining fence. Manual recovery still applies.
 func (q *Queries) TaskBlockedByProcessCleanup(ctx context.Context, taskID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, taskBlockedByProcessCleanup, taskID)
 	var exists bool

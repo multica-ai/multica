@@ -335,6 +335,9 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+	// RecheckProcessCleanup is local to the daemon that retained the process
+	// identities. Only a positive check can resolve a cleanup_unconfirmed run.
+	RecheckProcessCleanup func(context.Context) bool `json:"-"`
 	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history

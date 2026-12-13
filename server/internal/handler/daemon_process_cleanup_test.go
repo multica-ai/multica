@@ -217,3 +217,61 @@ func TestProcessCleanupExpiredAcknowledgementStaysBlocked(t *testing.T) {
 		t.Fatalf("cleanup fence affected another agent: blocked=%v err=%v", blocked, err)
 	}
 }
+
+func TestProcessCleanupDelayedExit(t *testing.T) {
+	runtime := dbfx.Runtime(t, "delayed cleanup", testutil.Cols{"provider": "pi"})
+	agentID := dbfx.Agent(t, "delayed cleanup", runtime)
+	issue := dbfx.Issue(t, "delayed cleanup")
+	generation := time.Now().UTC().Truncate(time.Microsecond)
+	priorGeneration := generation.Add(-time.Minute)
+	failure := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtime, "issue_id": issue, "status": "running",
+		"dispatched_at": priorGeneration, "started_at": priorGeneration.Add(time.Second),
+		"result": `{"process_cleanup_capability":"pi-process-cleanup-v1"}`,
+	})
+	fail := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+failure+"/fail", map[string]any{
+		"failure_reason": "cleanup_unconfirmed", "error": "still active", "pi_recheck_provider": "pi",
+	}), "taskId", failure)
+	testutil.Call(t, testHandler.FailTask, fail).Want(http.StatusOK)
+	var failedAt time.Time
+	dbfx.QueryRow(t, "SELECT completed_at FROM agent_task_queue WHERE id=$1", failure).Scan(&failedAt)
+	start := func(confirmation any, want int) {
+		t.Helper()
+		id := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtime, "issue_id": issue, "status": "dispatched", "dispatched_at": generation,
+		})
+		req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+id+"/start", map[string]any{
+			"runtime_id": runtime, "dispatched_at": generation, "capabilities": []string{"pi-process-cleanup-v1"},
+			"confirmed_pi_cleanup": confirmation,
+		}), "taskId", id)
+		testutil.Call(t, testHandler.StartTask, req).Want(want)
+		if want == http.StatusOK {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", id)
+		}
+	}
+	start(nil, http.StatusConflict)
+	confirmation := map[string]any{"task_id": failure, "provider": "pi", "dispatched_at": failedAt}
+	start(confirmation, http.StatusConflict) // wrong generation
+	confirmation["dispatched_at"] = priorGeneration
+	confirmation["provider"] = "omp"
+	start(confirmation, http.StatusConflict)
+	confirmation["provider"] = "pi"
+	start(confirmation, http.StatusOK)
+	start(nil, http.StatusOK) // confirmation survives the daemon forgetting its check
+
+	var status, reason, message string
+	var completed time.Time
+	dbfx.QueryRow(t, "SELECT status, failure_reason, error, completed_at FROM agent_task_queue WHERE id=$1", failure).Scan(&status, &reason, &message, &completed)
+	if status != "failed" || reason != "cleanup_unconfirmed" || message != "still active" || !completed.Equal(failedAt) {
+		t.Fatalf("rewrote failure history: %s/%s %q %v", status, reason, message, completed)
+	}
+
+	handoff := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtime, "issue_id": issue, "status": "failed",
+		"dispatched_at": generation, "started_at": generation, "completed_at": testutil.Raw("now()"),
+		"failure_reason": "cleanup_unconfirmed", "result": `{"process_cleanup_capability":"pi-process-cleanup-v1"}`,
+	})
+	start(confirmation, http.StatusConflict) // replay cannot release a newer fence
+	confirmation["task_id"], confirmation["dispatched_at"] = handoff, generation
+	start(confirmation, http.StatusConflict) // no identities at handoff
+}

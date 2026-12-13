@@ -270,6 +270,16 @@ type TaskFailRequest struct {
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
+	// Only a clean timeout with retained identities permits a later recheck.
+	PiRecheckProvider string `json:"pi_recheck_provider,omitempty"`
+}
+
+// PiCleanupConfirmation identifies the exact earlier claim whose retained
+// processes the daemon has since verified exited. Process identities stay local.
+type PiCleanupConfirmation struct {
+	TaskID       string `json:"task_id"`
+	DispatchedAt string `json:"dispatched_at"`
+	Provider     string `json:"provider"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.
