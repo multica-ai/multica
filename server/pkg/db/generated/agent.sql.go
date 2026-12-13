@@ -5438,6 +5438,41 @@ func (q *Queries) HasTaskForIssue(ctx context.Context, issueID pgtype.UUID) (boo
 	return exists, err
 }
 
+const hasUnstartedTaskForIssueAndAgent = `-- name: HasUnstartedTaskForIssueAndAgent :one
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND (
+    COALESCE($3::text, '') = ''
+    OR context->>'head_sha' = $3::text
+  )
+`
+
+type HasUnstartedTaskForIssueAndAgentParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+	HeadSha pgtype.Text `json:"head_sha"`
+}
+
+// Returns true when the agent already holds a run for the issue that has not
+// started executing: queued, dispatched, or parked in waiting_local_directory
+// behind a busy local directory (plus the explicitly-marked channel-media
+// deferred task). Status promotion (backlog -> active) uses this to reuse an
+// existing run instead of queueing a second one that would start as soon as the
+// first finishes (#12644). Unlike HasPendingTaskForIssueAndAgent it includes
+// waiting_local_directory, because that run is already claimed and will still
+// execute for this (issue, agent); it keeps the same TEN-356 head_sha keying and
+// ignores wakeup-owned rows.
+func (q *Queries) HasUnstartedTaskForIssueAndAgent(ctx context.Context, arg HasUnstartedTaskForIssueAndAgentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnstartedTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.HeadSha)
+	var has_unstarted bool
+	err := row.Scan(&has_unstarted)
+	return has_unstarted, err
+}
+
 const isTaskSessionRetired = `-- name: IsTaskSessionRetired :one
 SELECT EXISTS (
     SELECT 1 FROM agent_task_queue r
