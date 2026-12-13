@@ -248,6 +248,11 @@ const (
 	// failures, DNS failures, i/o timeout. Transient.
 	ReasonAgentProviderNetwork Reason = "agent_error.provider_network"
 
+	// ReasonAgentProviderContentFilter: the provider's content policy blocked
+	// the prompt or response. Not retryable: repeating the same request gets
+	// the same verdict, so it must not ride provider_network's retries.
+	ReasonAgentProviderContentFilter Reason = "agent_error.provider_content_filter"
+
 	// ReasonAgentProcessFailure: agent subprocess exited non-zero,
 	// crashed, or returned an unexpected signal. Runner / backend
 	// quality issue.
@@ -330,6 +335,7 @@ var allReasons = []Reason{
 	ReasonAgentProviderCapacityOrRateLimit,
 	ReasonAgentProviderServerError,
 	ReasonAgentProviderNetwork,
+	ReasonAgentProviderContentFilter,
 
 	// Agent process side: agent / runner errors.
 	ReasonAgentProcessFailure,

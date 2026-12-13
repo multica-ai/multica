@@ -27,6 +27,12 @@ const (
 	// Gated so only daemons+servers that both support it route claim over WS;
 	// everyone else keeps using the HTTP claim endpoint.
 	DaemonCapabilityRPCV1 = "rpc-v1"
+	// DaemonCapabilityTaskTerminalHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonTaskTerminal when it
+	// moves a task to a terminal state. Only then may a daemon on that
+	// connection poll task status at its long safety-net interval; against an
+	// older server it keeps the short cancellation poll.
+	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -84,6 +90,11 @@ const (
 	// the server leave out the workflow brief's lines that override those
 	// rules; an older daemon still states them, so it keeps getting them.
 	DaemonCapabilityWorkflowStatusRulesV1 = "workflow-status-rules-v1"
+	// DaemonCapabilityWorkflowStatusMapV1 advertises that the daemon's
+	// runtime brief states the status-map rules for an issue whose claim
+	// carries a status-map workflow brief (MUL-9913). Without it the server
+	// keeps sending the per-step command brief those daemons point at.
+	DaemonCapabilityWorkflowStatusMapV1 = "workflow-status-map-v1"
 	// DaemonCapabilityTaskSupplementAuthorV1 is sent when claiming a
 	// supplement: the daemon renders the claim's author_type, so an agent's
 	// message is presented as an agent's. Without it the server marks an
@@ -93,6 +104,18 @@ const (
 	// daemon puts on the agent's PATH has `issue comment add --steer`. The
 	// server tells a squad leader about steering only then.
 	DaemonCapabilityCLICommentSteerV1 = "cli-comment-steer-v1"
+	// DaemonCapabilityDocCommentV1 advertises that the daemon runs doc
+	// discussion tasks (MUL-9933): it renders their prompt and brief, and its
+	// CLI has `doc comment add`. An older daemon would treat such a task as an
+	// issue run with no issue, so the claim fails it before launch instead.
+	DaemonCapabilityDocCommentV1 = "doc-comment-v1"
+	// DaemonCapabilityThreadConcurrencyV1 advertises that the daemon isolates
+	// per-thread sessions, workdirs, and local worktrees on the same issue, and
+	// renders concurrent sibling runs into its per-turn prompt (MUL-11008).
+	// Without it the server keeps legacy per-(issue, agent) claim serialization
+	// and issue-wide session resume so older daemons never collide on shared
+	// Codex/Hermes stores or workdirs during a rolling upgrade.
+	DaemonCapabilityThreadConcurrencyV1 = "thread-concurrency-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -223,8 +246,30 @@ type TaskProgressPayload struct {
 
 // TaskUsageUpdatedPayload invalidates cached usage after a successful report.
 // It carries no usage values; clients refetch through their authorized APIs.
+// The run's scope, like every other task event's, lets a client refresh only
+// the issue, chat or doc the run belongs to.
 type TaskUsageUpdatedPayload struct {
-	TaskID string `json:"task_id"`
+	TaskID        string `json:"task_id"`
+	IssueID       string `json:"issue_id,omitempty"`
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
+}
+
+// TaskFailRequest reports the terminal failure of a daemon task.
+type TaskFailRequest struct {
+	Error          string `json:"error"`
+	SessionID      string `json:"session_id,omitempty"`
+	WorkDir        string `json:"work_dir,omitempty"`
+	DurableWorkDir string `json:"durable_work_dir,omitempty"`
+	FailureReason  string `json:"failure_reason,omitempty"`
+	// A worktree can produce a branch even when its task fails.
+	BranchName string `json:"branch_name,omitempty"`
+	// A missing rollout invalidates the withheld session's resume pointer.
+	SessionRolloutMissing bool `json:"session_rollout_missing,omitempty"`
+	// A known unresumable session must also be retired for subsequent tasks.
+	RetiredSessionID string `json:"retired_session_id,omitempty"`
+	// Older daemons and incomplete transcripts leave this proof unset.
+	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.
@@ -270,6 +315,26 @@ type TaskMessagePayload struct {
 	// present as unknown rather than as complete.
 	OutputTruncated *bool  `json:"output_truncated,omitempty"`
 	CreatedAt       string `json:"created_at,omitempty"`
+	// DetailsHidden reports that the agent restricts its tool inputs and
+	// outputs and this reader is not allowed them: Input, Output and Content
+	// were removed from this tool_use/tool_result, not empty to begin with.
+	DetailsHidden bool `json:"details_hidden,omitempty"`
+}
+
+// WithoutToolDetails returns the message as a reader outside an agent's tool
+// details audience gets it. A tool call keeps its name, identity and timing;
+// its input, output and any text it carried are dropped. Prose, reasoning and
+// errors are not tool details and pass through unchanged.
+func (p TaskMessagePayload) WithoutToolDetails() TaskMessagePayload {
+	if p.Type != "tool_use" && p.Type != "tool_result" {
+		return p
+	}
+	p.Input = nil
+	p.Output = ""
+	p.Content = ""
+	p.OutputTruncated = nil
+	p.DetailsHidden = true
+	return p
 }
 
 // DaemonRegisterPayload is sent from daemon to server on connection.
@@ -459,7 +524,7 @@ type ChatSessionUpdatedPayload struct {
 	// Status is set only by the archive/unarchive path ("active"/"archived");
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket

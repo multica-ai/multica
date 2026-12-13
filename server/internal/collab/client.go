@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -76,8 +77,11 @@ type MergeConflict struct {
 
 // Result statuses.
 const (
-	StatusOK         = "ok"
-	StatusConflict   = "conflict"
+	StatusOK       = "ok"
+	StatusConflict = "conflict"
+	// StatusStale: a restore named a revision that is no longer the stored
+	// one once pending edits are saved. Nothing was written.
+	StatusStale      = "stale"
 	StatusEditFailed = "edit_failed"
 	StatusGone       = "gone"
 	// StatusTooLarge: the write would make the doc larger than the API stores.
@@ -94,29 +98,82 @@ type Result struct {
 	Merged    bool            `json:"merged"`
 	Conflicts []MergeConflict `json:"conflicts,omitempty"`
 	Failure   *EditFailure    `json:"failure,omitempty"`
+	// Loaded: a flushed document is open in the service.
+	Loaded bool `json:"loaded,omitempty"`
 }
 
-func (c *Client) Write(ctx context.Context, docID string, req WriteRequest) (Result, error) {
-	return c.call(ctx, docID, "write", req)
+// Write, Edit and Flush address a live document by its service name:
+// DocumentName for a doc, IssueDocumentName for an issue description.
+func (c *Client) Write(ctx context.Context, document string, req WriteRequest) (Result, error) {
+	return c.call(ctx, document, "write", req)
 }
 
-func (c *Client) Edit(ctx context.Context, docID string, req EditRequest) (Result, error) {
-	return c.call(ctx, docID, "edit", req)
+func (c *Client) Edit(ctx context.Context, document string, req EditRequest) (Result, error) {
+	return c.call(ctx, document, "edit", req)
 }
 
-// Flush persists pending editor changes of a loaded doc, so a read sees what
-// people have typed. Docs nobody has open return immediately.
-func (c *Client) Flush(ctx context.Context, docID string) error {
-	_, err := c.call(ctx, docID, "flush", struct{}{})
-	return err
+// Flush persists pending editor changes of a loaded document, so a read sees
+// what people have typed. Documents nobody has open return immediately;
+// loaded reports whether it was open.
+func (c *Client) Flush(ctx context.Context, document string) (loaded bool, err error) {
+	result, err := c.call(ctx, document, "flush", struct{}{})
+	return result.Loaded, err
 }
 
-func (c *Client) call(ctx context.Context, docID, op string, body any) (Result, error) {
+// RevalidateRequest names the editors a revocation may affect. WorkspaceID
+// is required; the other fields narrow it down.
+type RevalidateRequest struct {
+	WorkspaceID string `json:"workspace_id"`
+	// Actor limits it to one person's or agent's connections; Name is unused.
+	Actor *Actor `json:"actor,omitempty"`
+	// Document limits it to one document (DocumentName, IssueDocumentName).
+	Document string `json:"document,omitempty"`
+	// Type limits it to documents of a type: "doc" or "issue".
+	Type string `json:"type,omitempty"`
+	// NotBefore (Unix ms) is when access was revoked: tickets under req
+	// issued earlier are refused from then on, so a client cannot keep its
+	// access by showing the ticket it already holds. Zero means now.
+	NotBefore int64 `json:"not_before,omitempty"`
+	// Close drops the matching connections at once instead of asking them
+	// for fresh tickets within a grace period: for access that is gone for
+	// good, such as a deleted account's. A service that predates the field
+	// ignores it and falls back to the grace period.
+	Close bool `json:"close,omitempty"`
+}
+
+// Revalidate asks the editors connected under req for fresh tickets, which
+// the API mints only for those still allowed in; the rest are disconnected.
+// Call it after revoking access to a workspace, project or issue.
+func (c *Client) Revalidate(ctx context.Context, req RevalidateRequest) error {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	endpoint := c.baseURL.JoinPath("internal", "revalidate")
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set(SecretHeader, c.secret)
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return fmt.Errorf("revalidate returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	return nil
+}
+
+func (c *Client) call(ctx context.Context, document, op string, body any) (Result, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return Result{}, err
 	}
-	endpoint := c.baseURL.JoinPath("internal", "documents", DocumentName(docID), op)
+	endpoint := c.baseURL.JoinPath("internal", "documents", document, op)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(raw))
 	if err != nil {
 		return Result{}, err
@@ -153,8 +210,12 @@ func (c *Client) call(ctx context.Context, docID, op string, body any) (Result, 
 }
 
 // Proxy forwards editor WebSockets to the service. The ticket in the first
-// message authenticates them, so the route needs no session.
-func (c *Client) Proxy() http.Handler {
+// message authenticates them, so the route needs no session. Each client
+// (clientIP) holds at most maxPerClient sockets at once through this API
+// instance: they are open before anyone authenticates, and every one costs
+// the single service instance memory. A tab shares one socket across all its
+// docs, so the cap is about tabs, not docs.
+func (c *Client) Proxy(maxPerClient int, clientIP func(*http.Request) string) http.Handler {
 	target := *c.baseURL
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -170,11 +231,29 @@ func (c *Client) Proxy() http.Handler {
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
+	var mu sync.Mutex
+	open := map[string]int{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			http.Error(w, "websocket upgrade required", http.StatusBadRequest)
 			return
 		}
+		key := clientIP(r)
+		mu.Lock()
+		if open[key] >= maxPerClient {
+			mu.Unlock()
+			http.Error(w, "too many live editing connections", http.StatusTooManyRequests)
+			return
+		}
+		open[key]++
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			if open[key]--; open[key] <= 0 {
+				delete(open, key)
+			}
+			mu.Unlock()
+		}()
 		proxy.ServeHTTP(w, r)
 	})
 }

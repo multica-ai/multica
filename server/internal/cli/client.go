@@ -8,12 +8,13 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // ClientVersion is the CLI version sent on every request as X-Client-Version.
@@ -144,15 +145,8 @@ const defaultHTTPTimeout = 30 * time.Second
 // number of seconds ("45"). Invalid or non-positive values fall back to the
 // default.
 func httpTimeout() time.Duration {
-	v := strings.TrimSpace(os.Getenv("MULTICA_HTTP_TIMEOUT"))
-	if v == "" {
-		return defaultHTTPTimeout
-	}
-	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
 		return d
-	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
 	}
 	return defaultHTTPTimeout
 }
@@ -201,9 +195,26 @@ func NewAPIClient(baseURL, workspaceID, token string) *APIClient {
 		BaseURL:     strings.TrimRight(baseURL, "/"),
 		WorkspaceID: workspaceID,
 		Token:       token,
-		HTTPClient:  &http.Client{Timeout: httpTimeout()},
+		HTTPClient:  &http.Client{Timeout: httpTimeout(), Transport: DefaultTransport()},
 	}
 }
+
+// DefaultTransport is the RoundTripper for CLI clients that otherwise use
+// http.DefaultTransport. It stays nil (meaning DefaultTransport) unless an
+// extra CA bundle is configured — see httptransport.RootCAs — and is built
+// once so every client shares one connection pool.
+var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
+	if httptransport.RootCAs() == nil {
+		return nil
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	t := base.Clone()
+	httptransport.ApplyRootCAs(t)
+	return t
+})
 
 // clientCapabilities is the X-Client-Capabilities value every CLI request
 // advertises. It is a protocol detail, not a user-visible flag: the CLI always
@@ -319,6 +330,34 @@ func (c *APIClient) GetJSONWithHeaders(ctx context.Context, path string, out any
 	return resp.Header, nil
 }
 
+// GetJSONWithRequestHeaders performs a GET request with extra request headers
+// (for example Idempotency-Key) and returns the response headers on success.
+func (c *APIClient) GetJSONWithRequestHeaders(ctx context.Context, path string, headers map[string]string, out any) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.setHeaders(req)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+
+	resp, err := c.HTTPClient.Do(req)
+	err = wrapTransport(req, err)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, newHTTPError(http.MethodGet, path, resp)
+	}
+	if out == nil {
+		return resp.Header, nil
+	}
+	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+}
+
 // DeleteJSON performs a DELETE request.
 func (c *APIClient) DeleteJSON(ctx context.Context, path string) error {
 	return c.DeleteJSONResponse(ctx, path, nil)
@@ -390,32 +429,42 @@ func (c *APIClient) DeleteJSONWithBody(ctx context.Context, path string, body an
 
 // PostJSON performs a POST request with a JSON body.
 func (c *APIClient) PostJSON(ctx context.Context, path string, body any, out any) error {
+	_, err := c.PostJSONWithHeaders(ctx, path, body, nil, out)
+	return err
+}
+
+// PostJSONWithHeaders performs a POST request with extra request headers (for
+// example Idempotency-Key) and returns the response headers on success.
+func (c *APIClient) PostJSONWithHeaders(ctx context.Context, path string, body any, headers map[string]string, out any) (http.Header, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	c.setHeaders(req)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 
 	resp, err := c.HTTPClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return newHTTPError(http.MethodPost, path, resp)
+		return nil, newHTTPError(http.MethodPost, path, resp)
 	}
 	if out == nil {
-		return nil
+		return resp.Header, nil
 	}
-	return wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
 }
 
 // PutJSON performs a PUT request with a JSON body.

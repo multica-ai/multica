@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -406,6 +407,11 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskMessagePayload)
 	if !ok {
 		return
+	}
+	// A chat is not one of the people the agent shows its tool details to,
+	// whoever is in it: a step names the tool and nothing it was given.
+	if e.ToolDetailsRestricted {
+		payload = payload.WithoutToolDetails()
 	}
 	switch payload.Type {
 	case "text":
@@ -1813,7 +1819,9 @@ func outboundTarget(b db.ChannelChatSessionBinding) (chatID, threadID, replyTo i
 	if b.LastThreadID.Valid {
 		threadID, _ = strconv.ParseInt(b.LastThreadID.String, 10, 64)
 	}
-	if b.LastMessageID.Valid {
+	// A trigger from before the chat changed its id names some other message,
+	// or none, in the chat the reply goes to.
+	if chat, _, keyed := strings.Cut(b.LastMessageID.String, ":"); b.LastMessageID.Valid && (!keyed || chat == raw) {
 		replyTo = parseMessageRef(b.LastMessageID.String)
 	}
 	return chatID, threadID, replyTo

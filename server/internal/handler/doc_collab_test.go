@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/collab"
@@ -47,6 +48,7 @@ func TestEditDocWithoutCollabService(t *testing.T) {
 		t.Fatalf("stale quote must fail with the current text: %v", failed)
 	}
 	testutil.Call(t, testHandler.EditDoc, edit()).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.EditDoc, edit(collab.TextEdit{OldText: "i", NewText: strings.Repeat("x", 1<<20), ReplaceAll: true})).Want(http.StatusRequestEntityTooLarge)
 
 	versions := docHistory(t, doc.ID)
 	if len(versions) != 2 || versions[0].Message != "fix" || len(versions[0].Contributors) != 1 || versions[0].Contributors[0].ID != testUserID {
@@ -56,7 +58,7 @@ func TestEditDocWithoutCollabService(t *testing.T) {
 
 func TestStoreCollabDocCreditsEveryoneAndFoldsTheSession(t *testing.T) {
 	doc := createDocForTest(t)
-	const bob = "00000000-0000-4000-8000-0000000000b0"
+	bob, _ := createEphemeralMember(t, testWorkspaceID, "collab-bob", "member")
 	state := base64.StdEncoding.EncodeToString([]byte{1, 2, 3})
 	store := func(body map[string]any) *http.Request {
 		body["ystate"] = state
@@ -80,7 +82,7 @@ func TestStoreCollabDocCreditsEveryoneAndFoldsTheSession(t *testing.T) {
 	}
 
 	// An agent's write stands alone.
-	agentID := "00000000-0000-4000-8000-0000000000a1"
+	agentID := createWebhookTestAgent(t, "Collab Store Agent")
 	testutil.Call(t, testHandler.StoreCollabDoc, store(map[string]any{
 		"base_revision": stored.Revision, "content": "Together again, agent",
 		"contributors": []DocContributor{{Type: "agent", ID: agentID}}, "message": "polish",
@@ -122,6 +124,21 @@ func TestStoreCollabDocCreditsEveryoneAndFoldsTheSession(t *testing.T) {
 	}
 }
 
+func TestStoreCollabDocCreditsOnlyTheWorkspace(t *testing.T) {
+	doc := createDocForTest(t)
+	outsider := createEphemeralUser(t, "collab-outsider")
+	foreignAgent := createForeignWorkspaceAgent(t)
+	testutil.Call(t, testHandler.StoreCollabDoc, withURLParam(newRequest("POST", "/internal/collab/docs/"+doc.ID+"/store", map[string]any{
+		"base_revision": 1, "content": "Theirs?", "ystate": base64.StdEncoding.EncodeToString([]byte{1}),
+		"contributors": []DocContributor{{Type: "member", ID: outsider}, {Type: "agent", ID: foreignAgent}, {Type: "member", ID: testUserID}},
+	}), "id", doc.ID)).Want(http.StatusOK)
+
+	versions := docHistory(t, doc.ID)
+	if len(versions[0].Contributors) != 1 || versions[0].Contributors[0].ID != testUserID || versions[0].AuthorType != "member" {
+		t.Fatalf("only workspace members and agents may be credited: %+v", versions[0])
+	}
+}
+
 func TestUpdateDocGoesThroughCollabWithItsMergeBase(t *testing.T) {
 	doc := createDocForTest(t)
 	// Revision 2 is someone else's edit; the writer still holds revision 1.
@@ -151,6 +168,30 @@ func TestUpdateDocGoesThroughCollabWithItsMergeBase(t *testing.T) {
 
 	// A base older than the kept revisions cannot be merged.
 	testutil.Call(t, testHandler.UpdateDoc, withURLParam(newRequest("PATCH", "/api/docs/"+doc.ID, map[string]any{"base_revision": 9, "content": "x"}), "id", doc.ID)).Want(http.StatusConflict)
+}
+
+func TestRestoreDocThroughCollabRefusesAStaleRevision(t *testing.T) {
+	doc := createDocForTest(t)
+	testutil.Call(t, testHandler.UpdateDoc, withURLParam(newRequest("PATCH", "/api/docs/"+doc.ID, map[string]any{"base_revision": 1, "content": "# First\n\nTheirs"}), "id", doc.ID)).Want(http.StatusOK)
+
+	var got collab.WriteRequest
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		// Someone's pending edit was saved first, so the live revision is 3.
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"revision_conflict","status":"stale","revision":3,"content":"# First\n\nTheirs, live"}`))
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+
+	var conflict map[string]any
+	testutil.Call(t, testHandler.UpdateDoc, withURLParam(newRequest("PATCH", "/api/docs/"+doc.ID, map[string]any{"base_revision": 2, "action": "restore", "action_ref": 1}), "id", doc.ID)).Want(http.StatusConflict).JSON(&conflict)
+	if got.Action != "restore" || got.BaseRevision != 2 || got.Content == nil || *got.Content != doc.Content {
+		t.Fatalf("restore must carry the caller's revision and the version's content: %+v", got)
+	}
+	if conflict["code"] != "revision_conflict" || conflict["expected_revision"] != float64(2) || conflict["actual_revision"] != float64(3) {
+		t.Fatalf("unexpected response: %v", conflict)
+	}
 }
 
 func TestCollabTicketCarriesTheStateSavedWithTheCurrentRevision(t *testing.T) {

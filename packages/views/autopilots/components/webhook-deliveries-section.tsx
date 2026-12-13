@@ -9,10 +9,9 @@ import {
   AlertTriangle,
   ShieldOff,
   RotateCw,
-  Copy,
-  Check,
   Webhook,
 } from "@multica/ui/icons";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { useQuery } from "@tanstack/react-query";
 import {
   autopilotDeliveriesOptions,
@@ -45,7 +44,7 @@ import { formatConditionValue } from "./webhook-payload-condition";
 
 // Mapping is exhaustive over the current backend enum but every consumer
 // site falls back to a generic "unknown" visual when the server adds a new
-// value — see the API Response Compatibility rules in CLAUDE.md.
+// value.
 type StatusVisual = {
   color: string;
   icon: typeof CheckCircle2;
@@ -180,7 +179,7 @@ function DeliveryRow({
           className={cn(
             "h-4 w-4 shrink-0",
             visual.color,
-            visual.spin && "animate-spin",
+            visual.spin && "animate-spin motion-reduce:animate-none",
           )}
         />
         <span className={cn("w-24 shrink-0 text-caption font-medium", visual.color)}>
@@ -270,7 +269,7 @@ function DeliveryDetailDialog({
                 className={cn(
                   "h-4 w-4 shrink-0",
                   visual.color,
-                  visual.spin && "animate-spin",
+                  visual.spin && "animate-spin motion-reduce:animate-none",
                 )}
               />
               <span className={cn("text-body font-medium", visual.color)}>
@@ -540,11 +539,7 @@ function CodeBlock({ label, value }: { label: string; value: string }) {
           onClick={handleCopy}
           className="flex items-center gap-1 rounded-xs px-2 py-0.5 hover:bg-accent transition-colors"
         >
-          {copied ? (
-            <Check className="h-3 w-3 text-emerald-500" />
-          ) : (
-            <Copy className="h-3 w-3" />
-          )}
+          <CopyCheckIcon copied={copied} className="size-3" />
           {copied
             ? t(($) => $.webhook_payload.copied_short)
             : t(($) => $.webhook_payload.copy)}
@@ -628,7 +623,7 @@ function ReplayButton({
       <RotateCw
         className={cn(
           "h-3.5 w-3.5 mr-1",
-          replay.isPending && "animate-spin",
+          replay.isPending && "animate-spin motion-reduce:animate-none",
         )}
       />
       {replay.isPending

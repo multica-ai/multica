@@ -55,8 +55,11 @@ var typeGroups = map[string]string{
 	"quick_create_unconfirmed": "",
 	"autopilot_paused":         "",
 	"autopilot_quota_exceeded": "",
-	"children_done":            "",
-	"project_owner_joined":     "",
+	// The workspace used its monthly app calls (MUL-10047); owners and admins.
+	"app_tool_calls_quota_exceeded": "",
+	"children_done":                 "",
+	"blockers_done":                 "",
+	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
 	"app_action_requested":  "",
 	"app_action_reminder":   "",
@@ -91,14 +94,18 @@ func Group(notifType string) (group string, ok bool) {
 	return group, ok
 }
 
-// mutedByDefault are the groups a member hears nothing from until they turn
-// them on. Every other group defaults to "all". Preferences are stored sparse,
-// so a missing key means its group's default.
+// mutedByDefault are the groups/preferences a member hears nothing from until
+// they turn them on. Every other group defaults to "all". Preferences are
+// stored sparse, so a missing key means its group's default.
 //
 // Status changes are routine churn on most issues, so they start muted
-// (MUL-9449). An explicit "all" is how a member opts back in.
+// (MUL-9449). Intermediate agent/squad handoffs also start muted under the
+// turn-settlement model (MUL-10815): the settled final report, explicit
+// @mentions and unrecovered failures still arrive by default. An explicit
+// "all" is how a member opts back in.
 var mutedByDefault = map[string]bool{
 	GroupStatusChanges: true,
+	SquadHandoffsPref:  true,
 }
 
 // WithLegacyDefaults returns prefs with every group that is muted by default
@@ -115,6 +122,43 @@ func WithLegacyDefaults(prefs map[string]string) map[string]string {
 		result[k] = v
 	}
 	return result
+}
+
+// SquadHandoffsPref controls whether intermediate agent/squad handoff rows
+// (new_comment and delegated-recovery task_failed marked with
+// SquadHandoffDetail) are delivered live (MUL-10008, MUL-10815). Absent or
+// "muted" is the default quiet turn-settlement mode; explicit "all" opts in.
+const SquadHandoffsPref = "squad_handoffs"
+
+// SquadHandoffDetail is the details key, set to "true", that marks an
+// intermediate agent/squad turn comment or delegated-recovery failure. Details
+// values stay strings: clients parse them as a string map and reject the whole
+// Inbox list otherwise.
+const SquadHandoffDetail = "squad_handoff"
+
+// SquadResultDetail is the new_comment details key, set to "true", on the row
+// that delivers the final settled report of an agent/squad turn (MUL-10054,
+// MUL-10815). Only members in default/quiet mode (squad_handoffs != "all")
+// receive it; verbose opt-in members already received the comment live.
+const SquadResultDetail = "squad_result"
+
+// MutedSquadHandoff reports whether a member's parsed preferences drop this
+// intermediate handoff or settled-result row: an intermediate handoff row is
+// dropped unless the member opted into "all", and a settled result row is
+// dropped for members who already opted into "all".
+func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte) bool {
+	if (notifType != "new_comment" && notifType != "task_failed") || len(details) == 0 {
+		return false
+	}
+	var d map[string]any
+	if err := json.Unmarshal(details, &d); err != nil {
+		return false
+	}
+	muted := prefs[SquadHandoffsPref] != "all"
+	if notifType == "new_comment" && d[SquadResultDetail] == "true" {
+		return !muted
+	}
+	return muted && d[SquadHandoffDetail] == "true"
 }
 
 // Muted reports whether a member's parsed preferences mute notifType. nil

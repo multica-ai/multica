@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
 import { MessageSquarePlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { isImeComposing } from "@multica/core/utils";
@@ -17,7 +18,7 @@ import type { ContentEditorRef } from "../../editor/content-editor";
 type CapturedSelection = NonNullable<ReturnType<typeof captureCommentSelection>>;
 type SourceAnchor = { id: string; range: Range; root: HTMLElement };
 
-export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, editable = false, markerZIndex }: {
+export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, onRevealCollapsed, editable = false, markerZIndex }: {
   issueId?: string;
   draftKey: CommentDraftKey;
   sources: { id: string; name: string; revision?: number }[];
@@ -26,6 +27,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   /** Editable descriptions use their existing toolbar to call addSelection. */
   editable?: boolean;
   onOpen?: () => void;
+  /** Called before scrolling to an annotation inside a folded comment body. */
+  onRevealCollapsed?: (sourceCommentId: string) => void;
   /** Markers must stack above a floating host such as the chat window. */
   markerZIndex?: number;
 }) {
@@ -80,6 +83,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   sourcesRef.current = sources;
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
+  const onRevealCollapsedRef = useRef(onRevealCollapsed);
+  onRevealCollapsedRef.current = onRevealCollapsed;
   const onAddedRef = useRef(onAdded);
   onAddedRef.current = onAdded;
   const anchorKey = annotations.map((a) => a.id).join(",");
@@ -104,13 +109,37 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     const captured = captureCommentSelection(cardRef.current, window.getSelection(), editable);
     return captured && sourcesRef.current.some((source) => source.id === captured.sourceCommentId) ? captured : null;
   }, [enabled, editable]);
-  const capture = () => {
+  const capture = (target?: Element) => {
     const captured = readSelection();
-    if (captured) {
-      dismissedRef.current = true;
-      useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
-      setSelection(captured); setEditor(null); setError(false);
-    }
+    if (!captured) return;
+    // A drag through the last character can end on the padding around the source.
+    if (target && !captured.root.contains(target) && !target.contains(captured.root)) return;
+    dismissedRef.current = true;
+    useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
+    setSelection(captured); setEditor(null); setError(false);
+  };
+
+  // A native text selection can finish outside the card. Listen only for
+  // that gesture and let the card handle releases inside it as usual.
+  const selectionDrag = useRef<AbortController | null>(null);
+  useEffect(() => () => selectionDrag.current?.abort(), [card, draftKey, editable, enabled]);
+  const trackSelectionDrag = (event: React.PointerEvent) => {
+    if (editable || !enabled || event.button !== 0 || !(event.target instanceof Element) ||
+      event.target.closest("button, [contenteditable=true]")) return;
+    const source = event.target.closest("[data-comment-content]");
+    const { currentTarget, pointerId } = event;
+    if (!source || source.closest("[data-annotation-thread]") !== currentTarget) return;
+    selectionDrag.current?.abort();
+    const controller = new AbortController();
+    selectionDrag.current = controller;
+    const finish = (end: PointerEvent) => {
+      if (end.pointerId !== pointerId) return;
+      controller.abort();
+      selectionDrag.current = null;
+      if (end.type === "pointerup" && !end.composedPath().includes(currentTarget)) capture(source);
+    };
+    window.addEventListener("pointerup", finish, { capture: true, signal: controller.signal });
+    window.addEventListener("pointercancel", finish, { capture: true, signal: controller.signal });
   };
 
   // Reset local popup state when switching targets or disabling, without
@@ -259,15 +288,26 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     const root = cardRef.current && annotation && findAnnotationSource(cardRef.current, annotation.sourceCommentId);
     const range = root && annotation && annotationRange(root, annotation, editable);
     if (!root || !range || !annotation) return false;
-    if (scrollToSource) {
-      const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-      element?.scrollIntoView({ block: "center", behavior: "instant" });
+    const openTarget = () => {
+      if (scrollToSource) {
+        const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+        element?.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+      onOpenRef.current?.();
+      dismissedRef.current = false;
+      useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
+      pendingFocusId.current = id;
+      setSelection({ ...annotation, range, root }); setEditor({ annotation, existing: true }); setError(false);
+    };
+    // If the quote lives inside a folded long comment body, expand that body
+    // first so we never scroll into an overflow-hidden clipped region.
+    const collapsedBody = root.closest<HTMLElement>("[data-comment-body-collapsed]");
+    if (collapsedBody && onRevealCollapsedRef.current) {
+      onRevealCollapsedRef.current(annotation.sourceCommentId);
+      requestAnimationFrame(openTarget);
+      return true;
     }
-    onOpenRef.current?.();
-    dismissedRef.current = false;
-    useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
-    pendingFocusId.current = id;
-    setSelection({ ...annotation, range, root }); setEditor({ annotation, existing: true }); setError(false);
+    openTarget();
     return true;
   };
 
@@ -325,45 +365,49 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   }, [enabled, selection, editingId, highlightName]);
 
   const renderComposer = (controls?: AnnotationSendControls) => {
-    return enabled && selection ? <CommentSelectionBubble range={selection.range} source={selection.root} owner={draftKey} onPositioned={focusNote} keepVisibleWhenDetached={!!editing}>
-        <div className="bubble-menu max-w-[calc(100vw-16px)] focus-within:outline-1 focus-within:outline-ring">
-          {editing ? <AnnotationComposer key={`${draftKey}:${editing.id}`} issueId={issueId} owner={draftKey}
-            annotation={editing} existing={editingExisting}
-            number={annotations.findIndex((a) => a.id === editing.id) + 1}
-            editorRef={inputRef} controls={controls}
-            sourceMissing={!sources.some((source) => source.id === editing.sourceCommentId)}
-            sourceChanged={sources.some((source) => source.id === editing.sourceCommentId &&
-              source.revision !== undefined && editing.sourceRevision !== undefined && source.revision !== editing.sourceRevision)}
-            canSave={editingExisting || annotations.length < MAX_REPLY_ANNOTATIONS}
-            onChange={(note) => {
-              if (dismissedRef.current || submittingRef.current) return;
-              const nextAnnotation = { ...editing, note };
-              const store = useCommentDraftStore.getState();
-              if (note.trim()) store.setPendingAnnotation(draftKey, { annotation: nextAnnotation, existing: editingExisting });
-              else store.clearPendingAnnotation(draftKey);
-              if (mountedRef.current) {
-                setEditor({ annotation: nextAnnotation, existing: editingExisting });
-                setError(false);
-              }
-            }}
-            onSave={confirmNote} onBusyChange={(busy) => {
-              if (busy && editingRef.current?.id === editing.id) submittingRef.current = editing.id;
-              else if (!busy && submittingRef.current === editing.id) submittingRef.current = null;
-            }}
-            onRemove={editingExisting ? () => {
-              useCommentDraftStore.getState().removeAnnotation(draftKey, editing.id);
-              close(true);
-            } : undefined} /> : <Button ref={actionRef} variant="ghost" size="sm"
-              onMouseDown={(event) => event.preventDefault()} onClick={() => add(selection)}>
-              <MessageSquarePlus />{t(($) => editable ? $.reply.annotations.add_comment : $.reply.annotations.add)}
-            </Button>}
-        </div>
-        {error && <p role="alert" className="mt-1 max-w-72 rounded-lg bg-popover p-2 text-caption text-destructive shadow-[var(--menu-shadow)]">
-          {selection.quote.length > MAX_ANNOTATION_QUOTE_LENGTH
-            ? t(($) => $.reply.annotations.quote_limit, { count: MAX_ANNOTATION_QUOTE_LENGTH })
-            : t(($) => $.reply.annotations.count_limit, { count: MAX_REPLY_ANNOTATIONS })}
-        </p>}
-      </CommentSelectionBubble> : null;
+    return (
+      <AnimatePresence initial={false}>
+        {enabled && selection ? <CommentSelectionBubble key="selection-bubble" range={selection.range} source={selection.root} owner={draftKey} onPositioned={focusNote} keepVisibleWhenDetached={!!editing}>
+          <div className="bubble-menu max-w-[calc(100vw-16px)] focus-within:outline-1 focus-within:outline-ring">
+            {editing ? <AnnotationComposer key={`${draftKey}:${editing.id}`} issueId={issueId} owner={draftKey}
+              annotation={editing} existing={editingExisting}
+              number={annotations.findIndex((a) => a.id === editing.id) + 1}
+              editorRef={inputRef} controls={controls}
+              sourceMissing={!sources.some((source) => source.id === editing.sourceCommentId)}
+              sourceChanged={sources.some((source) => source.id === editing.sourceCommentId &&
+                source.revision !== undefined && editing.sourceRevision !== undefined && source.revision !== editing.sourceRevision)}
+              canSave={editingExisting || annotations.length < MAX_REPLY_ANNOTATIONS}
+              onChange={(note) => {
+                if (dismissedRef.current || submittingRef.current) return;
+                const nextAnnotation = { ...editing, note };
+                const store = useCommentDraftStore.getState();
+                if (note.trim()) store.setPendingAnnotation(draftKey, { annotation: nextAnnotation, existing: editingExisting });
+                else store.clearPendingAnnotation(draftKey);
+                if (mountedRef.current) {
+                  setEditor({ annotation: nextAnnotation, existing: editingExisting });
+                  setError(false);
+                }
+              }}
+              onSave={confirmNote} onBusyChange={(busy) => {
+                if (busy && editingRef.current?.id === editing.id) submittingRef.current = editing.id;
+                else if (!busy && submittingRef.current === editing.id) submittingRef.current = null;
+              }}
+              onRemove={editingExisting ? () => {
+                useCommentDraftStore.getState().removeAnnotation(draftKey, editing.id);
+                close(true);
+              } : undefined} /> : <Button ref={actionRef} variant="ghost" size="sm"
+                onMouseDown={(event) => event.preventDefault()} onClick={() => add(selection)}>
+                <MessageSquarePlus />{t(($) => draftKey.startsWith("new:") ? $.reply.annotations.add_comment : $.reply.annotations.add)}
+              </Button>}
+          </div>
+          {error && <p role="alert" className="mt-1 max-w-72 rounded-lg bg-popover p-2 text-caption text-destructive shadow-menu">
+            {selection.quote.length > MAX_ANNOTATION_QUOTE_LENGTH
+              ? t(($) => $.reply.annotations.quote_limit, { count: MAX_ANNOTATION_QUOTE_LENGTH })
+              : t(($) => $.reply.annotations.count_limit, { count: MAX_REPLY_ANNOTATIONS })}
+          </p>}
+        </CommentSelectionBubble> : null}
+      </AnimatePresence>
+    );
   };
 
   return {
@@ -374,9 +418,10 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     composer: editing ? { pending: editing, render: renderComposer } : undefined,
     captureProps: {
       "data-annotation-thread": draftKey,
+      onPointerDown: trackSelectionDrag,
       onPointerUp: (event: React.PointerEvent) => {
-        if (!editable && event.target instanceof Element && event.target.closest("[data-comment-content]") &&
-          !event.target.closest("button, [contenteditable=true]")) capture();
+        if (!editable && event.target instanceof Element &&
+          !event.target.closest("button, [contenteditable=true]")) capture(event.target);
       },
       onKeyUp: (event: React.KeyboardEvent) => {
         if (!editable && event.shiftKey && event.key.startsWith("Arrow")) capture();
@@ -390,17 +435,19 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     },
     popup: <>
       {(annotations.length > 0 || editing) && <style>{`::highlight(${highlightName}), ::highlight(${highlightName}-selection) { background: color-mix(in srgb, var(--brand) 20%, transparent); }`}</style>}
-      {enabled && anchors.map((anchor) => {
-        const index = annotations.findIndex((a) => a.id === anchor.id);
-        if (index < 0) return null;
-        return <CommentSelectionBubble key={anchor.id} range={anchor.range} source={anchor.root} owner={draftKey}
-          markerRanges={markerRanges.get(anchor.root)} markerZIndex={markerZIndex}>
-          <IconButton variant="brandSubtle" size="icon-sm" className="size-6 text-caption tabular-nums aria-expanded:ring-2 aria-expanded:ring-brand"
-            aria-expanded={editingId === anchor.id}
-            label={t(($) => $.reply.annotations.edit, { number: index + 1 })}
-            onClick={() => editAnnotation(anchor.id)}>{index + 1}</IconButton>
-        </CommentSelectionBubble>;
-      })}
+      <AnimatePresence initial={false}>
+        {enabled && anchors.map((anchor) => {
+          const index = annotations.findIndex((a) => a.id === anchor.id);
+          if (index < 0) return null;
+          return <CommentSelectionBubble key={anchor.id} range={anchor.range} source={anchor.root} owner={draftKey}
+            markerRanges={markerRanges.get(anchor.root)} markerZIndex={markerZIndex}>
+            <IconButton variant="brandSubtle" size="icon-sm" className="size-6 text-caption tabular-nums aria-expanded:ring-2 aria-expanded:ring-brand"
+              aria-expanded={editingId === anchor.id}
+              label={t(($) => $.reply.annotations.edit, { number: index + 1 })}
+              onClick={() => editAnnotation(anchor.id)}>{index + 1}</IconButton>
+          </CommentSelectionBubble>;
+        })}
+      </AnimatePresence>
       {!editing && renderComposer()}
     </>,
   };

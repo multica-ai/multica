@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -281,6 +282,9 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		"event_id", msg.EventID,
 		"outcome", string(res.Outcome),
 		"drop_reason", string(res.DropReason),
+		"installation_id", util.UUIDToString(res.InstallationID),
+		"chat_session_id", util.UUIDToString(res.ChatSessionID),
+		"route_revision", res.ChannelRouteRevision,
 	)
 
 	// Typing indicator on ingest, detached so the reaction HTTP call never
@@ -384,6 +388,16 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		default:
 			return Result{}, finalizeRelease, fmt.Errorf("resolve sender: %w", err)
 		}
+	}
+
+	// 4a. Instance access gate: enforce temporary account disables and
+	//     ACCESS_ALLOWED_EMAILS before invoke permission, /help, /issue,
+	//     session creation, media resolution, or task enqueue.
+	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(identity.UserID), ""); err != nil {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonAccessNotAllowed), finalizeMark, nil
+		}
+		return Result{}, finalizeRelease, fmt.Errorf("check user access: %w", err)
 	}
 
 	// 4b. Invoke permission (MUL-3963): the same verdict the web chat applies
@@ -900,6 +914,7 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		IssueCommandText:     issueCommandText,
 		Body:                 resolved.Text,
 		MediaRefs:            resolved.MediaRefs,
+		PersistBody:          resolveRemote && resolved.Text != msg.Text,
 	})
 	if bindErr == nil && bindRes.InitialTitle != "" && r.lifecycle != nil {
 		creatorID := identity.UserID

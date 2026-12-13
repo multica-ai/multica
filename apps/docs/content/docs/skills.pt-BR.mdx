@@ -1,0 +1,125 @@
+---
+title: Skills
+description: Empacote instruções recorrentes, etapas e material de referência em skills que vários agentes podem reutilizar.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { SkillDemo } from "@/components/demos/skill-demo";
+
+Uma skill é um conjunto reutilizável de métodos de trabalho em um espaço de trabalho. Seu arquivo principal é `SKILL.md`, opcionalmente acompanhado de scripts, templates e material de referência.
+
+Adicione uma skill a um [agente](/agents) e ele usará essas orientações ao executar trabalhos relacionados. O mesmo método não precisa mais ser copiado para as instruções de cada agente, e as atualizações são mantidas em um só lugar.
+
+## Skills e instruções do agente
+
+| | Instruções do agente | Skill |
+|---|---|---|
+| **Melhor para** | Responsabilidades duradouras, limites e requisitos de entrega deste agente | Etapas, materiais e ferramentas reutilizáveis para um tipo específico de trabalho |
+| **Escopo** | Pertence a um único agente e é fornecida em todas as execuções | Pode ser adicionada a vários agentes e ativada ou desativada individualmente |
+| **Exemplo** | "Apenas revise código de frontend, nunca o modifique diretamente" | Uma lista de verificação de acessibilidade e um template de relatório |
+
+## Criando ou importando uma skill
+
+Na página **Skills** do espaço de trabalho, escolha **Nova skill**. Quatro opções estão disponíveis:
+
+| Opção | Quando usar |
+|---|---|
+| **Criar manualmente** | Começar a escrever a partir de um `SKILL.md` em branco. |
+| **Importar localmente** | Escolher uma pasta que contenha `SKILL.md` ou um arquivo `.skill` / `.zip` neste computador. |
+| **Importar de URL** | Importar uma skill publicada no GitHub, ClawHub ou Skills.sh. |
+| **Copiar de um runtime** | Escanear skills em um computador conectado e copiar as selecionadas para o espaço de trabalho. |
+
+Copiar de um runtime cria um retrato dos arquivos naquele momento. Alterações posteriores nos arquivos locais não atualizam automaticamente a versão do espaço de trabalho; reimporte ou edite no Multica.
+
+O mesmo formato de arquivo compactado funciona pela CLI:
+
+```bash
+multica skill import --file ./review-helper.skill
+```
+
+Se já existir uma skill com o mesmo nome no espaço de trabalho, a importação pode parar, sobrescrever o conteúdo existente, salvar com um novo nome ou ignorar. Sobrescrever via importação é restrito ao criador da skill; um `admin` do espaço de trabalho que consegue editar a skill no app ainda não pode sobrescrevê-la por importação. Para trazer uma versão mais recente de uma skill que já está no espaço de trabalho, use [Atualizando uma skill importada](#updating-an-imported-skill).
+
+## Atualizando uma skill importada [#updating-an-imported-skill]
+
+Uma skill importada do GitHub, ClawHub ou Skills.sh mantém referência à sua origem. Para baixar a versão mais recente, use **Atualizar** na página da skill (ou **Atualizar da origem** no menu da linha na lista) ou use a CLI:
+
+```bash
+multica skill refresh <skill-id>
+```
+
+A skill é baixada novamente da origem e substituída no local:
+
+- **Preservado**: a identidade da skill, incluindo atribuições a agentes, etiquetas, criador e data de criação. Os agentes mantêm a skill sem precisar adicioná-la de novo.
+- **Substituído**: nome (se a origem a renomeou), descrição, `SKILL.md` e todos os arquivos de apoio. Edições locais na skill são sobrescritas.
+
+O criador da skill e os `owner` e `admin` do espaço de trabalho podem atualizar a partir da origem. Skills criadas manualmente, importadas de arquivo compactado ou copiadas de um runtime não possuem origem hospedada e não podem ser atualizadas assim; reimporte-as em vez disso.
+
+Para atualizar várias skills de uma vez, selecione-as na lista de skills e escolha **Atualizar** na barra de seleção. Cada skill selecionada com origem hospedada é baixada novamente da origem; skills sem origem são ignoradas.
+
+## Conteúdo da skill
+
+Toda skill contém um arquivo principal, `SKILL.md`. Deixe claro:
+
+- quando a skill se aplica;
+- o que verificar antes de começar;
+- as etapas a executar;
+- qual formato o resultado deve ter;
+- quando parar e consultar um membro.
+
+Você também pode adicionar arquivos de apoio, por exemplo:
+
+```text
+SKILL.md
+references/api-conventions.md
+templates/review-report.md
+scripts/check.sh
+```
+
+`SKILL.md` é um caminho reservado; um arquivo de apoio não pode usar esse nome. Os arquivos de apoio são entregues ao agente junto com o arquivo principal.
+
+Ao criar ou editar uma skill, cada arquivo, incluindo `SKILL.md`, pode ter no máximo 1 MiB de texto UTF-8. Uma skill pode conter até 512 arquivos de apoio totalizando no máximo 8 MiB; `SKILL.md` tem limite separado e não entra nessa soma. Um salvamento que exceda o limite é rejeitado e mantém a versão existente. Divida arquivos grandes ou reduza o tamanho antes de salvar.
+
+## Anexando a um agente
+
+Depois de criar ou importar uma skill, você ainda precisa adicioná-la a agentes específicos: escolha **Adicionar a um agente** na página da skill ou abra a aba **Skills** do agente e clique em **Adicionar skill**. O agente decide quando carregar uma skill com base na descrição dela.
+
+<SkillDemo />
+
+- Um agente pode usar várias skills;
+- uma skill pode atender a vários agentes;
+- quando uma skill não for necessária no momento, desative o vínculo em vez de excluir a skill;
+- edições passam a valer nas execuções seguintes e não alteram execuções já em andamento.
+
+Apenas membros com permissão para modificar o agente podem adicionar, remover ou desativar suas skills.
+
+## Skills do espaço de trabalho e skills do repositório
+
+Skills do espaço de trabalho ficam armazenadas no Multica — ideais para skills que a equipe mantém em conjunto e adiciona a diferentes agentes.
+
+Algumas ferramentas de código com IA também leem skills de nível de projeto diretamente do repositório de código, como `.claude/skills/` ou `.agents/skills/`. Esses arquivos continuam sendo gerenciados pelo repositório; o Multica não os registra automaticamente como skills do espaço de trabalho. O suporte depende da ferramenta utilizada — consulte [Comparação de ferramentas de código com IA](/providers).
+
+A aba **Skills** do agente pode exibir skills locais do runtime instaladas em um computador conectado. No Multica, a desativação por agente está disponível para Claude Code e Codex e exige permissão para modificar o agente.
+
+No Oh-My-Pi, a lista herdada e as cópias do runtime seguem o perfil selecionado e os filtros efetivos de skills do comando do runtime. A descoberta é executada em um diretório vazio e cobre a configuração de nível de usuário; configurações de projeto e skills explicitamente atribuídas no Multica ficam separadas. Se o OMP não conseguir retornar sua lista de skills, a atualização relata um erro.
+
+### Verificar entrega de skills e chamadas de ferramentas [#skill-execution]
+
+No registro de execução da tarefa, abra a execução e selecione o ícone **Contexto recebido**. O recibo lista as skills do espaço de trabalho usadas naquela execução. Uma skill marcada como **Não verificada** com um caminho de arquivo significa que o Multica gravou o pacote completo da skill naquele local. Ainda não está verificado se o runtime leu ou executou a skill. **Não entregue** significa que a entrega falhou.
+
+As linhas de ferramentas mostram as chamadas relatadas pelo runtime. Se o OpenCode executar um script de skill diretamente, o registro pode mostrar apenas o comando de shell. Verifique a saída da ferramenta para ver o que foi executado.
+
+## Permissões de edição
+
+Qualquer membro do espaço de trabalho pode criar ou importar uma skill. O criador e os `owner` e `admin` do espaço de trabalho podem modificá-la ou excluí-la; outros membros podem visualizá-la e usá-la, mas não sobrescrever seu conteúdo.
+
+A exclusão é permanente e remove a skill de todos os agentes ao mesmo tempo.
+
+<Callout type="warning">
+Skills importadas de fontes externas podem conter scripts, comandos ou instruções inseguras. O Multica não revisa, assina nem executa essas skills em sandbox para você. O conteúdo importado é entregue aos agentes como está, portanto a origem precisa ser confiável.
+</Callout>
+
+## Próximos passos
+
+- [Squads](/squads) — deixe um líder escolher o membro certo para o trabalho.
+- [Daemon e runtimes](/daemon-runtimes) — como as skills chegam ao ambiente real de execução.
+- [Comparação de ferramentas de código com IA](/providers) — como diferentes ferramentas oferecem suporte a skills.

@@ -18,9 +18,10 @@ import (
 
 // RepoContextForEnv describes a workspace repo available for checkout.
 type RepoContextForEnv struct {
-	URL         string // remote URL
-	Description string // optional repo description
-	Ref         string // optional default checkout ref for this task
+	URL         string   // remote URL
+	Description string   // optional repo description
+	Ref         string   // optional default checkout ref for this task
+	SparsePaths []string // optional default cone-mode sparse-checkout directories
 }
 
 // ProjectResourceForEnv describes a single resource attached to the issue's
@@ -136,6 +137,7 @@ type PrepareParams struct {
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
 	IssueID          string
+	CommentThreadID  string // root thread ID (or wakeup ID) scoping this task's execution lane (MUL-11008); empty for assignment-level tasks
 	TriggerCommentID string // comment that triggered this task (empty for on_assign)
 	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
@@ -170,6 +172,7 @@ type TaskContextForEnv struct {
 	ProjectArchived               bool                    // project is archived; rendered as a note in the Project Context section
 	ProjectResources              []ProjectResourceForEnv // resources attached to the project
 	ChatSessionID                 string                  // non-empty for chat tasks
+	DocID                         string                  // non-empty for doc discussion tasks (MUL-9933)
 	// ChatChannelType is the IM platform behind a chat session ("slack",
 	// "feishu", "wecom"); empty for a web/mobile chat. It names the surface in
 	// the brief's copy; what that surface can DELIVER is the separate field
@@ -195,9 +198,10 @@ type TaskContextForEnv struct {
 	// TestBriefByteIdenticalAcrossRunsForEveryKind is what keeps this field out
 	// of the brief.
 	ChatChannelDeliversFiles bool
-	// DocsEnabled is the server's docs_v1 flag from the claim. The brief lists
-	// `multica doc` and mention://doc only when it is true, so agents are not
-	// sent to an API that answers 403 docs_disabled.
+	// DocsEnabled is whether the server serves Docs, from the claim. Current
+	// servers always say true; older ones gated Docs behind a flag. The brief
+	// lists `multica doc` and mention://doc only when it is true, so agents are
+	// not sent to an API that answers 403 docs_disabled.
 	DocsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
@@ -232,6 +236,10 @@ type TaskContextForEnv struct {
 	// statuses and commands are the issue's real contract (MUL-8145). Servers
 	// that send no workflow leave it false and the brief unchanged.
 	HasProjectWorkflow bool
+	// ProjectWorkflowStatusMap is true when that block is a status map
+	// rather than per-step commands (MUL-9913): the brief then states the
+	// rules for choosing from the map. Only meaningful with HasProjectWorkflow.
+	ProjectWorkflowStatusMap bool
 	// ConnectedApps lists per-run external app capabilities mounted through
 	// MCP overlays. Rendered briefly so the agent can map app names such as
 	// Notion to the actual MCP server name (`composio`).
@@ -655,16 +663,19 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// follow-up can be claimed the instant the prior task completes — before
 	// the prior handler writes .gc_meta.json — so reuse eligibility must be
 	// provable from an artifact that exists the moment the env is created. Only
-	// managed (non-local_directory) issue and chat envs get this marker; that is
-	// exactly the set with a durable conversation scope. Non-fatal: a write failure
+	// managed (non-local_directory) issue, chat and doc discussion envs get this
+	// marker; that is exactly the set with a durable conversation scope. Non-fatal: a write failure
 	// only costs the next follow-up its session reuse (it falls back to a fresh
 	// session), which must never block dispatching this task.
-	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "") {
+	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
 		if err := WriteManagedEnvProvenance(envRoot, ManagedEnvProvenance{
-			WorkspaceID:   params.WorkspaceID,
-			IssueID:       params.Task.IssueID,
-			ChatSessionID: params.Task.ChatSessionID,
-			AgentID:       params.Task.AgentID,
+			WorkspaceID:     params.WorkspaceID,
+			IssueID:         params.Task.IssueID,
+			CommentThreadID: params.Task.CommentThreadID,
+			ThreadScoped:    params.Task.IssueID != "",
+			ChatSessionID:   params.Task.ChatSessionID,
+			DocID:           params.Task.DocID,
+			AgentID:         params.Task.AgentID,
 		}); err != nil && logger != nil {
 			logger.Warn("execenv: write managed env provenance failed (non-fatal); a follow-up may start a fresh session", "error", err)
 		}
@@ -796,6 +807,7 @@ type ReuseParams struct {
 	// too — a marker removed while the daemon runs is restored before a reused
 	// task spawns, not only on the fresh-Prepare path.
 	WorkspacesRoot string
+	WorkspaceID    string
 	WorkDir        string
 	Provider       string
 	CodexVersion   string // only used when Provider == "codex"
@@ -898,6 +910,30 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		if err := os.Chmod(env.MulticaConfigRoot, 0o700); err != nil {
 			logger.Warn("execenv: restrict task-local Multica config directory failed; forcing fresh prepare", "error", err)
 			return nil
+		}
+		// Refresh managed-env provenance on reuse so a pre-upgrade env is
+		// immediately pinned to the lane that claimed it (MUL-11008), preventing
+		// another thread or assignment lane from reusing the same directory.
+		if !params.LocalDirectory && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
+			wsID := params.WorkspaceID
+			if wsID == "" {
+				if existing, err := ReadManagedEnvProvenance(env.RootDir); err == nil && existing != nil {
+					wsID = existing.WorkspaceID
+				}
+			}
+			if wsID != "" {
+				if err := WriteManagedEnvProvenance(env.RootDir, ManagedEnvProvenance{
+					WorkspaceID:     wsID,
+					IssueID:         params.Task.IssueID,
+					CommentThreadID: params.Task.CommentThreadID,
+					ThreadScoped:    params.Task.IssueID != "",
+					ChatSessionID:   params.Task.ChatSessionID,
+					DocID:           params.Task.DocID,
+					AgentID:         params.Task.AgentID,
+				}); err != nil && logger != nil {
+					logger.Warn("execenv: refresh managed env provenance on reuse failed (non-fatal)", "error", err)
+				}
+			}
 		}
 	}
 
@@ -1169,6 +1205,9 @@ const (
 	GCKindChat         GCMetaKind = "chat"
 	GCKindAutopilotRun GCMetaKind = "autopilot_run"
 	GCKindQuickCreate  GCMetaKind = "quick_create"
+	// GCKindDoc is a doc discussion run's env, reused by the agent's next run
+	// on the same doc (MUL-9933).
+	GCKindDoc GCMetaKind = "doc"
 )
 
 // GCMeta is persisted to .gc_meta.json inside the env root so the GC loop
@@ -1186,6 +1225,7 @@ type GCMeta struct {
 	IssueID        string     `json:"issue_id,omitempty"`
 	ChatSessionID  string     `json:"chat_session_id,omitempty"`
 	AutopilotRunID string     `json:"autopilot_run_id,omitempty"`
+	DocID          string     `json:"doc_id,omitempty"`
 	TaskID         string     `json:"task_id,omitempty"`
 	WorkspaceID    string     `json:"workspace_id"`
 	CompletedAt    time.Time  `json:"completed_at"`
@@ -1263,11 +1303,14 @@ const ManagedEnvProvenanceManagedBy = "multica-daemon-managed-env"
 // chat envs, so its presence is itself the "safe to reuse, not a user
 // local_directory" assertion; see shouldReusePriorWorkdir.
 type ManagedEnvProvenance struct {
-	ManagedBy     string `json:"managed_by"`
-	WorkspaceID   string `json:"workspace_id"`
-	IssueID       string `json:"issue_id,omitempty"`
-	ChatSessionID string `json:"chat_session_id,omitempty"`
-	AgentID       string `json:"agent_id"`
+	ManagedBy       string `json:"managed_by"`
+	WorkspaceID     string `json:"workspace_id"`
+	IssueID         string `json:"issue_id,omitempty"`
+	CommentThreadID string `json:"comment_thread_id,omitempty"`
+	ThreadScoped    bool   `json:"thread_scoped,omitempty"`
+	ChatSessionID   string `json:"chat_session_id,omitempty"`
+	DocID           string `json:"doc_id,omitempty"`
+	AgentID         string `json:"agent_id"`
 }
 
 // WriteManagedEnvProvenance persists the reuse-eligibility marker at the env

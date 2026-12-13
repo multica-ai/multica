@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
@@ -261,7 +262,9 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 			}
 		}
 
-		if descriptionChanged {
+		if liveEditors, live := payload["description_live_editors"].([]handler.DocContributor); descriptionChanged && live {
+			recordLiveDescriptionActivities(ctx, bus, queries, e, issue, liveEditors)
+		} else if descriptionChanged {
 			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
 				ID:          dbid.NewV7(),
 				WorkspaceID: parseUUID(issue.WorkspaceID),
@@ -276,6 +279,145 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 					"issue_id", issue.ID, "error", err)
 			} else {
 				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		if projectChanged, _ := payload["project_changed"].(bool); projectChanged {
+			prevProjectID := derefPayloadString(payload["prev_project_id"])
+			newProjectID := ""
+			if issue.ProjectID != nil {
+				newProjectID = *issue.ProjectID
+			}
+			detailsMap := map[string]string{}
+			if prevProjectID != "" {
+				detailsMap["from_id"] = prevProjectID
+				if name, ok := lookupProjectName(ctx, queries, issue.WorkspaceID, prevProjectID); ok {
+					detailsMap["from_name"] = name
+				}
+			}
+			if newProjectID != "" {
+				detailsMap["to_id"] = newProjectID
+				if name, ok := lookupProjectName(ctx, queries, issue.WorkspaceID, newProjectID); ok {
+					detailsMap["to_name"] = name
+				}
+			}
+			details, _ := json.Marshal(detailsMap)
+			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+				ID:          dbid.NewV7(),
+				WorkspaceID: parseUUID(issue.WorkspaceID),
+				IssueID:     parseUUID(issue.ID),
+				ActorType:   util.StrToText(e.ActorType),
+				ActorID:     optionalUUID(e.ActorID),
+				Action:      "project_changed",
+				Details:     details,
+			})
+			if err != nil {
+				slog.Error("activity: failed to record project change",
+					"issue_id", issue.ID, "error", err)
+			} else {
+				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		if parentChanged, _ := payload["parent_changed"].(bool); parentChanged {
+			prevParentID := derefPayloadString(payload["prev_parent_issue_id"])
+			newParentID := ""
+			if issue.ParentIssueID != nil {
+				newParentID = *issue.ParentIssueID
+			}
+			detailsMap := map[string]string{}
+			if prevParentID != "" {
+				detailsMap["from_id"] = prevParentID
+				if identifier, ok := lookupIssueIdentifier(ctx, queries, issue.WorkspaceID, prevParentID); ok {
+					detailsMap["from_identifier"] = identifier
+				}
+			}
+			if newParentID != "" {
+				detailsMap["to_id"] = newParentID
+				if identifier, ok := lookupIssueIdentifier(ctx, queries, issue.WorkspaceID, newParentID); ok {
+					detailsMap["to_identifier"] = identifier
+				}
+			}
+			details, _ := json.Marshal(detailsMap)
+			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+				ID:          dbid.NewV7(),
+				WorkspaceID: parseUUID(issue.WorkspaceID),
+				IssueID:     parseUUID(issue.ID),
+				ActorType:   util.StrToText(e.ActorType),
+				ActorID:     optionalUUID(e.ActorID),
+				Action:      "parent_changed",
+				Details:     details,
+			})
+			if err != nil {
+				slog.Error("activity: failed to record parent change",
+					"issue_id", issue.ID, "error", err)
+			} else {
+				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		if stageChanged, _ := payload["stage_changed"].(bool); stageChanged {
+			prevStage := ""
+			if v, ok := payload["prev_stage"].(*int32); ok && v != nil {
+				prevStage = strconv.Itoa(int(*v))
+			}
+			newStage := ""
+			if issue.Stage != nil {
+				newStage = strconv.Itoa(int(*issue.Stage))
+			}
+			details, _ := json.Marshal(map[string]string{
+				"from": prevStage,
+				"to":   newStage,
+			})
+			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+				ID:          dbid.NewV7(),
+				WorkspaceID: parseUUID(issue.WorkspaceID),
+				IssueID:     parseUUID(issue.ID),
+				ActorType:   util.StrToText(e.ActorType),
+				ActorID:     optionalUUID(e.ActorID),
+				Action:      "stage_changed",
+				Details:     details,
+			})
+			if err != nil {
+				slog.Error("activity: failed to record stage change",
+					"issue_id", issue.ID, "error", err)
+			} else {
+				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		for _, blockerAction := range []struct {
+			key    string
+			action string
+		}{
+			{key: "blockers_added", action: "blocker_added"},
+			{key: "blockers_removed", action: "blocker_removed"},
+		} {
+			ids, _ := payload[blockerAction.key].([]string)
+			for _, blockerID := range ids {
+				if blockerID == "" {
+					continue
+				}
+				detailsMap := map[string]string{"blocker_id": blockerID}
+				if identifier, ok := lookupIssueIdentifier(ctx, queries, issue.WorkspaceID, blockerID); ok {
+					detailsMap["blocker_identifier"] = identifier
+				}
+				details, _ := json.Marshal(detailsMap)
+				activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+					ID:          dbid.NewV7(),
+					WorkspaceID: parseUUID(issue.WorkspaceID),
+					IssueID:     parseUUID(issue.ID),
+					ActorType:   util.StrToText(e.ActorType),
+					ActorID:     optionalUUID(e.ActorID),
+					Action:      blockerAction.action,
+					Details:     details,
+				})
+				if err != nil {
+					slog.Error("activity: failed to record blocker change",
+						"issue_id", issue.ID, "action", blockerAction.action, "error", err)
+				} else {
+					publishActivityEvent(bus, e, activity)
+				}
 			}
 		}
 	})
@@ -331,6 +473,42 @@ func handleTaskActivity(ctx context.Context, bus *events.Bus, queries *db.Querie
 
 // publishActivityEvent sends an activity:created event for WS broadcasting.
 // Payload matches frontend ActivityCreatedPayload: { issue_id, entry: TimelineEntry }
+// recordLiveDescriptionActivities records a live editing session as one
+// description_updated entry per editor rather than one per autosave: an editor
+// who already has a live entry from the last half hour gets no new one.
+func recordLiveDescriptionActivities(ctx context.Context, bus *events.Bus, queries *db.Queries, e events.Event, issue handler.IssueResponse, editors []handler.DocContributor) {
+	for _, editor := range editors {
+		recent, err := queries.HasRecentLiveDescriptionActivity(ctx, db.HasRecentLiveDescriptionActivityParams{
+			IssueID:   parseUUID(issue.ID),
+			ActorType: util.StrToText(editor.Type),
+			ActorID:   parseUUID(editor.ID),
+		})
+		if err != nil {
+			slog.Error("activity: failed to check live description activity",
+				"issue_id", issue.ID, "error", err)
+			continue
+		}
+		if recent {
+			continue
+		}
+		activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+			ID:          dbid.NewV7(),
+			WorkspaceID: parseUUID(issue.WorkspaceID),
+			IssueID:     parseUUID(issue.ID),
+			ActorType:   util.StrToText(editor.Type),
+			ActorID:     parseUUID(editor.ID),
+			Action:      "description_updated",
+			Details:     []byte(`{"live":"true"}`),
+		})
+		if err != nil {
+			slog.Error("activity: failed to record live description change",
+				"issue_id", issue.ID, "error", err)
+			continue
+		}
+		publishActivityEvent(bus, e, activity)
+	}
+}
+
 func publishActivityEvent(bus *events.Bus, original events.Event, activity db.ActivityLog) {
 	actorType := ""
 	if activity.ActorType.Valid {
@@ -449,4 +627,15 @@ func lookupIssueIdentifier(ctx context.Context, queries *db.Queries, workspaceID
 		return "", false
 	}
 	return service.IssueIdentifier(ws.IssuePrefix, row.Number), true
+}
+
+func lookupProjectName(ctx context.Context, queries *db.Queries, workspaceID, projectID string) (string, bool) {
+	row, err := queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          parseUUID(projectID),
+		WorkspaceID: parseUUID(workspaceID),
+	})
+	if err != nil {
+		return "", false
+	}
+	return row.Title, true
 }

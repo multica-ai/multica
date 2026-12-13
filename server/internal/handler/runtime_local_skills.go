@@ -576,7 +576,7 @@ func (h *Handler) requireRuntimeLocalSkillAccess(w http.ResponseWriter, r *http.
 		return runtimeIDAndWorkspace{}, false
 	}
 
-	if rt.ownerID != "" && rt.ownerID == uuidToString(member.UserID) {
+	if rt.ownerID != "" && rt.ownerID == uuidToString(member.UserID) && h.requestIsUser(r, member.UserID) {
 		return rt, true
 	}
 

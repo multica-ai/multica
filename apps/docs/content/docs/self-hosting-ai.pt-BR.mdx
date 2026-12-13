@@ -1,0 +1,83 @@
+---
+title: Configuração de auto-hospedagem para agentes de IA
+description: Comandos exatos que um agente de IA pode executar para implantar o Multica localmente e conectar a CLI.
+---
+
+Este documento foi elaborado para ser executado por agentes de IA. Siga exatamente estas etapas para implantar uma instância local do Multica e conectar-se a ela.
+
+## Pré-requisitos
+
+- Docker e Docker Compose instalados
+- Homebrew instalado (para a CLI)
+- Pelo menos uma CLI de agente de IA no PATH: `claude` ou `codex`
+
+## Instalação
+
+```bash
+# Instalar a CLI + provisionar o servidor auto-hospedado
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+
+# Configurar a CLI para localhost, autenticar e iniciar o daemon
+multica setup self-host
+```
+
+Aguarde a saída do servidor `✓ Multica server is running and CLI is ready!` antes de executar `multica setup self-host`.
+
+**Resultado esperado:**
+- Frontend em http://localhost:3000
+- Backend em http://localhost:8080
+- CLI `multica` instalada e configurada para localhost
+
+## Alternativa: configuração manual
+
+```bash
+git clone https://github.com/multica-ai/multica.git
+cd multica
+make selfhost
+brew install multica-ai/tap/multica
+multica setup self-host
+```
+
+O comando `multica setup self-host` fará o seguinte:
+1. Configurar a CLI para conectar-se a `localhost:8080` / `localhost:3000`
+2. Abrir o navegador para login — use o código enviado por e-mail ou o código gerado nos logs do backend quando o Resend não estiver configurado
+3. Descobrir espaços de trabalho automaticamente
+4. Iniciar o daemon em segundo plano
+
+## Verificação
+
+```bash
+multica daemon status
+```
+
+Deve exibir `running` com os agentes detectados.
+
+## Parando os serviços
+
+```bash
+# Parar o daemon
+multica daemon stop
+
+# Parar todos os serviços Docker
+cd multica
+make selfhost-stop
+```
+
+## Portas personalizadas
+
+Se as portas padrão (`8080`/`3000`) já estiverem em uso:
+
+1. Edite `.env` e altere `PORT` e `FRONTEND_PORT`. Essas são portas do host; os contêineres continuam escutando em `8080`/`3000` internamente, então nenhum rebuild é necessário.
+2. Execute `make selfhost`
+3. Execute `multica setup self-host --port <PORT> --frontend-port <FRONTEND_PORT>`
+
+Edite o arquivo em vez de depender de variáveis de ambiente: o `make` usa `include` no `.env`, portanto um valor no arquivo tem precedência sobre a mesma variável definida no seu shell (`PORT=9100 make selfhost` é ignorado quando `.env` define `PORT`). Uma atribuição na linha de comando do `make` tem efeito (`make selfhost PORT=9100`), e ao invocar o Docker Compose diretamente acontece o inverso — nele, o ambiente tem precedência sobre `.env`.
+
+`BACKEND_PORT` é um alias opcional que sobrescreve `PORT` para o backend; `API_PORT` e `SERVER_PORT` seguem nessa ordem. Seja qual for o caminho usado, a saída de inicialização é lida do Docker Compose, portanto o endereço exibido é aquele em que a stack foi de fato publicada.
+
+## Solução de problemas
+
+- **Backend não está pronto:** `docker compose -f docker-compose.selfhost.yml logs backend`
+- **Frontend não está pronto:** `docker compose -f docker-compose.selfhost.yml logs frontend`
+- **Problemas no daemon:** `multica daemon logs`
+- **Verificações de integridade:** `curl http://localhost:8080/health` para liveness e `curl http://localhost:8080/readyz` para readiness com verificação de dependências
