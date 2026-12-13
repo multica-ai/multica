@@ -159,7 +159,7 @@
   "inspector": {
     "section_profile": "Perfil",
     "section_execution": "Execução",
-    "qoder_execution_note": "Modelo, ferramentas e skills são definidos no agente no Qoder Cloud Agents.",
+    "qoder_execution_note": "Ferramentas e skills são definidos no agente no Qoder Cloud Agents. Modelo, esforço de raciocínio e janela de contexto definidos aqui se aplicam apenas às sessões deste agente do Multica; deixe-os vazios para seguir o agente Qoder.",
     "section_access": "Acesso",
     "section_properties": "Propriedades",
     "prop_runtime": "Runtime",

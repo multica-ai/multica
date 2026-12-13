@@ -36,7 +36,7 @@ import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue
 import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
-import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
+import { parseQoderConnection, parseQoderCatalog, parseQoderModels, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
 import type {
   Issue,
@@ -2689,6 +2689,9 @@ export class ApiClient {
   }
   async listQoderAgents(wsId: string) {
     return parseQoderCatalog(await this.fetch(`/api/workspaces/${wsId}/qoder/agents`));
+  }
+  async listQoderModels(wsId: string) {
+    return parseQoderModels(await this.fetch(`/api/workspaces/${wsId}/qoder/models`));
   }
   async stopQoderConnection(wsId: string) {
     return parseQoderConnection(await this.fetch(`/api/workspaces/${wsId}/qoder/stop`, { method: "POST" }));

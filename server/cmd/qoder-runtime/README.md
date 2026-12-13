@@ -64,7 +64,7 @@ an existing Multica agent:
 multica agent update <agent-id> --runtime-id <runtime-id>
 ```
 
-Configure the model, tools and skills on the Qoder Agent. GitHub resources require
+Configure tools and skills on the Qoder Agent. A Multica agent may override the model, reasoning effort and context window per Session; those overrides never change the shared Qoder Agent. GitHub resources require
 an explicit `authorization_token` when creating a Qoder session, including public
 repositories. Configure repository-scoped token files in the bridge JSON:
 
@@ -210,8 +210,13 @@ After a restart, delivery that still needs the task credential fails with a
 notice to inspect comments and activity before retrying. Fully delivered turns
 can still finish reporting completion after a restart.
 
-Multica custom skills and execution overrides are rejected; built-in Multica
-CLI skills are omitted because their local tools are unavailable. Qoder sessions
+Multica custom skills, custom environment variables, custom arguments, MCP
+configuration and service tiers are rejected; built-in Multica CLI skills are
+omitted because their local tools are unavailable. Model, reasoning effort and
+context-window selections are supported as Session-level overrides: the bridge
+patches the Session after it is created and before it sends the user message,
+and re-patches a reused Session only when the selection changed. Leaving them
+empty follows the Qoder Agent defaults and sends no patch. Qoder sessions
 keep any artifacts they produce; textual result and PR/MR links are returned in
 the final summary, without parsing them into structured Multica branch fields.
 
@@ -298,14 +303,19 @@ In the Multica agent creation form, select the agent in Qoder Cloud Agents under
 For existing agents, use the runtime configuration tab. The association is stored
 in `agent.runtime_config.qoder_agent_id` and copied into each run journal before
 session creation. Several Multica agents can share a runtime with different agents
-in Qoder Cloud Agents. Configure models, tools and skills in Qoder; the Multica page links
-existing agents in Qoder Cloud Agents rather than creating or editing those remote resources.
+in Qoder Cloud Agents. Configure tools and skills on the Qoder Agent; the Multica
+agent may additionally choose a model, reasoning effort and context window that
+apply only to its own Sessions. The Multica page links existing agents in Qoder
+Cloud Agents rather than creating or editing those remote resources.
 
 The API exposes `POST /api/workspaces/{id}/qoder/environments` (admin-only,
 `{"qoder_token":"..."}`, blank reuses the saved PAT), and
-`GET /api/workspaces/{id}/qoder/agents` (workspace members, saved PAT).
-Only IDs and names are returned; provider configuration and credentials stay
-server-side. Listing follows pagination and excludes archived resources.
+`GET /api/workspaces/{id}/qoder/agents` (workspace members, saved PAT), and
+`GET /api/workspaces/{id}/qoder/models` (workspace members, saved PAT; cached
+for 60 seconds). Only IDs, names and the fields needed by the model/effort/
+context pickers are returned; provider configuration, pricing metadata and
+credentials stay server-side. Listing follows pagination and excludes archived
+resources.
 
 When upgrading an earlier PoC configuration, stop idle bridges first, copy the
 old fixed Agent ID to every associated Multica agent's runtime configuration,

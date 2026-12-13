@@ -223,11 +223,17 @@ credential plaintext is returned. Blank secrets retain saved values; an empty
 Managed runtimes store a Qoder personal access token (PAT) and the selected environment. Entering a PAT loads
 available environments automatically; a single environment is selected by default.
 `POST .../qoder/environments` lists environments using an entered or saved PAT
-(admin-only). `GET .../qoder/agents` lists names and IDs using the saved PAT for
-workspace members. Lists exclude archived resources. Each Multica agent stores its
+(admin-only). `GET .../qoder/agents` lists names and IDs and `GET .../qoder/models`
+lists the model/effort/context catalog, both using the saved PAT for workspace
+members. Lists exclude archived resources. Each Multica agent stores its
 own `runtime_config.qoder_agent_id`; each run uses that association and the
 shared runtime's environment. An optional `runtime_config.repository`
 (`{"url": "https://github.com/owner/repo", "ref": "main"}`) is mounted when the
 issue's project binds no repository; the workspace's only repository is the last
-fallback when the connection holds its credential. Qoder Cloud Agents model/tool/skill
-management remains in Qoder.
+fallback when the connection holds its credential. Tool and skill management remains
+in Qoder. A Multica agent may also pick a model, reasoning effort and context window;
+these are applied as Session-level patches after session creation and before the
+message is sent, so the shared Qoder Agent is never modified. Empty values follow
+the Qoder Agent defaults and send no patch. Reused sessions are patched again only
+when the selection changed; a session that carried an override and is now meant to
+use the defaults is replaced with a fresh session.

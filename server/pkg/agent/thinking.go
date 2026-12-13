@@ -1076,6 +1076,10 @@ var thinkingDynamicCatalogProviders = map[string]bool{
 	// native effort command applies the override to fresh and loaded sessions.
 	"kiro":  true,
 	"zcode": true,
+	// qoder_cloud's model catalog is served by Qoder, not discovered on the
+	// daemon. The server accepts a well-formed token here; create/update also
+	// validates it against the live per-model `efforts` list before saving.
+	"qoder_cloud": true,
 }
 
 // acpCatalogThinkingProviders are the ACP runtimes that discover their effort

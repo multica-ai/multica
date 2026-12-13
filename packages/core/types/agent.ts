@@ -835,6 +835,8 @@ export type AgentPermissionScope = "private" | "workspace" | "members";
  */
 export interface StoredAgentDraft {
   qoder_agent_id?: string;
+  /** Session-level Qoder context-window override; null follows the Qoder Agent. */
+  qoder_context_window?: number | null;
   name: string;
   description: string;
   instructions: string;
