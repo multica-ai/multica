@@ -27,6 +27,12 @@ const (
 	// Gated so only daemons+servers that both support it route claim over WS;
 	// everyone else keeps using the HTTP claim endpoint.
 	DaemonCapabilityRPCV1 = "rpc-v1"
+	// DaemonCapabilityTaskTerminalHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonTaskTerminal when it
+	// moves a task to a terminal state. Only then may a daemon on that
+	// connection poll task status at its long safety-net interval; against an
+	// older server it keeps the short cancellation poll.
+	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -103,6 +109,13 @@ const (
 	// CLI has `doc comment add`. An older daemon would treat such a task as an
 	// issue run with no issue, so the claim fails it before launch instead.
 	DaemonCapabilityDocCommentV1 = "doc-comment-v1"
+	// DaemonCapabilityThreadConcurrencyV1 advertises that the daemon isolates
+	// per-thread sessions, workdirs, and local worktrees on the same issue, and
+	// renders concurrent sibling runs into its per-turn prompt (MUL-11008).
+	// Without it the server keeps legacy per-(issue, agent) claim serialization
+	// and issue-wide session resume so older daemons never collide on shared
+	// Codex/Hermes stores or workdirs during a rolling upgrade.
+	DaemonCapabilityThreadConcurrencyV1 = "thread-concurrency-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"

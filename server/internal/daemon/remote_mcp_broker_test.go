@@ -190,6 +190,28 @@ func TestRemoteMCPProviderMatrixAndConfigMerge(t *testing.T) {
 	}
 }
 
+// An OpenCode agent may keep its own servers in the provider-native `mcp`
+// container. Adding plugin-hook or integration servers must not drop them.
+func TestMergeTaskRemoteMCPConfigKeepsOtherTopLevelKeys(t *testing.T) {
+	merged, err := mergeTaskRemoteMCPConfig(
+		json.RawMessage(`{"mcp":{"private":{"type":"local","command":["private-server"]}}}`),
+		json.RawMessage(`{"mcpServers":{"plugin":{"type":"http","url":"http://127.0.0.1/mcp"}}}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		MCP        map[string]json.RawMessage `json:"mcp"`
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(merged, &document); err != nil {
+		t.Fatal(err)
+	}
+	if document.MCP["private"] == nil || document.MCPServers["plugin"] == nil {
+		t.Fatalf("merge = %s", merged)
+	}
+}
+
 func TestRemoteMCPProxyFiltersMultiLineAndNotificationPrefixedSSEToolsList(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","properties":{}}`)
 	canonical, err := remotemcp.CanonicalInputSchema(schema)

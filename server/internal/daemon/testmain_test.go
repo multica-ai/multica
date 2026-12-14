@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 		"MULTICA_WORKSPACE_ID",
 		"MULTICA_SERVER_URL",
 		"MULTICA_TASK_CONFIG_ROOT",
+		// Claude config resolution follows this; a value inherited from the
+		// machine running the suite must not redirect home-based fixtures.
+		"CLAUDE_CONFIG_DIR",
 	} {
 		os.Unsetenv(key)
 	}

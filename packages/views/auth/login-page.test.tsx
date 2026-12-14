@@ -819,6 +819,46 @@ describe("LoginPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the card mounted across steps and marks OTP slots invalid with shake before clearing", async () => {
+    mockSendCode.mockResolvedValueOnce(undefined);
+    mockVerifyCode.mockRejectedValueOnce(new Error("Invalid code"));
+
+    const { container } = renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const card = container.querySelector("[data-slot='login-card']");
+    expect(card).not.toBeNull();
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+    });
+    // Same outer Card instance persists so AnimatedHeight can morph smoothly.
+    expect(container.querySelector("[data-slot='login-card']")).toBe(card);
+    expect(screen.getByRole("button", { name: /resend in/i })).toHaveClass("tabular-nums");
+
+    await user.type(getOTPInput(), "000000");
+
+    await waitFor(() => {
+      expect(screen.getByText("Invalid code")).toBeInTheDocument();
+    });
+    const group = container.querySelector("[data-slot='input-otp-group']");
+    expect(group).toHaveAttribute("data-invalid", "true");
+    expect(group).toHaveAttribute("data-shaking", "true");
+    const slots = container.querySelectorAll("[data-slot='input-otp-slot']");
+    expect(slots).toHaveLength(6);
+    for (const slot of slots) {
+      expect(slot).toHaveAttribute("aria-invalid", "true");
+    }
+
+    // After the shake delay, the rejected digits clear so the user can retype.
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(getOTPInput()).toHaveValue("");
+  });
+
 });
 
 // ---------------------------------------------------------------------------

@@ -1942,6 +1942,37 @@ func TestBatchIssueGCCheckRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
+func TestBatchWorkspaceGCCheckRejectsInvalidRequests(t *testing.T) {
+	h := &Handler{}
+	workspaceID := "00000000-0000-0000-0000-000000000001"
+	validID := "00000000-0000-0000-0000-000000000002"
+	tooMany := make([]string, maxWorkspaceGCBatchSize+1)
+	for i := range tooMany {
+		tooMany[i] = validID
+	}
+
+	tests := []struct {
+		name        string
+		workspaceID string
+		body        any
+	}{
+		{name: "malformed workspace", workspaceID: "not-a-uuid", body: map[string]any{}},
+		{name: "malformed chat session", workspaceID: workspaceID, body: map[string]any{"chat_session_ids": []string{validID, "not-a-uuid"}}},
+		{name: "malformed autopilot run", workspaceID: workspaceID, body: map[string]any{"autopilot_run_ids": []string{"not-a-uuid"}}},
+		{name: "malformed task", workspaceID: workspaceID, body: map[string]any{"task_ids": []string{"not-a-uuid"}}},
+		{name: "too many tasks", workspaceID: workspaceID, body: map[string]any{"task_ids": tooMany}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newDaemonTokenRequest("POST", "/api/daemon/workspaces/"+tt.workspaceID+"/gc-check", tt.body,
+				tt.workspaceID, "test-daemon")
+			req = withURLParam(req, "workspaceId", tt.workspaceID)
+			testutil.Call(t, h.BatchWorkspaceGCCheck, req).Want(http.StatusBadRequest)
+		})
+	}
+}
+
 func TestSetAgentSkillsRejectsMalformedSkillID(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "Handler Malformed Skill Assignment", nil)
 

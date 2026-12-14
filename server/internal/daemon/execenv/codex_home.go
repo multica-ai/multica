@@ -412,7 +412,14 @@ func codexSessionStoreNamespace(profile string) string {
 // collide. Returns "" when neither stable identifier is available.
 func codexSessionStoreKey(profile string, task TaskContextForEnv) string {
 	storeID := sanitizePathSegment(task.IssueID)
-	if storeID == "" {
+	if storeID != "" {
+		// Isolate per-thread Codex session stores on the same issue (MUL-11008)
+		// while preserving the existing issue-only path for assignment runs
+		// (empty CommentThreadID).
+		if thread := sanitizePathSegment(task.CommentThreadID); thread != "" {
+			storeID = storeID + "_t_" + thread
+		}
+	} else {
 		if chatID := sanitizePathSegment(task.ChatSessionID); chatID != "" {
 			storeID = "chat_" + chatID
 		} else if docID := sanitizePathSegment(task.DocID); docID != "" {

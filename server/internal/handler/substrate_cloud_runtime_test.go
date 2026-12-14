@@ -13,8 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/service"
-	"github.com/multica-ai/multica/server/internal/testutil"
+		"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -539,7 +538,6 @@ func TestSubstrateProfileSingleBridgeFence(t *testing.T) {
 				RuntimeID:         parseUUID(runtimeID),
 				ClaimRecoverySecs: 0,
 				PrepareLeaseSecs:  60,
-				RuntimeStaleSecs:  service.RuntimeClaimFreshnessSeconds,
 			})
 			if err != nil {
 				return "", err
@@ -583,7 +581,6 @@ func TestSubstrateProfileSingleBridgeFence(t *testing.T) {
 			MaxTasks:          10,
 			ClaimRecoverySecs: 0,
 			PrepareLeaseSecs:  60,
-			RuntimeStaleSecs:  service.RuntimeClaimFreshnessSeconds,
 		})
 		if err != nil {
 			t.Fatalf("batch reclaim: %v", err)
@@ -1284,7 +1281,6 @@ func TestLocalFamilyProfileNeverClaimsBridgeBinding(t *testing.T) {
 			AgentID:          parseUUID(agentID),
 			RuntimeID:        parseUUID(runtimeID),
 			PrepareLeaseSecs: 60,
-			RuntimeStaleSecs: 120,
 		})
 		if err != nil {
 			t.Fatalf("claim for %s: %v", runtimeID, err)

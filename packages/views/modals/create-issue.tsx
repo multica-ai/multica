@@ -60,13 +60,13 @@ import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, As
 import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
-import { useIssueTriggerPreview } from "../issues/hooks/use-issue-trigger-preview";
-import { useActorName } from "@multica/core/workspace/hooks";
+import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
+import { isProjectArchived } from "@multica/core/projects";
 import { stepHandlerActor, useStepHandlerLabel } from "../workflows/step-handler";
 import { useIssueDraftStore, type IssueCreateDraft } from "@multica/core/issues/stores/draft-store";
 import { useCreateModeStore } from "@multica/core/issues/stores/create-mode-store";
@@ -110,96 +110,6 @@ import { CopyParentFields } from "./copy-parent-fields";
 // CreateIssueDialog so mode switching swaps only the inner panel without
 // remounting the Dialog Root (no overlay flash). `onSwitchMode` flips the
 // shell's local mode state.
-
-// CreateRunHint is the create modal's passive pre-trigger label (MUL-3375 §4):
-// whether saving will start a run, driven by the unified backend predicate
-// (preview, isCreate) — never a frontend guess. No dialog, no blocking.
-//
-// Visually it borrows the comment header's avatar+text line, minus the
-// interactivity — purely a caption, never a link/hover-card. It renders its own
-// reveal band (a grid 0fr→1fr collapse) so it sits on a dedicated row above the
-// property toolbar without reflowing anything: collapsed it is 0px (the flex-1
-// editor absorbs the delta), and it expands only once the predicate resolves,
-// animating straight to the correct copy.
-function CreateRunHint({
-  assigneeType,
-  assigneeId,
-  status,
-}: {
-  assigneeType?: IssueAssigneeType;
-  assigneeId?: string;
-  status: IssueStatus;
-}) {
-  const { t } = useT("modals");
-  const { getActorName } = useActorName();
-  const isAgentLike = assigneeType === "agent" || assigneeType === "squad";
-  const preview = useIssueTriggerPreview({
-    isCreate: true,
-    assigneeType: assigneeType ?? null,
-    assigneeId: assigneeId ?? null,
-    status,
-    enabled: isAgentLike && !!assigneeId,
-  });
-
-  // Reveal only after the predicate resolves so the band animates to the final
-  // copy instead of flashing "parked" before the run preview lands.
-  const ready = isAgentLike && !!assigneeId && !preview.isLoading;
-  const willStart = preview.totalCount > 0;
-  const isSquad = assigneeType === "squad";
-  const triggerAgentId = preview.triggers[0]?.agent_id ?? assigneeId;
-
-  // Avatar + copy mirror the flow. A squad doesn't "work" — its leader
-  // evaluates and delegates — so the squad path keeps the squad as the subject
-  // (avatar + name) and uses the leader-delegates copy. A single agent picks
-  // the issue up directly; a parked issue shows whoever it was assigned to.
-  let avatarType: string;
-  let avatarId: string | undefined;
-  let text: string;
-  if (!willStart) {
-    avatarType = assigneeType ?? "agent";
-    avatarId = assigneeId;
-    text = t(($) => $.run_confirm.create_parked);
-  } else if (isSquad) {
-    avatarType = "squad";
-    avatarId = assigneeId;
-    text = t(($) => $.run_confirm.create_will_start_squad, {
-      name: getActorName("squad", assigneeId ?? ""),
-    });
-  } else {
-    avatarType = "agent";
-    avatarId = triggerAgentId;
-    text = t(($) => $.run_confirm.create_will_start, {
-      name: getActorName("agent", triggerAgentId ?? assigneeId ?? ""),
-    });
-  }
-
-  return (
-    <div
-      className={cn(
-        "grid shrink-0 transition-[grid-template-rows,opacity] duration-200 ease-ui-out motion-reduce:transition-none",
-        ready ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-      )}
-      aria-hidden={!ready}
-    >
-      <div className="overflow-hidden">
-        <div
-          aria-live="polite"
-          className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground"
-        >
-          {avatarId && (
-            <ActorAvatar
-              actorType={avatarType}
-              actorId={avatarId}
-              size="sm"
-              profileLink={false}
-            />
-          )}
-          <span className="truncate">{text}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Names who a new issue will be handed to when its project's workflow starts
@@ -466,6 +376,19 @@ export function ManualCreatePanel({
     });
   };
   const updateProject = (id?: string) => { setProjectId(id); setShared({ projectId: id }); };
+  // Stale-id sweep, same as the agent panel: once the project list has
+  // loaded, a project that is gone or archived takes no new issues, and the
+  // picker would show it as "No project" while the create still sends it.
+  // Clear it, and the draft's copy too so the next open does not re-seed it.
+  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(projectListOptions(wsId));
+  useEffect(() => {
+    if (!projectsLoaded || projectId === undefined) return;
+    if (projects.some((p) => p.id === projectId && !isProjectArchived(p))) return;
+    setProjectId(undefined);
+    if (useIssueDraftStore.getState().draft.shared.projectId === projectId) {
+      setShared({ projectId: undefined });
+    }
+  }, [projectsLoaded, projects, projectId, setShared]);
   const updateParent = (id?: string) => {
     setParentIssueId(id);
     setStage(null);
@@ -712,6 +635,14 @@ export function ManualCreatePanel({
         if (labelsFailed > 0) {
           toast.error(t(($) => $.create_issue.toast_link_labels_failed));
         }
+      }
+
+      // Notify callers that opened the dialog from an inline surface (e.g. a
+      // Doc task item or text selection) so they can write the new issue chip
+      // back to the source location.
+      const onCreated = data?.on_created;
+      if (typeof onCreated === "function") {
+        (onCreated as (created: Issue) => void)(issue);
       }
 
       // The old post-create "agent paused in Backlog" blocking panel is gone —

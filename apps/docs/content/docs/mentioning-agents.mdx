@@ -64,6 +64,8 @@ While the recipient is running, a label under the comment box says how the messa
 
 After you send, the comment shows "Waiting for … to read it", which changes to "Read by …" once the agent has read it. The step list in the execution log also marks the step where it was read. If delivery fails, you can retry or send it as a new run instead.
 
+Open the full log to see each delivered message in context with its full text, author, and delivery time. You can search these messages and include them when copying the log.
+
 - Messages without skill links can join a running run, attachments included. A message with skill links is handled after the run ends.
 - Steering needs support from the agent's AI coding tool. Without it, **Add to current run** isn't offered.
 - Set the default in **Settings → Preferences** under **When replying to a running agent**. You can still change it for any message before sending.
@@ -71,7 +73,7 @@ After you send, the comment shows "Waiting for … to read it", which changes to
 
 ## Coalescing consecutive comments
 
-When the same agent already has a waiting run on the issue, new comments merge into that pending run and are handled together when it starts. If the agent is already running, each comment is handled the way you chose in the comment box; see the previous section. You can keep adding information without waiting for the agent to reply.
+When the same agent already has a waiting run in the same thread, new comments in that thread merge into that pending run and are handled together when it starts. If the agent is already running in that thread, each comment is handled the way you chose in the comment box; see the previous section. Comments in different threads on the same issue run concurrently in separate sessions (within the agent's concurrency limit), and each newly started run is told about other active runs on the issue. You can keep adding information without waiting for the agent to reply.
 
 When one comment @-mentions several different agents, each agent gets its own run; multiple mentions resolving to the same agent keep only one.
 

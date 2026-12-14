@@ -69,6 +69,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -79,6 +80,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { useLocale, useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
@@ -95,6 +97,7 @@ import {
   resolvePlanChangeTarget,
 } from "./billing-state";
 import { formatStripeMinorAmount } from "./billing-format";
+import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
 import { BillingTrialNotice } from "./billing-trial-section";
@@ -1856,63 +1859,87 @@ function BillingTabContent() {
                 {t(($) => $.workspace.seat_purchase.additional_hint)}
               </p>
             </div>
-            {previewSeatPurchaseMutation.isPending ||
-            seatPreviewRefreshing ? (
-              <div
-                className="flex items-center gap-2 text-body text-muted-foreground"
-                role="status"
-              >
-                <Loader2 className="animate-spin motion-reduce:animate-none" />
-                {t(($) => $.workspace.seat_purchase.preview_loading)}
-              </div>
-            ) : null}
-            {seatPurchaseError ? (
-              <Alert variant="destructive">
-                <AlertCircle />
-                <AlertTitle>
-                  {t(($) => $.workspace.seat_purchase.error_title)}
-                </AlertTitle>
-                <AlertDescription>{seatPurchaseError}</AlertDescription>
-              </Alert>
-            ) : null}
-            {seatPreview &&
-            formattedSeatProration !== null &&
-            formattedNextSeatInvoice !== null ? (
-              <div className="space-y-3 rounded-lg border border-surface-border p-4">
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.workspace.seat_purchase.seats_after)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {t(($) => $.workspace.seats.seat_count, {
-                      count: seatPreview.resultingSeats,
-                    })}
-                  </span>
+            <AnimatedHeight contentClassName="space-y-4">
+              {previewSeatPurchaseMutation.isPending ||
+              seatPreviewRefreshing ? (
+                <div
+                  className="flex items-center gap-2 text-body text-muted-foreground"
+                  role="status"
+                >
+                  <Loader2 className="animate-spin motion-reduce:animate-none" />
+                  {t(($) => $.workspace.seat_purchase.preview_loading)}
                 </div>
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.workspace.seat_purchase.charge_today)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {formattedSeatProration}
-                  </span>
+              ) : null}
+              {seatPurchaseError ? (
+                <Alert variant="destructive">
+                  <AlertCircle />
+                  <AlertTitle>
+                    {t(($) => $.workspace.seat_purchase.error_title)}
+                  </AlertTitle>
+                  <AlertDescription>{seatPurchaseError}</AlertDescription>
+                </Alert>
+              ) : null}
+              {seatPreview &&
+              formattedSeatProration !== null &&
+              formattedNextSeatInvoice !== null ? (
+                <div className="space-y-3 rounded-lg border border-surface-border p-4">
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {t(($) => $.workspace.seat_purchase.seats_after)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <LocalizedFlowText
+                        text={t(($) => $.workspace.seats.seat_count, {
+                          count: seatPreview.resultingSeats,
+                        }).replace(
+                          String(seatPreview.resultingSeats),
+                          flowToken("count"),
+                        )}
+                        slots={{
+                          count: (
+                            <NumberFlow
+                              value={seatPreview.resultingSeats}
+                              locales={locale}
+                              format={{ maximumFractionDigits: 0 }}
+                            />
+                          ),
+                        }}
+                      />
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {t(($) => $.workspace.seat_purchase.charge_today)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <StripeAmountFlow
+                        amount={seatPreview.prorationAmount}
+                        currency={seatPreview.currency}
+                        locale={locale}
+                      />
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {t(($) => $.workspace.seat_purchase.next_invoice)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <StripeAmountFlow
+                        amount={seatPreview.nextInvoiceAmount}
+                        currency={seatPreview.currency}
+                        locale={locale}
+                      />
+                    </span>
+                  </div>
+                  <p className="text-caption leading-5 text-muted-foreground">
+                    {t(($) => $.workspace.seat_purchase.renewal_note)}
+                  </p>
+                  <p className="text-caption leading-5 text-muted-foreground">
+                    {t(($) => $.workspace.seat_purchase.tax_notice)}
+                  </p>
                 </div>
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.workspace.seat_purchase.next_invoice)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {formattedNextSeatInvoice}
-                  </span>
-                </div>
-                <p className="text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.workspace.seat_purchase.renewal_note)}
-                </p>
-                <p className="text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.workspace.seat_purchase.tax_notice)}
-                </p>
-              </div>
-            ) : null}
+              ) : null}
+            </AnimatedHeight>
           </div>
           <DialogFooter>
             <Button
@@ -1973,7 +2000,7 @@ function BillingTabContent() {
                 : t(($) => $.workspace.plan_change.downgrade_description)}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <AnimatedHeight contentClassName="space-y-4">
             {planChangeQuoteChanged ? (
               <Alert>
                 <AlertCircle />
@@ -2028,9 +2055,23 @@ function BillingTabContent() {
                     {t(($) => $.workspace.plan_change.seats)}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {t(($) => $.workspace.seats.seat_count, {
-                      count: planChangePreview.seats,
-                    })}
+                    <LocalizedFlowText
+                      text={t(($) => $.workspace.seats.seat_count, {
+                        count: planChangePreview.seats,
+                      }).replace(
+                        String(planChangePreview.seats),
+                        flowToken("count"),
+                      )}
+                      slots={{
+                        count: (
+                          <NumberFlow
+                            value={planChangePreview.seats}
+                            locales={locale}
+                            format={{ maximumFractionDigits: 0 }}
+                          />
+                        ),
+                      }}
+                    />
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 text-body">
@@ -2040,7 +2081,11 @@ function BillingTabContent() {
                       : t(($) => $.workspace.plan_change.charge_today)}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {formattedPlanChangeProration}
+                    <StripeAmountFlow
+                      amount={Math.abs(planChangePreview.prorationAmount)}
+                      currency={planChangePreview.currency}
+                      locale={locale}
+                    />
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 text-body">
@@ -2048,7 +2093,11 @@ function BillingTabContent() {
                     {t(($) => $.workspace.plan_change.next_invoice)}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {formattedPlanChangeNextInvoice}
+                    <StripeAmountFlow
+                      amount={planChangePreview.nextInvoiceAmount}
+                      currency={planChangePreview.currency}
+                      locale={locale}
+                    />
                   </span>
                 </div>
                 <p className="text-caption leading-5 text-muted-foreground">
@@ -2074,7 +2123,7 @@ function BillingTabContent() {
                 </AlertDescription>
               </Alert>
             ) : null}
-          </div>
+          </AnimatedHeight>
           <DialogFooter>
             <Button
               type="button"

@@ -34,7 +34,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | Hermes | `hermes` | ✓ | ✓ | ✓ | per-run `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
+| MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -133,7 +133,7 @@ Nomes de modelos não são compartilhados entre ferramentas. Após trocar de fer
 
 ## Retomada de sessão
 
-Ferramentas marcadas com ✓ conseguem continuar uma sessão existente em uma execução posterior, desde que a sessão original ainda exista e a execução ocorra em um runtime que consiga acessá-la. O MiniMax Code 0.1.2 não anuncia capacidade de carregamento de sessão via ACP, então o Multica inicia uma nova sessão MCode em execuções posteriores.
+Ferramentas marcadas com ✓ conseguem continuar uma sessão existente em uma execução posterior, desde que a sessão original ainda exista e a execução ocorra em um runtime que consiga acessá-la. O MiniMax Code anuncia capacidade de carregamento de sessão via ACP desde a 0.1.3; um CLI mais antigo que não a anuncia faz o Multica iniciar uma nova sessão MCode em execuções posteriores.
 
 O Multica armazena o identificador de sessão retornado pela ferramenta. Na próxima vez que o trabalho continuar na mesma tarefa, o runtime tenta retomar essa sessão; se não conseguir, inicia uma nova sessão e prossegue. O Pi armazena um caminho de arquivo de sessão local, portanto depende mais do computador e do arquivo originais.
 

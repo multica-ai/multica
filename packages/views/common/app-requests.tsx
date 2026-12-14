@@ -337,6 +337,11 @@ function AppRequestCard({
   const entry = catalog.data?.apps.find((a) => a.slug === request.toolkit_slug);
   const app = entry?.name || request.toolkit_slug;
   const hasAccount = appAccountStatus(overview.data, "personal", request.toolkit_slug) === "connected";
+  const requestedScopes =
+    isConnect && Array.isArray(request.arguments?.scopes)
+      ? request.arguments.scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      : [];
+  const isIncrementalScopes = requestedScopes.length > 0 && request.toolkit_slug.trim().toLowerCase() === "feishu";
 
   const approve = () => {
     let args: Record<string, unknown> | undefined;
@@ -517,7 +522,9 @@ function AppRequestCard({
               <>
                 <Button size="xs" variant="outline" onClick={() => setConnectOpen(true)}>
                   <Plug />
-                  {t(($) => $.connected_apps.request.connect, { app })}
+                  {isIncrementalScopes
+                    ? t(($) => $.connected_apps.lark_connect.grant_scopes_cta)
+                    : t(($) => $.connected_apps.request.connect, { app })}
                 </Button>
                 <Button size="xs" disabled={decide.isPending} onClick={approve}>
                   {t(($) => $.connected_apps.request.connected_continue)}
@@ -542,6 +549,8 @@ function AppRequestCard({
           slug={request.toolkit_slug}
           name={app}
           logo={entry?.logo}
+          initialStep={isIncrementalScopes ? "auth" : "disclosure"}
+          requestedScopes={isIncrementalScopes ? requestedScopes : undefined}
         />
       )}
     </div>

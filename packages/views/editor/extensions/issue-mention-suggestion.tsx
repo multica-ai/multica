@@ -16,13 +16,20 @@ import { PluginKey } from "@tiptap/pm/state";
 import type { QueryClient } from "@tanstack/react-query";
 import { getCurrentWsId } from "@multica/core/platform";
 import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
+import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { searchIssues } from "@multica/core/search-index";
 import { isIssueDirectHit } from "@multica/core/search/cancelled-rank";
 import { isImeComposing } from "@multica/core/utils";
 import { isMentionBoundaryAfter } from "@multica/core/markdown";
-import type { Issue, IssueStatus, IssueStatusCategory, ListIssuesCache } from "@multica/core/types";
+import type {
+  Issue,
+  IssueStatus,
+  IssueStatusCategory,
+  ListIssuesCache,
+  SearchIssueResult,
+} from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { StatusIcon } from "../../issues/components/status-icon";
 import {
@@ -30,6 +37,8 @@ import {
   pickerNavigationDirection,
 } from "../../common/picker-keys";
 import { useT } from "../../i18n";
+import { scoreText } from "../../search/matching";
+import { boostRecentlyVisitedIssues } from "../../search/recent-boost";
 import { matchesPinyin } from "./pinyin-match";
 import { createSuggestionPopupRender } from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
@@ -40,6 +49,7 @@ export interface IssueHashItem {
   title: string;
   status: IssueStatus;
   statusCategory?: IssueStatusCategory;
+  matchSource?: SearchIssueResult["match_source"];
 }
 
 interface IssueHashListProps {
@@ -54,13 +64,18 @@ export interface IssueHashListRef {
 
 const MAX_RESULTS = 10;
 
-function toHashItem(issue: Issue): IssueHashItem {
+function toHashItem(
+  issue: Pick<Issue, "id" | "identifier" | "title" | "status"> &
+    Partial<Pick<Issue, "status_category">> &
+    Partial<Pick<SearchIssueResult, "match_source">>,
+): IssueHashItem {
   return {
     id: issue.id,
     identifier: issue.identifier,
     title: issue.title,
     status: issue.status,
     statusCategory: issueStatusCategory(issue) ?? undefined,
+    matchSource: issue.match_source,
   };
 }
 
@@ -101,25 +116,34 @@ function sortIssueItems(items: IssueHashItem[], query: string): IssueHashItem[] 
 export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
   function IssueHashList({ items, query, command }, ref) {
     const { t } = useT("editor");
-    const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(
-      getCurrentWsId() ?? "",
+    const wsId = getCurrentWsId() ?? "";
+    const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
+    const recentIssues = useRecentIssuesStore(selectRecentIssues(wsId || null));
+    const recentIssueIds = useMemo(
+      () => new Set(recentIssues.map((entry) => entry.id)),
+      [recentIssues],
     );
-    const [remoteItems, setRemoteItems] = useState<IssueHashItem[]>([]);
+    const [remoteState, setRemoteState] = useState<{ query: string; items: IssueHashItem[] }>({
+      query: "",
+      items: [],
+    });
     const [selectedIndex, setSelectedIndex] = useState(0);
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+    const trimmedQuery = query.trim();
 
     useEffect(() => {
-      const trimmed = query.trim();
-      if (!trimmed) {
-        setRemoteItems([]);
+      if (!trimmedQuery) {
+        setRemoteState({ query: "", items: [] });
         return;
       }
       if (!getCurrentWsId()) return;
       let cancelled = false;
       const timer = setTimeout(() => {
-        void searchIssues({ q: trimmed, limit: MAX_RESULTS, include_closed: true })
+        void searchIssues({ q: trimmedQuery, limit: MAX_RESULTS, include_closed: true })
           .then((found) => {
-            if (!cancelled) setRemoteItems(found.issues.map(toHashItem));
+            if (!cancelled) {
+              setRemoteState({ query: trimmedQuery, items: found.issues.map(toHashItem) });
+            }
           })
           .catch(() => {
             // Keep instant local cache results on transient search errors.
@@ -129,18 +153,24 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
         cancelled = true;
         clearTimeout(timer);
       };
-    }, [query]);
+    }, [trimmedQuery]);
 
     const visible = useMemo(() => {
+      const currentRemote = remoteState.query === trimmedQuery ? remoteState.items : [];
+      // Ranked searchIssues results lead over unranked list-cache fallbacks (MUL-11002).
+      const source = trimmedQuery && currentRemote.length > 0
+        ? [...currentRemote, ...items]
+        : [...items, ...currentRemote];
       const seen = new Set<string>();
       const merged: IssueHashItem[] = [];
-      for (const item of [...items, ...remoteItems]) {
+      for (const item of source) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
         merged.push(item);
       }
-      return sortIssueItems(merged, query);
-    }, [items, remoteItems, query]);
+      const boosted = boostRecentlyVisitedIssues(merged, recentIssueIds, trimmedQuery);
+      return sortIssueItems(boosted, query);
+    }, [items, query, recentIssueIds, remoteState, trimmedQuery]);
 
     useEffect(() => {
       setSelectedIndex(0);
@@ -259,7 +289,21 @@ export function createIssueHashMentionSuggestion(
       });
       const cachedResponse = listQueries[0]?.[1];
       const cached = cachedResponse ? flattenIssueBuckets(cachedResponse) : [];
-      return cached.map(toHashItem).filter((item) => matchesIssueQuery(item, query));
+      const q = query.trim().toLowerCase();
+      return cached
+        .filter((issue) => matchesIssueQuery(toHashItem(issue), query))
+        .sort((a, b) => {
+          if (q) {
+            const directDiff = Number(isIssueDirectHit(b, q)) - Number(isIssueDirectHit(a, q));
+            if (directDiff !== 0) return directDiff;
+            const scoreDiff = scoreText(b.title, q) - scoreText(a.title, q);
+            if (scoreDiff !== 0) return scoreDiff;
+          }
+          const aTime = a.last_activity_at ?? a.updated_at ?? "";
+          const bTime = b.last_activity_at ?? b.updated_at ?? "";
+          return bTime.localeCompare(aTime);
+        })
+        .map(toHashItem);
     },
     command: ({ editor, range, props }) => {
       editor

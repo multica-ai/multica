@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type TransitionEvent,
 } from "react";
-import { BookOpen, ChevronDown } from "@multica/ui/icons";
+import { ChevronDown } from "@multica/ui/icons";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -21,18 +21,22 @@ import {
   COMMENT_FOLD_HEIGHT_PX,
   COMMENT_FOLD_TRIGGER_MOBILE_PX,
   COMMENT_FOLD_TRIGGER_PX,
-  COMMENT_READER_TRIGGER_MOBILE_PX,
-  COMMENT_READER_TRIGGER_PX,
   estimateCommentMetrics,
   looksLikeLongComment,
 } from "../utils/comment-body-metrics";
 import { useCommentBodyFoldStore, useCommentComposerStore } from "@multica/core/issues/stores";
 
+type CommentMotionState =
+  | { phase: "expanding"; height: number }
+  | { phase: "collapsing-measure"; height: number }
+  | { phase: "collapsing"; height: number };
+
 /**
- * Smooth max-height expand animation matching `DynamicBlock` (dynamic-block.tsx).
+ * Bidirectional smooth max-height animation matching `DynamicBlock`.
  * Clamps at `clampPx` while collapsed, eases to measured `scrollHeight` on
- * expand, then clears `maxHeight` and `overflow: hidden` once settled so focus
- * rings and floating content are never clipped at rest.
+ * expand (then clears `maxHeight` and `overflow: hidden` at rest so focus rings
+ * and popovers are never clipped), and eases back down from `scrollHeight` to
+ * `clampPx` on collapse.
  */
 function useCommentExpandStyle(
   collapsed: boolean,
@@ -45,32 +49,63 @@ function useCommentExpandStyle(
   onTransitionEnd: (event: TransitionEvent<HTMLDivElement>) => void;
 } {
   const prevCollapsed = useRef(collapsed);
-  const [targetHeight, setTargetHeight] = useState<number | null>(null);
+  const [motionState, setMotionState] = useState<CommentMotionState | null>(null);
 
   useLayoutEffect(() => {
     const wasCollapsed = prevCollapsed.current;
     prevCollapsed.current = collapsed;
-    if (wasCollapsed && !collapsed && !instant && !prefersReducedMotion()) {
-      const fullHeight = innerRef.current?.scrollHeight;
-      if (fullHeight && fullHeight > clampPx) {
-        setTargetHeight(fullHeight);
-        return;
-      }
+    if (instant || prefersReducedMotion() || wasCollapsed === collapsed) {
+      setMotionState(null);
+      return;
     }
-    setTargetHeight(null);
+    const fullHeight = innerRef.current?.scrollHeight;
+    if (!fullHeight || fullHeight <= clampPx) {
+      setMotionState(null);
+      return;
+    }
+    if (wasCollapsed && !collapsed) {
+      setMotionState({ phase: "expanding", height: fullHeight });
+    } else if (!wasCollapsed && collapsed) {
+      setMotionState({ phase: "collapsing-measure", height: fullHeight });
+    }
   }, [collapsed, instant, clampPx, innerRef]);
+
+  useEffect(() => {
+    if (motionState?.phase !== "collapsing-measure") return;
+    // Flush layout so the `collapsing-measure` max-height (`transition: none`)
+    // commits before transitioning to `clampPx`.
+    void innerRef.current?.offsetHeight;
+    const raf = requestAnimationFrame(() => {
+      setMotionState({ phase: "collapsing", height: clampPx });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [motionState?.phase, clampPx, innerRef]);
 
   const onTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && event.propertyName === "max-height") {
-      setTargetHeight(null);
+      setMotionState(null);
     }
   };
 
+  if (motionState?.phase === "collapsing-measure") {
+    return {
+      style: { maxHeight: motionState.height, transition: "none" },
+      animating: true,
+      onTransitionEnd,
+    };
+  }
+  if (motionState?.phase === "collapsing") {
+    return {
+      style: { maxHeight: motionState.height },
+      animating: true,
+      onTransitionEnd,
+    };
+  }
   if (collapsed) {
     return { style: { maxHeight: clampPx }, animating: false, onTransitionEnd };
   }
-  if (targetHeight !== null) {
-    return { style: { maxHeight: targetHeight }, animating: true, onTransitionEnd };
+  if (motionState?.phase === "expanding") {
+    return { style: { maxHeight: motionState.height }, animating: true, onTransitionEnd };
   }
   return { style: undefined, animating: false, onTransitionEnd };
 }
@@ -117,9 +152,7 @@ export interface CollapsibleCommentBodyProps {
   hasDraftAnnotations?: boolean;
   /** Exempt from automatic folding (latest comment, deep-link target, pinned). */
   exemptFromAutoFold?: boolean;
-  onOpenReader?: () => void;
   onOverflowChange?: (overflowing: boolean) => void;
-  onReaderEligibleChange?: (eligible: boolean) => void;
   className?: string;
   children: ReactNode;
 }
@@ -130,9 +163,7 @@ export function CollapsibleCommentBody({
   highlighted = false,
   hasDraftAnnotations = false,
   exemptFromAutoFold = false,
-  onOpenReader,
   onOverflowChange,
-  onReaderEligibleChange,
   className,
   children,
 }: CollapsibleCommentBodyProps) {
@@ -141,7 +172,6 @@ export function CollapsibleCommentBody({
   const isMobile = useIsMobile();
   const triggerPx = isMobile ? COMMENT_FOLD_TRIGGER_MOBILE_PX : COMMENT_FOLD_TRIGGER_PX;
   const clampPx = isMobile ? COMMENT_FOLD_HEIGHT_MOBILE_PX : COMMENT_FOLD_HEIGHT_PX;
-  const readerTriggerPx = isMobile ? COMMENT_READER_TRIGGER_MOBILE_PX : COMMENT_READER_TRIGGER_PX;
 
   const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
   const isExpandedInStore = useCommentBodyFoldStore((s) => s.expandedIds.has(commentId));
@@ -152,7 +182,6 @@ export function CollapsibleCommentBody({
   const innerRef = useRef<HTMLDivElement>(null);
   const preClamp = useMemo(() => looksLikeLongComment(content), [content]);
   const [measuredOverflowing, setMeasuredOverflowing] = useState<boolean | null>(null);
-  const [measuredReaderEligible, setMeasuredReaderEligible] = useState<boolean | null>(null);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
@@ -163,25 +192,19 @@ export function CollapsibleCommentBody({
       // when layout is unavailable.
       if (height === 0) return;
       setMeasuredOverflowing(height > triggerPx);
-      setMeasuredReaderEligible(height > readerTriggerPx);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [triggerPx, readerTriggerPx, content]);
+  }, [triggerPx, content]);
 
   const overflowing = measuredOverflowing ?? (autoFoldEnabled ? preClamp : false);
-  const readerEligible = measuredReaderEligible ?? preClamp;
 
   useEffect(() => {
     onOverflowChange?.(overflowing);
   }, [overflowing, onOverflowChange]);
-
-  useEffect(() => {
-    onReaderEligibleChange?.(readerEligible);
-  }, [readerEligible, onReaderEligibleChange]);
 
   const exempt = (hasDraftAnnotations || exemptFromAutoFold) && !isManuallyCollapsed;
   const expanded = isExpandedInStore || exempt;
@@ -241,19 +264,6 @@ export function CollapsibleCommentBody({
                   <span className="font-normal text-muted-foreground">· {formattedCount}</span>
                 )}
               </button>
-              {onOpenReader && (
-                <>
-                  <span className="h-4 w-px shrink-0 bg-border" aria-hidden />
-                  <button
-                    type="button"
-                    onClick={onOpenReader}
-                    className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 px-2.5 text-caption font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                  >
-                    <BookOpen className="size-3.5 shrink-0" aria-hidden />
-                    <span>{t(($) => $.comment.reader.open_button)}</span>
-                  </button>
-                </>
-              )}
             </div>
           </>
         )}

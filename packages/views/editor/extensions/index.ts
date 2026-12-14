@@ -29,7 +29,6 @@ import TableRow from "@tiptap/extension-table-row";
 import TableHeader from "@tiptap/extension-table-header";
 import TableCell from "@tiptap/extension-table-cell";
 import { Table } from "@tiptap/extension-table";
-import { TaskList } from "@tiptap/extension-list";
 import { Markdown } from "@tiptap/markdown";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
@@ -64,7 +63,7 @@ import { CodeBlockView } from "./code-block-view";
 import { TableView } from "./table-view";
 import { RICH_TABLE_CHROME_ATTRIBUTE } from "../../rich-content/rich-table";
 import { focusTableActions } from "./table-edit-controls";
-import { PatchedListItem, PatchedOrderedList, PatchedTaskItem } from "./list-item";
+import { PatchedListItem, PatchedOrderedList, PatchedTaskItem, PatchedTaskList } from "./list-item";
 import { createMarkdownPasteExtension } from "./markdown-paste";
 import { createMarkdownCopyExtension } from "./markdown-copy";
 import { createBlurShortcutExtension } from "./blur-shortcut";
@@ -81,6 +80,7 @@ import {
   ToggleSummaryExtension,
 } from "./toggle";
 import { MoveBlockExtension } from "./move-block";
+import { TaskPrefixChipExtension } from "./task-prefix-chip";
 import { createIssueHashMentionExtension } from "./issue-mention-suggestion";
 import { codeLowlight } from "../syntax-highlight";
 
@@ -199,7 +199,7 @@ export function createEditorExtensions(
     // and a checkbox NodeView. The taskList tokenizer is consulted before
     // marked's built-in list tokenizer, so `- [ ]` becomes a task while a plain
     // `- ` still falls through to PatchedListItem's bullet list.
-    TaskList,
+    PatchedTaskList,
     PatchedTaskItem,
     CodeBlockExtension.extend({
       addNodeView() {
@@ -247,6 +247,7 @@ export function createEditorExtensions(
     ToggleSummaryExtension,
     ToggleContentExtension,
     MoveBlockExtension,
+    TaskPrefixChipExtension,
     Markdown.configure({ ...MARKDOWN_OPTIONS, marked: createMarkedInstance() }),
     // Make Cmd+C / Cmd+X / drag write Markdown source to clipboard text/plain
     // so users can copy rich content out as the original Markdown.

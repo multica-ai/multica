@@ -249,7 +249,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | Git やチャットのツールを接続したい | [GitHub](https://multica.ai/docs/ja/github-integration) · [セルフホストの Git](https://multica.ai/docs/ja/vcs-integration) · [チャネル](https://multica.ai/docs/ja/channels) |
 | 自分のインフラストラクチャで動かしたい | [セルフホスト](SELF_HOSTING.md) · [セキュリティモデル](https://multica.ai/docs/ja/security-model) · [環境変数](https://multica.ai/docs/ja/environment-variables) |
 | スクリプトから操作したい | [CLI リファレンス](https://multica.ai/docs/ja/cli) · [CLI とデーモンのガイド](CLI_AND_DAEMON.md) · [認証トークン](https://multica.ai/docs/ja/auth-tokens) |
-| Antigravity、Claude Code、Codex、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Antigravity、Claude Code、Codex、Cursor から Multica を操作したい | [Multica MCP](https://multica.ai/docs/ja/multica-mcp) · [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | ほかのツールと比較したい | [Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) · [OpenHands、Devin、Factory](https://multica.ai/docs/ja/compare/openhands-devin-factory) · [worktree 管理ツール](https://multica.ai/docs/ja/compare/worktree-managers) |
 | エージェントが止まっている理由を突き止めたい | [実行](https://multica.ai/docs/ja/tasks) · [トラブルシューティング](https://multica.ai/docs/ja/troubleshooting) |
 
@@ -304,8 +304,9 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 make dev
 ```
 
-`make dev` は、環境（メインのチェックアウトかワークツリーか）を自動で検出し、env ファイルを作成し、
-依存関係をインストールし、データベースをセットアップし、マイグレーションを実行して、すべてのサービスを起動します。
+`make dev` はメインのチェックアウトかワークツリーかを判別し、必要に応じて環境ファイルを作成して依存関係をインストールします。
+データベースの準備とマイグレーションを終えると、API と Web アプリを起動します。
+ドキュメントをリアルタイムで共同編集する場合は、共同編集サービスも起動する [`make up`](CONTRIBUTING.md#environments) を使ってください。
 
 ワークフロー全体、ワークツリーへの対応、テスト、トラブルシューティングについては、[CONTRIBUTING.md](CONTRIBUTING.md) を
 ご覧ください。iOS クライアントは [`apps/mobile/`](apps/mobile/) にあり、その

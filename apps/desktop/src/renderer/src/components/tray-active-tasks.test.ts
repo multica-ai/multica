@@ -25,8 +25,8 @@ describe("selectLocalDaemonTrayTasks", () => {
     { id: "agent-2", name: "CloudBot" },
   ];
   const runtimes = [
-    { id: "rt-local", daemon_id: "daemon-this-mac" },
-    { id: "rt-cloud", daemon_id: "daemon-cloud-node" },
+    { id: "rt-local", daemon_id: "daemon-this-mac", provider: "claude" },
+    { id: "rt-cloud", daemon_id: "daemon-cloud-node", provider: "codex" },
   ];
 
   it("returns empty when localDaemonId is null (never leaks remote/cloud tasks)", () => {
@@ -68,6 +68,13 @@ describe("selectLocalDaemonTrayTasks", () => {
           issue_title: undefined,
           chat_session_id: "chat-1",
         }),
+        makeTask({
+          id: "t-local-wait",
+          runtime_id: "rt-local",
+          status: "waiting_local_directory",
+          issue_identifier: "MUL-10801",
+          issue_title: "Waiting task",
+        }),
         makeTask({ id: "t-local-done", runtime_id: "rt-local", status: "completed" }),
         makeTask({ id: "t-cloud-run", runtime_id: "rt-cloud", agent_id: "agent-2", status: "running" }),
       ],
@@ -83,6 +90,9 @@ describe("selectLocalDaemonTrayTasks", () => {
         title: "Desktop native menu",
         workspaceSlug: "acme",
         path: "/acme/issues/MUL-10800",
+        kind: "issue",
+        provider: "claude",
+        phase: "running",
       },
       {
         taskId: "t-local-dispatched",
@@ -90,6 +100,20 @@ describe("selectLocalDaemonTrayTasks", () => {
         title: "Chat session",
         workspaceSlug: "acme",
         path: "/acme/chat",
+        kind: "chat",
+        provider: "claude",
+        phase: "running",
+      },
+      {
+        taskId: "t-local-wait",
+        agentName: "Lambda",
+        identifier: "MUL-10801",
+        title: "Waiting task",
+        workspaceSlug: "acme",
+        path: "/acme/issues/MUL-10801",
+        kind: "issue",
+        provider: "claude",
+        phase: "waiting_local_directory",
       },
     ]);
   });

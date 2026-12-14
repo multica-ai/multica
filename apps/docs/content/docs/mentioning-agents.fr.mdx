@@ -64,6 +64,8 @@ Quand le destinataire est en cours d'exécution, une étiquette sous la zone de 
 
 Après l'envoi, le commentaire affiche d'abord « En attente de lecture par … », puis « Lu par … » une fois le message lu. La liste des étapes du journal d'exécution indique aussi à quelle étape il a été lu. Si la remise échoue, vous pouvez réessayer ou l'envoyer comme nouvelle exécution.
 
+Ouvrez le journal complet pour voir chaque message remis avec son texte intégral, son auteur et son heure de remise, parmi les étapes de l’exécution. Ces messages sont recherchables et inclus dans la copie du journal.
+
 - Les messages sans lien de skill peuvent rejoindre une exécution en cours, pièces jointes comprises. Un message avec des liens de skill est traité après la fin de l'exécution.
 - La réorientation doit être prise en charge par l'outil de codage IA de l'agent. Sinon, « Ajouter à l'exécution en cours » n'est pas proposé.
 - Le choix par défaut se règle dans **Paramètres → Préférences**, sous **En répondant à un agent en cours d'exécution**. Vous pouvez toujours le modifier pour chaque message avant l'envoi.
@@ -71,7 +73,7 @@ Après l'envoi, le commentaire affiche d'abord « En attente de lecture par … 
 
 ## Regroupement des commentaires consécutifs
 
-Lorsque le même agent a déjà une exécution en attente sur la tâche, les nouveaux commentaires sont fusionnés dans cette exécution et traités ensemble à son démarrage. Si l'agent est déjà en cours d'exécution, chaque commentaire est traité selon le choix fait dans la zone de commentaire (voir la section précédente). Vous pouvez continuer à ajouter des informations sans attendre la réponse de l'agent.
+Lorsque le même agent a déjà une exécution en attente dans le même fil, les nouveaux commentaires de ce fil sont fusionnés dans cette exécution et traités ensemble à son démarrage. Si l'agent est déjà en cours d'exécution dans ce fil, chaque commentaire est traité selon le choix fait dans la zone de commentaire (voir la section précédente). Les commentaires publiés dans des fils différents d'une même tâche s'exécutent en parallèle dans des sessions distinctes (dans la limite de concurrence de l'agent), et chaque nouvelle exécution est informée des autres exécutions actives sur la tâche. Vous pouvez continuer à ajouter des informations sans attendre la réponse de l'agent.
 
 Lorsqu'un commentaire @mentionne plusieurs agents différents, chaque agent obtient sa propre exécution ; plusieurs mentions qui désignent le même agent n'en produisent qu'une seule.
 

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,8 +11,10 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // Local search index sync (MUL-7754).
@@ -85,13 +89,61 @@ var searchIndexOversizedSlots = make(chan struct{}, 2)
 // comments could put gigabytes into one response.
 var searchIndexChangesPageBytes int64 = 4 << 20
 
+// searchIndexSnapshotPageBytes is the estimated text one snapshot page may
+// carry. Pages used to be bounded by issue count only, and every issue brings
+// all of its comments.
+var searchIndexSnapshotPageBytes int64 = 4 << 20
+
+// searchIndexUnitMaxBytes bounds one issue together with all of its comments,
+// the unit a snapshot page cannot split: the page cursor is an issue number.
+// A workspace holding a larger unit gets no local copy; its clients search
+// through the server instead.
+var searchIndexUnitMaxBytes int64 = 16 << 20
+
 // searchIndexEntityOverhead approximates the encoded fields around an entity's
 // text: ids, timestamps, status, labels, blockers.
 const searchIndexEntityOverhead = 1 << 10
 
+// searchIndexCommentOverhead approximates the encoded fields around a snapshot
+// comment's content: its id, issue id, and timestamp.
+const searchIndexCommentOverhead = 256
+
 var searchIndexSlotWait = 2 * time.Second
 
 var errSearchIndexBusy = errors.New("search index is busy")
+
+var errSearchIndexTooLarge = errors.New("workspace too large for a local search index")
+
+// searchIndexTimeoutDecline is how long a workspace whose manifest ran past
+// the statement timeout is declined without reading it again. Sizing a
+// workspace reads the length of every live comment, so one with that many
+// comments would otherwise spend the whole timeout on the primary at each
+// client's next attempt. Released clients wait as long after a 404.
+var searchIndexTimeoutDecline = time.Hour
+
+// searchIndexTimedOut maps a workspace to the time until which its manifest
+// is declined after timing out.
+var searchIndexTimedOut = struct {
+	sync.Mutex
+	until map[pgtype.UUID]time.Time
+}{until: map[pgtype.UUID]time.Time{}}
+
+func searchIndexDeclinedAfterTimeout(wsUUID pgtype.UUID) bool {
+	searchIndexTimedOut.Lock()
+	defer searchIndexTimedOut.Unlock()
+	until, ok := searchIndexTimedOut.until[wsUUID]
+	if ok && time.Now().After(until) {
+		delete(searchIndexTimedOut.until, wsUUID)
+		return false
+	}
+	return ok
+}
+
+func declineSearchIndexAfterTimeout(wsUUID pgtype.UUID) {
+	searchIndexTimedOut.Lock()
+	defer searchIndexTimedOut.Unlock()
+	searchIndexTimedOut.until[wsUUID] = time.Now().Add(searchIndexTimeoutDecline)
+}
 
 func acquireSearchIndexBootstrapSlot(ctx context.Context) (release func(), ok bool) {
 	return acquireSearchIndexSlot(ctx, searchIndexBootstrapSlots)
@@ -135,6 +187,83 @@ func fitSearchIndexChangesPage(changes []db.ListSearchIndexChangesRow, budget in
 		total += size
 	}
 	return changes, total, false
+}
+
+// searchIndexUnitBytes estimates the encoded size of one snapshot unit: an
+// issue and every live comment on it, with a tenth more for JSON escaping plus
+// the fields around each entity. The manifest and the snapshot both decide
+// with it, so a workspace the manifest accepts is not declined partway
+// through its snapshot by a different measure.
+func searchIndexUnitBytes(u db.ListSearchIndexIssueSizesRow) int64 {
+	stored := u.TextBytes + u.FieldBytes + u.CommentBytes
+	return stored + stored/10 + searchIndexEntityOverhead + u.CommentCount*searchIndexCommentOverhead
+}
+
+// searchIndexProjectsBytes estimates the encoded size of the projects the
+// first snapshot page carries, by the same rule as searchIndexUnitBytes.
+func searchIndexProjectsBytes(count, stored int64) int64 {
+	return stored + stored/10 + count*searchIndexEntityOverhead
+}
+
+// fitSearchIndexSnapshotPage keeps the longest prefix of units that fits the
+// budget on top of used, and always the first unit, so every page advances
+// even past a unit larger than the budget. A unit in a hidden project is not
+// sent and costs nothing. It returns the largest unit kept and whether it
+// dropped any.
+func fitSearchIndexSnapshotPage(units []db.ListSearchIndexIssueSizesRow, hidden projectaccess.Hidden, used, budget int64) ([]db.ListSearchIndexIssueSizesRow, int64, bool) {
+	var largest int64
+	for i, u := range units {
+		var size int64
+		if hidden.CanSeeProject(u.ProjectID) {
+			size = searchIndexUnitBytes(u)
+		}
+		if i > 0 && used+size > budget {
+			return units[:i], largest, true
+		}
+		used += size
+		largest = max(largest, size)
+	}
+	return units, largest, false
+}
+
+// searchIndexSnapshotSizeBatch is the first batch of issues a snapshot page
+// sizes; each further batch doubles.
+const searchIndexSnapshotSizeBatch = 16
+
+// sizeSearchIndexSnapshotUnits sizes the issues after afterNumber, in batches
+// that double, until it holds limit+1 of them (one more than a page, to tell
+// whether another page follows), the workspace runs out, or the units already
+// overflow the page budget on top of used. A page of long threads then reads
+// the comment lengths of a few issues, not of limit issues it cannot send.
+func sizeSearchIndexSnapshotUnits(
+	afterNumber int32,
+	limit int,
+	hidden projectaccess.Hidden,
+	used int64,
+	sizes func(afterNumber int32, n int) ([]db.ListSearchIndexIssueSizesRow, error),
+) ([]db.ListSearchIndexIssueSizesRow, error) {
+	var units []db.ListSearchIndexIssueSizesRow
+	for batch := searchIndexSnapshotSizeBatch; len(units) <= limit; batch *= 2 {
+		n := min(batch, limit+1-len(units))
+		rows, err := sizes(afterNumber, n)
+		if err != nil {
+			return nil, err
+		}
+		units = append(units, rows...)
+		if len(rows) < n {
+			break
+		}
+		afterNumber = rows[len(rows)-1].Number
+		for _, u := range rows {
+			if hidden.CanSeeProject(u.ProjectID) {
+				used += searchIndexUnitBytes(u)
+			}
+		}
+		if used > searchIndexSnapshotPageBytes {
+			break
+		}
+	}
+	return units, nil
 }
 
 func writeSearchIndexBusy(w http.ResponseWriter) {
@@ -303,10 +432,16 @@ type SearchIndexChangesResponse struct {
 }
 
 // RequireLocalSearchIndex answers 404 while the local_search_index kill switch
-// is off. Clients treat that like an older server without these endpoints and
-// keep using server search.
+// is off for the caller. Clients treat that like an older server without these
+// endpoints and keep using server search. The flag is evaluated for the
+// calling user and workspace, so a percent rollout buckets by user, and later
+// handlers see the same evaluation context.
 func (h *Handler) RequireLocalSearchIndex(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
+			UserID:      requestUserID(r),
+			WorkspaceID: h.resolveWorkspaceID(r),
+		}))
 		if !featureflags.LocalSearchIndexEnabled(r.Context(), h.FeatureFlags) {
 			writeError(w, http.StatusNotFound, "local search index is disabled")
 			return
@@ -351,53 +486,92 @@ func (h *Handler) writeSearchIndexError(w http.ResponseWriter, r *http.Request, 
 }
 
 // GetSearchIndexManifest returns the snapshot a new local copy starts from and
-// the size of the text it would hold.
+// the size of the text it would hold. It answers 404, as for a disabled index,
+// when the workspace holds a unit too large for any snapshot page, or has too
+// many comments to size within the statement timeout, so the client searches
+// through the server instead of downloading a copy it could never finish.
 func (h *Handler) GetSearchIndexManifest(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
+	ctx := r.Context()
 	wsUUID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace_id")
 	if !ok {
+		return
+	}
+	if searchIndexDeclinedAfterTimeout(wsUUID) {
+		writeError(w, http.StatusNotFound, "workspace is too large for a local search index")
 		return
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
 	if !ok {
 		return
 	}
-	release, ok := acquireSearchIndexBootstrapSlot(r.Context())
+	release, ok := acquireSearchIndexBootstrapSlot(ctx)
 	if !ok {
-		if writeRequestCancellation(w, r, r.Context().Err()) {
+		if writeRequestCancellation(w, r, ctx.Err()) {
 			return
 		}
 		writeSearchIndexBusy(w)
 		return
 	}
 	defer release()
-	var row db.GetSearchIndexManifestRow
-	err := h.runSearchIndexRead(r.Context(), func(q *db.Queries) error {
+	var (
+		row   db.GetSearchIndexManifestRow
+		units []db.ListSearchIndexWorkspaceIssueSizesRow
+	)
+	err := h.runSearchIndexRead(ctx, func(q *db.Queries) error {
 		var err error
-		row, err = q.GetSearchIndexManifest(r.Context(), db.GetSearchIndexManifestParams{
+		row, err = q.GetSearchIndexManifest(ctx, db.GetSearchIndexManifestParams{
 			WorkspaceID:      wsUUID,
 			HiddenProjectIds: hidden.Param(),
 		})
+		if err != nil {
+			return err
+		}
+		units, err = q.ListSearchIndexWorkspaceIssueSizes(ctx, wsUUID)
 		return err
 	})
+	if isSearchStatementTimeout(err) && ctx.Err() == nil {
+		declineSearchIndexAfterTimeout(wsUUID)
+		slog.Info("search index declined a workspace it could not size in time",
+			append(logger.RequestAttrs(r), "workspace_id", uuidToString(wsUUID))...)
+		writeError(w, http.StatusNotFound, "workspace is too large for a local search index")
+		return
+	}
 	if err != nil {
 		h.writeSearchIndexError(w, r, "manifest", err)
 		return
 	}
-	if writeQueryCancellation(w, r, r.Context().Err()) {
+	resp := SearchIndexManifestResponse{
+		Cursor:       encodeSearchIndexCursor(searchIndexCursor{Since: row.Snapshot}),
+		ProjectCount: row.ProjectCount,
+		TextBytes:    row.ProjectBytes,
+	}
+	// The first snapshot page carries every project, so they count as a unit.
+	largest := searchIndexProjectsBytes(row.ProjectCount, row.ProjectBytes)
+	for _, u := range units {
+		if !hidden.CanSeeProject(u.ProjectID) {
+			continue
+		}
+		resp.IssueCount++
+		resp.CommentCount += u.CommentCount
+		resp.TextBytes += u.TextBytes + u.CommentBytes
+		largest = max(largest, searchIndexUnitBytes(db.ListSearchIndexIssueSizesRow(u)))
+	}
+	if largest > searchIndexUnitMaxBytes {
+		writeSearchIndexTooLarge(w, r, wsUUID, largest)
 		return
 	}
-	writeJSON(w, http.StatusOK, SearchIndexManifestResponse{
-		Cursor:       encodeSearchIndexCursor(searchIndexCursor{Since: row.Snapshot}),
-		IssueCount:   row.IssueCount,
-		CommentCount: row.CommentCount,
-		ProjectCount: row.ProjectCount,
-		TextBytes:    row.IssueBytes + row.CommentBytes + row.ProjectBytes,
-	})
+	if writeQueryCancellation(w, r, ctx.Err()) {
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // GetSearchIndexSnapshot returns one page of issues ordered by number, every
-// live comment on those issues, and (on the first page) every project.
+// live comment on those issues, and (on the first page) every project. A page
+// ends at limit issues or at the text budget, whichever comes first; sizes are
+// read before any body, so only the issues and comments the page sends are
+// loaded.
 func (h *Handler) GetSearchIndexSnapshot(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
 	ctx := r.Context()
@@ -423,9 +597,13 @@ func (h *Handler) GetSearchIndexSnapshot(w http.ResponseWriter, r *http.Request)
 		}
 		limit = min(v, searchIndexSnapshotMaxLimit)
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
+	if !ok {
+		return
+	}
 	release, ok := acquireSearchIndexBootstrapSlot(ctx)
 	if !ok {
-		if writeRequestCancellation(w, r, r.Context().Err()) {
+		if writeRequestCancellation(w, r, ctx.Err()) {
 			return
 		}
 		writeSearchIndexBusy(w)
@@ -434,76 +612,106 @@ func (h *Handler) GetSearchIndexSnapshot(w http.ResponseWriter, r *http.Request)
 	defer release()
 
 	var (
+		units    []db.ListSearchIndexIssueSizesRow
+		largest  int64
+		hasMore  bool
 		issues   []db.Issue
 		comments []db.ListSearchIndexCommentsByIssuesRow
 		projects []db.Project
 	)
 	err := h.runSearchIndexRead(ctx, func(q *db.Queries) error {
 		var err error
-		issues, err = q.ListSearchIndexIssuesPage(ctx, db.ListSearchIndexIssuesPageParams{
-			WorkspaceID: wsUUID,
-			AfterNumber: int32(afterNumber),
-			PageLimit:   int32(limit),
-		})
+		var used int64
+		if afterNumber == 0 {
+			if projects, err = q.ListSearchIndexProjects(ctx, wsUUID); err != nil {
+				return err
+			}
+			projects = visibleProjects(hidden, projects)
+			var stored int64
+			for _, p := range projects {
+				stored += int64(len(p.Title) + len(p.Description.String))
+			}
+			used = searchIndexProjectsBytes(int64(len(projects)), stored)
+		}
+		units, err = sizeSearchIndexSnapshotUnits(int32(afterNumber), limit, hidden, used,
+			func(after int32, n int) ([]db.ListSearchIndexIssueSizesRow, error) {
+				return q.ListSearchIndexIssueSizes(ctx, db.ListSearchIndexIssueSizesParams{
+					WorkspaceID: wsUUID,
+					AfterNumber: after,
+					PageLimit:   int32(n),
+				})
+			})
 		if err != nil {
 			return err
 		}
-		if len(issues) > 0 {
-			ids := make([]pgtype.UUID, len(issues))
-			for i, is := range issues {
-				ids[i] = is.ID
-			}
-			comments, err = q.ListSearchIndexCommentsByIssues(ctx, db.ListSearchIndexCommentsByIssuesParams{
-				WorkspaceID: wsUUID,
-				IssueIds:    ids,
-			})
-			if err != nil {
-				return err
+		if len(units) > limit {
+			units = units[:limit]
+			hasMore = true
+		}
+		// Paging advances over hidden issues too, so they cannot end the
+		// snapshot early or stall it; they are just not sent.
+		var largestUnit int64
+		var cut bool
+		units, largestUnit, cut = fitSearchIndexSnapshotPage(units, hidden, used, searchIndexSnapshotPageBytes)
+		hasMore = hasMore || cut
+		if largest = max(used, largestUnit); largest > searchIndexUnitMaxBytes {
+			return errSearchIndexTooLarge
+		}
+		var ids []pgtype.UUID
+		for _, u := range units {
+			if hidden.CanSeeProject(u.ProjectID) {
+				ids = append(ids, u.ID)
 			}
 		}
-		if afterNumber == 0 {
-			projects, err = q.ListSearchIndexProjects(ctx, wsUUID)
+		if len(ids) == 0 {
+			return nil
 		}
+		if issues, err = q.ListSearchIndexIssuesByIDs(ctx, db.ListSearchIndexIssuesByIDsParams{WorkspaceID: wsUUID, Ids: ids}); err != nil {
+			return err
+		}
+		comments, err = q.ListSearchIndexCommentsByIssues(ctx, db.ListSearchIndexCommentsByIssuesParams{
+			WorkspaceID: wsUUID,
+			IssueIds:    ids,
+		})
 		return err
 	})
+	if errors.Is(err, errSearchIndexTooLarge) {
+		// A unit grew past the bound after the manifest accepted the workspace.
+		writeSearchIndexTooLarge(w, r, wsUUID, largest)
+		return
+	}
 	if err != nil {
 		h.writeSearchIndexError(w, r, "snapshot", err)
 		return
 	}
-	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
-	if !ok {
-		return
-	}
-	// Paging advances over the unfiltered page so a hidden issue cannot end
-	// the snapshot early or stall it.
-	pageLen := len(issues)
 	nextAfterNumber := int32(afterNumber)
-	if pageLen > 0 {
-		nextAfterNumber = issues[pageLen-1].Number
+	if len(units) > 0 {
+		nextAfterNumber = units[len(units)-1].Number
 	}
-	visibleIssues := filterVisibleIssues(hidden, issues)
-	visibleIssueIDs := make(map[pgtype.UUID]bool, len(visibleIssues))
-	for _, is := range visibleIssues {
-		visibleIssueIDs[is.ID] = true
-	}
+	slices.SortFunc(issues, func(a, b db.Issue) int { return cmp.Compare(a.Number, b.Number) })
 
 	resp := SearchIndexSnapshotResponse{
-		Issues:          h.searchIndexIssues(ctx, wsUUID, hidden, visibleIssues),
+		Issues:          h.searchIndexIssues(ctx, wsUUID, hidden, issues),
 		Comments:        make([]SearchIndexComment, 0, len(comments)),
-		Projects:        searchIndexProjects(visibleProjects(hidden, projects)),
+		Projects:        searchIndexProjects(projects),
 		NextAfterNumber: nextAfterNumber,
-		Done:            pageLen < limit,
+		Done:            !hasMore,
 	}
 	for _, c := range comments {
-		if !visibleIssueIDs[c.IssueID] {
-			continue
-		}
 		resp.Comments = append(resp.Comments, searchIndexComment(c.ID, c.IssueID, c.Content, c.CreatedAt))
 	}
-	if writeQueryCancellation(w, r, r.Context().Err()) {
+	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// writeSearchIndexTooLarge answers like a disabled index, so released clients
+// drop their copy and search through the server, and try again much later.
+func writeSearchIndexTooLarge(w http.ResponseWriter, r *http.Request, wsUUID pgtype.UUID, unitBytes int64) {
+	slog.Info("search index declined a workspace with an oversized unit",
+		append(logger.RequestAttrs(r), "workspace_id", uuidToString(wsUUID), "unit_bytes", unitBytes)...)
+	writeError(w, http.StatusNotFound, "workspace is too large for a local search index")
 }
 
 // ListSearchIndexChanges returns the entities written after the cursor's

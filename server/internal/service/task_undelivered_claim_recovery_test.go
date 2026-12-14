@@ -185,7 +185,6 @@ func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 	failed, err := svc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
 		DeliveryWindowSecs:        DispatchDeliveryWindow.Seconds(),
 		DispatchTimeoutSecs:       dispatchTimeout.Seconds(),
-		RuntimeStaleSecs:          RuntimeClaimFreshnessSeconds,
 		RuntimeReconnectGraceSecs: 600,
 	})
 	if err != nil {
@@ -209,26 +208,26 @@ func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 }
 
 // A task past the delivery window still gets the runtime reconnect grace: it
-// fails while its runtime is healthy (it had every chance to be delivered) or
-// has been silent past the grace, and waits while a recently seen runtime may
-// still reconnect and start it.
+// fails while its runtime is online (it had every chance to be delivered) or
+// has been offline past the grace, and waits while an offline runtime may
+// still reconnect and start it. Online is read from status alone; last_seen_at
+// only ages offline rows (MUL-10946).
 func TestUndeliveredDispatchedTasks_RuntimeLiveness(t *testing.T) {
 	const (
 		dispatchTimeout = 5 * time.Minute
 		reconnectGrace  = 10 * time.Minute
 	)
-	staleButInGrace := time.Duration(RuntimeClaimFreshnessSeconds)*time.Second + time.Minute
 	cases := []struct {
 		name     string
 		status   string
 		lastSeen time.Duration
 		wantFail bool
 	}{
-		{"online with fresh heartbeat", "online", 0, true},
-		{"online with stale heartbeat inside grace", "online", staleButInGrace, false},
+		{"online, last seen just now", "online", 0, true},
+		{"online, last seen inside grace", "online", 2 * time.Minute, true},
+		{"online, last seen past grace", "online", reconnectGrace + time.Minute, true},
 		{"offline inside grace", "offline", 2 * time.Minute, false},
 		{"offline past grace", "offline", reconnectGrace + time.Minute, true},
-		{"online status but silent past grace", "online", reconnectGrace + time.Minute, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,7 +257,6 @@ func TestUndeliveredDispatchedTasks_RuntimeLiveness(t *testing.T) {
 			failed, err := svc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
 				DeliveryWindowSecs:        DispatchDeliveryWindow.Seconds(),
 				DispatchTimeoutSecs:       dispatchTimeout.Seconds(),
-				RuntimeStaleSecs:          RuntimeClaimFreshnessSeconds,
 				RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
 			})
 			if err != nil {

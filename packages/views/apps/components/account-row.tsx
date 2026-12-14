@@ -67,6 +67,7 @@ export function AccountRow({
   overview,
   title,
   subtitle,
+  connectedAction,
   agentId,
   on,
   className,
@@ -80,6 +81,8 @@ export function AccountRow({
   overview: AppsOverview;
   title: ReactNode;
   subtitle: ReactNode;
+  /** Optional action next to the account menu while connected. */
+  connectedAction?: ReactNode;
   /** The agent a member's ask is for. */
   agentId?: string;
   on: AccountRowHandlers;
@@ -161,24 +164,31 @@ export function AccountRow({
   }
   const canOpenMenu = !!account && (scope === "personal" || canManage);
 
+  // An extra action needs the status and controls to wrap together when the
+  // side panels leave too little room, even on a desktop viewport.
+  const withAction = !!connectedAction;
   return (
-    <div className={cn("space-y-2 px-4 py-3", className)} data-account-row={`${scope}:${slug}`}>
-      <div className="flex items-center gap-3">
+    <div
+      className={cn("px-4 py-3", withAction ? "@container flex flex-col gap-2" : "space-y-2", className)}
+      data-account-row={`${scope}:${slug}`}
+    >
+      <div className={cn("flex items-center gap-3", withAction && "@max-lg:flex-wrap @max-lg:gap-x-1 @max-lg:gap-y-2")}>
         {showLogo && <ComposioToolkitLogo slug={slug} name={name} fallbackLogo={logo} className="size-8 shrink-0" />}
-        <div className="min-w-0 flex-1 space-y-0.5">
+        <div className={cn("min-w-0 flex-1 space-y-0.5", withAction && "@max-lg:basis-full")}>
           <div className="truncate text-body font-medium">{title}</div>
           {subtitle}
         </div>
-        <div className="hidden min-w-0 max-w-[45%] shrink text-caption sm:flex">
+        <div className={cn("min-w-0 text-caption", withAction ? "flex" : "hidden max-w-[45%] sm:flex")}>
           <AppStatusLabel status={status} detail={detail} />
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className={cn("flex shrink-0 items-center gap-1", withAction && "ml-auto")}>
           {canManage && status === "requested" && (
             <Button size="xs" variant="ghost" disabled={dismiss.isPending} onClick={dismissRequests}>
               {t(($) => $.connected_apps.account_row.decline)}
             </Button>
           )}
           {button}
+          {status === "connected" && connectedAction}
           {canOpenMenu && on.activity && on.disconnect && (
             <AccountMenu
               label={t(($) => $.connected_apps.app_page.account_actions, { account: name })}
@@ -188,9 +198,11 @@ export function AccountRow({
           )}
         </div>
       </div>
-      <div className="text-caption sm:hidden">
-        <AppStatusLabel status={status} detail={detail} />
-      </div>
+      {!withAction && (
+        <div className="text-caption sm:hidden">
+          <AppStatusLabel status={status} detail={detail} />
+        </div>
+      )}
       {account?.actions_blocked && (
         <SavedAppRestriction
           kind="account"

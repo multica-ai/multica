@@ -296,5 +296,20 @@
   "toggle": {
     "expand": "展开折叠块",
     "collapse": "收起折叠块"
+  },
+  "inline_create_issue": {
+    "trigger": "创建任务",
+    "dialog_label": "创建任务",
+    "title_label": "任务标题",
+    "title_placeholder": "任务标题...",
+    "full_form": "完整表单",
+    "cancel": "取消",
+    "submit": "创建任务",
+    "submitting": "创建中...",
+    "retry": "重试创建",
+    "long_selection_hint": "选区较长，将替换为任务芯片；需保留原文到描述请点\"完整表单\"。",
+    "created_from_doc": "创建自文档 {{doc}}。",
+    "create_failed": "创建任务失败，请重试。",
+    "create_failed_with_reason": "创建任务失败：{{reason}}"
   }
 }

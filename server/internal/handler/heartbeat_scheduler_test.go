@@ -224,7 +224,7 @@ func TestBatchedHeartbeatScheduler_StopRecoveryUsesBoundedContextAndKnownWorkspa
 	}
 	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(context.Background(), db.MarkRuntimesOfflineByIDsParams{
 		Ids:          []pgtype.UUID{rt.ID},
-		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 	})
 	if err != nil {
 		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -295,7 +295,7 @@ func TestBatchedHeartbeatScheduler_RaceToOfflineSelfHeals(t *testing.T) {
 	// predicate is the fact receipt reconciliation is allowed to rely on.
 	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(context.Background(), db.MarkRuntimesOfflineByIDsParams{
 		Ids:          []pgtype.UUID{rt.ID},
-		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 	})
 	if err != nil {
 		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -483,7 +483,7 @@ func TestBatchedHeartbeatScheduler_SupersededReceiptStaysOffline(t *testing.T) {
 	// the flush omits it and the reconciliation decides whether to restore it.
 	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
 		Ids:          []pgtype.UUID{rt.ID},
-		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 	})
 	if err != nil {
 		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -537,7 +537,7 @@ func TestHeartbeatFlipReconcile_ClassifiesBindingAuthoritatively(t *testing.T) {
 		rt := loadRuntime(t, runtimeID)
 		rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
 			Ids:          []pgtype.UUID{rt.ID},
-			StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+			StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 		})
 		if err != nil {
 			t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -598,7 +598,7 @@ func TestHeartbeatFlipReconcile_ClassifiesBindingAuthoritatively(t *testing.T) {
 		rt := loadRuntime(t, runtimeID)
 		rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
 			Ids:          []pgtype.UUID{rt.ID},
-			StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+			StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 		})
 		if err != nil {
 			t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -630,7 +630,7 @@ func TestHeartbeatFlipReconcile_ClassifiesBindingAuthoritatively(t *testing.T) {
 		rt := loadRuntime(t, runtimeID)
 		rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
 			Ids:          []pgtype.UUID{rt.ID},
-			StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+			StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 		})
 		if err != nil {
 			t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)
@@ -835,7 +835,7 @@ func TestBatchedHeartbeatScheduler_HealthyBridgeReceiptRecovers(t *testing.T) {
 	}
 	rows, err := testHandler.Queries.MarkRuntimesOfflineByIDs(ctx, db.MarkRuntimesOfflineByIDsParams{
 		Ids:          []pgtype.UUID{rt.ID},
-		StaleSeconds: service.RuntimeClaimFreshnessSeconds,
+		StaleSeconds: service.RuntimeHeartbeatStaleSeconds,
 	})
 	if err != nil {
 		t.Fatalf("MarkRuntimesOfflineByIDs: %v", err)

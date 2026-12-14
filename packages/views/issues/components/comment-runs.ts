@@ -1,7 +1,9 @@
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { resolveRedirectedAnchorId } from "@multica/core/issues/delegated-failure";
-import { commentSupplementReceipts } from "@multica/core/issues/run-steering";
+import { commentSupplementReceipts, type DeliveredSteer } from "@multica/core/issues/run-steering";
+
+export type { DeliveredSteer } from "@multica/core/issues/run-steering";
 
 export interface CommentRun {
   task: AgentTask;
@@ -14,14 +16,8 @@ export interface CommentRun {
   steers?: readonly DeliveredSteer[];
 }
 
-/** A message that steered a running turn, placed where the run read it. */
-export interface DeliveredSteer {
-  id: string;
-  actorType: string;
-  actorId: string;
-  content: string;
-  deliveredAt: string;
-}
+/** What a comment header needs to open a run's transcript. */
+export type CommentRunLog = Pick<CommentRun, "task" | "steers">;
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
 
@@ -77,7 +73,8 @@ export function buildCommentRunView(
   timeline: readonly TimelineEntry[],
   previous = new Map<string, CommentRun[]>(),
   anchorRedirects: ReadonlyMap<string, string | null> = EMPTY_ANCHOR_REDIRECTS,
-): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[] } {
+  previousEarlierLogs: ReadonlyMap<string, Map<string, CommentRunLog>> = new Map(),
+): { timeline: readonly TimelineEntry[]; runs: Map<string, CommentRun[]>; standaloneRuns: CommentRun[]; earlierLogs: Map<string, Map<string, CommentRunLog>> } {
   // Quick create owns the issue's creation, not a turn inside the issue. The
   // backend links that task to the issue after success so it remains available
   // in Execution history, but it must not become an unanchored Activity block.
@@ -91,7 +88,7 @@ export function buildCommentRunView(
       const ids = supplementalByTask.get(receipt.task_id) ?? [];
       ids.push(entry.id);
       supplementalByTask.set(receipt.task_id, ids);
-      if (receipt.status !== "delivered" || !receipt.delivered_at) continue;
+      if (receipt.status !== "delivered" || !receipt.delivered_at || isDeletedComment(entry)) continue;
       const steers = steersByTask.get(receipt.task_id) ?? [];
       if (steers.at(-1)?.id === entry.id) continue;
       steers.push({ id: entry.id, actorType: entry.actor_type, actorId: entry.actor_id, content: entry.content ?? "", deliveredAt: receipt.delivered_at });
@@ -148,8 +145,11 @@ export function buildCommentRunView(
         : [source.trigger_comment_id, ...(source.coalesced_comment_ids ?? [])];
       const rawIds = [
         ...baseIds,
-        ...(source.supplement_comment_ids ?? []),
-        ...(supplementalByTask.get(source.id) ?? []),
+        // Guidance that reached the run after its reply is not that reply's input.
+        ...supplementsBeforeReply([
+          ...(source.supplement_comment_ids ?? []),
+          ...(supplementalByTask.get(source.id) ?? []),
+        ], comments, reply, source.id),
       ];
       const ids = [...new Set(
         rawIds.flatMap((id) => {
@@ -217,15 +217,42 @@ export function buildCommentRunView(
       ? { ...entry, parent_id: parent } : entry;
   });
   const projectedComments = new Map(projected.filter((entry) => entry.type === "comment").map((entry) => [entry.id, entry]));
-  const grouped = new Map<string, CommentRun[]>();
-  for (const run of placements) {
-    let root = projectedComments.get(run.anchorCommentId ?? run.commentId ?? "");
-    if (!root) continue;
+  function projectedRoot(id: string) {
+    let root = projectedComments.get(id);
+    if (!root) return;
     const ancestors = new Set([root.id]);
     while (root.parent_id && projectedComments.has(root.parent_id) && !ancestors.has(root.parent_id)) {
       root = projectedComments.get(root.parent_id)!;
       ancestors.add(root.id);
     }
+    return root;
+  }
+  // Earlier outputs link to the transcript without creating another run slot.
+  const earlierLogs = new Map<string, Map<string, CommentRunLog>>();
+  for (const entry of comments.values()) {
+    if (entry.actor_type !== "agent" || !entry.source_task_id || isDeletedComment(entry)) continue;
+    const task = byTask.get(entry.source_task_id);
+    if (!task || replies.get(task.id) === entry || isRunFailureNotice(entry, task)) continue;
+    const root = projectedRoot(entry.id);
+    if (!root) continue;
+    const logs = earlierLogs.get(root.id) ?? new Map<string, CommentRunLog>();
+    logs.set(entry.id, { task, steers: steersByTask.get(task.id) });
+    earlierLogs.set(root.id, logs);
+  }
+  // Keep an unchanged thread's map so its memoized comment card does not rerender.
+  for (const [root, logs] of earlierLogs) {
+    const prior = previousEarlierLogs.get(root);
+    if (prior?.size === logs.size && [...logs].every(([id, log]) => {
+      const before = prior.get(id);
+      return before?.task === log.task && sameSteers(before.steers, log.steers);
+    })) {
+      earlierLogs.set(root, prior);
+    }
+  }
+  const grouped = new Map<string, CommentRun[]>();
+  for (const run of placements) {
+    const root = projectedRoot(run.anchorCommentId ?? run.commentId ?? "");
+    if (!root) continue;
     const rows = grouped.get(root.id) ?? [];
     rows.push(run);
     grouped.set(root.id, rows);
@@ -243,6 +270,7 @@ export function buildCommentRunView(
   return {
     timeline: projected,
     runs: grouped,
+    earlierLogs,
     standaloneRuns: placements.filter((run) => !run.anchorCommentId),
   };
 }
@@ -396,5 +424,37 @@ export function orderThreadWithRuns(
       && !(isDelegatedRecovery && anchor.id === root.id)
       && anchor.id !== commentAbove(index, item) ? anchor : undefined;
     return { run: item, reply, replyTo };
+  });
+}
+
+/**
+ * Guidance a member added to a run counts as an input that run answers only
+ * when it reached the run before the run's latest comment. A reply posted
+ * earlier cannot be answering it; without this, the thread quoted the late
+ * guidance on that reply ("Replying to …" pointing at a later message).
+ *
+ * Arrival is the receipt's delivery time for this run: a comment written
+ * before the reply can still reach the run after it. Guidance still in flight,
+ * or whose delivery failed, never reached the run. A delivered receipt without
+ * a delivery time (older servers), or no receipt at all, falls back to the
+ * comment's own time. Guidance not loaded yet, or a run without a comment,
+ * keeps every id so the wait-for-missing-comments logic still applies.
+ */
+export function supplementsBeforeReply<T extends string | null | undefined>(
+  supplementIds: readonly T[],
+  comments: ReadonlyMap<string, TimelineEntry>,
+  reply: TimelineEntry | undefined,
+  taskId: string,
+): T[] {
+  if (!reply) return [...supplementIds];
+  // The API serializes comment times to whole seconds; compare at that grain.
+  const replySecond = Math.floor(Date.parse(reply.created_at) / 1000);
+  return supplementIds.filter((id) => {
+    const comment = id ? comments.get(id) : undefined;
+    if (!comment) return true;
+    const receipt = commentSupplementReceipts(comment).find((candidate) => candidate.task_id === taskId);
+    if (receipt && receipt.status !== "delivered") return false;
+    const arrived = receipt?.delivered_at ?? comment.created_at;
+    return Math.floor(Date.parse(arrived) / 1000) <= replySecond;
   });
 }

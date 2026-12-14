@@ -129,6 +129,54 @@ func TestTaskSupplementLoopAcknowledgesBeforeTurnEnds(t *testing.T) {
 	}
 }
 
+// Hints sent while the WebSocket was down are lost, so the reconnect's
+// reconcile broadcast must trigger a claim instead of leaving the idle loop on
+// the hinted interval.
+func TestTaskSupplementLoopClaimsOnReconnect(t *testing.T) {
+	var claims atomic.Int32
+	d := taskSupplementTestDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		claims.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	})
+	d.hintedTaskSupplementPollInterval = time.Hour
+	d.reconcile = newReconcileBroadcaster()
+	d.reconcile.minBroadcastInterval = 0
+	d.wsRPC = newWSRPCClient(wsRPCResponseGrace)
+	d.wsRPC.attach(func(frame []byte) (*wsOutbound, error) { return &wsOutbound{data: frame}, nil })
+	session := &agent.Session{
+		SupplementReady: func() bool { return true },
+		Supplement:      func(context.Context, string) error { return nil },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.runTaskSupplementLoop(ctx, session, "task-reconnect", nil, d.logger)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	waitForClaims := func(want int32) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for claims.Load() < want {
+			if time.Now().After(deadline) {
+				t.Fatalf("claims = %d, want at least %d", claims.Load(), want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitForClaims(1)
+	time.Sleep(50 * time.Millisecond)
+	if got := claims.Load(); got != 1 {
+		t.Fatalf("claims while idle on a live WebSocket = %d, want 1", got)
+	}
+	d.reconcile.broadcast()
+	waitForClaims(2)
+}
+
 type supplementGateBackend struct {
 	supplementCalls atomic.Int32
 	enabled         bool

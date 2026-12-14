@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // searchIndexWorkspace creates an isolated workspace so manifest and snapshot
@@ -540,4 +543,249 @@ func TestFitSearchIndexChangesPage(t *testing.T) {
 	if len(kept) != 2 || cut {
 		t.Fatalf("got %d kept, cut=%v; want everything", len(kept), cut)
 	}
+}
+
+func searchIndexSnapshot(t *testing.T, wsID string, afterNumber int32, limit int) SearchIndexSnapshotResponse {
+	t.Helper()
+	return testutil.Decode[SearchIndexSnapshotResponse](t, testHandler.GetSearchIndexSnapshot,
+		searchIndexRequest(http.MethodGet, fmt.Sprintf("/api/search-index/snapshot?after_number=%d&limit=%d", afterNumber, limit), wsID, nil),
+		http.StatusOK)
+}
+
+// withSearchIndexSnapshotBounds shrinks the snapshot page budget and the
+// largest unit a workspace may hold, so a test can cross them with small
+// fixtures.
+func withSearchIndexSnapshotBounds(t *testing.T, pageBytes, unitMaxBytes int64) {
+	t.Helper()
+	previousPage, previousUnit := searchIndexSnapshotPageBytes, searchIndexUnitMaxBytes
+	searchIndexSnapshotPageBytes, searchIndexUnitMaxBytes = pageBytes, unitMaxBytes
+	t.Cleanup(func() { searchIndexSnapshotPageBytes, searchIndexUnitMaxBytes = previousPage, previousUnit })
+}
+
+// A run of large issues used to land in one snapshot page however large they
+// were; pages are now cut by the text they carry, and every issue still
+// arrives exactly once, with its comments.
+func TestSearchIndexSnapshotBoundPagesByBytes(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SNB")
+	// Each issue estimates at ~9.9 KiB, so two fit in 20 KiB and a third does not.
+	withSearchIndexSnapshotBounds(t, 20<<10, 16<<20)
+	body := strings.Repeat("x", 8<<10)
+	var want []string
+	for i := 0; i < 5; i++ {
+		want = append(want, dbfx.Issue(t, fmt.Sprintf("Large issue %d", i), testutil.Cols{"workspace_id": wsID, "description": body}))
+	}
+	commentA := dbfx.Comment(t, want[3], "first comment", testutil.Cols{"workspace_id": wsID})
+	commentB := dbfx.Comment(t, want[3], "second comment", testutil.Cols{"workspace_id": wsID})
+
+	seen := map[string]int{}
+	commentsOf := map[string][]string{}
+	after := int32(0)
+	for pages := 0; ; pages++ {
+		if pages > 5 {
+			t.Fatal("snapshot did not terminate")
+		}
+		page := searchIndexSnapshot(t, wsID, after, 200)
+		if len(page.Issues) > 2 {
+			t.Fatalf("page %d carries %d issues, want at most 2 within the byte budget", pages, len(page.Issues))
+		}
+		for _, is := range page.Issues {
+			seen[is.ID]++
+		}
+		for _, c := range page.Comments {
+			commentsOf[c.IssueID] = append(commentsOf[c.IssueID], c.ID)
+		}
+		if page.Done {
+			break
+		}
+		if page.NextAfterNumber <= after {
+			t.Fatalf("page %d next_after_number = %d, want past %d", pages, page.NextAfterNumber, after)
+		}
+		after = page.NextAfterNumber
+	}
+	for _, id := range want {
+		if seen[id] != 1 {
+			t.Fatalf("issue %s delivered %d times, want once (seen=%v)", id, seen[id], seen)
+		}
+	}
+	assertIDs(t, "comments", sortedIDs(commentsOf[want[3]]...), []string{commentA, commentB})
+}
+
+// An issue whose comments alone exceed the budget is served on a page of its
+// own, so the snapshot still advances past it; a page of exactly limit issues
+// with nothing after it is the last one.
+func TestSearchIndexSnapshotServesLargeUnitAlone(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SNL")
+	withSearchIndexSnapshotBounds(t, 4<<10, 16<<20)
+	large := dbfx.Issue(t, "Long thread", testutil.Cols{"workspace_id": wsID})
+	huge := dbfx.Comment(t, large, strings.Repeat("y", 16<<10), testutil.Cols{"workspace_id": wsID})
+	second := dbfx.Issue(t, "Second", testutil.Cols{"workspace_id": wsID})
+	third := dbfx.Issue(t, "Third", testutil.Cols{"workspace_id": wsID})
+
+	first := searchIndexSnapshot(t, wsID, 0, 2)
+	assertIDs(t, "first page issues", issueIDs(first.Issues), []string{large})
+	assertIDs(t, "first page comments", commentIDs(first.Comments), []string{huge})
+	if first.Done {
+		t.Fatal("first page ended the snapshot early")
+	}
+	rest := searchIndexSnapshot(t, wsID, first.NextAfterNumber, 2)
+	assertIDs(t, "second page issues", issueIDs(rest.Issues), []string{second, third})
+	if !rest.Done {
+		t.Fatal("a page holding the last limit issues must be the last page")
+	}
+}
+
+// A workspace holding a unit larger than any page may carry gets no local
+// copy: the manifest and the snapshot both answer 404, as for a disabled index.
+func TestSearchIndexDeclinesOversizedUnit(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SND")
+	withSearchIndexSnapshotBounds(t, 4<<20, 64<<10)
+	issue := dbfx.Issue(t, "Growing thread", testutil.Cols{"workspace_id": wsID})
+	dbfx.Comment(t, issue, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
+	searchIndexManifest(t, wsID)
+	searchIndexSnapshot(t, wsID, 0, 200)
+
+	// Two comments that each fit can still add up past the bound.
+	dbfx.Comment(t, issue, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
+	testutil.Call(t, testHandler.GetSearchIndexManifest,
+		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", wsID, nil)).Want(http.StatusNotFound)
+	testutil.Call(t, testHandler.GetSearchIndexSnapshot,
+		searchIndexRequest(http.MethodGet, "/api/search-index/snapshot", wsID, nil)).Want(http.StatusNotFound)
+}
+
+// The flag is evaluated per user, so a percent rollout turns the index on for
+// some users and not others, the same way on every request.
+func TestRequireLocalSearchIndexBucketsByUser(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	t.Setenv("FF_LOCAL_SEARCH_INDEX", "50%")
+	h := *testHandler
+	h.FeatureFlags = featureflag.NewService(featureflag.NewEnvProvider("FF_"))
+	guarded := h.RequireLocalSearchIndex(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := featureflag.EvalContextFrom(r.Context()).UserID; got != r.Header.Get("X-User-ID") {
+			t.Errorf("handler sees eval user %q, want %q", got, r.Header.Get("X-User-ID"))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	statuses := map[int]int{}
+	for i := 0; i < 40; i++ {
+		userID := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		status := testutil.Call(t, guarded.ServeHTTP, asUser(newRequest(http.MethodGet, "/api/search-index/manifest", nil), userID)).Code
+		again := testutil.Call(t, guarded.ServeHTTP, asUser(newRequest(http.MethodGet, "/api/search-index/manifest", nil), userID)).Code
+		if status != again {
+			t.Fatalf("user %s got %d then %d, want a stable decision", userID, status, again)
+		}
+		statuses[status]++
+	}
+	if statuses[http.StatusOK] == 0 || statuses[http.StatusNotFound] == 0 {
+		t.Fatalf("statuses = %v, want some users in and some out of a 50%% rollout", statuses)
+	}
+}
+
+func TestFitSearchIndexSnapshotPage(t *testing.T) {
+	unit := func(number int32, text int64) db.ListSearchIndexIssueSizesRow {
+		return db.ListSearchIndexIssueSizesRow{Number: number, TextBytes: text}
+	}
+	size := searchIndexUnitBytes(unit(0, 1000))
+	visible := projectaccess.Hidden{}
+
+	kept, largest, cut := fitSearchIndexSnapshotPage([]db.ListSearchIndexIssueSizesRow{unit(1, 1000), unit(2, 1000), unit(3, 1000)}, visible, 0, 2*size)
+	if len(kept) != 2 || largest != size || !cut {
+		t.Fatalf("got %d kept, largest %d, cut=%v; want the two that fit", len(kept), largest, cut)
+	}
+	// Projects already on the page leave less room for issues.
+	kept, _, cut = fitSearchIndexSnapshotPage([]db.ListSearchIndexIssueSizesRow{unit(1, 1000), unit(2, 1000)}, visible, size, 2*size)
+	if len(kept) != 1 || !cut {
+		t.Fatalf("got %d kept, cut=%v; want one beside the projects", len(kept), cut)
+	}
+	// The first unit is always kept, so a snapshot advances past it.
+	kept, largest, cut = fitSearchIndexSnapshotPage([]db.ListSearchIndexIssueSizesRow{unit(1, 1<<20), unit(2, 10)}, visible, 0, 4<<10)
+	if len(kept) != 1 || largest != searchIndexUnitBytes(unit(0, 1<<20)) || !cut {
+		t.Fatalf("got %d kept, largest %d, cut=%v; want the large unit alone", len(kept), largest, cut)
+	}
+	// Comments count toward the unit, each with its encoded fields.
+	withComments := db.ListSearchIndexIssueSizesRow{TextBytes: 100, CommentBytes: 900, CommentCount: 3}
+	if got, want := searchIndexUnitBytes(withComments), int64(1000+100+searchIndexEntityOverhead+3*searchIndexCommentOverhead); got != want {
+		t.Fatalf("unit estimate = %d, want %d", got, want)
+	}
+}
+
+func TestSizeSearchIndexSnapshotUnits(t *testing.T) {
+	withSearchIndexSnapshotBounds(t, 1<<20, 16<<20)
+	// A workspace of 1000 issues, each unit estimating at size(text).
+	sizer := func(text int64, requested *[]int) func(int32, int) ([]db.ListSearchIndexIssueSizesRow, error) {
+		return func(after int32, n int) ([]db.ListSearchIndexIssueSizesRow, error) {
+			*requested = append(*requested, n)
+			var rows []db.ListSearchIndexIssueSizesRow
+			for number := after + 1; number <= 1000 && len(rows) < n; number++ {
+				rows = append(rows, db.ListSearchIndexIssueSizesRow{Number: number, TextBytes: text})
+			}
+			return rows, nil
+		}
+	}
+
+	// Small issues: batches grow until one more than the page limit is held.
+	var requested []int
+	units, err := sizeSearchIndexSnapshotUnits(0, 200, projectaccess.Hidden{}, 0, sizer(10, &requested))
+	if err != nil || len(units) != 201 || units[200].Number != 201 {
+		t.Fatalf("got %d units (err %v), want 201 in number order", len(units), err)
+	}
+	if fmt.Sprint(requested) != "[16 32 64 89]" {
+		t.Fatalf("requested batches %v, want [16 32 64 89]", requested)
+	}
+
+	// Long threads: sizing stops at the first batch that overflows the budget.
+	requested = nil
+	units, err = sizeSearchIndexSnapshotUnits(0, 200, projectaccess.Hidden{}, 0, sizer(100<<10, &requested))
+	if err != nil || len(units) != 16 || fmt.Sprint(requested) != "[16]" {
+		t.Fatalf("got %d units after batches %v (err %v), want one batch of 16", len(units), requested, err)
+	}
+
+	// The workspace runs out before the page limit.
+	requested = nil
+	units, err = sizeSearchIndexSnapshotUnits(990, 200, projectaccess.Hidden{}, 0, sizer(10, &requested))
+	if err != nil || len(units) != 10 || fmt.Sprint(requested) != "[16]" {
+		t.Fatalf("got %d units after batches %v (err %v), want the last 10", len(units), requested, err)
+	}
+}
+
+// A workspace whose manifest runs past the statement timeout is declined like
+// a disabled index, and then for a while without reading it again.
+func TestSearchIndexManifestDeclinesAfterTimeout(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	slow := searchIndexWorkspace(t, "SNT")
+	other := searchIndexWorkspace(t, "SNU")
+	t.Cleanup(func() {
+		searchIndexTimedOut.Lock()
+		delete(searchIndexTimedOut.until, parseUUID(slow))
+		searchIndexTimedOut.Unlock()
+	})
+	h := *testHandler
+	h.TxStarter = requestCancellationTxStarter{txStarter: testPool, fault: requestCancellationDB{
+		query: "ListSearchIndexWorkspaceIssueSizes",
+		err:   &pgconn.PgError{Code: "57014"},
+	}}
+	testutil.Call(t, h.GetSearchIndexManifest,
+		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+
+	// The real database would answer now; the decline holds without reading it.
+	testutil.Call(t, testHandler.GetSearchIndexManifest,
+		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+	searchIndexManifest(t, other)
+
+	searchIndexTimedOut.Lock()
+	searchIndexTimedOut.until[parseUUID(slow)] = time.Now().Add(-time.Second)
+	searchIndexTimedOut.Unlock()
+	searchIndexManifest(t, slow)
 }
