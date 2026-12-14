@@ -25,6 +25,13 @@ type larkFakeUpstream struct {
 	proxyTokens     []string
 	rejectToken     string
 	missingScopeHit bool
+	// onDeviceToken runs while PollDeviceToken waits on "upstream", so a test
+	// can disconnect or switch the app before the token comes back.
+	onDeviceToken func()
+	// onForward runs while ForwardProxy waits on "upstream" with token.
+	onForward func(token string)
+	// rejectAllTokens answers every proxied call with an expired-token error.
+	rejectAllTokens bool
 }
 
 func (f *larkFakeUpstream) BeginAppRegistration(_ context.Context, brand string) (connectedapps.LarkRegistrationBegin, error) {
@@ -82,6 +89,12 @@ func (f *larkFakeUpstream) issueToken(scope string) connectedapps.LarkTokenRespo
 
 func (f *larkFakeUpstream) PollDeviceToken(_ context.Context, brand, appID, appSecret, deviceCode string) (connectedapps.LarkTokenResponse, error) {
 	f.mu.Lock()
+	hook := f.onDeviceToken
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.authPolls++
 	return f.issueToken("offline_access docx:document im:message calendar:calendar:readonly"), nil
@@ -99,13 +112,18 @@ func (f *larkFakeUpstream) GetUserInfo(_ context.Context, brand, accessToken str
 }
 
 func (f *larkFakeUpstream) ForwardProxy(_ context.Context, method, targetURL string, headers http.Header, body []byte) (connectedapps.LarkProxyResponse, error) {
+	token := strings.TrimPrefix(headers.Get("Authorization"), "Bearer ")
+	f.mu.Lock()
+	hook := f.onForward
+	f.mu.Unlock()
+	if hook != nil {
+		hook(token)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	auth := headers.Get("Authorization")
-	token := strings.TrimPrefix(auth, "Bearer ")
 	f.proxyCalls = append(f.proxyCalls, method+" "+targetURL)
 	f.proxyTokens = append(f.proxyTokens, token)
-	if f.rejectToken != "" && token == f.rejectToken {
+	if f.rejectAllTokens || (f.rejectToken != "" && token == f.rejectToken) {
 		return connectedapps.LarkProxyResponse{
 			StatusCode: http.StatusOK,
 			Headers:    http.Header{"Content-Type": {"application/json"}},
@@ -163,17 +181,330 @@ func newLarkAppsFixture(t *testing.T) *larkAppsFixture {
 
 func (f *larkAppsFixture) proxyCall(t *testing.T, runToken, target, method, path string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.proxyCallWithAuthHeader(t, runToken, target, method, path, "Authorization", body)
+}
+
+func (f *larkAppsFixture) proxyCallWithAuthHeader(t *testing.T, runToken, target, method, path, authHeader string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, connectedapps.LarkProxyPath, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+runToken)
 	req.Header.Set(connectedapps.HeaderLarkProxyTarget, target)
 	req.Header.Set(connectedapps.HeaderLarkProxyMethod, method)
 	req.Header.Set(connectedapps.HeaderLarkProxyPath, path)
 	req.Header.Set(connectedapps.HeaderLarkProxyIdentity, "user")
-	req.Header.Set(connectedapps.HeaderLarkProxyAuthHeader, "Authorization")
+	req.Header.Set(connectedapps.HeaderLarkProxyAuthHeader, authHeader)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	f.h.AppsLarkProxy(w, req)
 	return w
+}
+
+// saveManualApp stores self-built app credentials for testUserID (Step 1).
+func (f *larkAppsFixture) saveManualApp(t *testing.T, appID string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.SaveLarkManualApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/manual-app",
+		map[string]any{"brand": "feishu", "app_id": appID, "app_secret": "sec-" + appID}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save manual app %s = %d: %s", appID, w.Code, w.Body.String())
+	}
+}
+
+// beginAuth starts Device Flow for testUserID and returns its session token.
+func (f *larkAppsFixture) beginAuth(t *testing.T) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{"domains": []string{"docs", "im"}}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("auth begin = %d: %s", w.Code, w.Body.String())
+	}
+	var res connectedapps.LarkAuthBeginResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.SessionToken == "" {
+		t.Fatalf("auth begin body = %s (%v)", w.Body.String(), err)
+	}
+	return res.SessionToken
+}
+
+// pollAuth polls Device Flow once and returns the reported status.
+func (f *larkAppsFixture) pollAuth(t *testing.T, sessionToken string) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.PollLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/poll", map[string]any{"session_token": sessionToken}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("auth poll = %d: %s", w.Code, w.Body.String())
+	}
+	var res struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("auth poll body = %s: %v", w.Body.String(), err)
+	}
+	return res.Status
+}
+
+type larkConnectionRow struct {
+	id, status, appID string
+	appSecret, access []byte
+}
+
+// connection loads testUserID's Feishu / Lark connection straight from the DB.
+func (f *larkAppsFixture) connection(t *testing.T) larkConnectionRow {
+	t.Helper()
+	var row larkConnectionRow
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT id::text, status, app_id, app_secret, access_token FROM lark_app_connection
+		 WHERE scope = 'personal' AND owner_id = $1 AND workspace_id = $2 AND app_slug = 'feishu'`,
+		testUserID, testWorkspaceID,
+	).Scan(&row.id, &row.status, &row.appID, &row.appSecret, &row.access); err != nil {
+		t.Fatalf("load lark connection: %v", err)
+	}
+	return row
+}
+
+func (f *larkAppsFixture) disconnect(t *testing.T, connID string) {
+	t.Helper()
+	req := appsReqAs(t, testUserID, http.MethodDelete, "/api/integrations/composio/connections/"+connID, nil)
+	w := httptest.NewRecorder()
+	f.h.DeleteComposioConnection(w, withURLParam(req, "id", connID))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("disconnect status = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func (f *larkAppsFixture) activeConnectionCount(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT count(*) FROM lark_app_connection WHERE owner_id = $1 AND workspace_id = $2 AND status = 'active'`,
+		testUserID, testWorkspaceID,
+	).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// MUL-11143: an authorization begun before a disconnect reports expired and
+// leaves the account revoked, including when the disconnect lands while the
+// token poll waits on Feishu / Lark.
+func TestLarkCLIApp_AuthorizationBegunBeforeDisconnectExpires(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_revoke_a")
+	session := f.beginAuth(t)
+	connID := f.connection(t).id
+
+	f.up.onDeviceToken = func() { f.disconnect(t, connID) }
+	if got := f.pollAuth(t, session); got != "expired" {
+		t.Fatalf("poll during a disconnect = %q, want expired", got)
+	}
+	f.up.onDeviceToken = nil
+	row := f.connection(t)
+	if row.status != "revoked" || len(row.access) != 0 || len(row.appSecret) != 0 {
+		t.Fatalf("after disconnect: status=%q access=%d secret=%d, want revoked without secrets", row.status, len(row.access), len(row.appSecret))
+	}
+	if n := f.activeConnectionCount(t); n != 0 {
+		t.Fatalf("active connections after disconnect = %d, want 0", n)
+	}
+
+	// Polled again after the disconnect, the session reads as expired (not as
+	// "configure an app first") and never reaches upstream.
+	polls := f.up.authPolls
+	if got := f.pollAuth(t, session); got != "expired" {
+		t.Fatalf("session polled after disconnect = %q, want expired", got)
+	}
+	if f.up.authPolls != polls {
+		t.Fatalf("session polled after disconnect reached upstream (%d -> %d)", polls, f.up.authPolls)
+	}
+
+	// Reconnecting the same app starts over: the session from before the
+	// disconnect stays dead, and is never polled upstream again.
+	f.saveManualApp(t, "cli_revoke_a")
+	if got := f.pollAuth(t, session); got != "expired" {
+		t.Fatalf("pre-disconnect session after reconnect = %q, want expired", got)
+	}
+	if f.up.authPolls != polls {
+		t.Fatalf("pre-disconnect session polled upstream (%d -> %d)", polls, f.up.authPolls)
+	}
+	if row := f.connection(t); row.status != "pending_auth" || len(row.access) != 0 {
+		t.Fatalf("pre-disconnect session changed the row: status=%q access=%d", row.status, len(row.access))
+	}
+
+	// A fresh authorization still connects.
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("fresh authorization = %q, want connected", got)
+	}
+	if row := f.connection(t); row.status != "active" || row.id != connID {
+		t.Fatalf("fresh authorization row = %+v, want active %s", row, connID)
+	}
+}
+
+// MUL-11143: when Feishu / Lark rejects a request's token even after a
+// refresh, only that authorization is expired. An account the user
+// disconnected and reconnected while the request was in flight keeps its new
+// tokens and stays active.
+func TestLarkCLIApp_RejectedTokenKeepsReconnectedAccount(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_reject_a")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	connID := f.connection(t).id
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+	const read = "/open-apis/calendar/v4/calendars"
+
+	// The retry after the refresh (token uat-2) waits on upstream while the
+	// user disconnects and reconnects (token uat-3); upstream then rejects
+	// uat-2.
+	f.up.rejectAllTokens = true
+	f.up.onForward = func(token string) {
+		if token != "uat-2" {
+			return
+		}
+		f.up.onForward = nil
+		f.disconnect(t, connID)
+		f.saveManualApp(t, "cli_reject_a")
+		if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+			t.Fatalf("reconnect = %q, want connected", got)
+		}
+	}
+	w := f.proxyCall(t, runToken, open, http.MethodGet, read, nil)
+	if strings.Contains(w.Body.String(), "sign_in_expired") {
+		t.Fatalf("reconnected account reported as signed out: %d %s", w.Code, w.Body.String())
+	}
+	row := f.connection(t)
+	if row.status != "active" || len(row.access) == 0 {
+		t.Fatalf("reconnected account: status=%q access=%d, want active with tokens", row.status, len(row.access))
+	}
+
+	// The reconnected token is the one used next; rejected as well, it does
+	// expire the account.
+	w = f.proxyCall(t, runToken, open, http.MethodGet, read, nil)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "sign_in_expired") {
+		t.Fatalf("rejected current token = %d: %s", w.Code, w.Body.String())
+	}
+	if row := f.connection(t); row.status != "expired" || len(row.access) != 0 {
+		t.Fatalf("rejected current token left status=%q access=%d, want expired without tokens", row.status, len(row.access))
+	}
+	f.up.rejectAllTokens = false
+	if got := f.up.proxyTokens; len(got) != 4 || got[0] != "uat-1" || got[1] != "uat-2" || got[2] != "uat-3" {
+		t.Fatalf("proxied tokens = %v, want uat-1, uat-2, then uat-3 and its refresh", got)
+	}
+}
+
+// MUL-11143: switching the account to another app invalidates authorizations
+// started against the old one, including an A -> B -> A switch made while a
+// poll was waiting on Feishu / Lark.
+func TestLarkCLIApp_AuthorizationForReplacedAppIsDropped(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_switch_a")
+	session := f.beginAuth(t)
+
+	f.up.onDeviceToken = func() {
+		f.saveManualApp(t, "cli_switch_b")
+		f.saveManualApp(t, "cli_switch_a")
+	}
+	if got := f.pollAuth(t, session); got != "expired" {
+		t.Fatalf("poll during an app switch = %q, want expired", got)
+	}
+	f.up.onDeviceToken = nil
+	if row := f.connection(t); row.status != "pending_auth" || row.appID != "cli_switch_a" || len(row.access) != 0 {
+		t.Fatalf("authorization for a replaced app landed: status=%q app=%q access=%d", row.status, row.appID, len(row.access))
+	}
+
+	// A session begun before a switch is refused without polling upstream.
+	session = f.beginAuth(t)
+	f.saveManualApp(t, "cli_switch_b")
+	polls := f.up.authPolls
+	if got := f.pollAuth(t, session); got != "expired" {
+		t.Fatalf("session for the old app = %q, want expired", got)
+	}
+	if f.up.authPolls != polls {
+		t.Fatalf("session for the old app polled upstream (%d -> %d)", polls, f.up.authPolls)
+	}
+	if row := f.connection(t); row.status != "pending_auth" || row.appID != "cli_switch_b" || len(row.access) != 0 {
+		t.Fatalf("old-app session changed the row: status=%q app=%q access=%d", row.status, row.appID, len(row.access))
+	}
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("authorization for the current app = %q, want connected", got)
+	}
+}
+
+// MUL-11143: account rules hold per action class on the proxy. With writes
+// allowed and sends, deletes, and sharing blocked, only the write reaches
+// Feishu / Lark. MCP calls, whose real action the proxy cannot see, are
+// refused even when every class is allowed.
+func TestLarkCLIApp_ProxyEnforcesEachActionClass(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_rules_a")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	setRules := func(policy string) {
+		t.Helper()
+		rules := []map[string]string{}
+		for _, class := range []string{connectedapps.ClassSend, connectedapps.ClassDelete, connectedapps.ClassShare} {
+			rules = append(rules, map[string]string{"action_class": class, "policy": policy})
+		}
+		w := httptest.NewRecorder()
+		f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{"rules": rules}))
+		if w.Code != http.StatusOK {
+			t.Fatalf("save rules: %d %s", w.Code, w.Body.String())
+		}
+	}
+	setRules(connectedapps.PolicyBlock)
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+
+	if w := f.proxyCall(t, runToken, open, http.MethodPost, "/open-apis/docx/v1/documents", []byte(`{"title":"t"}`)); w.Code != http.StatusOK {
+		t.Fatalf("allowed write = %d: %s", w.Code, w.Body.String())
+	}
+	for _, tc := range []struct {
+		class, method, path string
+	}{
+		{connectedapps.ClassSend, http.MethodPost, "/open-apis/im/v1/messages?receive_id_type=chat_id"},
+		{connectedapps.ClassDelete, http.MethodDelete, "/open-apis/drive/v1/files/f1?type=docx"},
+		{connectedapps.ClassShare, http.MethodPost, "/open-apis/drive/v1/permissions/doc1/members?type=docx"},
+	} {
+		w := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(`{}`))
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "policy_blocked") || !strings.Contains(w.Body.String(), tc.class+" calls") {
+			t.Fatalf("blocked %s call = %d: %s", tc.class, w.Code, w.Body.String())
+		}
+	}
+
+	mcpBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send-message","arguments":{}}}`)
+	assertMCPRefused := func() {
+		t.Helper()
+		for _, tc := range []struct{ target, path, header string }{
+			{"https://mcp.feishu.cn", "/mcp", "X-Lark-MCP-UAT"},
+			{"https://mcp.feishu.cn", "/mcp", "Authorization"},
+			{open, "/mcp", "Authorization"},
+			{open, "/open-apis/im/v1/messages", "X-Lark-MCP-UAT"},
+		} {
+			w := f.proxyCallWithAuthHeader(t, runToken, tc.target, http.MethodPost, tc.path, tc.header, mcpBody)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "mcp_not_supported") {
+				t.Fatalf("MCP call %+v = %d: %s", tc, w.Code, w.Body.String())
+			}
+		}
+	}
+	assertMCPRefused()
+	setRules(connectedapps.PolicyAllow)
+	assertMCPRefused()
+
+	if len(f.up.proxyCalls) != 1 || f.up.proxyCalls[0] != "POST "+open+"/open-apis/docx/v1/documents" {
+		t.Fatalf("upstream calls = %v, want only the allowed write", f.up.proxyCalls)
+	}
 }
 
 func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
