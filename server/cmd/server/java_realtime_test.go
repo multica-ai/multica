@@ -62,9 +62,13 @@ func TestJavaBackendPrivateRelay(t *testing.T) {
 	})
 
 	fx := workspaceFixture(t)
+	// Shard startup replays recent writes, including those of the shared router
+	// fixture. Use fresh accounts on both sides of the privacy assertion.
 	user := fx.User(t, "Reader", uuid.NewString()+"@example.test")
+	observer := fx.User(t, "Observer", uuid.NewString()+"@example.test")
 	second := fx.Workspace(t, "Second", "second-"+uuid.NewString())
 	fx.Member(t, testWorkspaceID, user, "member")
+	fx.Member(t, testWorkspaceID, observer, "member")
 	fx.Member(t, second, user, "owner")
 	t.Cleanup(func() {
 		if _, err := testPool.Exec(context.Background(), "DELETE FROM issue_view_preference WHERE workspace_id=$1 AND user_id=$2", testWorkspaceID, user); err != nil {
@@ -81,7 +85,7 @@ func TestJavaBackendPrivateRelay(t *testing.T) {
 	})
 	first, token := realtimeMembershipConn(t, server, user, testWorkspaceID)
 	another, _ := realtimeMembershipConn(t, server, user, testWorkspaceID)
-	otherUser, _ := realtimeMembershipConn(t, server, testUserID, testWorkspaceID)
+	otherUser, _ := realtimeMembershipConn(t, server, observer, testWorkspaceID)
 	otherWorkspace, _ := realtimeMembershipConn(t, server, user, second)
 	receive := func(conn *websocket.Conn, eventType string) map[string]any {
 		t.Helper()
@@ -99,8 +103,12 @@ func TestJavaBackendPrivateRelay(t *testing.T) {
 	seen := make(map[string]bool)
 	expect := func(event string, payload map[string]any, account bool) {
 		t.Helper()
-		for _, workspace := range []string{testWorkspaceID, second} {
-			if err := relay.PublishWithID(realtime.ScopeWorkspace, workspace, "", []byte(`{"type":"test:barrier"}`), ulid.Make().String()); err != nil {
+		for _, recipient := range []string{
+			realtime.WorkspaceMemberScopeID(testWorkspaceID, user),
+			realtime.WorkspaceMemberScopeID(testWorkspaceID, observer),
+			realtime.WorkspaceMemberScopeID(second, user),
+		} {
+			if err := relay.PublishWithID(realtime.ScopeWorkspaceMember, recipient, "", []byte(`{"type":"test:barrier"}`), ulid.Make().String()); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 class IssueDetailsProjection {
     private static final String LABELS = SqlcQueries.load("issue_label.sql").statement("ListLabelsForIssues");
     private static final String BLOCKERS = SqlcQueries.load("issue_blocker.sql").statement("ListIssueBlockers");
+    private static final String DEPENDENTS = SqlcQueries.load("issue_blocker.sql").statement("ListIssueDependents");
     private static final String ORIGINALS = SqlcQueries.load("issue.sql").statement("ListIssueRefsInWorkspace");
     private static final String STATUSES = SqlcQueries.load("issue_status.sql").statement("ListIssueStatusEntries");
     private final JdbcClient jdbc;
@@ -51,6 +52,14 @@ class IssueDetailsProjection {
     }
 
     List<Item> duplicates(ReadContext ctx, List<Row> rows) {
+        return items(ctx, rows, false);
+    }
+
+    Item detail(ReadContext ctx, Row row) {
+        return items(ctx, List.of(row), true).getFirst();
+    }
+
+    List<Item> items(ReadContext ctx, List<Row> rows, boolean detail) {
         if (rows.isEmpty()) {
             return List.of();
         }
@@ -59,13 +68,32 @@ class IssueDetailsProjection {
         var statuses = statuses(ctx, rows);
         var originals = originals(ctx, rows, hidden, prefix);
         var blockers = blockers(ctx, rows, hidden, prefix);
+        var labels = detail ? labels(ctx, rows) : null;
         return rows.stream().map(row -> {
             var custom = statuses.get(row.status());
             var refs = blockers.get(row.id());
             return new Item(row, prefix + row.number(), category(row, statuses), custom == null ? "" : custom.name(),
                     refs == null ? List.of() : refs.visible, refs == null ? 0 : refs.count,
-                    row.original() == null ? null : originals.get(row.original()), null);
+                    row.original() == null ? null : originals.get(row.original()),
+                    labels == null ? null : labels.getOrDefault(row.id(), List.of()));
         }).toList();
+    }
+
+    List<Blocker> dependents(ReadContext ctx, UUID id, String identifier) {
+        var hidden = Set.copyOf(ctx.hiddenProjectIds());
+        String prefix = identifier.substring(0, identifier.lastIndexOf('-') + 1);
+        var result = new ArrayList<Blocker>();
+        try {
+            jdbc.sql(DEPENDENTS).param("workspace_id", ctx.workspaceId()).param("issue_id", id).query(rs -> {
+                if (!hidden.contains(IssueDetails.project(rs.getObject("project_id", UUID.class)))) {
+                    result.add(new Blocker(ref(rs, prefix), rs.getString("via"), rs.getBoolean("closed")));
+                }
+            });
+            return result;
+        } catch (DataAccessException e) {
+            // Omit the field when the reverse lookup fails. An empty list means no visible dependents.
+            return null;
+        }
     }
 
     private String prefix(ReadContext ctx) {

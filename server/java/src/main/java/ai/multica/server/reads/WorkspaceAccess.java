@@ -25,12 +25,14 @@ class WorkspaceAccess {
     private static final Set<String> PROJECT_READS = Set.of(
             "workspace-members", "workspace-invitations", "labels", "project-members", "project-progress",
             "issue-unread", "issue-subscriptions", "issue-details", "issue-subscribers",
-            "projects", "project", "issue-views", "issue-view",
+            "agent-task-snapshot", "agent-tasks", "task-resource", "properties", "issue-properties",
+            "issue-runs", "issue-usage", "issue-comments-idempotent", "issue-attributes", "issue-reactions",
+            "comment-actions", "comment-reactions", "issue-list", "projects", "project", "issue-views", "issue-view",
             "issue-workflows", "issue-workflow", "inbox", "issue-view-preferences", "dashboard-usage", "pins",
             "doc-versions", "workflow-write", "project-folders", "project-subscription", "project-resources", "project-activity");
     private static final Set<String> GUEST_READS = Set.of(
             "workspace", "workspace-members", "issue-unread", "issue-subscriptions", "issue-details", "issue-subscribers",
-            "projects", "project",
+            "properties", "issue-list", "assignee-frequency", "projects", "project",
             "project-progress", "labels", "issue-statuses", "issue-workflows", "preferences",
             "inbox", "inbox-summary", "issue-view-preferences", "pins", "project-subscription", "project-resources", "project-activity");
     private static final Pattern GUEST_CAPABILITY = Pattern.compile(
@@ -109,7 +111,8 @@ class WorkspaceAccess {
                     return ResponseEntity.ok(Map.of("folders", List.of(), "filed", List.of()));
                 }
                 if ("GET".equals(request.getMethod())
-                        && ("issue-views".equals(operation) || "workspace-invitations".equals(operation))) {
+                        && ("issue-views".equals(operation) || "workspace-invitations".equals(operation)
+                        || "agent-task-snapshot".equals(operation))) {
                     return ResponseEntity.ok(List.of());
                 }
                 return error(403, "insufficient permissions");
@@ -133,7 +136,8 @@ class WorkspaceAccess {
             }
             var context = new ReadContext(userId, workspace, role, id, resource == null ? "" : resource, hidden, guests);
             var response = handler.apply(context);
-            if (!scoped || !"GET".equals(request.getMethod()) || response.getStatusCode().value() != 200) {
+            boolean read = "GET".equals(request.getMethod()) || "issue-list".equals(operation);
+            if (!scoped || !read || response.getStatusCode().value() != 200) {
                 return response;
             }
             // A project can become private while the handler reads its rows. Discard stale
@@ -199,8 +203,9 @@ class WorkspaceAccess {
             case "GET" -> GUEST_READS.contains(operation);
             case "PATCH" -> "patch-preferences".equals(operation);
             case "PUT" -> Set.of("put-preferences", "issue-view-preferences", "pins", "project-subscription").contains(operation);
-            case "POST" -> Set.of("auto-archive-prompt", "pins", "inbox", "issue-subscribers").contains(operation);
-            case "DELETE" -> Set.of("pins", "inbox", "project-subscription").contains(operation);
+            case "POST" -> Set.of("auto-archive-prompt", "pins", "inbox", "issue-subscribers",
+                    "issue-reactions", "comment-reactions", "issue-list").contains(operation);
+            case "DELETE" -> Set.of("pins", "inbox", "project-subscription", "issue-reactions", "comment-reactions").contains(operation);
             default -> false;
         };
     }

@@ -106,6 +106,29 @@ class CloudFrontCookiesTest {
     }
 
     @Test
+    void signsOneObjectWithItsExactQueryAndValidatesTheAuthority() throws Exception {
+        var signer = new CloudFrontCookies(env);
+        for (String suffix : List.of("", "?v=2")) {
+            String raw = "https://cdn.example.test/files/one.png" + suffix;
+            String url = signer.signedUrl(raw, NOW);
+            String prefix = raw + (suffix.isEmpty() ? "?" : "&") + "Policy=";
+            assertThat(url).startsWith(prefix).endsWith("&Key-Pair-Id=TESTKEY");
+            byte[] policy = decode(url.substring(prefix.length(), url.indexOf("&Signature=")));
+            assertThat(new String(policy, UTF_8)).isEqualTo("""
+                    {"Statement":[{"Resource":"%s","Condition":{"DateLessThan":{"AWS:EpochTime":%d}}}]}
+                    """.formatted(raw, NOW.getEpochSecond()).strip());
+            var signature = Signature.getInstance("SHA1withRSA");
+            signature.initVerify(KEYS.getPublic());
+            signature.update(policy);
+            assertThat(signature.verify(decode(url.substring(url.indexOf("&Signature=") + 11, url.indexOf("&Key-Pair-Id="))))).isTrue();
+        }
+        for (String raw : List.of("https://cdn.example.test/*", "https://other.example.test/one",
+                "https://cdn.example.test/\"bad", "https://cdn.example.test/a#fragment")) {
+            assertThat(signer.signedUrl(raw, NOW)).isNull();
+        }
+    }
+
+    @Test
     void existingPolicyAndCookielessClientsSkipMissingCookieSigning() {
         var sessions = sessions();
         for (var platform : List.of("cli", "daemon", "web", "mobile", "desktop", "CLI")) {
@@ -161,6 +184,7 @@ class CloudFrontCookiesTest {
         env.setProperty(setting, "");
         var signer = new CloudFrontCookies(env);
         assertThat(signer.enabled()).isFalse();
+        assertThat(signer.signedUrl("https://cdn.example.test/one", NOW)).isNull();
         var response = new MockHttpServletResponse();
         signer.sign(response, NOW);
         assertThat(response.getCookies()).isEmpty();

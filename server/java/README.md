@@ -3,6 +3,7 @@
 This is an incremental port of the HTTP server to Java 21 and Spring Boot 3.3.13.
 The default server, its background jobs, the CLI, the daemon and the migration command still run in Go.
 Run the Java process on the same host, from the same checkout and with the same database, time zone and public configuration.
+Use the same PostgreSQL session time zone for both processes. Daily agent activity follows the database session's day boundary.
 Keep its port private. The public configuration advertises capabilities of the combined deployment.
 
 ## Build and test
@@ -90,11 +91,16 @@ The delegated routes listed in the next section can also be called directly with
 | Preferences and pins | `/api/issue-view-preferences`, auto-archive prompt, `/api/pins`, `/api/chat/pinned-agents`, workspace pin |
 | Organization | Label and issue view mutations, invitation decline and revocation, share link rotation and revocation |
 | Projects | Search, owner overview of private projects, activity, subscriptions, project resources and optional project folders |
-| Issues | Metadata, labels, children, child progress, duplicates, subscribers, subscribe, unsubscribe, subtree opt-out, undo, read and unread |
+| Issues | List, query, search, detail, children, child progress, duplicates, attachment inventory and timeline |
+| Issue updates | Metadata, labels, reactions, property values, subscribers, subscribe, unsubscribe, subtree opt-out, undo, read and unread |
+| Properties | List, create, read, change and archive definitions under `/api/properties` |
+| Comments | List, pinned comments, idempotency lookup and comment pin, resolution and reaction changes |
+| Task history | Issue active tasks, run history, usage, per-task messages and context receipts |
+| Agents | Activity, run counts, task snapshot and `/api/agents/{id}/tasks` |
 | Issue statuses | Create, update, reorder and archive under `/api/issue-statuses` |
 | Workflows | Create, update, delete, handoffs and brief under `/api/issue-workflows`, switch via POST `/api/projects/{id}/workflow` |
 | Documents | Search, version history and detail, comments and task runs under `/api/docs` |
-| Usage | Daily, agent and squad aggregates under `/api/dashboard/usage` for self-hosted instances |
+| Dashboard | Daily, agent and squad reports for usage, runtime and failures under `/api/dashboard` on self-hosted instances |
 
 Verification messages use `SMTP_HOST` and the associated SMTP settings, or `RESEND_API_KEY`.
 With no mail provider, code requests return 503 unless a six-digit `MULTICA_DEV_VERIFICATION_CODE` is explicitly set
@@ -105,6 +111,11 @@ Signed CloudFront cookies require `COOKIE_DOMAIN`, `CLOUDFRONT_DOMAIN`, `CLOUDFR
 Use a Secrets Manager name in `CLOUDFRONT_PRIVATE_KEY_SECRET` or a base64 PEM in `CLOUDFRONT_PRIVATE_KEY`.
 A specified secret takes precedence. A key load failure disables signing.
 
+Issue attachment metadata uses local storage when `S3_BUCKET` is empty. With the `stable_attachment_urls`
+client capability, download links use `MULTICA_PUBLIC_URL` or a relative path if unset.
+For signed CloudFront links, `ATTACHMENT_DOWNLOAD_URL_TTL` accepts a positive Go duration and defaults to 30 minutes.
+A link that requires signing returns 503 if it cannot be signed safely. Keep upload, download and thumbnail routes on Go.
+
 Direct task tokens (`mat_`) require an active database task and a handler marked with `@TaskPermission`.
 The server validates workspace selectors and checks the participants' roles and project access.
 Triggers can access their own preferences and pins. Inbox access also requires runtime ownership.
@@ -114,7 +125,7 @@ Keep production clients on Go during comparison. Direct document reads see store
 Route agent reads and requests with `flush=true` through Go when collaboration is active.
 WebSocket connections, daemon notifications and cloud seat release still depend on Go.
 Direct inbox summaries for workspace-bound personal tokens are restricted to their bound workspace.
-Dashboard usage is disabled on the Java listener when `MULTICA_CLOUD_URL` is set.
+Dashboard reporting is disabled on the Java listener when `MULTICA_CLOUD_URL` is set.
 
 ## Private realtime updates
 
@@ -129,7 +140,7 @@ so test markers on the same stream can verify recipient order.
 - The Java publisher validates the actor, recipient and payload, then appends after commit.
   A failed append logs a warning. It does not repeat the write or reverse the database change.
 - Go handles replay, connection membership checks and delivery. Other events, including subscriber changes,
-  new inbox notifications and project activity, still require the Go write path for live updates.
+  new inbox notifications, comment updates and project activity, still require the Go write path for live updates.
 
 Unset `MULTICA_JAVA_REALTIME_RELAY` to stop publishing from Java.
 

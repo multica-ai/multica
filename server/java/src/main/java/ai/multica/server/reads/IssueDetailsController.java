@@ -19,10 +19,20 @@ import org.springframework.web.bind.annotation.RestController;
 class IssueDetailsController {
     private final WorkspaceAccess access;
     private final IssueDetails issues;
+    private final IssueDetailsPage page;
+    private final IssueDetailsAttachments files;
 
-    IssueDetailsController(WorkspaceAccess access, IssueDetails issues) {
+    IssueDetailsController(WorkspaceAccess access, IssueDetails issues, IssueDetailsPage page, IssueDetailsAttachments files) {
         this.access = access;
         this.issues = issues;
+        this.page = page;
+        this.files = files;
+    }
+
+    @TaskPermission
+    @GetMapping({"/{id:(?!(?:search|grouped|pull-requests)$).+}", "/{id:(?!(?:search|grouped|pull-requests)$).+}/"})
+    ResponseEntity<?> detail(HttpServletRequest request, @PathVariable String id) {
+        return one(request, id, (ctx, issue) -> page.get(ctx, issue, request));
     }
 
     @TaskPermission
@@ -35,6 +45,12 @@ class IssueDetailsController {
     @GetMapping("/{id}/labels")
     ResponseEntity<?> labels(HttpServletRequest request, @PathVariable String id) {
         return one(request, id, issues::labels);
+    }
+
+    @TaskPermission
+    @GetMapping("/{id}/attachments")
+    ResponseEntity<?> attachments(HttpServletRequest request, @PathVariable String id) {
+        return one(request, id, (ctx, issue) -> files.inventory(ctx, issue.id(), request.getHeader("X-Client-Capabilities")));
     }
 
     @TaskPermission

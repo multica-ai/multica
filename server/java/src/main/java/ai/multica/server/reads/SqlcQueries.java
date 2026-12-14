@@ -15,7 +15,8 @@ final class SqlcQueries {
     private static final Pattern TOKEN = Pattern.compile(
             "(?s)--[^\\r\\n]*|/\\*.*?\\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\""
             + "|(\\$(?:[A-Za-z_]\\w*)?\\$).*?\\1"
-            + "|\\bsqlc\\.(n?arg|embed)\\(\\s*'?(\\w+)'?\\s*\\)|\\$(\\d+)|;");
+            + "|\\bsqlc\\.(n?arg|embed)\\(\\s*'?(\\w+)'?\\s*\\)|\\$(\\d+)"
+            + "|(?<![\\w@<])@([A-Za-z_]\\w*)|;");
     private static final Pattern TRAILING = Pattern.compile("(?s)(?:\\s++|--[^\\r\\n]*+|/\\*.*?\\*/)*+");
     private final Map<String, String> statements = new HashMap<>();
 
@@ -77,6 +78,9 @@ final class SqlcQueries {
                     throw new IllegalArgumentException("Missing parameter " + token.group() + " in " + name);
                 }
                 return ":" + positionalNames[index];
+            }
+            if (token.group(5) != null) {
+                return ":" + token.group(5);
             }
             return Matcher.quoteReplacement(token.group());
         });

@@ -101,7 +101,7 @@ class IssueActivityReads {
     }
 
     // The wire timestamp omits fractions. The cursor retains them for the composite PostgreSQL sort key.
-    private record Cursor(Timestamp createdAt, UUID issueId) {
+    record Cursor(Timestamp createdAt, UUID issueId) {
         private static final DateTimeFormatter UTC = new DateTimeFormatterBuilder()
                 .appendPattern("uuuu-MM-dd'T'HH:mm:ss")
                 .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
@@ -112,7 +112,11 @@ class IssueActivityReads {
                 "(\\d{4}-\\d{2}-\\d{2}T\\d{1,2}:\\d{2}:\\d{2})(?:[.,](\\d+))?(Z|[+-]\\d{2}:\\d{2})\\|(.+)");
 
         static String format(Row row) {
-            return UTC.format(row.createdAt().toInstant()) + "|" + row.item().issueId();
+            return format(row.createdAt(), row.item().issueId());
+        }
+
+        static String format(Timestamp createdAt, UUID id) {
+            return UTC.format(createdAt.toInstant()) + "|" + id;
         }
 
         static Cursor parse(String value) {

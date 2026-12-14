@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.net.URI;
 import java.security.GeneralSecurityException;
 import java.security.Signature;
 import java.security.interfaces.RSAPrivateKey;
@@ -25,7 +26,7 @@ import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueReques
 public final class CloudFrontCookies {
     private static final Logger LOG = LoggerFactory.getLogger(CloudFrontCookies.class);
     private static final String POLICY =
-            "{\"Statement\":[{\"Resource\":\"https://%s/*\",\"Condition\":{\"DateLessThan\":{\"AWS:EpochTime\":%d}}}]}";
+            "{\"Statement\":[{\"Resource\":\"%s\",\"Condition\":{\"DateLessThan\":{\"AWS:EpochTime\":%d}}}]}";
     private final String keyPair;
     private final String domain;
     private final String cookieDomain;
@@ -96,16 +97,9 @@ public final class CloudFrontCookies {
         if (!enabled()) {
             return;
         }
-        byte[] policy = String.format(Locale.ROOT, POLICY, domain, expiry.getEpochSecond()).getBytes(UTF_8);
-        byte[] signature;
-        try {
-            // Match the CloudFront custom policy and RSA PKCS#1 v1.5 algorithm used by Go.
-            var signer = Signature.getInstance("SHA1withRSA");
-            signer.initSign(key);
-            signer.update(policy);
-            signature = signer.sign();
-        } catch (GeneralSecurityException e) {
-            LOG.warn("Could not sign CloudFront policy");
+        byte[] policy = policy("https://" + domain + "/*", expiry);
+        byte[] signature = signature(policy);
+        if (signature == null) {
             return;
         }
         String attributes = "; Path=/" + cookieDomain + "; Expires=" + SessionCookies.EXPIRES.format(expiry)
@@ -113,6 +107,43 @@ public final class CloudFrontCookies {
         response.addHeader(HttpHeaders.SET_COOKIE, "CloudFront-Policy=" + encode(policy) + attributes);
         response.addHeader(HttpHeaders.SET_COOKIE, "CloudFront-Signature=" + encode(signature) + attributes);
         response.addHeader(HttpHeaders.SET_COOKIE, "CloudFront-Key-Pair-Id=" + keyPair + attributes);
+    }
+
+    /** Return null when a single stored object cannot safely be signed. */
+    public String signedUrl(String raw, Instant expiry) {
+        if (!enabled() || raw == null || raw.contains("*")) {
+            return null;
+        }
+        try {
+            var uri = URI.create(raw);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || !domain.equalsIgnoreCase(uri.getRawAuthority())
+                    || uri.getRawFragment() != null || uri.getRawPath().length() <= 1) {
+                return null;
+            }
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        byte[] policy = policy(raw, expiry);
+        byte[] signature = signature(policy);
+        return signature == null ? null : raw + (raw.contains("?") ? "&" : "?") + "Policy=" + encode(policy)
+                + "&Signature=" + encode(signature) + "&Key-Pair-Id=" + keyPair;
+    }
+
+    private static byte[] policy(String resource, Instant expiry) {
+        return String.format(Locale.ROOT, POLICY, resource, expiry.getEpochSecond()).getBytes(UTF_8);
+    }
+
+    private byte[] signature(byte[] policy) {
+        try {
+            // Match the CloudFront custom policy and RSA PKCS#1 v1.5 algorithm used by Go.
+            var signer = Signature.getInstance("SHA1withRSA");
+            signer.initSign(key);
+            signer.update(policy);
+            return signer.sign();
+        } catch (GeneralSecurityException e) {
+            LOG.warn("Could not sign CloudFront policy");
+            return null;
+        }
     }
 
     private static String encode(byte[] value) {

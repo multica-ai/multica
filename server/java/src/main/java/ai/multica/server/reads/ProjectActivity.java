@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -18,7 +17,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -132,32 +130,10 @@ class ProjectActivity {
             Entry last = entries.getLast();
             next = CURSOR.format(last.instant()) + "|" + last.id();
         }
-        redact(ctx, entries);
+        var refs = new ActivityReferences();
+        entries.forEach(entry -> refs.collect(entry.action(), entry.details()));
+        refs.redact(jdbc, ctx);
         return new Page(entries, next);
-    }
-
-    private void redact(ReadContext ctx, List<Entry> entries) {
-        var duplicates = entries.stream().filter(entry -> "duplicate_marked".equals(entry.action()))
-                .map(entry -> (ObjectNode) entry.details()).toList();
-        if (duplicates.isEmpty()) {
-            return;
-        }
-        var ids = duplicates.stream().map(d -> ReadContext.parseId(d.path("original_id").textValue()))
-                .filter(Objects::nonNull).distinct().toArray();
-        var hidden = new HashSet<>(ctx.hiddenProjectIds());
-        if (!hidden.isEmpty()) {
-            hidden.add(new UUID(-1, -1));
-        }
-        var visible = new HashSet<>(jdbc.sql("""
-                SELECT id FROM issue WHERE workspace_id = ? AND id = ANY(?)
-                  AND coalesce(project_id, '00000000-0000-0000-0000-000000000000'::uuid) <> ALL(?)
-                """).params(ctx.workspaceId(), new SqlArrayValue("uuid", ids), new SqlArrayValue("uuid", hidden.toArray()))
-                .query(UUID.class).list());
-        for (var details : duplicates) {
-            if (!visible.contains(ReadContext.parseId(details.path("original_id").textValue()))) {
-                details.remove(List.of("original_id", "original_identifier"));
-            }
-        }
     }
 
     private static ResponseEntity<?> error(int status, String message) {

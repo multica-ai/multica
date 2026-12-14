@@ -1,6 +1,7 @@
 package ai.multica.server.reads;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,8 +56,8 @@ class IssueDetails {
                String priority, String assigneeType, UUID assigneeId, String creatorType, UUID creatorId,
                UUID requesterId, UUID parentIssueId, UUID projectId, BigDecimal position, Integer stage,
                String startDate, String dueDate, String createdAt, String updatedAt, long revision,
-               long descriptionRevision, String lastActivityAt, JsonNode metadata, JsonNode properties,
-               @JsonIgnore UUID duplicateId) {
+               @JsonInclude(JsonInclude.Include.NON_NULL) Long descriptionRevision, String lastActivityAt, JsonNode metadata, JsonNode properties,
+               @JsonIgnore UUID duplicateId, @JsonIgnore String originType, @JsonIgnore UUID originId) {
         UUID original() {
             return "cancelled".equals(status) ? duplicateId : null;
         }
@@ -84,7 +85,7 @@ class IssueDetails {
         }
     }
 
-    private Row byId(ReadContext ctx, UUID id) {
+    Row byId(ReadContext ctx, UUID id) {
         return jdbc.sql(BY_ID).param("workspace_id", ctx.workspaceId()).param("id", id)
                 .query(this::row).optional().map(row -> visible(ctx, row)).orElse(null);
     }
@@ -221,7 +222,7 @@ class IssueDetails {
         }
     }
 
-    private Row row(ResultSet rs, int index) throws SQLException {
+    Row row(ResultSet rs, int index) throws SQLException {
         var activity = rs.getTimestamp("last_activity_at");
         return new Row(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
                 rs.getInt("number"), rs.getString("title"), rs.getString("description"), rs.getString("status"),
@@ -230,9 +231,10 @@ class IssueDetails {
                 rs.getObject("parent_issue_id", UUID.class), rs.getObject("project_id", UUID.class),
                 BigDecimal.valueOf(rs.getDouble("position")).stripTrailingZeros(), rs.getObject("stage", Integer.class),
                 rs.getString("start_date"), rs.getString("due_date"), ReadContext.timestamp(rs.getTimestamp("created_at")),
-                ReadContext.timestamp(rs.getTimestamp("updated_at")), rs.getLong("revision"), rs.getLong("description_revision"),
+                ReadContext.timestamp(rs.getTimestamp("updated_at")), rs.getLong("revision"), rs.getObject("description_revision", Long.class),
                 activity == null ? null : ACTIVITY.format(activity.toInstant()), object(rs.getString("metadata")),
-                object(rs.getString("properties")), rs.getObject("duplicate_of_issue_id", UUID.class));
+                object(rs.getString("properties")), rs.getObject("duplicate_of_issue_id", UUID.class),
+                rs.getString("origin_type"), rs.getObject("origin_id", UUID.class));
     }
 
     private JsonNode object(String raw) {

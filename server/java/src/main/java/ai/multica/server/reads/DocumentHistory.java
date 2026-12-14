@@ -60,7 +60,7 @@ class DocumentHistory {
                 %s
             ) c ON c.doc_id = d.id ORDER BY c.created_at, c.id
             """.formatted(subquery(DOCS.statement("ListDocComments"))
-                    .replace("@doc_id", ":doc").replace("@workspace_id", ":workspace"));
+                    .replace(":doc_id", ":doc").replace(":workspace_id", ":workspace"));
     private static final String RUNS = VISIBLE + """
             SELECT t.id, t.doc_id, t.doc_thread_id, t.agent_id, t.status, t.failure_reason,
                    t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.created_at, t.completed_at,

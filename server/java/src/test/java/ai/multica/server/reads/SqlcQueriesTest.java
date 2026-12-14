@@ -39,6 +39,18 @@ class SqlcQueriesTest {
     }
 
     @Test
+    void bindsShorthandParametersWithoutChangingOperatorsOrQuotedText() {
+        var source = new SqlcQueries("""
+                -- name: Find :many
+                SELECT '@owner', "@column", $$@body$$ FROM test -- @ignored
+                WHERE id = ANY(@ids::uuid[]) AND value @> @filter AND @query @@ document
+                AND value <@ @other AND path @? '$.items';
+                """);
+        assertThat(source.statement("Find")).contains("'@owner'", "\"@column\"", "$$@body$$", "-- @ignored",
+                "ANY(:ids::uuid[])", "value @> :filter", ":query @@ document", "value <@ :other", "path @? '$.items'");
+    }
+
+    @Test
     void readsTheBundledSqlcSources() {
         var list = SqlcQueries.load("inbox.sql").statement("ListInboxItems", "workspace_id", "recipient_type", "recipient_id");
         assertThat(list).contains("i.workspace_id = :workspace_id", ":hidden_project_ids::uuid[]", "LIMIT :row_limit");

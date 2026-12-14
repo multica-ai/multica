@@ -101,6 +101,24 @@
                     <include>seat_capacity.sql</include>
                     <include>issue.sql</include>
                     <include>issue_label.sql</include>
+                    <include>task_context_receipt.sql</include>
+                    <include>task_message.sql</include>
+                    <include>member.sql</include>
+                    <include>chat.sql</include>
+                    <include>project_member.sql</include>
+                    <include>issue_property.sql</include>
+                    <include>supplement.sql</include>
+                    <include>agent_invocation_target.sql</include>
+                    <include>agent.sql</include>
+                    <include>user.sql</include>
+                    <include>issue_reaction.sql</include>
+                    <include>attachment.sql</include>
+                    <include>source_context.sql</include>
+                    <include>comment.sql</include>
+                    <include>autopilot.sql</include>
+                    <include>activity.sql</include>
+                    <include>reaction.sql</include>
+                    <include>comment_idempotency.sql</include>
                     <include>subscriber.sql</include>
                     <include>issue_unread.sql</include>
                     <include>notification_preference.sql</include>

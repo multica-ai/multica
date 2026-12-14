@@ -250,6 +250,9 @@ func TestJavaBackendParity(t *testing.T) {
 	hiddenIssue := fx.Issue(t, "Private child", testutil.Cols{
 		"parent_issue_id": issueID.String(), "project_id": hiddenID,
 	})
+	thread := fx.Comment(t, issueID.String(), "First 🚀")
+	reply := fx.Comment(t, issueID.String(), "Follow-up", testutil.Cols{"parent_id": thread})
+	fx.Comment(t, issueID.String(), "Second root")
 	if _, err := testPool.Exec(ctx, "INSERT INTO issue_to_label(issue_id,label_id) VALUES ($1,$3),($2,$3)", child, issueID, labelID); err != nil {
 		t.Fatal(err)
 	}
@@ -269,6 +272,7 @@ func TestJavaBackendParity(t *testing.T) {
 	t.Cleanup(func() {
 		for _, query := range []string{
 			"DELETE FROM activity_log WHERE issue_id = $1",
+			"DELETE FROM issue_reaction WHERE issue_id = $1",
 			"DELETE FROM issue_unread WHERE issue_id = $1",
 			"DELETE FROM issue_subscriber WHERE issue_id = $1",
 			"DELETE FROM issue WHERE id = $1",
@@ -309,6 +313,24 @@ func TestJavaBackendParity(t *testing.T) {
 		"/api/workspaces/" + testWorkspaceID + "/share-links", "/api/invitations", "/api/invitations/" + inviteID,
 		"/api/invitations/invalid", "/api/invitations/" + uuid.NewString(),
 		"/api/issues/unread", "/api/issues/unread?cursor=bad", "/api/issues/subscribed",
+		issuePath, "/api/issues/" + child, "/api/issues/" + duplicate, "/api/issues/" + hiddenIssue,
+		"/api/issues", "/api/issues/", "/api/issues?open_only=true", "/api/issues?ids=" + issueID.String(),
+		"/api/issues?project_id=" + hiddenID, "/api/issues?limit=2&offset=1&sort=created_at",
+		"/api/issues?status=todo&priority=none", "/api/issues?assignee_type=invalid",
+		"/api/issues/search", "/api/issues/search?q=Demo", "/api/issues/search?q=First", "/api/issues/search?q=First&offset=1",
+		"/api/properties", "/api/properties?include_archived=true", "/api/properties/invalid", "/api/properties/" + uuid.NewString(),
+		"/api/tasks/invalid/usage", "/api/tasks/" + uuid.NewString() + "/messages",
+		"/api/agent-activity-30d", "/api/agent-run-counts", "/api/agent-task-snapshot", "/api/agents/invalid/tasks",
+		"/api/assignee-frequency", issuePath + "/timeline", issuePath + "/timeline?around=" + reply,
+		issuePath + "/timeline?limit=2", "/api/issues/" + hiddenIssue + "/timeline",
+		issuePath + "/attachments", "/api/issues/" + hiddenIssue + "/attachments",
+		issuePath + "/task-runs", issuePath + "/task-runs?active=true", issuePath + "/task-runs?scope=subtree",
+		issuePath + "/task-runs?scope=family", issuePath + "/task-runs?view=timeline", issuePath + "/task-runs?active=tru",
+		issuePath + "/task-runs?scope=unknown", issuePath + "/task-runs?view=log",
+		issuePath + "/active-task", issuePath + "/usage", "/api/issues/" + hiddenIssue + "/active-task",
+		issuePath + "/comments", issuePath + "/comments?roots_only=true&summary=true", issuePath + "/comments?fold=true",
+		issuePath + "/comments?thread=" + reply + "&tail=1", issuePath + "/comments?recent=1", issuePath + "/comments?since=bad",
+		issuePath + "/comments/idempotent", issuePath + "/pinned-comments", "/api/issues/" + hiddenIssue + "/comments",
 		issuePath + "/metadata", issuePath + "/labels", issuePath + "/children", issuePath + "/duplicates",
 		issuePath + "/subscribers", "/api/issues/" + duplicate + "/duplicates", "/api/issues/" + hiddenIssue + "/metadata",
 		"/api/issues/children", "/api/issues/children?parent_ids=bad", "/api/issues/children?parent_ids=" + issueID.String(),
@@ -321,6 +343,8 @@ func TestJavaBackendParity(t *testing.T) {
 		"/api/projects/" + projectID + "/subscription", "/api/projects/" + hiddenID + "/subscription",
 		"/api/projects/" + projectID + "/resources", "/api/projects/" + hiddenID + "/resources",
 		"/api/dashboard/usage/daily", "/api/dashboard/usage/by-agent", "/api/dashboard/usage/by-squad",
+		"/api/dashboard/runtime/daily", "/api/dashboard/agent-runtime", "/api/dashboard/squad-runtime",
+		"/api/dashboard/failures/daily", "/api/dashboard/failures/by-agent", "/api/dashboard/failures/by-squad",
 		"/api/projects", "/api/projects?status=planned&priority=none&limit=1&offset=1", "/api/projects?sort=invalid",
 		"/api/projects/" + projectID, "/api/projects/" + uuid.NewString(), "/api/projects/invalid",
 		"/api/projects/" + hiddenID, "/api/projects/" + projectID + "/members", "/api/projects/" + hiddenID + "/members",
@@ -340,6 +364,11 @@ func TestJavaBackendParity(t *testing.T) {
 			a := authenticatedRead(original, path, testToken)
 			for _, router := range []http.Handler{candidate, direct} {
 				b := authenticatedRead(router, path, testToken)
+				for _, header := range []string{"X-Multica-Next-Before", "X-Multica-Next-Before-Id", "X-Comments-Truncated", "X-Active-Runs-Truncated", "X-Timeline-Truncated"} {
+					if a.Header().Get(header) != b.Header().Get(header) {
+						t.Fatalf("%s header mismatch", header)
+					}
+				}
 				var want, got any
 				if a.Code >= 500 || a.Code == 401 || a.Code != b.Code || a.Header().Get("Content-Type") != b.Header().Get("Content-Type") ||
 					json.Unmarshal(a.Body.Bytes(), &want) != nil || json.Unmarshal(b.Body.Bytes(), &got) != nil ||
@@ -359,6 +388,18 @@ func TestJavaBackendParity(t *testing.T) {
 		})
 	}
 
+	t.Run("issue-query", func(t *testing.T) {
+		for _, body := range []string{`{}`, `{"ids":"` + issueID.String() + `"}`, `{"limit":"1","status":"todo"}`, `{"ids":"invalid"}`} {
+			a := authenticatedRequest(original, http.MethodPost, "/api/issues/query", testToken, body)
+			b := authenticatedRequest(direct, http.MethodPost, "/api/issues/query", testToken, body)
+			var want, got any
+			if a.Code >= 500 || a.Code == 401 || a.Code != b.Code || json.Unmarshal(a.Body.Bytes(), &want) != nil ||
+				json.Unmarshal(b.Body.Bytes(), &got) != nil || !reflect.DeepEqual(want, got) {
+				t.Errorf("issue query mismatch (Go %d, Java %d)", a.Code, b.Code)
+			}
+		}
+	})
+
 	t.Run("catalog-writes", func(t *testing.T) {
 		compareJavaCatalogWrites(t, original, direct, projectID)
 	})
@@ -366,9 +407,12 @@ func TestJavaBackendParity(t *testing.T) {
 	t.Run("task-reads", func(t *testing.T) {
 		var agent, task string
 		if err := testPool.QueryRow(t.Context(), `
-            INSERT INTO agent_task_queue(agent_id,runtime_id,status,priority,originator_user_id,accountable_user_id)
-            SELECT id,runtime_id,'running',0,$2,$2 FROM agent WHERE workspace_id=$1 AND owner_id=$2 AND kind='user' LIMIT 1
-            RETURNING agent_id,id`, testWorkspaceID, testUserID).Scan(&agent, &task); err != nil {
+            INSERT INTO agent_task_queue(agent_id,runtime_id,status,priority,originator_user_id,accountable_user_id,
+                originator_source,issue_id,trigger_summary,work_dir,context,started_at)
+            SELECT id,runtime_id,'running',0,$2,$2,'direct_human',$3,'Example','/home/test/project',
+                '{"wakeup_joined":[{"note":"Review"}]}'::jsonb,now()
+            FROM agent WHERE workspace_id=$1 AND owner_id=$2 AND kind='user' LIMIT 1
+            RETURNING agent_id,id`, testWorkspaceID, testUserID, issueID).Scan(&agent, &task); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -377,6 +421,14 @@ func TestJavaBackendParity(t *testing.T) {
 			}
 		})
 		token := mintAgentTaskToken(t, agent, task, testUserID)
+		fx.Insert(t, "task_usage", testutil.Cols{"task_id": task, "model": "example", "input_tokens": 30, "output_tokens": 4})
+		fx.Insert(t, "task_message", testutil.Cols{"task_id": task, "seq": 1, "type": "text", "content": "Hello"})
+		fx.Insert(t, "task_message", testutil.Cols{"task_id": task, "seq": 2, "type": "tool_result", "tool": "read", "output": "example", "output_truncated": false, "call_id": "fixture"})
+		fx.InsertNoID(t, "task_context_receipt", testutil.Cols{"task_id": task, "workspace_id": testWorkspaceID,
+			"issue_id": issueID.String(), "receipt": `{"version":1}`}, "task_id = $1", task)
+		completed := uuid.NewString()
+		insert("agent_task_queue", completed, `INSERT INTO agent_task_queue (id, agent_id, runtime_id, issue_id, status, started_at, completed_at)
+			SELECT $1, agent_id, runtime_id, issue_id, 'completed', now()-interval '1 minute', now() FROM agent_task_queue WHERE id=$2`, completed, task)
 		compare := func(t *testing.T, method, path string) {
 			t.Helper()
 			a := authenticatedRequest(original, method, path, token, "")
@@ -397,6 +449,15 @@ func TestJavaBackendParity(t *testing.T) {
 			"/api/me", "/api/workspaces", "/api/docs", "/api/docs?scope=private", "/api/docs/" + docID,
 			"/api/issue-views?scope_type=all", "/api/issue-views/" + viewID, "/api/issues/unread", "/api/issues/subscribed",
 			issuePath + "/metadata", issuePath + "/labels", issuePath + "/children", issuePath + "/duplicates",
+			"/api/assignee-frequency", issuePath + "/timeline", "/api/dashboard/failures/by-agent",
+			"/api/tasks/" + task + "/messages", "/api/tasks/" + task + "/messages?since=1",
+			"/api/tasks/" + task + "/messages?since=bad", "/api/tasks/" + task + "/context-receipt", "/api/tasks/" + task + "/usage",
+			"/api/tasks/" + completed + "/context-receipt", "/api/tasks/" + completed + "/usage",
+			"/api/agent-activity-30d", "/api/agent-task-snapshot", "/api/agent-run-counts", "/api/agents/" + agent + "/tasks",
+			"/api/agents/" + agent + "/tasks?include_usage=true", "/api/issues?ids=" + issueID.String(),
+			issuePath, issuePath + "/active-task", issuePath + "/usage", issuePath + "/attachments",
+			issuePath + "/task-runs", issuePath + "/task-runs?scope=family", issuePath + "/task-runs?view=timeline",
+			issuePath + "/task-runs?active=true", issuePath + "/task-runs?scope=subtree",
 			issuePath + "/subscribers", "/api/issues/" + hiddenIssue + "/metadata", "/api/issues/child-progress",
 			"/api/notification-preferences", "/api/issue-view-preferences?scope_type=workspace",
 			"/api/inbox", "/api/inbox/unread-summary", "/api/pins", "/api/chat/pinned-agents",
@@ -431,6 +492,114 @@ func TestJavaBackendParity(t *testing.T) {
 		for _, router := range []http.Handler{original, direct} {
 			if rec := authenticatedRead(router, "/api/labels", token); rec.Code != 401 {
 				t.Fatalf("terminal task got %d", rec.Code)
+			}
+		}
+	})
+
+	t.Run("comment-actions", func(t *testing.T) {
+		for _, step := range []struct {
+			writer               http.Handler
+			method, action, body string
+			status               int
+		}{
+			{direct, "POST", "pin", "", 200}, {original, "DELETE", "pin", "", 200},
+			{original, "POST", "pin", "", 200}, {direct, "DELETE", "pin", "", 200},
+			{direct, "POST", "resolve", "", 200}, {original, "DELETE", "resolve", "", 200},
+			{original, "POST", "resolve", "", 200}, {direct, "DELETE", "resolve", "", 200},
+			{direct, "POST", "reactions", `{"emoji":"👍"}`, 201}, {original, "DELETE", "reactions", `{"emoji":"👍"}`, 204},
+			{original, "POST", "reactions", `{"emoji":"🚀"}`, 201}, {direct, "DELETE", "reactions", `{"emoji":"🚀"}`, 204},
+		} {
+			rec := authenticatedRequest(step.writer, step.method, "/api/comments/"+thread+"/"+step.action, testToken, step.body)
+			if rec.Code != step.status {
+				t.Fatalf("%s %s got %d, want %d", step.method, step.action, rec.Code, step.status)
+			}
+			for _, suffix := range []string{"/comments", "/timeline", "/pinned-comments"} {
+				a := authenticatedRead(original, issuePath+suffix, testToken)
+				b := authenticatedRead(direct, issuePath+suffix, testToken)
+				var want, got any
+				if a.Code != 200 || b.Code != 200 || json.Unmarshal(a.Body.Bytes(), &want) != nil ||
+					json.Unmarshal(b.Body.Bytes(), &got) != nil || !reflect.DeepEqual(want, got) {
+					t.Fatalf("%s mismatch after %s %s (Go %d, Java %d)", suffix, step.method, step.action, a.Code, b.Code)
+				}
+			}
+		}
+	})
+
+	t.Run("issue-properties", func(t *testing.T) {
+		create := authenticatedRequest(direct, "POST", "/api/properties", testToken, `{"name":"Review note","type":"text"}`)
+		var definition struct{ ID string }
+		if create.Code != http.StatusCreated || json.Unmarshal(create.Body.Bytes(), &definition) != nil || definition.ID == "" {
+			t.Fatalf("create property status = %d", create.Code)
+		}
+		t.Cleanup(func() {
+			if _, err := testPool.Exec(context.Background(), "DELETE FROM issue_property WHERE workspace_id=$1 AND id=$2", testWorkspaceID, definition.ID); err != nil {
+				t.Error(err)
+			}
+		})
+		catalog := "/api/properties/" + definition.ID
+		value := issuePath + "/properties/" + definition.ID
+		for _, step := range []struct {
+			writer             http.Handler
+			method, path, body string
+		}{
+			{original, "PATCH", catalog, `{"icon":"tag"}`},
+			{direct, "PUT", value, `{"value":"First"}`},
+			{original, "PUT", value, `{"value":"Changed"}`},
+			{direct, "DELETE", value, ""},
+			{direct, "PATCH", catalog, `{"archived":true}`},
+		} {
+			rec := authenticatedRequest(step.writer, step.method, step.path, testToken, step.body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("property %s status = %d", step.method, rec.Code)
+			}
+			for _, path := range []string{catalog, "/api/properties?include_archived=true", issuePath, issuePath + "/timeline"} {
+				a := authenticatedRead(original, path, testToken)
+				b := authenticatedRead(direct, path, testToken)
+				var want, got any
+				if a.Code != 200 || b.Code != 200 || json.Unmarshal(a.Body.Bytes(), &want) != nil ||
+					json.Unmarshal(b.Body.Bytes(), &got) != nil || !reflect.DeepEqual(want, got) {
+					t.Fatalf("%s mismatch after property %s (Go %d, Java %d)", path, step.method, a.Code, b.Code)
+				}
+			}
+		}
+	})
+
+	t.Run("issue-attributes", func(t *testing.T) {
+		var revision int64
+		if err := testPool.QueryRow(t.Context(), "SELECT revision FROM issue WHERE id=$1", issueID).Scan(&revision); err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			writer               http.Handler
+			method, suffix, body string
+			status               int
+			increment            int64
+		}{
+			{direct, "PUT", "/metadata/verified", `{"value":true}`, 200, 1},
+			{original, "PUT", "/metadata/verified", `{"value":true}`, 200, 0},
+			{direct, "PUT", "/metadata/verified", `{"value":[]}`, 400, 0},
+			{original, "PUT", "/metadata/verified", `{"value":42}`, 200, 1},
+			{direct, "DELETE", "/metadata/verified", "", 200, 1},
+			{direct, "DELETE", "/labels/" + labelID, "", 200, 1},
+			{original, "DELETE", "/labels/" + labelID, "", 200, 0},
+			{direct, "POST", "/labels", `{"label_id":"` + labelID + `"}`, 200, 1},
+			{original, "POST", "/labels", `{"label_id":"` + labelID + `"}`, 200, 0},
+			{direct, "POST", "/reactions", `{"emoji":"🚀"}`, 201, 1},
+			{original, "DELETE", "/reactions", `{"emoji":"🚀"}`, 204, 1},
+			{original, "POST", "/reactions", `{"emoji":"👍"}`, 201, 1},
+			{direct, "DELETE", "/reactions", `{"emoji":"👍"}`, 204, 1},
+		} {
+			rec := authenticatedRequest(step.writer, step.method, issuePath+step.suffix, testToken, step.body)
+			if rec.Code != step.status {
+				t.Fatalf("%s %s got %d, want %d", step.method, step.suffix, rec.Code, step.status)
+			}
+			revision += step.increment
+			var want, got map[string]any
+			a := authenticatedRead(original, issuePath, testToken)
+			b := authenticatedRead(direct, issuePath, testToken)
+			if a.Code != 200 || b.Code != 200 || json.Unmarshal(a.Body.Bytes(), &want) != nil ||
+				json.Unmarshal(b.Body.Bytes(), &got) != nil || !reflect.DeepEqual(want, got) || got["revision"] != float64(revision) {
+				t.Fatalf("issue mismatch after %s %s (Go %d, Java %d, revision %v, want %d)", step.method, step.suffix, a.Code, b.Code, got["revision"], revision)
 			}
 		}
 	})

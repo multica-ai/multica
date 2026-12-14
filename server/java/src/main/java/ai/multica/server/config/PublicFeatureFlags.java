@@ -1,5 +1,6 @@
 package ai.multica.server.config;
 
+import org.springframework.core.env.Environment;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
@@ -15,8 +16,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Public decisions for /api/config, which never has user or workspace targeting attributes. */
-final class PublicFeatureFlags {
+/** Flag decisions for Go routes which do not install a user or workspace targeting context. */
+public final class PublicFeatureFlags {
     private static final Map<String, Boolean> DEFAULTS = Map.of(
             "billing_workspace_subscriptions", false,
             "composio_mcp_apps", false,
@@ -24,6 +25,16 @@ final class PublicFeatureFlags {
             "plugins_v1", false);
 
     private PublicFeatureFlags() {}
+
+    // The issue description flag is server-only. Do not include it in the public config response.
+    public static boolean issueDescriptionLive(Environment env) throws IOException {
+        String override = env.getProperty("FF_ISSUE_DESCRIPTION_LIVE");
+        if (override != null) {
+            return enabled("issue_description_live", override);
+        }
+        return readRules(env.getProperty("MULTICA_FEATURE_FLAGS_FILE", "").strip())
+                .getOrDefault("issue_description_live", false);
+    }
 
     static Map<String, Boolean> load(Map<String, String> env, boolean validDeployment) throws IOException {
         var rules = readRules(env.getOrDefault("MULTICA_FEATURE_FLAGS_FILE", "").strip());
