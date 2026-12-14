@@ -5397,7 +5397,12 @@ export class ApiClient {
    */
   async previewWorkflowBrief(
     workflowId: string,
-    data: SetWorkflowHandoffRequest & { status_key: string; project_id?: string },
+    data: SetWorkflowHandoffRequest & {
+      status_key: string;
+      project_id?: string;
+      /** The editor's unsaved steps, so the preview's map matches the draft. */
+      steps?: (SetWorkflowHandoffRequest & { status_key: string })[];
+    },
   ): Promise<string> {
     const raw = await this.fetch<unknown>(`/api/issue-workflows/${workflowId}/brief`, {
       method: "POST",
