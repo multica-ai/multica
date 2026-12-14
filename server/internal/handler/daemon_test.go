@@ -4203,6 +4203,55 @@ func TestBatchWorkspaceGCCheck(t *testing.T) {
 		notFound(otherRuntimeTaskID),
 	})
 
+	// Timestamps keep full precision, like the single-ID endpoints and
+	// BatchIssueGCCheck.
+	assertSameTime := func(field, got, query, id string) {
+		t.Helper()
+		var want time.Time
+		dbfx.QueryRow(t, query, id).Scan(&want)
+		parsed, err := time.Parse(time.RFC3339Nano, got)
+		if err != nil || !parsed.Equal(want) {
+			t.Fatalf("%s = %q (err %v), want %s", field, got, err, want.Format(time.RFC3339Nano))
+		}
+	}
+	assertSameTime("chat session updated_at", resp.ChatSessions[0].UpdatedAt, `SELECT updated_at FROM chat_session WHERE id = $1`, sessionID)
+	assertSameTime("autopilot run completed_at", resp.AutopilotRuns[1].CompletedAt, `SELECT completed_at FROM autopilot_run WHERE id = $1`, runID)
+
+	// A daemon token sees a task that ran on its own runtime (bound to the
+	// token's daemon_id and owner), and not one on another daemon's runtime.
+	const boundDaemonID = "batch-gc-bound-daemon"
+	boundRuntimeID := dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"daemon_id":    boundDaemonID,
+		"owner_id":     testUserID,
+		"name":         "Bound Daemon Runtime",
+		"runtime_mode": "local",
+		"provider":     "batch_gc_bound_daemon",
+		"status":       "online",
+		"device_info":  "Bound daemon runtime",
+		"metadata":     testutil.Raw("'{}'::jsonb"),
+		"last_seen_at": testutil.Raw("now()"),
+	})
+	boundTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":   boundRuntimeID,
+		"status":       "completed",
+		"context":      quickContext,
+		"completed_at": testutil.Raw("NOW()"),
+	})
+	req = newDaemonTokenRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/gc-check", map[string]any{
+		"task_ids": []string{boundTaskID, taskID},
+	}, testWorkspaceID, boundDaemonID)
+	req = withURLParam(req, "workspaceId", testWorkspaceID)
+	w = testutil.Call(t, testHandler.BatchWorkspaceGCCheck, req).Want(http.StatusOK)
+	var daemonResp struct {
+		Tasks []item `json:"tasks"`
+	}
+	w.JSON(&daemonResp)
+	assertItems("daemon token tasks", daemonResp.Tasks, []item{
+		{ID: boundTaskID, Found: true, Status: "completed", CompletedAt: "set"},
+		notFound(taskID),
+	})
+
 	// A token for another workspace is refused before any lookup.
 	req = newDaemonTokenRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/gc-check", body,
 		"00000000-0000-0000-0000-000000000000", "attacker-daemon")
