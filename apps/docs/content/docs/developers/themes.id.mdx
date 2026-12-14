@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # a zip, as JSON for CI
 pnpm theme:preview path/to/paper --out preview   # preview/light.png and preview/dark.png
 ```
 
-`theme:check` melaporkan error manifest, CSS yang diblokir, variabel non-publik, generic font family, dan kontras di kedua mode, masing-masing beserta barisnya di `theme.css`, dan keluar dengan status 1 jika ada error. Peringatan, seperti warna yang tidak dapat diselesaikan, tidak membuatnya gagal.
+`theme:check` melaporkan error manifest, CSS yang diblokir, variabel non-publik, generic font family, dan kontras di kedua mode, masing-masing beserta barisnya di `theme.css`, dan keluar dengan status 1 jika ada error. Peringatan, seperti warna yang tidak dapat diselesaikan atau `--accent` yang terlalu mirip `--popover` sehingga baris terpilih tidak terlihat di picker, tidak membuatnya gagal.
 
 `theme:preview` merender screenshot yang ditampilkan theme store: daftar issue di samping sebuah issue yang terbuka, dibangun dari style bawaan aplikasi, dengan tema pada nilai default opsinya.
 

@@ -12,7 +12,7 @@ Satu app Slack dipetakan ke satu agent Multica. Untuk menghubungkan beberapa age
 
 ## Sebelum Anda mulai
 
-Koneksi harus diselesaikan oleh pemilik atau admin ruang kerja, dan diakhiri dengan menempelkan dua kredensial ke Multica:
+Pemilik agent atau pemilik/admin ruang kerja dapat menghubungkan agent ke Slack, diakhiri dengan menempelkan dua kredensial ke Multica:
 
 - Bot User OAuth Token, dimulai dengan `xoxb-`;
 - App-level Token, dimulai dengan `xapp-`.
@@ -126,7 +126,7 @@ Kedua token disimpan terenkripsi di server Multica. Token adalah kredensial: jan
 
 ## Penggunaan pertama
 
-Saat pertama kali anggota mengirim DM atau @-mention Bot, mereka menerima tautan pengikatan akun. Masuk dengan akun Multica untuk ruang kerja tersebut, lalu kembali ke Slack dan kirim ulang pesannya.
+Saat pertama kali anggota mengirim DM atau @-mention Bot, mereka menerima tautan pengikatan akun. Di kanal dan obrolan grup, tautan dikirim secara privat sebagai pesan ephemeral yang hanya terlihat oleh pengirim (jika Slack menolak pesan ephemeral, Bot memposting pemberitahuan tanpa tautan yang meminta mereka mengirim DM ke Bot). Masuk dengan akun Multica untuk ruang kerja tersebut, lalu kembali ke Slack dan kirim ulang pesannya.
 
 Tautan hanya berlaku satu kali dan kedaluwarsa setelah 15 menit. Setelah kedaluwarsa, kirim pesan lagi ke Bot untuk mendapatkan tautan baru. Beberapa Bot dalam ruang kerja Multica yang sama biasanya dapat menggunakan ulang pengikatan yang sudah ada jika berasal dari workspace Slack yang sama.
 
@@ -186,7 +186,7 @@ Di kanal atau thread, kirim `@Multica /clear [message]` di thread tujuan agar Mu
 
 ## Kelola koneksi
 
-Buka **Settings → Messaging** untuk melihat agent yang terhubung, dikelompokkan per platform. Pilih sebuah agent untuk membuka bagian **Messaging**-nya. Pemilik dan admin ruang kerja dapat memutuskan koneksi Bot dari menu pengelolaannya di sana.
+Buka **Settings → Messaging** untuk melihat agent yang terhubung, dikelompokkan per platform. Pilih sebuah agent untuk membuka bagian **Messaging**-nya. Pemilik agent serta pemilik/admin ruang kerja dapat memutuskan koneksi Bot dari menu pengelolaannya di sana.
 
 Setelah diputuskan, koneksi Socket Mode berhenti dan Bot tidak lagi menerima pesan baru. Percakapan dan catatan audit yang sudah ada tidak dihapus.
 

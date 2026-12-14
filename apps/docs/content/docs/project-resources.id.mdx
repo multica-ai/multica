@@ -42,6 +42,8 @@ Untuk repositori yang dikelola, agent dimulai di direktori kerja task. `multica 
 
 Jika subdirektori target repositori sudah berisi repositori lain atau sisa file dan checkout melaporkan konflik path, jalankan `multica repo checkout` dari direktori lain di dalam direktori kerja task yang sama. Pertahankan direktori asli sampai Anda memeriksa apakah ada pekerjaan yang masih Anda perlukan di dalamnya.
 
+Untuk monorepo besar, Anda dapat mengonfigurasi sparse checkout mode cone Git yang opsional (`sparse_paths`) agar worktree hanya mematerialisasi direktori relatif-repositori yang tercantum (ditambah file root). Atur default workspace dengan `multica repo add <url> --sparse-paths <dir1,dir2>` (`--clear-sparse-paths` menghapusnya), override proyek dengan `multica project resource add/update --sparse-paths <dir1,dir2>` (`update --clear-sparse-paths` menghapusnya), atau override per checkout dengan `multica repo checkout <url> --sparse-paths <dir1,dir2>` atau `--no-sparse`. Prioritasnya adalah `--no-sparse` > CLI `--sparse-paths` > `github_repo.sparse_paths` proyek > `repos[].sparse_paths` workspace > checkout penuh. `--no-sparse` hanya berlaku untuk checkout baru (seperti checkout pertama dalam sebuah task, atau dengan `--fresh`, yang membuang perubahan yang belum di-commit); checkout yang dipertahankan menjaga direktori sparse saat ini. Agent dapat memperluas checkout yang ada sesuai kebutuhan tanpa membuang pekerjaan dengan `git -C <path> sparse-checkout add <dir>` atau `git -C <path> sparse-checkout disable` (untuk memperluasnya sepenuhnya).
+
 ## Menambahkan direktori lokal
 
 UI untuk menambahkan direktori lokal hanya tersedia di Desktop, karena browser tidak dapat memilih folder di komputer Anda.
@@ -107,7 +109,7 @@ Direktori biasa yang bukan git hanya dapat menggunakan mode ini: mode worktree m
 </Tab>
 <Tab value="worktree (Parallel)" id="worktree">
 
-Setiap eksekusi mendapatkan [git worktree](https://git-scm.com/docs/git-worktree) tersendiri dari repo Anda, yang dibuat di dalam direktori workspace milik runtime itu sendiri. Eksekusi pada direktori yang sama berjalan secara konkuren tanpa menunggu, dan tidak satu pun yang menulis ke working copy Anda.
+Setiap eksekusi mendapatkan [git worktree](https://git-scm.com/docs/git-worktree) tersendiri dari repo Anda, yang dibuat di dalam direktori workspace milik runtime itu sendiri. Eksekusi worktree berjalan secara konkuren dan tidak pernah menulis ke working copy Anda. Jika sebuah eksekusi `in_place` sedang memakai direktori yang sama, eksekusi worktree baru menunggu dalam `waiting_local_directory` sebelum mengambil snapshot-nya, melepaskan slot eksekusi daemon selama menunggu, dan dilanjutkan begitu direktori dan kapasitas eksekusi tersedia.
 
 Direktori harus berupa repositori git dengan setidaknya satu commit; jika bukan, eksekusi akan gagal dengan error yang jelas, bukan diam-diam kembali ke eksekusi serial.
 
@@ -125,7 +127,7 @@ Jika state tersebut tidak dapat direproduksi secara akurat, termasuk saat ada ko
 </Accordion>
 <Accordion title="Hasilnya adalah sebuah branch di repo Anda" id="result-is-a-branch">
 
-Ada satu branch per tugas, bukan satu per eksekusi: `agent/<agent>/<issue>` (sebuah chat mendapatkan `agent/<agent>/chat-<session>`). Panel **Detail eksekusi** menampilkan nama branch tersebut (dan memungkinkan Anda menyalinnya); Anda juga dapat menemukannya dengan `git branch`. Tinjau dengan `git log` / `git diff`, dan gabungkan atau cherry-pick sendiri. Multica tidak pernah menggabungkannya untuk Anda.
+Ada satu branch per percakapan, bukan satu per eksekusi: `agent/<agent>/<issue>` untuk eksekusi penugasan issue, `agent/<agent>/<issue>-<thread>` untuk setiap thread komentar pada sebuah issue, `agent/<agent>/chat-<session>` untuk chat, dan `agent/<agent>/doc-<doc>` untuk diskusi dokumen. Panel **Detail eksekusi** menampilkan nama branch tersebut (dan memungkinkan Anda menyalinnya); Anda juga dapat menemukannya dengan `git branch`. Tinjau dengan `git log` / `git diff`, dan gabungkan atau cherry-pick sendiri. Multica tidak pernah menggabungkannya untuk Anda.
 
 `<agent>` berasal dari nama agent: diubah ke huruf kecil, dengan semua karakter selain a–z dan 0–9 diubah menjadi `-`, hingga 30 karakter. Nama tanpa huruf Latin atau angka menjadi `agent`. Jadi Ops helper yang mengerjakan OPS-21 mendapatkan `agent/ops-helper/ops-21`, sedangkan agent bernama 运营助手 mendapatkan `agent/agent/ops-21`. `<issue>` adalah pengenal issue dalam huruf kecil.
 
@@ -134,9 +136,9 @@ Eksekusi yang gagal di tengah jalan tetap melaporkan branch-nya: commit milik ag
 </Accordion>
 <Accordion title="Lanjutan akan melanjutkan dari titik eksekusi terakhir berhenti" id="follow-ups-continue-the-branch">
 
-Komentar berikutnya pada tugas yang sama akan melakukan checkout branch tersebut lagi, sehingga agent berdiri di atas pekerjaan yang baru saja diserahkannya, bukan mulai dari `HEAD` dengan perubahannya sendiri terdampar di branch lain. Hanya apa yang Anda ubah di direktori Anda sendiri sejak eksekusi terakhir yang diputar ulang di atasnya; branch tersebut sudah membawa sisanya. Gabungkan branch tersebut dan eksekusi berikutnya akan mulai dari `HEAD` Anda lagi.
+Giliran berikutnya dalam thread yang sama (atau jalur penugasan) akan melakukan checkout branch tersebut lagi, sehingga agent berdiri di atas pekerjaan yang baru saja diserahkannya, bukan mulai dari `HEAD` dengan perubahannya sendiri terdampar di branch lain. Thread komentar yang terpisah pada issue yang sama mendapat branch `agent/<agent>/<issue>-<thread>` sendiri agar dapat berjalan bersamaan tanpa bertabrakan; thread baru dimulai dari `HEAD` Anda seperti eksekusi pertama, bukan dari branch thread lain atau eksekusi penugasan. Hanya apa yang Anda ubah di direktori Anda sendiri sejak eksekusi terakhir yang diputar ulang di atasnya; branch tersebut sudah membawa sisanya. Gabungkan branch tersebut dan eksekusi berikutnya akan mulai dari `HEAD` Anda lagi.
 
-Jika dua eksekusi pada satu tugas tumpang tindih, eksekusi kedua akan bercabang dari hasil kerja eksekusi pertama menjadi `agent/<agent>/<issue>-<task>`, karena git hanya mengizinkan satu worktree per branch.
+Jika dua eksekusi pada percakapan yang sama tumpang tindih, eksekusi kedua akan bercabang dari hasil kerja eksekusi pertama menjadi `<branch>-<task>`, karena git hanya mengizinkan satu worktree per branch.
 
 </Accordion>
 <Accordion title="Commit ke HEAD lokal Anda terpisah dari edit yang belum di-commit" id="committed-head-changes-stay-separate">

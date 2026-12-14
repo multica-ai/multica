@@ -93,10 +93,12 @@ Ketika balasan yang menyapa Bot mengutip pesan yang membawa foto atau file, file
 
 ### Perintah
 
+- `/help` menampilkan daftar perintah yang tersedia tanpa memulai eksekusi agent atau mengubah Obrolan saat ini.
 - `/new` membuat Obrolan Multica baru yang kosong dan merutekan pesan berikutnya dalam percakapan Telegram tersebut ke sana. `/new <message>` membuat Obrolan dengan pesan tersebut sebagai giliran pertamanya. Dalam balasan yang secara eksplisit mention Bot terhadap pesan orang lain, kutipan yang dipilih tetap terlampir pada giliran pertama tersebut.
 - `/clear` mempertahankan Obrolan Multica saat ini dan menerapkan konteks baru yang terlihat agent pada pesan tidak kosong berikutnya. `/clear <message>` menggunakan pesan tersebut sebagai giliran pertama setelah batas konteks; kutipan balasan yang dipilih secara eksplisit tetap terlampir.
 - `/issue <title>` membuat tugas Multica; baris-baris berikutnya digunakan sebagai deskripsi opsionalnya. `/issue` tanpa judul mengembalikan panduan penggunaan.
 - Akhiran perintah Telegram seperti `/issue@your_bot` didukung dalam grup.
+- Perintah di dalam pesan yang diteruskan tidak dijalankan. Pesan itu sampai ke agent sebagai konteks yang ditandai sebagai diteruskan.
 
 ### Balasan dan konten yang didukung
 

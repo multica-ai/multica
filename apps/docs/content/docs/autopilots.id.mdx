@@ -19,7 +19,7 @@ Otomatisasi memulai pekerjaan baru dari schedule atau webhook, dan dapat membuat
 Buka **Auto** di app rail, pilih template atau mulai dari kosong, lalu konfigurasikan:
 
 - **Name**: menjelaskan apa yang menjadi tanggung jawab otomatisasi ini;
-- **Runbook**: tujuan, latar belakang, batasan, dan langkah-langkah yang dibaca agent di setiap eksekusi;
+- **Runbook**: tujuan, latar belakang, batasan, dan langkah-langkah yang dibaca agent di setiap eksekusi (hingga 65.536 karakter);
 - **Assignee**: sebuah agent atau squad;
 - **Project**: opsional; memasukkan tugas yang dibuat otomatis ke dalam proyek tertentu;
 - **Execution mode**: buat tugas, atau hanya jalankan;
@@ -39,7 +39,7 @@ Klip di bawah ini membuka autopilot Create issue (**Weekly dead-code audit**), m
 | **Buat Tugas** | Setiap trigger pertama-tama membuat sebuah tugas, lalu menugaskannya ke assignee; diskusi, status, dan catatan eksekusi semuanya tersimpan di tugas tersebut. | Pekerjaan yang perlu ditinjau, dikonfirmasi, atau ditindaklanjuti oleh tim. |
 | **Hanya Eksekusi** | Langsung membuat eksekusi tanpa tugas; hasilnya hanya terlihat di riwayat eksekusi otomatisasi tersebut. | Eksekusi latar belakang yang tidak memerlukan catatan kolaborasi. |
 
-Mode **Buat Tugas** menggunakan antrean eksekusi yang sama seperti tugas biasa: ketika runtime offline, tugas tetap dibuat, dan eksekusi dimulai setelah runtime kembali online.
+Mode **Buat Tugas** menggunakan antrean eksekusi yang sama seperti tugas biasa: ketika runtime offline, tugas tetap dibuat, dan eksekusi dimulai setelah runtime kembali online. Di halaman tugas, deskripsi yang dibuat autopilot diciutkan secara default menjadi satu bilah header yang menampilkan nama autopilot, sumber pemicu, stempel waktu, dan perkiraan panjangnya (dengan tautan ke otomatisasi dan tombol **Perluas** / **Perkecil**), sehingga laporan agent tetap terlihat di bagian atas; payload webhook juga dilipat dalam bagian bersarang saat diperluas, dan pencarian di halaman (`⌘F` / `Ctrl+F`) otomatis menampilkan kecocokan di dalam deskripsi yang diciutkan.
 
 **Hanya Eksekusi** memerlukan runtime yang tersedia pada saat trigger terjadi; jika tidak, eksekusi akan ditampilkan sebagai dilewati (skipped), dan tidak ada tugas yang menunggu yang ditinggalkan.
 

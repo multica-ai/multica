@@ -37,8 +37,6 @@
   },
   "states": {
     "loading": "Memuat...",
-    "saving": "Menyimpan...",
-    "sending": "Mengirim...",
     "offline": "Offline",
     "empty": "Belum ada apa pun di sini",
     "error": "Terjadi kesalahan"
@@ -49,5 +47,10 @@
     "hours_ago_other": "{{count}}j lalu",
     "days_ago_other": "{{count}}h lalu",
     "weeks_ago_other": "{{count}}mg lalu"
+  },
+  "error_boundary": {
+    "title": "Terjadi kesalahan",
+    "message": "Layar ini mengalami masalah. Ketuk Coba lagi untuk memuatnya kembali.",
+    "back_to_inbox": "Kembali ke Inbox"
   }
 }

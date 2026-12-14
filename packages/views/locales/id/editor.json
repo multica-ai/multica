@@ -44,7 +44,12 @@
     "image_copied": "Gambar disalin",
     "copy_image_failed": "Gagal menyalin gambar",
     "canvas_label": "Kanvas gambar. Seret untuk menggeser, gulir untuk memperbesar, klik dua kali untuk beralih ke ukuran asli.",
-    "unavailable": "Gambar ini sudah tidak tersedia dan dilewati."
+    "unavailable": "Gambar ini sudah tidak tersedia dan dilewati.",
+    "resize_left": "Ubah ukuran gambar dari tepi kiri",
+    "resize_right": "Ubah ukuran gambar dari tepi kanan",
+    "caption_placeholder": "Tambahkan keterangan...",
+    "caption_label": "Keterangan gambar",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Perbesar",
@@ -129,7 +134,12 @@
     "html_preview": "Pratinjau HTML",
     "close_preview": "Tutup",
     "copy_code": "Salin kode",
-    "fullscreen": "Layar penuh"
+    "fullscreen": "Layar penuh",
+    "plain_text": "Teks biasa",
+    "select_language": "Pilih bahasa",
+    "search_language": "Cari bahasa...",
+    "no_matching_language": "Tidak ada bahasa yang cocok",
+    "live_preview": "Pratinjau"
   },
   "dynamic_block": {
     "preview": "Pratinjau",
@@ -182,6 +192,14 @@
     "copy_markdown": "Salin sebagai Markdown",
     "copy_csv": "Salin sebagai CSV",
     "copied": "Disalin",
+    "row_actions": "Aksi baris",
+    "insert_row_above": "Sisipkan baris di atas",
+    "insert_row_below": "Sisipkan baris di bawah",
+    "delete_row": "Hapus baris",
+    "column_actions": "Aksi kolom",
+    "insert_column_left": "Sisipkan kolom di kiri",
+    "insert_column_right": "Sisipkan kolom di kanan",
+    "delete_column": "Hapus kolom",
     "resize_column": "Ubah ukuran kolom {{name}}",
     "expanded_title": "Tabel",
     "filter_placeholder": "Filter baris",
@@ -249,7 +267,9 @@
       "table": "Tabel",
       "divider": "Pemisah",
       "image": "Gambar",
-      "file": "File"
+      "file": "File",
+      "callout": "Callout",
+      "toggle": "Toggle"
     }
   },
   "block_handle": {
@@ -262,5 +282,34 @@
   "plain_text": {
     "notice": "Terlalu panjang untuk diformat, ditampilkan sebagai teks biasa.",
     "download": "Unduh sebagai .txt"
+  },
+  "callout": {
+    "change_tone": "Ubah gaya callout",
+    "tones": {
+      "note": "Catatan",
+      "important": "Penting",
+      "tip": "Tips",
+      "warning": "Peringatan",
+      "caution": "Perhatian"
+    }
+  },
+  "toggle": {
+    "expand": "Buka toggle",
+    "collapse": "Tutup toggle"
+  },
+  "inline_create_issue": {
+    "trigger": "Buat issue",
+    "dialog_label": "Buat issue",
+    "title_label": "Judul issue",
+    "title_placeholder": "Judul issue...",
+    "full_form": "Formulir lengkap",
+    "cancel": "Batal",
+    "submit": "Buat issue",
+    "submitting": "Membuat...",
+    "retry": "Coba lagi",
+    "long_selection_hint": "Pilihan yang panjang akan diganti dengan chip. Gunakan Formulir lengkap untuk menyimpan kutipan utuh di deskripsi.",
+    "created_from_doc": "Dibuat dari Dok {{doc}}.",
+    "create_failed": "Gagal membuat issue. Silakan coba lagi.",
+    "create_failed_with_reason": "Gagal membuat issue: {{reason}}"
   }
 }

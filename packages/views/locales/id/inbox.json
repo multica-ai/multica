@@ -68,6 +68,10 @@
     "original_input": "Input asli",
     "retry_with_context": "Coba lagi dengan konteks",
     "edit_advanced": "Buka formulir lengkap",
+    "quick_create_failed_title": "Tidak dapat membuat issue",
+    "quick_create_failed_body": "Agent tidak membuat issue kali ini. Teks Anda tersimpan di bawah, sehingga Anda dapat mengirimkannya lagi.",
+    "technical_details": "Detail teknis",
+    "resubmit": "Kirim lagi",
     "autopilot_quota_exceeded_body": "Ruang kerja ini telah mencapai batas {{limit}} eksekusi autopilot untuk periode saat ini. Eksekusi autopilot selanjutnya tidak akan dimulai sampai kuota diatur ulang {{resetAt}}, atau sampai ruang kerja meningkatkan paket atau membeli eksekusi tambahan.",
     "app_tool_calls_quota_exceeded_body": "Workspace ini telah menggunakan {{limit}} panggilan aplikasi untuk bulan ini. Agent tidak dapat menjalankan alat aplikasi sampai kuota direset {{resetAt}}, atau sampai workspace diupgrade atau menambah seat.",
     "app_tool_calls_quota_action": "Kelola penagihan",
@@ -131,7 +135,6 @@
     "reacted_to_comment": "Memberi reaksi {{emoji}} pada komentar Anda",
     "commented": "Berkomentar",
     "created_with_agent": "Dibuat dengan agent: {{identifier}}",
-    "failed_with_detail": "Gagal: {{detail}}",
     "autopilot_quota_blocked": "Eksekusi diblokir karena batas telah tercapai",
     "app_tool_calls_quota_blocked": "Agent tidak dapat lagi menjalankan alat aplikasi bulan ini",
     "children_done_stage": "Sub-tugas tahap {{stage}} selesai"

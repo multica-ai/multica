@@ -176,6 +176,10 @@
       "full": "Ukuran penuh",
       "hint": "Thumbnail menjaga thread panjang tetap ringkas; klik gambar untuk melihat ukuran penuh."
     },
+    "auto_fold_comments": {
+      "title": "Lipat otomatis komentar panjang",
+      "hint": "Ciutkan komentar panjang yang lebih lama agar linimasa mudah dipindai. Komentar terbaru, yang disematkan, dan yang ditautkan tetap terbuka."
+    },
     "comments_title": "Komentar & chat",
     "region_title": "Bahasa & wilayah",
     "issue_fields_title": "Kolom yang ditampilkan saat membuat tugas",
@@ -488,6 +492,14 @@
         "label": "Balas",
         "description": "Fokus ke kotak komentar issue yang terbuka."
       },
+      "copyIssueLink": {
+        "label": "Salin tautan issue",
+        "description": "Salin tautan issue yang dapat dibagikan."
+      },
+      "copyIssueId": {
+        "label": "Salin ID issue",
+        "description": "Salin pengenal issue (mis. MUL-123)."
+      },
       "showShortcuts": {
         "label": "Tampilkan pintasan keyboard",
         "description": "Buka daftar pintasan, dengan halaman saat ini di urutan pertama."
@@ -594,6 +606,13 @@
         "list_clear": "Hapus pilihan",
         "editor_leave": "Keluar dari kolom"
       }
+    },
+    "fixed_conflicts": {
+      "listMoveDown": "Turun (daftar)",
+      "listMoveUp": "Naik (daftar)",
+      "listSelect": "Pilih (daftar)",
+      "listPeek": "Pratinjau (daftar)",
+      "collectionSearch": "Filter daftar"
     }
   },
   "chat": {
@@ -676,7 +695,8 @@
       "code": "Kode",
       "channels": "Perpesanan",
       "workflows": "Workflow",
-      "voice_input": "Input suara"
+      "voice_input": "Input suara",
+      "multica_mcp": "Multica MCP"
     },
     "groups": {
       "personal": "Pribadi",
@@ -910,7 +930,92 @@
     "save": "Perbarui Profil",
     "saving": "Memperbarui...",
     "toast_avatar_failed": "Gagal mengunggah avatar",
-    "toast_profile_failed": "Gagal memperbarui profil"
+    "toast_profile_failed": "Gagal memperbarui profil",
+    "delete": {
+      "title": "Hapus akun",
+      "description": "Hapus akun dan data pribadi Anda secara permanen.",
+      "button": "Hapus akun",
+      "toast_deleted": "Akun Anda telah dihapus",
+      "dialog": {
+        "title": "Hapus akun",
+        "description": "Penghapusan berlaku segera dan tidak dapat dibatalkan.",
+        "loading": "Memeriksa akun Anda...",
+        "load_failed": "Tidak dapat memeriksa apakah akun Anda dapat dihapus.",
+        "retry": "Coba lagi",
+        "list_changed": "Workspace yang dihapus bersama akun Anda telah berubah. Tinjau lagi lalu lanjutkan kembali.",
+        "blockers_title": "Akun Anda belum dapat dihapus",
+        "blocker": {
+          "sole_owner": "Anda adalah satu-satunya pemilik {{workspace}}, dan workspace tersebut memiliki anggota lain. Jadikan anggota lain sebagai pemilik, atau hapus workspace.",
+          "billing_payer": "Anda membayar langganan {{workspace}}, dan langganan tersebut masih diperpanjang. Batalkan terlebih dahulu.",
+          "billing_payer_unavailable": "Anda membayar langganan sebuah workspace yang tidak dapat Anda buka lagi. Kirim email ke support@multica.ai beserta ID-nya untuk membatalkan langganan.",
+          "workspace_id": "ID workspace",
+          "subscription_active": "{{workspace}} akan dihapus bersama akun Anda, tetapi langganannya masih diperpanjang. Batalkan langganan terlebih dahulu.",
+          "billing_check_failed": "Tidak dapat memeriksa apakah ada langganan workspace Anda yang masih diperpanjang, dan akun Anda tidak dapat dihapus selama ada yang demikian. Batalkan yang masih diperpanjang di Pengaturan → Penagihan workspace tersebut (yang sudah diatur untuk dibatalkan tidak masalah), lalu periksa lagi. Jika pemeriksaan terus gagal, kirim email ke support@multica.ai.",
+          "check_again": "Periksa lagi",
+          "unknown": "Ada yang menghalangi penghapusan. Coba lagi nanti.",
+          "open_members": "Anggota",
+          "open_delete_workspace": "Hapus workspace",
+          "open_billing": "Penagihan"
+        },
+        "to_delete_title": "Dihapus bersama akun Anda",
+        "to_delete_hint": "Anda adalah satu-satunya anggota workspace ini.",
+        "to_leave_title": "Workspace yang akan Anda tinggalkan",
+        "to_leave_hint": "Tulisan Anda di sana tetap ada, tetapi tidak lagi menampilkan nama Anda sebagai penulis.",
+        "private_data": "Chat pribadi, otorisasi pribadi, dan token Anda akan dihapus.",
+        "sign_out": "Anda akan keluar dari semua perangkat.",
+        "continue": "Lanjutkan",
+        "cancel": "Batal",
+        "back": "Kembali",
+        "email_label_prefix": "Ketik",
+        "email_label_suffix": "untuk mengonfirmasi",
+        "email_mismatch": "Ini bukan email akun Anda.",
+        "code_label": "Kode verifikasi",
+        "send_code": "Kirim kode",
+        "resend_code": "Kirim ulang kode",
+        "resend_in": "Kirim ulang dalam {{seconds}} dtk",
+        "code_sent": "Kode dikirim ke {{email}}.",
+        "code_invalid": "Kode tidak valid atau kedaluwarsa.",
+        "send_rate_limited": "Kode dikirim kurang dari semenit lalu. Tunggu sebelum meminta lagi.",
+        "too_many_attempts": "Terlalu banyak kode yang salah. Coba lagi nanti.",
+        "too_many_attempts_until": "Terlalu banyak kode yang salah. Coba lagi setelah {{time}}.",
+        "send_failed": "Tidak dapat mengirim kode.",
+        "delete_failed": "Tidak dapat menghapus akun Anda.",
+        "submit": "Hapus akun secara permanen",
+        "deleting": "Menghapus..."
+      }
+    },
+    "git_identity": {
+      "section_title": "Identitas Git",
+      "section_description": "Digunakan untuk mencantumkan Anda sebagai co-author dan menautkan handle GitHub Anda saat agent melakukan commit kode atau membuka pull request atas nama Anda.",
+      "github_label": "GitHub",
+      "status_connected": "Terhubung",
+      "status_not_connected": "Tidak terhubung",
+      "github_connect_hint": "Hubungkan untuk menyinkronkan username GitHub dan email noreply Anda secara otomatis agar commit dihitung sebagai kontribusi Anda.",
+      "github_connect": "Hubungkan GitHub",
+      "github_connecting": "Membuka...",
+      "github_sync": "Sinkronkan",
+      "github_disconnect": "Putuskan koneksi",
+      "github_disconnecting": "Memutuskan koneksi...",
+      "co_author_label": "Trailer co-author commit",
+      "customize": "Sesuaikan",
+      "done_customizing": "Selesai",
+      "manual_label": "Atribusi commit manual",
+      "manual_hint": "Menggunakan GitLab, Git self-hosted, atau tidak ingin menautkan GitHub? Masukkan nama dan email commit.",
+      "manual_action": "Atur",
+      "git_name_label": "Nama commit Git",
+      "git_name_hint": "Nama tampilan yang ditulis ke Co-authored-by.",
+      "git_name_placeholder": "Nama Anda",
+      "git_email_label": "Email commit Git",
+      "git_email_hint": "Gunakan email yang terhubung ke host Git Anda. Email login Multica Anda tidak pernah digunakan secara otomatis.",
+      "git_email_placeholder": "anda@example.com",
+      "preview_label": "Pratinjau atribusi",
+      "toast_connected": "Identitas GitHub tertaut",
+      "toast_disconnected": "Koneksi identitas GitHub diputus",
+      "toast_connect_failed": "Gagal menghubungkan identitas GitHub",
+      "toast_disconnect_failed": "Gagal memutuskan koneksi identitas GitHub",
+      "toast_not_configured": "Integrasi GitHub tidak dikonfigurasi pada deployment ini",
+      "toast_save_failed": "Gagal menyimpan identitas Git"
+    }
   },
   "notifications": {
     "title": "Inbox",
@@ -1094,6 +1199,7 @@
     "delete_button": "Hapus ruang kerja",
     "deleting": "Menghapus...",
     "toast_delete_failed": "Gagal menghapus ruang kerja",
+    "toast_delete_subscription_active": "Batalkan langganan workspace ini di Penagihan sebelum menghapusnya",
     "confirm_cancel": "Batal",
     "confirm_action": "Keluar dari ruang kerja",
     "context_hint": "Diberikan ke setiap agent di ruang kerja ini pada setiap proses.",
@@ -1160,7 +1266,8 @@
       "bad_workspace": "Ruang kerja untuk koneksi ini tidak ditemukan. Buka ruang kerja yang dimaksud dan coba lagi dari Pengaturan → Code.",
       "verification_failed": "Tidak dapat memverifikasi akses instalasi GitHub Anda. Coba hubungkan lagi; jika berulang, minta operator Multica Anda memeriksa konfigurasi GitHub App.",
       "persist_failed": "Tidak dapat menyimpan koneksi GitHub. Coba lagi dari Pengaturan → Code; jika berulang, hubungi operator Multica Anda."
-    }
+    },
+    "feature_co_author_bot_description": "Dalam mode Managed Bot, agent menulis commit dan menambahkan pemicu manusia sebagai Co-authored-by (dihilangkan jika tidak tertaut atau pada run tanpa pengawasan)."
   },
   "vcs": {
     "section_title": "Git mandiri (self-hosted)",
@@ -1287,7 +1394,6 @@
     "deleted_agent": "Agent Dihapus",
     "loading": "Memuat…",
     "empty_title": "Belum ada bot yang terhubung",
-    "identity_label": "Staff ID tertaut: {{identity}}",
     "disconnect": "Putuskan koneksi",
     "disconnecting": "Memutuskan koneksi…",
     "disconnect_confirm_title": "Putuskan koneksi bot DingTalk ini?",
@@ -1470,6 +1576,7 @@
       "banner_title": "Pembaruan siap",
       "banner_body": "v{{version}} akan diterapkan saat aplikasi dibuka berikutnya.",
       "banner_changelog": "Lihat changelog",
+      "banner_later": "Nanti",
       "banner_restart": "Mulai ulang sekarang"
     },
     "daemon": {
@@ -1485,6 +1592,8 @@
       "auto_start_description": "Jalankan daemon secara otomatis saat Desktop dibuka.",
       "auto_stop_title": "Berhenti otomatis saat keluar",
       "auto_stop_description": "Hentikan daemon saat Desktop ditutup.",
+      "show_tray_task_count_title": "Tampilkan jumlah task aktif di menu bar",
+      "show_tray_task_count_description": "Tampilkan jumlah langsung task lokal yang sedang berjalan di samping ikon menu bar.",
       "cli_status": "Status CLI",
       "cli_checking": "Memeriksa…",
       "cli_installed": "CLI multica terpasang dan tersedia di PATH.",
@@ -1558,6 +1667,50 @@
       "reload": "Muat ulang",
       "close_window": "Tutup jendela",
       "unknown_route_error": "Kesalahan rute tidak dikenal"
+    },
+    "storage": {
+      "title": "Penyimpanan",
+      "description": "Multica otomatis membersihkan cache task yang selesai dan workspace yang menganggur.",
+      "description_with_quota": "Multica otomatis membersihkan cache task yang selesai dan mengosongkan workspace yang menganggur di atas {{quota}}.",
+      "refresh": "Segarkan",
+      "used_label": "terpakai",
+      "reclaimable_summary": "{{size}} dapat dikosongkan dengan aman tanpa memengaruhi task aktif atau perubahan yang belum di-commit.",
+      "nothing_reclaimable": "Tidak ada cache menganggur yang perlu dibersihkan saat ini.",
+      "clean_space": "Kosongkan ruang ({{size}})",
+      "clean_space_short": "Kosongkan ruang",
+      "legend_in_use": "Digunakan & cache {{size}}",
+      "legend_cleanable": "Aman dibersihkan {{size}}",
+      "auto_limit": "Bersihkan otomatis di atas {{quota}}",
+      "workspaces_title": "Workspace lokal",
+      "filter_all": "Semua",
+      "filter_cleanable": "Dapat dibersihkan",
+      "status_running": "Berjalan",
+      "status_dirty": "Perubahan belum disimpan",
+      "status_unpushed": "Commit belum di-push",
+      "active_now": "Aktif sekarang",
+      "action_reveal": "Tampilkan di pengelola file",
+      "action_delete": "Hapus workspace",
+      "empty_title": "Tidak ada workspace lokal",
+      "empty_desc": "Direktori task lokal yang dibuat di perangkat ini akan muncul di sini.",
+      "offline_notice": "Jalankan daemon lokal untuk membersihkan penyimpanan.",
+      "loading": "Memeriksa penyimpanan lokal...",
+      "load_failed": "Tidak dapat memeriksa penyimpanan",
+      "error_daemon_unavailable": "Jalankan daemon lokal untuk memeriksa penyimpanan.",
+      "error_reveal_failed": "Tidak dapat membuka folder ini.",
+      "retry": "Coba lagi",
+      "cleanup_title": "Kosongkan penyimpanan lokal?",
+      "cleanup_desc": "Ini akan membersihkan cache yang selesai dan workspace yang menganggur untuk mengosongkan sekitar {{size}}. Task aktif dan perubahan yang belum di-commit tetap dipertahankan.",
+      "cleanup_empty": "Tidak ada yang perlu dibersihkan saat ini.",
+      "delete_title": "Hapus {{name}}?",
+      "delete_desc": "Ini menghapus direktori workspace lokal dan mengosongkan sekitar {{size}}.",
+      "delete_dirty_warning": "Workspace ini memiliki perubahan yang belum di-commit atau belum di-push. Penghapusan tidak dapat dibatalkan.",
+      "confirm_cancel": "Batal",
+      "confirm_cleanup": "Bersihkan",
+      "confirm_delete": "Hapus",
+      "confirm_force_delete": "Tetap hapus",
+      "toast_cleaned": "{{size}} dikosongkan dari {{count}} item",
+      "toast_cleaned_partial": "{{size}} dikosongkan dari {{count}} item ({{failed}} dilewati: {{error}})",
+      "toast_clean_failed": "Pembersihan gagal: {{error}}"
     }
   },
   "members": {
@@ -1587,6 +1740,7 @@
     "toast_member_remove_failed": "Gagal menghapus anggota",
     "remove_member_title": "Hapus {{name}}?",
     "remove_member_description": "Hapus {{name}} dari {{workspace}}? Mereka akan kehilangan akses ke ruang kerja ini.",
+    "remove_member_seat_note": "Kursi berbayar mereka tetap tersedia untuk orang lain hingga {{date}} dan tidak ditagih lagi setelahnya.",
     "confirm_cancel": "Batal",
     "confirm_action": "Konfirmasi",
     "change_role": "Ubah peran",
@@ -1659,6 +1813,7 @@
     "member_limit_full_description_billing": "Langganan ruang kerja perlu diperhatikan. Pulihkan di Penagihan untuk menambah anggota, atau hapus anggota terlebih dahulu.",
     "open_billing": "Buka Penagihan",
     "guest_free_tag": "Gratis · tanpa seat",
+    "guest_paid_tag": "Pro dan Business",
     "guest_projects_label": "Proyek yang dapat mereka akses",
     "guest_projects_add": "Tambah proyek...",
     "guest_projects_remove": "Hapus {{project}}",
@@ -1721,7 +1876,22 @@
   "code": {
     "hosting_title": "Hosting kode",
     "pr_linking_title": "Pull request & tugas",
-    "github_actions": "GitHub actions"
+    "github_actions": "GitHub actions",
+    "agent_git_identity": {
+      "section_title": "Identitas Git agent",
+      "section_description": "Pilih identitas yang digunakan agent saat mendorong kode dan membuka pull request. Workspace yang ada tetap memakai mode kompatibilitas host hingga dialihkan.",
+      "bot_label": "Identitas Managed Bot (multica[bot])",
+      "bot_badge": "Disarankan",
+      "bot_description": "Repositori yang terhubung menggunakan multica[bot] di runtime lokal dan cloud. Agent menulis commit dan menambahkan pemicu manusia melalui Co-authored-by.",
+      "host_label": "Identitas Git host runtime",
+      "host_badge": "Kompatibilitas",
+      "host_description": "Pertahankan perilaku lama dengan konfigurasi dan kredensial Git mesin lokal. Berguna saat memperbarui aturan CLA atau review repositori.",
+      "upgrade_title": "Beralih ke identitas Managed Bot",
+      "upgrade_description": "Satukan identitas Git lokal dan cloud di bawah multica[bot] untuk menghindari penyimpangan atribusi pada runtime bersama. Anda dapat beralih kembali kapan saja.",
+      "upgrade_action": "Beralih sekarang",
+      "toast_updated": "Mode identitas Git agent diperbarui",
+      "toast_failed": "Gagal memperbarui mode identitas Git agent"
+    }
   },
   "channels": {
     "breadcrumb": "Breadcrumb",
@@ -2113,6 +2283,57 @@
       "resumes": "Menghubungkannya sekali akan menjawab semua permintaan di sini, dan run yang menunggu dilanjutkan dari tempat berhentinya.",
       "decline_all": "Tolak semua",
       "open_app": "Buka aplikasi"
+    },
+    "lark_connect": {
+      "region_label": "Wilayah",
+      "region_feishu": "Feishu (Tiongkok)",
+      "region_lark": "Lark (Internasional)",
+      "manual_toggle": "Sudah punya aplikasi kustom? Masukkan App ID / Secret",
+      "manual_required": "Masukkan App ID dan App Secret.",
+      "register_title_feishu": "Hubungkan Feishu (Tiongkok)",
+      "register_title_lark": "Hubungkan Lark (Internasional)",
+      "register_description": "Penyiapan pertama kali membuat aplikasi pembantu pribadi di tenant Anda (tidak perlu persetujuan IT).",
+      "step_create_app": "Buat aplikasi",
+      "step_authorize": "Otorisasi",
+      "scan_create_hint": "Pindai dengan Feishu / Lark untuk membuat aplikasi",
+      "cross_brand_hint": "Memindai dengan akun Lark atau Feishu otomatis beralih ke wilayah yang sesuai.",
+      "open_in_browser": "Buka halaman konfirmasi di browser",
+      "waiting_scan": "Menunggu konfirmasi pemindaian...",
+      "qr_expired": "Kode QR kedaluwarsa atau otorisasi dibatalkan. Segarkan untuk mencoba lagi.",
+      "back": "Kembali",
+      "refresh_qr": "Segarkan QR",
+      "auth_title": "Otorisasi izin Feishu / Lark",
+      "auth_description": "Aplikasi siap ({{appId}}). Pilih domain yang akan diotorisasi lalu pindai untuk masuk.",
+      "selected_domains": "Domain terpilih ({{count}})",
+      "incremental_scopes_badge": "scope tambahan",
+      "scan_auth_hint": "Pindai untuk menyetujui akses",
+      "token_managed_note": "Token dienkripsi di server Multica dan diperbarui otomatis. Anda dapat menambah domain nanti.",
+      "auto_resume_note": "Agent yang menunggu akan berlanjut otomatis setelah terhubung.",
+      "manage_scopes": "Kelola domain",
+      "granted_domains_summary": "{{count}} domain diotorisasi",
+      "team_coming_soon_badge": "Segera hadir",
+      "team_coming_soon_hint": "Feishu / Lark saat ini hanya mendukung akun pribadi.",
+      "capabilities_note": "Dibatasi oleh scope yang diberikan Feishu / Lark dan aturan kebijakan proxy Multica. Unggah dan unduh file lokal berfungsi langsung di workspace task; langganan event berumur panjang dan perintah konfigurasi lokal dinonaktifkan.",
+      "grant_scopes_cta": "Berikan izin",
+      "domains": {
+        "docs": "Dokumen",
+        "drive": "Drive",
+        "calendar": "Kalender",
+        "im": "Messenger",
+        "base": "Base",
+        "sheets": "Sheets",
+        "task": "Task",
+        "wiki": "Wiki",
+        "contact": "Kontak",
+        "mail": "Surat",
+        "approval": "Persetujuan",
+        "minutes": "Notulen",
+        "okr": "OKR"
+      },
+      "manual_app_id_label": "App ID",
+      "manual_app_id_placeholder": "App ID (cli_xxx)",
+      "manual_app_secret_label": "App Secret",
+      "manual_app_secret_placeholder": "App Secret"
     }
   },
   "voice_input": {
@@ -2234,5 +2455,132 @@
     "cancel": "Batal",
     "toast_joined": "Anda bergabung ke {{title}}",
     "toast_failed": "Tidak dapat bergabung ke proyek."
+  },
+  "multica_mcp": {
+    "description": "Hubungkan klien MCP apa pun (OpenCode, Claude Code, Codex, Cursor, Claude.ai, atau harness kustom) ke workspace ini.",
+    "connect_title": "Hubungkan",
+    "connected_title": "Klien terhubung",
+    "clients": {
+      "claude": "Claude Code",
+      "codex": "Codex",
+      "cursor": "Cursor",
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "JSON generik"
+    },
+    "access_label": "Izin",
+    "access": {
+      "rw": "Baca & tulis",
+      "ro": "Hanya baca"
+    },
+    "connect_action": "Hubungkan",
+    "copy": "Salin",
+    "copy_url": "Salin URL",
+    "copied": "Tersalin",
+    "add_to_cursor": "Tambahkan ke Cursor",
+    "cli_note": "Menggunakan sesi login multica lokal Anda — tidak perlu key.",
+    "shown_once_note": "Ditampilkan sekali — salin sekarang, atau putuskan koneksi di bawah kapan saja.",
+    "empty": "Belum ada klien eksternal yang terhubung.",
+    "load_failed": "Tidak dapat memuat klien terhubung. Muat ulang halaman untuk mencoba lagi.",
+    "all_workspaces": "Semua workspace",
+    "last_used_with_date": "Terakhir digunakan {{date}}",
+    "last_used_never": "Belum pernah digunakan",
+    "disconnect": "Putuskan koneksi",
+    "disconnect_dialog": {
+      "title": "Putuskan koneksi klien?",
+      "description": "{{name}} akan langsung kehilangan akses ke Multica MCP.",
+      "cancel": "Batal",
+      "confirm": "Putuskan koneksi"
+    },
+    "toast_load_failed": "Gagal memuat klien terhubung",
+    "toast_connect_failed": "Gagal menghubungkan klien",
+    "toast_disconnected": "Koneksi klien diputus",
+    "toast_disconnect_failed": "Gagal memutuskan koneksi klien",
+    "connect_description": "Hubungkan dengan MCP OAuth 2.1 standar — masuk melalui browser saat pertama kali digunakan, tanpa key statis untuk ditempel.",
+    "oauth_badge": "OAuth 2.1 · Tanpa key",
+    "oauth_hint": {
+      "claude": "Jalankan /mcp setelah menambahkan — browser Anda akan membuka Multica untuk otorisasi.",
+      "codex": "Tempel ke ~/.codex/config.toml lalu masuk melalui browser saat diminta.",
+      "cursor": "Klik Tambahkan ke Cursor atau tambahkan ke mcp.json, lalu masuk melalui browser.",
+      "claude_ai": "Tempel URL ini di Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Gunakan URL ini di klien MCP mana pun yang mendukung penemuan OAuth 2.1.",
+      "json": "Berfungsi di OpenCode, Windsurf, Cline, Cursor, Claude Desktop, dan klien mana pun yang menerima JSON mcpServers standar."
+    },
+    "static_fallback_toggle": "Lingkungan headless atau skrip? Gunakan token statis",
+    "static_fallback_note": "Membuat token Bearer statis dengan cakupan workspace untuk klien non-interaktif.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Token statis"
+    },
+    "views": {
+      "connect": "Koneksi",
+      "logs": "Log"
+    },
+    "logs": {
+      "filter_label": "Filter log MCP",
+      "filters": {
+        "all": "Semua",
+        "write": "Tulis",
+        "failed": "Gagal"
+      },
+      "client_filter_label": "Filter menurut klien",
+      "all_clients": "Semua klien",
+      "refresh": "Segarkan",
+      "retry": "Coba lagi",
+      "load_more": "Muat lebih banyak",
+      "empty": "Belum ada panggilan MCP eksternal yang tercatat di workspace ini.",
+      "load_failed": "Tidak dapat memuat log MCP. Coba lagi.",
+      "unknown_client": "MCP eksternal",
+      "focused_comment_notice": "Menampilkan log MCP untuk komentar #{{id}}",
+      "show_all": "Tampilkan semua",
+      "target_comment": "Komentar",
+      "target_comment_suffix": "· Komentar",
+      "kind": {
+        "read": "Baca",
+        "write": "Tulis"
+      },
+      "status": {
+        "ok": "Berhasil",
+        "error": "Gagal",
+        "denied": "Ditolak"
+      },
+      "detail": {
+        "client": "Klien & kredensial",
+        "status": "Status & durasi",
+        "target": "Target",
+        "idempotency_key": "Idempotency key",
+        "error": "Error",
+        "summary": "Ringkasan",
+        "comment_summary": "Kutipan komentar",
+        "caller": "Pemanggil"
+      },
+      "tools": {
+        "list_workspaces": "Daftar workspace",
+        "search": "Cari",
+        "get_project_context": "Ambil konteks proyek",
+        "list_issues": "Daftar issue",
+        "get_issue": "Ambil issue",
+        "list_docs": "Daftar dokumen",
+        "get_doc": "Ambil dokumen",
+        "list_agents_and_squads": "Daftar agent & squad",
+        "create_issue": "Buat issue",
+        "update_issue": "Perbarui issue",
+        "add_comment": "Tambah komentar",
+        "create_doc": "Buat dokumen",
+        "edit_doc": "Edit dokumen",
+        "resources_read": "Baca resource",
+        "resources_list": "Daftar resource"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Cakupan log",
+      "scope_me": "Milik saya",
+      "scope_workspace": "Workspace"
+    },
+    "endpoint_title": "Endpoint server MCP",
+    "endpoint_label": "URL Remote MCP Server",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Tanpa key",
+    "endpoint_hint": "Tempel URL ini ke klien MCP standar mana pun (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, atau harness kustom) untuk mengotorisasi di browser Anda.",
+    "quick_setup_title": "Penyiapan cepat klien"
   }
 }

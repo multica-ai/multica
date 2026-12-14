@@ -68,6 +68,7 @@ Di execution log Anda dapat:
 
 - Klik **View transcript** pada sebuah baris untuk melihat pesan agent, pemanggilan tool, dan output error. Untuk eksekusi yang masih berjalan, transcript tetap mengalir selama dialog terbuka, dan toggle **Newest first** membalik urutan peristiwa.
 - Menghentikan eksekusi yang berstatus queued, starting, menunggu direktori lokal, atau working.
+- **Switch agent** pada eksekusi tugas berstatus `queued` (juga tersedia di baris eksekusi komentar inline dan chip eksekusi langsung di header tugas) untuk menyerahkannya ke agent lain yang memenuhi syarat tanpa membatalkan dan memposting `@mention` baru. Agent dikelompokkan menjadi **Available now**, **Busy (will still queue)**, dan **Offline**. Eksekusi yang dipicu komentar mempertahankan komentar asli dan penerima tugas tidak berubah; mengganti eksekusi penugasan langsung juga memperbarui penerima tugas. Jika eksekusi sudah dimulai, penggantian ditolak tanpa mengganggunya.
 - Mencoba ulang eksekusi yang gagal atau dibatalkan.
 
 Diagram di bawah ini memetakan setiap transisi state dalam siklus hidup sebuah eksekusi, termasuk jalur percobaan ulang setelah gagal dan pembatalan saat dalam antrean atau berjalan. Pilih state mana pun untuk melihat transisinya.
@@ -125,6 +126,7 @@ Prefiks `agent_error.` dihilangkan dalam tabel ini.
 | `provider_capacity_or_rate_limit` | Terkena rate limit atau kapasitas penuh | Coba ulang nanti |
 | `provider_server_error` | Error server model provider (5xx) | Coba ulang nanti |
 | `provider_network` | Kegagalan jaringan saat menghubungi model provider | Dicoba ulang otomatis; periksa jaringan komputer yang mengeksekusi jika terus terjadi |
+| `provider_content_filter` | Filter konten model provider memblokir permintaan atau respons | Tidak dicoba ulang otomatis; ubah redaksi permintaan atau tinjau pengaturan filter konten provider |
 | `model_not_found_or_unavailable` | Model tidak ada atau sedang tidak tersedia | Pilih model yang tersedia di pengaturan agent |
 | `context_overflow` | Konteks melebihi jendela model | Persempit lingkup tugas atau kurangi input |
 | `missing_config` | Konfigurasi yang diperlukan seperti API key hilang | Isi environment variable agent atau konfigurasi tool |
@@ -166,7 +168,7 @@ Angka-angka di bawah ini adalah default server.
 | --- | --- | --- |
 | `deferred` | Dijadwalkan untuk berjalan nanti | Masuk `queued` pada waktu yang dijadwalkan, lalu aturan di bawah berlaku |
 | `queued` | Menunggu sebuah runtime mengklaimnya | Menunggu selama runtime-nya terus mengirim heartbeat, dan dalam setiap kasus setidaknya satu masa tenggang reconnect setelah diantrekan; hanya gagal ketika kedua jendela waktu sudah lewat, dan tidak dicoba ulang secara otomatis |
-| `dispatched` | Diklaim; tool sedang memulai | Dianggap gagal setelah lebih dari **5 menit** dalam state ini |
+| `dispatched` | Diklaim; sedang dikirim ke runtime, yang memulai tool | Dispatch yang tidak diterima runtime dikirim ulang; pengiriman ulang berhenti **10 menit** setelah dispatch pertama. Eksekusi gagal setelah lebih dari **5 menit** sejak dispatch terakhir tanpa dimulai dan tidak ada daemon yang masih menyiapkannya; jika pengiriman ulang sudah berhenti, dicatat sebagai tidak dapat dikirim. Keduanya dihitung sebagai timeout eksekusi yang dinilai platform untuk percobaan ulang otomatis |
 | `waiting_local_directory` | Menunggu direktori lokal dan kapasitas eksekusi | Tidak memiliki timeout sendiri; melanjutkan startup setelah direktori dan slot eksekusi daemon tersedia |
 | `running` | Alat pengkodean AI sedang berjalan | Tidak ada batas durasi tetap; keberlangsungannya mengikuti heartbeat runtime — satu setiap 15 detik; runtime yang kehilangan heartbeat ditandai offline paling lambat sekitar 3 menit. Eksekusinya gagal hanya setelah heartbeat hilang lebih lama dari masa tenggang reconnect (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 jam secara default); restart daemon mengklaim kembali eksekusi tersebut secara langsung |
 

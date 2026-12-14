@@ -106,6 +106,8 @@ Restart API server, lalu hubungkan Bot dari bagian **Messaging** agent tersebut.
 
 `MULTICA_LARK_HTTP_BASE_URL` dan `MULTICA_LARK_CALLBACK_BASE_URL` hanya ada untuk deployment khusus seperti proxy dan pengujian; biarkan tidak diset dalam operasi normal.
 
+Jika handshake WebSocket dari koneksi panjang Bot harus melewati HTTP proxy tertentu, set `MULTICA_LARK_WS_PROXY_URL` ke URL proxy tersebut. Variabel ini hanya berlaku untuk handshake WebSocket; jika tidak diset, handshake mengikuti variabel standar `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`. Pengambilan endpoint koneksi panjang, pengikatan QR, dan semua permintaan HTTP Feishu/Lark Open Platform lainnya selalu memakai variabel standar tersebut, sehingga server tanpa akses internet langsung juga perlu menyetelnya; lihat [Variabel lingkungan](/environment-variables#integrasi-eksternal).
+
 ## Pemecahan masalah
 
 - **Tidak ada tombol bind**: pastikan akun saat ini adalah pemilik agent atau pemilik/admin ruang kerja, dan periksa apakah kunci self-hosting sudah dikonfigurasi.

@@ -97,6 +97,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Conecte suas ferramentas de IA ao Multica",
             body: "Abra Configurações → Multica MCP, copie a URL para o Claude Code, o Codex, o Cursor ou outro cliente MCP e autorize no navegador. Depois, o cliente pode ler e atualizar suas tarefas e documentos.",
           },
+          id: {
+            title: "Hubungkan alat AI Anda ke Multica",
+            body: "Buka Pengaturan → Multica MCP, salin URL ke Claude Code, Codex, Cursor, atau klien MCP lain, lalu setujui di browser Anda. Klien tersebut kemudian dapat membaca dan memperbarui issue dan dokumen Anda.",
+          },
         },
       },
       {
@@ -140,6 +144,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Documentos só para você",
             body: "Em Documentos, escolha Novo documento pessoal para escrever em Somente eu, onde só você e os agentes que você executa podem ver. Quando estiver pronto, escolha Publicar no espaço; o link e o histórico continuam os mesmos.",
           },
+          id: {
+            title: "Simpan dokumen untuk diri sendiri",
+            body: "Di Dok, pilih Dokumen pribadi baru untuk menulis di bawah Hanya saya, yang hanya dapat dilihat oleh Anda dan agent yang Anda jalankan. Setelah siap, pilih Terbitkan ke workspace; tautan dan riwayatnya tetap sama.",
+          },
         },
       },
       {
@@ -182,6 +190,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Transforme texto de documentos em tarefas",
             body: "Em um documento, selecione um trecho ou passe o mouse sobre um item de lista não marcado e clique em Criar tarefa. O link da nova tarefa aparece no mesmo lugar.",
+          },
+          id: {
+            title: "Ubah teks dokumen menjadi issue",
+            body: "Di dokumen, pilih teks atau arahkan kursor ke to-do yang belum dicentang, lalu klik Buat issue. Issue baru tertaut tepat di tempat Anda membuatnya.",
           },
         },
       },
@@ -232,6 +244,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Escreva em blocos em tarefas, projetos e documentos",
             body: "Digite / na descrição de uma tarefa, na visão geral de um projeto ou em um documento para adicionar um destaque, um bloco recolhível ou um bloco de código, e arraste a alça de um bloco para movê-lo. Digite # para vincular outra tarefa.",
           },
+          id: {
+            title: "Tulis dalam blok di issue, proyek, dan dokumen",
+            body: "Ketik / di deskripsi issue, ringkasan proyek, atau dokumen untuk menambahkan callout, toggle, atau blok kode, lalu seret gagang di samping blok untuk memindahkannya. Ketik # untuk menautkan issue lain.",
+          },
         },
       },
       {
@@ -274,6 +290,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Desfaça alterações em tarefas",
             body: "Depois de mudar o status, o responsável, a prioridade ou o projeto de uma tarefa, arrastá-la em um quadro ou editar várias de uma vez, clique em Desfazer no aviso, ou pressione Z enquanto ele aparece.",
           },
+          id: {
+            title: "Urungkan perubahan issue",
+            body: "Setelah Anda mengubah status, assignee, prioritas, atau proyek sebuah issue, menyeretnya di board, atau mengedit beberapa sekaligus, klik Urungkan pada notifikasi, atau tekan Z selagi notifikasi tampil.",
+          },
         },
       },
       {
@@ -315,6 +335,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Acompanhe execuções locais pela barra de menus",
             body: "No app desktop, clique no ícone do Multica na barra de menus do macOS ou na bandeja do sistema do Windows e do Linux para ver as execuções em andamento neste computador, abrir uma delas, ou iniciar, reiniciar ou parar o daemon local.",
+          },
+          id: {
+            title: "Pantau run lokal dari menu bar",
+            body: "Di aplikasi desktop, klik ikon Multica di menu bar macOS atau tray sistem Windows dan Linux untuk melihat run yang sedang berjalan di komputer ini, membukanya, atau memulai, memulai ulang, dan menghentikan daemon lokal.",
           },
         },
       },
@@ -365,6 +389,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Fixe os comentários importantes",
             body: "No menu ⋯ de um comentário ou com o botão direito, escolha Fixar no topo. Até três comentários ficam no topo de Atividade; clique em um para ir até ele. Os agentes os leem primeiro.",
           },
+          id: {
+            title: "Sematkan komentar yang penting",
+            body: "Buka menu ⋯ sebuah komentar atau klik kanan, lalu pilih Sematkan di atas. Hingga tiga komentar tersemat berada di bagian atas Aktivitas; klik salah satunya untuk melompat ke sana. Agent membacanya lebih dulu.",
+          },
         },
       },
       {
@@ -408,6 +436,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Pré-visualize tarefas sem sair do chat",
             body: "Passe o cursor sobre uma tarefa mencionada na conversa e escolha Pré-visualizar, ou use Shift+clique. Ela abre ao lado do chat, e J ou K levam às outras tarefas mencionadas.",
           },
+          id: {
+            title: "Pratinjau issue tanpa meninggalkan chat",
+            body: "Arahkan kursor ke issue yang disebut dalam percakapan lalu pilih Pratinjau, atau Shift+Klik. Issue terbuka di samping chat, dan J atau K berpindah ke issue lain yang disebut dalam percakapan.",
+          },
         },
       },
       {
@@ -450,6 +482,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Defina variáveis de ambiente em vários agentes",
             body: "Em Agentes, selecione os agentes e escolha Variáveis de ambiente para definir ou remover as mesmas variáveis em todos. Antes de aplicar, você vê o que muda em cada agente.",
+          },
+          id: {
+            title: "Atur variabel lingkungan untuk banyak agent",
+            body: "Di Agent, pilih beberapa agent lalu pilih Variabel lingkungan untuk mengatur atau menghapus variabel yang sama pada semuanya. Anda melihat perubahan untuk setiap agent sebelum menerapkannya.",
           },
         },
       },

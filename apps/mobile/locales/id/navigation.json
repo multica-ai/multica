@@ -25,14 +25,11 @@
     "mention": "Sebutan",
     "agents": "Agent",
     "pinned": "Disematkan",
-    "switch_workspace": "Ganti ruang kerja",
     "new_issue": "Tugas baru",
     "new_project": "Proyek baru",
     "edit_issue": "Edit tugas",
     "edit_project": "Edit proyek",
-    "runs": "Eksekusi",
     "execution_record": "Catatan eksekusi",
-    "add_resource": "Tambah resource",
     "recent": "Terbaru"
   }
 }

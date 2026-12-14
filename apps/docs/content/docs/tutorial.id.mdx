@@ -324,6 +324,29 @@ Bangun **Website Team** berdasarkan pembagian kerja yang sudah Anda miliki, dita
 - **Reviewer** (sudah ada): mengaudit setiap PR sebelum delivery (read-only).
 - **Maya Lin (Anda)**: persetujuan produk akhir.
 
+Workspace baru belum memiliki kedua skill tersebut, jadi tambahkan keduanya sebelum Anda mengirim pesan ke Multica helper. Buka **Team → Skills** di bawah **Resources**, klik **+** di kanan atas, lalu pilih **Create manually**. Masukkan nama dan deskripsi di bawah ini lalu klik **Create skill**; pada halaman skill yang terbuka, klik **Edit** di kanan atas bagian `SKILL.md`, tempel kontennya, lalu klik **Save changes**. Kembali ke **Skills** dan ulangi untuk skill kedua. (Bagian berikutnya membahas cara lain untuk menambahkan skill.)
+
+**`tdd`** — Deskripsi: `Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — Deskripsi: `Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 Jelaskan susunan ini ke **Multica helper** di Chat — termasuk dua skill yang dapat digunakan ulang (`tdd` untuk Engineer dan `delivery-brief` untuk Lead, dibahas berikutnya) dan workflow delivery squad. Multica helper mengonfigurasi leader, squad, peran, instructions, dan pemasangan skill dalam sekali jalan:
 
 ![Multica helper mengonfigurasi squad Website Team, Lead, dan skill dalam sekali jalan](/images/docs/tutorial-helper-create-squad.webp)

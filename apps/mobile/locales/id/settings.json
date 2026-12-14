@@ -13,7 +13,6 @@
     "title": "Profil",
     "name": "Nama",
     "email": "Email",
-    "save": "Simpan profil",
     "saving": "Menyimpan..."
   },
   "appearance": {
@@ -38,8 +37,7 @@
     "chat": "Obrolan",
     "mentions": "Sebutan",
     "assignments": "Penugasan",
-    "status_changes": "Perubahan status",
-    "saved": "Pengaturan notifikasi disimpan"
+    "status_changes": "Perubahan status"
   },
   "workspace": {
     "switch": "Ganti ruang kerja",

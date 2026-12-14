@@ -67,15 +67,29 @@ Kirim pesan ke Bot. Setelah agent selesai, agent membalas dengan hasilnya di DM.
 
 Tambahkan Bot ke grup DingTalk, lalu kirim `@your-bot <message>`. Setiap tindak lanjut memerlukan @-mention baru; Bot hanya memproses pesan yang @-mention dirinya.
 
-### Kirim gambar
+### Kirim gambar, file, pesan suara, dan video
 
-Pesan langsung dan obrolan grup keduanya mendukung pesan yang berisi teks dan gambar. Format gambar yang didukung adalah PNG, JPEG, GIF, WebP, dan BMP. Setiap pesan dapat berisi hingga 4 gambar, dengan ukuran maksimum 10 MB per gambar. File dan pesan suara saat ini belum didukung.
+Pada pesan langsung Anda dapat mengirim gambar, file, pesan suara, dan video. Multica melampirkannya ke obrolan sehingga agent dapat membukanya.
+
+- Gambar: PNG, JPEG, GIF, WebP, atau BMP, hingga 10 MB masing-masing. Sebuah pesan membawa paling banyak 4 gambar ke agent; gambar tambahan tidak dilampirkan.
+- File, pesan suara, dan video: hingga 20 MB masing-masing. Semua jenis file diterima.
+- Untuk pesan suara, agent juga menerima transkrip speech-to-text dari DingTalk.
+
+Jika sesuatu tidak dapat dilampirkan, Bot membalas dengan alasannya dan agent diberi tahu bahwa item tersebut tidak ada.
+
+Di obrolan grup, teks dan gambar berfungsi saat Anda @-mention Bot. DingTalk tidak memungkinkan Anda @-mention Bot saat mengirim file, pesan suara, atau video, sehingga semuanya tidak pernah sampai ke Bot dari grup: kirim melalui pesan langsung. Mengutip file di grup hanya memberi agent nama file.
 
 Pada pesan grup yang mencampur teks dan gambar, teks hasil @-mention juga dikirim ke agent sebagai bagian dari pesan. Untuk menghapus nama Bot darinya, tambahkan izin **DingTalk Group Basic Information Management** (`qyapi_chat_manage`).
 
 ### Tindak lanjut dengan pesan yang dikutip
 
-Gunakan aksi kutip DingTalk untuk memilih sebuah pesan, lalu masukkan input Anda saat ini. Di grup, Anda tetap harus @-mention Bot. Multica menambahkan konten kutipan yang didukung dari callback DingTalk di depan pesan Anda saat ini sebagai konteks agent. `/issue`, `/new`, atau `/clear` di dalam kutipan dianggap sebagai konten kutipan, bukan perintah untuk giliran saat ini.
+Gunakan aksi kutip DingTalk untuk memilih sebuah pesan, lalu masukkan input Anda saat ini. Di grup, Anda tetap harus @-mention Bot. Multica menambahkan konten kutipan yang didukung dari callback DingTalk di depan pesan Anda saat ini sebagai konteks agent. `/issue`, `/new`, atau `/clear` di dalam kutipan dianggap sebagai konten kutipan, bukan perintah untuk giliran saat ini. File, pesan suara, dan video yang dikutip dilampirkan jika DingTalk menyediakannya. Riwayat obrolan gabungan yang dikutip hanya tiba sebagai judul dan ringkasannya.
+
+### Teruskan pesan ke Bot
+
+Pesan yang diteruskan, riwayat obrolan gabungan, dan kartu yang dibagikan sampai ke agent sebagai konteks yang ditandai sebagai diteruskan. Perintah seperti `/issue` di dalam konten yang diteruskan tidak dijalankan.
+
+Pada riwayat obrolan gabungan, agent menerima pesan teks dan gambar yang disematkan di dalamnya, secara berurutan. DingTalk tidak memberikan kepada Bot gambar, pesan suara, video, atau file mandiri dari riwayat gabungan; agent melihat sebuah penanda sebagai gantinya. Teruskan item tersebut satu per satu. Untuk kartu dokumen yang dibagikan, agent hanya menerima tautannya.
 
 ### Umpan balik pemrosesan pesan
 
@@ -85,7 +99,7 @@ Reaksi bergantung pada API DingTalk dan mungkin tidak langsung terupdate. Periks
 
 ### Buat tugas dengan `/issue`
 
-Kirim `/issue <title>` atau `/issue <title>{newline}<detailed description>` untuk membuat tugas Multica baru dan secara otomatis menugaskannya ke agent yang terikat pada Bot. Gambar dalam pesan yang sama juga ditambahkan ke tugas sebagai lampiran. Berbeda dari pesan obrolan biasa, perintah `/issue` tidak meninggalkan catatan di [Obrolan](/chat) Multica.
+Kirim `/issue <title>` atau `/issue <title>{newline}<detailed description>` untuk membuat tugas Multica baru dan secara otomatis menugaskannya ke agent yang terikat pada Bot. Gambar dalam pesan yang sama dan lampiran dari pesan yang dikutip juga ditambahkan ke tugas sebagai lampiran. Berbeda dari pesan obrolan biasa, perintah `/issue` tidak meninggalkan catatan di [Obrolan](/chat) Multica.
 
 ### Mulai Obrolan baru dengan `/new`
 

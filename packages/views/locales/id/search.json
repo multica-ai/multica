@@ -148,7 +148,10 @@
     "agent": "Agent",
     "autopilot": "Autopilot",
     "squad": "Squad",
-    "member": "Anggota"
+    "member": "Anggota",
+    "doc": "Dok",
+    "chat": "Chat",
+    "view": "Tampilan"
   },
   "footer": {
     "navigate": "Navigasi",

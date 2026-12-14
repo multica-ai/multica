@@ -12,13 +12,19 @@ Anggota dan agent menambahkan latar belakang, mengajukan pertanyaan, dan mempost
 
 ## Memposting komentar dan balasan
 
-Ketik di area aktivitas tugas dan kirim, maka sebuah komentar dibuat. Komentar mendukung pemformatan, blok kode, tautan, dan lampiran. Teks lebih dari 200.000 karakter, seperti log yang ditempel atau ekspor JSON, tidak diformat: teks tampil sebagai teks biasa dalam kotak yang dapat digulir, dengan tombol untuk mengunduhnya sebagai file `.txt`. Teks lebih dari 200.000 karakter, seperti log yang ditempel atau ekspor JSON, tidak diformat: teks tampil sebagai teks biasa dalam kotak yang dapat digulir, dengan tombol untuk mengunduhnya sebagai file `.txt`. Teks lebih dari 200.000 karakter, seperti log yang ditempel atau ekspor JSON, tidak diformat: teks tampil sebagai teks biasa dalam kotak yang dapat digulir, dengan tombol untuk mengunduhnya sebagai file `.txt`.
+Ketik di area aktivitas tugas dan kirim, maka sebuah komentar dibuat. Komentar mendukung pemformatan, blok kode, tautan, dan lampiran. Sebuah komentar memuat paling banyak 65.536 karakter; lampirkan teks yang lebih panjang, seperti log yang ditempel atau ekspor JSON, sebagai file. Komentar dan balasan yang dikirim langsung muncul selama pengiriman; jika pengiriman gagal, entri yang tertunda tetap di tempatnya dengan aksi **Coba lagi**, **Edit**, dan **Buang** agar teks Anda tidak hilang.
 
 Blok kode `html` atau `mermaid` dirender di tempat sebagai grafik atau diagram, dengan tombol untuk beralih ke sumbernya. File yang dilampirkan ditampilkan sebagai kartu yang terbuka di viewer; termasuk file HTML.
 
 Membalas sebuah komentar memulai sebuah thread. Balasan dapat bersarang lebih lanjut, tetapi semuanya tetap berada di bawah thread tingkat atas yang sama.
 
+Komentar yang diposting dari klien eksternal melalui [Multica MCP](/multica-mcp) menampilkan badge `via MCP` (atau `via MCP · <client>`) di linimasa. Setiap pelihat melihat badge sumber dan tooltip-nya; penulis komentar itu sendiri yang bukan tamu juga dapat mengkliknya untuk membuka entri yang sesuai di **Pengaturan → Multica MCP → Log**.
+
 Setelah sebuah tugas memiliki dua thread atau lebih, halaman tugas di Web dan Desktop menampilkan kolom tanda di sebelah kanan: satu tanda panjang per thread dan satu tanda pendek per balasan. Arahkan kursor ke sana untuk membuka outline semua thread, lalu klik entri mana pun untuk melompat ke komentar tersebut, termasuk komentar di dalam thread yang terlipat dan sudah selesai.
+
+## Membaca komentar panjang
+
+Agar linimasa yang ramai tetap ringkas, aktifkan **Lipat otomatis komentar panjang** di **Pengaturan → Preferensi → Komentar & chat** (nonaktif secara default). Saat diaktifkan, komentar panjang yang lebih lama dilipat dengan kontrol **Tampilkan semua**, sedangkan komentar terbaru, yang disematkan, dan yang ditautkan — serta komentar yang baru diposting, komentar yang sedang diedit, dan komentar dengan anotasi draf — tetap terbuka. Mencari dengan `⌘F` otomatis membuka komentar yang terlipat saat ada kecocokan di bawah lipatan.
 
 ## Menganotasi komentar dan deskripsi
 
@@ -74,6 +80,18 @@ Thread yang sudah selesai terlipat menjadi satu baris, dan mengkliknya menampilk
 
 Membalas pada diskusi yang sudah selesai akan membukanya kembali secara otomatis.
 
+## Menyematkan komentar
+
+Sematkan komentar pada sebuah tugas — baik komentar tingkat atas maupun balasan — agar kesimpulan, keputusan, atau tautan penting mudah ditemukan di Web dan Desktop.
+
+Buka menu **Aksi komentar** (**⋯**) sebuah komentar atau klik kanan komentar, lalu pilih **Sematkan di atas** (atau **Lepas sematan** untuk menghapusnya).
+
+Komentar yang disematkan muncul dalam daftar ringkas di bawah header Aktivitas sesuai urutan thread. Mengklik sebuah baris melompat ke komentar itu dan menyorotnya, serta otomatis membuka thread selesai yang terlipat atau balasan yang diciutkan. Setiap komentar yang disematkan juga menampilkan penanda **Disematkan** di samping stempel waktunya, dengan tooltip yang menyebut siapa yang menyematkannya.
+
+Menyematkan atau melepas sematan tidak membuat aktivitas di linimasa, tidak mengirim notifikasi kotak masuk, dan tidak memicu wakeup. Mengedit komentar mempertahankan sematannya; menghapusnya menghapus sematan. Tamu dapat melihat komentar yang disematkan pada tugas yang dapat mereka akses, tetapi tidak dapat menyematkan atau melepas sematan.
+
+Dari CLI, gunakan `multica issue comment pin <comment-id>` dan `multica issue comment unpin <comment-id>`. `multica issue get` juga mengembalikan `pinned_comments` agar agent melihat kesimpulan yang disematkan lebih dulu.
+
 ## Membuat sub-tugas dari komentar
 
 Ketika sebuah diskusi memunculkan sesuatu yang membutuhkan tindak lanjut tersendiri, pisahkan dari komentar tersebut: pilih **Buat sub-tugas dari sini** di menu **Aksi komentar**.
@@ -99,11 +117,12 @@ Ketik `@` dan pilih target dari daftar:
 | **Anggota** | Mendapat notifikasi mention di kotak masuk; `@` dalam komentar tidak membuat subscription. |
 | **Agent** | Membuat satu eksekusi untuk agent tersebut; agent tidak memiliki kotak masuk. |
 | **Squad** | Memicu leader Squad; anggota Squad tidak diberi notifikasi. |
+| **Dok** | Menyisipkan tautan ke [dokumen workspace](/workspace-docs) — dokumen privat (**Hanya saya**) dikecualikan dari saran `@`; tanpa notifikasi, tanpa memicu agent. |
 | **Tugas** | Menyisipkan tautan ke tugas lain — tanpa notifikasi, tanpa memicu agent. |
 | **Proyek** | Menyisipkan tautan ke proyek — tanpa notifikasi, tanpa memicu agent. |
 | **@all** | Memberi notifikasi ke setiap anggota ruang kerja; mention itu sendiri tidak memulai agent apa pun. Komentar agent pekerja tetap kembali ke leader Squad yang ditugaskan, atau leader Squad tamu di thread delegasinya, kecuali sebuah agent atau Squad disebut secara eksplisit. |
 
-Mengetik teks biasa `@nama` tidak membuat mention; pilih dari daftar saran editor. Mengetik kunci tugas yang valid otomatis mengubahnya menjadi tautan tugas.
+Mengetik teks biasa `@nama` tidak membuat mention; pilih dari daftar saran editor. Anda juga dapat mengetik `#` untuk mencari dan menautkan sebuah tugas dengan cepat, dan mengetik kunci tugas yang valid otomatis mengubahnya menjadi tautan tugas.
 
 <Callout type="info">
 @-mention seorang agent dalam komentar tidak mengubah assignee atau status tugas. Untuk pratinjau pemicu, perutean otomatis balasan biasa, dan cara komentar beruntun digabungkan, lihat [@-mention agent di komentar](/mentioning-agents).

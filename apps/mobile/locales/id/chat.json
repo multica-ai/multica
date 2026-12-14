@@ -36,7 +36,6 @@
   },
   "picker": {
     "title": "Pilih agent",
-    "placeholder": "Cari agent...",
     "empty": "Tidak ada agent yang tersedia.",
     "needs_runtime": "Memerlukan runtime"
   },
@@ -129,6 +128,7 @@
     "agent_error_provider_capacity_or_rate_limit": "Dibatasi oleh penyedia",
     "agent_error_provider_server_error": "Error server penyedia",
     "agent_error_provider_network": "Error jaringan saat menjangkau penyedia",
+    "agent_error_provider_content_filter": "Diblokir oleh filter konten provider",
     "agent_error_process_failure": "Proses agent mengalami crash",
     "agent_error_empty_or_unparseable_output": "Agent tidak mengembalikan output yang dapat digunakan",
     "agent_error_agent_timeout": "Agent melebihi batas waktu",

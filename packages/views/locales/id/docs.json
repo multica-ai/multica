@@ -12,7 +12,8 @@
     "cancel": "Batal",
     "history": "Riwayat",
     "more": "Lainnya",
-    "copy_link": "Salin tautan"
+    "copy_link": "Salin tautan",
+    "open_folder": "Buka folder"
   },
   "errors": {
     "move": "Tidak dapat memindahkan item",
@@ -24,7 +25,13 @@
     "destination": "Tujuan",
     "root": "Dokumen (tingkat teratas)",
     "current": "Saat ini",
-    "confirm": "Pindahkan"
+    "confirm": "Pindahkan",
+    "workspace_root": "Workspace (tingkat teratas)",
+    "private_root": "Hanya saya (tingkat teratas)",
+    "confirm_publish": "Pindahkan & publikasikan",
+    "confirm_private": "Pindahkan ke Hanya saya",
+    "hint_publish": "Ini akan membuatnya terlihat dan dapat diedit oleh semua anggota workspace.",
+    "hint_private": "Ini akan membuatnya hanya terlihat oleh Anda dan memutus editor langsung lainnya."
   },
   "delete": {
     "title": "Hapus dokumen ini?",
@@ -36,7 +43,22 @@
   "tree": {
     "more": "Tindakan lainnya untuk {{title}}",
     "empty": "Belum ada dokumen",
-    "new_doc_in": "Dokumen baru di {{title}}"
+    "new_doc_in": "Dokumen baru di {{title}}",
+    "empty_folder": "Folder kosong",
+    "settings": "Pengaturan tampilan",
+    "sort_label": "Urutan",
+    "sort_manual": "Urutan tim (manual)",
+    "sort_name": "Nama (A–Z)",
+    "sort_updated": "Baru diperbarui",
+    "sort_created": "Tanggal dibuat",
+    "show_count": "Tampilkan jumlah dokumen",
+    "collapse_all": "Ciutkan semua",
+    "expand_all": "Perluas semua",
+    "folder_name_placeholder": "Nama folder...",
+    "section_workspace": "Workspace",
+    "section_private": "Hanya saya",
+    "private_empty": "Dokumen privat yang hanya dapat Anda lihat",
+    "new_in_section": "Baru di {{section}}"
   },
   "editor": {
     "placeholder": "Tulis, atau ketik / untuk perintah...",
@@ -46,6 +68,8 @@
     "save_failed": "Belum tersimpan · Coba lagi",
     "retry": "Coba lagi",
     "conflict": "Diperbarui oleh {{name}}. Draf Anda tetap tersimpan. Muat ulang untuk melanjutkan.",
+    "too_long": "Dokumen dapat berisi hingga {{max}} karakter; dokumen ini memiliki {{actual}}. Perubahan tidak disimpan sampai Anda mempersingkatnya.",
+    "too_long_uncounted": "Dokumen dapat berisi hingga {{max}} karakter. Perubahan tidak disimpan sampai Anda mempersingkat dokumen ini.",
     "reload": "Muat versi terbaru",
     "draft": "Draf tersimpan Anda",
     "unsaved_changes": "Perubahan belum disimpan",
@@ -96,5 +120,73 @@
       "resolve": "Tidak dapat memperbarui komentar"
     },
     "run_waiting_retry": "Menunggu percobaan ulang"
+  },
+  "page": {
+    "folder_empty": {
+      "title": "Folder ini kosong",
+      "description": "Buat dokumen di \"{{title}}\", atau seret satu ke sini dari sidebar."
+    },
+    "folder_not_found": {
+      "title": "Folder tidak ditemukan",
+      "description": "Folder mungkin telah dihapus."
+    },
+    "load_error": {
+      "title": "Tidak dapat memuat dokumen",
+      "fallback": "Terjadi kesalahan. Coba lagi."
+    }
+  },
+  "intro": {
+    "title": "Simpan pengetahuan tim bersama agent Anda",
+    "description": "Simpan daftar periksa onboarding, keputusan proyek, dan runbook di workspace Anda. Anggota dan agent dapat membaca dan mengeditnya, dan setiap perubahan dapat dipulihkan.",
+    "slides": {
+      "library": {
+        "title": "Pengetahuan tim di satu tempat",
+        "description": "Dokumen dan folder dimiliki seluruh workspace. Setiap anggota dapat membuka dan mengeditnya."
+      },
+      "agents": {
+        "title": "@ agent untuk melanjutkan tulisan",
+        "description": "Beri komentar pada sebuah bagian dan @ agent. Agent membalas dalam diskusi dan dapat mengedit dokumen."
+      },
+      "history": {
+        "title": "Setiap perubahan dapat dipulihkan",
+        "description": "Riwayat menyimpan setiap versi, sehingga Anda dapat melihat siapa mengubah apa dan memulihkannya."
+      }
+    },
+    "art": {
+      "folder": "Tim",
+      "doc_title": "Daftar periksa onboarding",
+      "doc_meta": "Mia · diedit 2 jam lalu",
+      "heading": "Minggu pertama",
+      "task_accounts": "Siapkan akun GitHub dan Multica",
+      "task_guide": "Baca panduan engineering",
+      "task_issue": "Ambil issue pertama",
+      "quote": "Sebelum rollback, hentikan worker, lalu jalankan migrate down.",
+      "comment": "tambahkan langkah rollback lengkap dan perintah untuk memverifikasinya",
+      "edited_doc": "mengedit dokumen",
+      "change": "Runbook · menambahkan 4 langkah",
+      "from_comment": "Dari sebuah komentar"
+    }
+  },
+  "visibility": {
+    "workspace": "Workspace",
+    "private": "Hanya saya",
+    "private_title": "Hanya terlihat oleh Anda",
+    "private_description": "Hanya Anda dan agent yang Anda jalankan yang dapat melihat, mengomentari, dan mengedit dokumen ini.",
+    "publish_to_workspace": "Publikasikan ke workspace",
+    "publish_destination": "Publikasikan ke workspace",
+    "publish_confirm_button": "Publikasikan ke workspace",
+    "publish_confirm_into": "Publikasikan ke \"{{folder}}\"",
+    "publish_note": "Semua orang di workspace dapat melihat dan mengeditnya. Tautan dan riwayat versi tetap sama.",
+    "publish_dialog_title": "Publikasikan \"{{title}}\" ke workspace?",
+    "publish_folder_dialog_title": "Publikasikan folder \"{{title}}\" ke workspace?",
+    "publish_folder_note": "Folder ini dan setiap dokumen di dalamnya akan terlihat dan dapat diedit oleh semua anggota workspace.",
+    "make_private": "Jadikan privat",
+    "make_private_title": "Jadikan \"{{title}}\" privat?",
+    "make_private_description": "Hanya Anda yang dapat melihat dan mengedit dokumen ini. Editor langsung lainnya akan segera diputus.",
+    "make_private_folder_title": "Jadikan folder \"{{title}}\" privat?",
+    "make_private_folder_description": "Folder ini dan setiap dokumen di dalamnya hanya akan terlihat oleh Anda. Editor langsung lainnya akan segera diputus.",
+    "make_private_confirm": "Jadikan privat",
+    "published_toast": "Dipublikasikan ke workspace",
+    "made_private_toast": "Dipindahkan ke Hanya saya"
   }
 }

@@ -25,8 +25,7 @@
       "title": "Tidak ada yang cocok",
       "with_query": "Tidak ada skill yang cocok dengan \"{{query}}\"{{filterSuffix}}.",
       "with_query_filter_suffix": " dalam filter ini",
-      "filter_only": "Tidak ada skill yang cocok dengan filter ini.",
-      "try_different": " Coba kata kunci lain."
+      "filter_only": "Tidak ada skill yang cocok dengan filter ini."
     },
     "list_error": {
       "title": "Tidak dapat memuat skill",

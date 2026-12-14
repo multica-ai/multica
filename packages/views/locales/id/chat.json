@@ -83,6 +83,7 @@
       "environment_prepare_failed": "Mesin yang menjalankan agent tidak dapat menyiapkan eksekusi ini, sehingga tidak pernah dimulai. Error di bawah menunjukkan apa yang gagal di sana — biasanya ruang disk, izin, folder yang masih digunakan, atau konfigurasi lokal yang tidak dapat dibaca. Ini bukan kesalahan agent atau penyedia model.",
       "local_directory_missing": "Folder lokal yang ditautkan ke proyek ini sudah tidak ada di mesin yang menjalankan agent, sehingga run tidak pernah dimulai. Pulihkan foldernya, lalu coba lagi. Untuk memakai folder lain, buka proyek di aplikasi desktop pada mesin tersebut, hapus folder lama dari Resources, lalu tambahkan yang baru dengan Add → Local folder... — browser tidak dapat memilih folder.",
       "provider_network": "Koneksi ke penyedia model terputus sebelum balasan selesai. Periksa jaringan Anda dan coba lagi.",
+      "provider_content_filter": "Filter konten provider model memblokir run ini. Permintaan yang sama kemungkinan akan diblokir lagi, jadi ubah redaksinya atau tinjau pengaturan filter konten provider.",
       "provider_auth_or_access": "Provider menolak kredensial atau akses agent ini. Periksa API key atau akunnya — mungkin sudah kedaluwarsa atau tidak lagi memiliki akses.",
       "provider_quota_limit": "Akun model agent telah kehabisan kredit. Isi ulang atau ganti akun, lalu coba ulang.",
       "provider_capacity_or_rate_limit": "Penyedia model sedang sibuk atau membatasi laju akun ini. Silakan coba lagi sesaat lagi.",

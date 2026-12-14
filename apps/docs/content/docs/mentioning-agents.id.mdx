@@ -64,14 +64,16 @@ Selama penerima sedang berjalan, sebuah label di bawah kotak komentar menjelaska
 
 Setelah Anda mengirim, komentar menampilkan "Waiting for … to read it", yang berubah menjadi "Read by …" setelah agent membacanya. Daftar langkah di log eksekusi juga menandai langkah tempat pesan itu dibaca. Jika pengiriman gagal, Anda dapat mencoba lagi atau mengirimnya sebagai eksekusi baru.
 
-- Hanya teks tanpa tautan skill yang dapat bergabung ke eksekusi yang sedang berjalan. Pesan dengan lampiran atau tautan skill ditangani setelah eksekusi berakhir.
+Buka log lengkap untuk melihat setiap pesan yang terkirim dalam konteksnya beserta teks lengkap, penulis, dan waktu pengirimannya. Anda dapat mencari pesan-pesan ini dan menyertakannya saat menyalin log.
+
+- Pesan tanpa tautan skill dapat bergabung ke eksekusi yang sedang berjalan, termasuk yang berlampiran. Pesan dengan tautan skill ditangani setelah eksekusi berakhir.
 - Pengarahan memerlukan dukungan dari alat pengkodean AI milik agent. Tanpa itu, **Add to current run** tidak ditawarkan.
 - Atur default di **Settings → Preferences** pada **When replying to a running agent**. Anda tetap dapat mengubahnya untuk setiap pesan sebelum mengirim.
-- Di Chat, mengirim pesan teks tanpa tautan skill selama balasan yang didukung sedang berlangsung akan mengarahkan balasan itu tanpa menghentikannya. Pesan dengan lampiran atau tautan skill, pesan yang dikirim sebelum balasan dimulai, dan pesan yang dikirim ke runtime tanpa dukungan pengarahan diantrekan secara otomatis; lihat [Chat](/chat#mengirim-pesan-saat-balasan-sedang-berjalan).
+- Di Chat, mengirim pesan tanpa tautan skill selama balasan yang didukung sedang berlangsung akan mengarahkan balasan itu tanpa menghentikannya — lampiran ikut terkirim. Pesan dengan tautan skill, pesan yang dikirim sebelum balasan dimulai, dan pesan yang dikirim ke runtime tanpa dukungan pengarahan diantrekan secara otomatis; lihat [Chat](/chat#mengirim-pesan-saat-balasan-sedang-berjalan).
 
 ## Menggabungkan komentar beruntun
 
-Saat agent yang sama sudah memiliki eksekusi yang menunggu pada tugas tersebut, komentar baru digabung ke eksekusi yang menunggu itu dan ditangani bersama ketika eksekusi dimulai. Jika agent sudah berjalan, setiap komentar ditangani sesuai pilihan Anda di kotak komentar; lihat bagian sebelumnya. Anda dapat terus menambahkan informasi tanpa menunggu balasan agent.
+Saat agent yang sama sudah memiliki eksekusi yang menunggu di thread yang sama, komentar baru di thread itu digabung ke eksekusi yang menunggu itu dan ditangani bersama ketika eksekusi dimulai. Jika agent sudah berjalan di thread tersebut, setiap komentar ditangani sesuai pilihan Anda di kotak komentar; lihat bagian sebelumnya. Komentar di thread yang berbeda pada issue yang sama berjalan bersamaan dalam sesi terpisah (dalam batas konkurensi agent), dan setiap eksekusi yang baru dimulai diberi tahu tentang eksekusi aktif lainnya pada issue tersebut. Anda dapat terus menambahkan informasi tanpa menunggu balasan agent.
 
 Saat satu komentar @-mention beberapa agent yang berbeda, setiap agent mendapat eksekusinya masing-masing; beberapa mention yang mengarah ke agent yang sama hanya menghasilkan satu eksekusi.
 

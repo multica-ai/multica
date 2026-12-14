@@ -15,13 +15,15 @@ Tugas adalah unit dasar Multica untuk mengatur pekerjaan: sebuah fitur, bug, ata
 
 | Bagian | Tujuan |
 |---|---|
-| **Judul dan deskripsi** | Tujuan, latar belakang, persyaratan, dan kriteria penerimaan. |
+| **Judul dan deskripsi** | Tujuan, latar belakang, persyaratan, dan kriteria penerimaan. Sebuah deskripsi memuat paling banyak 65.536 karakter (dihitung dengan cara yang sama di semua bahasa); lampirkan teks yang lebih panjang sebagai file. |
 | **Status dan prioritas** | Posisi pekerjaan saat ini dan apa yang harus dikerjakan lebih dulu. |
 | **Penerima Tugas** | Anggota ruang kerja, agent, atau squad. |
 | **Tanggal, label, dan properti khusus** | Perencanaan, kategorisasi, dan kolom milik tim Anda sendiri. |
 | **Proyek dan relasi induk-anak** | Masuk ke dalam pekerjaan yang lebih besar, atau terbagi menjadi sub-tugas. |
 | **Aktivitas dan log eksekusi** | Komentar, perubahan status, eksekusi, dan hasil yang dikembalikan oleh agent. |
 | **Deliverable** | File yang diunggah di komentar; unggahan ulang file yang sama disimpan sebagai versi. |
+
+Deskripsi tugas memakai editor blok yang sama dengan [Dokumen workspace](/workspace-docs): ketik `/` untuk menyisipkan judul, daftar, callout, toggle, blok kode (dengan pemilih bahasa yang dapat dicari), diagram Mermaid, tabel, atau file, gunakan handle blok di halaman tugas atau `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) untuk menata ulang blok, seret tepi gambar untuk mengubah ukuran dan menambahkan keterangan, dan ketik `#` untuk menautkan tugas lain. Menu blok `/` juga berfungsi di dialog pembuatan manual.
 
 ![Detail tugas: deskripsi, diskusi, properti di sebelah kanan, dan log eksekusi](/images/docs/quickstart-run-result.webp)
 
@@ -33,7 +35,7 @@ Setiap tugas memiliki nomor, seperti `MUL-123`. Digitnya bertambah di dalam ruan
 
 ### Create with agent
 
-Jelaskan pekerjaannya, pilih agent atau squad di **Created by**, lalu klik **Create**. Dialog langsung tertutup. Agent bekerja di latar belakang, mengubah permintaan menjadi judul dan deskripsi, lalu membuat tugasnya; keberhasilan atau kegagalan masuk ke kotak masuk Anda. Notifikasi kegagalan memiliki **Edit as advanced form**, yang memasukkan permintaan asli Anda ke formulir manual.
+Jelaskan pekerjaannya, pilih agent atau squad di **Created by**, lalu klik **Create**. Dialog langsung tertutup. Agent bekerja di latar belakang, mengubah permintaan menjadi judul dan deskripsi, lalu membuat tugasnya; keberhasilan atau kegagalan masuk ke kotak masuk Anda. Notifikasi kegagalan memiliki **Edit as advanced form**, yang memasukkan permintaan asli Anda ke formulir manual. Notifikasi itu juga memiliki **Submit again**, yang membuka kembali dialog ini dengan permintaan dan agent Anda sudah terisi; tidak ada yang dikirim sampai Anda mengklik **Create**. Alasan singkat satu baris ditampilkan pada notifikasi; keluaran agent yang lebih panjang ada di bawah **Technical details**, yang terlipat secara default.
 
 <IssueDraftDemo />
 
@@ -127,6 +129,8 @@ Arsipkan properti yang tidak lagi dipakai: properti itu hilang dari pemilih dan 
 
 Tugas adalah catatan permanen dari suatu pekerjaan; sebuah [eksekusi](/tasks) adalah satu eksekusi konkret oleh agent. Satu tugas dapat menghasilkan beberapa eksekusi seiring waktu — implementasi pertama, perubahan lanjutan, pemeriksaan lain. Eksekusi yang selesai hanya berarti eksekusi tersebut telah berakhir; dan agent yang menjawab pertanyaan tidak berarti pekerjaan tugas itu telah diserahkan; apakah tugasnya sudah selesai ditentukan oleh status tugas tersebut.
 
+Entri aktivitas dan eksekusi tingkat atas yang selesai tanpa meninggalkan komentar (dan tanpa keluaran `result.comment`) berbagi satu jalur proses terpadu di linimasa tugas. Satu atau dua peristiwa proses berturut-turut tetap terlihat langsung (dengan satu eksekusi senyap ditampilkan sebagai baris sebaris yang ringkas, bukan kartu penuh). Tiga atau lebih peristiwa proses yang lebih lama diciutkan menjadi satu baris ringkasan yang menampilkan pelaku yang terlibat, perubahan dengan sinyal tertinggi, jumlah eksekusi senyap, dan rentang waktu; dua atau lebih eksekusi senyap berturut-turut juga dilipat di akhir linimasa, sementara blok aktivitas di bagian akhir menampilkan 4 peristiwa terbaru dengan tombol untuk menampilkan yang lebih awal. Klik baris yang dilipat untuk memperluas barisnya di tempat, atau ikuti tautan dalam atau chip eksekusi di header untuk membukanya secara otomatis. Eksekusi yang gagal, dibatalkan, aktif, membawa keluaran, dan dalam thread tetap terlihat di luar lipatan. Saat sebuah tugas memiliki komentar sekaligus aktivitas proses, gunakan filter **All** / **Comments** / **Activity** di header Activity untuk memfokuskan linimasa. **Activity** menampilkan riwayat lengkap dalam urutan kronologis, termasuk pratinjau komentar dan balasan. Dua atau lebih eksekusi senyap berturut-turut tetap berbagi satu baris yang dapat diperluas.
+
 ## Deliverable
 
 File yang diunggah anggota dan agent di komentar dikumpulkan di bagian **Deliverables** pada sidebar tugas. Bagian ini menampilkan 3 gambar dan 4 file lain terbaru; **View all** membuka semua deliverable yang dikelompokkan berdasarkan komentar yang mengunggahnya, dengan filter untuk gambar, dokumen, video, dan file lain. `G` di penampil file membuka halaman yang sama. Lampiran pada deskripsi tugas adalah input, jadi tidak dihitung.
@@ -174,6 +178,8 @@ Bagian Views juga menawarkan empat view bawaan: **All issues**; **My work**, tug
 
 Mengklik kartu atau baris tugas membuka halaman penuh secara default. Beralih ke **Side preview** di **Settings → Preferences → Opening issues** dan tugas terbuka di panel di sisi kanan halaman, dengan header halaman dan toolbar tetap dapat dipakai. Keduanya, Shift+Click membuka yang lainnya. Pengaturan ini hanya berlaku untuk perangkat saat ini.
 
+Mention tugas bekerja dengan cara yang sama: Shift+Click, atau arahkan kursor lalu pilih **Preview** pada kartunya, di halaman tugas, di Inbox, dan di halaman **Chat**. Di halaman Chat tugas terbuka di samping percakapan, yang menyempit untuk memberi ruang; seret pembagi di antara keduanya untuk mengubah ukuran pratinjau, dan `J` / `K` berpindah antar tugas yang disebut percakapan.
+
 Saat pratinjau terbuka, `J` / `K` berpindah ke tugas berikutnya atau sebelumnya, `H` / `L` berpindah antar kolom board yang bersebelahan, dan `Esc` menutupnya. **Open full page** membawa Anda ke halaman tugas.
 
 ## Edit massal
@@ -187,6 +193,8 @@ Jika sebagian tugas tidak dapat menerima perubahan, tugas lainnya tetap diperbar
 - Saat pilihan mencakup beberapa proyek, menu status hanya menawarkan status yang diizinkan workflow setiap tugas yang dipilih. Tugas yang tidak mendukung suatu perubahan mempertahankan nilainya, dan sisanya diperbarui.
 - Perubahan status massal langsung diterapkan. Tugas yang ditugaskan ke agent dan keluar dari `backlog` mulai berjalan seperti biasa.
 - Menugaskan massal ke agent atau squad terlebih dahulu meminta Anda mengonfirmasi eksekusi yang akan dimulai; jika setiap tugas yang dipilih berada di `backlog`, penugasan langsung diterapkan.
+
+Perubahan tugas tunggal yang dapat dibalik (status, assignee, prioritas, proyek), pemindahan seret-dan-lepas pada daftar dan board, serta pembaruan atribut massal menampilkan toast **Undo** selama 8 detik. Di luar kolom teks dan dialog, menekan `⌘Z` (`Ctrl+Z` di Windows dan Linux) atau `Z` juga mengembalikan perubahan terakhir tanpa memulai eksekusi agent.
 
 ## Relations [#relations]
 

@@ -36,7 +36,9 @@
       "add_seats": "Tambah kursi",
       "cancel": "Batal",
       "continue_to_stripe": "Lanjutkan ke Stripe",
-      "check_status": "Periksa status"
+      "check_status": "Periksa status",
+      "billing_and_invoices": "Penagihan & faktur",
+      "compare_plans": "Bandingkan paket"
     },
     "errors": {
       "action_title": "Tindakan penagihan gagal",
@@ -93,7 +95,11 @@
       "plan_change_confirming": "Beralih ke {{plan}}. Menunggu konfirmasi Stripe; seat dan paket tidak dapat diubah sampai saat itu.",
       "plan_change_unresolved": "Peralihan ke {{plan}} tidak dapat dikonfirmasi. Hubungi dukungan untuk menyelesaikannya; seat dan paket tidak dapat diubah sampai saat itu.",
       "plan_change_state_confirming": "Mengonfirmasi",
-      "plan_change_state_unresolved": "Perlu dukungan"
+      "plan_change_state_unresolved": "Perlu dukungan",
+      "title_with_seats": "Langganan & seat",
+      "renews_on": "Diperpanjang {{date}}",
+      "ends_on": "Berakhir {{date}}",
+      "dashboard_history_meta": "Riwayat analitik: {{days}} hari"
     },
     "upgrade": {
       "title": "Upgrade",
@@ -107,24 +113,28 @@
       "launch_discount_badge": "Diskon {{percent}}%",
       "launch_discount_first_year": "Diskon {{percent}}% untuk tahun pertama jika berlangganan sebelum {{date}}",
       "launch_discount_yearly": "Diskon {{percent}}% jika berlangganan sebelum {{date}}",
-      "price_at_checkout": "Anggota manusia aktif dihitung saat checkout. Stripe menampilkan harga per seat dan total akhir sebelum Anda membayar.",
+      "price_at_checkout": "Anggota manusia aktif dan undangan yang tertunda dihitung saat checkout. Stripe menampilkan harga per seat dan total akhir sebelum Anda membayar.",
       "recommended": "Direkomendasikan",
       "features": {
         "pro_members": "Anggota tanpa batas",
+        "pro_guests": "Hingga 5 tamu per anggota",
         "pro_autopilots": "1.000 eksekusi autopilot per anggota setiap bulan",
+        "pro_app_calls": "500 panggilan aplikasi per anggota setiap bulan",
         "pro_storage": "Penyimpanan lampiran 10 GB per anggota",
         "pro_dashboard": "Riwayat analitik 90 hari",
         "business_everything": "Semua fitur Pro",
         "business_access": "Proyek privat dan akses tingkat anggota",
-        "business_apps": "Akun aplikasi tim dan aturan persetujuan",
+        "business_apps": "Akun aplikasi tim",
         "business_autopilots": "3.000 eksekusi autopilot per anggota setiap bulan",
-        "business_reports": "Laporan penggunaan dan biaya per anggota"
+        "business_app_calls": "1.500 panggilan aplikasi per anggota setiap bulan",
+        "business_storage": "100 GB penyimpanan lampiran per anggota",
+        "business_dashboard": "Riwayat analitik 365 hari"
       }
     },
     "management": {
       "title": "Pengelolaan langganan",
       "description": "Metode pembayaran, faktur, dan pembatalan.",
-      "portal": "Portal Penagihan Stripe",
+      "portal": "Penagihan & faktur",
       "portal_unavailable": "Tidak ada Portal Penagihan Stripe yang tersedia untuk ruang kerja ini."
     },
     "limits": {
@@ -160,7 +170,10 @@
       "addon_buy": "Beli · {{price}} / {{runs}} eksekusi",
       "addon_buy_fallback": "Beli eksekusi tambahan",
       "dashboard_history": "Riwayat analitik",
-      "dashboard_history_days": "{{days}} hari terakhir"
+      "dashboard_history_days": "{{days}} hari terakhir",
+      "app_calls_by_member_toggle": "Per anggota ({{count}})",
+      "app_calls_total": "{{total}} total",
+      "addon_buy_compact": "Beli · {{price}}"
     },
     "seats": {
       "title": "Kursi",
@@ -185,7 +198,11 @@
       "members_over_capacity_description": "Ruang kerja ini memiliki {{actual}} anggota tetapi hanya {{purchased}} kursi yang dibeli. Tambahkan cukup kursi atau hapus anggota sebelum mengirim lebih banyak undangan.",
       "occupancy_over_capacity_description": "Ruang kerja ini menempati {{occupied}} dari {{purchased}} kursi yang dibeli ({{members}} anggota dan {{reserved}} undangan tertunda). Tambahkan kursi, hapus anggota, atau batalkan undangan tertunda sebelum mengundang orang lain.",
       "updated": "Pembelian kursi dikirim",
-      "available_help": "Cara kursi tersedia dihitung"
+      "available_help": "Cara kursi tersedia dihitung",
+      "agents_free": "Agent tidak pernah menggunakan seat.",
+      "occupied_summary": "{{occupied}} / {{purchased}} terpakai",
+      "pending_short": "{{count}} tertunda",
+      "available_short": "{{count}} tersedia"
     },
     "seat_purchase": {
       "title": "Tambah kursi",
@@ -205,6 +222,7 @@
       "seats_after": "Kursi setelah pembelian",
       "charge_today": "Perkiraan tagihan hari ini",
       "next_invoice": "Perkiraan perpanjangan berikutnya",
+      "renewal_note": "Perpanjangan hanya menagih seat yang saat itu dipegang oleh anggota dan undangan yang tertunda; seat yang tidak dipegang siapa pun tidak diperpanjang.",
       "tax_notice": "Stripe menentukan pajak, kredit, dan detail faktur akhir. Kursi akan tersedia setelah Stripe mengonfirmasi pembaruan langganan.",
       "confirm_other": "Tambah {{count}} kursi",
       "pending_title": "Pembelian kursi sedang diproses",
@@ -244,7 +262,9 @@
     },
     "confirm": {
       "title": "Lanjutkan ke Stripe Checkout?",
-      "description": "Paket: {{plan}}. Interval penagihan: {{interval}}. Anggota manusia saat ini: {{count}}. Stripe akan menghitung ulang seat dan menampilkan jumlah akhir sebelum pembayaran.",
+      "description": "Paket: {{plan}}. Interval penagihan: {{interval}}. Seat: {{count}}. Stripe akan menghitung ulang seat dan menampilkan jumlah akhir sebelum pembayaran.",
+      "description_members": "Paket: {{plan}}. Interval penagihan: {{interval}}. Anggota manusia saat ini: {{count}}. Stripe akan menghitung ulang seat dan menampilkan jumlah akhir sebelum pembayaran.",
+      "pending": "Undangan yang tertunda juga memakai seat berbayar ({{pending}} saat ini).",
       "held_invite": "Satu seat berbayar tambahan disertakan untuk undangan ke {{email}}. Setelah pembayaran berhasil, kirim undangan dari Penagihan."
     },
     "held_invite": {
@@ -254,6 +274,12 @@
       "role_member": "anggota",
       "send": "Kirim undangan",
       "discard": "Buang"
+    },
+    "compare": {
+      "title": "Bandingkan paket",
+      "description": "Agent dan runtime tidak terbatas di setiap paket dan tidak pernah menggunakan seat.",
+      "current_badge": "Paket saat ini",
+      "active_plan": "Paket saat ini"
     }
   },
   "return_page": {
@@ -294,6 +320,7 @@
       "free": "Gratis",
       "upgrade": "Upgrade",
       "ended_label": "Uji coba Business telah berakhir dan ruang kerja ini menggunakan paket Gratis. Buka Penagihan untuk upgrade.",
+      "ended_member_label": "Masa percobaan Business telah berakhir dan workspace ini berada di Free. Buka Penagihan untuk melihat paket.",
       "ending": "akan segera berakhir",
       "ending_label": "Masa uji coba Business akan segera berakhir. Buka Penagihan."
     },
@@ -346,21 +373,23 @@
       "guests": {
         "name": "Tamu",
         "after": "Tamu yang sudah ada tetap memiliki aksesnya setelah uji coba. Tamu baru memerlukan Pro atau Business."
-      }
+      },
+      "toggle": "Apa yang terjadi setelah masa percobaan?"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "Bayar per anggota. Agent dan runtime tanpa batas.",
-    "intro": "Multica Cloud kini punya tiga paket: Free, Pro, dan Business. Agent, runtime, dan run yang Anda mulai sendiri tanpa batas di setiap paket.",
-    "trial_title_other": "{{workspace}} dapat mencoba Business gratis selama {{count}} hari",
-    "trial_title_without_name_other": "Workspace ini dapat mencoba Business gratis selama {{count}} hari",
-    "trial_body": "Tanpa kartu. Proyek privat, akses tingkat anggota, dan akun aplikasi tim langsung berfungsi sejak hari pertama.",
-    "unchanged_title": "Tidak ada yang berubah hari ini",
-    "unchanged_body": "Selama beberapa minggu pertama, batas hanya dihitung, tidak diberlakukan. Jika workspace ini melewati batas Free, Anda akan diberi tahu sebelum ada yang dibatasi.",
-    "discount_title_first_year": "Penawaran peluncuran: diskon {{percent}}% untuk tahun pertama",
-    "discount_title_yearly": "Penawaran peluncuran: diskon {{percent}}%",
-    "discount_body": "Berlangganan Pro atau Business tahunan sebelum {{date}}.",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Memperkenalkan paket Multica",
+    "subtitle": "Workspace Anda berada di Free — agent dan runtime tetap tidak terbatas.",
+    "trial_title_other": "Coba Business gratis selama {{count}} hari",
+    "trial_body": "Tanpa kartu. Termasuk proyek privat dan akses tingkat anggota.",
+    "unchanged_title": "Belum ada batas yang diberlakukan",
+    "unchanged_body": "Workspace ini berfungsi sama seperti sebelumnya.",
+    "enforced_title": "Batas Free berlaku",
+    "enforced_body": "Jika melewati batas, upgrade untuk menambah.",
+    "discount_title_first_year": "Diskon {{percent}}% untuk tahun pertama",
+    "discount_title_yearly": "Diskon {{percent}}%",
+    "discount_body": "Untuk paket tahunan, sebelum {{date}}.",
     "view_plans": "Lihat paket",
     "later": "Nanti",
     "start": "Mulai uji coba Business",

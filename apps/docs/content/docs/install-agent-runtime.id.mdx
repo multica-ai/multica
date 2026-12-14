@@ -145,7 +145,7 @@ Devin berjalan secara lokal lewat `devin acp`, bukan VM Devin di cloud. Jalankan
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-Instal rilis Node.js yang didukung (`>=22.19 <23` atau `>=24 <27`) dan jalankan `npm install --global @minimax-ai/code@latest`. Instalasi npm global menempatkan `mcode` pada path binary global npm; jika `command -v mcode` atau `Get-Command mcode` tidak dapat menemukannya, tambahkan path tersebut ke `PATH`. Lalu jalankan `mcode login`. MiniMax Code memiliki kendali atas pemilihan model; Multica tidak dapat menimpanya lewat ACP.
+Instal rilis Node.js yang didukung (`>=22.19 <23` atau `>=24 <27`) dan jalankan `npm install --global @minimax-ai/code@latest`. Instalasi npm global menempatkan `mcode` pada path binary global npm; jika `command -v mcode` atau `Get-Command mcode` tidak dapat menemukannya, tambahkan path tersebut ke `PATH`. Lalu jalankan `mcode login`. Pemilih model menampilkan model dan level thinking-effort yang dilaporkan MCode CLI lokal Anda, dan Multica menerapkan pilihan itu ke sesi. Pemilih tersebut diverifikasi pada 0.7.4; CLI yang tidak mengiklankan keduanya membuat daftar kosong, dan mendaftarkan runtime tetap hanya memerlukan 0.1.2.
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">

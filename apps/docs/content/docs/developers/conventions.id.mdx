@@ -37,7 +37,7 @@ Monorepo ini menegakkan boundary package yang ketat:
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | app lain |
 | `apps/mobile/` | types dan pure functions dari `@multica/core`, melalui subpath masing-masing module | Halaman React Web/Desktop, store, dan implementasi platform, termasuk barrel core yang mengekspor ulang semuanya |
 
-`AGENTS.md` root adalah sumber untuk boundary ini beserta pengecualiannya yang sempit; ubah keduanya bersamaan. Lint menegakkan baris `packages/core` (`packages/core/eslint.config.mjs`), aturan store `packages/views` (`packages/views/eslint.config.mjs`), dan import core milik mobile (`apps/mobile/eslint.config.js`).
+`AGENTS.md` root adalah sumber untuk boundary ini beserta pengecualiannya yang sempit; ubah keduanya bersamaan. Lint menegakkan `packages/core` (`packages/core/eslint.config.mjs`), `packages/ui` (`packages/ui/eslint.config.mjs`), aturan store dan router `packages/views` (`packages/views/eslint.config.mjs`), dan import core milik mobile (`apps/mobile/eslint.config.js`).
 
 Jika logika muncul di kedua app, logika itu HARUS diekstrak ke package bersama. Tidak ada pengecualian untuk duplikasi yang "kecil". Mobile memiliki UI, data layer, dan proses rilis yang terpisah; Mobile hanya membagikan types dan pure functions.
 

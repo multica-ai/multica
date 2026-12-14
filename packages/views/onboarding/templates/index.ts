@@ -64,6 +64,7 @@ const INSTALL_RUNTIME_ISSUE_LANG_BY_LOCALE: Record<
   fr: "en",
   es: "en",
   "pt-BR": "en",
+  id: "en",
 };
 
 export function getInstallRuntimeIssue(language: string | null | undefined) {

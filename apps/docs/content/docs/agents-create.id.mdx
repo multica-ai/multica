@@ -26,7 +26,7 @@ Pada halaman **Agents** ruang kerja, klik **New agent**, lalu lewati tiga langka
 </Step>
 <Step>
 
-**Klik Create agent.** Halaman selesai menunjukkan di runtime mana agent berjalan dan menautkan ke langkah berikutnya: menugaskan tugas pertamanya, me-mention-nya di sebuah tugas, atau menambahkannya ke squad.
+**Klik Create agent.** Halaman selesai menunjukkan di runtime mana agent berjalan dan menautkan ke langkah berikutnya: menugaskan tugas pertamanya, mengobrol dengannya, me-mention-nya di sebuah tugas, atau menambahkannya ke squad.
 
 </Step>
 </Steps>
@@ -137,6 +137,8 @@ Variabel environment cocok untuk kredensial berprivilese terbatas yang dibutuhka
 Jangan gunakan password admin basis data produksi atau kredensial jangka panjang bernilai tinggi lainnya.
 
 Variabel runtime yang krusial seperti `PATH`, `HOME`, dan `MULTICA_*` tidak dapat ditimpa di sini.
+
+Untuk mengubah beberapa agent sekaligus, seperti merotasi API key yang mereka bagi bersama, pilih agent tersebut di daftar agent lalu pilih **Variabel lingkungan**. Anda dapat mengatur atau menghapus variabel yang sama pada semuanya; variabel yang tidak Anda cantumkan tetap seperti semula. Sebelum diterapkan, pratinjau menampilkan untuk setiap agent variabel mana yang akan ditambahkan, ditimpa, atau dihapus, dan agent mana yang dilewati karena Anda tidak dapat mengeditnya. Nilai tidak pernah ditampilkan, dan perubahan pada setiap agent diaudit seperti pengeditan tunggal. Eksekusi yang sedang berjalan tetap memakai nilai lama.
 
 ## Argumen khusus dan MCP
 

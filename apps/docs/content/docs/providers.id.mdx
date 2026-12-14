@@ -34,7 +34,7 @@ Langkah instalasi ada di [Instal alat pengkodean AI](/install-agent-runtime).
 | Hermes | `hermes` | ✓ | ✓ | ✓ | per-run `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | — | `.minimax/skills/` |
+| MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -100,7 +100,10 @@ Anda dapat [menambahkan pesan ke eksekusi yang masih berjalan](/mentioning-agent
 | Grok | 1.0.14 |
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
+| MiniMax Code | 0.7.4 |
 | Pi | 1.4.0 |
+
+Antigravity dan Cursor Agent melakukan steering lewat file hooks yang ditempatkan Multica di direktori kerja run (`.agents/hooks.json` atau `.cursor/hooks.json`) dan dihapus saat run berakhir. Keduanya juga memerlukan runtime non-Windows dan direktori kerja yang dikelola daemon atau berupa direktori lokal dalam mode `worktree`, tempat file hooks dijauhkan dari branch yang dikirimkan run. Steering tidak tersedia untuk direktori lokal dalam mode `in_place`, untuk direktori lokal yang menunjuk ke subdirektori sebuah repositori, dan untuk direktori kerja yang sudah memiliki file hooks sendiri.
 
 Dengan tool lain atau versi yang lebih lama, **Add to current run** tidak ditawarkan: balasan ditangani dalam eksekusi baru setelah eksekusi saat ini, atau Anda menghentikan eksekusi saat ini dan memulai dari awal.
 
@@ -116,7 +119,7 @@ Pemilih Devin menampilkan pilihan model yang diiklankan oleh sesi ACP-nya. Pilih
 
 Devin membaca `WINDSURF_API_KEY` bila diatur, jika tidak maka login yang disimpan oleh `devin auth login`; metode auth ACP yang tidak dikenal tidak memblokir login tersimpan tersebut. Penemuan model menggunakan kredensial pengguna daemon: key yang hanya diatur di environment kustom agent tidak tersedia bagi pemilih model runtime. Daftar model sesi yang kosong akan meminta Anda memeriksa kredensial tersebut dan allowlist model tim Anda. Multica mempertahankan mode sesi Devin yang dikonfigurasi alih-alih menaikkan izin. Jika defaultnya `plan`, beralihlah ke mode pengeditan di Devin sebelum mengirim pekerjaan yang harus mengubah file.
 
-QwenPaw, MiniMax Code, dan ZeroClaw adalah pengecualian: ketiganya tidak menerima model yang dipilih dari Multica, sehingga pemilihnya tidak aktif dan menampilkan "Managed by runtime". Pilih model di konfigurasi tool itu sendiri. Daftar model yang kosong untuk tool ini memang wajar dan bukan tanda bahwa runtime-nya offline.
+QwenPaw dan ZeroClaw adalah pengecualian: keduanya tidak menerima model yang dipilih dari Multica, sehingga pemilihnya tidak aktif dan menampilkan "Managed by runtime". Pilih model di konfigurasi tool itu sendiri. Daftar model yang kosong untuk tool ini memang wajar dan bukan tanda bahwa runtime-nya offline.
 
 Untuk Antigravity, gunakan pemilih model untuk memilih varian reasoning persis yang ditampilkan oleh `agy models`, termasuk sufiks apa pun. Multica tidak memiliki pengaturan **Thinking** terpisah untuk Antigravity. Jika Anda meneruskan `--effort` di argumen kustom, Antigravity memeriksa apakah itu dapat dikombinasikan dengan model yang dipilih.
 
@@ -130,13 +133,13 @@ Nama model tidak dibagikan antar-tool. Setelah beralih alat pengkodean AI, nilai
 
 ## Resumpsi sesi
 
-Tool yang ditandai ✓ dapat melanjutkan sesi yang sudah ada pada eksekusi selanjutnya, dengan syarat sesi aslinya masih ada dan eksekusi tersebut dijalankan oleh sebuah runtime yang dapat menjangkaunya. MiniMax Code 0.1.2 tidak mengiklankan kemampuan memuat sesi lewat ACP, sehingga Multica memulai sesi MCode baru untuk eksekusi selanjutnya.
+Tool yang ditandai ✓ dapat melanjutkan sesi yang sudah ada pada eksekusi selanjutnya, dengan syarat sesi aslinya masih ada dan eksekusi tersebut dijalankan oleh sebuah runtime yang dapat menjangkaunya. MiniMax Code mengiklankan kemampuan memuat sesi lewat ACP sejak 0.1.3; CLI lama yang tidak mengiklankannya membuat Multica memulai sesi MCode baru untuk eksekusi selanjutnya.
 
 Multica menyimpan identifier sesi yang dikembalikan tool tersebut. Saat pekerjaan berikutnya berlanjut pada issue yang sama, runtime mencoba melanjutkan sesi itu; jika tidak dapat, runtime membuat sesi baru dan melanjutkan. Pi menyimpan path file sesi lokal, sehingga lebih bergantung pada komputer dan file aslinya.
 
 Untuk runtime Pi bawaan, file sesi yang dikelola Multica mempertahankan riwayatnya saat resource direktori lokal menyiapkan worktree baru: Multica memperbarui direktori kerja yang tercatat sebelum melanjutkan sesi yang sama. Perintah kustom dan sesi di luar penyimpanan terkelola tidak dipindahkan.
 
-Untuk Claude Code dan runtime Qoder CLI bawaan, saat eksekusi direktori lokal berlanjut pada branch yang sama di path worktree baru, Multica menyalin transkrip sesi sebelumnya yang tidak kosong ke penyimpanan proyek direktori baru sebelum melanjutkan (untuk Qoder, dengan menyelesaikan `QODER_CONFIG_DIR`, `--config-dir`, atau `~/.qoder`). Qoder CN CLI, perintah Qoder kustom, dan transkrip kosong tidak dimigrasikan dan memulai sesi baru.
+Untuk Claude Code dan runtime Qoder CLI bawaan, saat eksekusi direktori lokal berlanjut pada branch yang sama di path worktree baru, Multica menyalin transkrip sesi sebelumnya yang tidak kosong ke penyimpanan proyek direktori baru sebelum melanjutkan (untuk Qoder, `--config-dir` di `custom_args` menggantikan `QODER_CONFIG_DIR`, dengan cadangan `~/.qoder`). Qoder CN CLI, perintah Qoder kustom, dan transkrip kosong tidak dimigrasikan dan memulai sesi baru.
 
 Aturan percobaan ulang dan resumpsi sesi ada di [Eksekusi](/tasks#percobaan-ulang-manual).
 

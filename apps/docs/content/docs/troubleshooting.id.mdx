@@ -108,7 +108,16 @@ multica --debug login
 </Tab>
 </Tabs>
 
-Jika itu berhasil, atur `GODEBUG=tlsmlkem=0` secara permanen untuk user yang menjalankan CLI dan daemon — di Windows, jalankan `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` lalu buka terminal baru — kemudian restart daemon atau desktop app. Menaikkan `MULTICA_HTTP_TIMEOUT` tidak membantu: itu tidak mengatur handshake. Perbaikan permanennya ada di sisi network: update atau konfigurasi ulang device atau software yang men-drop TLS handshake yang terpecah.
+Jika itu berhasil, jalankan `multica config set disable_tls_mlkem true`, lalu restart daemon atau desktop app. Setiap command CLI dan daemon, termasuk daemon yang dimulai saat login, kemudian tidak menyertakan post-quantum key share, dan run yang dimulai daemon mewarisi `GODEBUG=tlsmlkem=0`. Pengaturan ini milik satu profil: untuk profil bernama tambahkan `--profile <name>`, dan untuk daemon bawaan Desktop tambahkan `--profile desktop-<host>`, sesuai dengan foldernya di `~/.multica/profiles/`. Setiap koneksi TLS yang dibuat proses tersebut, bukan hanya yang ke server Multica, lalu hanya menggunakan pertukaran kunci klasik. `GODEBUG` yang sudah mengatur `tlsmlkem` didahulukan. Menaikkan `MULTICA_HTTP_TIMEOUT` tidak membantu: itu tidak mengatur handshake. Perbaikan permanennya ada di sisi network: update atau konfigurasi ulang device atau software yang men-drop TLS handshake yang terpecah.
+
+</Accordion>
+<Accordion title={<>CLI gagal dengan <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+Command `multica`, termasuk yang dijalankan agent, gagal dengan `tls: failed to verify certificate: x509: certificate signed by unknown authority`, sementara curl, git, atau browser di komputer yang sama terhubung dengan baik. Sebuah proxy di antara komputer dan Multica API, seperti proxy korporat atau proxy lokal yang dipasang beberapa AI coding tool di depan command mereka, menandatangani ulang lalu lintas HTTPS dengan certificate authority (CA) miliknya sendiri, dan Multica CLI tidak mempercayai CA tersebut.
+
+Di Windows dan macOS, CLI dan daemon juga mempercayai file CA yang disebut di `SSL_CERT_FILE`, sehingga tool yang memublikasikan CA proxy mereka di sana, seperti Antigravity CLI, berfungsi tanpa penyiapan tambahan. Jika tidak, atur `MULTICA_CA_BUNDLE` secara permanen ke path file PEM milik CA tersebut untuk user yang menjalankan CLI dan daemon (di Windows, jalankan `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` lalu buka terminal baru), kemudian restart daemon atau desktop app.
+
+File tersebut dipercaya selain certificate store sistem, dan verifikasi sertifikat tetap aktif. Daemon meneruskan `MULTICA_CA_BUNDLE` ke dalam run, sehingga CLI yang dipanggil agent mempercayai CA yang sama. Jika file tidak ada atau tidak berisi sertifikat PEM, CLI mencetak peringatan dan hanya menggunakan certificate store sistem.
 
 </Accordion>
 </Accordions>

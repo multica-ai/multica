@@ -10,20 +10,21 @@ Tombol di bawah ini ditulis untuk macOS. Di Windows dan Linux, `⌘` menjadi `Ct
 
 ## Pencarian
 
-Tekan `⌘K`, atau klik **Search...** di app rail. Saat belum ada yang diketik, kotak pencarian menawarkan **New Issue** dan issue yang baru saja Anda buka. Setelah Anda mengetik, hasil dikelompokkan:
+Tekan `⌘K`, atau klik **Search...** di app rail. Saat belum ada yang diketik, kotak pencarian menawarkan **New Issue** dan item yang baru saja Anda buka (issue, proyek, agent, autopilot, dok, chat, dan saved view). Setelah Anda mengetik — termasuk singkatan pendek seperti `chg st` — hasil dikelompokkan:
 
 | Grup | Yang ditemukan |
 |---|---|
-| **Pages** | Halaman workspace seperti Inbox, Chat, Issues, Projects, Agents, dan Settings. |
+| **Pages** | Halaman workspace seperti Inbox, Chat, Issues, Projects, Docs, Agents, dan Settings. |
 | **Views** | View issue bawaan dan saved view yang dapat Anda akses, dicocokkan berdasarkan nama. |
 | **Commands** | New Issue, New Project, dan beralih ke tema terang, gelap, atau sistem. Di halaman issue, Anda juga mendapatkan Copy Issue Link, Copy Identifier, Fold All Comments, dan Unfold All Comments. |
 | **Members** | Cocok berdasarkan nama atau email. |
 | **Workspaces** | Workspace lain tempat Anda menjadi anggota; memilih salah satunya akan beralih ke workspace tersebut. |
-| **Projects**, **Issues** | Mencocokkan judul serta deskripsi proyek, deskripsi issue, dan komentar. Cuplikan yang cocok tampil di bawah hasil, dan issue yang sudah selesai (done) ikut disertakan. |
+| **Projects**, **Issues** | Mencocokkan judul serta deskripsi proyek, deskripsi issue, dan komentar. Cuplikan yang cocok tampil di bawah hasil, dan issue yang sudah selesai (done) ikut disertakan. Identifier lengkap seperti `MUL-123` hanya menemukan issue tersebut; angka saja mencocokkan nomor issue, judul, dan deskripsi, tetapi tidak komentar. |
+| **Docs** | Mencocokkan judul dan isi di seluruh dok workspace serta dok pribadi Anda (**Only me**), dengan cuplikan yang cocok di bawah hasil. Tamu tidak dapat mencari dok. Lihat [Dokumen workspace](/workspace-docs). |
 | **Cancelled** | Proyek dan issue yang dibatalkan dikelompokkan di bagian akhir, tidak bercampur dengan yang lain. |
 | **Hand to agent** | Selalu menjadi baris terakhir saat Anda mengetik. Membuka **Create with agent** dengan teks yang Anda ketik, proyek saat ini, dan issue yang sedang dibuka sebagai parent; tidak ada yang dibuat sampai Anda mengonfirmasinya di sana. |
 
-Memilih sebuah hasil akan membukanya. Tahan `⌘` (`Ctrl` di Windows dan Linux) sambil mengklik atau menekan Enter untuk membukanya di tab baru. `Esc` menutup kotak pencarian.
+Memilih sebuah hasil akan membukanya. Tahan `⌘` (`Ctrl` di Windows dan Linux) sambil mengklik atau menekan Enter untuk membukanya di tab baru. Di submenu, `Esc` mengosongkan input filter lebih dulu, lalu kembali ke daftar utama, dan menutup kotak pencarian dari daftar utama.
 
 ## Pintasan keyboard
 
@@ -45,7 +46,8 @@ Tekan `?` di mana saja di luar kolom teks untuk melihat semua pintasan. Grup unt
 | Tandai notifikasi belum dibaca / sudah dibaca | `U` | `U` | Di halaman Inbox, mengalihkan status belum dibaca/sudah dibaca pada notifikasi aktif yang terbuka tanpa meninggalkannya. |
 | Notifikasi berikutnya | `J` | `J` | Di halaman Inbox, pindah ke notifikasi berikutnya di tab saat ini tanpa mengarsipkan. |
 | Notifikasi sebelumnya | `K` | `K` | Di halaman Inbox, pindah ke notifikasi sebelumnya di tab saat ini tanpa mengarsipkan. |
-| Urungkan aksi inbox | `Z` | `Z` | Saat konfirmasi arsip, snooze, atau berhenti berlangganan sedang tampil, mengurungkan aksi tersebut. Tanpa konfirmasi, mengembalikan notifikasi yang terbuka setelah diarsipkan, atau mengurungkan hal yang disebut oleh **Inbox cleared**. Lihat [Inbox](/inbox#saat-sebuah-notifikasi-keluar-dari-kotak-masuk). |
+| Urungkan aksi inbox | `Z` | `Z` | Saat konfirmasi arsip, snooze, atau berhenti berlangganan sedang tampil, mengurungkan aksi tersebut (`⌘Z` / `Ctrl+Z` juga berfungsi). Tanpa konfirmasi, mengembalikan notifikasi yang terbuka setelah diarsipkan, atau mengurungkan hal yang disebut oleh **Inbox cleared**. Lihat [Inbox](/inbox#saat-sebuah-notifikasi-keluar-dari-kotak-masuk). |
+| Urungkan perubahan issue terakhir | `⌘Z` atau `Z` | `Ctrl+Z` atau `Z` | Dalam 8 detik, mengembalikan perubahan status, assignee, prioritas, proyek, drag-and-drop, atau batch terbaru pada issue dari halaman mana pun, tanpa memulai run agent. Tidak berfungsi di kolom teks atau dialog; saat konfirmasi urungkan Inbox tampil, `Z` mengurungkan itu. |
 | Kirim | `⌘↵` | `Ctrl+Enter` | Mengirim komentar dan pesan chat, serta mengirim issue baru. |
 | Input suara | Belum ditetapkan | Belum ditetapkan | Hanya Desktop; aktifkan terlebih dahulu di Settings → Voice input. Lihat [Input suara](/desktop-app#input-suara). |
 | Kembali | `⌘[` | `Ctrl+[` | |
@@ -68,7 +70,7 @@ Tekan `G`, lalu tombol kedua, dalam satu setengah detik:
 
 Grup **Navigation** di Settings juga memiliki Go to Autopilot, Squads, Usage, Runtimes, Skills, dan Settings, tanpa tombol secara default; tetapkan tombol untuk yang sering Anda gunakan. Go to Inbox membuka halaman Inbox; daftar notifikasinya sendiri adalah bagian dari panel Work, tepat di bawah Pinned. Go to My Issues membuka halaman My Issues, yang tidak sama dengan view **My work** di panel Work.
 
-Selama `G` menunggu tombol keduanya, tombol itu menjadi bagian dari urutan: `G` lalu `P` membuka Projects, bukan mengatur prioritas. Tombol lain mengakhiri penantian dan menjalankan fungsi normalnya.
+Selama `G` menunggu tombol keduanya, indikator kecil `G …` muncul di pojok kanan bawah dan tombol berikutnya menjadi bagian dari urutan: `G` lalu `P` membuka Projects, bukan mengatur prioritas. Tombol lain mengakhiri penantian dan menjalankan fungsi normalnya.
 
 ### Bertindak pada sebuah issue
 
@@ -84,8 +86,10 @@ Pintasan ini bekerja pada issue yang ada di depan Anda: halaman issue yang terbu
 | Pindahkan ke proyek | `⇧P` | `Shift+P` di Windows dan Linux. |
 | Jalankan quick action | `Q` | Pada satu issue, saat workspace memiliki quick action aktif. |
 | Balas | `R` | Menaruh kursor di kotak komentar issue yang terbuka. |
+| Salin tautan issue | `⇧L` | `Shift+L` di Windows dan Linux. Menyalin tautan yang dapat dibagikan pada satu issue. |
+| Salin ID issue | `⌘.` | `Ctrl+.` di Windows dan Linux. Menyalin identifier (mis. `MUL-123`) pada satu issue. |
 
-Guest hanya dapat menggunakan `R`.
+Guest dapat menggunakan `R`, `⇧L`, dan `⌘.`.
 
 ### Bergerak di daftar dan board
 
@@ -96,11 +100,29 @@ Di daftar issue, tabel, atau board, tombol di bawah ini menggerakkan kursor di a
 | Turun / naik | `J` / `K`, atau `↓` / `↑` | `J` / `K`, atau `↓` / `↑` | Penekanan pertama dimulai dari atas, atau dari bawah saat naik. |
 | Pindah antar kolom board | `←` / `→` | `←` / `→` | Hanya di board. Di pratinjau samping board, `H` / `L` melakukan hal yang sama. |
 | Buka | `↵` | `Enter` | Membuka issue sesuai pengaturan **Opening issues** di Preferences. |
-| Pratinjau | `Space` | `Space` | Membuka atau menutup pratinjau samping. |
+| Pratinjau | `Space`, atau `⇧` + klik | `Space`, atau `Shift` + klik | Membuka atau menutup pratinjau samping. |
 | Pilih | `X` | `X` | Menambahkan issue ke pilihan, atau mengeluarkannya. |
 | Perluas pilihan | `⇧↓` / `⇧↑` | `Shift+↓` / `Shift+↑` | |
 | Pilih semua | `⌘A` | `Ctrl+A` | Setelah kursor tampil atau ada yang dipilih. |
 | Hapus pilihan | `Esc` | `Esc` | `Esc` kedua menyembunyikan kursor. |
+
+### Edit blok
+
+Di editor rich-text (dok, deskripsi issue, deskripsi proyek, dan komentar):
+
+| Aksi | macOS | Windows / Linux |
+|---|---|---|
+| Pindahkan blok atau item daftar ke atas / bawah | `⌥↑` / `⌥↓` | `Alt+↑` / `Alt+↓` |
+
+### Edit tabel
+
+Pada tabel yang sedang Anda edit, mengarahkan penunjuk ke sebuah baris atau menaruh kursor di sebuah sel menampilkan tombol untuk baris itu, di kiri tabel, dan satu untuk kolom itu, di header-nya. Menu keduanya menyisipkan dan menghapus baris dan kolom. Baris header tidak dapat dihapus, dan tidak ada baris yang dapat disisipkan di atasnya.
+
+| Aksi | macOS | Windows / Linux |
+|---|---|---|
+| Fokus ke tombol baris dari sel yang berisi kursor | `⌥F10` | `Alt+F10` |
+
+Dari tombol baris, `Tab` berpindah ke tombol kolom, `↵` membuka menu sebuah tombol, dan `Esc` kembali ke sel. Di dalam tabel `Tab` berpindah antar sel, jadi untuk menjangkau tombol dengan `Tab`, tekan `Esc` untuk keluar dari editor, lalu `Tab` melewati toolbar tabel dan handle ubah ukuran kolom: tombol tersebut milik sel tempat kursor berada terakhir kali. Gunakan cara itu di tempat desktop memakai `Alt+F10`, seperti GNOME. Pada keyboard Mac yang baris atasnya mengatur kecerahan dan volume, tahan `Fn` atau 🌐 bersama `⌥F10`.
 
 ### Pintasan sistem tetap
 
@@ -109,7 +131,11 @@ Pintasan ini tidak dapat diubah. Kecuali `Esc`, semuanya hanya berfungsi di [apl
 | Aksi | macOS | Windows / Linux |
 |---|---|---|
 | Buka Settings | `⌘,` | `Ctrl+,` |
+| Tab baru | `⌘T` | `Ctrl+T` |
+| Buka kembali tab yang ditutup | `⇧⌘T` | `Ctrl+Shift+T` |
+| Jendela workspace baru | `⇧⌘N` | `Ctrl+Shift+N` |
 | Tutup tab aktif | `⌘W` | `Ctrl+W` |
+| Tutup jendela | `⇧⌘W` | `Ctrl+Shift+W` |
 | Pilih tab 1–8 | `⌘1`–`⌘8` | `Ctrl+1`–`Ctrl+8` |
 | Pilih tab terakhir | `⌘9` | `Ctrl+9` |
 | Zoom in / Zoom out / Reset zoom | `⌘+` / `⌘−` / `⌘0` | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
@@ -141,9 +167,9 @@ Pintasan hanya disimpan di perangkat saat ini. Di komputer lain, atau saat Anda 
 
 Perekaman menolak beberapa jenis kombinasi dan menjelaskan alasannya di bawah tombol:
 
-- Kombinasi yang sudah ditetapkan ke aksi lain. Satu tombol juga berbenturan dengan urutan apa pun yang diawali tombol itu: selama Go to Inbox adalah `G` lalu `I`, tidak ada aksi lain yang boleh berupa `G` saja.
+- Kombinasi yang sudah ditetapkan ke aksi lain, atau dicadangkan oleh tombol daftar dan filter tetap (`J`, `K`, `X`, `Space`, `/`). Satu tombol juga berbenturan dengan urutan apa pun yang diawali tombol itu: selama Go to Inbox adalah `G` lalu `I`, tidak ada aksi lain yang boleh berupa `G` saja.
 - Urutan pada aksi selain **Navigation**, atau urutan yang tombol pertamanya bukan huruf, angka, atau simbol biasa.
-- Kombinasi yang dimiliki oleh browser, jendela desktop, atau sistem operasi, seperti `⌘W`, `⌘R`, `⌘Q`, `⌘,`, tombol pengeditan seperti salin dan tempel, `⌘0`–`⌘9`, dan tombol zoom. Di browser, `⌘P`, `⌘L`, `⌘T`, `⌘N`, `⌘D`, dan `⌘U` juga tidak boleh dipakai; aplikasi desktop mengizinkannya. Di Windows dan Linux, kombinasi apa pun dengan tombol Win / Super ditolak.
+- Kombinasi yang dimiliki oleh browser, jendela desktop, atau sistem operasi, seperti `⌘T`, `⌘W`, `⌘R`, `⌘Q`, `⌘,`, tombol pengeditan seperti salin dan tempel, `⌘0`–`⌘9`, dan tombol zoom. Di browser, `⌘P`, `⌘L`, `⌘N`, `⌘D`, dan `⌘U` juga tidak boleh dipakai; aplikasi desktop mengizinkannya. Di Windows dan Linux, kombinasi apa pun dengan tombol Win / Super ditolak.
 - Aksi yang juga berfungsi di dalam input, seperti Open search, Toggle chat window, dan Find in issue, memerlukan `⌘`, `Ctrl`, atau `Control`, sehingga tidak pernah terpicu saat Anda mengetik. Input suara juga menerima `Option` / `Alt` dengan tombol non-cetak, seperti `Space`, kecuali kombinasinya sudah dicadangkan.
 - **Send** hanya bisa berupa `↵` atau `⌘↵`.
 
@@ -167,7 +193,7 @@ Preferensi pribadi ada di **Settings → Preferences** dan langsung berlaku. Set
 |---|---|---|
 | **Language & region** | Bahasa: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). Halaman dimuat ulang setelah perubahan.<br />Zona waktu: mengikuti browser secara default; digunakan untuk tanggal dan grafik di semua workspace Anda. Daftarnya mencakup semua zona waktu dan dapat dicari. | Akun Anda, disinkronkan ke perangkat lain |
 | **Appearance** | Memiliki halamannya sendiri, **Settings → Appearance**: mode (Light, Dark, atau System), tema, font, dan tata letak. Anda juga bisa mengetik "theme" di kotak pencarian untuk mengganti mode. Lihat [Tema dan tampilan](/themes). | Perangkat ini |
-| **Comments & chat** | **Pin comment bar to bottom**: menjaga kotak komentar tetap terlihat saat Anda membaca timeline yang panjang.<br />**When replying to a running agent**: apakah balasan secara default berupa "Add to current run" atau "Start after this run". da tetap dapat mengubahnya per pesan; lihat [Mengarahkan agent yang sedang berjalan](/mentioning-agents#mengarahkan-agent-yang-sedang-berjalan).<br />**Floating chat window**: saat dimatikan, chat cepat meninggalkan status bar (dan tombol chat bulat tidak lagi muncul di jendela yang sempit). | Perangkat ini ||
+| **Comments & chat** | **Pin comment bar to bottom**: menjaga kotak komentar tetap terlihat saat Anda membaca timeline yang panjang.<br />**When replying to a running agent**: apakah balasan secara default berupa "Add to current run" atau "Start after this run". da tetap dapat mengubahnya per pesan; lihat [Mengarahkan agent yang sedang berjalan](/mentioning-agents#mengarahkan-agent-yang-sedang-berjalan).<br />**Auto-fold long comments**: melipat komentar panjang yang lebih lama agar timeline mudah dipindai (nonaktif secara default; komentar terbaru, yang di-pin, dan yang ditautkan tetap terbuka).<br />**Floating chat window**: saat dimatikan, chat cepat meninggalkan status bar (dan tombol chat bulat tidak lagi muncul di jendela yang sempit). | Perangkat ini ||
 | **Opening issues** | Apakah mengklik kartu atau baris membuka halaman penuh atau pratinjau samping. Shift+Click membuka yang satunya. | Perangkat ini |
 | **Fields shown when creating issues** | Field mana yang tetap ada di toolbar untuk "Create with agent" dan "Manual create". Field yang disembunyikan tetap ada di menu ⋯ dan muncul kembali selama berisi nilai. | Perangkat ini, untuk workspace saat ini |
 

@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "Tidak ada yang cocok",
       "with_query": "Tidak ada runtime yang cocok dengan \"{{query}}\"{{filterSuffix}}.",
-      "with_query_filter_suffix": " dalam filter ini",
-      "no_query": "Tidak ada runtime yang cocok dengan filter ini.",
-      "try_widening": " Coba perluas cakupan atau hapus filter."
+      "with_query_filter_suffix": " dalam filter ini"
     },
     "bootstrapping": {
       "title": "Memulai runtime lokal…",
@@ -56,6 +54,7 @@
       "view_commands": "Lihat command",
       "owner_you": "Anda",
       "connect": "Hubungkan",
+      "runtime_settings": "Pengaturan runtime",
       "not_connected": "Tidak terhubung",
       "provided_by": "Oleh {{vendor}}",
       "no_matches": "Tidak ada mesin atau layanan cloud yang cocok"

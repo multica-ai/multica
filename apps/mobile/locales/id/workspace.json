@@ -14,8 +14,7 @@
   "agent": {
     "coming_soon": "Agent segera hadir.",
     "title": "Agent",
-    "empty": "Belum ada agent",
-    "search_placeholder": "Cari agent..."
+    "empty": "Belum ada agent"
   },
   "actions": {
     "retry": "Coba lagi",

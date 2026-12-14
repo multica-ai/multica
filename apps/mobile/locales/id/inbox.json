@@ -15,8 +15,7 @@
     "inbox_actions": "Tindakan kotak masuk"
   },
   "filters": {
-    "all": "Semua",
-    "unread": "Belum dibaca"
+    "all": "Semua"
   },
   "archive": {
     "confirm_title": "Arsipkan semua?",
