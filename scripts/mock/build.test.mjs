@@ -257,10 +257,10 @@ export default function LiveMock() {
   const [count, setCount] = useState(0);
   return (
     <MockShell
-      title="MUL-11141 · 非收件箱延后"
+      title="DEMO-101 · 示例交互原型"
       options={[
-        { id: "a", label: "方案 A · 更多菜单入口", badge: "已拍板" },
-        { id: "b", label: "方案 B · 页头常驻图标" },
+        { id: "a", label: "方案 A · 折叠菜单入口", badge: "示例一" },
+        { id: "b", label: "方案 B · 顶栏常驻图标" },
       ]}
       locales={[{ id: "zh-CN", label: "中文" }, { id: "en", label: "English" }]}
       latencies={[0, 250, 600]}
