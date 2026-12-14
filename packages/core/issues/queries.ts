@@ -650,7 +650,12 @@ export function childrenByParentsOptions(
 export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
-    queryFn: () => api.listTimeline(issueId),
+    queryFn: ({ signal }) => api.listTimeline(issueId, { signal }),
+    // Keep focus freshness aligned with issueTasksOptions so returning to a
+    // window after sleep or a missed WS event never shows a newly completed
+    // task card without its conclusion comment and activities.
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -691,6 +696,7 @@ export async function prefetchIssuePage(
     qc.prefetchQuery(issueTimelineOptions(issueId)),
     runs && qc.prefetchQuery(issueTasksOptions(issueId)),
     qc.prefetchQuery(childIssuesOptions(wsId, issueId)),
+    qc.prefetchQuery(issueAttachmentsOptions(issueId)),
   ]);
 }
 
@@ -714,9 +720,12 @@ export function issueSubscribersOptions(issueId: string) {
   });
 }
 
-// Reports arrive over realtime; the interval only re-derives "unreachable"
-// once a daemon goes quiet, and a command expiring when its machine never
-// answers, which no event announces.
+// Reports, commands and results arrive over realtime. The interval only covers
+// what the server derives from time, which no event announces: a pending start
+// or command expiring when its machine never answers, a live environment
+// turning "unreachable" once its daemon goes quiet, and a failed start leaving
+// the list when its window passes. An issue with none of these, which is most
+// issues, waits for the next event instead of polling (MUL-11105).
 export function issueEnvironmentsOptions(wsId: string, issueId: string) {
   return queryOptions({
     queryKey: issueKeys.environments(wsId, issueId),
@@ -724,19 +733,19 @@ export function issueEnvironmentsOptions(wsId: string, issueId: string) {
     enabled: !!wsId && !!issueId,
     refetchInterval: (query) => {
       const data = query.state.data;
-      const pending = !!data && (
+      // A first read that failed keeps retrying.
+      if (!data) return 60_000;
+      if (
         data.pending_starts.length > 0 ||
         data.environments.some((env) => env.pending_action?.status === "pending")
-      );
-      return pending ? 5_000 : 60_000;
+      ) {
+        return 5_000;
+      }
+      if (data.failed_starts.length > 0 || data.environments.some((env) => env.ended_at === null)) {
+        return 60_000;
+      }
+      return false;
     },
-  });
-}
-
-export function issueUsageOptions(issueId: string) {
-  return queryOptions({
-    queryKey: issueKeys.usage(issueId),
-    queryFn: () => api.getIssueUsage(issueId),
   });
 }
 

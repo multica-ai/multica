@@ -122,7 +122,7 @@ func (h *progressHarness) openEditSlot() {
 func (h *progressHarness) text(content string) {
 	h.openEditSlot()
 	h.o.handleTaskMessage(events.Event{
-		TaskID: h.taskID, Type: protocol.EventTaskMessage,
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "text", Content: content},
 	})
 }
@@ -141,7 +141,7 @@ func (h *progressHarness) launch() {
 
 func toolFrame(taskID, tool string, input map[string]any) events.Event {
 	return events.Event{
-		TaskID: taskID, Type: protocol.EventTaskMessage,
+		TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "tool_use", Tool: tool, Input: input},
 	}
 }
@@ -185,7 +185,7 @@ func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	// A tool's output is not a step and costs no edit.
 	h.openEditSlot()
 	h.o.handleTaskMessage(events.Event{
-		TaskID: h.taskID, Type: protocol.EventTaskMessage,
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "tool_result", Tool: "Read", Output: "package main"},
 	})
 
@@ -361,7 +361,7 @@ func TestOutboundTakesTheStepsOffACancelledReply(t *testing.T) {
 		h.last(2)
 		// Inside the edit interval: kept, not sent.
 		h.o.handleTaskMessage(events.Event{
-			TaskID: h.taskID, Type: protocol.EventTaskMessage,
+			TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 			Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "text", Content: "It fails."},
 		})
 		cancelled(h)

@@ -262,12 +262,11 @@ func runDaemonAutostartEnable(cmd *cobra.Command, _ []string) error {
 	if state.Location != "" {
 		fmt.Fprintf(os.Stderr, "Location: %s\n", state.Location)
 	}
-	// The login session only inherits what the entry itself carries. Spell
-	// out the consequence — and where the rest has to live — at the moment
-	// of registration, not as a surprise after a reboot.
-	fmt.Fprintln(os.Stderr, "Note: only PATH is carried into the login session; shell-exported variables "+
-		"(API keys, HTTPS_PROXY, ...) are not. Persist daemon settings with 'multica config set' and put "+
-		"other variables in your user environment.")
+	pathNote := "only PATH is carried into the login session; shell-exported variables (API keys, HTTPS_PROXY, ...) are not."
+	if state.Mechanism == autostartMechanismWindowsRun {
+		pathNote = "The daemon inherits PATH from your Windows sign-in environment. Add agent CLI directories to your Windows user PATH."
+	}
+	fmt.Fprintf(os.Stderr, "Note: %s Persist daemon settings with 'multica config set' and put other variables in your user environment.\n", pathNote)
 	if state.Note != "" {
 		fmt.Fprintf(os.Stderr, "Note: %s\n", state.Note)
 	}

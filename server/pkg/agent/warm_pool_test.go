@@ -779,13 +779,13 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 
 	var calls atomic.Int32
 	refreshReady := make(chan struct{})
-	refreshDone := make(chan struct{})
 
 	fn := func(ctx context.Context) (Catalog, error) {
 		n := calls.Add(1)
 		if n == 2 {
 			<-refreshReady
-			defer close(refreshDone)
+			// Exercise a scheduling gap before the worker publishes the result.
+			defer runtime.Gosched()
 			return Catalog{Models: []Model{{ID: "m-v2", Label: "V2"}}}, nil
 		}
 		return Catalog{Models: []Model{{ID: "m-v1", Label: "V1"}}}, nil
@@ -819,10 +819,24 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 		t.Fatalf("second stale hit = (%+v, %v)", c4, err)
 	}
 	close(refreshReady)
-	select {
-	case <-refreshDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for background refresh")
+	// Discovery returning precedes cache publication. Join the worker before
+	// checking the value or allowing cleanup to reset the global cache clock.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for {
+		modelCacheMu.Lock()
+		refreshing := modelCacheInflight["test-swr"]
+		modelCacheMu.Unlock()
+		if !refreshing {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("timed out waiting for background refresh")
+		case <-poll.C:
+		}
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected single-flight background refresh (calls=2), got %d", calls.Load())

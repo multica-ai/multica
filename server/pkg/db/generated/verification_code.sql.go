@@ -17,6 +17,7 @@ SET attempts = attempts + 1
 WHERE id = (
     SELECT vc.id FROM verification_code AS vc
     WHERE vc.email = $1
+      AND vc.purpose = $2
       AND vc.used = FALSE
       AND vc.expires_at > now()
     ORDER BY vc.created_at DESC
@@ -25,11 +26,16 @@ WHERE id = (
   AND used = FALSE
   AND expires_at > now()
   AND attempts < 5
-RETURNING id, email, code, expires_at, used, created_at, attempts, code_hash
+RETURNING id, email, code, expires_at, used, created_at, attempts, code_hash, purpose
 `
 
-func (q *Queries) ConsumeVerificationCodeAttempt(ctx context.Context, email string) (VerificationCode, error) {
-	row := q.db.QueryRow(ctx, consumeVerificationCodeAttempt, email)
+type ConsumeVerificationCodeAttemptParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) ConsumeVerificationCodeAttempt(ctx context.Context, arg ConsumeVerificationCodeAttemptParams) (VerificationCode, error) {
+	row := q.db.QueryRow(ctx, consumeVerificationCodeAttempt, arg.Email, arg.Purpose)
 	var i VerificationCode
 	err := row.Scan(
 		&i.ID,
@@ -40,24 +46,35 @@ func (q *Queries) ConsumeVerificationCodeAttempt(ctx context.Context, email stri
 		&i.CreatedAt,
 		&i.Attempts,
 		&i.CodeHash,
+		&i.Purpose,
 	)
 	return i, err
 }
 
 const createVerificationCode = `-- name: CreateVerificationCode :one
-INSERT INTO verification_code (email, code, code_hash, expires_at)
-VALUES ($1, '', $2, $3)
-RETURNING id, email, code, expires_at, used, created_at, attempts, code_hash
+
+INSERT INTO verification_code (email, code, code_hash, expires_at, purpose)
+VALUES ($1, '', $2, $3, $4)
+RETURNING id, email, code, expires_at, used, created_at, attempts, code_hash, purpose
 `
 
 type CreateVerificationCodeParams struct {
 	Email     string             `json:"email"`
 	CodeHash  string             `json:"code_hash"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	Purpose   string             `json:"purpose"`
 }
 
+// Every code carries a purpose ('login' or 'account_deletion'). Each query
+// below is scoped to one purpose, so a code is only ever redeemed, invalidated
+// or rate-limited within the flow it was sent for.
 func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerificationCodeParams) (VerificationCode, error) {
-	row := q.db.QueryRow(ctx, createVerificationCode, arg.Email, arg.CodeHash, arg.ExpiresAt)
+	row := q.db.QueryRow(ctx, createVerificationCode,
+		arg.Email,
+		arg.CodeHash,
+		arg.ExpiresAt,
+		arg.Purpose,
+	)
 	var i VerificationCode
 	err := row.Scan(
 		&i.ID,
@@ -68,6 +85,7 @@ func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerifica
 		&i.CreatedAt,
 		&i.Attempts,
 		&i.CodeHash,
+		&i.Purpose,
 	)
 	return i, err
 }
@@ -93,15 +111,32 @@ func (q *Queries) DeleteExpiredVerificationCodes(ctx context.Context) error {
 	return err
 }
 
-const getLatestCodeByEmail = `-- name: GetLatestCodeByEmail :one
-SELECT id, email, code, expires_at, used, created_at, attempts, code_hash FROM verification_code
+const deleteVerificationCodesByEmail = `-- name: DeleteVerificationCodesByEmail :exec
+DELETE FROM verification_code
 WHERE email = $1
+`
+
+// Every purpose: used when the account behind the email is deleted.
+func (q *Queries) DeleteVerificationCodesByEmail(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, deleteVerificationCodesByEmail, email)
+	return err
+}
+
+const getLatestCodeByEmail = `-- name: GetLatestCodeByEmail :one
+SELECT id, email, code, expires_at, used, created_at, attempts, code_hash, purpose FROM verification_code
+WHERE email = $1
+  AND purpose = $2
 ORDER BY created_at DESC
 LIMIT 1
 `
 
-func (q *Queries) GetLatestCodeByEmail(ctx context.Context, email string) (VerificationCode, error) {
-	row := q.db.QueryRow(ctx, getLatestCodeByEmail, email)
+type GetLatestCodeByEmailParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) GetLatestCodeByEmail(ctx context.Context, arg GetLatestCodeByEmailParams) (VerificationCode, error) {
+	row := q.db.QueryRow(ctx, getLatestCodeByEmail, arg.Email, arg.Purpose)
 	var i VerificationCode
 	err := row.Scan(
 		&i.ID,
@@ -112,13 +147,15 @@ func (q *Queries) GetLatestCodeByEmail(ctx context.Context, email string) (Verif
 		&i.CreatedAt,
 		&i.Attempts,
 		&i.CodeHash,
+		&i.Purpose,
 	)
 	return i, err
 }
 
 const getLatestVerificationCode = `-- name: GetLatestVerificationCode :one
-SELECT id, email, code, expires_at, used, created_at, attempts, code_hash FROM verification_code
+SELECT id, email, code, expires_at, used, created_at, attempts, code_hash, purpose FROM verification_code
 WHERE email = $1
+  AND purpose = $2
   AND used = FALSE
   AND expires_at > now()
   AND attempts < 5
@@ -126,8 +163,13 @@ ORDER BY created_at DESC
 LIMIT 1
 `
 
-func (q *Queries) GetLatestVerificationCode(ctx context.Context, email string) (VerificationCode, error) {
-	row := q.db.QueryRow(ctx, getLatestVerificationCode, email)
+type GetLatestVerificationCodeParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) GetLatestVerificationCode(ctx context.Context, arg GetLatestVerificationCodeParams) (VerificationCode, error) {
+	row := q.db.QueryRow(ctx, getLatestVerificationCode, arg.Email, arg.Purpose)
 	var i VerificationCode
 	err := row.Scan(
 		&i.ID,
@@ -138,6 +180,7 @@ func (q *Queries) GetLatestVerificationCode(ctx context.Context, email string) (
 		&i.CreatedAt,
 		&i.Attempts,
 		&i.CodeHash,
+		&i.Purpose,
 	)
 	return i, err
 }
@@ -163,11 +206,17 @@ const invalidateActiveVerificationCodes = `-- name: InvalidateActiveVerification
 UPDATE verification_code
 SET used = TRUE
 WHERE email = $1
+  AND purpose = $2
   AND used = FALSE
 `
 
-func (q *Queries) InvalidateActiveVerificationCodes(ctx context.Context, email string) error {
-	_, err := q.db.Exec(ctx, invalidateActiveVerificationCodes, email)
+type InvalidateActiveVerificationCodesParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) InvalidateActiveVerificationCodes(ctx context.Context, arg InvalidateActiveVerificationCodesParams) error {
+	_, err := q.db.Exec(ctx, invalidateActiveVerificationCodes, arg.Email, arg.Purpose)
 	return err
 }
 

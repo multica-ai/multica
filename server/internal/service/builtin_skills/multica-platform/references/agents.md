@@ -109,7 +109,8 @@ multica agent copy <source-agent-id> --runtime-id <target> --model <model>  # cr
 - Never copied: `custom_env`, `mcp_config`, `runtime_config` (secret /
   machine-local; redacted or masked on read anyway). Supply fresh values with
   the same secret-safe flags as `agent create` (`--custom-env*`, `--mcp-config*`,
-  `--runtime-config`), or with `agent env set` after the copy exists.
+  `--runtime-config`), or have the agent's owner or a workspace owner/admin
+  run `agent env set` after the copy exists (agents get 403).
 - `--no-skills` skips copying the source's skill bindings.
 
 ## Field contracts
@@ -358,7 +359,8 @@ capability belongs in a bound skill, not pasted into `instructions`.
 
 ## Side effects needing approval
 
-Read-only (safe): `agent get`, `agent skills list`, `agent env get`.
+Read-only (safe): `agent get`, `agent skills list`. `agent env get` is also
+read-only, but humans only — agents get 403.
 
 State-changing (require an explicit instruction — do not run speculatively):
 
@@ -368,7 +370,7 @@ State-changing (require an explicit instruction — do not run speculatively):
 - `multica agent skills add` / `set` — mutate bindings (`set` is destructive:
   it drops bindings not in the new list).
 - `multica agent env set` — overwrites the full `custom_env` map and writes an
-  audit row.
+  audit row. Humans only — agents get 403.
 
 ## Common wrong assumptions
 

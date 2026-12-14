@@ -1162,7 +1162,7 @@ function PreviewPanel({
             busy={downloading}
           >
             {downloading ? (
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
             ) : (
               <Download className="size-4" />
             )}
@@ -1604,7 +1604,7 @@ function ImagePreview({
   if (!url) {
     return (
       <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
         {t(($) => $.attachment.preview_loading)}
       </div>
     );
@@ -1959,7 +1959,7 @@ function PreviewLoading() {
   const { t } = useT("editor");
   return (
     <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" />
+      <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
       {t(($) => $.attachment.preview_loading)}
     </div>
   );
@@ -2066,7 +2066,7 @@ function UnsupportedFallback({
         aria-busy={downloading}
       >
         {downloading ? (
-          <Loader2 className="size-4 animate-spin" />
+          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
         ) : (
           <Download className="size-4" />
         )}

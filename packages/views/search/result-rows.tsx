@@ -123,6 +123,8 @@ export function IssueResultRow({
     <CommandPrimitive.Item
       data-mc="palette-item"
       data-type="issue"
+      data-prefetch-issue-id={issue.id}
+      data-prefetch-issue-identifier={issue.identifier}
       value={value ?? issue.id}
       disabled={disabled}
       onSelect={onSelect}
@@ -249,6 +251,7 @@ export function ObjectRow({
   typeLabel,
   onSelect,
   disabled,
+  prefetchDocId,
 }: {
   value: string;
   icon: ReactNode;
@@ -258,11 +261,14 @@ export function ObjectRow({
   typeLabel?: string;
   onSelect: () => void;
   disabled?: boolean;
+  /** Enables debounced doc prefetch while this row is highlighted in ⌘K. */
+  prefetchDocId?: string;
 }) {
   return (
     <CommandPrimitive.Item
       data-mc="palette-item"
       data-type="object"
+      data-prefetch-doc-id={prefetchDocId}
       value={value}
       disabled={disabled}
       onSelect={onSelect}

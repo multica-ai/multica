@@ -2,8 +2,7 @@
  * Coalesces consecutive identical activity entries. The exact rule is mirrored
  * from packages/views/issues/components/issue-detail.tsx:841-866 — this is a
  * behavioral parity gate: mobile must show the same N timeline entries as
- * web/desktop after coalescing (apps/mobile/CLAUDE.md "Counts and visibility
- * must agree").
+ * web/desktop after coalescing.
  *
  * Rule (ASC chronological input):
  *   - Walk the array in order. If the next entry is an activity with

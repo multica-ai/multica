@@ -73,6 +73,18 @@ WITH async_commit AS (
     -- inside a larger transaction: the setting would apply to that
     -- transaction's other writes too.
     SELECT set_config('synchronous_commit', 'off', true)
+), live_task AS (
+    -- Nothing is written to a run whose log was cleared. FOR SHARE makes a
+    -- batch and a purge (MarkTaskTranscriptPurged, PurgeChatSessionTaskContent,
+    -- which update this row before deleting its log) take turns: a batch
+    -- that started first commits before the purge's delete looks, and one
+    -- that waits re-reads the row and finds it purged. The foreign key
+    -- already locks this row for every inserted message; this is one lock
+    -- per batch on top.
+    SELECT t.id FROM agent_task_queue AS t
+    WHERE t.id = sqlc.arg('task_id')::uuid
+      AND t.transcript_purged_at IS NULL
+    FOR SHARE
 ), incoming AS (
     -- Several single-argument unnest calls in one SELECT list expand in
     -- lockstep (PostgreSQL 10+ set-returning-function semantics), which is the
@@ -106,6 +118,7 @@ WITH async_commit AS (
         NULLIF(m.call_id, '')
     FROM incoming AS m
     CROSS JOIN async_commit
+    CROSS JOIN live_task
     ON CONFLICT (id) DO NOTHING
     RETURNING *
 )
@@ -150,6 +163,38 @@ SET transcript_purged_at = COALESCE(transcript_purged_at, now()),
     result = CASE WHEN jsonb_typeof(result) = 'object' THEN result - 'output' END
 WHERE id = @id AND status IN ('completed', 'failed', 'cancelled')
 RETURNING *;
+
+-- name: PurgeChatSessionTaskContent :many
+-- A deleted chat's runs outlive it with chat_session_id cleared, which is what
+-- task lists use to hide a private chat's result and error from everyone but
+-- its creator. Clear them before the session goes. result keeps only the
+-- process-cleanup flags the daemon paths read (task_cleanup.sql); everything
+-- else in it (the reply, work directory, session, links) goes, and so do the
+-- absolute work directories, which can carry the machine's account name and
+-- only served resuming the deleted chat. Status, usage and attribution stay.
+-- Recorded like an admin clearing a log.
+--
+-- This locks the run rows; delete their logs with DeleteTaskMessagesByTasks
+-- in a later statement, so the delete sees any batch CreateTaskMessages
+-- committed while this waited, and a batch arriving later finds the run
+-- purged.
+UPDATE agent_task_queue AS q
+SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(q.transcript_purged_by, sqlc.arg(purged_by)::uuid),
+    result = (
+        SELECT jsonb_object_agg(e.key, e.value)
+        FROM jsonb_each(CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result ELSE '{}'::jsonb END) AS e
+        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability')
+    ),
+    error = NULL,
+    work_dir = NULL,
+    durable_work_dir = NULL
+WHERE q.chat_session_id = sqlc.arg(chat_session_id)::uuid
+RETURNING q.id;
+
+-- name: DeleteTaskMessagesByTasks :exec
+DELETE FROM task_message
+WHERE task_id = ANY(sqlc.arg(task_ids)::uuid[]);
 
 -- name: DropAutopilotRunOutput :exec
 UPDATE autopilot_run

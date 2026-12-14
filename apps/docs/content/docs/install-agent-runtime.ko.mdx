@@ -145,7 +145,7 @@ Devin은 클라우드 Devin VM이 아니라 `devin acp`를 통해 로컬에서 �
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-지원되는 Node.js 버전(`>=22.19 <23` 또는 `>=24 <27`)을 설치한 뒤 `npm install --global @minimax-ai/code@latest`를 실행하세요. npm 전역 설치는 `mcode`를 npm의 전역 실행 파일 디렉터리에 추가합니다. `command -v mcode` 또는 `Get-Command mcode`에서 찾지 못하면 해당 디렉터리를 `PATH`에 추가하세요. 그다음 `mcode login`을 실행합니다. 모델은 MiniMax Code가 관리하며 Multica는 ACP를 통해 이를 덮어쓸 수 없습니다.
+지원되는 Node.js 버전(`>=22.19 <23` 또는 `>=24 <27`)을 설치한 뒤 `npm install --global @minimax-ai/code@latest`를 실행하세요. npm 전역 설치는 `mcode`를 npm의 전역 실행 파일 디렉터리에 추가합니다. `command -v mcode` 또는 `Get-Command mcode`에서 찾지 못하면 해당 디렉터리를 `PATH`에 추가하세요. 그다음 `mcode login`을 실행합니다. 모델 선택기는 로컬 MCode CLI가 보고하는 모델과 사고 effort 단계를 표시하고, Multica는 선택한 값을 세션에 적용합니다. 이 선택기는 0.7.4에서 검증되었습니다. 해당 옵션을 보고하지 않는 CLI에서는 목록이 비어 있으며, 런타임 등록에 필요한 버전은 여전히 0.1.2입니다.
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">

@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # um zip, em JSON para CI
 pnpm theme:preview path/to/paper --out preview   # preview/light.png e preview/dark.png
 ```
 
-`theme:check` relata erros de manifesto, CSS bloqueado, variáveis não públicas, famílias de fontes genéricas e contraste em ambos os modos, cada um com sua linha em `theme.css`, e encerra com status 1 em caso de erro. Avisos, como uma cor que não pode ser resolvida, não fazem a checagem falhar.
+`theme:check` relata erros de manifesto, CSS bloqueado, variáveis não públicas, famílias de fontes genéricas e contraste em ambos os modos, cada um com sua linha em `theme.css`, e encerra com status 1 em caso de erro. Avisos, como uma cor que não pode ser resolvida ou um `--accent` próximo demais de `--popover` para mostrar a linha selecionada nos seletores, não fazem a checagem falhar.
 
 `theme:preview` renderiza as capturas de tela exibidas na loja de temas: uma lista de tarefas ao lado de uma tarefa aberta, gerada com os próprios estilos do aplicativo e com o tema em seus valores padrão de opções.
 

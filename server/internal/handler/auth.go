@@ -26,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -86,6 +87,10 @@ type UserResponse struct {
 	OnboardedAt             *string         `json:"onboarded_at"`
 	OnboardingQuestionnaire json.RawMessage `json:"onboarding_questionnaire"`
 	ProfileDescription      string          `json:"profile_description"`
+	GitHubLogin             *string         `json:"github_login"`
+	GitHubNoreplyEmail      *string         `json:"github_noreply_email"`
+	GitName                 *string         `json:"git_name"`
+	GitEmail                *string         `json:"git_email"`
 	// Always serialized (null when unset): clients treat a missing key as
 	// "server cannot track What's new" and suppress the auto-opening card.
 	WhatsNewSeenVersion *string `json:"whats_new_seen_version"`
@@ -122,6 +127,10 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		OnboardedAt:             timestampToPtr(u.OnboardedAt),
 		OnboardingQuestionnaire: json.RawMessage(q),
 		ProfileDescription:      u.ProfileDescription,
+		GitHubLogin:             textToPtr(u.GithubLogin),
+		GitHubNoreplyEmail:      githubNoreplyEmail(u.GithubUserID, u.GithubLogin),
+		GitName:                 textToPtr(u.GitName),
+		GitEmail:                textToPtr(u.GitEmail),
 		WhatsNewSeenVersion:     textToPtr(u.WhatsNewSeenVersion),
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),
@@ -207,6 +216,9 @@ func isSixDigitCode(code string) bool {
 }
 
 func (h *Handler) issueJWT(user db.User) (string, error) {
+	if user.DeletedAt.Valid {
+		return "", auth.ErrAccountDeleted
+	}
 	if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
 		return "", auth.ErrTemporarilyDisabledUser
 	}
@@ -416,7 +428,9 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Rate limit: max 1 code per 60 seconds per email
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), email)
+	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err == nil && time.Since(latest.CreatedAt.Time) < 60*time.Second {
 		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
 		return
@@ -430,7 +444,9 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate prior unused codes for this email so only the newest code can
 	// be redeemed.
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), email); err != nil {
+	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store verification code")
 		return
 	}
@@ -440,6 +456,7 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		Email:     email,
 		CodeHash:  codeHash,
 		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
+		Purpose:   auth.VerificationPurposeLogin,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store verification code")
@@ -501,7 +518,9 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	// Atomically claim one attempt on the latest active code before comparing
 	// so concurrent requests cannot exceed the per-code attempt ceiling.
-	dbCode, err := h.Queries.ConsumeVerificationCodeAttempt(r.Context(), email)
+	dbCode, err := h.Queries.ConsumeVerificationCodeAttempt(r.Context(), db.ConsumeVerificationCodeAttemptParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err != nil {
 		if isNotFound(err) {
 			// No live code means nothing was guessed, so this does not count
@@ -621,6 +640,9 @@ type UpdateMeRequest struct {
 	ProfileDescription *string `json:"profile_description"`
 	// IANA tz to pin; "" clears back to NULL; nil leaves untouched.
 	Timezone *string `json:"timezone"`
+	// Optional Git co-author identity overrides; "" clears back to NULL; nil leaves untouched.
+	GitName  *string `json:"git_name"`
+	GitEmail *string `json:"git_email"`
 }
 
 type GoogleLoginRequest struct {
@@ -879,6 +901,10 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
+	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
+		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot issue session tokens")
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -979,6 +1005,22 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		params.Timezone = pgtype.Text{String: tz, Valid: true}
+	}
+	if req.GitName != nil {
+		gitName, err := validateGitIdentityName(*req.GitName)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.GitName = pgtype.Text{String: gitName, Valid: true}
+	}
+	if req.GitEmail != nil {
+		gitEmail, err := validateGitIdentityEmail(*req.GitEmail)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.GitEmail = pgtype.Text{String: gitEmail, Valid: true}
 	}
 
 	updatedUser, err := h.Queries.UpdateUser(r.Context(), params)

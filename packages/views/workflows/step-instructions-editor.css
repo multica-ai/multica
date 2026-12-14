@@ -1,0 +1,13 @@
+/* Step instructions: plain lines with step references in place. */
+
+.step-instructions-editor.ProseMirror p {
+  margin: 0;
+}
+
+.step-instructions-editor .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  height: 0;
+}

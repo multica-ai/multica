@@ -68,6 +68,10 @@
     "original_input": "원본 입력",
     "retry_with_context": "컨텍스트를 유지하여 재시도",
     "edit_advanced": "전체 양식 열기",
+    "quick_create_failed_title": "태스크를 만들지 못했습니다",
+    "quick_create_failed_body": "이번에는 에이전트가 태스크를 만들지 못했습니다. 입력한 내용은 아래에 남아 있으니 다시 제출할 수 있습니다.",
+    "technical_details": "기술 세부 정보",
+    "resubmit": "다시 제출",
     "autopilot_quota_exceeded_body": "이 워크스페이스는 현재 기간의 오토파일럿 실행 한도 {{limit}}회에 도달했습니다. 한도가 {{resetAt}}에 초기화되거나 업그레이드 또는 실행 횟수를 추가 구매할 때까지 이후 오토파일럿 실행은 시작되지 않습니다.",
     "app_tool_calls_quota_exceeded_body": "이 워크스페이스는 이번 달 앱 호출 {{limit}}회를 모두 사용했습니다. 한도가 {{resetAt}}에 초기화되거나 업그레이드 또는 시트를 추가할 때까지 에이전트는 앱 도구를 실행할 수 없습니다.",
     "app_tool_calls_quota_action": "결제 관리",
@@ -131,7 +135,6 @@
     "reacted_to_comment": "내 댓글에 {{emoji}} 반응을 남겼습니다",
     "commented": "댓글을 남겼습니다",
     "created_with_agent": "에이전트가 생성: {{identifier}}",
-    "failed_with_detail": "실패: {{detail}}",
     "autopilot_quota_blocked": "한도에 도달하여 실행이 차단됨",
     "app_tool_calls_quota_blocked": "이번 달에는 에이전트가 앱 도구를 더 이상 실행할 수 없습니다",
     "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다"

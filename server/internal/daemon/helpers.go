@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -78,6 +79,86 @@ func intFromEnv(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s: invalid integer %q: %w", key, value, err)
 	}
 	return n, nil
+}
+
+func bytesFromEnv(key string, fallback int64) (int64, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	n, err := ParseByteSize(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", key, err)
+	}
+	return n, nil
+}
+
+// ParseByteSize parses a non-negative byte count expressed either as a plain
+// integer ("1048576", "0") or with an optional unit suffix (B, K/KiB/KB,
+// M/MiB/MB, G/GiB/GB, T/TiB/TB; case-insensitive). Binary suffixes (K, KiB, M,
+// MiB, G, GiB, T, TiB) use powers of 1024; decimal suffixes (KB, MB, GB, TB)
+// use powers of 1000.
+func ParseByteSize(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("empty byte size")
+	}
+	idx := 0
+	for idx < len(s) {
+		ch := s[idx]
+		if (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' {
+			idx++
+			continue
+		}
+		break
+	}
+	if idx == 0 {
+		return 0, fmt.Errorf("invalid byte size %q", raw)
+	}
+	numStr := strings.ReplaceAll(s[:idx], "_", "")
+	unit := strings.ToLower(strings.TrimSpace(s[idx:]))
+
+	var mult float64
+	switch unit {
+	case "", "b":
+		mult = 1
+	case "k", "kib":
+		mult = 1024
+	case "kb":
+		mult = 1000
+	case "m", "mib":
+		mult = 1024 * 1024
+	case "mb":
+		mult = 1000 * 1000
+	case "g", "gib":
+		mult = 1024 * 1024 * 1024
+	case "gb":
+		mult = 1000 * 1000 * 1000
+	case "t", "tib":
+		mult = 1024 * 1024 * 1024 * 1024
+	case "tb":
+		mult = 1000 * 1000 * 1000 * 1000
+	default:
+		return 0, fmt.Errorf("invalid byte size unit %q in %q", unit, raw)
+	}
+
+	if !strings.Contains(numStr, ".") && mult == 1 {
+		n, err := strconv.ParseInt(numStr, 10, 64)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("invalid byte size %q", raw)
+		}
+		return n, nil
+	}
+
+	val, err := strconv.ParseFloat(numStr, 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
+		return 0, fmt.Errorf("invalid byte size %q", raw)
+	}
+	scaled := val * mult
+	if scaled > float64(math.MaxInt64) {
+		return 0, fmt.Errorf("byte size %q overflows int64", raw)
+	}
+	return int64(scaled), nil
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {

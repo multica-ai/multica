@@ -45,6 +45,7 @@ type audienceQuerier interface {
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	GetAutopilot(ctx context.Context, id pgtype.UUID) (db.Autopilot, error)
 	ListMembers(ctx context.Context, workspaceID pgtype.UUID) ([]db.Member, error)
+	ListProjects(ctx context.Context, arg db.ListProjectsParams) ([]db.Project, error)
 	projectaccess.TaskQuerier
 }
 
