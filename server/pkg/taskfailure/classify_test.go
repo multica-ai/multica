@@ -771,6 +771,9 @@ func TestClassifyProviderIdentifierContainingTokenIsQuota(t *testing.T) {
 		{"token_limit still context overflow", "token_limit exceeded for the conversation", ReasonAgentContextOverflow},
 		{"token limit still context overflow", "you exceeded the token limit", ReasonAgentContextOverflow},
 		{"explicit overflow beats quota witness", "prompt is too long: 250000 tokens > 200000 maximum (quota also reported)", ReasonAgentContextOverflow},
+		{"explicit overflow beats 403 quota witness prompt too long", "API Error: 403 acmetokenproxy: api key quota exceeded; prompt is too long: 250000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"explicit overflow beats 403 quota witness context length", "API Error: 403 acmetokenproxy: quota exceeded; context length exceeded for model gpt-4", ReasonAgentContextOverflow},
+		{"explicit overflow beats 403 quota witness context window", "API Error: 403 acmetokenproxy: quota exceeded; The model has reached its context window limit.", ReasonAgentContextOverflow},
 		{"TPM wording still capacity", "Token usage exceeds the current model TPM (tokens per minute) limit 1000000", ReasonAgentProviderCapacityOrRateLimit},
 		{"RPM wording still capacity", "Token usage exceeds the RPM (requests per minute) limit 60", ReasonAgentProviderCapacityOrRateLimit},
 		{"403 without quota witness stays auth", "Failed to authenticate. API Error: 403 acmetokenproxy: Access forbidden (HTTP 403)", ReasonAgentProviderAuthOrAccess},
@@ -794,6 +797,15 @@ func TestClassifyProviderIdentifierContainingTokenIsQuota(t *testing.T) {
 	}
 	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "prompt is too long: 250000 tokens > 200000 maximum (quota also reported)"); got != ReasonAgentContextOverflow {
 		t.Errorf("NormalizeDaemonReason relabelled explicit overflow to %q", got)
+	}
+	for _, raw := range []string{
+		"API Error: 403 acmetokenproxy: api key quota exceeded; prompt is too long: 250000 tokens > 200000 maximum",
+		"API Error: 403 acmetokenproxy: quota exceeded; context length exceeded for model gpt-4",
+		"API Error: 403 acmetokenproxy: quota exceeded; The model has reached its context window limit.",
+	} {
+		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentContextOverflow {
+			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want %q", raw, got, ReasonAgentContextOverflow)
+		}
 	}
 }
 

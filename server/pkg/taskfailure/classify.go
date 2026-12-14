@@ -115,9 +115,12 @@ func isQuotaOrBillingWitness(lower string) bool {
 }
 
 // isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
-// old daemons land on the same reason.
+// old daemons land on the same reason. Explicit context-overflow wording still
+// wins over the quota witness, even when the rejection carries HTTP 403.
 func isUsageLimit403(lower string) bool {
-	return httpForbiddenCodeRe.MatchString(lower) && isQuotaOrBillingWitness(lower)
+	return httpForbiddenCodeRe.MatchString(lower) &&
+		isQuotaOrBillingWitness(lower) &&
+		!explicitContextOverflow(lower)
 }
 
 // tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
