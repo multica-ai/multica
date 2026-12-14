@@ -89,6 +89,7 @@ type harness struct {
 	messages                []map[string]any
 	prompt                  string
 	sessionAgent            string
+	sessionEnvironment      string
 	sessionMetadata         map[string]string
 	issue                   map[string]any
 	issueStatus             int
@@ -240,14 +241,16 @@ func setup(t *testing.T) *harness {
 		case r.URL.Path == "/sessions" && r.Method == "POST":
 			h.creates++
 			var input struct {
-				Agent     string            `json:"agent"`
-				Metadata  map[string]string `json:"metadata"`
-				Resources []map[string]any  `json:"resources"`
+				Agent         string            `json:"agent"`
+				EnvironmentID string            `json:"environment_id"`
+				Metadata      map[string]string `json:"metadata"`
+				Resources     []map[string]any  `json:"resources"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Fatal(err)
 			}
 			h.sessionAgent = input.Agent
+			h.sessionEnvironment = input.EnvironmentID
 			h.sessionMetadata = input.Metadata
 			h.sessionResources = input.Resources
 			io.WriteString(w, `{"id":"sess_1","status":"idle"}`)
@@ -340,7 +343,7 @@ func setup(t *testing.T) *harness {
 	}))
 	t.Cleanup(q.Close)
 	var err error
-	h.b, err = New(Config{MulticaURL: m.URL, MulticaToken: "multica-secret", WorkspaceID: workspaceID, QoderURL: q.URL, QoderToken: "qoder-secret", EnvironmentID: "env_1", StateDir: t.TempDir()}, nil)
+	h.b, err = New(Config{MulticaURL: m.URL, MulticaToken: "multica-secret", WorkspaceID: workspaceID, QoderURL: q.URL, QoderToken: "qoder-secret", EnvironmentID: "env_1", AgentEnvironmentsEnabled: true, StateDir: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

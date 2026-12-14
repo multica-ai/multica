@@ -30,6 +30,9 @@ export const NEW_PROJECT_FLAG = "new_project";
 // the daemon, so hiding the switch is not what keeps the setting off.
 export const MINIMAL_RUNTIME_BRIEF_FLAG = "minimal_runtime_brief";
 
+/** Per-agent Qoder environment selection on Qoder Cloud Agents runtimes. */
+export const QODER_AGENT_ENVIRONMENT_FLAG = "qoder_agent_environment";
+
 /**
  * Whether the server supports the new Projects in this workspace. Clients also
  * connect to self-hosted servers that have not been upgraded: up to v0.19.1
