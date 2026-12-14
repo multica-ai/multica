@@ -7,8 +7,9 @@ import {
   onCoalescedRefreshFocusChange,
 } from "../realtime/coalesced-refresh";
 import { issueKeys } from "./queries";
+import { projectKeys } from "../projects/queries";
 import { flushIssueProjectionRefresh, refreshIssueTableQueries } from "./projection-refresh";
-import { onIssueCreated, onIssueMetadataChanged } from "./ws-updaters";
+import { onIssueCreated, onIssueDeleted, onIssueMetadataChanged } from "./ws-updaters";
 import type { Issue, IssueTableQuerySpec, IssueTableRowsResponse } from "../types";
 
 const WS_ID = "ws-1";
@@ -95,6 +96,39 @@ describe("coalesced refresh of issue projections", () => {
       await vi.advanceTimersByTimeAsync(3_000);
     }
     expect(facets.fn).toHaveBeenCalledTimes(3);
+  });
+
+  it("refetches the project counters once for a burst of created issues and leaves members and subscription alone", async () => {
+    const projectId = "project-1";
+    const list = observe(projectKeys.list(WS_ID), { projects: [] }, async () => ({ projects: [] }));
+    const detail = observe(projectKeys.detail(WS_ID, projectId), {}, async () => ({}));
+    const progress = observe(projectKeys.progress(WS_ID, projectId), {}, async () => ({}));
+    const members = observe(projectKeys.members(WS_ID, projectId), [], async () => []);
+    const subscription = observe(projectKeys.subscription(WS_ID, projectId), {}, async () => ({}));
+    // An agent adds nine issues to the project, one every 100 ms. Before
+    // coalescing, each issue refetched every project query.
+    for (let i = 0; i < 9; i++) {
+      onIssueCreated(qc, WS_ID, { ...issue(`new-${i}`), project_id: projectId });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(list.fn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(list.fn).toHaveBeenCalledTimes(1);
+    expect(detail.fn).toHaveBeenCalledTimes(1);
+    expect(progress.fn).toHaveBeenCalledTimes(1);
+    expect(members.fn).not.toHaveBeenCalled();
+    expect(subscription.fn).not.toHaveBeenCalled();
+  });
+
+  it("refetches the project counters once when issues are deleted in a burst", async () => {
+    const list = observe(projectKeys.list(WS_ID), { projects: [] }, async () => ({ projects: [] }));
+    for (let i = 0; i < 5; i++) {
+      onIssueDeleted(qc, WS_ID, `deleted-${i}`);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(list.fn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(list.fn).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes a single remote write one window later", async () => {
