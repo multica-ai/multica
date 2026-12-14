@@ -181,6 +181,12 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		// for the attachment link. Quoted and recent context still go in front.
 		own = leadWithPlaceholder(media.Placeholder, cleaned)
 		agentText = own
+		// A file without a caption is still the sender's own message. Left
+		// empty, Router would fall back to the enriched text and name the Chat
+		// after the quote ahead of the file instead of the file itself.
+		if commandText == "" {
+			commandText = own
+		}
 	}
 	// Forwarded text is content the sender selected, not typed. CommandText
 	// leads with a label so a command inside it is never run as theirs.

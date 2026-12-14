@@ -34,7 +34,9 @@ var (
 	recentContextBlock = regexp.MustCompile(`(?s)<recent_context[^>]*>.*?</recent_context>`)
 	selectedBlocks     = []*regexp.Regexp{
 		regexp.MustCompile(`(?s)<quoted_part>\n?(.*?)\n?</quoted_part>`),
-		regexp.MustCompile(`(?s)<quoted_message[^>]*>\n?(.*?)\n?</quoted_message>`),
+		// Attribute values are Go-quoted by every renderer, so a sender
+		// named "Dev > Ops" does not end the tag early.
+		regexp.MustCompile(`(?s)<quoted_message(?:\s+[a-z_]+="(?:[^"\\]|\\.)*")*>\n?(.*?)\n?</quoted_message>`),
 	}
 )
 

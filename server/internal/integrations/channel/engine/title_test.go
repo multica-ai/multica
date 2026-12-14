@@ -70,6 +70,8 @@ func TestChatTitleSourceNamesABareReplyAfterWhatWasSelected(t *testing.T) {
 		{"passage alone", "<quoted_part>\nThen do B.\n</quoted_part>", "Then do B."},
 		{"recent history ahead of the quote", "<recent_context count=\"1\">\n[Bob]: <quoted_part>x</quoted_part>\n</recent_context>\n\n" + quoted, "First do A. Then do B."},
 		{"recent history alone", "<recent_context count=\"1\">\n[Bob]: hi\n</recent_context>", "<recent_context count=\"1\">\n[Bob]: hi\n</recent_context>"},
+		{"sender name with a >", "<quoted_message message_id=\"7:3\" sender=\"Dev > Ops\" type=\"text\">\nShip it\n</quoted_message>", "Ship it"},
+		{"sender name with an escaped quote", "<quoted_message sender=\"say \\\"hi\\\" >\" type=\"text\">\nShip it\n</quoted_message>", "Ship it"},
 		{"plain body", "just text", "just text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
