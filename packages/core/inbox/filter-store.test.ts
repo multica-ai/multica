@@ -64,7 +64,7 @@ const ITEMS = [
 ];
 
 beforeEach(() => {
-  useInboxFilterStore.setState({ filtersByWorkspace: {} });
+  useInboxFilterStore.setState({ filtersByWorkspace: {}, sortByPriorityByWorkspace: {} });
 });
 
 describe("filterInboxItems", () => {
@@ -113,6 +113,49 @@ describe("filterInboxItems", () => {
       priorities: [],
     });
     expect(inboxFiltersForPrioritySupport(filters, "supported")).toBe(filters);
+  });
+});
+
+describe("priority sort", () => {
+  it("orders by priority, newest first within a priority, no-priority last", () => {
+    const rows = [
+      item("low-old", "todo", "low", { issue_id: "issue-low", created_at: "2026-08-20T00:00:00Z" }),
+      item("none-new", "todo", "none", { issue_id: "issue-none", created_at: "2026-08-24T00:00:00Z" }),
+      item("high-old", "todo", "high", { issue_id: "issue-high-old", created_at: "2026-08-21T00:00:00Z" }),
+      item("urgent", "todo", "urgent", { issue_id: "issue-urgent" }),
+      item("high-new", "todo", "high", { issue_id: "issue-high-new", created_at: "2026-08-23T00:00:00Z" }),
+      item("no-issue", null, null),
+    ];
+
+    expect(ids(filterInboxItems(rows, EMPTY_INBOX_FILTERS, { sortByPriority: true }))).toEqual([
+      "urgent",
+      "high-new",
+      "high-old",
+      "low-old",
+      // No priority: the explicit "none" and the row without an issue tie and
+      // keep the newest-first order among themselves.
+      "none-new",
+      "no-issue",
+    ]);
+  });
+
+  it("keeps newest-first when the sort is off", () => {
+    const older = item("older", "todo", "low", { issue_id: "issue-1", created_at: "2026-08-20T00:00:00Z" });
+    const newer = item("newer", "todo", "urgent", { issue_id: "issue-2" });
+
+    expect(ids(filterInboxItems([older, newer], EMPTY_INBOX_FILTERS))).toEqual(["newer", "older"]);
+  });
+
+  it("toggles the per-workspace preference", () => {
+    const store = useInboxFilterStore.getState();
+    expect(store.sortByPriorityByWorkspace["ws-1"]).toBeUndefined();
+
+    store.toggleSortByPriority("ws-1");
+    expect(useInboxFilterStore.getState().sortByPriorityByWorkspace["ws-1"]).toBe(true);
+    expect(useInboxFilterStore.getState().sortByPriorityByWorkspace["ws-2"]).toBeUndefined();
+
+    store.toggleSortByPriority("ws-1");
+    expect(useInboxFilterStore.getState().sortByPriorityByWorkspace["ws-1"]).toBe(false);
   });
 });
 

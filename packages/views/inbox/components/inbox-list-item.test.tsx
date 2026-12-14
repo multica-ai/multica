@@ -213,6 +213,32 @@ describe("InboxListItem issue activity", () => {
   });
 });
 
+describe("InboxListItem priority", () => {
+  const priorityIcon = (container: HTMLElement) =>
+    container.querySelector('[data-mc="priority-icon"]');
+
+  it("shows the priority immediately left of the status icon", () => {
+    const { container } = renderRow({
+      item: item({ issue_status: "todo", issue_priority: "high" }),
+      view: "inbox",
+    });
+
+    const priority = priorityIcon(container);
+    const status = screen.getByTestId("status-icon");
+    expect(priority).not.toBeNull();
+    expect(
+      priority!.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("omits the glyph for no priority and for a row without the projection", () => {
+    expect(
+      priorityIcon(renderRow({ item: item({ issue_priority: "none" }), view: "inbox" }).container),
+    ).toBeNull();
+    expect(priorityIcon(renderRow({ item: item(), view: "inbox" }).container)).toBeNull();
+  });
+});
+
 describe("InboxListItem keyboard semantics", () => {
   it("is a role=button host, so its own controls stay reachable", () => {
     // Interactive descendants of a real <button> are invalid HTML and are not

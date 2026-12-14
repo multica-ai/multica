@@ -45,6 +45,7 @@ import {
   inboxPriorityFilterSupport,
   useInboxFilters,
   useInboxFilterStore,
+  useInboxPrioritySort,
   type InboxAgentFilter,
 } from "@multica/core/inbox/filter-store";
 
@@ -184,6 +185,7 @@ export function InboxPage() {
   // Which list a notification row belongs to; the Snoozed tab has none.
   const view: InboxView = isArchivedView ? "archived" : "inbox";
   const filters = useInboxFilters(wsId);
+  const sortByPriority = useInboxPrioritySort(wsId);
   const clearFilters = useInboxFilterStore((state) => state.clearFilters);
   const inboxQuery = useQuery({
     ...inboxListOptions(wsId), enabled: !isArchivedView,
@@ -239,8 +241,13 @@ export function InboxPage() {
       : null;
   const pinnedKey = pinnedUnreadKey ?? pinnedAgentKey;
   const filterContext = useMemo(
-    () => ({ activeIssueIds: agentFilterIssueIds, pinnedUnreadKey, pinnedAgentKey }),
-    [agentFilterIssueIds, pinnedUnreadKey, pinnedAgentKey],
+    () => ({
+      activeIssueIds: agentFilterIssueIds,
+      pinnedUnreadKey,
+      pinnedAgentKey,
+      sortByPriority: tab === "inbox" && sortByPriority,
+    }),
+    [agentFilterIssueIds, pinnedUnreadKey, pinnedAgentKey, tab, sortByPriority],
   );
   const filterRows = isArchivedView ? archivedItems : activeRows;
   const filteredItems = useMemo(

@@ -19,6 +19,7 @@
     "empty": "フィルターに一致する通知はありません",
     "section_notification": "通知",
     "section_issue": "タスク",
+    "sort_by_priority": "優先度で並び替え",
     "type": "通知の種類",
     "received": "受信日時",
     "type_mention": "メンション",

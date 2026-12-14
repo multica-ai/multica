@@ -5,6 +5,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { StatusIcon } from "../../issues/components/status-icon";
+import { PriorityIcon } from "../../issues/components/priority-icon";
 import {
   IssueAgentActivityIndicator,
 } from "../../issues/components/issue-agent-activity-indicator";
@@ -21,6 +22,7 @@ import {
 } from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
+import { priorityLabel } from "../../issues/utils/priority-label";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { useT } from "../../i18n";
@@ -60,6 +62,7 @@ export function InboxListItem({
   onAction: () => void;
 }) {
   const { t } = useT("inbox");
+  const { t: tIssues } = useT("issues");
   const reduceMotion = useReducedMotion();
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
@@ -211,6 +214,17 @@ export function InboxListItem({
                 issueId={item.issue_id}
                 hoverCard={false}
               />
+            )}
+            {/* Immediately left of the status icon, like the issue rows: only
+                a priority that is set earns a glyph; "none" is a dash that
+                says nothing. */}
+            {item.issue_priority && item.issue_priority !== "none" && (
+              <span
+                title={priorityLabel(item.issue_priority, tIssues)}
+                className="flex shrink-0 items-center"
+              >
+                <PriorityIcon priority={item.issue_priority} className="h-3.5 w-3.5" />
+              </span>
             )}
             {/* On the detail line rather than the title's, so the title keeps
                 the whole first line to itself. */}

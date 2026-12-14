@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
-import { Filter, RotateCcw, Search } from "@multica/ui/icons";
+import { ArrowUpDown, Filter, RotateCcw, Search } from "@multica/ui/icons";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
 import { DUE_DATE_FILTERS, FILTER_NONE_VALUE } from "@multica/core/issues/stores/filter-tree";
 import {
@@ -20,6 +20,7 @@ import {
   type InboxListDimension,
   useInboxFilters,
   useInboxFilterStore,
+  useInboxPrioritySort,
 } from "@multica/core/inbox/filter-store";
 import { useQuery } from "@tanstack/react-query";
 import { archivedInboxFacetsOptions } from "@multica/core/inbox/queries";
@@ -162,6 +163,8 @@ export function InboxFilterMenu({
   const filters = useInboxFilters(wsId);
   // Actions are stable; handlers read them without subscribing to the store.
   const store = useInboxFilterStore.getState();
+  const sortByPriority = useInboxPrioritySort(wsId);
+  const toggleSortByPriority = useInboxFilterStore((state) => state.toggleSortByPriority);
   const clearPriorityFilters = useInboxFilterStore((state) => state.clearPriorityFilters);
   const clearIssueFieldFilters = useInboxFilterStore((state) => state.clearIssueFieldFilters);
   const [ownOpen, setOwnOpen] = useState(false);
@@ -611,6 +614,22 @@ export function InboxFilterMenu({
       )}
       {group(t(($) => $.filters.section_notification), NOTIFICATION_KEYS)}
       {group(t(($) => $.filters.section_issue), ISSUE_KEYS)}
+      {!archived && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuCheckboxItem
+              checked={sortByPriority}
+              onCheckedChange={() => toggleSortByPriority(wsId)}
+              className={FILTER_ITEM_CLASS}
+            >
+              <HoverCheck checked={sortByPriority} />
+              <ArrowUpDown className="size-3.5 text-muted-foreground" />
+              <span className="truncate">{t(($) => $.filters.sort_by_priority)}</span>
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuGroup>
+        </>
+      )}
       {activeCount > 0 && (
         <>
           <DropdownMenuSeparator />

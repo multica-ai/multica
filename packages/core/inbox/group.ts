@@ -1,9 +1,14 @@
 import type { InboxItem } from "../types";
+import { PRIORITY_ORDER } from "../issues/config";
 import { inboxRowTime } from "./snooze";
 
 function byNewest(a: InboxItem, b: InboxItem): number {
   return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
 }
+
+const PRIORITY_RANK: ReadonlyMap<string, number> = new Map(
+  PRIORITY_ORDER.map((priority, index) => [priority, index]),
+);
 
 /** Notifications grouped by issue (`issue_id ?? id`), each group newest first. */
 export function groupInboxRows(items: readonly InboxItem[]): InboxItem[][] {
@@ -81,4 +86,19 @@ export function groupInboxItemsByIssue(
 export function sortInboxNewestFirst(items: InboxItem[]): InboxItem[] {
   const now = Date.now();
   return items.sort((a, b) => inboxRowTime(b, now) - inboxRowTime(a, now));
+}
+
+/**
+ * Highest priority first, newest first within the same priority. Rows without
+ * a priority — `none`, a notification without an issue, or an older backend
+ * that omits `issue_priority` — sort last.
+ */
+export function sortInboxByPriority(items: InboxItem[]): InboxItem[] {
+  const now = Date.now();
+  return items.sort((a, b) => {
+    const rankA = PRIORITY_RANK.get(a.issue_priority ?? "none") ?? PRIORITY_ORDER.length;
+    const rankB = PRIORITY_RANK.get(b.issue_priority ?? "none") ?? PRIORITY_ORDER.length;
+    if (rankA !== rankB) return rankA - rankB;
+    return inboxRowTime(b, now) - inboxRowTime(a, now);
+  });
 }

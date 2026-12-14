@@ -11,6 +11,7 @@ import {
   inboxIssueFieldsSupport,
   inboxPriorityFilterSupport,
   useInboxFilters,
+  useInboxPrioritySort,
 } from "@multica/core/inbox/filter-store";
 import type { AgentTask, InboxItem } from "@multica/core/types";
 import { deriveIssueSurfaceActivity } from "../../issues/surface/activity";
@@ -58,6 +59,7 @@ export function useFilteredInboxRows(wsId: string, openKey: string | null, enabl
   const query = useQuery({ ...inboxListOptions(wsId), enabled: enabled && !!wsId });
   const raw = query.data ?? EMPTY_INBOX;
   const stored = useInboxFilters(wsId);
+  const sortByPriority = useInboxPrioritySort(wsId);
   // Every notification, not one per issue: the notification filters match any
   // notification of an issue.
   const notifications = useMemo(() => raw.filter((item) => !item.archived), [raw]);
@@ -81,8 +83,9 @@ export function useFilteredInboxRows(wsId: string, openKey: string | null, enabl
         activeIssueIds: agentIssueIds,
         pinnedUnreadKey: openKey,
         pinnedAgentKey: openKey,
+        sortByPriority,
       }),
-    [notifications, filters, agentIssueIds, openKey],
+    [notifications, filters, agentIssueIds, openKey, sortByPriority],
   );
   const { rows, kept } = useKeptOpenInboxRow(
     wsId,
