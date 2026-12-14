@@ -11,7 +11,8 @@ vi.mock("@multica/core/modals", () => ({
   useModalStore: { getState: () => ({ open: modalOpen }) },
 }));
 
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: { getAttachment: getAttachment, getIssue: getIssue },
 }));
 
@@ -21,6 +22,8 @@ vi.mock("../../i18n", () => ({
   }),
 }));
 
+import { ApiError } from "@multica/core/api";
+import { setCurrentWorkspace } from "@multica/core/platform";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 
@@ -161,6 +164,7 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
     getAttachment.mockReset();
     getIssue.mockReset();
     getIssue.mockResolvedValue({ id: "parent-1", identifier: "DEV-3" });
+    setCurrentWorkspace("acme", "workspace-1");
   });
 
   it("refills project, parent, squad, priority and due date on Submit again", async () => {
@@ -211,14 +215,52 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
     });
   });
 
-  it("still recovers the parent link when the parent issue can no longer be read", async () => {
-    getIssue.mockRejectedValue(new Error("not found"));
+  // The server rejects a create under a parent that is gone or not visible,
+  // and neither dialog would show that parent, so the user could not submit.
+  it.each([404, 403])("drops a parent issue the server answers %i for", async (status) => {
+    getIssue.mockRejectedValue(new ApiError("parent issue not found", status, ""));
     openQuickCreateFullForm(item({ details: fullDetails }));
+
+    await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
+    const data = modalOpen.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(data).not.toHaveProperty("parent_issue_id");
+    expect(data).not.toHaveProperty("parent_issue_identifier");
+    expect(data.project_id).toBe("project-1");
+  });
+
+  it("keeps the parent link when the parent lookup fails for another reason", async () => {
+    getIssue.mockRejectedValue(new Error("network down"));
+    render(<QuickCreateResubmitButton item={item({ details: fullDetails })} />);
+    fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
 
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
     const data = modalOpen.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(data.parent_issue_id).toBe("parent-1");
     expect(data).not.toHaveProperty("parent_issue_identifier");
+  });
+
+  it("opens only the latest click when an earlier lookup resolves after it", async () => {
+    let resolveFirst: (v: unknown) => void = () => {};
+    getIssue.mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)));
+    openQuickCreateFullForm(item({ details: fullDetails }));
+    openQuickCreateFullForm(item({ details: { ...fullDetails, priority: "low" } }));
+
+    await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
+    resolveFirst({ id: "parent-1", identifier: "DEV-3" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(modalOpen).toHaveBeenCalledTimes(1);
+    expect(modalOpen.mock.calls[0]?.[1]).toMatchObject({ priority: "low" });
+  });
+
+  it("does not open the dialog once the user has switched workspace", async () => {
+    let resolveParent: (v: unknown) => void = () => {};
+    getIssue.mockReturnValueOnce(new Promise((resolve) => (resolveParent = resolve)));
+    openQuickCreateFullForm(item({ details: fullDetails }));
+
+    setCurrentWorkspace("other", "workspace-2");
+    resolveParent({ id: "parent-1", identifier: "DEV-3" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(modalOpen).not.toHaveBeenCalled();
   });
 
   it("loads the original attachments into the recovered dialog", async () => {
