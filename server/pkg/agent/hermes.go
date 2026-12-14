@@ -613,6 +613,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		onUsage: opts.OnUsage,
 	}
 	supplements.client = c
+	if opts.RequireToolSafety {
+		c.toolSafety = &acpToolSafety{}
+	}
+
+	publishResult := func(result Result) {
+		result.ToolSafety = c.toolSafety.snapshot()
+		resCh <- result
+	}
 
 	// Start reading stdout in background.
 	readerDone := make(chan struct{})
@@ -706,7 +714,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		if err != nil {
 			finalStatus = "failed"
 			finalError = fmt.Sprintf("hermes initialize failed: %v", err)
-			resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
+			publishResult(Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()})
 			return
 		}
 
@@ -745,7 +753,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				// same dead session on every later turn (GH #8116).
 				finalStatus, finalError, resumeRejected = classifyACPResumeFailure(
 					runCtx, "hermes", "session/resume", err, timeout, b.cfg.Logger)
-				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
+				publishResult(Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected})
 				return
 			}
 			sessionResult = result
@@ -766,7 +774,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if err != nil {
 				finalStatus = "failed"
 				finalError = fmt.Sprintf("hermes session/new failed: %v", err)
-				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
+				publishResult(Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()})
 				return
 			}
 			sessionResult = result
@@ -774,7 +782,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if sessionID == "" {
 				finalStatus = "failed"
 				finalError = "hermes session/new returned no session ID"
-				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
+				publishResult(Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()})
 				return
 			}
 			sessionCurrentModel = extractACPCurrentModelID(result)
@@ -850,13 +858,13 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					sessionID = ""
 					resumeRejected = true
 				}
-				resCh <- Result{
+				publishResult(Result{
 					Status:         finalStatus,
 					Error:          finalError,
 					DurationMs:     time.Since(startTime).Milliseconds(),
 					SessionID:      sessionID,
 					ResumeRejected: resumeRejected,
-				}
+				})
 				return
 			}
 			b.cfg.Logger.Info("hermes session model set", "model", opts.Model)
@@ -1092,7 +1100,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			usageMap = map[string]TokenUsage{model: u}
 		}
 
-		resCh <- Result{
+		publishResult(Result{
 			Status:         finalStatus,
 			Output:         finalOutput,
 			Error:          finalError,
@@ -1100,7 +1108,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			SessionID:      sessionID,
 			ResumeRejected: resumeRejected,
 			Usage:          usageMap,
-		}
+		})
 	}()
 
 	session := &Session{Messages: msgCh, Result: resCh}
@@ -1193,7 +1201,96 @@ type hermesPromptResult struct {
 	modelID string
 }
 
+// ACP tool lifecycle evidence is recorded before best-effort transcript
+// delivery. No command, rendered output, or receipt content participates.
+type acpToolSafety struct {
+	mu     sync.Mutex
+	active map[string]bool
+	calls  int32
+	unsafe bool
+}
+
+func (s *acpToolSafety) observe(updateType string, data json.RawMessage) {
+	if s == nil || (updateType != "tool_call" && updateType != "tool_call_update") {
+		return
+	}
+	var frame struct {
+		CallID string          `json:"toolCallId"`
+		Status json.RawMessage `json:"status"`
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := json.Unmarshal(data, &frame); err != nil {
+		s.unsafe = true
+		s.calls++
+		return
+	}
+	if s.active == nil {
+		s.active = map[string]bool{}
+	}
+	if _, seen := s.active[frame.CallID]; !seen {
+		s.calls++
+		s.active[frame.CallID] = true
+	}
+	if frame.CallID == "" {
+		s.unsafe = true
+	}
+	if updateType == "tool_call" {
+		s.active[frame.CallID] = true
+	}
+	// Omitted status is a legitimate content/input-only partial update. A
+	// tool without a subsequent explicit completion remains active at end_turn.
+	if len(frame.Status) == 0 {
+		return
+	}
+	var status string
+	if json.Unmarshal(frame.Status, &status) != nil {
+		s.unsafe = true
+		return
+	}
+	switch status {
+	case "pending", "in_progress":
+		s.active[frame.CallID] = true
+	case "completed":
+		s.active[frame.CallID] = false
+	default:
+		s.unsafe = true
+		s.active[frame.CallID] = false
+	}
+}
+
+func (s *acpToolSafety) finishTurn() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, active := range s.active {
+		if active {
+			s.unsafe = true
+			return
+		}
+	}
+}
+
+func (s *acpToolSafety) snapshot() *ToolSafety {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	report := &ToolSafety{ToolCalls: s.calls, Unsafe: s.unsafe}
+	for _, active := range s.active {
+		if active {
+			report.Unsafe = true
+			break
+		}
+	}
+	return report
+}
+
 type hermesClient struct {
+	toolSafety   *acpToolSafety // set only by the Hermes producer; other ACP dialects retain legacy behavior
 	cfg          Config
 	stdin        interface{ Write([]byte) (int, error) }
 	writeMu      sync.Mutex // serialises stdin.Write calls across goroutines
@@ -1911,6 +2008,9 @@ func (c *hermesClient) extractPromptResult(data json.RawMessage) {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return
 	}
+	if resp.StopReason != "" {
+		c.toolSafety.finishTurn()
+	}
 
 	pr := hermesPromptResult{
 		stopReason: resp.StopReason,
@@ -1994,6 +2094,7 @@ func (c *hermesClient) handleNotification(raw map[string]json.RawMessage) {
 	if c.onActivity != nil {
 		c.onActivity()
 	}
+	c.toolSafety.observe(updateType, updateData)
 
 	switch updateType {
 	case "agent_message_chunk":

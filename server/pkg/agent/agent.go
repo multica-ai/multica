@@ -25,6 +25,8 @@ type Backend interface {
 
 // ExecOptions configures a single execution.
 type ExecOptions struct {
+	// RequireToolSafety requests authoritative Hermes tool lifecycle evidence.
+	RequireToolSafety bool
 	// SkillInvocation is set only for validated member-authored skill selections.
 	SkillInvocation *SkillInvocation
 	// EnableTaskSupplement installs provider hooks only for runs whose daemon/server
@@ -326,9 +328,13 @@ const CostUSDTicksPerUSD = 10_000_000_000
 
 // Result is the final outcome after an agent session completes.
 type Result struct {
-	Status     string // "completed", "failed", "aborted", "timeout", "cancelled"
-	Output     string // final user-facing output selected by the backend
-	Error      string // error message if failed
+	// ToolSafety is producer-owned execution evidence, independent of lossy
+	// transcript delivery. Nil means the backend supplied no authoritative
+	// report. It is internal settlement metadata, never an API payload.
+	ToolSafety *ToolSafety `json:"-"`
+	Status     string      // "completed", "failed", "aborted", "timeout", "cancelled"
+	Output     string      // final user-facing output selected by the backend
+	Error      string      // error message if failed
 	DurationMs int64
 	SessionID  string
 	Usage      map[string]TokenUsage // keyed by model name
@@ -381,6 +387,13 @@ type Result struct {
 	// its model catalog, and that the process tree was reaped afterwards.
 	// Like codexInitializeRetrySafe it is not part of the public contract.
 	codexStartupRefreshRetrySafe bool
+}
+
+// ToolSafety reports distinct tool-call identities observed in the current
+// turn and a sticky veto for failed, unsupported or unresolved tool lifecycles.
+type ToolSafety struct {
+	ToolCalls int32
+	Unsafe    bool
 }
 
 // Config configures a Backend instance.
