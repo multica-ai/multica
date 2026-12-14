@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 )
 
 var (
@@ -52,9 +55,24 @@ type fakePoller struct {
 	// crashAt cancels the loop on that call, before answering it.
 	crashAt int
 	stop    context.CancelFunc
+	// ledger outlives each loop, the way the production one in the database
+	// does.
+	ledger *memoryAlbumLedger
+	// notices records the sendMessage calls.
+	notices []sendMessageParams
 }
 
 func (f *fakePoller) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+		var p sendMessageParams
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		f.mu.Lock()
+		f.notices = append(f.notices, p)
+		f.mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":900,"chat":{"id":-42,"type":"supergroup"}}}`))
+		return
+	}
 	var p getUpdatesParams
 	_ = json.NewDecoder(r.Body).Decode(&p)
 	f.mu.Lock()
@@ -82,7 +100,6 @@ func (f *fakePoller) serve(w http.ResponseWriter, r *http.Request) {
 		f.stop()
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true,"result":` + string(result) + `}`))
 }
 
@@ -105,6 +122,9 @@ func (f *fakePoller) connect(t *testing.T, stopIn int) []channel.InboundMessage 
 	defer cancel()
 	f.mu.Lock()
 	f.stop, f.offsets = cancel, nil
+	if f.ledger == nil {
+		f.ledger = newMemoryAlbumLedger()
+	}
 	f.mu.Unlock()
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	defer srv.Close()
@@ -121,6 +141,7 @@ func (f *fakePoller) connect(t *testing.T, stopIn int) []channel.InboundMessage 
 		},
 		logger: testLogger(),
 		recent: newRecentContextBuffer(DefaultRecentContextSize),
+		albums: f.ledger,
 	}
 	if err := c.Connect(ctx); err != nil {
 		t.Fatalf("Connect: %v", err)
@@ -319,35 +340,114 @@ func TestAlbumSurvivesARestartWhileCollecting(t *testing.T) {
 	}
 }
 
-// A crash after an album was handed on but before it was confirmed hands it
-// on again under the same message id, which the engine's dedup absorbs.
-func TestAlbumReplayKeepsItsMessageID(t *testing.T) {
+// A crash after an album was handed on but before it was confirmed replays
+// it, and the ledger keeps it from reaching the engine twice.
+func TestAlbumReplayHandsNothingOnTwice(t *testing.T) {
 	t.Parallel()
-	album := []Update{albumPhoto(1, ada, albumGroup, "a", ""), albumPhoto(2, ada, albumGroup, "a", "@my_bot /issue broken page")}
+	album := []Update{albumPhoto(1, ada, albumGroup, "a", ""), albumPhoto(2, ada, albumGroup, "a", "@my_bot compare")}
 	f := &fakePoller{batches: batches(album)}
-	first := f.connect(t, 1)
-	if len(first) != 1 {
+	if first := f.connect(t, 1); len(first) != 1 {
 		t.Fatalf("first run handled %+v", first)
 	}
 	if got := f.maxOffset(); got > 1 {
 		t.Fatalf("confirmed up to %d before the crash", got)
 	}
-	again := f.connect(t, 0)
-	if len(again) != 1 || again[0].MessageID != first[0].MessageID || again[0].Text != first[0].Text {
-		t.Fatalf("replay = %+v, want %+v", again, first)
+	if again := f.connect(t, 0); len(again) != 0 {
+		t.Fatalf("replay handed on %+v", again)
 	}
 }
 
-func TestAlbumBufferForgetsOldAlbums(t *testing.T) {
-	b := newAlbumBuffer()
-	for i := range maxRecentAlbums + 1 {
-		b.handOff(albumKey{chatID: -42, groupID: strconv.Itoa(i)}, true)
+// A replay that brings an item the first hand-off did not have passes on
+// that item alone, following the album.
+func TestAlbumReplayPassesOnOnlyTheNewItem(t *testing.T) {
+	t.Parallel()
+	f := &fakePoller{batches: batches([]Update{albumPhoto(1, ada, albumGroup, "a", "@my_bot compare"), albumPhoto(2, ada, albumGroup, "a", "")})}
+	if first := f.connect(t, 1); len(first) != 1 || strings.Join(fileIDs(t, first[0]), ",") != "p1,p2" {
+		t.Fatalf("first run handled %+v", first)
 	}
-	if len(b.handedOn) != maxRecentAlbums || b.addressedBefore(albumKey{chatID: -42, groupID: "0"}) {
-		t.Fatalf("remembered %d albums, oldest kept = %v", len(b.handedOn), b.addressedBefore(albumKey{chatID: -42, groupID: "0"}))
+	f.batches = batches([]Update{albumPhoto(3, ada, albumGroup, "a", "")})
+	again := f.connect(t, 0)
+	if len(again) != 1 || strings.Join(fileIDs(t, again[0]), ",") != "p3" || again[0].MessageID != "-42:3" || !again[0].AddressedToBot {
+		t.Fatalf("replay = %+v, want the new photo alone, addressed", again)
 	}
-	b.handOff(albumKey{chatID: -42, groupID: "1"}, false)
-	if !b.addressedBefore(albumKey{chatID: -42, groupID: "1"}) {
-		t.Fatal("an addressed album lost its addressing")
+}
+
+// Album A is handed on while album B, older than A's last item, is still
+// collecting, so the crash leaves A's last item unconfirmed. The replay must
+// not hand it on again under a new message id.
+func TestAlbumReplayAcrossTheConfirmedOffset(t *testing.T) {
+	t.Parallel()
+	next := Update{UpdateID: 4, Message: &Message{MessageID: 4, From: ada, Chat: albumPrivate, Text: "next"}}
+	f := &fakePoller{crashAt: 3, batches: batches([]Update{
+		albumPhoto(1, ada, albumPrivate, "a", "compare"),
+		albumPhoto(2, bob, albumGroup, "b", "@my_bot hello"),
+		albumPhoto(3, ada, albumPrivate, "a", ""),
+		next,
+	})}
+	first := f.connect(t, 0)
+	if len(first) != 2 || strings.Join(fileIDs(t, first[0]), ",") != "p1,p3" {
+		t.Fatalf("first run handled %+v, want album a and the text", first)
+	}
+	for _, m := range f.connect(t, 0) {
+		if strings.Contains(strings.Join(fileIDs(t, m), ","), "p1") || strings.Contains(strings.Join(fileIDs(t, m), ","), "p3") {
+			t.Errorf("album a handed on again as %s with %v", m.MessageID, fileIDs(t, m))
+		}
+	}
+}
+
+// Another member's message waits behind the album it followed, so their /new
+// cannot pull the album into a new chat.
+func TestMessagesWaitBehindAnAlbumInTheirChat(t *testing.T) {
+	t.Parallel()
+	f := &fakePoller{batches: batches([]Update{
+		albumPhoto(1, ada, albumGroup, "a", "@my_bot compare"), albumPhoto(2, ada, albumGroup, "a", ""),
+		groupText(3, bob, "@my_bot /new next"),
+	})}
+	handled := f.connect(t, 0)
+	if len(handled) != 2 || handled[0].MessageID != "-42:1" || handled[1].MessageID != "-42:3" || strings.Contains(handled[0].Text, "next") {
+		t.Fatalf("handled = %+v, want the album and then the /new", handled)
+	}
+}
+
+// A file that arrives after its album created an issue cannot join the issue,
+// so it gets a notice instead of starting a chat.
+func TestLateItemOfAnIssueAlbumGetsANotice(t *testing.T) {
+	t.Parallel()
+	f := &fakePoller{batches: []pollBatch{
+		{updates: []Update{albumPhoto(1, ada, albumGroup, "a", "/issue@my_bot broken page")}},
+		{minOffset: 2, updates: []Update{albumPhoto(2, ada, albumGroup, "a", "")}},
+	}}
+	handled := f.connect(t, 0)
+	if len(handled) != 1 || handled[0].MessageID != "-42:1" {
+		t.Fatalf("handled = %+v, want the issue command alone", handled)
+	}
+	if len(f.notices) != 1 || f.notices[0].Text != msgFileAfterIssue || f.notices[0].ReplyParameters.MessageID != 2 {
+		t.Fatalf("notices = %+v", f.notices)
+	}
+}
+
+// The caption and the reply can sit on different items: the command comes
+// from the caption, the addressing and quote from the reply.
+func TestAlbumTakesItsCommandAndReplyFromDifferentItems(t *testing.T) {
+	a := albumPhoto(1, ada, albumGroup, "a", "")
+	a.Message.ReplyToMessage = &Message{MessageID: 77, From: &User{ID: 999, IsBot: true}, Chat: albumGroup, Text: "hi"}
+	b := albumPhoto(2, ada, albumGroup, "a", "/issue@my_bot broken page")
+	msg, ok := inboundFromUpdates([]Update{a, b}, 999, "my_bot", nil, false)
+	if !ok || !msg.AddressedToBot || msg.ReplyTo == nil || msg.ReplyTo.MessageID != "-42:77" {
+		t.Fatalf("msg = %+v", msg)
+	}
+	if _, isIssue := engine.ParseIssueCommand(msg.CommandText); !isIssue || msg.MessageID != "-42:2" {
+		t.Fatalf("command = %q message = %s", msg.CommandText, msg.MessageID)
+	}
+}
+
+func TestMemoryAlbumLedgerIsBounded(t *testing.T) {
+	l := newMemoryAlbumLedger()
+	for i := range maxMemoryLedgerKeys + 1 {
+		_ = l.Record(t.Context(), pgtype.UUID{}, []string{strconv.Itoa(i)})
+	}
+	handed, _ := l.Handed(t.Context(), pgtype.UUID{}, []string{"0", "1"})
+	if len(l.keys) != maxMemoryLedgerKeys || handed["0"] || !handed["1"] {
+		t.Fatalf("kept %d keys, handed = %v", len(l.keys), handed)
 	}
 }

@@ -656,9 +656,9 @@ func TestMediaResolverKeepsTheFilesThatFetchedAndNotifiesOnce(t *testing.T) {
 	}
 }
 
-// Fetching stops short of the Router's media deadline, so a slow last file
-// does not cost the ones already stored: the Router keeps refs only when the
-// resolver returns in time.
+// A message with several files stops fetching short of the Router's media
+// deadline, so a slow last file does not cost the ones already stored: the
+// Router keeps refs only when the resolver returns in time.
 func TestMediaResolverStopsBeforeTheDeadlineAndKeepsWhatFetched(t *testing.T) {
 	bot := &fakeBotFiles{files: map[string]fakeBotFile{
 		"fast": {path: "photos/fast.jpg", data: []byte("x")},
@@ -677,7 +677,7 @@ func TestMediaResolverStopsBeforeTheDeadlineAndKeepsWhatFetched(t *testing.T) {
 		inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]", PlaceholderIndex: 0},
 		inboundMedia{Kind: channel.MsgTypeImage, FileID: "slow", Placeholder: "[Image]", PlaceholderIndex: 1},
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), mediaStopEarly+300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 
 	got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg)
@@ -1367,5 +1367,20 @@ func TestReview8545PostgresSupersededAttemptDoesNotSendFiles(t *testing.T) {
 	}
 	if bot.messages[1] != "retry complete answer" {
 		t.Fatalf("retry's answer not delivered: %q methods=%v", bot.messages[1], bot.methods)
+	}
+}
+
+// One file keeps the whole budget, however little is left: stopping early
+// would keep nothing.
+func TestMediaResolverGivesASingleFileTheWholeBudget(t *testing.T) {
+	bot := &fakeBotFiles{files: map[string]fakeBotFile{"fast": {path: "photos/fast.jpg", data: []byte("x")}}}
+	srv := httptest.NewServer(http.HandlerFunc(bot.serve))
+	defer srv.Close()
+	r := NewMediaResolver(nil, newFakeObjectStore(nil), &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger())
+	inst, chatMessageID, msg := mediaResolverFixture(t, inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]"})
+	ctx, cancel := context.WithTimeout(context.Background(), mediaStopEarly-time.Second)
+	defer cancel()
+	if got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg); len(got.MediaRefs) != 1 || len(bot.notices) != 0 {
+		t.Fatalf("refs = %+v notices = %+v", got.MediaRefs, bot.notices)
 	}
 }

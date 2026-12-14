@@ -38,7 +38,10 @@ const (
 	// msgSomeMediaUnavailable is the same notice for a message with several
 	// files, an album or a reply quoting a file: how many of how many failed.
 	msgSomeMediaUnavailable = "⚠️ I couldn't fetch %d of the %d files from Telegram, so the agent won't see those. Bots can only download files up to 20 MB."
-	msgBindingGroupHint     = "Please message me in a direct chat first, then link your Multica account."
+	// msgFileAfterIssue answers an album item that arrived after its album
+	// created an issue.
+	msgFileAfterIssue   = "⚠️ This file arrived after I created the issue, so it isn't attached to it. Please add it to the issue in Multica."
+	msgBindingGroupHint = "Please message me in a direct chat first, then link your Multica account."
 )
 
 // maxMessageUnits caps one outbound sendMessage body. Telegram hard-caps a

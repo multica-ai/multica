@@ -121,7 +121,8 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 // to send an "unsupported" notice for p2p).
 //
 // An album is read from the item that speaks for it (albumLead): its text is
-// the instruction, and it decides addressing, commands and quoting. Every
+// the instruction and the command. A reply on another item of the album is
+// read as the album's reply (albumReply). Every
 // item's file is the sender's own, each marker on its own line above that
 // instruction, with the caption of any other item under its marker.
 // followUp marks the late items of an album that already addressed the bot:
@@ -147,10 +148,17 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	if len(items) == 0 {
 		return channel.InboundMessage{}, false
 	}
-	u := items[albumLead(items, botID, botUsername)]
+	u := items[albumLead(items, botUsername)]
 	m := u.Message
 	if m == nil || m.From == nil || m.From.IsBot || m.From.ID == botID {
 		return channel.InboundMessage{}, false
+	}
+	if r := albumReply(items); r != nil && r != m && albumReply([]Update{u}) == nil {
+		// The caption and the reply sit on different items of the album.
+		withReply := *m
+		withReply.ReplyToMessage, withReply.ExternalReply, withReply.Quote = r.ReplyToMessage, r.ExternalReply, r.Quote
+		u.Message = &withReply
+		m = u.Message
 	}
 	chatType, ok := telegramChatType(m.Chat.Type)
 	if !ok {
