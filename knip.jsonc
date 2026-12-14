@@ -19,8 +19,8 @@
 
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "scripts/brand/*.mjs", "scripts/motion/*.mjs"],
-      "project": ["scripts/*.mjs", "scripts/brand/*.mjs", "scripts/motion/*.mjs"],
+      "entry": ["scripts/*.mjs", "scripts/brand/*.mjs", "scripts/mock/*.mjs", "scripts/motion/*.mjs"],
+      "project": ["scripts/*.mjs", "scripts/brand/*.mjs", "scripts/mock/*.mjs", "scripts/motion/*.mjs"],
       // scripts/theme-preview.mjs drives Tailwind through the PostCSS API; the
       // root has no Tailwind stylesheets for the plugin to read.
       "tailwind": false
@@ -54,7 +54,7 @@
     "apps/docs": {},
 
     "apps/storybook": {
-      "entry": ["eslint.config.mjs"]
+      "entry": ["eslint.config.mjs", "src/mock-shell.tsx"]
     },
 
     // The three shared packages export raw .ts/.tsx compiled by their

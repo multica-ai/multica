@@ -37,6 +37,8 @@
     "check:test-inputs": "node scripts/check-test-cache-inputs.mjs",
     "theme:check": "node scripts/theme-check.mjs",
     "theme:preview": "node scripts/theme-preview.mjs",
+    "mock:build": "node scripts/mock/build.mjs",
+    "mock:capture": "node scripts/mock/capture.mjs",
     "clean": "turbo clean && rm -rf node_modules",
     "ui:add": "cd packages/ui && npx shadcn@latest add",
     "generate:brand": "node scripts/brand/generate.mjs",

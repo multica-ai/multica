@@ -116,6 +116,7 @@
     "knip.jsonc",
     "scripts/*.mjs",
     "scripts/brand/*.mjs",
+    "scripts/mock/*.mjs",
     "scripts/motion/*.mjs",
     "scripts/pr-shots",
     "server/cmd/multica/cmd_auth.go",
