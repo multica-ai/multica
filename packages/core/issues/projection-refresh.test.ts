@@ -161,23 +161,77 @@ describe("coalesced refresh of issue projections", () => {
     expect(qc.getQueryData<Issue[]>(issueKeys.children(WS_ID, "parent"))).toHaveLength(9);
   });
 
-  it("keeps a remote sub-issue when a children request from before it lands with an empty list", async () => {
-    let answer: ((issues: Issue[]) => void) | undefined;
-    const children = observe(issueKeys.children(WS_ID, "parent"), [] as Issue[], async () => [] as Issue[]);
-    children.fn.mockImplementationOnce(() => new Promise<Issue[]>((resolve) => (answer = resolve)));
-    void children.observer.refetch();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(qc.getQueryState(issueKeys.children(WS_ID, "parent"))?.fetchStatus).toBe("fetching");
+  describe("a children request in flight when a sub-issue is created", () => {
+    const key = issueKeys.children(WS_ID, "parent");
+    const child = { ...issue("child-1"), parent_issue_id: "parent" };
+    const ids = () => qc.getQueryData<Issue[]>(key)?.map((c) => c.id);
 
-    onIssueCreated(qc, WS_ID, { ...issue("child-1"), parent_issue_id: "parent" });
-    // The request began before the sub-issue existed.
-    answer!([]);
-    await vi.advanceTimersByTimeAsync(0);
+    /** Mount the parent's empty children list with an older request in flight;
+     *  every request answers only when the test says so. */
+    async function inFlight() {
+      const answers: ((issues: Issue[]) => void)[] = [];
+      const children = observe(key, [] as Issue[], async () => [] as Issue[]);
+      children.fn.mockImplementation(() => new Promise<Issue[]>((resolve) => answers.push(resolve)));
+      void children.observer.refetch();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qc.getQueryState(key)?.fetchStatus).toBe("fetching");
+      onIssueCreated(qc, WS_ID, child);
+      expect(ids()).toEqual(["child-1"]);
+      return { children, answers };
+    }
 
-    expect(qc.getQueryState(issueKeys.children(WS_ID, "parent"))?.fetchStatus).toBe("idle");
-    expect(qc.getQueryData<Issue[]>(issueKeys.children(WS_ID, "parent"))?.map((c) => c.id)).toEqual(["child-1"]);
-    // Joined, not repeated: no extra request before the window.
-    expect(children.fn).toHaveBeenCalledTimes(1);
+    it("keeps the sub-issue when the older request lands with an empty list", async () => {
+      const { children, answers } = await inFlight();
+      answers[0]!([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qc.getQueryState(key)?.fetchStatus).toBe("idle");
+      expect(ids()).toEqual(["child-1"]);
+      // Joined, not repeated: no extra request before the window.
+      expect(children.fn).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the sub-issue when the older request is cancelled", async () => {
+      await inFlight();
+      await qc.cancelQueries({ queryKey: key });
+      expect(ids()).toEqual(["child-1"]);
+    });
+
+    it("does not bring the sub-issue back once it is deleted", async () => {
+      const { answers } = await inFlight();
+      onIssueDeleted(qc, WS_ID, "child-1");
+      expect(ids()).toEqual([]);
+      // The older request lands (or was replaced); either way the deletion is
+      // newer, and the list stays without it until a request from after it.
+      answers[0]!([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ids()).toEqual([]);
+      answers.slice(1).forEach((answer) => answer([]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ids()).toEqual([]);
+    });
+
+    it("does not undo this client's detach of the sub-issue", async () => {
+      const { answers } = await inFlight();
+      // What the update mutation's onMutate does when it moves the issue away.
+      qc.setQueryData<Issue[]>(key, (old) => old?.filter((c) => c.id !== "child-1"));
+      answers[0]!([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qc.getQueryState(key)?.fetchStatus).toBe("idle");
+      expect(ids()).toEqual([]);
+    });
+
+    it("leaves the answer of a request that replaced the older one alone", async () => {
+      const { answers } = await inFlight();
+      // A remote detach refetches the old parent's children, which replaces
+      // the older request with one that began after the sub-issue moved.
+      void qc.invalidateQueries({ queryKey: key });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answers).toHaveLength(2);
+      answers[1]!([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qc.getQueryState(key)?.fetchStatus).toBe("idle");
+      expect(ids()).toEqual([]);
+    });
   });
 
   it("refreshes a single remote write one window later", async () => {

@@ -505,9 +505,14 @@ export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, pr
  * list still waits for the coalesced refetch to settle order and fields, but
  * whether the parent HAS sub-issues must not lag: the unsubscribe controls
  * read an empty, settled children list as "nothing below this issue" and skip
- * the subtree choice (MUL-5714). A request already in flight may have begun
- * before this issue existed and would land a list without it, so the patch is
- * applied again once that request settles (joining it, not starting another).
+ * the subtree choice (MUL-5714).
+ *
+ * A request already in flight may have begun before this issue existed and
+ * would land a list without it, so the patch is applied again when that
+ * request lands. Only then: a cancelled or failed request leaves the list as
+ * it was; a request that replaced it began after the event and answers for
+ * itself; and once a later write of this client (a deletion, a detach) leaves
+ * the sub-issue out, that write is newer than the event and wins.
  */
 function addCreatedChildToParent(qc: QueryClient, wsId: string, parentId: string, child: Issue) {
   const key = issueKeys.children(wsId, parentId);
@@ -516,9 +521,26 @@ function addCreatedChildToParent(qc: QueryClient, wsId: string, parentId: string
       old && !old.some((c) => c.id === child.id) ? [...old, child] : old,
     );
   add();
-  if (qc.getQueryState(key)?.fetchStatus === "fetching") {
-    void qc.refetchQueries({ queryKey: key, exact: true }, { cancelRefetch: false }).then(add);
-  }
+  const cache = qc.getQueryCache();
+  const query = cache.find({ queryKey: key, exact: true });
+  if (query?.state.fetchStatus !== "fetching") return;
+  const request = query.promise;
+  const unsubscribe = cache.subscribe((event) => {
+    if (event.query !== query) return;
+    if (event.type === "removed") return unsubscribe();
+    if (event.type !== "updated") return;
+    const { action } = event;
+    if (action.type === "success") {
+      if (!action.manual) {
+        unsubscribe();
+        if (query.promise === request) add();
+      } else if (!(action.data as Issue[] | undefined)?.some((c) => c.id === child.id)) {
+        unsubscribe();
+      }
+    } else if (action.type === "error" || action.type === "setState") {
+      unsubscribe();
+    }
+  });
 }
 
 export function onIssueCreated(
