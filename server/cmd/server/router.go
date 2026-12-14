@@ -39,6 +39,7 @@ import (
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
+	"github.com/multica-ai/multica/server/internal/integrations/qq"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -1433,6 +1434,56 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("telegram integration", "MULTICA_TELEGRAM_SECRET_KEY", err)
 	}
 
+	// QQ official bot integration (QQ 机器人开放平台). Events arrive on the
+	// public /api/webhooks/qq callback; replies go out through the v2 OpenAPI.
+	// Gated by MULTICA_QQ_SECRET_KEY (the at-rest AppSecret encryption key).
+	// When unset the handlers return 503 and no resolver set is registered.
+	if qqKey, err := secretbox.LoadKey("MULTICA_QQ_SECRET_KEY"); err == nil {
+		box, err := newSecretBox("MULTICA_QQ_SECRET_KEY", qqKey)
+		if err != nil {
+			slog.Error("qq: secretbox.New failed; qq integration disabled", "error", err)
+		} else {
+			qqBindingSvc := qq.NewBindingTokenService(queries, pool)
+			h.QQBindingTokens = qqBindingSvc
+			qqAPIBase := strings.TrimSpace(os.Getenv("MULTICA_QQ_API_BASE_URL"))
+			qqTokenURL := strings.TrimSpace(os.Getenv("MULTICA_QQ_TOKEN_URL"))
+			qqReplier := qq.NewOutboundReplier(qq.OutboundReplierConfig{
+				Binding: qqBindingSvc,
+				Box:     box,
+				// The bind link (/qq/bind) is a web-app page: app URL, not the
+				// API URL.
+				AppURL:   appURLFromEnv(),
+				APIBase:  qqAPIBase,
+				TokenURL: qqTokenURL,
+				Logger:   slog.Default(),
+			})
+			channelRouter.Register(qq.TypeQQ, qq.NewResolverSet(queries, pool, qqReplier))
+			qqOutbound := qq.NewOutbound(queries, box, qqAPIBase, qqTokenURL, slog.Default())
+			qqOutbound.Register(bus)
+			h.QQOutbound = qqOutbound
+			h.QQWebhook = qq.NewWebhookHandler(qq.WebhookConfig{
+				Queries: queries,
+				Box:     box,
+				Handler: channelRouter.Handle,
+				Logger:  slog.Default(),
+			})
+			installSvc, ierr := qq.NewInstallService(queries, pool, box, slog.Default())
+			if ierr != nil {
+				slog.Error("qq: InstallService init failed; install disabled", "error", ierr)
+			} else {
+				h.QQInstall = installSvc
+				h.QQScan = qq.NewQrService(qq.QrServiceConfig{
+					Installer:  installSvc,
+					PortalBase: strings.TrimSpace(os.Getenv("MULTICA_QQ_PORTAL_BASE_URL")),
+					Logger:     slog.Default(),
+				})
+			}
+			slog.Info("qq integration enabled (webhook callback and QR binding)")
+		}
+	} else {
+		logSecretboxGateDisabled("qq integration", "MULTICA_QQ_SECRET_KEY", err)
+	}
+
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
 	// composio_mcp_apps feature flag. The env var is the project-scoped key the
 	// standalone SDK authenticates Composio with (sent as x-api-key; the project
@@ -1808,6 +1859,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// only forward the bytes + the Stripe-Signature header; see
 	// HandleCloudBillingStripeWebhook for the rationale).
 	r.Post("/api/webhooks/stripe", h.HandleCloudBillingStripeWebhook)
+	// QQ official bot callback. No Multica auth: the platform signs the raw
+	// body with the installation's AppSecret (Ed25519), and the X-Bot-Appid
+	// header selects which installation's secret verifies it.
+	r.Post("/api/webhooks/qq", h.HandleQQWebhook)
 
 	// Composio OAuth callback (MUL-3843). NOT under the Auth group on purpose:
 	// Composio 302-redirects the user's browser here at the end of the OAuth
@@ -2281,6 +2336,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/telegram/installations/{installationId}", h.RevokeTelegramInstallation)
 					r.Post("/telegram/install", h.RegisterTelegramBot)
 				})
+
+				// QQ official bot. Same split as Telegram: listing is
+				// member-visible; install + revoke are admin-only.
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
+					r.Use(handler.RequireHumanActor)
+					r.Get("/qq/installations", h.ListQQInstallations)
+				})
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(handler.RequireHumanActor)
+					r.Delete("/qq/installations/{installationId}", h.RevokeQQInstallation)
+					r.Post("/qq/install", h.RegisterQQBot)
+					r.Post("/qq/scan", h.BeginQQScan)
+					r.Get("/qq/scan/{sessionId}", h.PollQQScan)
+				})
 			})
 		})
 
@@ -2311,6 +2382,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// workspace-scoped, identity from the session, token proves only
 		// "this Telegram user id requested binding".
 		r.With(handler.RequireHumanActor).Post("/api/telegram/binding/redeem", h.RedeemTelegramBindingToken)
+		// QQ official bot binding-token redemption. Same rationale: not
+		// workspace-scoped, identity from the session, token proves only
+		// "this QQ openid requested binding".
+		r.With(handler.RequireHumanActor).Post("/api/qq/binding/redeem", h.RedeemQQBindingToken)
 
 		// Composio integration (MUL-3720). User-scoped (no workspace context):
 		// a connection belongs to a user. These four require a logged-in

@@ -33,6 +33,8 @@ Atualmente, o WeCom processa mensagens de texto. Mensagens de voz, imagem e arqu
 
 O Telegram envia fotos, arquivos, vídeos e áudios ao agente como anexos e devolve no chat os arquivos produzidos pelo agente quando o servidor tem armazenamento de objetos configurado; sem isso, mídias recebem a mesma resposta curta de conteúdo não suportado de antes. Figurinhas e outras mensagens que não são arquivos recebem essa resposta e não são encaminhadas ao agente.
 
+A plataforma oficial de bots do QQ conecta escaneando um QR code no QQ do celular ou informando AppID e AppSecret. Nos dois casos, configure a URL de callback HTTPS no console do QQ. Conversas privadas e menções @ em grupos são suportadas. Uma conversa privada do QQ e cada grupo usam openids diferentes, então o Multica mantém uma sessão e um vínculo de conta separados para cada escopo.
+
 Guias passo a passo:
 
 - [Integração com Feishu / Lark Bot](/lark-bot-integration)
@@ -40,6 +42,7 @@ Guias passo a passo:
 - [Integração com DingTalk Bot](/dingtalk-bot-integration)
 - [Integração com Telegram Bot](/telegram-bot-integration)
 - [Integração com WeChat Bot](/weixin-bot-integration)
+- [Bot oficial do QQ](/qq-bot-integration)
 
 ## Como uma mensagem é processada
 
@@ -105,6 +108,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WECOM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_QQ_SECRET_KEY=<chave de 32 bytes codificada em base64>
 ```
 
 Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
@@ -123,4 +127,5 @@ Em todos os modos, uma resposta produzida enquanto nenhuma réplica mantém uma 
 - [Integração com DingTalk Bot](/dingtalk-bot-integration) — crie um robô em modo Stream e cole suas credenciais no Multica.
 - [Integração com Telegram Bot](/telegram-bot-integration) — crie um bot com o @BotFather e cole seu token no Multica.
 - [Integração com WeChat Bot](/weixin-bot-integration) — escaneie um QR code com sua própria conta do WeChat.
+- [Bot oficial do QQ](/qq-bot-integration) — conecte um bot com AppID e AppSecret e cole a URL de callback no console do QQ.
 - [Chat](/chat) — o modelo de conversa e execução por trás de cada bot.

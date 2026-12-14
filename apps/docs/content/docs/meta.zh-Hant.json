@@ -51,6 +51,7 @@
     "dingtalk-bot-integration",
     "weixin-bot-integration",
     "telegram-bot-integration",
+    "qq-bot-integration",
     "github-integration",
     "vcs-integration",
     "multica-mcp",

@@ -825,6 +825,9 @@ func main() {
 	if h.WeixinOutbound != nil {
 		h.WeixinOutbound.Start(sweepCtx)
 	}
+	if h.QQOutbound != nil {
+		h.QQOutbound.Start(sweepCtx)
+	}
 	if h.WeixinInstall != nil {
 		go h.WeixinInstall.RunCleanup(sweepCtx)
 	}
@@ -1060,6 +1063,9 @@ func main() {
 			}
 			if h.TelegramOutbound != nil && !h.TelegramOutbound.WaitWithTimeout(5*time.Second) {
 				slog.Warn("telegram outbound workers did not exit within shutdown timeout")
+			}
+			if h.QQOutbound != nil && !h.QQOutbound.WaitWithTimeout(5*time.Second) {
+				slog.Warn("qq outbound workers did not exit within shutdown timeout")
 			}
 		},
 		// Joined so the lease renewer can issue a final release before exit;

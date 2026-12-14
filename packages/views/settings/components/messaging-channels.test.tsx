@@ -58,6 +58,7 @@ vi.mock("@multica/core/api", async (original) => ({
       "listWecomInstallations",
       "listTelegramInstallations",
       "listWeixinInstallations",
+      "listQQInstallations",
       "beginWeixinLogin",
       "pollWeixinLogin",
       "cancelWeixinLogin",
@@ -65,12 +66,16 @@ vi.mock("@multica/core/api", async (original) => ({
       "registerDingTalkBYO",
       "registerWecomBYO",
       "registerTelegramBot",
+      "registerQQBot",
+      "beginQQScan",
+      "getQQScanStatus",
       "deleteLarkInstallation",
       "deleteSlackInstallation",
       "deleteDingTalkInstallation",
       "deleteWecomInstallation",
       "deleteTelegramInstallation",
       "deleteWeixinInstallation",
+      "deleteQQInstallation",
       "listAgentDingTalkGroups",
       "listAgents",
       "beginLarkInstall",
@@ -129,6 +134,7 @@ beforeEach(() => {
     "listWecomInstallations",
     "listTelegramInstallations",
     "listWeixinInstallations",
+    "listQQInstallations",
   ] as const) {
     vi.mocked(api[name]).mockResolvedValue(listing() as never);
   }
@@ -667,7 +673,7 @@ describe("workspace overview", () => {
     );
     expect(state.replace).toHaveBeenCalledWith("/acme/settings?tab=channels");
     expect(screen.getByText("Who can connect")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(7);
   });
 
   it("reports failed reads as unavailable and keeps a retry control", async () => {

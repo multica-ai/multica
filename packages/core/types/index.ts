@@ -372,6 +372,14 @@ export type {
   RedeemTelegramBindingTokenResponse,
 } from "./telegram";
 export type {
+  QQInstallation,
+  ListQQInstallationsResponse,
+  RegisterQQBotRequest,
+  RedeemQQBindingTokenResponse,
+  QQScanSession,
+  QQScanStatus,
+} from "./qq";
+export type {
   Autopilot,
   AutopilotStatus,
   AutopilotExecutionMode,

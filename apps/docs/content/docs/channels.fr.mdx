@@ -33,6 +33,8 @@ WeCom traite aujourd'hui les messages texte. Les messages vocaux, les images et 
 
 Telegram transmet à l'agent les photos, fichiers, vidéos et contenus audio sous forme de pièces jointes, et renvoie dans la conversation les fichiers produits par l'agent, lorsque le stockage des pièces jointes est configuré sur le serveur ; sans cela, les médias reçoivent, comme auparavant, une courte réponse indiquant qu'ils ne sont pas pris en charge. Les stickers et autres messages qui ne sont pas des fichiers reçoivent cette même réponse et ne sont pas transmis à l'agent.
 
+La plateforme officielle de bots QQ se connecte en scannant un QR code dans QQ mobile ou en saisissant un AppID et un AppSecret. Dans les deux cas, configurez l'URL de rappel HTTPS dans la console QQ. Les discussions privées et les mentions @ en groupe sont prises en charge. Une discussion privée QQ et chaque groupe utilisent des openids différents : Multica garde donc une session et une association de compte distinctes pour chaque portée.
+
 Guides pas à pas :
 
 - [Intégration du bot Feishu / Lark](/lark-bot-integration)
@@ -40,6 +42,7 @@ Guides pas à pas :
 - [Intégration du bot DingTalk](/dingtalk-bot-integration)
 - [Intégration du bot Telegram](/telegram-bot-integration)
 - [Intégration du bot WeChat](/weixin-bot-integration)
+- [Bot officiel QQ](/qq-bot-integration)
 
 ## Traitement d'un message
 
@@ -105,6 +108,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WECOM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_QQ_SECRET_KEY=<clé de 32 octets encodée en base64>
 ```
 
 Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
@@ -123,4 +127,5 @@ Quel que soit le mode, une réponse produite alors qu'aucune réplique ne détie
 - [Intégration du bot DingTalk](/dingtalk-bot-integration) — créer un robot en mode Stream et coller ses identifiants dans Multica.
 - [Intégration du bot Telegram](/telegram-bot-integration) — créer un bot avec @BotFather et coller son jeton dans Multica.
 - [Intégration du bot WeChat](/weixin-bot-integration)
+- [Bot officiel QQ](/qq-bot-integration) — connectez un bot avec son AppID et son AppSecret, puis collez l'URL de rappel dans la console QQ.
 - [Discussion](/chat) — le modèle de conversation et d'exécution derrière chaque bot.

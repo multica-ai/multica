@@ -235,6 +235,10 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | base64 エンコードされた 32 バイトのスマートボットシークレット暗号化キー |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 エンコードされた 32 バイトの Bot token 暗号化キー |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat の認証情報と QR 状態を暗号化する Base64 エンコードの 32 バイトキー |
+| QQ | `MULTICA_QQ_SECRET_KEY` | base64 エンコードされた 32 バイトの AppSecret 暗号化キー。同じ秘密情報でプラットフォームのコールバック署名を検証します |
+| QQ | `MULTICA_QQ_WEBHOOK_URL` | Multica に表示する公開 HTTPS コールバック URL。既定は `MULTICA_PUBLIC_URL` + `/api/webhooks/qq` |
+| QQ | `MULTICA_QQ_API_BASE_URL`, `MULTICA_QQ_TOKEN_URL` | テストやプロキシ用の OpenAPI / token ホスト上書き。本番では空のままにします |
+| QQ | `MULTICA_QQ_PORTAL_BASE_URL` | テストやプロキシ用の QR バインドフロー向け `q.qq.com` 上書き |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail`（**ツールの詳細を制限** がオンのエージェントではツールの引数を表示しません） |
 | セルフホスト Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 連携のスイッチ。compose ではデフォルトで有効 |
 | セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | base64 エンコードされた 32 バイトの暗号化キー（`openssl rand -base64 32`）。未設定の場合、この機能全体が利用できません |

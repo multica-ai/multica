@@ -33,6 +33,8 @@ WeCom が現在扱えるのはテキストメッセージのみです。音声�
 
 Telegram は画像、ファイル、動画、音声を添付ファイルとしてエージェントに渡し、エージェントが生成したファイルをチャットに送り返します。どちらもサーバー側にオブジェクトストレージの設定が必要で、未設定の場合メディアには従来どおり非対応の短い返信が返ります。sticker などファイル以外のメッセージにも同じ返信が返り、エージェントには渡されません。
 
+QQ 公式ボットはスマートフォンの QQ で QR コードをスキャンするか、AppID と AppSecret を入力して接続します。どちらの場合も QQ コンソールで HTTPS コールバック URL を設定します。プライベートチャットとグループでの @ メンションに対応します。QQ のプライベートチャットと各グループでは openid が異なるため、Multica は範囲ごとに別のセッションとアカウント連携を保持します。
+
 詳しい手順:
 
 - [Feishu / Lark Bot 連携](/lark-bot-integration)
@@ -40,6 +42,7 @@ Telegram は画像、ファイル、動画、音声を添付ファイルとし�
 - [DingTalk Bot 連携](/dingtalk-bot-integration)
 - [Telegram Bot 連携](/telegram-bot-integration)
 - [WeChat Bot 連携](/weixin-bot-integration)
+- [QQ 公式ボット](/qq-bot-integration)
 
 ## メッセージが処理される流れ
 
@@ -105,6 +108,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WECOM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_QQ_SECRET_KEY=<base64 エンコードされた 32 バイトのキー>
 ```
 
 これらのキーは、保存された Bot の認証情報を暗号化します。生成、保管、ローテーションの方法は[環境変数](/environment-variables)を参照してください。Multica Cloud ではすでに設定済みです。
@@ -123,4 +127,5 @@ WeCom の返信は、1 つのプロセスが保持する WebSocket からしか�
 - [DingTalk Bot 連携](/dingtalk-bot-integration)
 - [Telegram Bot 連携](/telegram-bot-integration)
 - [WeChat Bot 連携](/weixin-bot-integration)
+- [QQ 公式ボット](/qq-bot-integration) — AppID と AppSecret で接続し、コールバック URL を QQ コンソールに貼り付けます。
 - [エージェントとチャットする](/chat)
