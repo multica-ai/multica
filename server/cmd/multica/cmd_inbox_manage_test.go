@@ -402,6 +402,23 @@ func TestInboxSnoozeAndUnsnoozeByIssue(t *testing.T) {
 	if len(*requests) != 2 || (*requests)[1].body != `{"discard":true}` {
 		t.Fatalf("requests = %v", *requests)
 	}
+
+	// Item-ID unsnooze --discard also counts discarded standalone reminders.
+	*requests = nil
+	requests = fakeInboxServer(t, map[string]func(http.ResponseWriter, *http.Request){
+		"POST /api/inbox/" + inboxItemA + "/unsnooze": reply(`{"issue_id":"` + inboxIssue1 + `","count":0,"discarded":1}`),
+	})
+	out, err = runInboxCommand(t, registerInboxUnsnoozeFlags, runInboxUnsnooze, []string{inboxItemA}, map[string]string{"discard": "true", "output": "json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = inboxWriteResult{}
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Action != "unsnooze" || res.Count != 1 || len(res.Items) != 1 || res.Items[0].Count != 1 {
+		t.Fatalf("unsnooze <id> --discard result = %s (%v), want count=1 and item count=1", out, err)
+	}
+	if len(*requests) != 1 || (*requests)[0].body != `{"discard":true}` {
+		t.Fatalf("requests = %v", *requests)
+	}
 }
 
 func TestInboxReadIssueAndBulkModes(t *testing.T) {

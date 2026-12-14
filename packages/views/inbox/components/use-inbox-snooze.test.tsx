@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { inboxKeys } from "@multica/core/inbox/queries";
-import type { SnoozedInboxIssue } from "@multica/core/types";
+import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { dismissInboxUndo } from "./inbox-undo-toast";
 import { useInboxSnooze, useIssueSnooze } from "./use-inbox-snooze";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
@@ -18,7 +19,13 @@ vi.mock("@multica/core/api", () => ({
     unsnoozeInboxIssue: vi.fn(),
   },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(() => "toast-id"),
+    error: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}));
 
 const earlier = new Date("2026-11-20T09:00:00Z");
 const later = new Date("2026-11-21T09:00:00Z");
@@ -82,7 +89,10 @@ describe("useInboxSnooze", () => {
     });
     vi.mocked(api.unsnoozeInboxIssue).mockResolvedValue({ issue_id: "i1", count: 0, discarded: 1 });
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    dismissInboxUndo();
+    vi.useRealTimers();
+  });
 
   it("still shows the toast with Undo after the snoozing component unmounts", async () => {
     let finish!: (value: { issue_id: string; snoozed_until: string }) => void;
@@ -161,7 +171,111 @@ describe("useInboxSnooze", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     await undoFromToast();
 
-    expect(api.unsnoozeInboxIssue).toHaveBeenCalledWith("i1", { read: undefined, discard: true });
+    expect(api.unsnoozeInboxIssue).toHaveBeenCalledWith("i1", {
+      read: undefined,
+      readItemId: undefined,
+      discard: true,
+    });
+  });
+
+  it("passes readItemId when undoing a snooze on an already-read inbox issue", async () => {
+    const qc = queryClient();
+    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws"), [
+      {
+        id: "n-read",
+        workspace_id: "ws",
+        recipient_type: "member",
+        recipient_id: "m1",
+        type: "new_comment",
+        severity: "info",
+        issue_id: "i1",
+        title: "Task",
+        read: true,
+        archived: false,
+        created_at: "2026-11-16T05:00:00Z",
+      } as InboxItem,
+    ]);
+    vi.mocked(api.snoozeInboxIssue).mockResolvedValue({
+      issue_id: "i1",
+      item_id: "n-read",
+      snoozed_until: later.toISOString(),
+      count: 1,
+      created: false,
+    });
+    function IssueSnoozer() {
+      const { snoozeIssue } = useIssueSnooze();
+      return (
+        <button type="button" onClick={() => snoozeIssue({ id: "i1" }, later)}>
+          Snooze issue
+        </button>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueSnoozer />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Snooze issue"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await undoFromToast();
+
+    expect(api.unsnoozeInboxIssue).toHaveBeenCalledWith("i1", {
+      read: true,
+      readItemId: "n-read",
+      discard: undefined,
+    });
+  });
+
+  it("dismisses a pending snooze undo toast when bringing the issue back so Z cannot discard it", async () => {
+    vi.mocked(api.unsnoozeInboxIssue).mockResolvedValue({ issue_id: "i1", count: 1, discarded: 0 });
+    function Controls() {
+      const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+      return (
+        <>
+          <button type="button" onClick={() => snoozeIssue({ id: "i1" }, later)}>
+            Snooze issue
+          </button>
+          <button type="button" onClick={() => unsnoozeIssue("i1")}>
+            Bring back
+          </button>
+        </>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient()}>
+        <Controls />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Snooze issue"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByText("Bring back"));
+    await waitFor(() => expect(api.unsnoozeInboxIssue).toHaveBeenCalledTimes(1));
+    expect(toast.dismiss).toHaveBeenCalledWith("toast-id");
+
+    // Pressing Z after bringing the issue back must NOT fire the stale discard undo.
+    fireEvent.keyDown(document, { key: "z" });
+    expect(api.unsnoozeInboxIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show a success toast when unsnoozeIssue reports zero rows changed", async () => {
+    vi.mocked(api.unsnoozeInboxIssue).mockResolvedValue({ issue_id: "i1", count: 0, discarded: 0 });
+    function Canceller() {
+      const { unsnoozeIssue } = useIssueSnooze();
+      return (
+        <button type="button" onClick={() => unsnoozeIssue("i1", { discard: true })}>
+          Cancel snooze
+        </button>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient()}>
+        <Canceller />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Cancel snooze"));
+    await waitFor(() => expect(api.unsnoozeInboxIssue).toHaveBeenCalledTimes(1));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("restores previous time when undoing a rescheduled issue snooze", async () => {

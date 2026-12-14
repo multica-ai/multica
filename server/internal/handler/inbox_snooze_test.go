@@ -503,3 +503,144 @@ func TestSnoozeInboxIssueRejectsHiddenPrivateProject(t *testing.T) {
 		t.Fatalf("snoozing hidden private project issue wrote %d rows, want 0", got)
 	}
 }
+
+func TestUndoSnoozePreservesUnreadOnNewComment(t *testing.T) {
+	f := newSnoozeFixture(t)
+	until := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+
+	// Start with an already-read notification on the issue.
+	origID := f.insert(t, f.issueID, "Snoozed issue", true, time.Now().Add(-time.Minute))
+
+	// Snooze by issue (e.g. from the board context menu).
+	f.snoozeIssue(t, f.issueID, until).Want(http.StatusOK)
+
+	// Another comment arrives while the issue is snoozed (updates = 1).
+	time.Sleep(10 * time.Millisecond)
+	newComment, inserted, err := inbox.Deliver(context.Background(), testHandler.Queries, nil, inbox.Notification{
+		Params: db.CreateInboxItemParams{
+			WorkspaceID:   parseUUID(f.workspaceID),
+			RecipientType: "member",
+			RecipientID:   parseUUID(testUserID),
+			Type:          "new_comment",
+			Severity:      "info",
+			IssueID:       parseUUID(f.issueID),
+			Title:         "Snoozed issue",
+			Details:       []byte(`{}`),
+		},
+		IgnorePreferences: true,
+	})
+	if err != nil || !inserted {
+		t.Fatalf("deliver comment into snooze: inserted=%v err=%v", inserted, err)
+	}
+	newCommentID := uuidToString(newComment.ID)
+
+	// Undo the snooze with read=true (without even needing read_item_id):
+	// the original pre-snooze notification is restored to read=true, while
+	// the unseen comment that arrived during the snooze stays read=false.
+	f.unsnoozeIssue(t, f.issueID, map[string]any{"read": true}).Want(http.StatusOK)
+
+	items := f.list(t)
+	byID := map[string]bool{}
+	for _, it := range items {
+		byID[it.ID] = it.Read
+	}
+	if !byID[origID] {
+		t.Fatalf("original pre-snooze row %s read = false, want true", origID)
+	}
+	if byID[newCommentID] {
+		t.Fatalf("new comment %s that arrived during snooze was marked read=true, want false", newCommentID)
+	}
+	if got := f.unreadCount(t); got != 1 {
+		t.Fatalf("unread count after undo = %d, want 1", got)
+	}
+}
+
+func TestConcurrentSnoozeInboxIssueCreatesSingleRow(t *testing.T) {
+	f := newSnoozeFixture(t)
+	base := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+
+	const workers = 4
+	type result struct {
+		status  int
+		created bool
+		itemID  string
+	}
+	results := make([]result, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			until := base.Add(time.Duration(idx+1) * time.Hour)
+			req := testutil.WithHeaders(
+				testutil.JSONRequest(http.MethodPost, "/api/inbox/issues/"+f.issueID+"/snooze", map[string]any{"until": until.UTC().Format(time.RFC3339)}),
+				"X-User-ID", testUserID,
+				"X-Workspace-ID", f.workspaceID,
+			)
+			resp := testutil.Call(t, inboxWorkspaceHandler(testHandler.SnoozeInboxIssue), withURLParam(req, "issueId", f.issueID))
+			var body struct {
+				Created bool   `json:"created"`
+				ItemID  string `json:"item_id"`
+			}
+			resp.JSON(&body)
+			results[idx] = result{status: resp.Code, created: body.Created, itemID: body.ItemID}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	createdCount := 0
+	var sharedID string
+	for i, res := range results {
+		if res.status != http.StatusOK {
+			t.Fatalf("worker %d status = %d, want 200", i, res.status)
+		}
+		if res.created {
+			createdCount++
+		}
+		if sharedID == "" {
+			sharedID = res.itemID
+		} else if res.itemID != sharedID {
+			t.Fatalf("concurrent snooze produced distinct item_ids: %s vs %s", sharedID, res.itemID)
+		}
+	}
+	if createdCount != 1 {
+		t.Fatalf("created count = %d, want 1 (%+v)", createdCount, results)
+	}
+	if got := dbfx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id = $1 AND issue_id = $2", f.workspaceID, f.issueID); got != 1 {
+		t.Fatalf("db row count after concurrent snooze = %d, want 1", got)
+	}
+}
+
+func TestDiscardDoesNotDeleteReturnedOrExpiredReminder(t *testing.T) {
+	f := newSnoozeFixture(t)
+	until := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+
+	// Case 1: Snooze -> bring back now -> stale discard must leave the returned row intact.
+	f.snoozeIssue(t, f.issueID, until).Want(http.StatusOK)
+	f.unsnoozeIssue(t, f.issueID, map[string]any{}).Want(http.StatusOK)
+	var res struct {
+		Count     int `json:"count"`
+		Discarded int `json:"discarded"`
+	}
+	f.unsnoozeIssue(t, f.issueID, map[string]any{"discard": true}).Want(http.StatusOK).JSON(&res)
+	if res.Discarded != 0 || res.Count != 0 {
+		t.Fatalf("stale discard after bring-back = %+v, want discarded=0 count=0", res)
+	}
+	if ids := inboxIssueIDs(f.list(t)); ids[f.issueID] != 1 {
+		t.Fatalf("returned row was deleted by stale discard: inbox=%v", ids)
+	}
+
+	// Case 2: Snooze -> expires naturally -> discard must leave the resurfaced reminder intact.
+	f.snoozeIssue(t, f.otherIssue, until).Want(http.StatusOK)
+	dbfx.Exec(t, `UPDATE inbox_item SET snoozed_until = now() - interval '1 minute' WHERE issue_id = $1`, f.otherIssue)
+	f.unsnoozeIssue(t, f.otherIssue, map[string]any{"discard": true}).Want(http.StatusOK).JSON(&res)
+	if res.Discarded != 0 || res.Count != 0 {
+		t.Fatalf("discard after natural expiry = %+v, want discarded=0 count=0", res)
+	}
+	if ids := inboxIssueIDs(f.list(t)); ids[f.otherIssue] != 1 {
+		t.Fatalf("naturally expired reminder was deleted by discard: inbox=%v", ids)
+	}
+}

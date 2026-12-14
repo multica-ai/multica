@@ -631,8 +631,9 @@ func capitalize(s string) string {
 func postInboxItem(action string, body any) inboxItemCall {
 	return func(ctx context.Context, client *cli.APIClient, id string) (inboxWriteItem, error) {
 		var resp struct {
-			IssueID *string `json:"issue_id"`
-			Count   *int64  `json:"count"`
+			IssueID   *string `json:"issue_id"`
+			Count     *int64  `json:"count"`
+			Discarded *int64  `json:"discarded"`
 		}
 		if err := client.PostJSON(ctx, "/api/inbox/"+url.PathEscape(id)+"/"+action, body, &resp); err != nil {
 			return inboxWriteItem{}, err
@@ -640,8 +641,14 @@ func postInboxItem(action string, body any) inboxItemCall {
 		// Older servers leave count out of read, unread, archive and unarchive;
 		// the notification itself is the one change their answer confirms.
 		count := int64(1)
-		if resp.Count != nil {
-			count = *resp.Count
+		if resp.Count != nil || resp.Discarded != nil {
+			count = 0
+			if resp.Count != nil {
+				count += *resp.Count
+			}
+			if resp.Discarded != nil {
+				count += *resp.Discarded
+			}
 		}
 		return inboxWriteItem{IssueID: resp.IssueID, Count: count}, nil
 	}

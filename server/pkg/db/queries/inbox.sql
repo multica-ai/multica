@@ -485,17 +485,75 @@ WHERE NOT EXISTS (
 )
 RETURNING *;
 
+-- name: LockInboxIssueSnooze :exec
+-- Serializes snooze/unsnooze mutations per (workspace, recipient, issue) inside
+-- a transaction so concurrent snooze requests cannot create duplicate
+-- standalone reminder rows (MUL-11141).
+SELECT pg_advisory_xact_lock(
+    hashtextextended(
+        sqlc.arg('workspace_id')::text || ':' || sqlc.arg('recipient_id')::text || ':' || sqlc.arg('issue_id')::text,
+        0
+    )
+);
+
 -- name: DeleteSnoozedReminderByIssue :execrows
--- Removes active standalone snooze reminder row(s) on an issue when the caller
--- cancels or undoes a non-inbox snooze (MUL-11141), leaving any real inbox
--- notifications untouched.
+-- Removes active standalone snooze reminder row(s) that are STILL snoozed
+-- (snoozed_until > now()). Once a reminder has returned to the inbox — either
+-- by expiring or via explicit unsnooze — discard leaves it alone so a stale
+-- Undo cannot delete an active inbox row (MUL-11141).
 DELETE FROM inbox_item
 WHERE workspace_id = $1
   AND recipient_type = $2
   AND recipient_id = $3
   AND issue_id = $4
   AND archived = false
-  AND type = 'issue_snoozed';
+  AND type = 'issue_snoozed'
+  AND snoozed_until > now();
+
+-- name: UnsnoozeActiveSnoozedGroup :many
+-- Ends an active (not yet expired) snooze on one issue. Used by discard so
+-- real notifications that joined a snooze return to the inbox while already
+-- expired snoozes are left untouched (MUL-11141).
+WITH newest AS (
+    SELECT n.id FROM inbox_item n
+    WHERE n.workspace_id = $1 AND n.recipient_type = $2 AND n.recipient_id = $3 AND n.issue_id = $4
+      AND n.archived = false
+    ORDER BY n.created_at DESC, n.id DESC
+    LIMIT 1
+)
+UPDATE inbox_item AS item SET snoozed_until = NULL, snoozed_at = NULL,
+    returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN now() END
+WHERE item.workspace_id = $1 AND item.recipient_type = $2 AND item.recipient_id = $3 AND item.issue_id = $4
+  AND item.archived = false AND item.snoozed_until > now()
+RETURNING item.*;
+
+-- name: GetNewestPreSnoozeInboxRowID :one
+-- Returns the newest active row on an issue that already existed when the
+-- snooze began (created_at <= snoozed_at), so undoing a snooze with read=true
+-- restores only that row and leaves notifications that arrived during the
+-- snooze unread (MUL-11141).
+SELECT id FROM inbox_item
+WHERE workspace_id = $1
+  AND recipient_type = $2
+  AND recipient_id = $3
+  AND issue_id = $4
+  AND archived = false
+  AND snoozed_until IS NOT NULL
+  AND (snoozed_at IS NULL OR created_at <= snoozed_at)
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: MarkSingleInboxRowRead :exec
+-- Marks only one specific active inbox row read without touching siblings on
+-- the same issue, preserving unread state on notifications that arrived during
+-- a snooze (MUL-11141).
+UPDATE inbox_item SET read = true
+WHERE id = $1
+  AND workspace_id = $2
+  AND recipient_type = $3
+  AND recipient_id = $4
+  AND issue_id = $5
+  AND archived = false;
 
 -- name: UnsnoozeInboxGroup :many
 -- Ends a snooze on one issue: back in the inbox now. Also clears the time a

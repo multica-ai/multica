@@ -190,10 +190,6 @@ func (h *Handler) SnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.requireInboxOwnerAccess(w, r, userID, wsUUID) {
 		return
 	}
-	until, ok := parseSnoozeUntil(w, r)
-	if !ok {
-		return
-	}
 	hidden, err := h.issueInHiddenProject(r, workspaceID, issueUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
@@ -215,10 +211,33 @@ func (h *Handler) SnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load issue")
 		return
 	}
+	until, ok := parseSnoozeUntil(w, r)
+	if !ok {
+		return
+	}
 
 	recipientUUID := parseUUID(userID)
 	untilParam := pgtype.Timestamptz{Time: until, Valid: true}
-	rows, err := h.Queries.SnoozeInboxByIssue(r.Context(), db.SnoozeInboxByIssueParams{
+	issueIDStr := uuidToString(issueUUID)
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if err := qtx.LockInboxIssueSnooze(r.Context(), db.LockInboxIssueSnoozeParams{
+		WorkspaceID: workspaceID,
+		RecipientID: userID,
+		IssueID:     issueIDStr,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to snooze")
+		return
+	}
+
+	rows, err := qtx.SnoozeInboxByIssue(r.Context(), db.SnoozeInboxByIssueParams{
 		WorkspaceID:   wsUUID,
 		RecipientType: "member",
 		RecipientID:   recipientUUID,
@@ -236,41 +255,27 @@ func (h *Handler) SnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 	if len(rows) > 0 {
 		itemID = uuidToString(newestInboxRow(rows).ID)
 	} else {
-		row, err := h.Queries.CreateSnoozedInboxItem(r.Context(), db.CreateSnoozedInboxItemParams{
+		row, err := qtx.CreateSnoozedInboxItem(r.Context(), db.CreateSnoozedInboxItemParams{
 			WorkspaceID:  wsUUID,
 			RecipientID:  recipientUUID,
 			IssueID:      issueUUID,
 			Title:        issue.Title,
 			SnoozedUntil: untilParam,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Another request created an active row concurrently; snooze that group instead.
-			rows, err = h.Queries.SnoozeInboxByIssue(r.Context(), db.SnoozeInboxByIssueParams{
-				WorkspaceID:   wsUUID,
-				RecipientType: "member",
-				RecipientID:   recipientUUID,
-				IssueID:       issueUUID,
-				SnoozedUntil:  untilParam,
-			})
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to snooze")
-				return
-			}
-			count = len(rows)
-			if len(rows) > 0 {
-				itemID = uuidToString(newestInboxRow(rows).ID)
-			}
-		} else if err != nil {
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to snooze")
 			return
-		} else {
-			itemID = uuidToString(row.ID)
-			created = true
-			count = 1
 		}
+		itemID = uuidToString(row.ID)
+		created = true
+		count = 1
 	}
 
-	issueIDStr := uuidToString(issueUUID)
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit snooze")
+		return
+	}
+
 	untilStr := until.UTC().Format(time.RFC3339)
 	logAgentInboxWrite(r, "snooze", "item_id", itemID, "issue_id", issueIDStr, "snoozed_until", untilStr, "count", count, "created", created)
 
@@ -291,17 +296,23 @@ func (h *Handler) SnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 type unsnoozeInboxRequest struct {
-	// Read restores the issue as read. Undoing a snooze puts back the read
-	// state it had; ending one brings it back unread.
+	// Read restores the pre-snooze notification as read without touching newer
+	// notifications that arrived during the snooze (MUL-11141).
 	Read bool `json:"read"`
-	// Discard removes synthetic standalone snooze reminders without moving them
-	// into the inbox (MUL-11141). Any real notifications on the issue are still
-	// unsnoozed back into the inbox so nothing real is lost.
+	// ReadItemID names the specific pre-snooze row to restore as read when
+	// undoing an issue-level snooze. When omitted with Read=true, the newest
+	// row that existed when the snooze began is restored.
+	ReadItemID string `json:"read_item_id,omitempty"`
+	// Discard removes still-snoozed synthetic standalone snooze reminders
+	// without moving them into the inbox (MUL-11141). Any real notifications
+	// that joined the snooze are still unsnoozed back into the inbox so nothing
+	// real is lost. Already-returned reminders are left untouched.
 	Discard bool `json:"discard"`
 }
 
 func (h *Handler) unsnoozeIssueRows(
 	ctx context.Context,
+	q *db.Queries,
 	wsUUID pgtype.UUID,
 	recipientType string,
 	recipientUUID pgtype.UUID,
@@ -309,8 +320,26 @@ func (h *Handler) unsnoozeIssueRows(
 	readItemID pgtype.UUID,
 	req unsnoozeInboxRequest,
 ) (count int64, discarded int64, err error) {
+	// Resolve which pre-snooze row to restore as read BEFORE clearing
+	// snoozed_at, so any notifications that arrived during the snooze stay
+	// unread.
+	targetReadID := readItemID
+	if req.Read && !targetReadID.Valid {
+		if id, err := q.GetNewestPreSnoozeInboxRowID(ctx, db.GetNewestPreSnoozeInboxRowIDParams{
+			WorkspaceID:   wsUUID,
+			RecipientType: recipientType,
+			RecipientID:   recipientUUID,
+			IssueID:       issueUUID,
+		}); err == nil {
+			targetReadID = id
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, err
+		}
+	}
+
+	var rows []db.InboxItem
 	if req.Discard {
-		discarded, err = h.Queries.DeleteSnoozedReminderByIssue(ctx, db.DeleteSnoozedReminderByIssueParams{
+		discarded, err = q.DeleteSnoozedReminderByIssue(ctx, db.DeleteSnoozedReminderByIssueParams{
 			WorkspaceID:   wsUUID,
 			RecipientType: recipientType,
 			RecipientID:   recipientUUID,
@@ -319,23 +348,32 @@ func (h *Handler) unsnoozeIssueRows(
 		if err != nil {
 			return 0, 0, err
 		}
+		rows, err = q.UnsnoozeActiveSnoozedGroup(ctx, db.UnsnoozeActiveSnoozedGroupParams{
+			WorkspaceID:   wsUUID,
+			RecipientType: recipientType,
+			RecipientID:   recipientUUID,
+			IssueID:       issueUUID,
+		})
+	} else {
+		rows, err = q.UnsnoozeInboxGroup(ctx, db.UnsnoozeInboxGroupParams{
+			WorkspaceID:   wsUUID,
+			RecipientType: recipientType,
+			RecipientID:   recipientUUID,
+			IssueID:       issueUUID,
+		})
 	}
-	rows, err := h.Queries.UnsnoozeInboxGroup(ctx, db.UnsnoozeInboxGroupParams{
-		WorkspaceID:   wsUUID,
-		RecipientType: recipientType,
-		RecipientID:   recipientUUID,
-		IssueID:       issueUUID,
-	})
 	if err != nil {
 		return 0, discarded, err
 	}
 	count = int64(len(rows))
-	if req.Read && len(rows) > 0 {
-		targetID := readItemID
-		if !targetID.Valid {
-			targetID = newestInboxRow(rows).ID
-		}
-		if _, err := h.Queries.MarkInboxRead(ctx, targetID); err != nil {
+	if req.Read && len(rows) > 0 && targetReadID.Valid {
+		if err := q.MarkSingleInboxRowRead(ctx, db.MarkSingleInboxRowReadParams{
+			ID:            targetReadID,
+			WorkspaceID:   wsUUID,
+			RecipientType: recipientType,
+			RecipientID:   recipientUUID,
+			IssueID:       issueUUID,
+		}); err != nil {
 			return count, discarded, err
 		}
 	}
@@ -361,21 +399,48 @@ func (h *Handler) UnsnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	count, discarded, err := h.unsnoozeIssueRows(r.Context(), prev.WorkspaceID, prev.RecipientType, prev.RecipientID, prev.IssueID, prev.ID, req)
+	wsIDStr := uuidToString(prev.WorkspaceID)
+	recipientIDStr := uuidToString(prev.RecipientID)
+	issueIDStr := uuidToString(prev.IssueID)
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if err := qtx.LockInboxIssueSnooze(r.Context(), db.LockInboxIssueSnoozeParams{
+		WorkspaceID: wsIDStr,
+		RecipientID: recipientIDStr,
+		IssueID:     issueIDStr,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to unsnooze")
+		return
+	}
+
+	count, discarded, err := h.unsnoozeIssueRows(r.Context(), qtx, prev.WorkspaceID, prev.RecipientType, prev.RecipientID, prev.IssueID, prev.ID, req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to unsnooze")
 		return
 	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit unsnooze")
+		return
+	}
 	logAgentInboxWrite(r, "unsnooze", "item_id", uuidToString(prev.ID), "issue_id", uuidToPtr(prev.IssueID), "count", count, "discarded", discarded)
 
-	h.publish(protocol.EventInboxUnsnoozed, uuidToString(prev.WorkspaceID), "member", requestUserID(r), map[string]any{
-		"item_id":      uuidToString(prev.ID),
-		"issue_id":     uuidToPtr(prev.IssueID),
-		"recipient_id": uuidToString(prev.RecipientID),
-	})
-	h.publishInboxRefreshForRecipient(r, uuidToString(prev.WorkspaceID), uuidToString(prev.RecipientID))
+	if count > 0 || discarded > 0 {
+		h.publish(protocol.EventInboxUnsnoozed, wsIDStr, "member", requestUserID(r), map[string]any{
+			"item_id":      uuidToString(prev.ID),
+			"issue_id":     uuidToPtr(prev.IssueID),
+			"recipient_id": recipientIDStr,
+		})
+		h.publishInboxRefreshForRecipient(r, wsIDStr, recipientIDStr)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issue_id":  uuidToString(prev.IssueID),
+		"issue_id":  issueIDStr,
 		"count":     count,
 		"discarded": discarded,
 	})
@@ -407,6 +472,14 @@ func (h *Handler) UnsnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var readItemID pgtype.UUID
+	if req.ReadItemID != "" {
+		parsed, ok := parseUUIDOrBadRequest(w, req.ReadItemID, "read_item_id")
+		if !ok {
+			return
+		}
+		readItemID = parsed
+	}
 	hidden, err := h.issueInHiddenProject(r, workspaceID, issueUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
@@ -422,9 +495,30 @@ func (h *Handler) UnsnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count, discarded, err := h.unsnoozeIssueRows(r.Context(), wsUUID, "member", parseUUID(userID), issueUUID, pgtype.UUID{}, req)
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if err := qtx.LockInboxIssueSnooze(r.Context(), db.LockInboxIssueSnoozeParams{
+		WorkspaceID: workspaceID,
+		RecipientID: userID,
+		IssueID:     issueIDStr,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to unsnooze")
+		return
+	}
+
+	count, discarded, err := h.unsnoozeIssueRows(r.Context(), qtx, wsUUID, "member", parseUUID(userID), issueUUID, readItemID, req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to unsnooze")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit unsnooze")
 		return
 	}
 	logAgentInboxWrite(r, "unsnooze", "issue_id", issueIDStr, "count", count, "discarded", discarded)

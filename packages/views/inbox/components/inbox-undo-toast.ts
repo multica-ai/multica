@@ -60,3 +60,11 @@ export function takeInboxUndo(): (() => void) | null {
   toast.dismiss(id);
   return undo;
 }
+
+/** Dismiss any showing undo toast without running its undo callback. */
+export function dismissInboxUndo() {
+  if (!pending) return;
+  const { id } = pending;
+  clear(id);
+  toast.dismiss(id);
+}

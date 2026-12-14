@@ -639,6 +639,7 @@ WHERE workspace_id = $1
   AND issue_id = $4
   AND archived = false
   AND type = 'issue_snoozed'
+  AND snoozed_until > now()
 `
 
 type DeleteSnoozedReminderByIssueParams struct {
@@ -648,9 +649,10 @@ type DeleteSnoozedReminderByIssueParams struct {
 	IssueID       pgtype.UUID `json:"issue_id"`
 }
 
-// Removes active standalone snooze reminder row(s) on an issue when the caller
-// cancels or undoes a non-inbox snooze (MUL-11141), leaving any real inbox
-// notifications untouched.
+// Removes active standalone snooze reminder row(s) that are STILL snoozed
+// (snoozed_until > now()). Once a reminder has returned to the inbox — either
+// by expiring or via explicit unsnooze — discard leaves it alone so a stale
+// Undo cannot delete an active inbox row (MUL-11141).
 func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSnoozedReminderByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteSnoozedReminderByIssue,
 		arg.WorkspaceID,
@@ -699,6 +701,42 @@ func (q *Queries) GetInboxItemInWorkspace(ctx context.Context, arg GetInboxItemI
 		&i.ReturnedAt,
 	)
 	return i, err
+}
+
+const getNewestPreSnoozeInboxRowID = `-- name: GetNewestPreSnoozeInboxRowID :one
+SELECT id FROM inbox_item
+WHERE workspace_id = $1
+  AND recipient_type = $2
+  AND recipient_id = $3
+  AND issue_id = $4
+  AND archived = false
+  AND snoozed_until IS NOT NULL
+  AND (snoozed_at IS NULL OR created_at <= snoozed_at)
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetNewestPreSnoozeInboxRowIDParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+}
+
+// Returns the newest active row on an issue that already existed when the
+// snooze began (created_at <= snoozed_at), so undoing a snooze with read=true
+// restores only that row and leaves notifications that arrived during the
+// snooze unread (MUL-11141).
+func (q *Queries) GetNewestPreSnoozeInboxRowID(ctx context.Context, arg GetNewestPreSnoozeInboxRowIDParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getNewestPreSnoozeInboxRowID,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const handInboxReturnToRow = `-- name: HandInboxReturnToRow :exec
@@ -1222,6 +1260,29 @@ func (q *Queries) ListSnoozedInbox(ctx context.Context, arg ListSnoozedInboxPara
 	return items, nil
 }
 
+const lockInboxIssueSnooze = `-- name: LockInboxIssueSnooze :exec
+SELECT pg_advisory_xact_lock(
+    hashtextextended(
+        $1::text || ':' || $2::text || ':' || $3::text,
+        0
+    )
+)
+`
+
+type LockInboxIssueSnoozeParams struct {
+	WorkspaceID string `json:"workspace_id"`
+	RecipientID string `json:"recipient_id"`
+	IssueID     string `json:"issue_id"`
+}
+
+// Serializes snooze/unsnooze mutations per (workspace, recipient, issue) inside
+// a transaction so concurrent snooze requests cannot create duplicate
+// standalone reminder rows (MUL-11141).
+func (q *Queries) LockInboxIssueSnooze(ctx context.Context, arg LockInboxIssueSnoozeParams) error {
+	_, err := q.db.Exec(ctx, lockInboxIssueSnooze, arg.WorkspaceID, arg.RecipientID, arg.IssueID)
+	return err
+}
+
 const markAllInboxRead = `-- name: MarkAllInboxRead :execrows
 UPDATE inbox_item SET read = true
 WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false AND read = false
@@ -1375,6 +1436,38 @@ func (q *Queries) MarkInboxUnread(ctx context.Context, id pgtype.UUID) (InboxIte
 		&i.ReturnedAt,
 	)
 	return i, err
+}
+
+const markSingleInboxRowRead = `-- name: MarkSingleInboxRowRead :exec
+UPDATE inbox_item SET read = true
+WHERE id = $1
+  AND workspace_id = $2
+  AND recipient_type = $3
+  AND recipient_id = $4
+  AND issue_id = $5
+  AND archived = false
+`
+
+type MarkSingleInboxRowReadParams struct {
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+}
+
+// Marks only one specific active inbox row read without touching siblings on
+// the same issue, preserving unread state on notifications that arrived during
+// a snooze (MUL-11141).
+func (q *Queries) MarkSingleInboxRowRead(ctx context.Context, arg MarkSingleInboxRowReadParams) error {
+	_, err := q.db.Exec(ctx, markSingleInboxRowRead,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+	)
+	return err
 }
 
 const normalizeInboxReturns = `-- name: NormalizeInboxReturns :execrows
@@ -1671,6 +1764,76 @@ func (q *Queries) UnarchiveInboxItem(ctx context.Context, id pgtype.UUID) (Inbox
 		&i.ReturnedAt,
 	)
 	return i, err
+}
+
+const unsnoozeActiveSnoozedGroup = `-- name: UnsnoozeActiveSnoozedGroup :many
+WITH newest AS (
+    SELECT n.id FROM inbox_item n
+    WHERE n.workspace_id = $1 AND n.recipient_type = $2 AND n.recipient_id = $3 AND n.issue_id = $4
+      AND n.archived = false
+    ORDER BY n.created_at DESC, n.id DESC
+    LIMIT 1
+)
+UPDATE inbox_item AS item SET snoozed_until = NULL, snoozed_at = NULL,
+    returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN now() END
+WHERE item.workspace_id = $1 AND item.recipient_type = $2 AND item.recipient_id = $3 AND item.issue_id = $4
+  AND item.archived = false AND item.snoozed_until > now()
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+`
+
+type UnsnoozeActiveSnoozedGroupParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+}
+
+// Ends an active (not yet expired) snooze on one issue. Used by discard so
+// real notifications that joined a snooze return to the inbox while already
+// expired snoozes are left untouched (MUL-11141).
+func (q *Queries) UnsnoozeActiveSnoozedGroup(ctx context.Context, arg UnsnoozeActiveSnoozedGroupParams) ([]InboxItem, error) {
+	rows, err := q.db.Query(ctx, unsnoozeActiveSnoozedGroup,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InboxItem{}
+	for rows.Next() {
+		var i InboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.Type,
+			&i.Severity,
+			&i.IssueID,
+			&i.Title,
+			&i.Body,
+			&i.Read,
+			&i.Archived,
+			&i.CreatedAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Details,
+			&i.Section,
+			&i.SnoozedUntil,
+			&i.SnoozedAt,
+			&i.ReturnedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unsnoozeInboxGroup = `-- name: UnsnoozeInboxGroup :many
