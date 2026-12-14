@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -53,7 +54,13 @@ func (b *tomcatBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	args := append([]string{"acp"}, filterCustomArgs(opts.CustomArgs, tomcatBlockedArgs, b.cfg.Logger)...)
 	cmd := b.cfg.commandAt(executable).exec(runCtx, args...)
 	hideAgentWindow(cmd)
-	cmd.Dir, cmd.Env = opts.Cwd, buildEnv(b.cfg.Env)
+	cmd.Dir = opts.Cwd
+	// Windows inherits hidden entries such as =C:=C:\work. Tomcat rejects
+	// the entire ACP environment if a name contains '=' (or is empty).
+	// Only a leading '=' is special; values may contain any number of them.
+	cmd.Env = slices.DeleteFunc(buildEnv(b.cfg.Env), func(entry string) bool {
+		return strings.HasPrefix(entry, "=")
+	})
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(args, trustAgentCommandPositional(0, "acp")))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

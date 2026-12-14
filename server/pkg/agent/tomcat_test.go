@@ -31,6 +31,17 @@ func TestTomcatHelperProcess(t *testing.T) {
 		return
 	}
 	switch mode {
+	case "check-env":
+		// Mirror Tomcat's rejection of Windows pseudo-variables before initialize.
+		for _, entry := range os.Environ() {
+			if strings.HasPrefix(entry, "=") {
+				_, _ = fmt.Fprintln(os.Stderr, "invalid connection environment")
+				os.Exit(1)
+			}
+		}
+		if os.Getenv("TOMCAT_TEST_MARKER") != `C:\工作\a=b` || os.Getenv("MULTICA_TASK_ID") != "fixture" {
+			os.Exit(95)
+		}
 	case "parse-failure":
 		_, _ = fmt.Fprintln(os.Stderr, "error: unexpected argument '--fixture-unknown'")
 		os.Exit(2)
@@ -182,6 +193,26 @@ func tomcatResult(t *testing.T, session *Session) Result {
 	case <-time.After(tomcatShutdownGrace + 10*time.Second):
 		t.Fatal("Tomcat backend did not return")
 		return Result{}
+	}
+}
+
+func TestTomcatACPExcludesWindowsPseudoVariables(t *testing.T) {
+	backend, root := tomcatTestBackend(t, "check-env")
+	// Inject raw Windows environment entries without modifying the host process.
+	env := backend.(*tomcatBackend).cfg.Env
+	env["=C:"] = `C:\工作`
+	env["=ExitCode"] = "00000000"
+	env["TOMCAT_TEST_MARKER"] = `C:\工作\a=b`
+	env["MULTICA_TASK_ID"] = "fixture"
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "task", ExecOptions{Cwd: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := tomcatResult(t, session); result.Status != "completed" {
+		t.Fatalf("expected a complete ACP turn, got %s: %s", result.Status, result.Error)
 	}
 }
 
