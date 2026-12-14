@@ -471,6 +471,15 @@ SELECT count(*)::bigint FROM updated_run;
 SELECT * FROM autopilot_run
 WHERE id = $1;
 
+-- name: ListAutopilotRunGCStatuses :many
+-- Daemon GC batch lookup. A run's workspace is its parent autopilot's, so a
+-- run whose autopilot is gone reads the same as a deleted run.
+SELECT ar.id, ar.status, ar.completed_at
+FROM autopilot_run ar
+JOIN autopilot a ON a.id = ar.autopilot_id
+WHERE a.workspace_id = sqlc.arg('workspace_id')
+  AND ar.id = ANY(sqlc.arg('run_ids')::uuid[]);
+
 -- name: ListAutopilotRuns :many
 SELECT * FROM autopilot_run
 WHERE autopilot_id = $1

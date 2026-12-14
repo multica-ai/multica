@@ -4078,6 +4078,138 @@ func TestGetTaskGCCheck(t *testing.T) {
 	}
 }
 
+// TestBatchWorkspaceGCCheck covers the workspace-batched chat session,
+// autopilot run, and task gc-check (MUL-11125). Every requested ID gets an
+// explicit result in request order, and the single-ID endpoints' 404 cases —
+// a missing row, a row in another workspace, a task that ran on a runtime the
+// caller is not bound to — all read as found=false.
+func TestBatchWorkspaceGCCheck(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	var agentID, runtimeID string
+	dbfx.QueryRow(t, `SELECT id, runtime_id FROM agent WHERE workspace_id = $1 LIMIT 1`, testWorkspaceID).Scan(&agentID, &runtimeID)
+
+	sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"title": "batch gc-check fixture", "status": "archived"})
+	autopilotID := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id":    testWorkspaceID,
+		"title":           "batch gc-check autopilot",
+		"assignee_id":     agentID,
+		"execution_mode":  "run_only",
+		"created_by_type": "member",
+		"created_by_id":   testUserID,
+	})
+	runID := dbfx.Insert(t, "autopilot_run", testutil.Cols{
+		"autopilot_id": autopilotID,
+		"source":       "manual",
+		"status":       "completed",
+		"completed_at": testutil.Raw("NOW()"),
+	})
+	quickContext, _ := json.Marshal(map[string]any{
+		"type":         "quick_create",
+		"prompt":       "fixture",
+		"requester_id": testUserID,
+		"workspace_id": testWorkspaceID,
+	})
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "running", "context": quickContext})
+
+	// A task in this workspace that ran on another member's runtime.
+	otherOwnerID := createEphemeralUser(t, "batch-gc-runtime-owner")
+	otherRuntimeID := dbfx.Insert(t, "agent_runtime", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"daemon_id":    nil,
+		"owner_id":     otherOwnerID,
+		"name":         "Other Member Runtime",
+		"runtime_mode": "cloud",
+		"provider":     "batch_gc_other_owner",
+		"status":       "online",
+		"device_info":  "Other member runtime",
+		"metadata":     testutil.Raw("'{}'::jsonb"),
+		"last_seen_at": testutil.Raw("now()"),
+	})
+	otherRuntimeTaskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": otherRuntimeID, "status": "completed", "context": quickContext})
+
+	// Rows owned by another workspace.
+	foreignIssueID, foreignTaskID := setupForeignWorkspaceFixture(t)
+	var foreignWorkspaceID, foreignAgentID string
+	dbfx.QueryRow(t, `SELECT i.workspace_id, t.agent_id FROM issue i, agent_task_queue t WHERE i.id = $1 AND t.id = $2`,
+		foreignIssueID, foreignTaskID).Scan(&foreignWorkspaceID, &foreignAgentID)
+	foreignSessionID := dbfx.ChatSession(t, foreignAgentID, testutil.Cols{"workspace_id": foreignWorkspaceID})
+	foreignAutopilotID := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id":    foreignWorkspaceID,
+		"title":           "foreign batch gc-check autopilot",
+		"assignee_id":     foreignAgentID,
+		"execution_mode":  "run_only",
+		"created_by_type": "member",
+		"created_by_id":   testUserID,
+	})
+	foreignRunID := dbfx.Insert(t, "autopilot_run", testutil.Cols{"autopilot_id": foreignAutopilotID, "source": "manual", "status": "completed"})
+
+	missingID := "00000000-0000-0000-0000-000000000099"
+	body := map[string]any{
+		"chat_session_ids":  []string{sessionID, foreignSessionID, missingID},
+		"autopilot_run_ids": []string{missingID, runID, foreignRunID},
+		"task_ids":          []string{taskID, foreignTaskID, otherRuntimeTaskID},
+	}
+	req := newOwnerDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/gc-check", body)
+	req = withURLParam(req, "workspaceId", testWorkspaceID)
+	w := testutil.Call(t, testHandler.BatchWorkspaceGCCheck, req).Want(http.StatusOK)
+
+	type item struct {
+		ID          string `json:"id"`
+		Found       bool   `json:"found"`
+		Status      string `json:"status"`
+		UpdatedAt   string `json:"updated_at"`
+		CompletedAt string `json:"completed_at"`
+	}
+	var resp struct {
+		ChatSessions  []item `json:"chat_sessions"`
+		AutopilotRuns []item `json:"autopilot_runs"`
+		Tasks         []item `json:"tasks"`
+	}
+	w.JSON(&resp)
+	notFound := func(id string) item { return item{ID: id} }
+	assertItems := func(kind string, got []item, want []item) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: got %d results, want %d: %+v", kind, len(got), len(want), got)
+		}
+		for i := range want {
+			g, w := got[i], want[i]
+			// Timestamps are asserted for presence only.
+			if (g.UpdatedAt != "") != (w.UpdatedAt != "") || (g.CompletedAt != "") != (w.CompletedAt != "") {
+				t.Fatalf("%s[%d]: timestamps = %+v, want presence of %+v", kind, i, g, w)
+			}
+			g.UpdatedAt, g.CompletedAt, w.UpdatedAt, w.CompletedAt = "", "", "", ""
+			if g != w {
+				t.Fatalf("%s[%d] = %+v, want %+v", kind, i, g, w)
+			}
+		}
+	}
+	assertItems("chat_sessions", resp.ChatSessions, []item{
+		{ID: sessionID, Found: true, Status: "archived", UpdatedAt: "set"},
+		notFound(foreignSessionID),
+		notFound(missingID),
+	})
+	assertItems("autopilot_runs", resp.AutopilotRuns, []item{
+		notFound(missingID),
+		{ID: runID, Found: true, Status: "completed", CompletedAt: "set"},
+		notFound(foreignRunID),
+	})
+	assertItems("tasks", resp.Tasks, []item{
+		{ID: taskID, Found: true, Status: "running"},
+		notFound(foreignTaskID),
+		notFound(otherRuntimeTaskID),
+	})
+
+	// A token for another workspace is refused before any lookup.
+	req = newDaemonTokenRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/gc-check", body,
+		"00000000-0000-0000-0000-000000000000", "attacker-daemon")
+	req = withURLParam(req, "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.BatchWorkspaceGCCheck, req).Want(http.StatusNotFound)
+}
+
 // ---------------------------------------------------------------------------
 // Membership Cache Integration Tests
 //
