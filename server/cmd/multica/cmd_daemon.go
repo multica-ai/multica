@@ -1248,17 +1248,10 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			_ = logRotator.Close()
 		}
 
-		// Under OUR OWN systemd unit, spawning a successor and exiting 0
-		// loses it: systemd sees a clean stop of Type=simple and kills
-		// everything left in the cgroup — successor included (Setsid escapes
-		// a session, not a cgroup) — while Restart=on-failure never fires
-		// for exit 0. The first auto-update after a boot-autostarted start
-		// would leave the runtime offline until the next reboot. Exit with
-		// the dedicated handoff status instead; the generated unit carries
-		// RestartForceExitStatus for it, so systemd restarts the new binary.
-		// Any other supervisor (launchd's process-group kill, no supervisor
-		// at all) keeps the portable spawn handoff below.
-		if daemonUnderOwnSystemdUnit(profile) {
+		// A service that will restart the daemon on the handoff status should
+		// launch the updated binary itself. A spawned child stays in the old
+		// cgroup and systemd can terminate it while stopping the old process.
+		if daemonUsesSystemdHandoff(profile) {
 			logger.Info("handing off to systemd for the updated binary",
 				"path", restartBin, "exit_code", daemonSystemdHandoffExitStatus)
 			os.Exit(daemonSystemdHandoffExitStatus)

@@ -18,8 +18,8 @@ func platformAutostartSupported() bool { return true }
 // is only ever rewritten when it carries our marker.
 func platformAutostartRefreshAllowed(string) bool { return true }
 
-// platformDaemonUnderOwnSystemdUnit is always false outside Linux.
-func platformDaemonUnderOwnSystemdUnit(string) bool { return false }
+// platformDaemonUsesSystemdHandoff is always false outside Linux.
+func platformDaemonUsesSystemdHandoff(string) bool { return false }
 
 // launchAgentsDir is where launchd loads per-user login agents from. Files
 // dropped here are picked up at the next login without an explicit
