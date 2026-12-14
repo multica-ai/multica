@@ -5093,6 +5093,15 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
+		// agent_task_queue.issue_id cascades with this delete, so collect the
+		// Qoder sessions the issue used before the mapping disappears.
+		qoderSessions, err := qtx.ListQoderSessionIDsByIssue(ctx, issue.ID)
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("list Qoder sessions: %w", err)
+		}
+		if err := enqueueQoderSessionCleanup(ctx, qtx, issue.WorkspaceID, "issue_delete", qoderSessions); err != nil {
+			return issueDeleteResult{}, fmt.Errorf("queue Qoder session cleanup: %w", err)
+		}
 		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
 			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
 		}

@@ -476,6 +476,7 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 			}
 		}
 		h.cleanupInactiveQoder(ctx)
+		h.drainQoderSessionCleanup(ctx)
 		for ws, rev := range desired {
 			if retryLater[ws] || time.Now().Before(retryAt[ws]) {
 				continue
