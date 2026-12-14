@@ -163,7 +163,7 @@ Permissões de repositório:
 | Issues | Opcional. A permissão de leitura e escrita (Read and write) permite que agentes com **Identidade Bot gerenciada** comentem e fechem issues do GitHub. Os tokens dos agentes só a incluem quando a instalação a concede. |
 | Checks | Somente leitura (Read-only); usada para exibir o status de CI. Também é repassada aos tokens dos agentes com **Identidade Bot gerenciada**, para que leiam os check runs |
 | Commit statuses | Somente leitura (Read-only); usada para agregar CI de status legado. Também é repassada aos tokens dos agentes com **Identidade Bot gerenciada** |
-| Actions | Opcional, somente leitura (Read-only); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit. Também permite que agentes com **Identidade Bot gerenciada** leiam as execuções de workflow e seus logs |
+| Actions | Opcional, somente leitura (Read-only) ou leitura e escrita (Read and write); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit. Também permite que agentes com **Identidade Bot gerenciada** leiam as execuções de workflow e seus logs; com Read and write, eles também podem executar novamente e cancelar execuções de workflow |
 
 Assine os seguintes eventos:
 

@@ -1038,14 +1038,16 @@ var errGitHubAppPermissionsNotGranted = errors.New("github app installation has 
 
 // Repository tokens carry what agent work needs. The core set — clone, push
 // branches, open pull requests — is required. Each caller names an optional
-// set that is passed on only when the installation grants it: issues write
-// lets agents comment on and close issues, and the CI reads (workflow runs and
-// logs, check runs, commit statuses) let Managed Bot agents see why their pull
-// request's checks failed. The Qoder bridge keeps the issues-only set.
+// set with the highest level it may pass on; a token carries each optional
+// permission at the level the installation grants, capped at that ceiling.
+// Issues write lets agents comment on and close issues; the CI permissions
+// let Managed Bot agents see why their pull request's checks failed, and
+// Actions write also lets them re-run or cancel workflow runs. The Qoder
+// bridge keeps the issues-only set.
 var (
 	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
-	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "read", "checks": "read", "statuses": "read"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"}
 )
 
 // installationPermissionsTimeout bounds the installation read so a slow reply
@@ -1068,23 +1070,27 @@ func githubPermissionRank(level string) int {
 }
 
 // repositoryTokenPermissionsFor returns the core set plus every permission in
-// optional that the installation grants at or above the needed level. A nil
-// granted map (the installation could not be read) adds only issues write, as
-// before installations were read, and relies on the not-granted fallback.
+// optional that the installation grants, at the granted level capped at the
+// ceiling optional names. A nil granted map (the installation could not be
+// read) adds only issues write, as before installations were read, and relies
+// on the not-granted fallback.
 func repositoryTokenPermissionsFor(optional, granted map[string]string) map[string]string {
 	permissions := make(map[string]string, len(repositoryTokenPermissions)+len(optional))
 	for name, level := range repositoryTokenPermissions {
 		permissions[name] = level
 	}
-	for name, level := range optional {
+	for name, ceiling := range optional {
 		if granted == nil {
 			if name == "issues" {
-				permissions[name] = level
+				permissions[name] = ceiling
 			}
 			continue
 		}
-		if githubPermissionRank(granted[name]) >= githubPermissionRank(level) {
-			permissions[name] = level
+		switch rank := githubPermissionRank(granted[name]); {
+		case rank >= githubPermissionRank(ceiling):
+			permissions[name] = ceiling
+		case rank > 0:
+			permissions[name] = granted[name]
 		}
 	}
 	return permissions

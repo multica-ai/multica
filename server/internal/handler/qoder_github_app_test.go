@@ -67,7 +67,7 @@ func installationPermissionsStub(t *testing.T, w http.ResponseWriter, r *http.Re
 // they never need.
 var fullyGrantedInstallation = map[string]string{
 	"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read",
-	"actions": "read", "checks": "read", "statuses": "read", "administration": "write", "workflows": "write",
+	"actions": "write", "checks": "read", "statuses": "read", "administration": "write", "workflows": "write",
 }
 
 // The issued installation token request must name exactly one repository and
@@ -120,9 +120,9 @@ func TestIssueQoderRepositoryTokenSingleRepositoryScope(t *testing.T) {
 	}
 }
 
-// Managed Bot agent tokens pass on each optional permission exactly when the
-// installation grants it at the needed level, independently of the others,
-// in a single mint, and never request permissions agents do not need.
+// Managed Bot agent tokens pass on each optional permission the installation
+// grants, at the granted level capped at its ceiling, independently of the
+// others, in a single mint, and never request permissions agents do not need.
 func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -136,7 +136,7 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 		{
 			name:    "everything granted",
 			granted: fullyGrantedInstallation,
-			want:    map[string]string{"issues": "write", "actions": "read", "checks": "read", "statuses": "read"},
+			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"},
 		},
 		{
 			name:    "CI reads without issues",
@@ -149,9 +149,9 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 			want:    map[string]string{"issues": "write", "checks": "read", "statuses": "read"},
 		},
 		{
-			name:    "issues read only and checks write",
+			name:    "levels below and above the ceiling",
 			granted: map[string]string{"issues": "read", "checks": "write"},
-			want:    map[string]string{"checks": "read"},
+			want:    map[string]string{"issues": "read", "checks": "read"},
 		},
 		{
 			name:    "core only",
