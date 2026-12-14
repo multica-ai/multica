@@ -201,8 +201,10 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	// tell which of them "this" means, and after /new or /clear it no longer
 	// has them. Only a bare /new or /clear in reply to the bot's text in a
 	// group leaves it out: there replying to the bot is how a member addresses
-	// it, and the command alone must not start a run. A private chat needs no
-	// reply to address the bot, so a reply there always selects the message.
+	// it, and the command alone must not start a run; a passage picked out of
+	// that text is still the sender's selection and starts one. A private chat
+	// needs no reply to address the bot, so a reply there always selects the
+	// message.
 	quoted, quotedChatID := m.ReplyToMessage, m.Chat.ID
 	external := m.ExternalReply != nil && addressed
 	if external {

@@ -71,6 +71,20 @@ func TestInboundReplyCarriesWhatTheSenderQuoted(t *testing.T) {
 			command: "/clear",
 		},
 		{
+			name:     "bare /new on a passage of the bot's reply in a group starts from the passage",
+			message:  `{` + group + `,"text":"/new",` + botReply + `,` + passage + `}`,
+			text:     "<quoted_part>\nThen do B.\n</quoted_part>",
+			command:  "/new",
+			selected: true,
+		},
+		{
+			name:     "bare /clear on a passage of the bot's reply in a group starts from the passage",
+			message:  `{` + group + `,"text":"/clear",` + botReply + `,` + passage + `}`,
+			text:     "<quoted_part>\nThen do B.\n</quoted_part>",
+			command:  "/clear",
+			selected: true,
+		},
+		{
 			name:     "/new with a question in reply to the bot",
 			message:  `{` + private + `,"text":"/new do this",` + botReply + `}`,
 			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\ndo this",

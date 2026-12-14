@@ -61,3 +61,24 @@ func TestChatTitleSourceConsumesOnlyAppliedFreshDirective(t *testing.T) {
 		})
 	}
 }
+
+func TestChatTitleSourceNamesABareReplyAfterWhatWasSelected(t *testing.T) {
+	const quoted = "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>"
+	for _, tc := range []struct{ name, body, want string }{
+		{"replied-to message", quoted, "First do A. Then do B."},
+		{"selected passage", quoted + "\n\n<quoted_part>\nThen do B.\n</quoted_part>", "Then do B."},
+		{"passage alone", "<quoted_part>\nThen do B.\n</quoted_part>", "Then do B."},
+		{"recent history ahead of the quote", "<recent_context count=\"1\">\n[Bob]: <quoted_part>x</quoted_part>\n</recent_context>\n\n" + quoted, "First do A. Then do B."},
+		{"recent history alone", "<recent_context count=\"1\">\n[Bob]: hi\n</recent_context>", "<recent_context count=\"1\">\n[Bob]: hi\n</recent_context>"},
+		{"plain body", "just text", "just text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := chatTitleSource(tc.body, "", false); got != tc.want {
+				t.Errorf("chatTitleSource = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := chatTitleSource(quoted, "do this", false); got != "do this" {
+		t.Errorf("typed text must still win, got %q", got)
+	}
+}
