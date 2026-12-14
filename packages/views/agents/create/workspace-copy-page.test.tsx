@@ -114,7 +114,7 @@ it("finishes the desktop tab before returning to the source workspace", async ()
   fireEvent.click(await screen.findByRole("button", { name: /cancel/i }));
   expect(mocks.finish).toHaveBeenCalledWith("/agents", { dismiss: true });
   expect(mocks.replace).toHaveBeenCalledWith("/source/agents");
-  expect(mocks.finish.mock.invocationCallOrder[0]).toBeLessThan(mocks.replace.mock.invocationCallOrder[0]);
+  expect(mocks.finish).toHaveBeenCalledBefore(mocks.replace);
 });
 
 it("never opens an editable draft on access failure", async () => {
