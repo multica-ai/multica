@@ -7124,10 +7124,15 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
-// issue execution log to an agent's user-facing task history. One agent-scoped
-// query covers exactly the returned task IDs, avoiding unrelated history and an
-// N+1 query per task.
-func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
+// issue execution log to an agent's user-facing task history. One query covers
+// exactly the returned task IDs, avoiding unrelated history and an N+1 query
+// per task.
+//
+// taskIDs must be the IDs of the page ListAgentTasks just returned for this
+// request. That read is already filtered by agent_id after the agent access
+// check, so the IDs are trusted and the usage read does not repeat the agent
+// predicate (a join back to agent_task_queue per usage row).
+func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
 	if len(resp) == 0 {
 		return nil
 	}
@@ -7135,11 +7140,8 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 	// Display metadata for rows ListAgentTasks already read, so it follows
 	// them to the replica.
 	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentTaskUsage, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
-			return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-				AgentID: agentID,
-				TaskIds: taskIDs,
-			})
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskUsageByIDsRow, error) {
+			return q.ListTaskUsageByIDs(ctx, taskIDs)
 		})
 	if err != nil {
 		return err
