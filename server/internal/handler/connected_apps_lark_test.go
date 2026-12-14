@@ -283,6 +283,20 @@ func (f *larkAppsFixture) activeConnectionCount(t *testing.T) int {
 	return n
 }
 
+// lastCallOutcome returns the outcome and error of the fixture task's most
+// recent app_tool_call row.
+func (f *larkAppsFixture) lastCallOutcome(t *testing.T) (string, string) {
+	t.Helper()
+	var outcome, callErr string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT outcome, COALESCE(error, '') FROM app_tool_call WHERE task_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
+		f.taskID,
+	).Scan(&outcome, &callErr); err != nil {
+		t.Fatalf("load last app_tool_call: %v", err)
+	}
+	return outcome, callErr
+}
+
 // MUL-11143: an authorization begun before a disconnect reports expired and
 // leaves the account revoked, including when the disconnect lands while the
 // token poll waits on Feishu / Lark.
@@ -381,6 +395,9 @@ func TestLarkCLIApp_RejectedTokenKeepsReconnectedAccount(t *testing.T) {
 	if row.status != "active" || len(row.access) == 0 {
 		t.Fatalf("reconnected account: status=%q access=%d, want active with tokens", row.status, len(row.access))
 	}
+	if outcome, callErr := f.lastCallOutcome(t); outcome != "error" || !strings.Contains(callErr, "access token") {
+		t.Fatalf("rejected call recorded as (%q, %q), want an access-token error", outcome, callErr)
+	}
 
 	// The reconnected token is the one used next; rejected as well, it does
 	// expire the account.
@@ -394,6 +411,70 @@ func TestLarkCLIApp_RejectedTokenKeepsReconnectedAccount(t *testing.T) {
 	f.up.rejectAllTokens = false
 	if got := f.up.proxyTokens; len(got) != 4 || got[0] != "uat-1" || got[1] != "uat-2" || got[2] != "uat-3" {
 		t.Fatalf("proxied tokens = %v, want uat-1, uat-2, then uat-3 and its refresh", got)
+	}
+}
+
+// MUL-11143: a proxied call keeps to the authorization it started with. When
+// the account is authorized again, or disconnected and reconnected, while the
+// call waits on Feishu / Lark and the old token is then rejected, the call is
+// not retried with the new tokens; it fails with authorization_changed and the
+// new authorization stays active.
+func TestLarkCLIApp_ProxyCallKeepsItsAuthorization(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_grant_a")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	connID := f.connection(t).id
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+	const write = "/open-apis/docx/v1/documents"
+
+	for _, tc := range []struct {
+		name   string
+		change func()
+	}{
+		{"authorized again", func() {}},
+		{"disconnected and reconnected", func() {
+			f.disconnect(t, connID)
+			f.saveManualApp(t, "cli_grant_a")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := len(f.up.proxyCalls)
+			f.up.onForward = func(token string) {
+				f.up.onForward = nil
+				f.up.rejectToken = token
+				tc.change()
+				if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+					t.Fatalf("new authorization = %q, want connected", got)
+				}
+			}
+			w := f.proxyCall(t, runToken, open, http.MethodPost, write, []byte(`{"title":"t"}`))
+			f.up.rejectToken = ""
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "authorization_changed") {
+				t.Fatalf("call across a new authorization = %d: %s", w.Code, w.Body.String())
+			}
+			if got := len(f.up.proxyCalls) - calls; got != 1 {
+				t.Fatalf("upstream calls = %d, want 1 (no retry on the new authorization)", got)
+			}
+			if row := f.connection(t); row.status != "active" || len(row.access) == 0 {
+				t.Fatalf("new authorization: status=%q access=%d, want active with tokens", row.status, len(row.access))
+			}
+			if outcome, callErr := f.lastCallOutcome(t); outcome != "error" || !strings.Contains(callErr, "authorization changed") {
+				t.Fatalf("call recorded as (%q, %q), want an authorization-changed error", outcome, callErr)
+			}
+			// The next call runs on the new authorization.
+			if w := f.proxyCall(t, runToken, open, http.MethodPost, write, []byte(`{"title":"t"}`)); w.Code != http.StatusOK {
+				t.Fatalf("call on the new authorization = %d: %s", w.Code, w.Body.String())
+			}
+		})
 	}
 }
 
