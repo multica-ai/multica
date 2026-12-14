@@ -1,4 +1,15 @@
 {
+  "workspace_copy": {
+    "changed": "La configuration source a changé. Relancez la copie pour vérifier les paramètres actuels. Les modifications du brouillon seront perdues.",
+    "restart": "Relancer la copie",
+    "qoder": "Qoder Cloud Agents ignore ces paramètres de modèle et les compétences sélectionnées. Revenez à l’environnement précédent pour retrouver votre sélection.",
+    "action": "Copier vers un espace de travail…",
+    "notice": "La copie est indépendante et privée par défaut. Vérifiez les références dans les instructions. Les secrets, paramètres MCP, arguments personnalisés et autorisations sont exclus.",
+    "model": "Modèle source :",
+    "skills": "Vérifiez les compétences avant de les sélectionner. Un même nom peut cacher un comportement différent.",
+    "unmatched": "Aucune correspondance unique",
+    "unavailable": "Connectez un environnement d’exécution dans cet espace."
+  },
   "page": {
     "title": "Agents",
     "new_agent": "Nouvel agent",

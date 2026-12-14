@@ -194,9 +194,10 @@ export function DesktopNavigationProvider({
   children: React.ReactNode;
 }) {
   const appUrl = requireRuntimeAppUrl("DesktopNavigationProvider");
-  // The active session's url IS the location. Primitive subscription: this
-  // only re-renders when the active url actually changes.
   const activeUrl = useActiveTabUrl();
+  // History is stable across tab switches and title/scroll updates. A
+  // navigation replaces the object, releasing any weakly held draft.
+  const pageSession = useTabStore((s) => getActiveTab(s)?.history);
   const location = useMemo(() => {
     const url = activeUrl ?? "/";
     const { pathname, suffix } = splitTabUrl(url);
@@ -208,6 +209,23 @@ export function DesktopNavigationProvider({
 
   const adapter: NavigationAdapter = useMemo(
     () => ({
+      pageSession,
+      isCurrentPage: () => !!pageSession && getActiveTab(useTabStore.getState())?.history === pageSession,
+      finishPageSession: (path, opts) => {
+        if (!pageSession) return;
+        const store = useTabStore.getState();
+        const tab = getActiveTab(store);
+        const slug = store.activeWorkspaceSlug;
+        // Keep existing history and pinned tabs. A dedicated copy tab can
+        // simply close and let the workspace resume its previous tab.
+        if (opts?.dismiss && slug && tab?.history === pageSession &&
+            !tab.pinned && tab.history.stack.length === 1 &&
+            store.byWorkspace[slug].tabs.length > 1) {
+          store.closeTab(tab.id);
+          return;
+        }
+        store.replaceSessionPage(pageSession, path);
+      },
       push: (path: string) => {
         if (path === "/login") {
           useAuthStore.getState().logout();
@@ -277,7 +295,7 @@ export function DesktopNavigationProvider({
       workspacesInOtherWindows: () => [...otherWindowWorkspaces()],
       getShareableUrl: (path: string) => `${appUrl}${path}`,
     }),
-    [appUrl, location],
+    [appUrl, location, pageSession],
   );
 
   return <NavigationProvider value={adapter}>{children}</NavigationProvider>;

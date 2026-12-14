@@ -2882,6 +2882,26 @@ export const EMPTY_CANCEL_TASK_RESPONSE: CancelTaskResponse = {
   created_at: "",
 };
 
+export const AgentCopyPreviewSchema = z.object({
+  source_version: z.string().min(1),
+  max_concurrent_tasks: z.number().int(),
+  tool_details_visibility: z.enum(["restricted", "everyone"]),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  instructions: z.string().default(""),
+  avatar_url: z.string().optional(),
+  model: z.string().default(""),
+  thinking_level: z.string().default(""),
+  service_tier: z.string().default(""),
+  conversation_starters: z.array(z.object({ label: z.string(), prompt: z.string() })).default([]),
+  skill_names: z.array(z.string()).default([]),
+});
+
+export const AgentCopyResultSchema = z.object({
+  id: z.string().min(1),
+  workspace_id: z.string().min(1),
+});
+
 export const AgentBuilderSessionSchema = z.object({
   session_id: z.string(),
   builder_agent_id: z.string(),
@@ -5536,9 +5556,10 @@ export const EMPTY_TEAM_APP_IMPACT: TeamAppImpact = {
   pending_requests: 0,
 };
 
-// Only `pinned_at` is new here; every other field keeps its pre-schema
-// leniency so one odd workspace can never empty the whole switcher.
+// Older servers may omit the viewer role. Keep optional fields lenient
+// so one odd workspace can never empty the whole switcher.
 export const WorkspaceListItemSchema = z.object({
+  viewer_role: z.enum(["owner", "admin", "member", "guest"]).optional().catch(undefined),
   id: z.string(),
   name: z.string(),
   slug: z.string(),

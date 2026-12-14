@@ -40,6 +40,9 @@ interface CreateAgentForm {
   selectedRuntime: RuntimeDevice | null;
   members: MemberWithUser[];
   workspaceSkills: SkillSummary[];
+  skillsLoaded: boolean;
+  skillsFailed: boolean;
+  retrySkills: () => void;
   currentUserId: string | null;
   /** Every non-name precondition the create button depends on. */
   draftReady: boolean;
@@ -76,6 +79,7 @@ export function useCreateAgentForm(options?: {
    * and the picker must show THAT — showing the first usable one instead is how
    * MUL-5163 presented runtime A while every message ran on B.
    */
+  initialDraft?: AgentDraft;
   runtimeSeed?: RuntimeSeed;
 }): CreateAgentForm {
   const wsId = useWorkspaceId();
@@ -92,10 +96,12 @@ export function useCreateAgentForm(options?: {
   const {
     data: workspaceSkills = [],
     isSuccess: workspaceSkillsLoaded,
+    isError: skillsFailed,
+    refetch: refetchSkills,
     fetchStatus: workspaceSkillsFetchStatus,
   } = useQuery(skillListOptions(wsId));
 
-  const [draft, setDraft] = useState<AgentDraft>(EMPTY_AGENT_DRAFT);
+  const [draft, setDraft] = useState<AgentDraft>(options?.initialDraft ?? EMPTY_AGENT_DRAFT);
 
   // Drafts can arrive after the catalog through duplication or restoration.
   // Persist the reconciliation in the draft so the picker, autosave and submit agree.
@@ -165,6 +171,9 @@ export function useCreateAgentForm(options?: {
     selectedRuntime,
     members,
     workspaceSkills,
+    skillsLoaded: workspaceSkillsLoaded,
+    skillsFailed,
+    retrySkills: () => { void refetchSkills(); },
     currentUserId,
     draftReady:
       selectedRuntime != null &&

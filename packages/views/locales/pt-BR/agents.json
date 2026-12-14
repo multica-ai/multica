@@ -1,4 +1,15 @@
 {
+  "workspace_copy": {
+    "changed": "A configuração de origem mudou. Reinicie a cópia para revisar as configurações atuais. As alterações no rascunho serão descartadas.",
+    "restart": "Reiniciar cópia",
+    "qoder": "O Qoder Cloud Agents ignora estas configurações do modelo e as habilidades selecionadas. Volte ao ambiente anterior para recuperar sua seleção.",
+    "action": "Copiar para outro espaço de trabalho…",
+    "notice": "A cópia é independente e privada por padrão. Confira as referências nas instruções. Segredos, configurações MCP, argumentos personalizados e permissões ficam de fora.",
+    "model": "Modelo original:",
+    "skills": "Confira as habilidades antes de selecioná-las. Nomes iguais não garantem o mesmo comportamento.",
+    "unmatched": "Sem correspondência única",
+    "unavailable": "Conecte um ambiente de execução neste espaço."
+  },
   "page": {
     "title": "Agentes",
     "new_agent": "Novo agente",

@@ -1,4 +1,15 @@
 {
+  "workspace_copy": {
+    "changed": "來源 Agent 設定已變更，無法繼續複製。請重新開始並確認最新設定，目前草稿的修改將會捨棄。",
+    "restart": "重新複製",
+    "qoder": "Qoder Cloud Agents 不會使用此處的模型設定或所選 skill。切回其他執行環境可還原 skill 選擇。",
+    "action": "複製到其他工作區…",
+    "notice": "副本獨立運作，預設僅自己可呼叫。請檢查指令中的資源引用。密鑰、MCP 設定、自訂參數和授權清單不會複製。",
+    "model": "來源模型：",
+    "skills": "請核對內容後勾選技能，同名技能的行為可能不同。",
+    "unmatched": "無唯一相符項目",
+    "unavailable": "請先在此工作區連接可用的執行環境。"
+  },
   "page": {
     "title": "AI 代理",
     "new_agent": "新建 AI 代理",
