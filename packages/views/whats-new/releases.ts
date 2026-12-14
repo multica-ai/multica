@@ -2,7 +2,7 @@ import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Fla
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,98 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.15.1",
+    date: "2026-12-14",
+    highlights: [
+      {
+        id: "workflow-routing",
+        icon: Workflow,
+        hero: WORKFLOW_ROUTING_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=workflows` },
+        copy: {
+          en: {
+            title: "Let agents choose a workflow's next step",
+            body: "In Settings → Workflows, open a step handed to an agent and set Next step to By instructions. In What this step does, say where the issue should go; type # to reference a step.",
+          },
+          "zh-Hans": {
+            title: "让智能体决定工作流的下一步",
+            body: "在「设置 → 工作流」里打开交给智能体的步骤，把「下一步」设为「按说明判断」。在「这一步要做什么」里写明任务该去哪，输入 # 即可引用步骤。",
+          },
+          "zh-Hant": {
+            title: "讓 AI 代理決定工作流的下一步",
+            body: "在「設定 → 工作流」中打開交給 AI 代理的步驟，把「下一步」設為「按說明判斷」。在「這一步要做什麼」裡寫明任務該去哪，輸入 # 即可引用步驟。",
+          },
+          ja: {
+            title: "次のステップをエージェントに任せる",
+            body: "「設定 → ワークフロー」でエージェントに引き継ぐステップを開き、「次のステップ」を「説明に従って判断」にします。「このステップでやること」にタスクの行き先を書き、# を入力するとステップを参照できます。",
+          },
+          ko: {
+            title: "워크플로의 다음 단계를 에이전트에게 맡기기",
+            body: "'설정 → 워크플로'에서 에이전트에게 인계하는 단계를 열고 '다음 단계'를 '설명에 따라 판단'으로 바꾸세요. '이 단계에서 할 일'에 태스크가 갈 곳을 적고, #을 입력하면 단계를 참조할 수 있습니다.",
+          },
+          fr: {
+            title: "Laissez les agents choisir l'étape suivante",
+            body: "Dans Paramètres → Workflows, ouvrez une étape confiée à un agent et réglez Étape suivante sur Selon les instructions. Dans Ce que fait cette étape, indiquez où doit aller la tâche ; tapez # pour citer une étape.",
+          },
+          es: {
+            title: "Deja que los agentes elijan el siguiente paso",
+            body: "En Configuración → Flujos de trabajo, abre un paso asignado a un agente y pon Siguiente paso en Según las instrucciones. En Qué hace este paso, indica adónde debe ir la tarea; escribe # para citar un paso.",
+          },
+          ru: {
+            title: "Пусть агент выбирает следующий шаг",
+            body: "В разделе «Настройки → Рабочие процессы» откройте этап, переданный агенту, и для «Следующий шаг» выберите «По инструкциям». В поле «Что нужно сделать на этом этапе» укажите, куда отправить задачу; чтобы сослаться на шаг, введите #.",
+          },
+          "pt-BR": {
+            title: "Deixe os agentes escolherem a próxima etapa",
+            body: "Em Configurações → Fluxos de trabalho, abra uma etapa entregue a um agente e defina Próxima etapa como Pelas instruções. Em O que esta etapa faz, diga para onde a tarefa deve ir; digite # para citar uma etapa.",
+          },
+        },
+      },
+      {
+        id: "agent-thread-concurrency",
+        icon: MessageSquarePlus,
+        copy: {
+          en: {
+            title: "One agent, several threads at once",
+            body: "While an agent works on an issue, mention it in a new comment to start another thread. It works on both at the same time, and each thread keeps its own context.",
+          },
+          "zh-Hans": {
+            title: "同一个智能体，多个讨论同时进行",
+            body: "智能体正在处理任务时，在新评论里再次提及它，就会开启另一个讨论。两边同时进行，每个讨论各自保留上下文。",
+          },
+          "zh-Hant": {
+            title: "同一個 AI 代理，多個討論同時進行",
+            body: "AI 代理正在處理任務時，在新評論中再次提及它，就會開啟另一個討論。兩邊同時進行，每個討論各自保留上下文。",
+          },
+          ja: {
+            title: "1 つのエージェントで複数のスレッドを同時に",
+            body: "エージェントがタスクに取り組んでいる間も、新しいコメントでメンションすると別のスレッドが始まります。両方が同時に進み、スレッドごとにコンテキストが保たれます。",
+          },
+          ko: {
+            title: "한 에이전트로 여러 스레드를 동시에",
+            body: "에이전트가 태스크를 작업하는 중에도 새 댓글에서 멘션하면 다른 스레드가 시작됩니다. 두 스레드가 동시에 진행되며, 스레드마다 맥락이 따로 유지됩니다.",
+          },
+          fr: {
+            title: "Un agent, plusieurs fils à la fois",
+            body: "Pendant qu'un agent travaille sur une tâche, mentionnez-le dans un nouveau commentaire pour ouvrir un autre fil. Il avance sur les deux en même temps, et chaque fil garde son propre contexte.",
+          },
+          es: {
+            title: "Un agente, varias conversaciones a la vez",
+            body: "Mientras un agente trabaja en una tarea, menciónalo en un comentario nuevo para abrir otra conversación. Avanza en ambas al mismo tiempo y cada una conserva su propio contexto.",
+          },
+          ru: {
+            title: "Один агент — несколько тредов сразу",
+            body: "Пока агент работает над задачей, упомяните его в новом комментарии, чтобы начать ещё один тред. Он ведёт оба одновременно, и у каждого треда свой контекст.",
+          },
+          "pt-BR": {
+            title: "Um agente, várias threads ao mesmo tempo",
+            body: "Enquanto um agente trabalha em uma tarefa, mencione-o em um novo comentário para abrir outra thread. Ele avança nas duas ao mesmo tempo, e cada thread mantém seu próprio contexto.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.15.0",
     date: "2026-12-11",
