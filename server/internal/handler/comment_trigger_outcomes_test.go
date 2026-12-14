@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func findCommentOutcome(t *testing.T, outcomes []CommentTriggerOutcome, targetID string) CommentTriggerOutcome {
@@ -312,5 +315,93 @@ func TestCreateComment_SquadLeaderSelfMentionCompletedTaskDoesNotFakeSuccess(t *
 	}
 	if total != 1 {
 		t.Errorf("leader tasks = %d, want 1 (self-mention suppressed, no new task)", total)
+	}
+}
+
+// The same report can be the final deliverable or a request for a specific
+// next step. Report routing facts without inferring intent from the text.
+func TestCreateComment_AgentHandoffRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, next string
+		noRoute    bool
+	}{
+		{name: "reply to delegator without a mention", noRoute: true},
+		{name: "plain name", next: "lead", noRoute: true},
+		{name: "ask delegator to decide", next: "coordinator"},
+		{name: "ask another agent to release", next: "release"},
+		{name: "intentional note", next: "note"},
+		{name: "blocked mention", next: "blocked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			coordinator := dbfx.Agent(t, "Coordinator", testRuntimeID)
+			worker := dbfx.Agent(t, "Tester", testRuntimeID)
+			release := dbfx.Agent(t, "Release", testRuntimeID)
+			issue := dbfx.Issue(t, "Regression results", testutil.Cols{
+				"status": "in_progress", "assignee_type": "agent", "assignee_id": coordinator,
+			})
+			source := dbfx.Task(t, coordinator, testutil.Cols{
+				"runtime_id": testRuntimeID, "issue_id": issue, "status": "completed",
+			})
+			parent := dbfx.Comment(t, issue, agentMention("Tester", worker)+" run the tests", testutil.Cols{
+				"author_type": "agent", "author_id": coordinator, "source_task_id": source,
+			})
+			task := dbfx.Task(t, worker, testutil.Cols{
+				"runtime_id": testRuntimeID, "issue_id": issue, "status": "running",
+				"trigger_comment_id": parent, "delegated_from_task_id": source,
+				"originator_user_id": testUserID, "accountable_user_id": testUserID,
+			})
+			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issue)
+			dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1 AND id <> $2", issue, parent)
+			content := "All tests passed."
+			var want string
+			switch tc.next {
+			case "lead":
+				content += " lead"
+			case "coordinator":
+				want = coordinator
+				content += " " + agentMention("Coordinator", want) + " decide whether to ship"
+			case "release":
+				want = release
+				content += " " + agentMention("Release", want) + " ship the release"
+			case "note":
+				content = "/note " + content
+			case "blocked":
+				content += " " + agentMention("Missing", "00000000-0000-4000-8000-000000000001")
+			}
+			got := postAgentComment(t, issue, worker, task, map[string]any{"content": content, "parent_id": parent})
+			if got.NoAgentRoute != tc.noRoute {
+				t.Fatalf("no_agent_route = %v, want %v, outcomes = %+v", got.NoAgentRoute, tc.noRoute, got.TriggerOutcomes)
+			}
+			if tc.next == "blocked" && (len(got.TriggerOutcomes) != 1 || got.TriggerOutcomes[0].Status != DispatchBlocked) {
+				t.Fatalf("missing refusal: %+v", got.TriggerOutcomes)
+			}
+			for _, id := range []string{coordinator, release} {
+				count := queuedTaskCountForAgentIssue(t, issue, id)
+				if (id == want && count != 1) || (id != want && count != 0) {
+					t.Fatalf("queued %d for %s, expected only %q", count, id, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCreateComment_NoAgentRouteSkipsSquadAndHumanHandoffs(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		wantLeader    int
+	}{
+		{"implicit leader", "Tests passed.", 1},
+		{"waiting for a person", handoffMention("member", "Owner", testUserID) + " please approve", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			got := postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": tc.content})
+			if got.NoAgentRoute || len(got.TriggerOutcomes) != 0 {
+				t.Fatalf("unexpected routing diagnostic %+v", got)
+			}
+			if n := f.queuedTasks(t, f.leaderID); n != tc.wantLeader {
+				t.Fatalf("leader runs = %d, want %d", n, tc.wantLeader)
+			}
+		})
 	}
 }
