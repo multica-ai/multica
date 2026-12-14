@@ -280,5 +280,14 @@
     "clear_and_continue": "Effacer les filtres et continuer",
     "undo_item": "Annuler {{label}}",
     "just_done_archived": "{{label}} marqué comme terminé et archivé"
+  },
+  "quick_create_toast": {
+    "created": "Tâche {{identifier}} créée : {{title}}",
+    "failed": "Impossible de créer la tâche",
+    "unconfirmed": "Vérifiez si la tâche a été créée",
+    "open_issue": "Ouvrir la tâche",
+    "view_reason": "Voir pourquoi",
+    "view_details": "Voir les détails",
+    "dismiss": "Fermer"
   }
 }

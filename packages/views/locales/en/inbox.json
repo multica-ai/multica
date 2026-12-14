@@ -280,5 +280,14 @@
     "clear_and_continue": "Clear filters and continue",
     "undo_item": "Undo {{label}}",
     "just_done_archived": "Marked {{label}} as done and archived"
+  },
+  "quick_create_toast": {
+    "created": "Created {{identifier}}: {{title}}",
+    "failed": "Couldn't create the issue",
+    "unconfirmed": "Check whether the issue was created",
+    "open_issue": "Open issue",
+    "view_reason": "See why",
+    "view_details": "View details",
+    "dismiss": "Dismiss"
   }
 }

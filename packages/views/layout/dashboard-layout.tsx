@@ -17,6 +17,7 @@ import { SpacePanel } from "./space-panel";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { AppShellSkeleton } from "./workspace-loader";
 import { GlobalShortcuts } from "./global-shortcuts";
+import { QuickCreateOutcomeToasts } from "../inbox/components/quick-create-outcome-toast";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -71,6 +72,7 @@ export function DashboardLayout({
           <AppShellProvider>
             <ShellRouteDataPrefetch>
               <GlobalShortcuts />
+              <QuickCreateOutcomeToasts />
               <WorkspacePresencePrefetch />
               <AppRail className="hidden md:flex" />
               <CompactNavSheet />

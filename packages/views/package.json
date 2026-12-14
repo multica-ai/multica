@@ -46,6 +46,7 @@
     "./agents/manual-create-agent-page": "./agents/create/manual-create-agent-page.tsx",
     "./members": "./members/index.ts",
     "./inbox": "./inbox/index.ts",
+    "./inbox/quick-create-outcome-toast": "./inbox/components/quick-create-outcome-toast.tsx",
     "./runtimes": "./runtimes/index.ts",
     "./runtimes/components/provider-logo": "./runtimes/components/provider-logo.tsx",
     "./settings/components/dingtalk-mark": "./settings/components/dingtalk-mark.tsx",

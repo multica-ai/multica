@@ -271,5 +271,14 @@
     "clear_and_continue": "清除筛选，继续处理",
     "undo_item": "撤销 {{label}}",
     "just_done_archived": "刚将 {{label}} 标为完成并归档"
+  },
+  "quick_create_toast": {
+    "created": "已创建 {{identifier}}：{{title}}",
+    "failed": "创建任务失败",
+    "unconfirmed": "需要确认任务是否已创建",
+    "open_issue": "打开任务",
+    "view_reason": "查看原因",
+    "view_details": "查看详情",
+    "dismiss": "关闭"
   }
 }

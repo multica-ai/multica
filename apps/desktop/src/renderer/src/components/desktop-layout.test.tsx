@@ -65,6 +65,11 @@ vi.mock("@multica/views/platform", () => ({
   useDesktopUnreadBadge: () => {},
 }));
 
+// The quick-create reminder listens on the realtime socket.
+vi.mock("@multica/views/inbox/quick-create-outcome-toast", () => ({
+  QuickCreateOutcomeToasts: () => null,
+}));
+
 vi.mock("@multica/views/layout", () => ({
   AppBottomBar: () => null,
   AppRail: () => null,

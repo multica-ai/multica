@@ -271,5 +271,14 @@
     "clear_and_continue": "필터 지우고 계속하기",
     "undo_item": "{{label}} 실행 취소",
     "just_done_archived": "{{label}}을(를) 완료로 표시하고 보관했습니다"
+  },
+  "quick_create_toast": {
+    "created": "{{identifier}} 생성됨: {{title}}",
+    "failed": "태스크를 만들지 못했습니다",
+    "unconfirmed": "태스크가 생성되었는지 확인하세요",
+    "open_issue": "태스크 열기",
+    "view_reason": "이유 보기",
+    "view_details": "세부 정보 보기",
+    "dismiss": "닫기"
   }
 }
