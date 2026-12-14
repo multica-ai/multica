@@ -916,7 +916,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
-		"lark-cli skills list",
+		"\"${LARK_CLI_PATH:-lark-cli}\" skills list",
 		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
 		"apps_request_connection",
 	} {
@@ -924,8 +924,11 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, block)
 		}
 	}
-	if strings.Contains(block, "was not detected on this runtime host") {
+	if strings.Contains(block, "was not detected and could not be downloaded") {
 		t.Errorf("unexpected missing-binary note when binary is present:\n%s", block)
+	}
+	if !strings.Contains(block, "LARK_CLI_PATH") {
+		t.Errorf("expected LARK_CLI_PATH guidance in\n%s", block)
 	}
 
 	missingBlock := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
@@ -933,7 +936,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 		AccountScope: "personal", Level: "write", AccountStatus: "connected",
 		CLIBrand: "feishu", CLIAppID: "cli_abc", CLIBinaryMissing: true,
 	}})
-	if !strings.Contains(missingBlock, "-tags authsidecar") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
+	if !strings.Contains(missingBlock, "multica daemon ensure-lark-cli") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
 		t.Errorf("missing binary guidance absent:\n%s", missingBlock)
 	}
 }
