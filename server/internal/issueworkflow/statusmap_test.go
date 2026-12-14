@@ -194,3 +194,90 @@ func TestStatusMapRoutesATerminalStatusOnlyAsConfigured(t *testing.T) {
 		t.Fatalf("a configured Next at a terminal status must be kept:\n%s", brief)
 	}
 }
+
+// routedByInstructions is a review step whose instructions pick the next
+// status, naming two of them by reference (MUL-11131).
+func routedByInstructions() BriefInput {
+	def := Definition{Name: "Delivery", Steps: stepsFor(ArrangeKeys([]string{"in_progress", "in_review", "qa", "blocked"}))}
+	def = withHandoffs(def, []Step{
+		{StatusKey: "in_progress", Handler: Handler{Type: HandlerAgent, ID: testAgentID}, Instructions: "Build it.", RouteByInstructions: true},
+		{
+			StatusKey: "in_review", Handler: Handler{Type: HandlerAgent, ID: testAgentID}, RouteByInstructions: true,
+			Instructions: "Send blocking issues back to {{status:in_progress}}.\nUI changes go to {{status:qa}}; the rest to {{status:done}}.",
+		},
+	})
+	return BriefInput{
+		Workflow: def, IssueIdentifier: "MUL-7",
+		StatusName: func(key string) string {
+			if key == "qa" {
+				return "QA"
+			}
+			return ""
+		},
+		HandlerName: func(step Step) string {
+			if step.HandsOff() {
+				return "Sentinel"
+			}
+			return ""
+		},
+	}
+}
+
+func TestStatusMapLeavesRoutingToTheInstructions(t *testing.T) {
+	in := routedByInstructions()
+	in.StatusKey = "in_review"
+	brief := Brief(in)
+	for _, want := range []string{
+		// References read as the map names statuses: key, then name.
+		"> Send blocking issues back to `in_progress`.\n> UI changes go to `qa` (QA); the rest to `done`.\n",
+		"- `in_review` — Delivered; awaiting review.   ← current\n" +
+			"    Hands off to Sentinel.\n" +
+			"    Routes: where the step instructions send the work; the statuses they name are suggestions, so pick any status on this map that fits where the issue stands.\n",
+		"- `in_progress`\n    Hands off to Sentinel. Their step: Build it.\n    Routes: by its step instructions.\n",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief is missing %q:\n%s", want, brief)
+		}
+	}
+	// Nothing defaults to the next column.
+	for _, unwanted := range []string{"next `qa`", "next `in_review`", "{{status:"} {
+		if strings.Contains(brief, unwanted) {
+			t.Errorf("brief carries %q:\n%s", unwanted, brief)
+		}
+	}
+}
+
+func TestStepCommandsLeaveRoutingToTheInstructions(t *testing.T) {
+	in := routedByInstructions()
+	in.StatusKey = "in_review"
+	brief := stepCommandsBrief(in)
+	want := "Step done      → multica issue status MUL-7 <status>, the one your step instructions name for the outcome\n"
+	if !strings.Contains(brief, want) {
+		t.Fatalf("brief is missing %q:\n%s", want, brief)
+	}
+	if strings.Contains(brief, "issue status MUL-7 qa") {
+		t.Fatalf("brief defaults to the next column:\n%s", brief)
+	}
+}
+
+func TestNormalizeHandoffKeepsRoutingOnlyForAgents(t *testing.T) {
+	agent := NormalizeHandoff(Step{
+		StatusKey: "a", Handler: Handler{Type: HandlerSquad, ID: testAgentID},
+		NextStatusKey: "b", BackStatusKey: "c", RouteByInstructions: true,
+	})
+	if !agent.RouteByInstructions || agent.NextStatusKey != "" || agent.BackStatusKey != "" {
+		t.Fatalf("squad handoff = %+v, want routing kept and next/back cleared", agent)
+	}
+	member := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: HandlerMember, ID: testAgentID}, RouteByInstructions: true})
+	if member.RouteByInstructions {
+		t.Fatalf("member handoff = %+v, want no routing", member)
+	}
+	raw, err := EncodeSteps([]Step{agent, member})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeSteps(raw)
+	if err != nil || !got[0].RouteByInstructions || got[1].RouteByInstructions {
+		t.Fatalf("DecodeSteps(%s) = %+v, %v", raw, got, err)
+	}
+}

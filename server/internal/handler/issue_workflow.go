@@ -69,6 +69,9 @@ type IssueWorkflowStepPayload struct {
 	Instructions  string                      `json:"instructions"`
 	NextStatusKey string                      `json:"next_status_key,omitempty"`
 	BackStatusKey string                      `json:"back_status_key,omitempty"`
+	// RouteByInstructions leaves where the issue goes next to the handler's
+	// reading of the instructions, with no next or send-back status.
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 type IssueWorkflowResponse struct {
@@ -109,21 +112,23 @@ type workflowMappingPlan struct {
 
 func stepToPayload(s issueworkflow.Step) IssueWorkflowStepPayload {
 	return IssueWorkflowStepPayload{
-		StatusKey:     s.StatusKey,
-		Handler:       IssueWorkflowHandlerPayload{Type: s.Handler.Type, ID: s.Handler.ID},
-		Instructions:  s.Instructions,
-		NextStatusKey: s.NextStatusKey,
-		BackStatusKey: s.BackStatusKey,
+		StatusKey:           s.StatusKey,
+		Handler:             IssueWorkflowHandlerPayload{Type: s.Handler.Type, ID: s.Handler.ID},
+		Instructions:        s.Instructions,
+		NextStatusKey:       s.NextStatusKey,
+		BackStatusKey:       s.BackStatusKey,
+		RouteByInstructions: s.RouteByInstructions,
 	}
 }
 
 func payloadToStep(statusKey string, in IssueWorkflowStepPayload) issueworkflow.Step {
 	return issueworkflow.Step{
-		StatusKey:     statusKey,
-		Handler:       issueworkflow.Handler{Type: in.Handler.Type, ID: in.Handler.ID},
-		Instructions:  in.Instructions,
-		NextStatusKey: in.NextStatusKey,
-		BackStatusKey: in.BackStatusKey,
+		StatusKey:           statusKey,
+		Handler:             issueworkflow.Handler{Type: in.Handler.Type, ID: in.Handler.ID},
+		Instructions:        in.Instructions,
+		NextStatusKey:       in.NextStatusKey,
+		BackStatusKey:       in.BackStatusKey,
+		RouteByInstructions: in.RouteByInstructions,
 	}
 }
 
@@ -315,12 +320,13 @@ type NewWorkflowStatus struct {
 // status to create, with its handoff. Next and back statuses must name
 // existing statuses.
 type IssueWorkflowStepInput struct {
-	StatusKey     string                       `json:"status_key,omitempty"`
-	NewStatus     *NewWorkflowStatus           `json:"new_status,omitempty"`
-	Handler       *IssueWorkflowHandlerPayload `json:"handler,omitempty"`
-	Instructions  string                       `json:"instructions,omitempty"`
-	NextStatusKey string                       `json:"next_status_key,omitempty"`
-	BackStatusKey string                       `json:"back_status_key,omitempty"`
+	StatusKey           string                       `json:"status_key,omitempty"`
+	NewStatus           *NewWorkflowStatus           `json:"new_status,omitempty"`
+	Handler             *IssueWorkflowHandlerPayload `json:"handler,omitempty"`
+	Instructions        string                       `json:"instructions,omitempty"`
+	NextStatusKey       string                       `json:"next_status_key,omitempty"`
+	BackStatusKey       string                       `json:"back_status_key,omitempty"`
+	RouteByInstructions bool                         `json:"route_by_instructions,omitempty"`
 }
 
 type IssueWorkflowWriteRequest struct {
@@ -363,10 +369,11 @@ func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID,
 	var created []db.IssueStatus
 	for _, in := range inputs {
 		step := issueworkflow.Step{
-			StatusKey:     in.StatusKey,
-			Instructions:  in.Instructions,
-			NextStatusKey: in.NextStatusKey,
-			BackStatusKey: in.BackStatusKey,
+			StatusKey:           in.StatusKey,
+			Instructions:        in.Instructions,
+			NextStatusKey:       in.NextStatusKey,
+			BackStatusKey:       in.BackStatusKey,
+			RouteByInstructions: in.RouteByInstructions,
 		}
 		if in.Handler != nil {
 			step.Handler = issueworkflow.Handler{Type: in.Handler.Type, ID: in.Handler.ID}
