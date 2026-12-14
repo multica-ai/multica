@@ -9,6 +9,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import type { Attachment } from "@multica/core/types";
+import { api } from "@multica/core/api";
 
 const { downloadMock, getBaseUrlMock, getAttachmentMock, toastErrorMock } = vi.hoisted(() => ({
   downloadMock: vi.fn(),
@@ -72,6 +73,9 @@ const STRINGS: Record<string, Record<string, string>> = {
     back_to_split: "Back to split view",
     close: "Close",
     preview_unsupported: "This file type can't be previewed.",
+    structured_parse_failed: "Could not parse this file",
+    preview_loading: "Loading preview…",
+    preview_failed: "Couldn't load preview",
     open_in_new_tab: "Open in new tab",
     previous: "Previous",
     next: "Next",
@@ -253,6 +257,68 @@ describe("Attachment dock", () => {
     fireEvent.click(toggle);
     expect(file).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("region", { name: "shot-2.png" })).toBe(viewer);
+  });
+
+  it("reserves G and I for the focused preview and leaves the page its shortcuts", () => {
+    const overview = vi.fn();
+    function IssueSurface() {
+      const dock = usePreviewDock(true);
+      return (
+        <PreviewSequenceProvider
+          items={sequenceOf(THREE)}
+          dock={dock}
+          onOpenOverview={overview}
+          describeItem={() => ({ info: "Image details" })}
+        >
+          <div ref={dock.hostRef} data-testid="surface"><Opener openKey={THREE[0]!.id} /></div>
+        </PreviewSequenceProvider>
+      );
+    }
+    render(<IssueSurface />);
+    openDock();
+    expect(screen.getByRole("region")).toHaveAttribute("aria-keyshortcuts", "G I");
+    expect(fireEvent.keyDown(document.body, { key: "g" })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: "i" })).toBe(true);
+    expect(overview).not.toHaveBeenCalled();
+    expect(screen.queryByText("Image details")).toBeNull();
+    fireEvent.keyDown(nextButton(), { key: "i" });
+    expect(screen.getByText("Image details")).toBeInTheDocument();
+    fireEvent.keyDown(nextButton(), { key: "g" });
+    expect(overview).toHaveBeenCalledWith(THREE[0]!.id);
+  });
+
+  it("uses the page theme for loading and failure, and dark controls only over the fullscreen backdrop", async () => {
+    let fail!: () => void;
+    vi.mocked(api.getAttachmentTextContent).mockImplementationOnce(() => new Promise((_, reject) => {
+      fail = () => reject(new Error("Unavailable"));
+    }));
+    render(<DockedSurface files={[fileAttachment(1, "notes.md", "text/markdown")]} />);
+    openDock();
+    const loading = await screen.findByText("Loading preview…");
+    expect(loading.closest(".dark")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    expect(loading.closest(".dark")).not.toBeNull();
+    fail();
+    const error = await screen.findByText("Couldn't load preview");
+    expect(error.closest(".dark")).not.toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(error.closest(".dark")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Download" }).at(-1)?.closest(".dark")).toBeNull();
+  });
+
+  it("keeps audio and parse warnings in the dock theme when paging across file types", async () => {
+    vi.mocked(api.getAttachmentTextContent).mockResolvedValueOnce({ text: "{", originalContentType: "application/json" });
+    render(<DockedSurface files={[
+      imageAttachment(1),
+      fileAttachment(2, "recording.mp3", "audio/mpeg"),
+      fileAttachment(3, "data.json", "application/json"),
+    ]} />);
+    openDock();
+    fireEvent.click(nextButton());
+    await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());
+    expect(document.querySelector("audio")?.closest(".dark")).toBeNull();
+    fireEvent.click(nextButton());
+    expect((await screen.findByText("Could not parse this file")).closest(".dark")).toBeNull();
   });
 
   it("keeps editing keys in the draft and lets the divider own its arrows", () => {

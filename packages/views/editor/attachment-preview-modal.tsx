@@ -11,6 +11,8 @@
  */
 
 import {
+  createContext,
+  use,
   useCallback,
   useEffect,
   useMemo,
@@ -522,6 +524,7 @@ export function AttachmentPreviewModal({
   const onPrev = sequence?.onPrev;
   const onNext = sequence?.onNext;
   const onToggleInfo = info?.onToggle;
+  const dockShortcuts = inline && !hidden && [onOpenOverview && "G", onToggleInfo && "I"].filter(Boolean).join(" ");
 
   // macOS desktop: hide the traffic lights while the viewer is up — its top
   // bar starts at the window's top-left corner, where they would sit on the
@@ -552,7 +555,10 @@ export function AttachmentPreviewModal({
       // `horizontalArrowPan` below), so exactly one of the two responds.
       // Modified presses stay with the browser / OS.
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (!e.repeat && !isTypingTarget(e.target)) {
+      // Leave page-level sequences such as G then I available when the
+      // reader clicks outside the dock (including on the document body).
+      const ownsLetters = !inline || (e.target instanceof Node && panelRef.current?.contains(e.target));
+      if (ownsLetters && !e.repeat && !isTypingTarget(e.target)) {
         // Claimed with preventDefault so the app's own single-key shortcuts
         // (which skip handled events) don't also fire behind the viewer.
         const letter = e.key.toLowerCase();
@@ -641,11 +647,13 @@ export function AttachmentPreviewModal({
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
           ref={panelRef}
+          data-preview-fullscreen={dock?.fullscreen ? "" : undefined}
           className={cn(
             "flex flex-col",
             inline
               ? "absolute inset-y-0 right-0 z-30 border-l border-border"
               : "fixed inset-0 z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
+            dock?.fullscreen && "z-60",
             inline && (dock.details ? "pointer-events-none" : "bg-background"),
             dock?.collapsed && "pointer-events-none",
           )}
@@ -658,6 +666,7 @@ export function AttachmentPreviewModal({
           }}
           role={inline ? "region" : "dialog"}
           aria-modal={inline ? undefined : true}
+          aria-keyshortcuts={dockShortcuts || undefined}
           aria-label={state.filename}
           inert={dock?.collapsed}
           style={inline ? { ...NO_DRAG, width: dock.width } : NO_DRAG}
@@ -783,6 +792,10 @@ function useStructuredParse(state: PreviewState, enabled: boolean) {
     [format, text],
   );
 }
+
+// Only elements drawn directly on the fullscreen backdrop need a dark
+// override. Document sheets always keep the app theme, even in fullscreen.
+const InlinePreviewContext = createContext(false);
 
 // Top bar and stage live together because some kinds' controls sit in the
 // bar while what they drive is on the stage — the image's zoom, a document's
@@ -1040,7 +1053,7 @@ function PreviewPanel({
   const canWrap = kind === "text" || (kind === "html" && htmlSource) || (kind === "structured" && structuredView === "raw");
 
   return (
-    <>
+    <InlinePreviewContext value={inline}>
       <header
         className={cn(
           "@container grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center pr-2 text-foreground",
@@ -1474,7 +1487,7 @@ function PreviewPanel({
           </aside>
         )}
       </div>
-    </>
+    </InlinePreviewContext>
   );
 }
 
@@ -1686,14 +1699,7 @@ function ImagePreview({
     [onNaturalSize, url],
   );
 
-  if (!url) {
-    return (
-      <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
-        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-        {t(($) => $.attachment.preview_loading)}
-      </div>
-    );
-  }
+  if (!url) return <PreviewLoading />;
 
   // A flex column: the canvas sizes itself with `flex: 1 1 auto` and its
   // content is absolutely positioned, so in a plain block parent it would
@@ -1758,7 +1764,7 @@ const TEXT_BACKED_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>([
 //
 // Layout per kind: pages (PDF, HTML, tables) fill the stage; video letterboxes
 // on it; Markdown, code and data scroll on a centered sheet in the app's own
-// theme; anything else that sits directly on the stage wears `dark`.
+// theme. The surrounding stage follows the viewer chrome.
 function PreviewContent({
   kind,
   source,
@@ -1784,6 +1790,7 @@ function PreviewContent({
   onBackdropClick: (e: React.MouseEvent) => void;
 }) {
   const { t } = useT("editor");
+  const inline = use(InlinePreviewContext);
 
   if (kind === null) {
     return (
@@ -1931,7 +1938,7 @@ function PreviewContent({
               <div className="flex h-full flex-col">
                 {parse && !parse.ok && (
                   <p
-                    className="dark mx-auto mb-2 w-full max-w-5xl shrink-0 text-body text-muted-foreground"
+                    className={cn("mx-auto mb-2 w-full max-w-5xl shrink-0 text-body text-muted-foreground", !inline && "dark")}
                     role="status"
                   >
                     {t(($) => $.attachment.structured_parse_failed)}{" "}
@@ -2042,8 +2049,9 @@ function TextBackedPreview({
 
 function PreviewLoading() {
   const { t } = useT("editor");
+  const inline = use(InlinePreviewContext);
   return (
-    <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
+    <div className={cn("flex h-full items-center justify-center gap-2 text-body text-muted-foreground", !inline && "dark")}>
       <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
       {t(($) => $.attachment.preview_loading)}
     </div>
@@ -2067,6 +2075,7 @@ function MediaPlayer({
   downloading: boolean;
 }) {
   const { t } = useT("editor");
+  const inline = use(InlinePreviewContext);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const resumeRef = useRef<{ currentTime: number; paused: boolean; playbackRate: number } | null>(null);
@@ -2105,7 +2114,7 @@ function MediaPlayer({
   }
   if (kind === "audio") {
     return (
-      <div className="dark flex h-full w-full items-center justify-center p-8">
+      <div className={cn("flex h-full w-full items-center justify-center p-8", !inline && "dark")}>
         <audio
           ref={(element) => { mediaRef.current = element; }}
           controls
@@ -2127,7 +2136,7 @@ function MediaPlayer({
   );
 }
 
-// Fallback — used for 413 / 415 / unknown kinds. Sits on the stage, so dark.
+// Fallback — used for 413 / 415 / unknown kinds.
 
 function UnsupportedFallback({
   message,
@@ -2139,8 +2148,9 @@ function UnsupportedFallback({
   downloading: boolean;
 }) {
   const { t } = useT("editor");
+  const inline = use(InlinePreviewContext);
   return (
-    <div className="dark flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+    <div className={cn("flex h-full flex-col items-center justify-center gap-3 px-8 text-center", !inline && "dark")}>
       <FileText className="size-8 text-muted-foreground" />
       <p className="text-body text-muted-foreground">{message}</p>
       <button

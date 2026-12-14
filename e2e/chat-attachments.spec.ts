@@ -1,11 +1,12 @@
 /**
  * E2E: chat attachment upload + send back-fills the message link.
  *
- * Stays at the HTTP layer (auth → upload-file → send-chat-message → DB
+ * The upload contract stays at the HTTP layer (auth → upload-file → send-chat-message → DB
  * check) so the test doesn't depend on a real agent runtime being online.
  * The UI wiring is covered by `chat-input.test.tsx` in @multica/views; this
  * spec is the end-to-end contract proof: the backend really does persist
- * chat_session_id at upload and back-fill chat_message_id at send.
+ * chat_session_id at upload and back-fill chat_message_id at send. A separate
+ * browser test uses the same chat fixture to exercise attachment previews.
  */
 import "./env";
 import { test, expect } from "@playwright/test";
@@ -71,7 +72,7 @@ test.describe("Chat attachments", () => {
     }
   });
 
-  test("upload-file binds attachment to the chat_session; send back-fills chat_message_id", async () => {
+  async function seedSession() {
     expect(pgClient).not.toBeNull();
     const pgc = pgClient!;
 
@@ -120,6 +121,46 @@ test.describe("Chat attachments", () => {
       [ws.id, createdAgentId, userId],
     );
     createdSessionId = sessionIns.rows[0].id as string;
+    return { ws, pgc, sessionId: createdSessionId };
+  }
+
+  test("opening an issue after a Chat attachment leaves both tabs and the divider clickable", async ({ page, baseURL }) => {
+    const local = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+    test.skip(!local(baseURL!) || !local(API_BASE), "Isolated local fixtures only");
+    const { ws, pgc, sessionId } = await seedSession();
+    const issue = await api.createIssue("Review the queue chart");
+    const mention = `[${issue.identifier}](mention://issue/${issue.id})`;
+    await page.route("**/queue-preview.svg", (route) => route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300"><rect width="480" height="300" fill="silver"/></svg>',
+    }));
+    await pgc.query(
+      "INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', $2)",
+      [sessionId, `${mention}\n\n![Queue chart](${baseURL}/queue-preview.svg)`],
+    );
+    await page.addInitScript((token) => localStorage.setItem("multica_token", token), api.getToken()!);
+    await page.setViewportSize({ width: 1480, height: 900 });
+    await page.goto(`/${ws.slug}/chat?session=${sessionId}`);
+    await page.getByRole("img", { name: "Queue chart" }).click({ timeout: 30000 });
+    const viewer = page.getByRole("region", { name: "Queue chart" });
+    const divider = viewer.getByRole("separator", { name: "Resize preview" });
+    await expect(divider).toBeVisible();
+    await page.getByText(issue.identifier, { exact: true }).first().click({ modifiers: ["Shift"] });
+    const details = page.getByRole("tab", { name: "Issue details" });
+    await expect(details).toHaveAttribute("aria-selected", "true");
+    // A covered element can still be visible. Exercise pointer hit testing.
+    await divider.hover();
+    const file = viewer.getByRole("tab", { name: "Queue chart" });
+    await file.click();
+    await expect(file).toHaveAttribute("aria-selected", "true");
+    await details.click();
+    await viewer.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(viewer).toBeHidden();
+    await expect(page.locator("[data-issue-peek]")).toBeVisible();
+  });
+
+  test("upload-file binds attachment to the chat_session; send back-fills chat_message_id", async () => {
+    const { ws, pgc, sessionId } = await seedSession();
 
     // 1. Upload a small PNG against the chat session.
     const pngBytes = Buffer.from([
@@ -128,7 +169,7 @@ test.describe("Chat attachments", () => {
     ]);
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), "e2e.png");
-    form.append("chat_session_id", createdSessionId);
+    form.append("chat_session_id", sessionId);
     const uploadRes = await authedFetch(api, "/api/upload-file", {
       method: "POST",
       body: form,
@@ -136,12 +177,12 @@ test.describe("Chat attachments", () => {
     });
     expect(uploadRes.status).toBe(200);
     const uploaded = (await uploadRes.json()) as UploadRow;
-    expect(uploaded.chat_session_id).toBe(createdSessionId);
+    expect(uploaded.chat_session_id).toBe(sessionId);
     expect(uploaded.chat_message_id).toBeNull();
     expect(uploaded.url).toBeTruthy();
 
     // 2. Send a chat message that references the attachment.
-    const sendRes = await authedFetch(api, `/api/chat/sessions/${createdSessionId}/messages`, {
+    const sendRes = await authedFetch(api, `/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

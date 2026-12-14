@@ -43,7 +43,7 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     await expect.poll(() => width(properties)).toBe(520);
     await page.getByTestId("comment-composer-shell").click();
     const draft = page.locator("[data-mc=comment-composer] .ProseMirror[contenteditable=true]").first();
-    await draft.click({timeout:6000});
+    await draft.click({ timeout: 6000 });
     await page.keyboard.type("Check sample 3");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.type("1");
@@ -60,10 +60,34 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     await expect(viewer.getByRole("tab", { name: "Issue details" })).toHaveAttribute("aria-selected", "true");
     await expect.poll(() => width(properties)).toBe(536);
     await viewer.getByRole("tab", { name: "notes.md" }).click();
+    // A floating window is a later sibling of the page content. The expanded
+    // viewer must cover it even on a theme that isolates the page.
+    await page.keyboard.press("ControlOrMeta+j");
+    const chat = page.locator('[data-mc="chat-window"][aria-hidden="false"]');
+    await expect(chat).toBeVisible();
+    await page.evaluate(() => document.documentElement.setAttribute("data-backdrop", ""));
+    const dialog = page.getByRole("dialog", { name: "notes.md" });
+    const topAtChat = () => chat.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return el.contains(top) ? "chat" : top?.closest('[role="dialog"]')?.getAttribute("aria-label");
+    });
+    await expect.poll(topAtChat).toBe("chat");
     await viewer.getByRole("button", { name: "Fullscreen" }).click();
-    await expect(page.getByRole("dialog", { name: "notes.md" })).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect.poll(topAtChat).toBe("notes.md");
     await page.keyboard.press("Escape");
     await expect(viewer).toBeVisible();
+    // Even with the navigation collapsed, the host has less than 740 px.
+    await page.setViewportSize({ width: 780, height: 900 });
+    await expect(dialog).toBeVisible();
+    await expect.poll(topAtChat).toBe("notes.md");
+    await page.setViewportSize({ width: 1480, height: 900 });
+    await expect(viewer).toBeVisible();
+    await expect.poll(topAtChat).toBe("chat");
+    await page.keyboard.press("ControlOrMeta+j");
+    await expect(chat).toBeHidden();
+    await page.evaluate(() => document.documentElement.removeAttribute("data-backdrop"));
     await close.click();
     await expect.poll(() => width(properties)).toBe(original);
     await expect(draft).toHaveText("Check sample 13");

@@ -336,9 +336,12 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       className={cn(
         "absolute z-30 flex flex-col",
         docked
-          ? // Docked: the full height of the host's right edge, divided from
-            // the content by a rule rather than floating over it.
-            "inset-y-0 right-0 w-(--issue-peek-dock-render-width) border-l border-border bg-background"
+          ? cn(
+              "right-0 bottom-0 w-(--issue-peek-dock-render-width) bg-background",
+              // The preview owns the tab strip and the full-height divider.
+              // A peek opened second mounts after its portal in the host.
+              tabbed ? "top-12 z-20" : "top-0 border-l border-border",
+            )
           : cn(
               "right-2 top-2 w-[min(var(--issue-peek-width),calc(100%-1rem))] overflow-hidden",
               "rounded-xl bg-background shadow-floating ring-1 ring-floating-border",
@@ -352,7 +355,6 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
         "[-webkit-app-region:no-drag]",
         !isPresent && "pointer-events-none",
         hidden && "invisible",
-        tabbed && "pt-12",
       )}
       // Slides in from the edge it is anchored to, unless it grows out of
       // where it was asked for (useGrowFromOrigin owns the transform then);

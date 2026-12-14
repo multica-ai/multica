@@ -4943,7 +4943,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         defaultLayout={defaultLayout}
         onLayoutChanged={previewing ? undefined : onLayoutChanged}
       >
-        <ResizablePanel id="content" minSize="50%">
+        {/* While docked the CSS split enforces its own content minimum. A
+            transiently narrow host must not clamp the saved sidebar width. */}
+        <ResizablePanel id="content" minSize={previewing ? 0 : "50%"}>
           {detailContent}
         </ResizablePanel>
         <ResizableHandle className={previewing ? "invisible" : undefined} />
