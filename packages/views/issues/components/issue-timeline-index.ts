@@ -5,6 +5,19 @@ import { activityLabels } from "./activity-text";
 import { buildCommentRunView, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
+function wakeupCheckinRuleId(entry: TimelineEntry): string | undefined {
+  const wakeup = entry.details?.wakeup;
+  if (!wakeup || typeof wakeup !== "object") return undefined;
+  const id = (wakeup as { id?: unknown }).id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
+  const prevId = wakeupCheckinRuleId(prev);
+  const nextId = wakeupCheckinRuleId(next);
+  return Boolean(prevId && nextId && prevId === nextId);
+}
+
 // Shallow array equality by element identity. Used to reuse the previous
 // render's per-thread reply slice when nothing in *this* thread changed,
 // even if the surrounding `timeline` array was rebuilt by a WS event in
@@ -159,6 +172,7 @@ function buildIndex(
         prev.action === entry.action &&
         prev.actor_type === entry.actor_type &&
         prev.actor_id === entry.actor_id &&
+        (entry.action !== "wakeup_checkin" || canCoalesceWakeupCheckin(prev, entry)) &&
         (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
           Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
       ) {

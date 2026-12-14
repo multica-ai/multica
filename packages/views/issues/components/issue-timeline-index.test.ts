@@ -94,10 +94,18 @@ describe("issueTimelineIndex", () => {
     }
   });
 
-  it("deduplicates quiet runs covered by wakeup_checkin so consecutive check-ins coalesce", () => {
+  it("deduplicates quiet runs covered by wakeup_checkin so consecutive check-ins for the same rule coalesce", () => {
     const timeline = [
-      activity("chk-1", "wakeup_checkin", "2026-09-07T00:01:00Z", { task_id: "t1", note: "CI running" }),
-      activity("chk-2", "wakeup_checkin", "2026-09-07T00:16:00Z", { task_id: "t2", note: "Still running" }),
+      activity("chk-1", "wakeup_checkin", "2026-09-07T00:01:00Z", {
+        task_id: "t1",
+        note: "CI running",
+        wakeup: { id: "rule-ci" },
+      }),
+      activity("chk-2", "wakeup_checkin", "2026-09-07T00:16:00Z", {
+        task_id: "t2",
+        note: "Still running",
+        wakeup: { id: "rule-ci" },
+      }),
     ];
     const tasks = [
       completedTask("t1", "2026-09-07T00:01:05Z"),
@@ -120,6 +128,48 @@ describe("issueTimelineIndex", () => {
       expect(group.events[1]!.kind).toBe("quiet-run");
       if (group.events[1]!.kind === "quiet-run") {
         expect(group.events[1]!.run.task.id).toBe("t3");
+      }
+    }
+  });
+
+  it("does not coalesce wakeup_checkin activities from different wakeup rules within or outside 2 minutes", () => {
+    const timeline = [
+      activity("chk-a1", "wakeup_checkin", "2026-09-07T00:00:00Z", {
+        task_id: "ta1",
+        note: "CI green",
+        wakeup: { id: "rule-ci" },
+      }),
+      activity("chk-b1", "wakeup_checkin", "2026-09-07T00:01:00Z", {
+        task_id: "tb1",
+        note: "Inbox clear",
+        wakeup: { id: "rule-inbox" },
+      }),
+      activity("chk-a2", "wakeup_checkin", "2026-09-07T00:06:00Z", {
+        task_id: "ta2",
+        note: "CI still green",
+        wakeup: { id: "rule-ci" },
+      }),
+    ];
+    const tasks = [
+      completedTask("ta1", "2026-09-07T00:00:05Z"),
+      completedTask("tb1", "2026-09-07T00:01:05Z"),
+      completedTask("ta2", "2026-09-07T00:06:05Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events.map((e) => (e.kind === "activity" ? e.entry.id : e.run.task.id))).toEqual([
+        "chk-a1",
+        "chk-b1",
+        "chk-a2",
+      ]);
+      for (const e of group.events) {
+        if (e.kind === "activity") {
+          expect(e.entry.coalesced_count).toBeUndefined();
+        }
       }
     }
   });

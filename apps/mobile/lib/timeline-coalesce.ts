@@ -29,6 +29,19 @@ const HIDDEN_ACTIVITY_ACTIONS = new Set(["task_completed", "task_failed"]);
 const NO_TIME_LIMIT_ACTIONS = new Set(["wakeup_checkin"]);
 const NEVER_COALESCE_ACTIONS = new Set(["squad_leader_evaluated", "squad_handoff"]);
 
+function wakeupCheckinRuleId(entry: TimelineEntry): string | undefined {
+  const wakeup = entry.details?.wakeup;
+  if (!wakeup || typeof wakeup !== "object") return undefined;
+  const id = (wakeup as { id?: unknown }).id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
+  const prevId = wakeupCheckinRuleId(prev);
+  const nextId = wakeupCheckinRuleId(next);
+  return Boolean(prevId && nextId && prevId === nextId);
+}
+
 export function coalesceTimeline(
   entries: TimelineEntry[],
 ): TimelineEntry[] {
@@ -43,6 +56,7 @@ export function coalesceTimeline(
         prev.action === entry.action &&
         prev.actor_type === entry.actor_type &&
         prev.actor_id === entry.actor_id &&
+        (entry.action !== "wakeup_checkin" || canCoalesceWakeupCheckin(prev, entry)) &&
         (NO_TIME_LIMIT_ACTIONS.has(entry.action ?? "") ||
           Math.abs(
             new Date(entry.created_at).getTime() -
