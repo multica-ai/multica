@@ -200,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### Timeline
 
-`issue get` shows an issue as it is now. `issue timeline` lists, in order, the changes to status, priority, assignee, title, and dates and the run outcomes, interleaved with comments, which answers questions like "when did it move to in_review" or "how long has it been stuck in this status":
+`issue get` shows an issue as it is now. `issue timeline` lists, in order, the changes to status, priority, assignee, title, dates, and relations, wakeup events, and manual run interventions, interleaved with comments — answering questions like "when did it move to in_review" or "how long has it been stuck in this status" (use `issue runs` to inspect run history and outcomes):
 
 ```bash
 multica issue timeline MUL-123 --action status_changed

@@ -364,6 +364,7 @@ function ProcessEventRow({
           {(entry.coalesced_count ?? 1) > 1 &&
             entry.action !== "task_completed" &&
             entry.action !== "task_failed" &&
+            entry.action !== "wakeup_checkin" &&
             entry.action !== "label_added" &&
             entry.action !== "label_removed" && (
               <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-caption font-medium tabular-nums text-muted-foreground">
