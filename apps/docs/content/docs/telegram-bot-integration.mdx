@@ -55,7 +55,7 @@ The first time a member messages the Bot, it sends a single-use Multica account-
 
 In a group, the Bot never posts the bearer link publicly. It asks the sender to start a private chat first.
 
-Only current workspace members can use the Bot. Membership is checked again for every message.
+Only current workspace members can use the Bot. Membership is checked again for every message. If you lack permission to run the agent, the Bot sends you a private message asking you to contact the agent’s owner, even if you addressed the Bot in a group.
 
 ## Hand work to the agent in Telegram [#use-the-bot]
 
@@ -119,6 +119,8 @@ Replying to a message that carries a photo, file, video, voice note, or audio (i
 Telegram lets a Bot download files up to 20 MB. When a file can't be fetched (too large, or the download fails), the Bot tells you so, and the agent sees only a placeholder.
 
 Files the agent produces are sent back as separate messages: photos up to 10 MB render inline, and everything else up to 50 MB arrives as a file. If a file can't be confirmed delivered, the Bot says so and the file stays attached to the reply in Multica.
+
+Within the reply text, Telegram displays images (`![name](url)`) and file cards (`!file[name](url)`) as clickable links labeled with the name.
 
 Without object storage, the Bot answers media with the unsupported-message notice, and the agent is told it cannot send files. Stickers, locations, polls, and other non-file messages receive the same notice in private chats and when addressed in groups; unaddressed group messages of those kinds remain silent.
 

@@ -160,7 +160,7 @@ Permissions de dépôt (Repository permissions) :
 | Metadata | Read-only |
 | Contents | Read and write (requis pour **Identité Bot gérée** ; non requis pour la simple association de PR et les instantanés CI) |
 | Pull requests | Read and write (requis pour **Identité Bot gérée** ; Read-only suffit pour l'association de PR et les instantanés CI) |
-| Issues | Facultatif, Read and write ; permet aux agents en mode **Identité Bot gérée** de commenter et fermer des issues GitHub (si non accordée, Multica se replie automatiquement sur Contents et Pull requests uniquement) |
+| Issues | Facultatif. Le niveau Read and write permet aux agents en mode **Identité Bot gérée** de commenter et de fermer des issues GitHub. Si cette permission manque, Multica redemande un jeton sans solliciter l’accès en écriture aux issues. |
 | Checks | Read-only ; sert à afficher le statut CI |
 | Commit statuses | Read-only ; sert à agréger la CI basée sur les statuts hérités (legacy statuses) |
 | Actions | Facultatif, Read-only ; permet au statut CI d'ignorer une exécution annulée remplacée par une exécution plus récente du même workflow sur le même commit |

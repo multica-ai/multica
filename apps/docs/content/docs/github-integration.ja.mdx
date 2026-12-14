@@ -158,7 +158,7 @@ Repository permissions:
 | Metadata | Read-only |
 | Contents | Read and write（**マネージド Bot ID** で必須。読み取り専用の PR 紐づけと CI スナップショットのみなら不要） |
 | Pull requests | Read and write（**マネージド Bot ID** で必須。PR 紐づけと CI スナップショットのみなら Read-only で十分） |
-| Issues | 任意。Read and write。**マネージド Bot ID** のエージェントが GitHub issue にコメントしたりクローズしたりできるようにします（未許可の場合は Contents と Pull requests のみへ自動フォールバックします） |
+| Issues | 任意。Read and write を許可すると、**マネージド Bot ID** のエージェントが GitHub issue にコメントしたり、issue をクローズしたりできます。この権限がない場合、Multica は Issues の書き込み権限を除いてトークンを再リクエストします。 |
 | Checks | Read-only。CI の状態表示に使用 |
 | Commit statuses | Read-only。legacy status 形式の CI 集計に使用 |
 | Actions | 任意。Read-only。同じコミットで同じワークフローの新しい実行に置き換えられた、キャンセル済みの実行を CI 状態から除外するために使用 |
