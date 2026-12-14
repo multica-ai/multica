@@ -52,6 +52,9 @@ type Outbound struct {
 	queues   [4]chan events.Event
 	mu       sync.Mutex
 	sessions map[string]*outboundSession
+	streamMu sync.Mutex
+	streams  map[string]*qqStream
+	streamWG sync.WaitGroup
 	done     chan struct{}
 	once     sync.Once
 	wg       sync.WaitGroup
@@ -61,7 +64,11 @@ func NewOutbound(q *db.Queries, box *secretbox.Box, apiBase, tokenURL string, lo
 	if logger == nil {
 		logger = slog.Default()
 	}
-	o := &Outbound{q: q, box: box, logger: logger, apiBase: apiBase, tokenURL: tokenURL, done: make(chan struct{}), sessions: make(map[string]*outboundSession)}
+	o := &Outbound{
+		q: q, box: box, logger: logger, apiBase: apiBase, tokenURL: tokenURL,
+		done: make(chan struct{}), sessions: make(map[string]*outboundSession),
+		streams: make(map[string]*qqStream),
+	}
 	for i := range o.queues {
 		o.queues[i] = make(chan events.Event, outboundEventQueueDepth)
 	}
@@ -72,6 +79,7 @@ func (o *Outbound) Register(bus *events.Bus) {
 	for _, typ := range []string{protocol.EventChatDone, protocol.EventTaskFailed, protocol.EventTaskCancelled} {
 		bus.Subscribe(typ, o.enqueue)
 	}
+	bus.Subscribe(protocol.EventTaskMessage, o.handleTaskMessage)
 }
 
 func (o *Outbound) Start(ctx context.Context) {
@@ -103,7 +111,7 @@ func (o *Outbound) Start(ctx context.Context) {
 
 func (o *Outbound) WaitWithTimeout(timeout time.Duration) bool {
 	done := make(chan struct{})
-	go func() { o.wg.Wait(); close(done) }()
+	go func() { o.wg.Wait(); o.streamWG.Wait(); close(done) }()
 	select {
 	case <-done:
 		return true
@@ -271,15 +279,39 @@ func (o *Outbound) deliverReply(ctx context.Context, reply outboundReply) error 
 		payload.Content = "The agent run failed. Open Multica to review the error and try again."
 	}
 	if event.Type == protocol.EventTaskCancelled {
+		o.discardStream(taskID)
 		return settle("cancelled")
-	}
-	chunks := splitText(payload.Content, 4000)
-	if len(chunks) == 0 {
-		return settle("empty_reply")
 	}
 	chatType := channel.ChatType(delivery.ChatType)
 	if chatType != channel.ChatTypeGroup {
 		chatType = channel.ChatTypeP2P
+	}
+	// A C2C answer that already streamed finishes that same message instead of
+	// posting a second copy beside it.
+	if chatType == channel.ChatTypeP2P {
+		if streamID, ok := o.finishStream(ctx, taskID, payload.Content); ok {
+			record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			rows, recordErr := o.q.RecordChannelReplyDeliveryChunk(record, db.RecordChannelReplyDeliveryChunkParams{
+				TurnID: turn.TurnID, OwnerToken: owner, MessageID: streamID, ChunksSent: 1,
+			})
+			if recordErr == nil && rows == 1 {
+				recordErr = o.q.RecordChannelOutboundMessage(record, db.RecordChannelOutboundMessageParams{
+					OutboundInstallationID: inst.ID, OutboundChannelType: string(TypeQQ),
+					OutboundMessageID: streamID, OutboundBindingID: delivery.BindingID,
+					OutboundRouteRevision: delivery.RouteRevision, OutboundTaskID: taskID,
+					OutboundKind: "task_reply",
+				})
+			}
+			cancel()
+			if recordErr != nil {
+				return recordErr
+			}
+			return settle("delivered")
+		}
+	}
+	chunks := splitText(payload.Content, 4000)
+	if len(chunks) == 0 {
+		return settle("empty_reply")
 	}
 	// C2C allows 4 passive replies per triggering message; groups allow 5.
 	passiveLimit := 4
@@ -300,7 +332,7 @@ func (o *Outbound) deliverReply(ctx context.Context, reply outboundReply) error 
 		if err != nil || rows != 1 {
 			return err
 		}
-		messageID, sendErr := client.SendText(ctx, chatType, delivery.ChannelChatID, msgID, i+1, chunks[i])
+		messageID, sendErr := client.SendMarkdown(ctx, chatType, delivery.ChannelChatID, msgID, i+1, chunks[i])
 		record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if sendErr != nil {
 			// Do not infer non-delivery from a timeout, malformed response, or

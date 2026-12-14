@@ -74,7 +74,7 @@ O QQ dá à mesma pessoa um `user_openid` no privado e um `member_openid` difere
 
 ## Respostas e limites
 
-A API v2 do QQ não permite editar mensagens do bot, então a resposta final é publicada após o fim da execução. Respostas longas são divididas em várias mensagens.
+O QQ renderiza Markdown em conversas privadas e grupos, então títulos, listas, blocos de código e links são preservados. No privado, o Multica transmite a resposta com a API oficial `stream_messages` enquanto o agente escreve. Grupos não têm contrato de streaming, então a resposta Markdown final é publicada ao fim da execução; respostas longas são divididas em várias mensagens.
 
 Uma resposta a uma mensagem do usuário é uma mensagem **passiva**: deve ser enviada em até 60 minutos, e a plataforma limita o número de respostas por mensagem de disparo. O Multica envia as primeiras partes passivamente e o restante como mensagens ativas quando necessário; estas consomem a cota de mensagens ativas do bot. Em um grupo movimentado, uma resposta gerada muito depois do disparo pode chegar em partes ou ser recusada em parte pela plataforma. A resposta completa continua sempre disponível no Multica.
 

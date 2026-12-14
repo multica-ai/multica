@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -198,11 +199,26 @@ func (c *Client) Me(ctx context.Context) (BotMe, error) {
 	return me, nil
 }
 
-// SendText posts a text message. msgID is the event/message being answered:
-// when set the platform treats the message as a passive reply (60-minute
-// window, limited replies per id); an empty msgID is an active message.
-// msgSeq must be unique per msgID across parts of one answer.
+// SendText posts a plain-text message.
 func (c *Client) SendText(ctx context.Context, chatType channel.ChatType, chatID, msgID string, msgSeq int, text string) (string, error) {
+	return c.sendMessage(ctx, chatType, chatID, msgID, msgSeq, "text", text)
+}
+
+// SendMarkdown posts a Markdown message (msg_type=2). Custom Markdown is open
+// to every bot in C2C and group chats. If the platform rejects the markup, the
+// caller still gets a readable answer: fall back to plain text once.
+func (c *Client) SendMarkdown(ctx context.Context, chatType channel.ChatType, chatID, msgID string, msgSeq int, markdown string) (string, error) {
+	id, err := c.sendMessage(ctx, chatType, chatID, msgID, msgSeq, "markdown", markdown)
+	if err == nil {
+		return id, nil
+	}
+	if !isMarkdownRejection(err) {
+		return "", err
+	}
+	return c.sendMessage(ctx, chatType, chatID, msgID, msgSeq, "text", markdown)
+}
+
+func (c *Client) sendMessage(ctx context.Context, chatType channel.ChatType, chatID, msgID string, msgSeq int, kind, text string) (string, error) {
 	if chatID == "" {
 		return "", ErrProtocol
 	}
@@ -211,6 +227,9 @@ func (c *Client) SendText(ctx context.Context, chatType channel.ChatType, chatID
 		endpoint = "/v2/groups/" + url.PathEscape(chatID) + "/messages"
 	}
 	body := map[string]any{"msg_type": 0, "content": text}
+	if kind == "markdown" {
+		body = map[string]any{"msg_type": 2, "markdown": map[string]string{"content": text}}
+	}
 	if msgID != "" {
 		body["msg_id"] = msgID
 		if msgSeq > 0 {
@@ -227,6 +246,50 @@ func (c *Client) SendText(ctx context.Context, chatType channel.ChatType, chatID
 		return "", ErrProtocol
 	}
 	return out.ID, nil
+}
+
+// StreamText sends one Markdown stream snapshot for a C2C chat. The first
+// call (empty streamMsgID) returns the server-issued stream id; every later
+// call must pass it with an increasing index. inputState is 1 while generating
+// and 10 for the final snapshot.
+func (c *Client) StreamText(ctx context.Context, chatID, msgID, streamMsgID string, index, msgSeq int, markdown string, inputState int) (string, error) {
+	if chatID == "" || msgID == "" || markdown == "" {
+		return "", ErrProtocol
+	}
+	body := map[string]any{
+		"input_mode":   "replace",
+		"input_state":  inputState,
+		"index":        index,
+		"content_type": "markdown",
+		"content_raw":  markdown,
+		"msg_id":       msgID,
+		"msg_seq":      msgSeq,
+	}
+	if streamMsgID != "" {
+		body["stream_msg_id"] = streamMsgID
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/v2/users/"+url.PathEscape(chatID)+"/stream_messages", body, &out); err != nil {
+		return "", err
+	}
+	if out.ID == "" {
+		return "", ErrProtocol
+	}
+	return out.ID, nil
+}
+
+func isMarkdownRejection(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.Code {
+	case 304036, 40034011, 40034124, 40034127:
+		return true
+	}
+	return false
 }
 
 func (c *Client) do(ctx context.Context, method, endpoint string, body any, out any) error {

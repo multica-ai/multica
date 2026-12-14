@@ -74,7 +74,7 @@ QQ gives a person one openid for private messages (`user_openid`) and a differen
 
 ## Replies and limits
 
-QQ's v2 API does not support editing bot messages, so the agent's final answer is posted after the run finishes. Long answers are split into multiple messages.
+QQ renders Markdown in private and group chats, so replies keep headings, lists, code blocks, and links. In a private chat, Multica streams the answer with the native `stream_messages` API as the agent writes. Group chats have no streaming contract, so the final Markdown answer is posted when the run finishes; long answers are split into multiple messages.
 
 A reply to a user message is a **passive** message: it must be sent within 60 minutes, and the platform accepts a limited number of replies per triggering message. Multica sends the first parts passively and the remainder as active messages when necessary, which are subject to the bot's active-message quota. In a busy group, an answer produced long after the trigger may therefore arrive in fewer parts or be refused by the platform; the full answer is always available in Multica.
 
