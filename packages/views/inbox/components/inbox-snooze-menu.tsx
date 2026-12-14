@@ -8,7 +8,7 @@ import {
   inboxSnoozePickedTime,
   type InboxSnoozePreset,
 } from "@multica/core/inbox/snooze";
-import { AlarmClock, ArrowLeft, CalendarDays, ChevronRight, Clock, Undo2 } from "@multica/ui/icons";
+import { AlarmClock, ArrowLeft, CalendarDays, ChevronRight, Clock, Undo2, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -25,7 +25,7 @@ import { TimeInput } from "@multica/ui/components/ui/time-input";
 import { useLocale, useT } from "../../i18n";
 import { formatSnoozeTime } from "./inbox-snooze-time";
 
-function useSnoozePresetLabel(): (preset: InboxSnoozePreset) => string {
+export function useSnoozePresetLabel(): (preset: InboxSnoozePreset) => string {
   const { t } = useT("inbox");
   return (preset) => {
     switch (preset) {
@@ -57,6 +57,7 @@ export function InboxSnoozeMenu({
   snoozed = false,
   onSnooze,
   onUnsnooze,
+  onCancel,
   side = "bottom",
   align = "end",
 }: {
@@ -66,6 +67,8 @@ export function InboxSnoozeMenu({
   snoozed?: boolean;
   onSnooze: (until: Date) => void;
   onUnsnooze?: () => void;
+  /** Shown for standalone non-inbox snoozes: clears the reminder without adding it to the inbox. */
+  onCancel?: () => void;
   side?: "top" | "bottom" | "right";
   align?: "start" | "end";
 }) {
@@ -96,7 +99,14 @@ export function InboxSnoozeMenu({
             }}
           />
         ) : (
-          <SnoozeChoices now={now} snoozed={snoozed} onSnooze={onSnooze} onUnsnooze={onUnsnooze} onPick={() => setPicking(true)} />
+          <SnoozeChoices
+            now={now}
+            snoozed={snoozed}
+            onSnooze={onSnooze}
+            onUnsnooze={onUnsnooze}
+            onCancel={onCancel}
+            onPick={() => setPicking(true)}
+          />
         )}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -113,12 +123,14 @@ function SnoozeChoices({
   snoozed,
   onSnooze,
   onUnsnooze,
+  onCancel,
   onPick,
 }: {
   now: Date;
   snoozed: boolean;
   onSnooze: (until: Date) => void;
   onUnsnooze?: () => void;
+  onCancel?: () => void;
   onPick: () => void;
 }) {
   const { t } = useT("inbox");
@@ -126,12 +138,20 @@ function SnoozeChoices({
   const presetLabel = useSnoozePresetLabel();
   return (
     <>
-      {snoozed && onUnsnooze && (
+      {snoozed && (onCancel || onUnsnooze) && (
         <>
-          <DropdownMenuItem onClick={onUnsnooze}>
-            <Undo2 className="size-4" />
-            {t(($) => $.snooze.unsnooze)}
-          </DropdownMenuItem>
+          {onCancel && (
+            <DropdownMenuItem onClick={onCancel}>
+              <X className="size-4" />
+              {t(($) => $.snooze.cancel)}
+            </DropdownMenuItem>
+          )}
+          {onUnsnooze && (
+            <DropdownMenuItem onClick={onUnsnooze}>
+              <Undo2 className="size-4" />
+              {t(($) => $.snooze.unsnooze)}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
         </>
       )}
@@ -165,7 +185,7 @@ function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-function SnoozeTimePicker({
+export function SnoozeTimePicker({
   now,
   onBack,
   onSnooze,

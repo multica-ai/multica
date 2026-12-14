@@ -217,6 +217,28 @@ func TestWorkflowHandoffSetKeepsUnchangedFields(t *testing.T) {
 	}
 }
 
+func TestWorkflowHandoffSetRoutesByInstructions(t *testing.T) {
+	_, reqs := workflowTestServer(t)
+	cmd := &cobra.Command{}
+	cmd.Flags().String("handler", "", "")
+	cmd.Flags().String("instructions", "", "")
+	cmd.Flags().String("instructions-file", "", "")
+	cmd.Flags().String("next", "", "")
+	cmd.Flags().String("back", "", "")
+	cmd.Flags().Bool("route-by-instructions", false, "")
+	cmd.Flags().String("copy-for-project", "", "")
+	cmd.Flags().String("output", "json", "")
+	_ = cmd.Flags().Set("route-by-instructions", "true")
+
+	if err := runWorkflowHandoffSet(cmd, []string{testWorkflowUUID, "in_review"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	put := lastRequest(t, *reqs, http.MethodPut)
+	if put.Body["route_by_instructions"] != true {
+		t.Fatalf("route_by_instructions = %v, want true", put.Body["route_by_instructions"])
+	}
+}
+
 func TestWorkflowHandoffSetRejectsUnknownStep(t *testing.T) {
 	_, _ = workflowTestServer(t)
 	cmd := &cobra.Command{}

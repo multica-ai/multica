@@ -1,0 +1,159 @@
+---
+title: Projetos
+description: Organize tarefas relacionadas em projetos e dê a elas um objetivo, um plano e um contexto de execução compartilhados.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { ProjectDemo } from "@/components/demos/project-demo";
+
+Projetos organizam trabalhos que exigem várias [tarefas](/issues) para serem concluídos — um lançamento de produto, uma migração ou um recurso entregue em etapas.
+
+Um trabalho que cabe em uma única tarefa não precisa de projeto. Projetos fazem sentido para conjuntos de trabalho que compartilham um objetivo, precisam acompanhar o progresso em conjunto ou exigem repositórios e diretórios de trabalho compartilhados.
+
+## Partes de um projeto
+
+| Parte | Finalidade |
+|---|---|
+| **Nome, ícone e descrição** | Objetivo, escopo e requisitos duradouros; a descrição entra no contexto de execução dos agentes que trabalham no projeto. |
+| **Status** | `planned` (Planejado), `in_progress` (Em andamento), `paused` (Pausado), `completed` (Concluído) ou `cancelled` (Cancelado). |
+| **Prioridade** | `urgent` (Urgente), `high` (Alta), `medium` (Média), `low` (Baixa) ou `none` (Nenhuma). |
+| **Líder** | Um membro ou um agente — quem coordena o projeto. |
+| **Acesso** | Todo o espaço de trabalho ou apenas membros do projeto. Consulte [Projetos privados](#private-projects). |
+| **Datas de início e entrega** | Período planejado do projeto. |
+| **Tarefas e progresso** | O trabalho contido no projeto e quanto dele já foi concluído. |
+| **Recursos** | Repositórios do GitHub vinculados ou diretórios locais em computadores específicos. |
+| **Fluxo de trabalho** | As etapas que as tarefas seguem e quem assume em cada etapa. |
+
+## Explorar projetos
+
+Abra **Todos os projetos** e use o menu de exibição para escolher **Tabela** ou **Quadro**. Ambos os layouts oferecem busca e filtros por status, prioridade e líder. Agrupe por status, prioridade, líder ou [pasta](#folders); a tabela também pode ficar sem agrupamento. No quadro, arrastar um projeto para outra coluna altera aquele campo.
+
+A tabela pode mostrar data de início, data de vencimento, progresso e última atividade. Ordene por esses campos ou por nome, status, prioridade ou data de criação. Layout, agrupamento, ordenação, colunas visíveis e filtros são salvos por usuário e por espaço de trabalho entre dispositivos; o texto de busca não é salvo.
+
+## Página do projeto
+
+Abrir um projeto exibe três abas:
+
+- **Visão geral** — nome, ícone, descrição recolhível (compartilhada com agentes como contexto) e recursos vinculados ao projeto.
+- **Tarefas** — as tarefas do projeto no layout escolhido: lista, quadro, tabela, Gantt ou raias.
+- **Atividade** — um feed da mais recente para a mais antiga com criação de tarefas e mudanças de status, responsável, prioridade, data, título e duplicidade em todo o projeto.
+
+A última aba aberta é lembrada por projeto neste dispositivo; projetos ainda sem tarefas abrem em **Visão geral**.
+
+A barra lateral direita fica disponível em todas as abas: **Propriedades**, **Progresso** (contagem de concluídas em relação às tarefas no escopo, barra segmentada de concluídas e em andamento, gráfico de progresso semanal e previsão de conclusão baseada no ritmo das últimas 4 semanas assim que houver histórico suficiente), **Detalhamento** (alterne entre **Responsável** e **Etiqueta**; selecionar uma linha abre **Tarefas** filtrada por aquele recorte) e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**.
+
+## Projetos e tarefas
+
+Um projeto pode conter qualquer número de tarefas; uma tarefa pertence a no máximo um projeto. Crie tarefas diretamente dentro do projeto ou escolha e altere o projeto nas propriedades da tarefa.
+
+O progresso do projeto é calculado automaticamente a partir das tarefas vinculadas:
+
+```text
+progress = issues in the done category ÷ (all issues in the project − issues in the closed category)
+```
+
+Entre os status integrados, `done` (Concluído) conta como concluído e `cancelled` (Cancelado) entra na categoria fechado. Uma tarefa fechada saiu do escopo do projeto, então não conta nem como concluída nem no total; o projeto exibe quantas foram canceladas ao lado do progresso. Status personalizados seguem sua categoria. A porcentagem é arredondada para baixo, portanto 100% significa que todas as tarefas ainda no escopo foram concluídas. Um projeto sem tarefas no escopo mostra 0%.
+
+O status do projeto e o status das tarefas são independentes: concluir todas as tarefas não altera o projeto para `completed`, e mudar o status do projeto não altera suas tarefas em lote.
+
+<ProjectDemo />
+
+## Descrição do projeto e contexto de execução
+
+Quando um agente executa uma tarefa dentro de um projeto, o nome e a descrição do projeto são adicionados ao contexto daquela execução. Coloque na descrição aquilo que todas as execuções relacionadas precisam saber — o objetivo, limites técnicos, convenções de entrega — e mantenha na tarefa apenas os requisitos específicos dela.
+
+## Adicionar recursos
+
+Os recursos do projeto informam aos agentes qual código e quais diretórios de trabalho usar:
+
+- **Repositórios do GitHub**: fornecem um repositório que o runtime pode clonar, com uma ref opcional.
+- **Diretórios locais**: permitem que o runtime em um computador específico use um diretório existente; o agente o edita diretamente ou trabalha em um git worktree isolado dele.
+
+Consulte [Recursos do projeto](/project-resources) para saber qual escolher e quais são os limites de segurança.
+
+## Escolher um fluxo de trabalho
+
+Escolha o **Fluxo de trabalho** do projeto para definir as colunas do quadro e quem assume em cada etapa. Por exemplo, desenvolvimento pode ir para um agente, revisão para outro e aceitação para um membro da equipe. Projetos sem outra escolha usam **Padrão**: todos os status ficam disponíveis e nada é repassado automaticamente. Consulte [Fluxos de trabalho](/workflows) para configuração e troca em um projeto existente.
+
+## Líder do projeto
+
+O líder pode ser um membro ou um agente; um membro que seja líder também pode trocar o fluxo de trabalho do projeto. Definir alguém como líder não atribui tarefas a essa pessoa nem inicia qualquer trabalho. Para repassar uma etapa ao líder, defina o responsável daquela etapa como **Líder do projeto** no fluxo de trabalho.
+
+## Projetos privados [#private-projects]
+
+O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membros do projeto**. Um projeto privado — junto com suas tarefas, comentários e anexos — só fica visível para quem está na lista de membros dele. Para todos os demais, ele não aparece em listas nem na busca, e um link direto abre como não encontrado.
+
+### Quem pode ver um projeto privado
+
+- **Apenas as pessoas na lista de membros, e ninguém mais.** O cargo no espaço de trabalho não libera acesso: um `owner` ou `admin` que não esteja na lista não vê o projeto. Eles podem ser adicionados à lista como qualquer pessoa e também removidos dela.
+- **Agentes** seguem as pessoas para quem trabalham. Uma execução de agente só enxerga um projeto privado quando tanto quem disparou a execução quanto o proprietário do agente estão na lista. Uma tarefa em um projeto privado só pode ser atribuída a um agente cujo proprietário esteja na lista.
+- Um membro que sai do espaço de trabalho sai automaticamente de todos os projetos privados dele.
+
+<Callout type="info">
+Se você é `owner` ou `admin` e um projeto privado deixou de aparecer para você, é porque você não está na lista de membros dele. Peça a quem gerencia o acesso do projeto para adicioná-lo; o proprietário do espaço de trabalho também pode entrar pelas configurações (consulte [Recuperação pelo proprietário do espaço de trabalho](#workspace-owner-recovery)).
+</Callout>
+
+### Quem gerencia a lista de membros
+
+Gerenciar o acesso significa adicionar e remover membros, alterar o líder do projeto e tornar o projeto visível novamente para todo o espaço de trabalho. Podem fazer isso:
+
+- membros `owner` e `admin` que estejam na lista;
+- um membro que o projeto indica como gestor de acesso, marcado como **Gerencia o acesso** na caixa **Acesso**: o líder, quando for uma pessoa na lista; caso contrário, o criador, se estiver na lista; caso contrário, o membro que está há mais tempo na lista.
+
+O líder de um projeto privado pode ser um membro, um agente ou ninguém, como em qualquer projeto. O gestor de acesso não é armazenado fixamente, mas calculado a cada vez a partir do líder, do criador e da lista, mudando automaticamente quando o líder muda ou alguém sai. Nomear uma pessoa como líder a adiciona à lista; para remover o líder atual da lista, troque o líder antes. Os demais membros podem ver a lista, mas não alterá-la. Agentes não podem alterar o acesso de nenhum projeto.
+
+### Criar um projeto privado ou tornar um projeto privado
+
+- **Novo projeto**: na caixa de criação, abra **Acesso**, escolha **Somente membros do projeto** e adicione membros. Você sempre entra na lista, assim como qualquer pessoa definida como líder.
+- **Projeto existente**: clique em **Acesso** nas propriedades do projeto e escolha **Somente membros do projeto**. Tornar privado um projeto visível ao espaço de trabalho exige permissão de `owner` ou `admin`; quem faz a alteração entra na lista, junto com o líder caso este seja uma pessoa.
+- **CLI**: passe `--visibility private` para `project create` ou `project update`, usando `--member` (nome, e-mail ou ID de usuário; repetível) para a lista inicial. Gerencie a lista depois com `project member list|add|remove`.
+
+```bash
+multica project create --title "Pricing revamp" --visibility private --member alice@example.com --member Bob
+multica project update <project-id> --visibility private --member alice@example.com
+multica project member add <project-id> carol@example.com
+```
+
+Mudar um projeto privado de volta para **Todo o espaço de trabalho** torna o projeto e suas tarefas, comentários e anexos visíveis para membros com função `owner`, `admin` ou `member`. Convidados só veem o projeto se ele for compartilhado com eles. O app pede confirmação antes; `multica project update --visibility workspace` aplica a mudança imediatamente.
+
+### Recuperação pelo proprietário do espaço de trabalho [#workspace-owner-recovery]
+
+Um projeto privado pode ficar sem nenhum `owner` ou `admin` na lista, ou até sem nenhum membro. O `owner` (Proprietário) do espaço de trabalho pode intervir em **Configurações → Geral → Projetos privados**, uma seção visível apenas para proprietários (administradores não a veem). Ela lista cada projeto privado com nome e membros, e nada mais: tarefas, comentários e anexos permanecem ocultos até você entrar.
+
+Clique em **Entrar** e confirme para se adicionar à lista de membros. Você passa a aparecer na lista como qualquer membro, os membros existentes recebem uma notificação na caixa de entrada e, como proprietário na lista, você pode gerenciar o acesso. Entrar não altera o líder. Um projeto cujos membros saíram todos é recuperado da mesma forma: entre nele e então gerencie ou exclua pela página do projeto.
+
+## Pastas [#folders]
+
+Pastas agrupam projetos relacionados — como tudo o que pertence a um lançamento ou a uma equipe — para manter enxuta a seção Projetos na barra lateral. Proprietários, administradores e membros compartilham as mesmas pastas e podem criar, renomear ou excluir uma pasta e mover projetos para dentro e para fora dela. Um projeto fica em no máximo uma pasta, e uma pasta pode conter subpastas em quantos níveis forem necessários. Uma pasta apenas organiza projetos; ela não muda quem pode vê-los.
+
+- **Criar uma pasta**: clique em **+** na seção Projetos da barra lateral e escolha **Nova pasta**, ou escolha **Mover para pasta → Nova pasta…** no menu de um projeto para criar a pasta já com aquele projeto dentro. Para criar uma subpasta, clique em **+** na linha de uma pasta, ou clique com o botão direito na pasta, e escolha **Nova subpasta**.
+- **Mover um projeto**: escolha **Mover para pasta** no menu do projeto, ou arraste o projeto para cima de uma pasta na barra lateral, ou para fora dela. Ao criar um projeto, escolha a pasta dele na caixa de criação; o botão **+** na linha de uma pasta, seguido de **Novo projeto**, cria um projeto dentro dela.
+- **Renomear, mover ou excluir uma pasta**: clique com o botão direito sobre ela na barra lateral. **Mover para pasta** coloca a pasta, com tudo o que ela contém, dentro de outra pasta ou de volta no nível principal. Excluir uma pasta faz seus projetos e subpastas subirem um nível; nada mais muda.
+
+Quais pastas estão abertas na sua barra lateral e a ordem de pastas e projetos são preferências pessoais e não afetam outros membros. Os filtros da seção Projetos se aplicam dentro das pastas: uma pasta cujos projetos foram todos filtrados fica oculta, enquanto uma pasta vazia continua visível para você preenchê-la. Em **Todos os projetos**, agrupe por **Pasta** para ver juntos os projetos de cada pasta, com as subpastas identificadas pelo caminho completo; no quadro, arrastar um projeto para outra coluna move o projeto para aquela pasta.
+
+## Fixar na barra lateral
+
+Um projeto fixado aparece na sua barra lateral. Fixar é uma preferência pessoal e não afeta outros membros.
+
+Nas configurações da seção Projetos, **Somente ícones padrão** substitui ícones personalizados de projetos pelo ícone padrão naquela seção. A opção vem desativada por padrão e não altera os projetos em si.
+
+## Arquivar e restaurar
+
+Escolha **Arquivar projeto** no menu do projeto ou **Arquivar** na lista de projetos. Qualquer pessoa com permissão para editar o projeto pode arquivá-lo ou restaurá-lo. Arquivar o oculta das listas e seletores comuns de projetos e impede que novas tarefas sejam criadas nele ou movidas para ele. Tarefas existentes, histórico e configurações são preservados; tarefas existentes continuam podendo ser lidas e editadas. O status do projeto não muda.
+
+Automações ativas que criam tarefas no projeto são pausadas. Para restaurar o projeto, alterne o menu de título da lista de projetos para **Projetos arquivados** e escolha **Restaurar**, ou use **Restaurar projeto** na página dele. Restaurar não retoma aquelas automações; reative-as separadamente quando estiver pronto.
+
+## Criar, editar e excluir
+
+Proprietários, administradores e membros podem criar e editar projetos. Membros podem excluir projetos que criaram ou que um agente atualmente sob sua titularidade criou; agentes podem excluir apenas os próprios projetos. Membros humanos com função `owner` e `admin` podem excluir qualquer projeto, incluindo projetos antigos com criador desconhecido. Um projeto privado só pode ser editado ou excluído por pessoas que estejam na lista de membros, então um `owner` ou `admin` precisa estar na lista antes.
+
+<Callout type="warning">
+Excluir um projeto não exclui suas tarefas: elas são desvinculadas e permanecem no espaço de trabalho. A descrição, o status e os recursos do projeto são excluídos permanentemente.
+</Callout>
+
+## Próximos passos
+
+- [Recursos do projeto](/project-resources) — vincule repositórios do GitHub ou diretórios locais.
+- [Tarefas](/issues) — crie e organize o trabalho concreto dentro de um projeto.
+- [Agentes](/agents) — entenda identidade, configuração e Acesso de agentes.

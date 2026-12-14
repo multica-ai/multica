@@ -65,9 +65,11 @@ func restrictedTaskResponse(full AgentTaskResponse) AgentTaskResponse {
 	}
 }
 
-// hiddenIssueIDs returns which of issueIDs sit in a project hidden says the
-// caller cannot see. Aggregates that name the issues a run is working on use
-// it to drop those references while keeping the run itself counted.
+// hiddenIssueIDs returns which of issueIDs the caller must not see: those in
+// a project hidden says the caller cannot see, and those primary no longer
+// has, whose project nothing can confirm (the ids may come from a lagging
+// replica). Aggregates that name the issues a run is working on use it to drop
+// those references while keeping the run itself counted.
 func (h *Handler) hiddenIssueIDs(r *http.Request, hidden projectaccess.Hidden, issueIDs []pgtype.UUID) (map[pgtype.UUID]struct{}, error) {
 	if hidden.Empty() || len(issueIDs) == 0 {
 		return nil, nil
@@ -76,10 +78,16 @@ func (h *Handler) hiddenIssueIDs(r *http.Request, hidden projectaccess.Hidden, i
 	if err != nil {
 		return nil, err
 	}
-	out := map[pgtype.UUID]struct{}{}
+	visible := make(map[pgtype.UUID]struct{}, len(rows))
 	for _, row := range rows {
-		if !hidden.CanSeeProject(row.ProjectID) {
-			out[row.ID] = struct{}{}
+		if hidden.CanSeeProject(row.ProjectID) {
+			visible[row.ID] = struct{}{}
+		}
+	}
+	out := map[pgtype.UUID]struct{}{}
+	for _, id := range issueIDs {
+		if _, ok := visible[id]; !ok {
+			out[id] = struct{}{}
 		}
 	}
 	return out, nil

@@ -287,6 +287,17 @@ export function useChatController(opts?: { isActive?: boolean }) {
     () => setConversationStarterRequest(null),
     [],
   );
+  // A follow-up suggestion the user wants to reword before sending. ChatInput
+  // puts it into the draft and focuses the caret after it.
+  const [draftInsertRequest, setDraftInsertRequest] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
+  const nextDraftInsertRequestIdRef = useRef(0);
+  const insertIntoDraft = useCallback((content: string) => {
+    setDraftInsertRequest({ id: ++nextDraftInsertRequestIdRef.current, content });
+  }, []);
+  const handleDraftInsertApplied = useCallback(() => setDraftInsertRequest(null), []);
 
   const currentSession = activeSessionId
     ? sessions.find((s) => s.id === activeSessionId)
@@ -362,6 +373,22 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // (MUL-6380). Same rule the server enforces, via the shared predicate.
   const isAgentAccessRevoked =
     !!activeAgent && !canAssignAgent(activeAgent, user?.id, memberRole);
+
+  // Skills the `/` picker lists. An open chat only offers its own agent's: while
+  // the session row or agent list is still loading, or once that agent is
+  // archived or no longer invocable, the picker stays empty rather than falling
+  // back to the stored preference like `activeAgent` does. A new chat offers
+  // the skills of the agent its first send goes to.
+  const slashSkillAgent = activeSessionId
+    ? sessionAgent &&
+      !sessionAgent.archived_at &&
+      canAssignAgent(sessionAgent, user?.id, memberRole)
+      ? sessionAgent
+      : null
+    : activeAgent;
+  const slashSkills = (slashSkillAgent?.skills ?? []).filter(
+    (skill) => skill.enabled !== false,
+  );
 
   const agentAvailability = useWorkspaceAgentAvailability();
   const noAgent = agentAvailability === "none";
@@ -886,6 +913,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     isAgentAccessRevoked,
     isAgentRuntimeBound,
     activeAgent,
+    slashSkills,
     noAgent,
     availability,
     // messages
@@ -907,6 +935,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     conversationStarterRequest,
     handleConversationStarterApplied,
     sendConversationStarter,
+    draftInsertRequest,
+    handleDraftInsertApplied,
+    insertIntoDraft,
     // actions
     handleSend,
     handleStop,
@@ -927,5 +958,3 @@ export function useChatController(opts?: { isActive?: boolean }) {
     setSelectedAgentId,
   };
 }
-
-export type ChatController = ReturnType<typeof useChatController>;

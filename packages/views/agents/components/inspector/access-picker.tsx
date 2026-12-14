@@ -55,6 +55,7 @@ export function AccessPicker({
   hideFooter = false,
   membersAccess,
   lockedMemberPool,
+  workspaceId,
 }: {
   permissionMode: AgentPermissionMode;
   invocationTargets: AgentInvocationTarget[] | undefined;
@@ -80,6 +81,7 @@ export function AccessPicker({
    *  agent's own list. Bulk edit passes the people every selected agent
    *  already has, so any subset is a reduction for each of them. */
   lockedMemberPool?: string[];
+  workspaceId?: string;
 }) {
   const { t } = useT("agents");
   const { t: tc } = useT("common");
@@ -296,7 +298,11 @@ export function AccessPicker({
 
       {paidState === "read_only" || paidState === "unavailable" ? (
         <div className="border-t border-surface-border px-4 py-3 sm:px-6">
-          <PaidFeatureNotice state={paidState} />
+          <PaidFeatureNotice
+            state={paidState}
+            feature="agent_invocation_members"
+            workspaceId={workspaceId}
+          />
         </div>
       ) : null}
 

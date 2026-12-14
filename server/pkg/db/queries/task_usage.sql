@@ -53,33 +53,13 @@ WHERE atq.issue_id = $1
 ORDER BY tu.task_id, tu.model;
 
 -- name: ListTaskUsageByIDs :many
--- Only called with task IDs selected through an authorized issue scope.
+-- Only called with task IDs the caller already selected through an authorized
+-- scope (an issue subtree, or one page of an agent's run history).
 SELECT task_id, provider, model, input_tokens, output_tokens,
        cache_read_tokens, cache_write_tokens, cost_usd_ticks, credits_micros
 FROM task_usage
 WHERE task_id = ANY(sqlc.arg(task_ids)::uuid[])
 ORDER BY task_id, model;
-
--- name: ListAgentTaskUsage :many
--- Per-(task, provider, model) usage rows for one agent's explicitly requested
--- task history. ListAgentTasks is already access-gated before this query runs;
--- the agent predicate preserves that authorization boundary, while task_ids
--- keeps hydration aligned with the exact response without an N+1 query.
-SELECT
-    tu.task_id,
-    tu.provider,
-    tu.model,
-    tu.input_tokens,
-    tu.output_tokens,
-    tu.cache_read_tokens,
-    tu.cache_write_tokens,
-    tu.cost_usd_ticks,
-    tu.credits_micros
-FROM task_usage tu
-JOIN agent_task_queue atq ON atq.id = tu.task_id
-WHERE atq.agent_id = sqlc.arg('agent_id')
-  AND tu.task_id = ANY(sqlc.arg('task_ids')::uuid[])
-ORDER BY tu.task_id, tu.model;
 
 -- name: GetIssueUsageSummary :one
 -- Keep the legacy usage aggregates intact, then report coverage over finite

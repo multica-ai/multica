@@ -38,8 +38,26 @@ const twMerge = extendTailwindMerge({
         "board-column",
         "board-card",
       ],
+      // Elevation shadows & motion curves from tokens.css / theme-variables.css.
+      shadow: [
+        "surface",
+        "menu",
+        "floating",
+        "tooltip",
+        "page",
+        "board-card",
+      ],
+      ease: [
+        "ui-out",
+        "ui-in",
+      ],
     },
     classGroups: {
+      z: [
+        {
+          z: ["sticky", "chrome", "overlay", "popover", "devtools"],
+        },
+      ],
       "font-size": [
         {
           text: [

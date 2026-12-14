@@ -53,7 +53,7 @@ WeChat 連携は[コミュニティメンテナンス](/community-maintained)で
 openssl rand -base64 32
 ```
 
-API サーバーの `MULTICA_WEIXIN_SECRET_KEY` に設定し、サーバーを再起動します。全レプリカで同じキーを使い、デプロイのシークレットやバックアップとともに保管してください。キーを変更すると既存の認証情報を復号できなくなり、Bot の再接続が必要になります。未設定の場合、接続操作は無効です。Docker Compose はこの変数を引き継ぎます。
+API サーバーの `MULTICA_WEIXIN_SECRET_KEY` に設定し、サーバーを再起動します。未設定の場合、接続操作は無効です。Docker Compose はこの変数を引き継ぎます。全レプリカで同じキーを使い、デプロイのシークレットやバックアップとともに保管してください。キーを紛失したり直接差し替えたりすると既存の認証情報を復号できなくなり、Bot の再接続が必要になります。既存の接続を切らずにローテーションするには、旧キーを `MULTICA_WEIXIN_SECRET_KEY_PREVIOUS` に設定したうえで `server/cmd/rekey_secrets` で保存済みレコードを再暗号化してください（手順は[環境変数](/environment-variables#external-integrations)を参照）。
 
 API サーバーから `ilinkai.weixin.qq.com`、WeChat が返す `*.weixin.qq.com` の地域別ホスト、`novac2c.cdn.weixin.qq.com` への HTTPS アクセスが必要です。公開 webhook や受信用トンネルは不要です。ブラウザーに渡されるのは QR コードの表示内容と状態だけで、Bot の認証情報と返信用コンテキストはサーバー上で暗号化して保存します。
 

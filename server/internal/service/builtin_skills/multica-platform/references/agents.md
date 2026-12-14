@@ -109,7 +109,8 @@ multica agent copy <source-agent-id> --runtime-id <target> --model <model>  # cr
 - Never copied: `custom_env`, `mcp_config`, `runtime_config` (secret /
   machine-local; redacted or masked on read anyway). Supply fresh values with
   the same secret-safe flags as `agent create` (`--custom-env*`, `--mcp-config*`,
-  `--runtime-config`), or with `agent env set` after the copy exists.
+  `--runtime-config`), or have the agent's owner or a workspace owner/admin
+  run `agent env set` after the copy exists (agents get 403).
 - `--no-skills` skips copying the source's skill bindings.
 
 ## Field contracts
@@ -120,7 +121,7 @@ multica agent copy <source-agent-id> --runtime-id <target> --model <model>  # cr
 | `description` | `description` | 400 if > 255 code points | catalog/listing only — NOT the runtime prompt |
 | `instructions` | `instructions` | none | daemon → provider at claim time |
 | `conversation_starters` | `conversation_starters` (JSON array) | at most 3 items; each requires a label (≤80 code points) and prompt (≤4000 code points) | human-facing Chat empty state only; selecting one prefills the composer and does not start a run |
-| `avatar_url` | `avatar_url` | none; an explicit non-empty value is preserved, while omitted/empty creates a random `emoji:<glyph>` avatar | catalog/listing UI only — NOT the runtime prompt |
+| `avatar_url` | `avatar_url` | none; an explicit image or `emoji:<glyph>` is preserved, while omitted/empty creates a pixel robot PNG | catalog/listing UI only — NOT the runtime prompt |
 | `runtime_id` | `runtime_id` (nullable) | required at create (400) + must resolve to a runtime in this workspace | selects runtime/provider; `NULL` means unbound — see above |
 | `model` | `model` (nullable) | none beyond runtime support | daemon reads; empty = runtime default |
 | `thinking_level` | `thinking_level` (nullable) | provider-level enum/safe-token gate; unknown literal → 400. Pi accepts only `off\|minimal\|low\|medium\|high\|xhigh\|max`, then the daemon checks the selected model's RPC-discovered subset. ACP runtimes that advertise an effort selector in `session/new` (currently `reasonix` and `hermes`) take the safe-token path and are checked against the discovered catalog by the daemon; that catalog covers only the model the discovery session was on, so other models show no picker until per-model probing exists. `hermes` covers two binaries — jcode advertises and applies an effort, Hermes Agent advertises none and gets no picker — so the answer there comes from the runtime's discovered catalog, not the provider name. Because that catalog is only written once a client requests a model list, a `hermes` runtime that has never been discovered is refused with a distinct "has not reported a model catalog yet" 400 rather than being assumed capable; `reasonix`, whose provider name does determine the binary, is allowed in that state. A runtime with no reasoning control at all (e.g. `copilot`, which executes outside ACP) rejects EVERY non-empty value and says so — that 400 is a capability answer, not a bad token | daemon; empty = runtime default |
@@ -134,7 +135,7 @@ multica agent copy <source-agent-id> --runtime-id <target> --model <model>  # cr
 
 Defaults when omitted or explicitly `null`: `max_concurrent_tasks` → `6`.
 Other defaults when omitted: `runtime_config` → `{}`, `custom_env` → `{}`,
-`custom_args` → `[]`, `avatar_url` → a random `emoji:<glyph>`, `visibility` →
+`custom_args` → `[]`, `avatar_url` → a generated pixel robot PNG, `visibility` →
 `private` (all materialized server-side before the insert).
 `custom_args`/`runtime_config` are stored as given — the JSON-shape rejection
 happens in the CLI, not on the server.
@@ -263,8 +264,10 @@ Read-side facts (these are the wrong assumptions to avoid):
 - `agent env get` and `agent env set` mask every value as `****` in their
   output by default; pass `--show-values` to print plaintext. Feeding masked
   output back into `env set` on the **same** agent keeps each value, but on a
-  different agent the `****` keys are dropped — copy env between agents from
-  `env get --show-values` output.
+  different agent the `****` keys are dropped. Agents cannot read or set env
+  (403), so they cannot copy env between agents: ask the agent's owner or a
+  workspace owner/admin to copy it with `multica agent env get --show-values`,
+  or to do it in the app.
 - Writing values after creation does NOT go through `agent update`. The generic
   update path rejects any `custom_env` field with a 400 ("use PUT
   /api/agents/{id}/env"). Plaintext env writes are handled by
@@ -356,7 +359,8 @@ capability belongs in a bound skill, not pasted into `instructions`.
 
 ## Side effects needing approval
 
-Read-only (safe): `agent get`, `agent skills list`, `agent env get`.
+Read-only (safe): `agent get`, `agent skills list`. `agent env get` is also
+read-only, but humans only — agents get 403.
 
 State-changing (require an explicit instruction — do not run speculatively):
 
@@ -366,7 +370,7 @@ State-changing (require an explicit instruction — do not run speculatively):
 - `multica agent skills add` / `set` — mutate bindings (`set` is destructive:
   it drops bindings not in the new list).
 - `multica agent env set` — overwrites the full `custom_env` map and writes an
-  audit row.
+  audit row. Humans only — agents get 403.
 
 ## Common wrong assumptions
 

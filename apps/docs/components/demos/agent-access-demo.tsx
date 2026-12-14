@@ -119,6 +119,24 @@ const copy = {
     hidden: "Masqué",
     note: "Voir un agent en tant qu'admin ne contourne jamais son niveau d'accès pour lancer une exécution.",
   },
+  "pt-BR": {
+    title: "Comparação dos escopos de acesso de agentes",
+    scopes: {
+      private: { title: "Somente eu", desc: "Apenas o proprietário do agente pode atribuir, @mencionar ou conversar com ele." },
+      members: { title: "Pessoas específicas", desc: "O proprietário e os membros do espaço de trabalho selecionados." },
+      workspace: { title: "Todo o espaço de trabalho", desc: "Todos os membros do espaço de trabalho podem acionar este agente." },
+    } as Record<Scope, { title: string; desc: string }>,
+    cols: { member: "Membro", picker: "Seletor de responsável", mention: "@menção e Chat" },
+    rows: [
+      { name: "Proprietário do agente", role: "Proprietário", allow: { private: true, members: true, workspace: true } },
+      { name: "Colega selecionado", role: "Na lista de permissão", allow: { private: false, members: true, workspace: true } },
+      { name: "Outro membro do espaço", role: "Membro", allow: { private: false, members: false, workspace: true } },
+    ],
+    canUse: "Disponível",
+    canRun: "Inicia execução",
+    hidden: "Não listado",
+    note: "Proprietários e administradores do espaço de trabalho podem gerenciar as configurações de um agente, mas visualizar nunca contorna o acesso para iniciar uma execução.",
+  },
 };
 
 export function AgentAccessDemo() {

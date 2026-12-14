@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -60,6 +61,9 @@ func (s *IssueService) UpdateContent(ctx context.Context, issue db.Issue, patch 
 		params.Title = pgtype.Text{String: *patch.Title, Valid: true}
 	}
 	if patch.Description != nil {
+		if err := fieldlimit.CheckIssueDescription(*patch.Description, issue.Description.String); err != nil {
+			return db.Issue{}, err
+		}
 		params.Description = pgtype.Text{String: *patch.Description, Valid: true}
 	}
 

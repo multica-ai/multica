@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -277,6 +279,80 @@ func (gitlabProvider) RepositoryReadable(ctx context.Context, instanceURL, owner
 	default:
 		return false, fmt.Errorf("gitlab: GET project: status %d", resp.StatusCode)
 	}
+}
+
+const gitlabMRStatsQuery = `query($path: ID!, $iid: String!) {
+  project(fullPath: $path) { mergeRequest(iid: $iid) { diffStatsSummary { additions deletions fileCount } } }
+}`
+
+// gitlabStatsTimeout bounds the diff stats lookup. It runs inside webhook
+// delivery, and GitLab gives up on a webhook after 10 seconds by default.
+const gitlabStatsTimeout = 3 * time.Second
+
+// PullRequestStats reads a merge request's diff summary through GitLab's
+// GraphQL API (MergeRequest.diffStatsSummary, available since GitLab 13.2).
+// Merge request webhooks and the REST MR endpoint carry no line counts, so this
+// is the one call that yields them.
+//
+// Errors carry a fixed category and at most the HTTP status: a GraphQL error
+// message can quote content from a private project, so it is never returned.
+func (gitlabProvider) PullRequestStats(ctx context.Context, instanceURL, owner, name string, number int32, token string) (PullRequestStats, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitlabStatsTimeout)
+	defer cancel()
+	payload, err := json.Marshal(map[string]any{
+		"query": gitlabMRStatsQuery,
+		"variables": map[string]string{
+			"path": owner + "/" + name,
+			"iid":  strconv.Itoa(int(number)),
+		},
+	})
+	if err != nil {
+		return PullRequestStats{}, errors.New("gitlab: encode stats query failed")
+	}
+	endpoint := NormalizeInstanceURL(instanceURL) + "/api/graphql"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return PullRequestStats{}, errors.New("gitlab: build stats request failed")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return PullRequestStats{}, errors.New("gitlab: stats request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return PullRequestStats{}, fmt.Errorf("gitlab: stats request: status %d", resp.StatusCode)
+	}
+	var out struct {
+		Data struct {
+			Project *struct {
+				MergeRequest *struct {
+					DiffStatsSummary *struct {
+						Additions int32 `json:"additions"`
+						Deletions int32 `json:"deletions"`
+						FileCount int32 `json:"fileCount"`
+					} `json:"diffStatsSummary"`
+				} `json:"mergeRequest"`
+			} `json:"project"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return PullRequestStats{}, errors.New("gitlab: decode stats failed")
+	}
+	if len(out.Errors) > 0 {
+		return PullRequestStats{}, errors.New("gitlab: stats query returned graphql errors")
+	}
+	p := out.Data.Project
+	if p == nil || p.MergeRequest == nil || p.MergeRequest.DiffStatsSummary == nil {
+		return PullRequestStats{}, errors.New("gitlab: merge request diff stats not available")
+	}
+	s := p.MergeRequest.DiffStatsSummary
+	return PullRequestStats{Additions: s.Additions, Deletions: s.Deletions, ChangedFiles: s.FileCount}, nil
 }
 
 // splitNamespace splits a GitLab path_with_namespace ("group/subgroup/repo")

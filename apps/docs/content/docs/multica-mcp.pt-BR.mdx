@@ -1,0 +1,116 @@
+---
+title: Multica MCP
+description: Conecte ferramentas externas de código com IA e clientes MCP ao seu workspace Multica com OAuth 2.1, ferramentas selecionadas, recursos somente leitura e registro de auditoria.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+O Multica expõe um **servidor MCP Streamable HTTP** público para que ferramentas externas — como OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline e clientes MCP personalizados — leiam e atuem sobre issues, documentos, projetos, agentes e squads do seu workspace.
+
+## URL do endpoint
+
+Abra **Configurações → Multica MCP** no seu workspace para copiar a URL vinculada ao workspace:
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` restringe a conexão a um único workspace (recomendado).
+- `/mcp` permite escolher o workspace durante a autorização no navegador.
+- Em implantações self-hosted, substitua `https://api.multica.ai` pela sua URL pública (`MULTICA_PUBLIC_URL` ou origem web de domínio único).
+
+## Conectar com OAuth 2.1 (recomendado)
+
+O Multica implementa o padrão MCP **OAuth 2.1** — RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration (com suporte a HTTPS, loopback `http://127.0.0.1` / `localhost` e esquemas nativos RFC 8252), PKCE `S256` e rotação de refresh token com detecção de reutilização. Na primeira conexão, o cliente abre o Multica no navegador para autorização sem precisar copiar chaves estáticas.
+
+### JSON MCP genérico (OpenCode, Windsurf, Cline, Cursor, clientes personalizados)
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+Execute `/mcp` no Claude Code para abrir a página de autorização no navegador.
+
+### Codex
+
+Adicione ao arquivo `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor e Claude.ai
+
+- **Cursor**: clique em **Adicionar ao Cursor** em **Configurações → Multica MCP** ou cole o JSON genérico em `mcp.json`.
+- **Claude.ai**: abra **Settings → Connectors → Add custom connector** e cole a URL do endpoint.
+
+### CLI local (stdio)
+
+Se você já fez login com `multica login`, qualquer cliente MCP baseado em stdio pode conectar sem configurar OAuth ou chave estática:
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+## Alternativa com token estático (headless ou scripts)
+
+Para CI, scripts ou clientes sem suporte a OAuth via navegador, expanda a opção de token estático em **Configurações → Multica MCP**. O Multica emite um token `mul_` restrito ao workspace atual com escopo `mcp:read` (somente leitura) ou `mcp:read` + `mcp:write` (leitura e escrita). Esse token não acessa a API REST geral nem outros workspaces.
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+Tokens MCP estáticos são exibidos apenas uma vez. Nunca os envie para repositórios nem os registre em logs. Revogue imediatamente qualquer token comprometido em **Configurações → Multica MCP**.
+</Callout>
+
+## Ferramentas e MCP Resources somente leitura
+
+### 13 ferramentas selecionadas
+
+Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+
+Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+
+Todas as chamadas respeitam sua associação ao workspace, ACLs de projetos e documentos privados e proteções de credenciais de máquina. Concessões somente leitura ocultam ferramentas de escrita e as bloqueiam no servidor.
+
+### MCP Resources somente leitura
+
+Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades do Multica diretamente em Markdown via `resources/templates/list`, `resources/list` (20 itens ativos recentes) e `resources/read`:
+
+- `multica://w/{slug}/issues/{identifier}` — metadados da issue, descrição, comentários fixados e resumos recentes
+- `multica://w/{slug}/docs/{id}` — metadados e conteúdo Markdown completo do documento
+- `multica://w/{slug}/projects/{id}` — visão geral do projeto, documentos vinculados e issues ativas
+
+## Clientes conectados e logs
+
+- **Clientes conectados**: **Configurações → Multica MCP → Conexões** lista concessões OAuth 2.1 e tokens estáticos em um único lugar. Clicar em **Desconectar** revoga imediatamente a concessão e todos os tokens associados.
+- **Logs**: **Configurações → Multica MCP → Logs** registra chamadas de ferramentas e leituras de recursos MCP externos dos últimos 30 dias. Cada membro pode inspecionar suas próprias chamadas e filtrar por **Todos**, **Escritas** ou **Falhas** (incluindo chamadas negadas e com erro) e por cliente; **Owners** e **Admins** também podem alternar entre os escopos **Meus** e **Workspace**. Clique em qualquer linha para ver metadados de diagnóstico e resumos curtos (como títulos ou trechos de comentários); payloads completos de requisição/resposta e credenciais nunca são armazenados. Comentários publicados via `add_comment` também exibem o selo `via MCP` (ou `via MCP · <client>`) na linha do tempo da tarefa, com link direto para a entrada do log para o autor não convidado.
+
+## Próximos passos
+
+- [Autenticação e tokens](/auth-tokens) — como funcionam sessões, PATs e credenciais de máquina.
+- [Usando a CLI](/cli) — login local e uso do `multica mcp`.
+- [Modelo de segurança](/security-model) — limites de workspace e isolamento de credenciais.

@@ -57,6 +57,10 @@ func IsTaskEnvVolatileKey(key string) bool {
 	return ok
 }
 
+// taskEnvFilePayload is also parsed by the shell credential helper that
+// repocache writes for Managed Bot checkouts: it matches "active":true and
+// "MULTICA_TOKEN":"..." in this compact json.Marshal output. Keep the field
+// names and encoding stable, or update that helper and its test together.
 type taskEnvFilePayload struct {
 	Active bool              `json:"active"`
 	Env    map[string]string `json:"env,omitempty"`
