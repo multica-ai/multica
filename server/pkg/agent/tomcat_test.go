@@ -276,6 +276,8 @@ func TestTomcatEffortSetupOrdersCallsAndNeverPromptsOnFailure(t *testing.T) {
 		{"resume-low", "effort-ok", "tomcat-fixture", "custom-model", "low", "completed"},
 		{"resume-default", "effort-ok", "tomcat-fixture", "custom-model", "", "completed"},
 		{"implicit-model", "effort-ok", "", "", "low", "completed"},
+		{"resume-session-model", "effort-ok", "tomcat-fixture", "", "high", "completed"},
+		{"resume-session-model-unconfirmed", "effort-unconfirmed", "tomcat-fixture", "", "low", "failed"},
 		{"rejected", "effort-reject", "tomcat-fixture", "custom-model", "low", "failed"},
 		{"not-confirmed", "effort-unconfirmed", "", "custom-model", "low", "failed"},
 		{"model-narrows-tiers", "effort-ok", "", "limited-model", "high", "failed"},

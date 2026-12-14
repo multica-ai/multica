@@ -27,6 +27,12 @@ var tomcatBlockedArgs = map[string]blockedArgMode{
 
 type tomcatBackend struct{ cfg Config }
 
+// Without a model override, session/load restores a model that can differ
+// from the catalog default. setTomcatEffort checks its actual options.
+func (*tomcatBackend) deferThinkingLevelCheck(resume bool, model string) bool {
+	return resume && model == ""
+}
+
 func (b *tomcatBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	// The shared service's working directory is not the task's workspace.
 	if !filepath.IsAbs(opts.Cwd) {

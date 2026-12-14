@@ -30,7 +30,8 @@ func TestResolveTaskModelSelectionThinkingLevelWarning(t *testing.T) {
 		level    string
 		want     string
 	}{
-		{name: "Tomcat resume default model", provider: "tomcat", resume: true, level: "high"},
+		{name: "Tomcat resume keeps session model", provider: "tomcat", resume: true, level: "high"},
+		{name: "Claude resume still checks default model", provider: "claude", resume: true, level: "high", want: `Thinking level "high" was not applied: model "claude-sonnet-5" does not support this thinking level. The runtime will use its default thinking level.`},
 		{name: "Tomcat new default model lacks High", provider: "tomcat", level: "high", want: `Thinking level "high" was not applied: model "claude-sonnet-5" does not support this thinking level. The runtime will use its default thinking level.`},
 		{name: "Tomcat resume explicit model", provider: "tomcat", resume: true, model: "claude-haiku-4-5-20251001", level: "medium", want: `Thinking level "medium" was not applied: model "claude-haiku-4-5-20251001" does not advertise thinking-level control. The runtime will use its default thinking level.`},
 		{name: "Tomcat supported", provider: "tomcat", model: "claude-sonnet-5", level: "medium"},
@@ -47,10 +48,18 @@ func TestResolveTaskModelSelectionThinkingLevelWarning(t *testing.T) {
 		{name: "OMP requires model", provider: "omp", level: "max", want: `Thinking level "max" was not applied: omp requires an explicit model. The runtime will use its default thinking level.`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stubModelDiscovery(t, map[string]agent.Catalog{tc.provider: catalog})
+			backend, err := agent.ResolveBackend(tc.provider, agent.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := stubModelDiscovery(t, map[string]agent.Catalog{tc.provider: catalog})
 			sel := resolveTaskModelSelection(context.Background(), tc.provider, agent.Command{}, taskModelSelection{
-				Resume: tc.resume, Model: tc.model, ThinkingLevel: tc.level,
+				Model: tc.model, ThinkingLevel: tc.level,
+				DeferThinkingCheck: agent.DeferThinkingLevelCheck(backend, tc.resume, tc.model),
 			}, quietTaskLog())
+			if sel.DeferThinkingCheck && calls() != 0 {
+				t.Fatal("deferred effort validation must not query the launch catalog")
+			}
 			if sel.Model != tc.model || sel.ThinkingLevelWarning != tc.want {
 				t.Fatalf("selection = %+v, want model %q and warning %q", sel, tc.model, tc.want)
 			}

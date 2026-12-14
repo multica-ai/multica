@@ -768,6 +768,16 @@ func ValidateThinkingLevelWith(loadCatalog func() (Catalog, error), providerType
 	return check.Valid, err
 }
 
+// DeferThinkingLevelCheck reports whether the backend will validate effort
+// against the session before prompting instead of using the launch catalog.
+// Backends without this optional capability keep the normal catalog check.
+func DeferThinkingLevelCheck(backend Backend, resume bool, model string) bool {
+	policy, ok := backend.(interface {
+		deferThinkingLevelCheck(resume bool, model string) bool
+	})
+	return ok && policy.deferThinkingLevelCheck(resume, model)
+}
+
 // ThinkingLevelCheck distinguishes a confirmed rejection from a capability
 // lookup that failed. Reason describes only confirmed rejections; lookup errors
 // leave the saved level for the CLI to resolve.
