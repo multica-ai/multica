@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -34,12 +33,16 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 	}
 	project := f.Project(t, "Shared guest project")
 	otherProject := f.Project(t, "Other guest project")
-	f.Cleanup(t, `DELETE FROM project_member WHERE workspace_id = $1`, f.WorkspaceID)
 	for _, entry := range []struct{ user, project string }{{guest, project}, {shared, project}, {hidden, otherProject}} {
-		if _, err := f.Pool.Exec(context.Background(), `INSERT INTO project_member (workspace_id, project_id, user_id, added_by) VALUES ($1, $2, $3, $4)`, f.WorkspaceID, entry.project, entry.user, f.UserID); err != nil {
-			t.Fatal(err)
-		}
+		f.InsertNoID(t, "project_member", dbfx.Cols{
+			"workspace_id": f.WorkspaceID, "project_id": entry.project,
+			"user_id": entry.user, "added_by": f.UserID,
+		}, "workspace_id = $1 AND project_id = $2 AND user_id = $3", f.WorkspaceID, entry.project, entry.user)
 	}
+	// API calls create these rows outside the fixture builders.
+	f.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, f.WorkspaceID)
+	f.Cleanup(t, `DELETE FROM activity_log WHERE workspace_id = $1`, f.WorkspaceID)
+	f.Cleanup(t, `DELETE FROM mcp_call_log WHERE workspace_id = $1`, f.WorkspaceID)
 	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	ownerRead := mintScopedPATDirect(t, f.UserID, []string{auth.PATScopeMCPRead}, f.WorkspaceID)
 	ownerWrite := mintScopedPATDirect(t, f.UserID, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, f.WorkspaceID)
