@@ -472,15 +472,21 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
 			if persistStartedMessage && !msg.SkipAgentRun {
 				prepared, prepareErr := r.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, identity.UserID)
-				if prepareErr != nil {
+				switch {
+				case errors.Is(prepareErr, service.ErrChatTaskAgentNoRuntime), errors.Is(prepareErr, service.ErrChatTaskAgentArchived):
+					// Not a failure: redelivering the message cannot help. Start the
+					// Chat without a task and let the debounced trigger below tell the
+					// sender, as for any other message to an unavailable agent.
+				case prepareErr != nil:
 					return Result{}, finalizeRelease, fmt.Errorf("prepare started chat task: %w", prepareErr)
-				}
-				beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
-					var enqueueErr error
-					startedTask, enqueueErr = r.tasks.EnqueuePreparedChannelChatTaskInTx(
-						ctx, tx, session, identity.UserID, false, 1, prepared,
-					)
-					return enqueueErr
+				default:
+					beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
+						var enqueueErr error
+						startedTask, enqueueErr = r.tasks.EnqueuePreparedChannelChatTaskInTx(
+							ctx, tx, session, identity.UserID, false, 1, prepared,
+						)
+						return enqueueErr
+					}
 				}
 			}
 			started, err = set.Session.StartSession(ctx, StartSessionParams{
