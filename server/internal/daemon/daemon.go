@@ -467,6 +467,21 @@ type workspaceState struct {
 	// revisits it. A failed register records nothing, so the workspace stays
 	// behind and is retried. Guarded by Daemon.mu.
 	builtinVersions map[string]string
+	// reconciledConfigVersion and reconciledProfilesVersion are the server's
+	// ConfigVersion / RuntimeProfilesVersion as listed just before a reconnect
+	// reconcile last re-read this workspace's repos+settings / runtime profiles
+	// successfully. A later reconcile that lists the same version skips that
+	// re-read (MUL-11124). Only a successful re-read records one, so a failed
+	// fetch is retried on the next reconcile. Empty means "never reconciled".
+	//
+	// reconciledProfileSig is profileSetSig as of that profile re-read. The
+	// profiles version can return to an earlier value — deleting the profile
+	// added since restores the old set — so the skip also requires that no
+	// other path (a change notification) moved the daemon's profile set since.
+	// Guarded by Daemon.mu.
+	reconciledConfigVersion   string
+	reconciledProfilesVersion string
+	reconciledProfileSig      string
 }
 
 // contextLock is a zero-value-ready mutex whose wait can be cancelled. Repo
@@ -4175,15 +4190,64 @@ func (d *Daemon) refreshTrackedWorkspaceSettings(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// Share ensureRepoReady's lock so a checkout in flight and this
-		// refresh cannot interleave their writes to the same workspace.
-		if err := ws.repoRefreshMu.Lock(ctx); err != nil {
-			return
-		}
-		_, err := d.refreshWorkspaceRepos(ctx, id)
-		ws.repoRefreshMu.Unlock()
-		if err != nil {
+		if err := d.refreshTrackedWorkspaceRepos(ctx, id, ws); err != nil {
 			d.logger.Debug("workspace settings refresh failed", "workspace_id", id, "error", err)
+		}
+	}
+}
+
+// refreshTrackedWorkspaceRepos re-reads repos and settings for one tracked
+// workspace. It shares ensureRepoReady's lock so a checkout in flight and this
+// refresh cannot interleave their writes to the same workspace.
+func (d *Daemon) refreshTrackedWorkspaceRepos(ctx context.Context, id string, ws *workspaceState) error {
+	if err := ws.repoRefreshMu.Lock(ctx); err != nil {
+		return err
+	}
+	defer ws.repoRefreshMu.Unlock()
+	_, err := d.refreshWorkspaceRepos(ctx, id)
+	return err
+}
+
+// reconcileTrackedWorkspace is the reconnect catch-up for one tracked
+// workspace: a settings or runtime-profile edit made while the websocket was
+// down produced a hint nobody received (MUL-6921, MUL-3332). Each half is
+// re-read only when the server lists a version other than the one this daemon
+// last reconciled, or lists none (older server). The version is read by the
+// listing that precedes this call, so recording it after a successful re-read
+// can only under-claim what the daemon holds — a change racing the re-read
+// shows up as a new version on the next reconcile.
+func (d *Daemon) reconcileTrackedWorkspace(ctx, settingsCtx context.Context, info WorkspaceInfo) {
+	d.mu.Lock()
+	ws := d.workspaces[info.ID]
+	var configCurrent, profilesCurrent bool
+	if ws != nil {
+		configCurrent = info.ConfigVersion != "" && info.ConfigVersion == ws.reconciledConfigVersion
+		profilesCurrent = info.RuntimeProfilesVersion != "" && info.RuntimeProfilesVersion == ws.reconciledProfilesVersion &&
+			ws.profileSetSig == ws.reconciledProfileSig
+	}
+	d.mu.Unlock()
+	if ws == nil {
+		return
+	}
+
+	if !configCurrent {
+		if err := d.refreshTrackedWorkspaceRepos(settingsCtx, info.ID, ws); err != nil {
+			d.logger.Debug("workspace reconcile: settings refresh failed", "workspace_id", info.ID, "error", err)
+		} else {
+			d.mu.Lock()
+			ws.reconciledConfigVersion = info.ConfigVersion
+			d.mu.Unlock()
+		}
+	}
+
+	if !profilesCurrent {
+		if err := d.refreshWorkspaceRuntimeProfiles(ctx, info.ID); err != nil {
+			d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", info.ID, "error", err)
+		} else {
+			d.mu.Lock()
+			ws.reconciledProfilesVersion = info.RuntimeProfilesVersion
+			ws.reconciledProfileSig = ws.profileSetSig
+			d.mu.Unlock()
 		}
 	}
 }
@@ -4585,8 +4649,8 @@ func (d *Daemon) tryRenewToken(ctx context.Context) {
 // consistency check; daemons talking to older servers retain a five-minute
 // fallback. Bootstrap daemons without runtimes keep the shorter interval needed
 // to discover their first workspace. Account-scoped WS hints trigger an
-// immediate minimal sync, while a WS reconnect also reconciles runtime profiles
-// changed during the connection gap.
+// immediate minimal sync, while a WS reconnect also reconciles settings and
+// runtime profiles changed during the connection gap.
 func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval()))
 	defer timer.Stop()
@@ -4612,12 +4676,20 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 		timer.Reset(jitterDuration(interval))
 	}
 
-	syncNow := func(reconcileProfiles bool) {
-		if err := d.syncWorkspacesFromAPI(ctx, reconcileProfiles); err != nil {
+	// A reconnect reconcile whose workspace listing fails never reaches the
+	// tracked workspaces, so it stays owed: the next sync, whatever triggers
+	// it, runs as a reconcile and the catch-up for the connection gap is not
+	// lost.
+	reconcileOwed := false
+	syncNow := func(reconcile bool) {
+		reconcile = reconcile || reconcileOwed
+		if err := d.syncWorkspacesFromAPI(ctx, reconcile); err != nil {
 			consecutiveFailures++
+			reconcileOwed = reconcile && !errors.Is(err, errNoWorkspaceRuntimesRegistered)
 			d.logger.Debug("workspace sync failed", "error", err)
 		} else {
 			consecutiveFailures = 0
+			reconcileOwed = false
 		}
 		resetTimer()
 	}
@@ -4630,11 +4702,9 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			if d.reconcile != nil {
 				reconcileCh = d.reconcile.notify()
 			}
-			// A settings edit made while the websocket was down produced a
-			// workspaces-changed hint nobody received. Reconnecting is the
-			// daemon's chance to catch up on it: without this the stale
-			// verdict would just get republished by the sync below.
-			d.refreshTrackedWorkspaceSettings(ctx)
+			// A settings or profile edit made while the websocket was down
+			// produced a hint nobody received. Reconnecting is the daemon's
+			// chance to catch up on it; the sync re-reads what changed.
 			syncNow(true)
 		case <-workspaceChangesCh:
 			// The hint fires for membership changes AND for workspace edits,
@@ -4677,13 +4747,13 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 }
 
 // syncWorkspacesFromAPI fetches all workspaces the user belongs to and
-// registers runtimes for any that aren't already tracked. When
-// reconcileProfiles is true (after a daemon WS connect/reconnect), tracked
-// workspaces reconcile custom runtime profiles once so a change made while the
-// WS was unavailable is not lost. Normal timers and workspace-change hints
-// pass false and make no runtime-profile requests. Workspaces the user has
-// left are cleaned up.
-func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bool) error {
+// registers runtimes for any that aren't already tracked. When reconcile is
+// true (after a daemon WS connect/reconnect), tracked workspaces re-read the
+// repos+settings and custom runtime profiles the server reports changed (see
+// reconcileTrackedWorkspace) so a change made while the WS was unavailable is
+// not lost. Normal timers and workspace-change hints pass false and make no
+// runtime-profile requests. Workspaces the user has left are cleaned up.
+func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) error {
 	d.reloading.Lock()
 	defer d.reloading.Unlock()
 
@@ -4696,9 +4766,9 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 	}
 	d.logger.Debug("workspace sync: fetched workspaces", "count", len(workspaces))
 
-	apiIDs := make(map[string]string, len(workspaces)) // id -> name
+	apiIDs := make(map[string]WorkspaceInfo, len(workspaces))
 	for _, ws := range workspaces {
-		apiIDs[ws.ID] = ws.Name
+		apiIDs[ws.ID] = ws
 	}
 
 	d.mu.Lock()
@@ -4725,15 +4795,24 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		return builtins
 	}
 
+	if reconcile {
+		// The settings half shares one bound across workspaces, as
+		// refreshTrackedWorkspaceSettings does: a workspace it does not reach
+		// keeps its cached settings and is retried on the next reconcile.
+		settingsCtx, cancelSettings := context.WithTimeout(ctx, trackedSettingsRefreshTimeout)
+		for id, info := range apiIDs {
+			if currentIDs[id] {
+				d.reconcileTrackedWorkspace(ctx, settingsCtx, info)
+			}
+		}
+		cancelSettings()
+	}
+
 	var registered int
 	var removed int
-	for id, name := range apiIDs {
+	for id, info := range apiIDs {
+		name := info.Name
 		if currentIDs[id] {
-			if reconcileProfiles {
-				if err := d.refreshWorkspaceRuntimeProfiles(ctx, id); err != nil {
-					d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", id, "error", err)
-				}
-			}
 			// Only intervene further if the workspace lost all of its
 			// runtimes (most commonly because handleRuntimeGone pruned them
 			// and its inline re-register failed). The pointer is not replaced

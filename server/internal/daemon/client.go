@@ -948,6 +948,12 @@ func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, re
 type WorkspaceInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// ConfigVersion and RuntimeProfilesVersion change whenever the workspace's
+	// repos endpoint or runtime-profiles endpoint may answer differently.
+	// Empty from servers that predate them (and from the legacy endpoint),
+	// which means "unknown — always re-read" (MUL-11124).
+	ConfigVersion          string `json:"config_version,omitempty"`
+	RuntimeProfilesVersion string `json:"runtime_profiles_version,omitempty"`
 }
 
 // RenewTokenResponse mirrors handler.RenewPATResponse — kept loose (string +
