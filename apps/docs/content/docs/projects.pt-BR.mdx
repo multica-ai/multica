@@ -21,7 +21,7 @@ Um trabalho que cabe em uma única tarefa não precisa de projeto. Projetos faze
 | **Acesso** | Todo o espaço de trabalho ou apenas membros do projeto. Consulte [Projetos privados](#private-projects). |
 | **Datas de início e entrega** | Período planejado do projeto. |
 | **Tarefas e progresso** | O trabalho contido no projeto e quanto dele já foi concluído. |
-| **Recursos** | Repositórios do GitHub vinculados ou diretórios locais em computadores específicos. |
+| **Recursos** | Repositórios do GitHub vinculados, diretórios locais em computadores específicos ou pasta do Google Drive. |
 | **Fluxo de trabalho** | As etapas que as tarefas seguem e quem assume em cada etapa. |
 
 ## Explorar projetos
@@ -64,10 +64,11 @@ Quando um agente executa uma tarefa dentro de um projeto, o nome e a descrição
 
 ## Adicionar recursos
 
-Os recursos do projeto informam aos agentes qual código e quais diretórios de trabalho usar:
+Os recursos do projeto dão aos agentes acesso ao código, aos diretórios de trabalho e aos arquivos compartilhados.
 
 - **Repositórios do GitHub**: fornecem um repositório que o runtime pode clonar, com uma ref opcional.
 - **Diretórios locais**: permitem que o runtime em um computador específico use um diretório existente; o agente o edita diretamente ou trabalha em um git worktree isolado dele.
+- [Pasta do Google Drive](/google-drive-integration) — compartilhe arquivos de entrada e arquive os resultados das execuções bem-sucedidas.
 
 Consulte [Recursos do projeto](/project-resources) para saber qual escolher e quais são os limites de segurança.
 
@@ -154,6 +155,6 @@ Excluir um projeto não exclui suas tarefas: elas são desvinculadas e permanece
 
 ## Próximos passos
 
-- [Recursos do projeto](/project-resources) — vincule repositórios do GitHub ou diretórios locais.
+- [Recursos do projeto](/project-resources) — vincule repositórios, diretórios locais e pastas do Google Drive.
 - [Tarefas](/issues) — crie e organize o trabalho concreto dentro de um projeto.
 - [Agentes](/agents) — entenda identidade, configuração e Acesso de agentes.

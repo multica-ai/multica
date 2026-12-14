@@ -142,6 +142,10 @@
     }
   },
   "resources": {
+    "add_drive": "Dossier Google Drive",
+    "add_drive_hint": "Archive les livrables des tickets dans Google Drive",
+    "empty_with_drive": "Ajoutez un dépôt, un dossier local ou un dossier Google Drive.",
+    "toast_drive_attached": "Dossier Google Drive ajouté",
     "section_header": "Ressources",
     "add": "Ajouter",
     "add_repo": "Dépôt GitHub",

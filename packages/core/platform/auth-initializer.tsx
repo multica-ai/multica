@@ -85,6 +85,7 @@ export function AuthInitializer({
           workspaceCreationDisabled: cfg.workspace_creation_disabled === true,
           // Absent/false on the managed cloud and older servers → section hidden.
           vcsIntegrationAvailable: cfg.vcs_integration_available === true,
+          googleDriveAvailable: cfg.google_drive_available === true,
         });
         // Legacy servers only publish both URLs for self-host. Explicit unknown
         // or malformed targets stay closed, and absent URLs never imply Cloud.

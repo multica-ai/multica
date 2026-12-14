@@ -120,6 +120,17 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 | `GOOGLE_CLIENT_SECRET` | 비어 있음 | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Google Console의 callback 주소와 완전히 같아야 함 |
 
+### Google Drive [#google-drive]
+
+Drive 연결을 활성화하려면 백엔드에 다음 변수를 설정합니다. [자체 호스팅 설정](/google-drive-integration#self-hosted-setup)을 참고하세요.
+
+| 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_ID` | 비어 있음 | Google 웹 애플리케이션의 OAuth 클라이언트 ID. |
+| `MULTICA_GOOGLE_DRIVE_CLIENT_SECRET` | 비어 있음 | OAuth 클라이언트 비밀번호. 백엔드에 보관합니다. |
+| `MULTICA_GOOGLE_DRIVE_REDIRECT_URI` | 비어 있음 | 등록한 콜백 URL과 정확히 일치하는 주소(예: `https://app.example.com/oauth/drive`). |
+| `MULTICA_GOOGLE_DRIVE_SECRET_KEY` | 비어 있음 | Drive 승인 정보를 암호화하는 Base64 인코딩 32바이트 영구 키. `openssl rand -base64 32`로 한 번 생성합니다. |
+
 ### 가입 범위
 
 | 변수 | 기본값 | 설명 |

@@ -1151,6 +1151,40 @@ type GithubPullRequestCheckSuite struct {
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
 
+type GoogleDriveObject struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	Scope        string      `json:"scope"`
+	OwnerID      pgtype.UUID `json:"owner_id"`
+	RelativePath string      `json:"relative_path"`
+	ParentID     string      `json:"parent_id"`
+	DriveID      string      `json:"drive_id"`
+}
+
+type GoogleDriveProjectRequest struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	RequestID    pgtype.UUID `json:"request_id"`
+	ActorID      pgtype.UUID `json:"actor_id"`
+	RootFolderID string      `json:"root_folder_id"`
+	FolderID     string      `json:"folder_id"`
+	FolderName   string      `json:"folder_name"`
+	ProjectID    pgtype.UUID `json:"project_id"`
+}
+
+type GoogleDriveRunPublication struct {
+	RunID            pgtype.UUID        `json:"run_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	ProjectID        pgtype.UUID        `json:"project_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	IssueFolderID    string             `json:"issue_folder_id"`
+	RunFolderID      string             `json:"run_folder_id"`
+	State            string             `json:"state"`
+	AttemptID        pgtype.UUID        `json:"attempt_id"`
+	Manifest         []byte             `json:"manifest"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	RetryRequestedAt pgtype.Timestamptz `json:"retry_requested_at"`
+	RunNumber        int64              `json:"run_number"`
+}
+
 type InboxItem struct {
 	ID            pgtype.UUID        `json:"id"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
@@ -2541,6 +2575,21 @@ type WorkspaceComposioConnection struct {
 	LastUsedAt         pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WorkspaceGoogleDriveConnection struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	RootFolderID     pgtype.Text        `json:"root_folder_id"`
+	RootFolderName   pgtype.Text        `json:"root_folder_name"`
+	SharedDriveID    pgtype.Text        `json:"shared_drive_id"`
+	RefreshToken     []byte             `json:"refresh_token"`
+	PendingState     []byte             `json:"pending_state"`
+	PendingActorID   pgtype.UUID        `json:"pending_actor_id"`
+	PendingVerifier  []byte             `json:"pending_verifier"`
+	PendingFolderID  pgtype.Text        `json:"pending_folder_id"`
+	PendingExpiresAt pgtype.Timestamptz `json:"pending_expires_at"`
+	PendingClaimed   bool               `json:"pending_claimed"`
+	AccountEmail     pgtype.Text        `json:"account_email"`
 }
 
 type WorkspaceInvitation struct {

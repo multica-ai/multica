@@ -21,7 +21,7 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 | **访问权限** | 整个工作区，或仅项目成员。见[私有项目](#private-projects)。 |
 | **开始和截止日期** | 项目计划的时间范围。 |
 | **任务和进度** | 项目中的工作及其完成比例。 |
-| **资源** | 关联的 GitHub 仓库或指定电脑上的本地目录。 |
+| **资源** | 关联的 GitHub 仓库、指定电脑上的本地目录或 Google Drive 文件夹。 |
 | **工作流** | 任务经过哪些步骤，以及每一步由谁接手。 |
 
 ## 浏览项目
@@ -64,10 +64,11 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 
 ## 添加资源
 
-项目资源告诉智能体使用哪些代码和工作目录：
+项目资源为智能体提供代码、工作目录和共享文件。
 
 - **GitHub 仓库**：提供可 checkout 的仓库和可选 ref。
 - **本地目录**：让指定电脑上的运行时使用已有目录：智能体直接修改该目录，或在它的独立 worktree 中工作。
+- [Google Drive 文件夹](/google-drive-integration) — 共享项目输入并归档成功运行的产出。
 
 具体选择和安全边界见[项目资源](/project-resources)。
 
@@ -154,6 +155,6 @@ multica project member add <project-id> carol@example.com
 
 ## 接下来
 
-- [项目资源](/project-resources) — 关联 GitHub 仓库或本地目录。
+- [项目资源](/project-resources) — 关联代码仓库、本地目录和 Google Drive 文件夹。
 - [任务](/issues) — 创建和组织项目中的具体工作。
 - [智能体](/agents) — 了解智能体身份、配置和 Access。

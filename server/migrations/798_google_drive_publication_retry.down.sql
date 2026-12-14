@@ -1,0 +1,1 @@
+ALTER TABLE google_drive_run_publication DROP COLUMN retry_requested_at;

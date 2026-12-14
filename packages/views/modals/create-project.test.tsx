@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configStore } from "@multica/core/config";
 import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../test/i18n";
 
@@ -18,8 +19,14 @@ vi.mock("@multica/core/auth", () => ({
   ),
 }));
 
+const driveFixture = vi.hoisted(() => ({ connected: false }));
+
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: [] }),
+  useQuery: (options: { queryKey?: unknown[] }) => ({
+    data: options.queryKey?.[0] === "google-drive"
+      ? { available: true, connected: driveFixture.connected, root_folder_name: "Team files" }
+      : [],
+  }),
   // The modal now reads the runtime list to gate worktree mode, and
   // runtimeListOptions builds its descriptor with queryOptions.
   queryOptions: (options: unknown) => options,
@@ -244,6 +251,37 @@ vi.mock("sonner", () => ({
 import { CreateProjectModal } from "./create-project";
 
 describe("CreateProjectModal", () => {
+  it("creates a Drive-backed project using a stable request ID on retry", async () => {
+    const previousAvailability = configStore.getState().googleDriveAvailable;
+    configStore.setState({ googleDriveAvailable: true });
+    driveFixture.connected = true;
+    createProjectMock.mockClear();
+    createProjectMock.mockRejectedValueOnce(new Error("Drive response was interrupted"));
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const { unmount } = renderWithI18n(<CreateProjectModal onClose={onClose} />);
+    try {
+      expect(screen.getByRole("button", { name: "Project files" })).toBeInTheDocument();
+      await user.type(screen.getByPlaceholderText(/project title/i), "Technical SEO");
+      await user.click(screen.getByRole("button", { name: "Google Drive" }));
+      expect(screen.getByText(/Team files/)).toBeInTheDocument();
+      const submit = screen.getByRole("button", { name: /^create project$/i });
+      await user.click(submit);
+      await waitFor(() => expect(submit).toBeEnabled());
+      await user.click(submit);
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(createProjectMock).toHaveBeenCalledTimes(2);
+      const first = createProjectMock.mock.calls[0]?.[0];
+      expect(first).toMatchObject({ title: "Technical SEO", google_drive_request_id: expect.any(String) });
+      expect(first.resources).toBeUndefined();
+      expect(createProjectMock.mock.calls[1]?.[0].google_drive_request_id).toBe(first.google_drive_request_id);
+    } finally {
+      unmount();
+      driveFixture.connected = false;
+      configStore.setState({ googleDriveAvailable: previousAvailability });
+    }
+  });
+
   it("exposes full repository URLs in the repository picker", () => {
     render(<CreateProjectModal onClose={vi.fn()} />);
 

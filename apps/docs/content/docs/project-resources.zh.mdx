@@ -1,6 +1,6 @@
 ---
 title: 项目资源
-description: 为项目关联 GitHub 仓库或本地目录，让后续执行获得稳定的工作上下文。
+description: 为项目关联代码仓库、本地目录或 Google Drive 文件夹。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,14 +9,13 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
-[项目](/projects)资源告诉智能体这组工作会用到哪些代码，以及在哪里执行。资源会持续关联在项目上，不必在每条任务中重复粘贴仓库地址或本地路径。
-
-目前支持两种资源：
+[项目](/projects)资源为智能体提供任务所需的代码、工作目录和共享文件。
 
 | 资源 | 适用场景 | 执行位置 |
 |---|---|---|
 | **GitHub 仓库** | 团队共享的代码库，希望由运行时管理 checkout | 运行时管理的工作目录 |
 | **本地目录** | 已经存在的 checkout、很大的仓库，或需要直接查看本地改动 | 指定电脑上的原文件夹或独立 worktree |
+| [Google Drive 文件夹](/google-drive-integration) | 共享项目输入和已发布的交付物 | 本次运行的本地工作目录 |
 
 ## 资源进入执行的方式
 

@@ -1,0 +1,1 @@
+ALTER TABLE google_drive_run_publication ADD COLUMN retry_requested_at TIMESTAMPTZ;

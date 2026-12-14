@@ -21,7 +21,7 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 | **存取權限** | 整個工作區，或僅專案成員。見[私有專案](#private-projects)。 |
 | **開始和截止日期** | 專案計劃的時間範圍。 |
 | **任務和進度** | 專案中的工作及其完成比例。 |
-| **資源** | 關聯的 GitHub 倉庫或指定電腦上的本地目錄。 |
+| **資源** | 關聯的 GitHub 倉庫、指定電腦上的本地目錄或 Google Drive 資料夾。 |
 | **工作流** | 任務經過哪些步驟，以及每一步由誰接手。 |
 
 ## 瀏覽專案
@@ -64,10 +64,11 @@ AI 代理執行專案內的任務時，專案名稱和描述會加入本次執�
 
 ## 新增資源
 
-專案資源告訴 AI 代理使用哪些程式碼和工作目錄：
+專案資源為 AI 代理提供程式碼、工作目錄和共用檔案。
 
 - **GitHub 倉庫**：提供可 checkout 的倉庫和可選 ref。
 - **本地目錄**：讓指定電腦上的執行時使用已有目錄：AI 代理直接修改該目錄，或在它的獨立 worktree 中工作。
+- [Google Drive 資料夾](/google-drive-integration) — 共用專案輸入並封存成功執行的產出。
 
 具體選擇和安全邊界見[專案資源](/project-resources)。
 
@@ -154,6 +155,6 @@ multica project member add <project-id> carol@example.com
 
 ## 接下來
 
-- [專案資源](/project-resources) — 關聯 GitHub 倉庫或本地目錄。
+- [專案資源](/project-resources) — 關聯程式碼倉庫、本地目錄和 Google Drive 資料夾。
 - [任務](/issues) — 建立和組織專案中的具體工作。
 - [AI 代理](/agents) — 瞭解 AI 代理身份、配置和 Access。

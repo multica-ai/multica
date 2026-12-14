@@ -67,6 +67,24 @@ STARTTLS is used automatically when advertised by the server. Port 465 (SMTPS / 
 
 Changes take effect after restarting the backend / compose stack. The web UI reads `GOOGLE_CLIENT_ID` from `/api/config` at runtime, so no web rebuild is needed.
 
+### Workspace Google Drive (Optional)
+
+Each deployment supplies a Google OAuth client for the Drive integration. The Google Cloud project that owns this client controls the app name and support email shown on Google's consent screen. Configure those fields under **Google Auth Platform → Branding** in the owning project. A Multica-operated deployment can use a Multica-owned project, and a self-hosted deployment can use a project owned by its operator. [Google OAuth branding setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid#configure_your_oauth_consent_screen)
+
+1. Enable the Google Drive API and create an OAuth client of type **Web application** in that project. Register the exact public web origin followed by `/oauth/drive` as an authorized redirect URI, such as `https://app.example.com/oauth/drive`.
+2. Set these values in the deployment's server environment. For Docker Compose, use the host's `.env` or secret store.
+
+   | Variable | Value |
+   | --- | --- |
+   | `MULTICA_GOOGLE_DRIVE_CLIENT_ID` | The Web application OAuth client ID. |
+   | `MULTICA_GOOGLE_DRIVE_CLIENT_SECRET` | That client's secret. Keep it on the server. |
+   | `MULTICA_GOOGLE_DRIVE_REDIRECT_URI` | The full callback URL registered on that client. |
+   | `MULTICA_GOOGLE_DRIVE_SECRET_KEY` | A persistent Base64-encoded 32-byte key for stored Drive credentials. Generate it once with `openssl rand -base64 32` and keep it on the server. |
+
+3. Apply the environment on the backend. With Docker Compose, run `docker compose -f docker-compose.selfhost.yml up -d backend`. A Workspace Owner or Admin can then authorize the shared root folder in the web app under **Settings → Connections & extensions → Google Drive**.
+
+When moving an existing deployment to a different OAuth client, keep its encryption key. In each connected workspace, use **Reconnect Google Drive** and authorize with the new client. Reconnecting to the same root preserves the project folder references.
+
 ### Signup Controls (Optional)
 
 | Variable | Description |

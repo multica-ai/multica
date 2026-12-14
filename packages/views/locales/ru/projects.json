@@ -150,6 +150,10 @@
     }
   },
   "resources": {
+    "add_drive": "Папка Google Диска",
+    "add_drive_hint": "Сохраняет результаты задач на Google Диске",
+    "empty_with_drive": "Добавьте репозиторий, локальную папку или папку Google Диска.",
+    "toast_drive_attached": "Папка Google Диска добавлена",
     "section_header": "Ресурсы",
     "add": "Добавить",
     "add_repo": "Репозиторий GitHub",

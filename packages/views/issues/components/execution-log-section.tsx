@@ -41,6 +41,7 @@ import { canRetryRun, RetryRunButton } from "./retry-run-button";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-labels";
 import { WakeupRunLabel } from "./wakeup-source-chip";
+import { GoogleDrivePublications } from "./google-drive-publications";
 
 // Sidebar summary: total spend in the header, active runs and recent history.
 // Totals, charts and full history live in the Runs dialog.
@@ -63,6 +64,8 @@ interface ExecutionLogSectionProps {
   identifier?: string;
   issueTitle?: string;
   hasChildren?: boolean;
+  hasProject?: boolean;
+  canRun?: boolean;
 }
 
 // The sidebar lists this many rows; everything else is in the Runs dialog.
@@ -87,6 +90,8 @@ export function ExecutionLogSection({
   identifier,
   issueTitle,
   hasChildren = false,
+  hasProject = false,
+  canRun = true,
 }: ExecutionLogSectionProps) {
   const { t } = useT("issues");
   const [open, setOpen] = useState(true);
@@ -223,6 +228,14 @@ export function ExecutionLogSection({
             </div>
           )}
         </div>
+        {hasProject && (
+          <GoogleDrivePublications
+            issueId={issueId}
+            canRun={canRun}
+            active={activeTasks.length > 0}
+            preparing={activeTasks.some((task) => task.status === "dispatched" && task.issue_id === issueId)}
+          />
+        )}
       </IssueSidebarCollapsible>
       <IssueRunsDialog
         open={runsOpen}

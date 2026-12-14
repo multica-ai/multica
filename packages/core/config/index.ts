@@ -30,6 +30,7 @@ interface ConfigState {
   // section is hidden. Defaults to false so unknown / older servers and the
   // managed cloud (which omits the field) keep it hidden.
   vcsIntegrationAvailable: boolean;
+  googleDriveAvailable: boolean;
   featureFlags: Record<string, boolean>;
   // The running API build version, surfaced in the Help popover so
   // self-hosted operators can confirm what's deployed. Empty for dev builds
@@ -67,6 +68,7 @@ interface ConfigState {
     allowPrivateCliCallback?: boolean;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
+    googleDriveAvailable?: boolean;
   }) => void;
   setDaemonConfig: (config: {
     daemonServerUrl?: string;
@@ -98,6 +100,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   daemonSetupTarget: "unknown",
   workspaceCreationDisabled: false,
   vcsIntegrationAvailable: false,
+  googleDriveAvailable: false,
   featureFlags: {},
   serverVersion: "",
   localWorktreeSupported: false,
@@ -115,6 +118,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     allowPrivateCliCallback = false,
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
+    googleDriveAvailable = false,
   }) =>
     set({
       allowSignup,
@@ -122,6 +126,7 @@ export const configStore = createStore<ConfigState>((set) => ({
       allowPrivateCliCallback,
       workspaceCreationDisabled,
       vcsIntegrationAvailable,
+      googleDriveAvailable,
     }),
   setDaemonConfig: ({
     daemonServerUrl = "",

@@ -1,6 +1,6 @@
 ---
 title: プロジェクトリソース
-description: プロジェクトに GitHub リポジトリまたはローカルディレクトリを紐づけ、以後の実行に安定した作業コンテキストを与えます。
+description: プロジェクトにリポジトリ、ローカルディレクトリ、Google Drive フォルダを紐づけます。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,14 +9,13 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
-[プロジェクト](/projects)のリソースは、この一連の作業がどのコードを使い、どこで実行するかをエージェントに伝えます。リソースはプロジェクトに紐づいたまま保たれるため、リポジトリの URL やローカルパスをタスクごとに貼り直す必要はありません。
-
-現在サポートされているリソースは 2 種類です。
+[プロジェクト](/projects)のリソースは、作業に必要なコード、作業ディレクトリ、共有ファイルをエージェントに渡します。
 
 | リソース | 適した場面 | 実行場所 |
 |---|---|---|
 | **GitHub リポジトリ** | チームで共有するコードベースで、checkout をランタイムに管理させたい場合 | ランタイムが管理する作業ディレクトリ |
 | **ローカルディレクトリ** | 既存の checkout、非常に大きなリポジトリ、またはローカルの変更を直接確認したい場合 | 特定のコンピュータ上の元のフォルダ、または独立した worktree |
+| [Google Drive フォルダ](/google-drive-integration) | 入力ファイルの共有と公開済み成果物の保存 | 実行のローカル作業ディレクトリ |
 
 ## リソースが実行に入る仕組み
 

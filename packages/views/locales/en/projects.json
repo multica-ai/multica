@@ -142,6 +142,10 @@
     }
   },
   "resources": {
+    "add_drive": "Google Drive folder",
+    "add_drive_hint": "Archive issue outputs in Google Drive",
+    "empty_with_drive": "Add a repository, local folder, or Google Drive folder.",
+    "toast_drive_attached": "Google Drive folder added",
     "section_header": "Resources",
     "add": "Add",
     "add_repo": "GitHub repository",

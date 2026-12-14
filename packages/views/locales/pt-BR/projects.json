@@ -142,6 +142,10 @@
     }
   },
   "resources": {
+    "add_drive": "Pasta do Google Drive",
+    "add_drive_hint": "Arquiva os resultados das tarefas no Google Drive",
+    "empty_with_drive": "Adicione um repositório, uma pasta local ou uma pasta do Google Drive.",
+    "toast_drive_attached": "Pasta do Google Drive adicionada",
     "section_header": "Recursos",
     "add": "Adicionar",
     "add_repo": "Repositório do GitHub",

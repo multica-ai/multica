@@ -1,6 +1,6 @@
 ---
 title: Recursos do projeto
-description: Vincule repositórios do GitHub ou diretórios locais a um projeto para que execuções futuras tenham um contexto de trabalho estável.
+description: Vincule repositórios, diretórios locais ou pastas do Google Drive a um projeto.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,14 +9,13 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
-Os recursos do [projeto](/projects) informam aos agentes qual código essa frente de trabalho usa e onde executar. Os recursos permanecem vinculados ao projeto, dispensando colar URLs de repositório ou caminhos locais em cada tarefa.
-
-Dois tipos de recurso são compatíveis hoje:
+Os recursos do [projeto](/projects) dão aos agentes acesso ao código, aos diretórios de trabalho e aos arquivos compartilhados de que precisam.
 
 | Recurso | Mais indicado para | Onde as execuções acontecem |
 |---|---|---|
 | **Repositório do GitHub** | Código compartilhado pela equipe, com checkouts gerenciados pelo runtime | Um diretório de trabalho gerenciado pelo runtime |
 | **Diretório local** | Um checkout já existente, um repositório muito grande ou quando você quer inspecionar alterações locais diretamente | A pasta original ou um worktree isolado em um computador específico |
+| [Pasta do Google Drive](/google-drive-integration) | Arquivos de entrada compartilhados e resultados publicados | O diretório de trabalho local da execução |
 
 ## Como os recursos entram em uma execução
 

@@ -8,6 +8,7 @@ import en from "../../locales/en/projects.json";
 const state = vi.hoisted(() => ({
   resources: [] as unknown[],
   runtimes: [] as unknown[],
+  driveConnected: false,
   desktop: true,
   daemon: { daemonId: "daemon-1" as string | null, deviceName: "MacBook" as string | null, running: true },
   createMock: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock("@tanstack/react-query", () => ({
     const key = options?.queryKey?.[0];
     if (key === "project-resources") return { data: state.resources };
     if (key === "runtimes") return { data: state.runtimes };
+    if (key === "google-drive") return { data: { connected: state.driveConnected } };
     return { data: [] };
   },
   queryOptions: (options: unknown) => options,
@@ -77,8 +79,8 @@ vi.mock("@multica/core/projects", () => ({
 }));
 
 vi.mock("@multica/core/config", () => ({
-  useConfigStore: (selector: (s: { localWorktreeSupported: boolean }) => unknown) =>
-    selector({ localWorktreeSupported: true }),
+  useConfigStore: (selector: (s: { localWorktreeSupported: boolean; googleDriveAvailable: boolean }) => unknown) =>
+    selector({ localWorktreeSupported: true, googleDriveAvailable: true }),
 }));
 
 vi.mock("@multica/core/runtimes", async (importOriginal) => ({
@@ -131,6 +133,7 @@ async function openRowMenu(name: string) {
 beforeEach(() => {
   state.resources = [];
   state.runtimes = [];
+  state.driveConnected = false;
   state.desktop = true;
   state.daemon = { daemonId: "daemon-1", deviceName: "MacBook", running: true };
   state.createMock.mockReset().mockResolvedValue({});
@@ -138,6 +141,31 @@ beforeEach(() => {
   state.pickDirectory.mockReset();
   state.validateLocalDirectory.mockReset();
   state.copyText.mockReset().mockResolvedValue(true);
+});
+
+describe("ProjectResourcesSection — Google Drive", () => {
+  it("adds a server-managed folder from the web when the workspace is connected", async () => {
+    state.desktop = false;
+    state.driveConnected = true;
+    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+
+    await openAddMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Google Drive folder/ }));
+    await waitFor(() => expect(state.createMock).toHaveBeenCalledExactlyOnceWith({
+      resource_type: "google_drive_folder",
+    }));
+  });
+
+  it.each(["disconnected", "private", "already attached"])("hides the option when %s", async (stateName) => {
+    state.driveConnected = stateName !== "disconnected";
+    if (stateName === "already attached") {
+      state.resources = [{ id: "drive", resource_type: "google_drive_folder", resource_ref: { folder_id: "folder", folder_name: "Archive" } }];
+    }
+    renderWithI18n(<ProjectResourcesSection projectId="p1" privateProject={stateName === "private"} />);
+
+    await openAddMenu();
+    expect(screen.queryByRole("menuitem", { name: /^Google Drive folder/ })).not.toBeInTheDocument();
+  });
 });
 
 describe("ProjectResourcesSection — local folders", () => {

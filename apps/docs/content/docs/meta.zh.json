@@ -52,6 +52,7 @@
     "telegram-bot-integration",
     "weixin-bot-integration",
     "github-integration",
+    "google-drive-integration",
     "vcs-integration",
     "multica-mcp",
     "---客户端---",
