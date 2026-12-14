@@ -226,6 +226,29 @@ describe("WorkflowEditorPage brief preview (MUL-11131)", () => {
     expect(body.steps.map((s: { status_key: string }) => s.status_key)).toEqual(["todo", "in_review", "done", "cancelled"]);
   });
 
+  it("previews a new column's handoff once the catalog has its status", async () => {
+    savedWorkflows.current = [saved];
+    previewWorkflowBrief.mockResolvedValue("brief");
+    renderEditor({ workflowId: "wf-1" });
+    await addNewStatus("Deploy");
+    fireEvent.click(screen.getByRole("button", { name: "Choose who to hand to" }));
+    // The step cards name the saved agent step "Builder" too; the picker row is last.
+    fireEvent.click((await screen.findAllByText("Builder")).at(-1)!);
+
+    // Someone adds the status to the library before this draft is saved: the
+    // column now names it, but its handoff stays keyed by the draft column.
+    statusEntries.current = [{ key: "deploy", name: "Deploy", category: "started", description: "", color: "", icon: "", position: 0 }];
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Ships" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Preview the agent’s brief" }));
+
+    await waitFor(() => expect(previewWorkflowBrief).toHaveBeenCalled());
+    const body = previewWorkflowBrief.mock.calls[0]![1];
+    expect(body).toMatchObject({ status_key: "deploy", handler: { type: "agent", id: "agent-1" } });
+    expect(body.steps.find((s: { status_key: string }) => s.status_key === "deploy")).toMatchObject({
+      handler: { type: "agent", id: "agent-1" },
+    });
+  });
+
   it("asks for a save before previewing a draft that creates a status", async () => {
     savedWorkflows.current = [saved];
     renderEditor({ workflowId: "wf-1" });

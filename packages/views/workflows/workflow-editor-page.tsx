@@ -291,7 +291,7 @@ export function WorkflowEditorPage({
   const brokenRefSteps = draftColumns(draft).flatMap((c) => {
     const h = draft.handoffs[c.id];
     const refs = h ? stepRefKeys(savedHandoff(h).instructions) : [];
-    return refs.some((key) => !listedKeys.has(key)) ? [c.id] : [];
+    return refs.some((key) => !listedKeys.has(key)) ? [c] : [];
   });
   const canSave =
     canEdit &&
@@ -310,10 +310,15 @@ export function WorkflowEditorPage({
   const targetKeys = columns.flatMap((c) => ("status_key" in c ? [c.status_key] : []));
   // Next, back and step references can only name statuses that exist before
   // the save; references show what entering each step does in the draft.
-  const flow = { steps: targetKeys.map((status_key) => ({ status_key, ...(draft.handoffs[status_key] ?? NO_HANDOFF) })) };
+  // Handoffs are keyed by column id, which for a column the catalog later
+  // matched by name is still its draft id, not its status key.
+  const flow = {
+    steps: columns.flatMap((c) => ("status_key" in c ? [{ status_key: c.status_key, ...(draft.handoffs[c.id] ?? NO_HANDOFF) }] : [])),
+  };
   // The default next follows the whole draft, unsaved columns included —
   // the order the server resolves it in once the draft is saved.
   const draftFlow = { steps: columns.map((c) => ({ status_key: columnKey(c), ...NO_HANDOFF })) };
+  const stepLabel = (column: DraftColumn) => ("status_key" in column ? labelOf(column.status_key) : column.new_name);
   const columnLabel = (key: string) => {
     if (!key) return "";
     const column = draft.middle.find((c) => c.id === key && "new_name" in c);
@@ -341,7 +346,9 @@ export function WorkflowEditorPage({
   // The server can render only statuses that exist, so a draft that creates
   // one previews after the save, when the preview matches what runs.
   const createsStatuses = draft.middle.some((c) => "new_name" in c);
-  const previewSteps = targetKeys.map((status_key) => ({ status_key, ...(savedPart(draft.handoffs[status_key]) ?? NO_HANDOFF) }));
+  const previewSteps = columns.flatMap((c) =>
+    "status_key" in c ? [{ status_key: c.status_key, ...(savedPart(draft.handoffs[c.id]) ?? NO_HANDOFF) }] : [],
+  );
   const patchHandoff = (id: string, patch: Partial<Handoff>) =>
     setDraft((d) => ({ ...d, handoffs: { ...d.handoffs, [id]: { ...(d.handoffs[id] ?? NO_HANDOFF), ...patch } } }));
 
@@ -484,14 +491,15 @@ export function WorkflowEditorPage({
     setSelected("todo");
     // The steps whose instructions still route to it get a marked reference.
     const key = columnKey(column);
-    const referencing = Object.entries(draft.handoffs).filter(
-      ([id, h]) => id !== column.id && stepRefKeys(savedHandoff(h).instructions).includes(key),
-    );
+    const referencing = columns.filter((c) => {
+      const h = draft.handoffs[c.id];
+      return c.id !== column.id && !!h && stepRefKeys(savedHandoff(h).instructions).includes(key);
+    });
     if (referencing.length > 0) {
       toast.warning(
         t(($) => $.workflows.editor.removed_referenced, {
-          status: columnLabel(key),
-          steps: referencing.map(([id]) => columnLabel(id)).join(t(($) => $.workflows.list_separator)),
+          status: stepLabel(column),
+          steps: referencing.map(stepLabel).join(t(($) => $.workflows.list_separator)),
         }),
       );
     }
@@ -667,7 +675,7 @@ export function WorkflowEditorPage({
           {canEdit && brokenRefSteps.length > 0 && (
             <p role="alert" className="mt-2.5 text-caption leading-5 text-destructive">
               {t(($) => $.workflows.editor.broken_refs, {
-                steps: brokenRefSteps.map(columnLabel).join(t(($) => $.workflows.list_separator)),
+                steps: brokenRefSteps.map(stepLabel).join(t(($) => $.workflows.list_separator)),
               })}
             </p>
           )}
@@ -694,7 +702,7 @@ export function WorkflowEditorPage({
             open={previewOpen}
             onOpenChange={setPreviewOpen}
             workflowId={saved.id}
-            step={{ status_key: selectedStep.status_key, ...(savedPart(draft.handoffs[selectedStep.status_key]) ?? NO_HANDOFF) }}
+            step={{ status_key: selectedStep.status_key, ...(savedPart(selectedStep) ?? NO_HANDOFF) }}
             draftSteps={previewSteps}
           />
         )}
