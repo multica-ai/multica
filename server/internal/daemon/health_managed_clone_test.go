@@ -37,9 +37,12 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	servedRepo := filepath.Join(projectRoot, "acme", "demo.git")
 	seed := t.TempDir()
 	mustGit(t, "init", "-q", "-b", "main", seed)
-	mustGit(t, "-C", seed, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "first")
+	commitFile(t, seed, "README.md", "first version\n", "first")
 	mustGit(t, "clone", "-q", "--bare", seed, servedRepo)
-	mustGit(t, "-C", servedRepo, "config", "http.receivepack", "true")
+	// A filter-capable remote, like GitHub: the cache is a blob:none partial
+	// clone, so checkouts fetch file contents on demand.
+	mustGit(t, "-C", servedRepo, "config", "uploadpack.allowFilter", "true")
+	mustGit(t, "-C", servedRepo, "config", "uploadpack.allowAnySHA1InWant", "true")
 	backend := &cgi.Handler{
 		Path: gitPath,
 		Args: []string{"http-backend"},
@@ -90,10 +93,12 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 
 	cacheRoot := t.TempDir()
 	d := newTestDaemonForHealth(t, api.URL)
-	d.repoCache = repocache.New(cacheRoot, discardLogger())
+	cache := repocache.New(cacheRoot, discardLogger())
+	cache.SetPartialClone(true)
+	d.repoCache = cache
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
 
-	checkout := func(taskID string) repocache.WorktreeResult {
+	checkout := func(taskID, mode string) repocache.WorktreeResult {
 		t.Helper()
 		workDir := t.TempDir()
 		tokenName := "mat_" + taskID
@@ -106,7 +111,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 			InitiatorID:          "owner-1",
 			AgentGitIdentityMode: "bot",
 		})
-		payload, _ := json.Marshal(repoCheckoutRequest{URL: repoURL, WorkspaceID: "ws-1", TaskID: taskID, WorkDir: workDir})
+		payload, _ := json.Marshal(repoCheckoutRequest{URL: repoURL, WorkspaceID: "ws-1", TaskID: taskID, WorkDir: workDir, CheckoutMode: mode})
 		req := httptest.NewRequest(http.MethodPost, "/repo/checkout", bytes.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer "+tokenName)
 		rec := httptest.NewRecorder()
@@ -121,31 +126,52 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 		return result
 	}
 
-	// Empty cache: the initial bare clone must authenticate with the App token.
-	first := checkout("11111111-1111-1111-1111-111111111111")
+	readFile := func(dir, name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s in checkout: %v", name, err)
+		}
+		return string(raw)
+	}
+
+	// Empty cache: the initial partial bare clone and the linked worktree's
+	// on-demand blob fetch must both authenticate with the App token.
+	first := checkout("11111111-1111-1111-1111-111111111111", "")
 	if first.FetchError != "" {
 		t.Fatalf("unexpected fetch error on first checkout: %s", first.FetchError)
+	}
+	if got := readFile(first.Path, "README.md"); got != "first version\n" {
+		t.Fatalf("first checkout README.md = %q", got)
 	}
 	if got := tokenMints.Load(); got != 1 {
 		t.Fatalf("token mints for one checkout = %d, want 1 (clone and identity share one token)", got)
 	}
 
-	// Warm cache: the refresh fetch must authenticate too, so a new remote
-	// commit reaches the next checkout instead of a stale snapshot.
-	mustGit(t, "-C", seed, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "second")
+	// Warm cache: the refresh fetch and the checkout of a new file version
+	// authenticate too, in both the linked worktree and the isolated clone
+	// (Codex) checkout modes.
+	commitFile(t, seed, "README.md", "second version\n", "second")
 	mustGit(t, "-C", seed, "push", "-q", servedRepo, "main")
-	second := checkout("22222222-2222-2222-2222-222222222222")
-	if second.FetchError != "" {
-		t.Fatalf("cache refresh fetch failed: %s", second.FetchError)
+	var later []repocache.WorktreeResult
+	for i, mode := range []string{"", repoCheckoutModeIsolated} {
+		taskID := []string{"22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"}[i]
+		res := checkout(taskID, mode)
+		if res.FetchError != "" {
+			t.Fatalf("mode %q: cache refresh fetch failed: %s", mode, res.FetchError)
+		}
+		if got := readFile(res.Path, "README.md"); got != "second version\n" {
+			t.Fatalf("mode %q: README.md = %q, want the new remote version", mode, got)
+		}
+		later = append(later, res)
 	}
-	out, err := exec.Command("git", "-C", second.Path, "log", "-1", "--format=%s").Output()
-	if err != nil || strings.TrimSpace(string(out)) != "second" {
-		t.Fatalf("second checkout HEAD = %q (err %v), want the new remote commit", strings.TrimSpace(string(out)), err)
+	if got := tokenMints.Load(); got != 3 {
+		t.Fatalf("token mints for three checkouts = %d, want 3", got)
 	}
 
 	// The token is passed per command only: it must not be written into the
 	// shared cache's Git config or the checkout's.
-	for _, root := range []string{cacheRoot, first.Path, second.Path} {
+	for _, root := range []string{cacheRoot, first.Path, later[0].Path, later[1].Path} {
 		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 			if err != nil || info.IsDir() || !strings.HasSuffix(path, "config") {
 				return nil
@@ -173,9 +199,87 @@ func isolateHostGitCredentials(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "")
 }
 
+func commitFile(t *testing.T, repo, name, content, msg string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "-C", repo, "add", name)
+	mustGit(t, "-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg)
+}
+
 func mustGit(t *testing.T, args ...string) {
 	t.Helper()
 	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+}
+
+// The identity mode a checkout runs in is the one the readiness refresh just
+// loaded, not what the daemon held before it. Both directions of a switch.
+func TestRepoCheckoutHandler_IdentityModeFollowsRefreshedSettings(t *testing.T) {
+	const repoURL = "https://github.com/acme/private-repo"
+	run := func(t *testing.T, cachedMode, serverMode string, tokenResp GitHubRepoTokenResponse) (*httptest.ResponseRecorder, *recordingRepoCache, int32) {
+		t.Helper()
+		var mints atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/api/daemon/workspaces/ws-1/repos" {
+				_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{
+					WorkspaceID:  "ws-1",
+					Repos:        []RepoData{{URL: repoURL}},
+					ReposVersion: "v2",
+					Settings:     json.RawMessage(`{"agent_git_identity_mode":"` + serverMode + `"}`),
+				})
+				return
+			}
+			mints.Add(1)
+			_ = json.NewEncoder(w).Encode(tokenResp)
+		}))
+		defer server.Close()
+
+		workDir := t.TempDir()
+		cache := &recordingRepoCache{lookupPath: t.TempDir()}
+		d := newTestDaemonForHealth(t, server.URL)
+		d.repoCache = cache
+		d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", []RepoData{{URL: repoURL}}, json.RawMessage(`{"agent_git_identity_mode":"`+cachedMode+`"}`))
+		d.registerActiveRepoCheckoutTask("mat_switch", activeRepoCheckoutTask{
+			WorkspaceID:          "ws-1",
+			TaskID:               "task-1",
+			AgentName:            "Lambda",
+			WorkDir:              workDir,
+			RuntimeOwnerID:       "owner-1",
+			InitiatorID:          "other-user-2",
+			AgentGitIdentityMode: cachedMode,
+		})
+		payload, _ := json.Marshal(repoCheckoutRequest{URL: repoURL, WorkspaceID: "ws-1", TaskID: "task-1", WorkDir: workDir})
+		req := httptest.NewRequest(http.MethodPost, "/repo/checkout", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer mat_switch")
+		rec := httptest.NewRecorder()
+		d.repoCheckoutHandler().ServeHTTP(rec, req)
+		return rec, cache, mints.Load()
+	}
+
+	t.Run("host to bot keeps the cross-user guard", func(t *testing.T) {
+		rec, cache, mints := run(t, "host", "bot", GitHubRepoTokenResponse{Managed: false})
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "git checkout blocked") {
+			t.Fatalf("status = %d, body = %q; want the 403 cross-user guard", rec.Code, rec.Body.String())
+		}
+		if mints != 1 || len(cache.params) != 0 {
+			t.Fatalf("mints = %d, worktree calls = %d; want 1 mint and no checkout", mints, len(cache.params))
+		}
+	})
+
+	t.Run("bot to host checks out with host identity", func(t *testing.T) {
+		rec, cache, mints := run(t, "bot", "host", GitHubRepoTokenResponse{Managed: true, Token: "ghs_unused"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %q; want 200", rec.Code, rec.Body.String())
+		}
+		if mints != 0 {
+			t.Fatalf("token mints = %d, want 0 in host mode", mints)
+		}
+		if len(cache.params) != 1 || cache.params[0].GitIdentity != nil {
+			t.Fatalf("want one host-identity worktree, got %+v", cache.params)
+		}
+	})
 }

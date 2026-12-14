@@ -787,29 +787,19 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			return
 		}
 
-		// The identity mode is read before readiness: in Managed Bot mode the
-		// cache clone and refresh fetch authenticate with the workspace GitHub
-		// App token, so a runtime with no host GitHub credentials can still
-		// check out a private repository (multica-ai/multica#12723). The token
-		// is minted at most once per checkout and reused for the worktree's
-		// identity below.
-		effectiveGitMode := d.workspaceAgentGitIdentityMode(req.WorkspaceID)
-		if effectiveGitMode == "host" && activeTask.AgentGitIdentityMode == "bot" {
-			// When the workspace settings cache has not refreshed yet, honor the
-			// claim-time mode from the server.
-			d.mu.Lock()
-			wsCached := d.workspaces[req.WorkspaceID]
-			hasCachedSettings := wsCached != nil && len(wsCached.settings) > 0
-			d.mu.Unlock()
-			if !hasCachedSettings {
-				effectiveGitMode = "bot"
-			}
-		}
+		// In Managed Bot mode the cache clone and refresh fetch authenticate
+		// with the workspace GitHub App token, so a runtime with no host GitHub
+		// credentials can still check out a private repository
+		// (multica-ai/multica#12723). The identity mode is decided only after
+		// ensureRepoReady has refreshed the workspace settings: the clone asks
+		// for credentials from inside readiness, after that refresh, and the
+		// worktree below uses the same refreshed mode. The token is minted at
+		// most once per checkout and reused for the worktree's identity.
 		var managedToken *managedRepoToken
 		checkoutCtx := r.Context()
-		if effectiveGitMode == "bot" && d.client != nil {
+		if d.client != nil {
 			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID}
-			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, req.WorkspaceID, req.URL))
+			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
 		}
 
 		registeredURL, err := d.ensureRepoReady(checkoutCtx, req.WorkspaceID, req.URL)
@@ -839,6 +829,10 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			return
 		}
 		req.URL = registeredURL
+		effectiveGitMode := d.checkoutGitIdentityMode(activeTask)
+		if effectiveGitMode != "bot" {
+			checkoutCtx = r.Context()
+		}
 
 		req.WorkDir = checkoutWorkDirOutsideOwnCheckout(r.Context(), taskRoot, authorizedWorkDir, d.repoCache.Lookup(req.WorkspaceID, req.URL))
 		if req.WorkDir != authorizedWorkDir {
@@ -866,7 +860,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 
 		var gitIdentity *repocache.GitIdentityConfig
-		if managedToken != nil {
+		if effectiveGitMode == "bot" && managedToken != nil {
 			tokenResp, tokenErr := managedToken.get(r.Context(), req.URL)
 			if tokenErr != nil {
 				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token",

@@ -111,7 +111,7 @@ func newGitCommandContext(ctx context.Context, args ...string) *exec.Cmd {
 	// A daemon can outlive the checkout it was launched from. Run Git from the
 	// filesystem root instead of inheriting a cwd that may have been deleted.
 	cmd.Dir = filepath.VolumeName(os.TempDir()) + string(os.PathSeparator)
-	cmd.Env = gitEnvWithConfig(gitConfigFromContext(ctx))
+	cmd.Env = gitEnvForContext(ctx)
 	return cmd
 }
 
@@ -129,6 +129,7 @@ func runGitCombinedOutputWithTimeoutContext(parent context.Context, timeout time
 
 	cmd := newGitCommandContext(ctx, args...)
 	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
+	out = scrubRemoteAuth(ctx, out)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
 	}
@@ -153,6 +154,7 @@ func runGitOutputWithTimeoutContext(parent context.Context, timeout time.Duratio
 
 	cmd := newGitCommandContext(ctx, args...)
 	out, err := processtree.Output(ctx, cmd, 5*time.Second)
+	out = scrubRemoteAuth(ctx, out)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
 	}
@@ -1072,13 +1074,17 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// checkouts keep failing age out from under the tasks still trying to use it.
 	MarkUsed(barePath, c.logger)
 	c.configureRepoCABundleLogged(ctx, barePath)
+	// Every Git command below may contact the remote — the refresh fetch, and
+	// on a partial-clone cache the on-demand blob fetches of `worktree add`
+	// and `checkout` — so all of them carry the remote credentials, if any.
+	ctx = withRemoteAuthForCache(ctx, barePath)
 
 	// Fetch latest from origin. This also migrates the bare cache's refspec
 	// to the modern remote-tracking layout on first run, so subsequent fetches
 	// never collide with the refs/heads/agent/* branches that worktree creation
 	// locks in this same bare repo.
 	var fetchErr string
-	if err := gitFetchContext(withRemoteAuthForCache(ctx, barePath), barePath); err != nil {
+	if err := gitFetchContext(ctx, barePath); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}

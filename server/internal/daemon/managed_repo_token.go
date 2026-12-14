@@ -54,9 +54,13 @@ func (t *managedRepoToken) failure() error {
 // of the repository a checkout requested with the workspace GitHub App token.
 // Other repositories the same sync touches, non-GitHub remotes, and
 // repositories the App does not manage keep using host credentials.
-func (d *Daemon) managedCacheRemoteAuth(token *managedRepoToken, workspaceID, requestedURL string) repocache.RemoteAuthFunc {
+//
+// The mode is read when the cache asks, which is after ensureRepoReady has
+// refreshed the workspace settings, so a just-switched mode applies here too.
+func (d *Daemon) managedCacheRemoteAuth(token *managedRepoToken, task activeRepoCheckoutTask, requestedURL string) repocache.RemoteAuthFunc {
+	workspaceID := task.WorkspaceID
 	return func(ctx context.Context, remoteURL string) (string, string, bool) {
-		if !isManagedGitHubRemote(remoteURL) {
+		if !isManagedGitHubRemote(remoteURL) || d.checkoutGitIdentityMode(task) != "bot" {
 			return "", "", false
 		}
 		registeredURL := d.resolveWorkspaceRepoURL(workspaceID, requestedURL)
@@ -81,4 +85,21 @@ func isManagedGitHubRemote(remoteURL string) bool {
 		return false
 	}
 	return strings.EqualFold(u.Scheme, base.Scheme) && strings.EqualFold(u.Host, base.Host)
+}
+
+// checkoutGitIdentityMode is the Git identity mode a checkout for task runs
+// in, read from the workspace settings the daemon currently holds. When those
+// settings have not been loaded yet, the claim-time mode from the server wins.
+func (d *Daemon) checkoutGitIdentityMode(task activeRepoCheckoutTask) string {
+	mode := d.workspaceAgentGitIdentityMode(task.WorkspaceID)
+	if mode == "host" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasCachedSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasCachedSettings {
+			mode = "bot"
+		}
+	}
+	return mode
 }

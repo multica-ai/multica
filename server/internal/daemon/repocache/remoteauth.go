@@ -12,7 +12,15 @@ import (
 type RemoteAuthFunc func(ctx context.Context, remoteURL string) (username, password string, ok bool)
 
 type remoteAuthFuncKey struct{}
-type gitConfigEnvKey struct{}
+type remoteAuthEnvKey struct{}
+
+// remoteAuthEnv is what a context carries once credentials were resolved for
+// one remote: the per-command Git config that sends them, and the secret
+// strings that must never come back out of a Git command's output.
+type remoteAuthEnv struct {
+	config  [][2]string
+	secrets []string
+}
 
 // WithRemoteAuth makes the cache's clone and fetch of a repository ask fn for
 // credentials before contacting the remote. Managed Bot mode uses it so a
@@ -42,20 +50,69 @@ func withRemoteAuthFor(ctx context.Context, remoteURL string) context.Context {
 	basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
 	// http.<url>.extraHeader matches by URL prefix, so the header reaches this
 	// repository only. An empty value first clears any extraHeader the host
-	// configured for the same URL, so it cannot be sent alongside.
-	key := "http." + remoteURL + ".extraHeader"
-	return context.WithValue(ctx, gitConfigEnvKey{}, [][2]string{
-		{key, ""},
-		{key, "Authorization: Basic " + basic},
+	// configured for the same URL, so it cannot be sent alongside. Git sends
+	// extraHeader on to wherever a redirect points without matching the new
+	// URL again, so redirects are refused for this remote rather than letting
+	// the token follow one to another repository or host.
+	header := "http." + remoteURL + ".extraHeader"
+	return context.WithValue(ctx, remoteAuthEnvKey{}, remoteAuthEnv{
+		config: [][2]string{
+			{header, ""},
+			{header, "Authorization: Basic " + basic},
+			{"http." + remoteURL + ".followRedirects", "false"},
+		},
+		secrets: []string{basic, password},
 	})
 }
 
-func gitConfigFromContext(ctx context.Context) [][2]string {
+func remoteAuthFromContext(ctx context.Context) (remoteAuthEnv, bool) {
 	if ctx == nil {
-		return nil
+		return remoteAuthEnv{}, false
 	}
-	entries, _ := ctx.Value(gitConfigEnvKey{}).([][2]string)
-	return entries
+	auth, ok := ctx.Value(remoteAuthEnvKey{}).(remoteAuthEnv)
+	return auth, ok
+}
+
+// gitEnvForContext is gitEnv plus the context's remote credentials, if any.
+// A command that carries credentials also runs with Git and curl tracing
+// forced off: GIT_TRACE_CURL with GIT_TRACE_REDACT=0, GIT_CURL_VERBOSE, or a
+// Trace2 target inherited from the host would otherwise print the header.
+func gitEnvForContext(ctx context.Context) []string {
+	auth, ok := remoteAuthFromContext(ctx)
+	if !ok {
+		return gitEnv()
+	}
+	inherited := gitEnvWithConfig(auth.config)
+	env := inherited[:0:0]
+	for _, kv := range inherited {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(strings.ToUpper(name), "GIT_TRACE") || strings.EqualFold(name, "GIT_CURL_VERBOSE") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env,
+		"GIT_TRACE_REDACT=1",
+		"GIT_TRACE2=0",
+		"GIT_TRACE2_PERF=0",
+		"GIT_TRACE2_EVENT=0",
+	)
+}
+
+// scrubRemoteAuth removes the context's credentials from Git output before it
+// reaches an error message, a log line, or a checkout response.
+func scrubRemoteAuth(ctx context.Context, out []byte) []byte {
+	auth, ok := remoteAuthFromContext(ctx)
+	if !ok || len(out) == 0 {
+		return out
+	}
+	text := string(out)
+	for _, secret := range auth.secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "[REDACTED]")
+		}
+	}
+	return []byte(text)
 }
 
 // withRemoteAuthForCache is withRemoteAuthFor for a fetch of an existing bare
