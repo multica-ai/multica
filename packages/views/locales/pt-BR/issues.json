@@ -1878,7 +1878,8 @@
       "no_handoff_step": "Esta etapa não faz repasse: as tarefas que entram nela mantêm o responsável e não iniciam execução.",
       "card_by_instructions": "pelas instruções",
       "removed_referenced": "{{status}} removido. As instruções de {{steps}} ainda o citam e foram marcadas.",
-      "change_status": "Trocar o status de {{status}}"
+      "change_status": "Trocar o status de {{status}}",
+      "broken_refs": "As instruções de {{steps}} citam uma etapa que este fluxo não tem mais. Corrija as referências marcadas para salvar."
     },
     "mapping": {
       "title": "Mover tarefas para {{name}}",

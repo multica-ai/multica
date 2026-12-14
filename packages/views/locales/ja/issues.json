@@ -1805,7 +1805,8 @@
       "no_handoff_step": "このステップは引き継ぎません。入っても担当者は変わらず、実行も始まりません。",
       "card_by_instructions": "説明に従って判断",
       "removed_referenced": "「{{status}}」を削除しました。{{steps}} の説明がまだ参照しているため、印を付けました。",
-      "change_status": "「{{status}}」のステータスを変更"
+      "change_status": "「{{status}}」のステータスを変更",
+      "broken_refs": "{{steps}} の説明が、このワークフローにもうないステップを参照しています。印の付いた参照を直すと保存できます。"
     },
     "mapping": {
       "title": "タスクを「{{name}}」に移動",

@@ -1805,7 +1805,8 @@
       "no_handoff_step": "이 단계는 인계하지 않습니다. 들어와도 담당자는 그대로이고 실행도 시작되지 않습니다.",
       "card_by_instructions": "설명에 따라 판단",
       "removed_referenced": "“{{status}}”을(를) 제거했습니다. {{steps}}의 설명이 아직 참조하고 있어 표시했습니다.",
-      "change_status": "“{{status}}”의 상태 변경"
+      "change_status": "“{{status}}”의 상태 변경",
+      "broken_refs": "{{steps}}의 설명이 이 워크플로에 더 이상 없는 단계를 참조합니다. 표시된 참조를 고쳐야 저장할 수 있습니다."
     },
     "mapping": {
       "title": "{{name}}(으)로 태스크 이동",

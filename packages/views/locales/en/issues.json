@@ -1878,7 +1878,8 @@
       "no_handoff_step": "This step doesn't hand off: issues entering it keep their assignee and start no run.",
       "card_by_instructions": "by instructions",
       "removed_referenced": "{{status}} removed. The instructions of {{steps}} still reference it and are marked.",
-      "change_status": "Change the status of {{status}}"
+      "change_status": "Change the status of {{status}}",
+      "broken_refs": "The instructions of {{steps}} reference a step this workflow no longer has. Fix the marked references to save."
     },
     "mapping": {
       "title": "Move issues into {{name}}",

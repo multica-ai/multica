@@ -95,7 +95,7 @@ describe("WorkflowEditorPage", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Next step" }));
     await userEvent.click(await screen.findByRole("option", { name: "Set routes" }));
 
-    expect(screen.getByRole("combobox", { name: "When done, move to" }).textContent).toContain("Next column (Deploy)");
+    expect((await screen.findByRole("combobox", { name: "When done, move to" })).textContent).toContain("Next column (Deploy)");
     expect(stepCard("QA").textContent).toContain("then → Deploy");
     // The explicit choices still list only statuses that exist before the save.
     fireEvent.click(screen.getByRole("combobox", { name: "When done, move to" }));
@@ -154,6 +154,36 @@ describe("WorkflowEditorPage step references (MUL-11131)", () => {
     await waitFor(() =>
       expect(document.querySelector('[data-step-ref="in_progress"]')?.hasAttribute("data-missing")).toBe(true),
     );
+    // The server refuses the reference, so saving waits for the fix.
+    expect(screen.getByRole("alert").textContent).toMatch(/In Review.*reference a step this workflow no longer has/);
+    expect(screen.getByRole("button", { name: "Create" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("keeps set routes in the draft while the step routes by its instructions", async () => {
+    const step = (status_key: string) => ({ status_key, handler: { type: "none" as const }, instructions: "" });
+    renderEditor({
+      seed: {
+        id: "wf-1", workspace_id: "ws-1", name: "Delivery", description: "", is_default: false, owner_id: null,
+        project_ids: [], created_at: "", updated_at: "",
+        steps: [
+          step("todo"),
+          step("in_progress"),
+          { status_key: "in_review", handler: { type: "agent", id: "agent-1" }, instructions: "", next_status_key: "todo", back_status_key: "in_progress" },
+          step("done"),
+          step("cancelled"),
+        ],
+      },
+    });
+    fireEvent.click(stepCard("In Review"));
+    const routing = () => screen.getByRole("combobox", { name: "Next step" });
+    await userEvent.click(routing());
+    await userEvent.click(await screen.findByRole("option", { name: "By instructions" }));
+    expect(await screen.findByText(/The agent decides where the issue goes/)).toBeTruthy();
+    await userEvent.click(routing());
+    await userEvent.click(await screen.findByRole("option", { name: "Set routes" }));
+
+    expect((await screen.findByRole("combobox", { name: "When done, move to" })).textContent).toContain("Todo");
+    expect(screen.getByRole("combobox", { name: "If rejected, send back to" }).textContent).toContain("In Progress");
   });
 });
 

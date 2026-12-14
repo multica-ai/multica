@@ -285,7 +285,21 @@ export function WorkflowEditorPage({
   const missingStatuses = canCreateStatus
     ? []
     : draft.middle.flatMap((c) => ("new_name" in c ? [c.new_name] : []));
-  const canSave = canEdit && dirty && draft.name.trim().length > 0 && !pending && missingStatuses.length === 0;
+  // Steps whose instructions reference a status the draft no longer lists:
+  // the server refuses them, so the author fixes the marked references first.
+  const listedKeys = new Set(draftColumns(draft).flatMap((c) => ("status_key" in c ? [c.status_key] : [])));
+  const brokenRefSteps = draftColumns(draft).flatMap((c) => {
+    const h = draft.handoffs[c.id];
+    const refs = h ? stepRefKeys(savedHandoff(h).instructions) : [];
+    return refs.some((key) => !listedKeys.has(key)) ? [c.id] : [];
+  });
+  const canSave =
+    canEdit &&
+    dirty &&
+    draft.name.trim().length > 0 &&
+    !pending &&
+    missingStatuses.length === 0 &&
+    brokenRefSteps.length === 0;
   const usedBy = saved
     ? projects.filter((p) => (saved.is_default ? !p.workflow_id : saved.project_ids.includes(p.id)))
     : [];
@@ -340,7 +354,7 @@ export function WorkflowEditorPage({
       const handoff = hasHandoff(h)
         ? {
             ...(h.handler.type !== "none" ? { handler: h.handler, instructions: h.instructions } : {}),
-            ...(h.route_by_instructions ? { route_by_instructions: true } : {}),
+            ...(h.route_by_instructions !== undefined ? { route_by_instructions: h.route_by_instructions } : {}),
             ...(h.next_status_key && listed.has(h.next_status_key) ? { next_status_key: h.next_status_key } : {}),
             ...(h.back_status_key && listed.has(h.back_status_key) ? { back_status_key: h.back_status_key } : {}),
           }
@@ -635,6 +649,13 @@ export function WorkflowEditorPage({
               })}
             </p>
           )}
+          {canEdit && brokenRefSteps.length > 0 && (
+            <p role="alert" className="mt-2.5 text-caption leading-5 text-destructive">
+              {t(($) => $.workflows.editor.broken_refs, {
+                steps: brokenRefSteps.map(columnLabel).join(t(($) => $.workflows.list_separator)),
+              })}
+            </p>
+          )}
           <p className="mt-2.5 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.steps_hint)}</p>
         </div>
 
@@ -650,14 +671,16 @@ export function WorkflowEditorPage({
           onReplaceStatus={(key) => replaceStatus(current, key)}
           onRemove={canEdit && middleIds.has(current.id) ? () => removeColumn(current) : undefined}
           onPatch={(patch) => patchHandoff(current.id, patch)}
-          onPreview={
-            saved && "status_key" in current && saved.steps.some((s) => s.status_key === current.status_key)
-              ? () => setPreviewOpen(true)
-              : undefined
-          }
+          onPreview={saved && "status_key" in current ? () => setPreviewOpen(true) : undefined}
         />
         {saved && selectedStep && (
-          <BriefPreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} workflowId={saved.id} step={selectedStep} />
+          <BriefPreviewDialog
+            open={previewOpen}
+            onOpenChange={setPreviewOpen}
+            workflowId={saved.id}
+            step={selectedStep}
+            draftSteps={flow.steps}
+          />
         )}
       </div>
 

@@ -1878,7 +1878,8 @@
       "no_handoff_step": "Cette étape ne relaie pas : le responsable ne change pas et aucune exécution ne démarre.",
       "card_by_instructions": "selon les instructions",
       "removed_referenced": "{{status}} retiré. Les instructions de {{steps}} le citent encore et sont signalées.",
-      "change_status": "Changer le statut de {{status}}"
+      "change_status": "Changer le statut de {{status}}",
+      "broken_refs": "Les instructions de {{steps}} citent une étape que ce workflow n’a plus. Corrigez les références signalées pour enregistrer."
     },
     "mapping": {
       "title": "Déplacer les tâches vers {{name}}",

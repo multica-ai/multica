@@ -115,6 +115,19 @@ describe("HandoffFields", () => {
     expect(onPatch).toHaveBeenCalledWith({ route_by_instructions: false });
   });
 
+  it("keeps next and back in the draft when the step switches to routing by instructions", async () => {
+    const onPatch = renderFields({
+      status_key: "in_review",
+      handler: { type: "agent", id: "agent-1" },
+      instructions: "",
+      next_status_key: "done",
+      back_status_key: "in_progress",
+    });
+    await userEvent.click(screen.getByRole("combobox", { name: "Next step" }));
+    await userEvent.click(await screen.findByRole("option", { name: "By instructions" }));
+    expect(onPatch).toHaveBeenCalledWith({ route_by_instructions: true });
+  });
+
   it("shows referenced steps as their status and marks one the workflow dropped", async () => {
     renderFields({
       status_key: "in_review",

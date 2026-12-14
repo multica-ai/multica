@@ -1871,7 +1871,8 @@
       "no_handoff_step": "Este paso no traspasa: las tareas que entran en él mantienen su asignado y no inician ninguna ejecución.",
       "card_by_instructions": "según las instrucciones",
       "removed_referenced": "Se quitó {{status}}. Las instrucciones de {{steps}} aún lo citan y quedan marcadas.",
-      "change_status": "Cambiar el estado de {{status}}"
+      "change_status": "Cambiar el estado de {{status}}",
+      "broken_refs": "Las instrucciones de {{steps}} citan un paso que este flujo ya no tiene. Corrige las referencias marcadas para guardar."
     },
     "mapping": {
       "title": "Mover tareas a {{name}}",

@@ -2,14 +2,17 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { api, clientErrorMessage } from "@multica/core/api";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { routesByInstructions, useSetWorkflowHandoff, workflowNextStatus } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { agentListOptions, memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import type { IssueWorkflow, IssueWorkflowStep, Project } from "@multica/core/types";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -25,6 +28,7 @@ import {
   SelectTrigger,
 } from "@multica/ui/components/ui/select";
 import { Spinner } from "@multica/ui/components/ui/spinner";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { ChevronDown, Eye, UserRound } from "@multica/ui/icons";
 import { ActorAvatar } from "../common/actor-avatar";
@@ -48,8 +52,10 @@ export function savedHandoff<T extends Pick<IssueWorkflowStep, SavedHandoffField
   if (!runsAgent(step.handler)) {
     return { ...step, instructions: "", next_status_key: undefined, back_status_key: undefined, route_by_instructions: undefined };
   }
+  // An agent step always states how it routes: a write that leaves the field
+  // out keeps the stored value, for clients that predate it.
   if (step.route_by_instructions) return { ...step, next_status_key: undefined, back_status_key: undefined };
-  return { ...step, route_by_instructions: undefined };
+  return { ...step, route_by_instructions: false };
 }
 
 function sameStep(a: IssueWorkflowStep, b: IssueWorkflowStep): boolean {
@@ -345,7 +351,9 @@ export function HandoffFields({
     onPatch(runsAgent(handler) && !agent ? { handler, route_by_instructions: true } : { handler });
   };
   const setRouting = (value: string | null) => {
-    if (value === "instructions") onPatch({ route_by_instructions: true, next_status_key: undefined, back_status_key: undefined });
+    // Next and back stay in the draft, so switching back restores them;
+    // saving and previewing drop them while the step routes by instructions.
+    if (value === "instructions") onPatch({ route_by_instructions: true });
     else if (value === "fixed") onPatch({ route_by_instructions: false });
   };
   const routingOptions = [
@@ -398,19 +406,21 @@ export function HandoffFields({
                 </SelectContent>
               </Select>
             </div>
-            {byInstructions ? (
-              <p className="text-caption leading-5 text-muted-foreground">
-                {t(($) => $.workflows.handoff.route_instructions_hint)}
-              </p>
-            ) : (
-              <NextBackFields
-                step={step}
-                workflow={workflow}
-                canEdit={canEdit}
-                nextDefaultLabel={nextDefaultLabel}
-                onPatch={onPatch}
-              />
-            )}
+            <RoutingBody mode={byInstructions ? "instructions" : "fixed"}>
+              {byInstructions ? (
+                <p className="text-caption leading-5 text-muted-foreground">
+                  {t(($) => $.workflows.handoff.route_instructions_hint)}
+                </p>
+              ) : (
+                <NextBackFields
+                  step={step}
+                  workflow={workflow}
+                  canEdit={canEdit}
+                  nextDefaultLabel={nextDefaultLabel}
+                  onPatch={onPatch}
+                />
+              )}
+            </RoutingBody>
           </div>
         </>
       )}
@@ -425,6 +435,37 @@ export function HandoffFields({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * What "Next step" shows for its mode, as a content switch: the old body fades
+ * out, the new one fades in, and the height between them eases rather than
+ * jumping the fields below.
+ */
+function RoutingBody({ mode, children }: { mode: string; children: React.ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  if (reduceMotion) return <div data-routing>{children}</div>;
+  return (
+    <AnimatedHeight data-routing>
+      <AnimatePresence mode="wait" initial={false}>
+        <RoutingPane key={mode}>{children}</RoutingPane>
+      </AnimatePresence>
+    </AnimatedHeight>
+  );
+}
+
+function RoutingPane({ children }: { children: React.ReactNode }) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+      exit={{ opacity: 0, transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -663,26 +704,31 @@ function Field({
 
 /**
  * The brief a column's handler receives, rendered by the server from the
- * unsaved handoff on the saved workflow.
+ * unsaved handoff on the saved workflow — or on the editor's unsaved steps
+ * when `draftSteps` is given.
  */
 export function BriefPreviewDialog({
   open,
   onOpenChange,
   workflowId,
   projectId,
-  step,
+  step: draftStep,
+  draftSteps,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workflowId: string;
   projectId?: string;
   step: IssueWorkflowStep;
+  draftSteps?: IssueWorkflowStep[];
 }) {
+  const step = savedHandoff(draftStep);
+  const steps = draftSteps?.map(savedHandoff);
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const labelOf = useStatusLabel(wsId);
   const { data: brief, isPending } = useQuery({
-    queryKey: ["issue-workflows", wsId, "brief-preview", workflowId, projectId ?? "", JSON.stringify(step)],
+    queryKey: ["issue-workflows", wsId, "brief-preview", workflowId, projectId ?? "", JSON.stringify([step, steps])],
     queryFn: () =>
       api.previewWorkflowBrief(workflowId, {
         status_key: step.status_key,
@@ -692,6 +738,7 @@ export function BriefPreviewDialog({
         next_status_key: step.next_status_key,
         back_status_key: step.back_status_key,
         route_by_instructions: step.route_by_instructions,
+        ...(steps ? { steps } : {}),
       }),
     enabled: open,
   });

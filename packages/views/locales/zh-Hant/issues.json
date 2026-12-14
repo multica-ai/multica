@@ -1805,7 +1805,8 @@
       "no_handoff_step": "這一步不交接：任務進入時負責人不變，也不會啟動執行。",
       "card_by_instructions": "按說明判斷",
       "removed_referenced": "已移除「{{status}}」。{{steps}}的說明仍引用它，已標出。",
-      "change_status": "更換「{{status}}」的狀態"
+      "change_status": "更換「{{status}}」的狀態",
+      "broken_refs": "{{steps}}的說明引用了已不在此工作流程中的步驟。改好標紅的引用後才能儲存。"
     },
     "mapping": {
       "title": "將任務移入「{{name}}」",
