@@ -24,7 +24,8 @@ The default build in `server/bin/java` excludes this code and its queries.
 
 Without the two `MULTICA_TEST_*` variables, Maven skips the corresponding integration suites.
 Database tests use rollback transactions or committed, isolated fixtures with explicit cleanup for multi-connection tests.
-Redis tests remove their own keys. SMTP and OAuth tests use local fixtures.
+Redis tests remove their own keys. SMTP, Resend and OAuth tests use local fixtures.
+During the router comparison the Go tests bind the mail port on loopback to capture the code in memory.
 The router comparison below creates fixtures in the test database. Never run it against a live deployment.
 
 ```sh
@@ -32,9 +33,12 @@ The router comparison below creates fixtures in the test database. Never run it 
   set -eu
   export JWT_SECRET="$(openssl rand -hex 32)"
   export MULTICA_JAVA_SECRET="$(openssl rand -hex 32)"
+  export MULTICA_VERIFICATION_CODE_SECRET="$(openssl rand -hex 32)"
   export MULTICA_TEST_JAVA_PORT=8081
+  export MULTICA_TEST_MAIL_PORT=8082
   export MULTICA_JAVA_PREFERENCE_WRITES=true
-  PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
+  SMTP_HOST="" RESEND_API_KEY=local-test RESEND_BASE_URL="http://127.0.0.1:$MULTICA_TEST_MAIL_PORT/" \
+    PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true' EXIT
   curl --retry 30 --retry-all-errors --retry-delay 1 -fsS "http://127.0.0.1:$MULTICA_TEST_JAVA_PORT/readyz"
@@ -83,6 +87,9 @@ The delegated routes listed in the next section can also be called directly with
 | Preferences and pins | `/api/issue-view-preferences`, auto-archive prompt, `/api/pins`, `/api/chat/pinned-agents`, workspace pin |
 | Organization | Label and issue view mutations, invitation decline and revocation, share link rotation and revocation |
 | Projects | Search, owner overview of private projects, activity, subscriptions, project resources and optional project folders |
+| Issue statuses | Create, update, reorder and archive under `/api/issue-statuses` |
+| Workflows | Create, update, delete, handoffs and brief under `/api/issue-workflows`, switch via POST `/api/projects/{id}/workflow` |
+| Documents | Search, version history and detail, comments and task runs under `/api/docs` |
 | Usage | Daily, agent and squad aggregates under `/api/dashboard/usage` for self-hosted instances |
 
 Verification messages use `SMTP_HOST` and the associated SMTP settings, or `RESEND_API_KEY`.
@@ -90,9 +97,18 @@ With no mail provider, code requests return 503 unless a six-digit `MULTICA_DEV_
 in a local, development or test environment. Codes are never printed. A verification row must still be active.
 Google login uses `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI`.
 
-Keep production clients on Go during comparison. The direct listener has no live document flush,
-CloudFront cookie delivery or WebSocket fanout. Spring events stay local. Cloud seat release uses the existing
-Go worker. Machine credentials and other background services still require Go.
+Signed CloudFront cookies require `COOKIE_DOMAIN`, `CLOUDFRONT_DOMAIN`, `CLOUDFRONT_KEY_PAIR_ID` and an RSA key.
+Use a Secrets Manager name in `CLOUDFRONT_PRIVATE_KEY_SECRET` or a base64 PEM in `CLOUDFRONT_PRIVATE_KEY`.
+A specified secret takes precedence. A key load failure disables signing.
+
+Direct task tokens (`mat_`) require an active database task and a handler marked with `@TaskPermission`.
+The server validates workspace selectors and checks the participants' roles and project access.
+Triggers can access their own preferences and pins. Inbox access also requires runtime ownership.
+Task tokens cannot delete notifications. Unmarked routes refuse them. Keep daemon and MCP traffic on Go.
+
+Keep production clients on Go during comparison. Direct document reads see stored snapshots.
+Route agent reads and requests with `flush=true` through Go when collaboration is active.
+Spring events stay local. WebSocket fanout, daemon notifications and cloud seat release still depend on Go.
 Direct inbox summaries for workspace-bound personal tokens are restricted to their bound workspace.
 Dashboard usage is disabled on the Java listener when `MULTICA_CLOUD_URL` is set.
 

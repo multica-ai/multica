@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskPermission;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +23,7 @@ class NotificationController {
         this.preferences = preferences;
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @GetMapping({"/notification-preferences", "/notification-preferences/"})
     ResponseEntity<?> preferences(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -29,6 +31,7 @@ class NotificationController {
                 preferences::get);
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PutMapping({"/notification-preferences", "/notification-preferences/"})
     ResponseEntity<?> putPreferences(HttpServletRequest request,
             @RequestBody(required = false) byte[] body) {
@@ -37,6 +40,7 @@ class NotificationController {
                 ctx -> preferences.put(ctx, body));
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PatchMapping({"/notification-preferences", "/notification-preferences/"})
     ResponseEntity<?> patchPreferences(HttpServletRequest request,
             @RequestBody(required = false) byte[] body) {

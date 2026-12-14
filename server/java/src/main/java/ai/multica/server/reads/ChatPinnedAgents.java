@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskPermission;
 import ai.multica.server.RequestJson;
 import ai.multica.server.auth.SessionTokens;
 import jakarta.servlet.http.HttpServletRequest;
@@ -49,6 +50,7 @@ class ChatPinnedAgents {
                 .param("admin", "admin".equals(ctx.role()) || "owner".equals(ctx.role()));
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @GetMapping
     ResponseEntity<?> list(HttpServletRequest request) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "chat-pins", "", ctx -> {
@@ -63,6 +65,7 @@ class ChatPinnedAgents {
         });
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PostMapping
     ResponseEntity<?> create(HttpServletRequest request) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "chat-pins", "", ctx -> {
@@ -108,6 +111,7 @@ class ChatPinnedAgents {
                 """).params(ctx.workspaceId(), ctx.userId(), target, position).query(PinnedAgent.class).single());
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @DeleteMapping("/{agentId}")
     ResponseEntity<?> remove(HttpServletRequest request, @PathVariable String agentId) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "chat-pins", "", ctx -> {

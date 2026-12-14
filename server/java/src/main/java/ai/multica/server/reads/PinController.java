@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskPermission;
 import ai.multica.server.RequestJson;
 import ai.multica.server.auth.SessionTokens;
 import jakarta.servlet.http.HttpServletRequest;
@@ -53,6 +54,7 @@ class PinController {
                 rs.getDouble("position"), ReadContext.timestamp(rs.getTimestamp("created_at")));
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @GetMapping({"/pins", "/pins/"})
     ResponseEntity<?> list(HttpServletRequest request) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "pins", "", ctx -> {
@@ -80,6 +82,7 @@ class PinController {
         });
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PostMapping({"/pins", "/pins/"})
     ResponseEntity<?> create(HttpServletRequest request) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "pins", "", ctx -> {
@@ -141,6 +144,7 @@ class PinController {
         }
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @DeleteMapping("/pins/{itemType}/{itemId}")
     ResponseEntity<?> delete(HttpServletRequest request, @PathVariable String itemType, @PathVariable String itemId) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "pins", "", ctx -> {
@@ -159,6 +163,7 @@ class PinController {
         });
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PutMapping("/pins/reorder")
     ResponseEntity<?> reorder(HttpServletRequest request) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "pins", "", ctx -> {
@@ -186,6 +191,7 @@ class PinController {
         });
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PutMapping("/workspaces/{id}/pin")
     ResponseEntity<?> workspace(HttpServletRequest request, @PathVariable String id) {
         return access.handle(request, (UUID) request.getAttribute(SessionTokens.USER_ID), "workspace-pin", id, ctx -> {

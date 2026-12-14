@@ -151,7 +151,7 @@ class LoginController {
         try {
             var user = login.signIn(email, profile, source(request));
             String token = sessions.issue(user.id(), user.email(), user.name());
-            sessions.setAuthCookies(response, token);
+            sessions.setLoginCookies(response, token, profile != null);
             return ResponseEntity.ok(Map.of("token", token, "user", user));
         } catch (DataAccessException e) {
             return error(500, "failed to create user");

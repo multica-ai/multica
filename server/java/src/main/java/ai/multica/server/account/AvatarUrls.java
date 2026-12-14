@@ -1,5 +1,6 @@
 package ai.multica.server.account;
 
+import ai.multica.server.auth.CloudFrontCookies;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -26,17 +27,13 @@ public class AvatarUrls {
     private final boolean publicCdn;
     private final SecretKeySpec signingKey;
 
-    public AvatarUrls(JdbcClient jdbc, Environment env, @Value("${JWT_SECRET:}") String secret) {
+    public AvatarUrls(JdbcClient jdbc, Environment env, @Value("${JWT_SECRET:}") String secret, CloudFrontCookies signer) {
         this.jdbc = jdbc;
         String bucket = env.getProperty("S3_BUCKET", "");
         String cdn = env.getProperty("CLOUDFRONT_DOMAIN", "");
         prefix = objectPrefix(env, bucket, cdn);
         publicUrl = env.getProperty("MULTICA_PUBLIC_URL", "").strip().replaceFirst("/+$", "");
-        boolean signed = !env.getProperty("CLOUDFRONT_KEY_PAIR_ID", "").isEmpty()
-                && !env.getProperty("COOKIE_DOMAIN", "").isEmpty()
-                && (!env.getProperty("CLOUDFRONT_PRIVATE_KEY_SECRET", "").isEmpty()
-                    || !env.getProperty("CLOUDFRONT_PRIVATE_KEY", "").isEmpty());
-        publicCdn = !bucket.isEmpty() && !cdn.isEmpty() && !signed;
+        publicCdn = !bucket.isEmpty() && !cdn.isEmpty() && !signer.enabled();
         try {
             byte[] key = MessageDigest.getInstance("SHA-256")
                     .digest(("avatar-url:" + secret).getBytes(StandardCharsets.UTF_8));

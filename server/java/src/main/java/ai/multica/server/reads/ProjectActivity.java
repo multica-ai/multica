@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskPermission;
 import ai.multica.server.auth.SessionTokens;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -55,6 +56,7 @@ class ProjectActivity {
                  @JsonIgnore Instant instant) {}
     record Page(List<Entry> entries, String nextCursor) {}
 
+    @TaskPermission
     @GetMapping("/api/projects/{id}/activity")
     ResponseEntity<?> list(HttpServletRequest request, @PathVariable String id) {
         UUID actor = (UUID) request.getAttribute(SessionTokens.USER_ID);

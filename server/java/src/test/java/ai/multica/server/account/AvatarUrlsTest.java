@@ -2,7 +2,9 @@ package ai.multica.server.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import ai.multica.server.auth.CloudFrontCookies;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.env.MockEnvironment;
@@ -11,9 +13,10 @@ class AvatarUrlsTest {
     private static final String OBJECT = "users/a/avatar.png";
     private static final String SIGNED = "/api/avatars/PkjQrlhPJQKWyh68RckADqWrnbT4hUZ2aypDxd2CDF4/" + OBJECT;
     private final MockEnvironment env = new MockEnvironment();
+    private final CloudFrontCookies signer = mock(CloudFrontCookies.class);
 
     private AvatarUrls urls() {
-        return new AvatarUrls(mock(JdbcClient.class), env, "avatar-fixture");
+        return new AvatarUrls(mock(JdbcClient.class), env, "avatar-fixture", signer);
     }
 
     @Test
@@ -49,6 +52,8 @@ class AvatarUrlsTest {
         env.setProperty("CLOUDFRONT_KEY_PAIR_ID", "fixture");
         env.setProperty("COOKIE_DOMAIN", "example.test");
         env.setProperty("CLOUDFRONT_PRIVATE_KEY_SECRET", "fixture");
+        assertThat(urls().resolve(publicUrl)).isEqualTo(publicUrl);
+        when(signer.enabled()).thenReturn(true);
         assertThat(urls().resolve(publicUrl)).isEqualTo(SIGNED);
     }
 }

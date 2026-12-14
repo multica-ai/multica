@@ -1,5 +1,7 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskActor;
+import ai.multica.server.auth.TaskPermission;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -29,6 +31,7 @@ class IssueCatalogController {
         this.workflows = workflows;
     }
 
+    @TaskPermission
     @GetMapping("/issues/unread")
     ResponseEntity<?> issueUnread(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -36,6 +39,7 @@ class IssueCatalogController {
                 ctx -> activity.unread(ctx, first(request, "cursor")));
     }
 
+    @TaskPermission
     @GetMapping("/issues/subscribed")
     ResponseEntity<?> issueSubscriptions(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -43,20 +47,23 @@ class IssueCatalogController {
                 activity::subscribed);
     }
 
+    @TaskPermission(TaskPermission.Mode.PREFER_TRIGGER)
     @GetMapping({"/issue-views", "/issue-views/"})
     ResponseEntity<?> issueViews(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
         return access.handle(request, user, "issue-views", "",
-                ctx -> views.list(ctx, ctx.userId(), first(request, "scope_type"), first(request, "scope_id")));
+                ctx -> views.list(ctx, TaskActor.privateViewer(request, user), first(request, "scope_type"), first(request, "scope_id")));
     }
 
+    @TaskPermission(TaskPermission.Mode.PREFER_TRIGGER)
     @GetMapping({"/issue-views/{id}", "/issue-views/{id}/"})
     ResponseEntity<?> issueView(HttpServletRequest request, @PathVariable String id) {
         UUID user = (UUID) request.getAttribute("multica.userId");
         return access.handle(request, user, "issue-view", id,
-                ctx -> views.get(ctx, ctx.userId()));
+                ctx -> views.get(ctx, TaskActor.privateViewer(request, user)));
     }
 
+    @TaskPermission
     @GetMapping({"/issue-statuses", "/issue-statuses/"})
     ResponseEntity<?> issueStatuses(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -64,6 +71,7 @@ class IssueCatalogController {
                 ctx -> statuses.list(ctx, first(request, "include_archived")));
     }
 
+    @TaskPermission
     @GetMapping({"/issue-workflows", "/issue-workflows/"})
     ResponseEntity<?> issueWorkflows(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -71,6 +79,7 @@ class IssueCatalogController {
                 workflows::list);
     }
 
+    @TaskPermission
     @GetMapping({"/issue-workflows/{id}", "/issue-workflows/{id}/"})
     ResponseEntity<?> issueWorkflow(HttpServletRequest request, @PathVariable String id) {
         UUID user = (UUID) request.getAttribute("multica.userId");

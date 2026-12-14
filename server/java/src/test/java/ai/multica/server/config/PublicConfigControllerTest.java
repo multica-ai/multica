@@ -2,10 +2,13 @@ package ai.multica.server.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ai.multica.server.auth.CloudFrontCookies;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -20,14 +23,15 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class PublicConfigControllerTest {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private final CloudFrontCookies signer = mock(CloudFrontCookies.class);
 
     private JsonNode config(Map<String, String> env) throws IOException {
-        return JSON.valueToTree(new PublicConfigController(env, "1.2.3").config());
+        return JSON.valueToTree(new PublicConfigController(env, "1.2.3", signer).config());
     }
 
     @Test
     void defaultPublicResponseMatchesTheSelfHostedRouter() throws Exception {
-        var controller = new PublicConfigController(Map.of(), "dev");
+        var controller = new PublicConfigController(Map.of(), "dev", signer);
         MockMvcBuilders.standaloneSetup(controller).build().perform(get("/api/config"))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
@@ -120,6 +124,16 @@ class PublicConfigControllerTest {
     }
 
     @Test
+    void onlyAdvertisesSignedCloudFrontWhenKeyLoadingSucceeded() throws IOException {
+        var env = Map.of("S3_BUCKET", "example", "CLOUDFRONT_DOMAIN", "cdn.example.test",
+                "CLOUDFRONT_KEY_PAIR_ID", "TESTKEY", "CLOUDFRONT_PRIVATE_KEY_SECRET", "test-key",
+                "COOKIE_DOMAIN", ".example.test");
+        assertThat(config(env).has("cdn_signed")).isFalse();
+        when(signer.enabled()).thenReturn(true);
+        assertThat(config(env).required("cdn_signed").asBoolean()).isTrue();
+    }
+
+    @Test
     void analyticsNormalizesEnvironmentAndHidesDisabledSettings() throws IOException {
         JsonNode enabled = config(Map.of("POSTHOG_API_KEY", "test-project-key",
                 "ANALYTICS_ENVIRONMENT", "unknown", "APP_ENV", " Stage "));
@@ -188,8 +202,8 @@ class PublicConfigControllerTest {
     void invalidRulesFailStartupEvenWithOverrides(@TempDir Path directory) throws IOException {
         Path file = directory.resolve("flags.yaml");
         var env = Map.of("MULTICA_FEATURE_FLAGS_FILE", file.toString(), "FF_PLUGINS_V1", "on");
-        assertThatThrownBy(() -> new PublicConfigController(env, "dev")).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> new PublicConfigController(env, "dev", signer)).isInstanceOf(IOException.class);
         Files.writeString(file, "plugins_v1: {default: true");
-        assertThatThrownBy(() -> new PublicConfigController(env, "dev")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PublicConfigController(env, "dev", signer)).isInstanceOf(IllegalArgumentException.class);
     }
 }

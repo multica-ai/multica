@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/analytics"
@@ -212,6 +215,18 @@ func TestJavaBackendParity(t *testing.T) {
 	docID, hiddenID := uuid.NewString(), uuid.NewString()
 	insert("doc", docID, `INSERT INTO doc(id,workspace_id,title,content,visibility,owner_id,created_by_type,created_by_id,updated_by_type,updated_by_id)
 		VALUES ($1,$2,'Demo','Hello <world>', 'private', $3, 'member',$3,'member',$3)`, docID, testWorkspaceID, testUserID)
+	threadID := uuid.NewString()
+	insert("doc_comment", threadID, `INSERT INTO doc_comment(id,workspace_id,doc_id,author_type,author_id,content,anchor_quote)
+		VALUES ($1,$2,$3,'member',$4,'Feedback','Hello')`, threadID, testWorkspaceID, docID, testUserID)
+	if _, err := testPool.Exec(ctx, `INSERT INTO doc_version(doc_id,workspace_id,number,title,content,author_type,author_id,action)
+		VALUES ($1,$2,1,'Demo','Hello <world>','member',$3,'create')`, docID, testWorkspaceID, testUserID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), "DELETE FROM doc_version WHERE doc_id=$1 AND workspace_id=$2", docID, testWorkspaceID); err != nil {
+			t.Error(err)
+		}
+	})
 	insert("project", hiddenID, `INSERT INTO project(id,workspace_id,title,status,priority,visibility)
 		VALUES ($1,$2,'Restricted','planned','none','private')`, hiddenID, testWorkspaceID)
 	guestID, memberID := uuid.NewString(), uuid.NewString()
@@ -286,6 +301,11 @@ func TestJavaBackendParity(t *testing.T) {
 		"/api/projects/" + projectID, "/api/projects/" + uuid.NewString(), "/api/projects/invalid",
 		"/api/projects/" + hiddenID, "/api/projects/" + projectID + "/members", "/api/projects/" + hiddenID + "/members",
 		"/api/workspaces/" + testWorkspaceID + "/members", "/api/notification-preferences",
+		"/api/docs/search", "/api/docs/search?q=Demo", "/api/docs/search?q=Demo&scope=private",
+		"/api/docs/search?q=hello&scope=invalid", "/api/docs/search?q=Demo&offset=1",
+		"/api/docs/" + docID + "/versions", "/api/docs/" + docID + "/versions/1",
+		"/api/docs/" + docID + "/versions/2", "/api/docs/" + docID + "/versions/invalid",
+		"/api/docs/" + docID + "/comments", "/api/docs/" + docID + "/task-runs",
 		"/api/docs", "/api/docs?scope=workspace", "/api/docs?scope=private", "/api/docs?scope=invalid",
 		"/api/docs/" + docID, "/api/docs/" + uuid.NewString(), "/api/docs/invalid",
 		"/api/projects/" + projectID + "/progress", "/api/projects/" + hiddenID + "/progress", "/api/projects/invalid/progress",
@@ -314,6 +334,80 @@ func TestJavaBackendParity(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("catalog-writes", func(t *testing.T) {
+		compareJavaCatalogWrites(t, original, direct, projectID)
+	})
+
+	t.Run("task-reads", func(t *testing.T) {
+		var agent, task string
+		if err := testPool.QueryRow(t.Context(), `
+            INSERT INTO agent_task_queue(agent_id,runtime_id,status,priority,originator_user_id,accountable_user_id)
+            SELECT id,runtime_id,'running',0,$2,$2 FROM agent WHERE workspace_id=$1 AND owner_id=$2 AND kind='user' LIMIT 1
+            RETURNING agent_id,id`, testWorkspaceID, testUserID).Scan(&agent, &task); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := testPool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE id=$1", task); err != nil {
+				t.Error(err)
+			}
+		})
+		token := mintAgentTaskToken(t, agent, task, testUserID)
+		compare := func(t *testing.T, method, path string) {
+			t.Helper()
+			a := authenticatedRequest(original, method, path, token, "")
+			b := authenticatedRequest(direct, method, path, token, "")
+			var want, got any
+			if a.Code >= 500 || a.Code == 401 || a.Code != b.Code || a.Header().Get("Content-Type") != b.Header().Get("Content-Type") ||
+				json.Unmarshal(a.Body.Bytes(), &want) != nil || json.Unmarshal(b.Body.Bytes(), &got) != nil || !reflect.DeepEqual(want, got) {
+				t.Errorf("task mismatch %s %s (Go %d, Java %d)", method, path, a.Code, b.Code)
+			}
+		}
+		compare(t, http.MethodDelete, "/api/inbox/"+uuid.NewString())
+		for _, path := range []string{
+			"/api/workspaces/" + testWorkspaceID, "/api/workspaces/" + testWorkspaceID + "/members",
+			"/api/workspaces/" + testWorkspaceID + "/invitations", "/api/workspaces/" + uuid.NewString() + "/members",
+			"/api/docs/search?q=Demo", "/api/docs/search?q=Demo&scope=all",
+			"/api/docs/" + docID + "/versions", "/api/docs/" + docID + "/versions/1",
+			"/api/docs/" + docID + "/comments", "/api/docs/" + docID + "/task-runs",
+			"/api/me", "/api/workspaces", "/api/docs", "/api/docs?scope=private", "/api/docs/" + docID,
+			"/api/issue-views?scope_type=all", "/api/issue-views/" + viewID, "/api/issues/unread", "/api/issues/subscribed",
+			"/api/notification-preferences", "/api/issue-view-preferences?scope_type=workspace",
+			"/api/inbox", "/api/inbox/unread-summary", "/api/pins", "/api/chat/pinned-agents",
+			"/api/labels", "/api/labels/" + labelID, "/api/labels?workspace_id=" + testWorkspaceID + "&workspace_id=" + uuid.NewString(),
+			"/api/projects", "/api/projects/" + projectID, "/api/projects/" + hiddenID,
+			"/api/projects/" + projectID + "/activity", "/api/projects/" + projectID + "/progress",
+			"/api/projects/" + projectID + "/members", "/api/projects/search?q=Demo", "/api/projects/private",
+			"/api/issue-statuses", "/api/issue-workflows", "/api/issue-workflows/" + workflowID,
+		} {
+			compare(t, http.MethodGet, path)
+		}
+		for _, principal := range []struct {
+			name       string
+			originator any
+		}{{"guest", guestID}, {"no-trigger", nil}} {
+			t.Run(principal.name, func(t *testing.T) {
+				if _, err := testPool.Exec(t.Context(), "UPDATE agent_task_queue SET originator_user_id=$2,accountable_user_id=$2 WHERE id=$1", task, principal.originator); err != nil {
+					t.Fatal(err)
+				}
+				for _, path := range []string{
+					"/api/docs", "/api/docs?scope=private", "/api/docs/" + docID, "/api/docs/search?q=Demo&scope=all",
+					"/api/issue-views?scope_type=all", "/api/issue-views/" + viewID, "/api/issue-view-preferences?scope_type=workspace",
+					"/api/notification-preferences", "/api/inbox", "/api/pins", "/api/projects", "/api/projects/" + hiddenID,
+				} {
+					compare(t, http.MethodGet, path)
+				}
+			})
+		}
+		if _, err := testPool.Exec(t.Context(), "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", task); err != nil {
+			t.Fatal(err)
+		}
+		for _, router := range []http.Handler{original, direct} {
+			if rec := authenticatedRead(router, "/api/labels", token); rec.Code != 401 {
+				t.Fatalf("terminal task got %d", rec.Code)
+			}
+		}
+	})
 
 	t.Run("pins", func(t *testing.T) {
 		var agentID string
@@ -560,4 +654,169 @@ func TestJavaBackendPersonalTokenInterop(t *testing.T) {
 			t.Fatalf("revoked token got %d", got.Code)
 		}
 	}
+}
+
+// Only the Java test process is configured with this loopback mail provider.
+// The code stays in memory and travels through the real Go verification handler.
+func TestJavaBackendVerificationDelivery(t *testing.T) {
+	direct := nativeJava(t)
+	port := os.Getenv("MULTICA_TEST_MAIL_PORT")
+	if port == "" {
+		t.Skip("requires a loopback mail provider")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := uuid.NewString() + "@example.test"
+	code := make(chan string, 1)
+	provider := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var message struct {
+			To   []string
+			HTML string
+		}
+		if r.Method != "POST" || r.URL.Path != "/emails" || json.NewDecoder(r.Body).Decode(&message) != nil || len(message.To) != 1 || message.To[0] != email {
+			w.WriteHeader(400)
+			return
+		}
+		value := regexp.MustCompile(`>([0-9]{6})<`).FindStringSubmatch(message.HTML)
+		if len(value) != 2 {
+			w.WriteHeader(400)
+			return
+		}
+		select {
+		case code <- value[1]:
+		default:
+			w.WriteHeader(409)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"local"}`)
+	})}
+	go func() { _ = provider.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = provider.Close()
+		for _, query := range []string{
+			"DELETE FROM verification_code WHERE email=$1",
+			"DELETE FROM verification_code_lockout WHERE email=$1",
+			`DELETE FROM "user" WHERE email=$1`,
+		} {
+			if _, err := testPool.Exec(context.Background(), query, email); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	body := `{"email":"` + email + `"}`
+	if rec := authenticatedRequest(direct, "POST", "/auth/send-code", "", body); rec.Code != 200 {
+		t.Fatalf("code delivery got %d", rec.Code)
+	}
+	var delivered string
+	select {
+	case delivered = <-code:
+	default:
+		t.Fatal("no verification email was delivered to the local provider")
+	}
+	var digest string
+	if err := testPool.QueryRow(t.Context(), "SELECT code_hash FROM verification_code WHERE email=$1 AND purpose='login' AND code='' AND NOT used", email).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	if !auth.VerifyVerificationCodeHash(email, delivered, digest) {
+		t.Fatal("Go failed to verify the stored digest")
+	}
+	if rec := authenticatedRequest(direct, "POST", "/auth/send-code", "", body); rec.Code != 429 {
+		t.Fatalf("reissue during cooldown got %d", rec.Code)
+	}
+	verify := `{"email":"` + email + `","code":"` + delivered + `"}`
+	if rec := authenticatedRequest(readRouter(t, "", ""), "POST", "/auth/verify-code", "", verify); rec.Code != 200 {
+		t.Fatalf("Go code redemption got %d", rec.Code)
+	}
+	if rec := authenticatedRequest(direct, "POST", "/auth/verify-code", "", verify); rec.Code != 400 {
+		t.Fatalf("reused code got %d", rec.Code)
+	}
+}
+
+// Alternate writers and read back the same rows from both servers. A write
+// must reach only one backend, including the dry-run and conflict paths.
+func compareJavaCatalogWrites(t *testing.T, original, direct http.Handler, projectID string) {
+	t.Helper()
+	request := func(router http.Handler, method, path, body string, status int) map[string]any {
+		t.Helper()
+		rec := authenticatedRequest(router, method, path, testToken, body)
+		if rec.Code != status {
+			t.Fatalf("%s %s got %d, want %d", method, path, rec.Code, status)
+		}
+		if status == http.StatusNoContent {
+			if rec.Body.Len() != 0 {
+				t.Error("nonempty delete response")
+			}
+			return nil
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	compare := func(method, path, body string, status int) map[string]any {
+		t.Helper()
+		want := request(original, method, path, body, status)
+		got := request(direct, method, path, body, status)
+		if !reflect.DeepEqual(want, got) {
+			t.Fatalf("catalog response mismatch %s %s", method, path)
+		}
+		return got
+	}
+	id := func(row map[string]any) string {
+		t.Helper()
+		raw, ok := row["id"].(string)
+		if !ok || uuid.Validate(raw) != nil {
+			t.Fatal("invalid catalog id")
+		}
+		return raw
+	}
+	const statuses = "/api/issue-statuses"
+	const workflows = "/api/issue-workflows"
+	compare("POST", statuses, `{"name":"TODO","category":"in_progress"}`, 400)
+	status := request(direct, "POST", statuses, `{"name":"Review gate","category":"in_review","icon":"half","color":" AA00bb "}`, 201)
+	statusID := id(status)
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), "DELETE FROM issue_status WHERE workspace_id=$1 AND id=$2", testWorkspaceID, statusID); err != nil {
+			t.Error(err)
+		}
+	})
+	if status["key"] != "review_gate" || status["color"] != "#aa00bb" || status["category"] != "in_progress" {
+		t.Fatal("unexpected status normalization")
+	}
+	request(original, "PATCH", statuses+"/"+statusID, `{"description":"Complete review"}`, 200)
+	request(direct, "PATCH", statuses+"/"+statusID, `{"icon":"three_quarters"}`, 200)
+	request(direct, "PATCH", statuses+"/reorder", `{"category":"started","ids":["`+statusID+`"]}`, 200)
+	compare("GET", statuses, "", 200)
+	workflow := request(original, "POST", workflows, `{"name":"Check","steps":[{"status_key":"todo"},{"status_key":"review_gate"}]}`, 201)
+	path := workflows + "/" + id(workflow)
+	compare("GET", path, "", 200)
+	compare("DELETE", statuses+"/"+statusID, "", 409)
+	updated := request(direct, "PATCH", path, `{"name":"Review"}`, 200)
+	if !reflect.DeepEqual(updated, compare("GET", path, "", 200)) {
+		t.Error("workflow update differs from readback")
+	}
+	request(direct, "PUT", path+"/handoffs/todo", `{"handler":{"type":"member","id":"`+testUserID+`"},"instructions":" Check the release "}`, 200)
+	compare("GET", path, "", 200)
+	compare("POST", path+"/brief", `{"status_key":"todo","handler":{"type":"member","id":"`+testUserID+`"},"instructions":"Draft"}`, 200)
+	switchPath := "/api/projects/" + projectID + "/workflow"
+	compare("POST", switchPath, `{"workflow_id":"`+id(workflow)+`","dry_run":true}`, 200)
+	request(direct, "POST", switchPath, `{"workflow_id":"`+id(workflow)+`"}`, 200)
+	compare("GET", "/api/projects/"+projectID, "", 200)
+	compare("DELETE", path, "", 409)
+	request(original, "POST", switchPath, `{"workflow_id":null}`, 200)
+	request(direct, "DELETE", path, "", 204)
+	compare("GET", path, "", 404)
+	created := request(direct, "POST", workflows, `{"name":"Validation","steps":[{"status_key":"todo"}]}`, 201)
+	createdPath := workflows + "/" + id(created)
+	if !reflect.DeepEqual(created, compare("GET", createdPath, "", 200)) {
+		t.Error("workflow creation differs from readback")
+	}
+	request(original, "DELETE", createdPath, "", 204)
+	request(direct, "DELETE", statuses+"/"+statusID, "", 200)
+	compare("GET", statuses+"?include_archived=true", "", 200)
+	compare("GET", workflows, "", 200)
 }

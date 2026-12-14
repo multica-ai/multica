@@ -68,7 +68,7 @@ class IssueStatusReads {
         }
     }
 
-    private static Status mapStatus(ResultSet rs) throws SQLException {
+    static Status mapStatus(ResultSet rs) throws SQLException {
         String key = rs.getString("key");
         return new Status(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
                 key, rs.getString("name"), rs.getString("description"), wireCategory(key, rs.getString("category")),

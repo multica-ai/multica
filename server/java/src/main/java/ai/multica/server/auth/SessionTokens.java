@@ -41,14 +41,24 @@ public final class SessionTokens {
     private final Duration lifetime;
     private final Clock clock;
     private final SessionCookies cookies;
+    private final CloudFrontCookies cdn;
 
     @Autowired
     public SessionTokens(@Value("${JWT_SECRET:}") String key, @Value("${AUTH_TOKEN_TTL:}") String ttl,
-                         @Value("${COOKIE_DOMAIN:}") String domain, @Value("${FRONTEND_ORIGIN:}") String origin) {
+                         @Value("${COOKIE_DOMAIN:}") String domain, @Value("${FRONTEND_ORIGIN:}") String origin,
+                         CloudFrontCookies cdn) {
+        this(key, ttl, domain, origin, Clock.systemUTC(), cdn);
+    }
+
+    public SessionTokens(String key, String ttl, String domain, String origin) {
         this(key, ttl, domain, origin, Clock.systemUTC());
     }
 
     SessionTokens(String key, String ttl, String domain, String origin, Clock clock) {
+        this(key, ttl, domain, origin, clock, null);
+    }
+
+    SessionTokens(String key, String ttl, String domain, String origin, Clock clock, CloudFrontCookies cdn) {
         // Reject the placeholders denied by the Go server. Never supply a local signing key.
         if (key.strip().equals("change-me-in-production") || key.strip().equals("multica-dev-secret-change-in-production")) {
             throw new IllegalArgumentException("JWT_SECRET is a known insecure placeholder");
@@ -57,6 +67,7 @@ public final class SessionTokens {
         lifetime = SessionLifetime.parse(ttl);
         cookies = new SessionCookies(domain, origin);
         this.clock = clock;
+        this.cdn = cdn;
     }
 
     public record Credential(String token, boolean fromCookie) {
@@ -213,13 +224,34 @@ public final class SessionTokens {
         try {
             var renewed = renew(claims);
             if (renewed != null) {
-                setAuthCookies(response, renewed.token());
+                setRenewedCookies(response, renewed);
                 return renewed.expiresAt();
             }
         } catch (IllegalStateException | SecurityException e) {
             // A failed rotation must not invalidate the still-live cookie.
         }
         return null;
+    }
+
+    void refreshCloudFrontIfMissing(HttpServletRequest request, HttpServletResponse response) {
+        if (cdn != null && cdn.enabled()) {
+            cdn.refreshIfMissing(request, response, clock.instant().plus(lifetime));
+        }
+    }
+
+    void setLoginCookies(HttpServletResponse response, String token, boolean google) {
+        setAuthCookies(response, token);
+        if (cdn != null) {
+            // The Google callback in Go uses a fixed policy lifetime.
+            cdn.sign(response, clock.instant().plus(google ? Duration.ofHours(72) : lifetime));
+        }
+    }
+
+    void setRenewedCookies(HttpServletResponse response, Renewal renewal) {
+        setAuthCookies(response, renewal.token());
+        if (cdn != null) {
+            cdn.sign(response, renewal.expiresAt());
+        }
     }
 
     public void setAuthCookies(HttpServletResponse response, String token) {

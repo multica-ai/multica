@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskPermission;
 import ai.multica.server.account.AvatarUrls;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
@@ -33,6 +34,7 @@ class WorkspaceController {
         this.avatars = avatars;
     }
 
+    @TaskPermission
     @GetMapping({"/workspaces", "/workspaces/"})
     ResponseEntity<?> workspaces(HttpServletRequest request) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -40,6 +42,7 @@ class WorkspaceController {
                 ctx -> workspaces.list(ctx, avatars::resolve));
     }
 
+    @TaskPermission
     @GetMapping({"/workspaces/{id}", "/workspaces/{id}/"})
     ResponseEntity<?> workspace(HttpServletRequest request, @PathVariable String id) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -47,6 +50,7 @@ class WorkspaceController {
                 ctx -> workspaces.get(ctx, avatars::resolve));
     }
 
+    @TaskPermission
     @GetMapping("/workspaces/{id}/members")
     ResponseEntity<?> workspaceMembers(HttpServletRequest request, @PathVariable String id) {
         UUID user = (UUID) request.getAttribute("multica.userId");
@@ -54,6 +58,7 @@ class WorkspaceController {
                 ctx -> members.list(ctx, avatars::resolve));
     }
 
+    @TaskPermission
     @GetMapping("/workspaces/{id}/invitations")
     ResponseEntity<?> workspaceInvitations(HttpServletRequest request, @PathVariable String id) {
         UUID user = (UUID) request.getAttribute("multica.userId");

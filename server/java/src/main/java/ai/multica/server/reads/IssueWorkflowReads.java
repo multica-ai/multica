@@ -152,7 +152,7 @@ class IssueWorkflowReads {
         }, id, id, ctx.workspaceId(), ctx.userId(), "guest".equals(ctx.role()));
     }
 
-    private Map<UUID, List<UUID>> projects(ReadContext ctx) {
+    Map<UUID, List<UUID>> projects(ReadContext ctx) {
         var hidden = new HashSet<>(ctx.hiddenProjectIds());
         if (!hidden.isEmpty()) {
             hidden.add(new UUID(-1L, -1L));

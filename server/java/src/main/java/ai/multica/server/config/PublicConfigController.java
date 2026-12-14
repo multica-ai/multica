@@ -1,5 +1,6 @@
 package ai.multica.server.config;
 
+import ai.multica.server.auth.CloudFrontCookies;
 import ai.multica.server.auth.NoSessionRequired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,7 +20,7 @@ class PublicConfigController {
     private final Map<String, Object> response;
 
     PublicConfigController(@Value("#{systemEnvironment}") Map<String, String> env,
-                           @Value("${multica.version:dev}") String version) throws IOException {
+                           @Value("${multica.version:dev}") String version, CloudFrontCookies signer) throws IOException {
         // This endpoint is anonymous. Keep only the public values, never the environment or raw rules.
         var config = new LinkedHashMap<String, Object>();
         String publicUrl = url(env.get("MULTICA_PUBLIC_URL"));
@@ -29,7 +30,7 @@ class PublicConfigController {
         if (!publicUrl.isEmpty()) {
             config.put("attachment_public_url", publicUrl);
         }
-        if (local || signingConfigured(env)) {
+        if (local || signer.enabled()) {
             config.put("cdn_signed", true);
         }
         config.put("allow_signup", !"false".equals(env.get("ALLOW_SIGNUP")));
@@ -85,14 +86,6 @@ class PublicConfigController {
     @GetMapping("/api/config")
     Map<String, Object> config() {
         return response;
-    }
-
-    private static boolean signingConfigured(Map<String, String> env) {
-        return !env.getOrDefault("CLOUDFRONT_KEY_PAIR_ID", "").isEmpty()
-                && !env.getOrDefault("CLOUDFRONT_DOMAIN", "").isEmpty()
-                && !env.getOrDefault("COOKIE_DOMAIN", "").isEmpty()
-                && (!env.getOrDefault("CLOUDFRONT_PRIVATE_KEY_SECRET", "").isEmpty()
-                    || !env.getOrDefault("CLOUDFRONT_PRIVATE_KEY", "").isEmpty());
     }
 
     private static void addAnalytics(Map<String, Object> config, Map<String, String> env) {

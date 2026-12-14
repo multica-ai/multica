@@ -594,17 +594,35 @@ jobs:
           MULTICA_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
           MULTICA_TEST_REDIS_URL: redis://localhost:6379/2
         run: |
-          mvn -B -ntp -f server/java/pom.xml clean verify
-          mvn -B -ntp -f server/java/pom.xml -Pee clean verify
+          set -o pipefail
+          verify_java() {
+            local log="$RUNNER_TEMP/multica-maven.log"
+            for delay in 15 45 0; do
+              if mvn -B -ntp -U -f server/java/pom.xml "$@" clean verify 2>&1 | tee "$log"; then
+                return 0
+              fi
+              # Retry throttled Maven Central downloads only. Never retry a test failure.
+              if [[ "$delay" == 0 ]] || ! grep -Eq 'Could not transfer artifact .*repo.maven.apache.org.*status code: 429' "$log" ||
+                 grep -q 'Tests run:' "$log"; then
+                return 1
+              fi
+              sleep "$delay"
+            done
+          }
+          verify_java
+          verify_java -Pee
 
       - name: Compare Go and Java handlers behind the API router
         env:
           MULTICA_TEST_JAVA_PORT: "18081"
+          MULTICA_TEST_MAIL_PORT: "18082"
           MULTICA_JAVA_PREFERENCE_WRITES: "true"
         run: |
           export MULTICA_JAVA_SECRET="$(openssl rand -hex 32)"
           export JWT_SECRET="$(openssl rand -hex 32)"
-          PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
+          export MULTICA_VERIFICATION_CODE_SECRET="$(openssl rand -hex 32)"
+          SMTP_HOST="" RESEND_API_KEY=local-test RESEND_BASE_URL="http://127.0.0.1:$MULTICA_TEST_MAIL_PORT/" \
+            PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           curl --retry 30 --retry-all-errors --retry-delay 1 -fsS "http://127.0.0.1:$MULTICA_TEST_JAVA_PORT/readyz"

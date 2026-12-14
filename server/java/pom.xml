@@ -14,9 +14,32 @@
     <version>0.1.0-SNAPSHOT</version>
     <properties>
         <java.version>21</java.version>
+        <aws.sdk.version>2.31.78</aws.sdk.version>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>secretsmanager</artifactId>
+            <version>${aws.sdk.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sts</artifactId>
+            <version>${aws.sdk.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
@@ -76,6 +99,11 @@
                     <include>share_link.sql</include>
                     <include>invitation.sql</include>
                     <include>seat_capacity.sql</include>
+                    <include>issue_status.sql</include>
+                    <include>issue_blocker.sql</include>
+                    <include>issue_workflow.sql</include>
+                    <include>doc.sql</include>
+                    <include>doc_task.sql</include>
                 </includes>
             </resource>
         </resources>

@@ -42,7 +42,7 @@ class SessionRefreshController {
             var renewal = sessions.renew(claims);
             if (renewal != null) {
                 if (credential.fromCookie()) {
-                    sessions.setAuthCookies(response, renewal.token());
+                    sessions.setRenewedCookies(response, renewal);
                 }
                 return result(credential.fromCookie() ? null : renewal.token(), renewal.expiresAt(), true);
             }

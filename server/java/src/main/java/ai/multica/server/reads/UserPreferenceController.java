@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskPermission;
 import ai.multica.server.RequestJson;
 import ai.multica.server.auth.SessionTokens;
 import com.fasterxml.jackson.annotation.JsonRawValue;
@@ -43,6 +44,7 @@ class UserPreferenceController {
         this.events = events;
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PostMapping("/notification-preferences/auto-archive-prompt")
     ResponseEntity<?> resolvePrompt(HttpServletRequest request, @RequestBody(required = false) byte[] body) {
         UUID actor = (UUID) request.getAttribute(SessionTokens.USER_ID);
@@ -51,6 +53,7 @@ class UserPreferenceController {
 
     record Preference(String scopeType, UUID scopeId, @JsonRawValue String prefs, String updatedAt) {}
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @GetMapping("/issue-view-preferences")
     ResponseEntity<?> get(HttpServletRequest request) {
         UUID actor = (UUID) request.getAttribute(SessionTokens.USER_ID);
@@ -65,6 +68,7 @@ class UserPreferenceController {
         public JsonNode prefs;
     }
 
+    @TaskPermission(TaskPermission.Mode.TRIGGER)
     @PutMapping("/issue-view-preferences")
     ResponseEntity<?> put(HttpServletRequest request) {
         UUID actor = (UUID) request.getAttribute(SessionTokens.USER_ID);

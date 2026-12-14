@@ -1,5 +1,6 @@
 package ai.multica.server.account;
 
+import ai.multica.server.auth.TaskPermission;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.Timestamp;
@@ -42,6 +43,7 @@ class AccountController {
         this.json = json;
     }
 
+    @TaskPermission
     @GetMapping
     ResponseEntity<?> get(@RequestAttribute("multica.userId") UUID userId) {
         try {
@@ -53,6 +55,7 @@ class AccountController {
         }
     }
 
+    @TaskPermission(TaskPermission.Mode.SELF)
     @PatchMapping
     ResponseEntity<?> update(@RequestAttribute("multica.userId") UUID userId, HttpServletRequest request) {
         var body = AccountInput.read(request, json, "name", "avatar_url", "language", "profile_description",
@@ -117,6 +120,7 @@ class AccountController {
         return value;
     }
 
+    @TaskPermission(TaskPermission.Mode.ACCOUNT_TRIGGER)
     @PostMapping("/whats-new/seen")
     ResponseEntity<?> seen(@RequestAttribute("multica.userId") UUID userId, HttpServletRequest request) {
         String version = AccountInput.read(request, json, "version").text("version");
@@ -172,6 +176,7 @@ class AccountController {
         }
     }
 
+    @TaskPermission(TaskPermission.Mode.ACCOUNT_TRIGGER)
     @PatchMapping("/onboarding")
     ResponseEntity<?> questionnaire(@RequestAttribute("multica.userId") UUID userId, HttpServletRequest request) {
         var answers = AccountInput.questionnaire(request, json);
@@ -182,6 +187,7 @@ class AccountController {
         }
     }
 
+    @TaskPermission(TaskPermission.Mode.ACCOUNT_TRIGGER)
     @PostMapping("/onboarding/complete")
     ResponseEntity<?> complete(@RequestAttribute("multica.userId") UUID userId, HttpServletRequest request) {
         var body = AccountInput.completion(request, json);
@@ -200,6 +206,7 @@ class AccountController {
         }
     }
 
+    @TaskPermission(TaskPermission.Mode.ACCOUNT_TRIGGER)
     @PostMapping("/onboarding/cloud-waitlist")
     ResponseEntity<?> waitlist(@RequestAttribute("multica.userId") UUID userId, HttpServletRequest request) {
         var body = AccountInput.read(request, json, "email", "reason");

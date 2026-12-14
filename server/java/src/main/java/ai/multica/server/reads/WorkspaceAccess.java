@@ -1,5 +1,7 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.TaskAccess;
+import ai.multica.server.auth.TaskActor;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +26,7 @@ class WorkspaceAccess {
             "workspace-members", "workspace-invitations", "labels", "project-members", "project-progress",
             "issue-unread", "issue-subscriptions", "projects", "project", "issue-views", "issue-view",
             "issue-workflows", "issue-workflow", "inbox", "issue-view-preferences", "dashboard-usage", "pins",
-            "project-folders", "project-subscription", "project-resources", "project-activity");
+            "doc-versions", "workflow-write", "project-folders", "project-subscription", "project-resources", "project-activity");
     private static final Set<String> GUEST_READS = Set.of(
             "workspace", "workspace-members", "issue-unread", "issue-subscriptions", "projects", "project",
             "project-progress", "labels", "issue-statuses", "issue-workflows", "preferences",
@@ -39,10 +41,12 @@ class WorkspaceAccess {
               )
             ORDER BY p.id
             """;
+    private final TaskAccess tasks;
     private final JdbcTemplate jdbc;
     private final IssueCatalogInitializer catalogs;
 
-    WorkspaceAccess(JdbcTemplate jdbc, IssueCatalogInitializer catalogs) {
+    WorkspaceAccess(JdbcTemplate jdbc, IssueCatalogInitializer catalogs, TaskAccess tasks) {
+        this.tasks = tasks;
         this.jdbc = jdbc;
         this.catalogs = catalogs;
     }
@@ -52,15 +56,28 @@ class WorkspaceAccess {
         if (userId == null) {
             return error(401, "user not authenticated");
         }
-        UUID bound = (UUID) request.getAttribute("multica.patWorkspaceId");
+        var task = TaskActor.from(request);
+        try {
+            return authorize(request, userId, operation, id, task, handler);
+        } catch (TaskAccess.Denied e) {
+            return error(e.status(), e.getMessage());
+        }
+    }
+
+    private ResponseEntity<?> authorize(HttpServletRequest request, UUID userId, String operation, String id,
+                                        TaskActor task, Function<ReadContext, ResponseEntity<?>> handler) {
+        UUID bound = task != null ? task.workspaceId() : (UUID) request.getAttribute("multica.patWorkspaceId");
         if (ACCOUNT.contains(operation)) {
+            if (task != null && !"workspaces".equals(operation)) {
+                return error(403, "insufficient permissions");
+            }
             UUID workspace = "workspaces".equals(operation) ? bound : null;
             return handler.apply(new ReadContext(userId, workspace, null, id, "", List.of(), false));
         }
 
         String target;
         try {
-            target = PATH_WORKSPACE.contains(operation) ? id : workspaceTarget(request);
+            target = PATH_WORKSPACE.contains(operation) ? id : task != null ? task.workspaceId().toString() : workspaceTarget(request);
         } catch (DataAccessException e) {
             return error(404, "workspace not found");
         }
@@ -68,7 +85,7 @@ class WorkspaceAccess {
             return error(400, "workspace_id or workspace_slug is required");
         }
         if (bound != null && !bound.toString().equals(target)) {
-            return error(403, "token is bound to a different workspace");
+            return error(403, task == null ? "token is bound to a different workspace" : "task token is bound to a different workspace");
         }
         UUID workspace = ReadContext.parseId(target);
         if (workspace == null) {
@@ -77,7 +94,9 @@ class WorkspaceAccess {
 
         String resource = "labels".equals(operation) ? request.getParameter("resource_type") : null;
         boolean guests = rendersGuests(request, operation);
-        String role = role(workspace, userId);
+        // Trigger-owned records use the trigger's ID, but grants stay capped by every participant.
+        TaskAccess.Scope scope = task == null ? null : tasks.scope(task);
+        String role = scope == null ? role(workspace, userId) : scope.role();
         for (int attempt = 0; attempt < 2; attempt++) {
             if (role == null) {
                 return error(404, "workspace not found");
@@ -106,7 +125,7 @@ class WorkspaceAccess {
             }
 
             boolean scoped = PROJECT_READS.contains(operation) && !(guest && "workspace-members".equals(operation));
-            List<UUID> hidden = scoped ? hiddenProjects(workspace, userId, guest) : List.of();
+            List<UUID> hidden = !scoped ? List.of() : scope != null ? scope.hiddenProjectIds() : hiddenProjects(workspace, userId, guest);
             if (hidden == null) {
                 return error(500, "failed to resolve project access");
             }
@@ -117,6 +136,15 @@ class WorkspaceAccess {
             }
             // A project can become private while the handler reads its rows. Discard stale
             // results and retry only project reads, once, under the current membership.
+            if (task != null) {
+                var current = tasks.scope(task);
+                if (current.equals(scope)) {
+                    return response;
+                }
+                scope = current;
+                role = current.role();
+                continue;
+            }
             String current = role(workspace, userId);
             if (role.equals(current) && hidden.equals(hiddenProjects(workspace, userId, guest))) {
                 return response;
