@@ -22,10 +22,15 @@ import (
 //     choice.
 //   - The issue left in_review, and no handoff sent it back to the same owner:
 //     the review the run was queued for is no longer wanted (MUL-10519).
+//   - A handoff into the owner's own step: the handoff's admission moves the
+//     runs in the same transaction that decides whether one covers it
+//     (createDirectWorkflowHandoffTask), and followHandoffStep moves any left
+//     once the write's run is decided. Moving them here, before that
+//     transaction, would let a daemon claim one already bound to the entered
+//     step, and the handoff would queue a second run for the same step.
 //   - Otherwise the owner keeps the work, and its runs move to the step the
 //     issue is on now, so a run started later can act on it instead of being
-//     refused as working a step the issue left. A handoff into the owner's own
-//     step is then covered by that run (MUL-10597).
+//     refused as working a step the issue left (MUL-10597).
 func (h *Handler) reconcileUnclaimedRuns(ctx context.Context, prev, issue db.Issue, handoff bool, actorType, actorID string) {
 	if h.TaskService == nil {
 		return
@@ -42,21 +47,47 @@ func (h *Handler) reconcileUnclaimedRuns(ctx context.Context, prev, issue db.Iss
 		if !handoff {
 			h.cancelUnclaimedRuns(ctx, issue, prevAgent, actorType, actorID, "reassigned")
 		}
-	case prev.Status == issue.Status:
-	case !handoff && leftInReview(ctx, h.Queries, prev, issue):
+	case prev.Status == issue.Status, handoff:
+	case leftInReview(ctx, h.Queries, prev, issue):
 		h.cancelUnclaimedRuns(ctx, issue, prevAgent, actorType, actorID, "left_in_review")
 	default:
-		moved, err := h.TaskService.RebindUnclaimedAssignmentTasks(ctx, issue.ID, prevAgent, issue.Status)
-		if err != nil {
-			slog.Warn("rebind unclaimed runs failed",
-				"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(prevAgent), "error", err)
-		} else if moved > 0 {
-			slog.Info("moved unclaimed runs to the issue's step",
-				"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(prevAgent),
-				"count", moved, "prev_status", prev.Status, "status", issue.Status)
-		}
+		h.rebindUnclaimedRuns(ctx, prev, issue)
 	}
 }
+
+// followHandoffStep moves the owner's unclaimed runs to the step a handoff
+// into its own step entered, once the write's run is decided. A handoff that
+// queued or reused a run already moved them in its transaction; this covers a
+// handoff that admitted none (suppressed, declined or refused). Nothing is
+// admitted after it, so a daemon claiming a run meanwhile cannot double the
+// step, and the move only applies while the issue still sits at that step, so
+// a newer write that moved it on keeps its runs.
+func (h *Handler) followHandoffStep(ctx context.Context, prev, issue db.Issue) {
+	if h.TaskService == nil || prev.AssigneeType.String != "agent" || !prev.AssigneeID.Valid {
+		return
+	}
+	if issue.AssigneeType.String != "agent" || issue.AssigneeID != prev.AssigneeID || prev.Status == issue.Status {
+		return
+	}
+	h.rebindUnclaimedRuns(ctx, prev, issue)
+}
+
+func (h *Handler) rebindUnclaimedRuns(ctx context.Context, prev, issue db.Issue) {
+	moved, err := h.TaskService.RebindUnclaimedAssignmentTasks(ctx, issue.ID, prev.AssigneeID, issue.Status)
+	if err != nil {
+		slog.Warn("rebind unclaimed runs failed",
+			"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(prev.AssigneeID), "error", err)
+	} else if moved > 0 {
+		slog.Info("moved unclaimed runs to the issue's step",
+			"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(prev.AssigneeID),
+			"count", moved, "prev_status", prev.Status, "status", issue.Status)
+	}
+}
+
+// afterUnclaimedRunsReconciledHook is nil in production; tests set it to
+// inject a daemon claim between reconcileUnclaimedRuns and the write's own run
+// decision.
+var afterUnclaimedRunsReconciledHook func(ctx context.Context)
 
 func (h *Handler) cancelUnclaimedRuns(ctx context.Context, issue db.Issue, agentID pgtype.UUID, actorType, actorID, reason string) {
 	actor := service.TaskCancellationActor{Type: actorType}
