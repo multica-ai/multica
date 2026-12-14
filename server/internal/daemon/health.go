@@ -787,10 +787,47 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			return
 		}
 
-		registeredURL, err := d.ensureRepoReady(r.Context(), req.WorkspaceID, req.URL)
+		// The identity mode is read before readiness: in Managed Bot mode the
+		// cache clone and refresh fetch authenticate with the workspace GitHub
+		// App token, so a runtime with no host GitHub credentials can still
+		// check out a private repository (multica-ai/multica#12723). The token
+		// is minted at most once per checkout and reused for the worktree's
+		// identity below.
+		effectiveGitMode := d.workspaceAgentGitIdentityMode(req.WorkspaceID)
+		if effectiveGitMode == "host" && activeTask.AgentGitIdentityMode == "bot" {
+			// When the workspace settings cache has not refreshed yet, honor the
+			// claim-time mode from the server.
+			d.mu.Lock()
+			wsCached := d.workspaces[req.WorkspaceID]
+			hasCachedSettings := wsCached != nil && len(wsCached.settings) > 0
+			d.mu.Unlock()
+			if !hasCachedSettings {
+				effectiveGitMode = "bot"
+			}
+		}
+		var managedToken *managedRepoToken
+		checkoutCtx := r.Context()
+		if effectiveGitMode == "bot" && d.client != nil {
+			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID}
+			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, req.WorkspaceID, req.URL))
+		}
+
+		registeredURL, err := d.ensureRepoReady(checkoutCtx, req.WorkspaceID, req.URL)
 		if err != nil {
 			if r.Context().Err() != nil {
 				d.logger.Debug("repo checkout readiness cancelled", "url", req.URL, "error", err)
+				return
+			}
+			if tokenErr := managedToken.failure(); tokenErr != nil {
+				// The clone most likely failed for want of the token; report
+				// the cause the user can act on rather than Git's prompt error.
+				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token for cache sync",
+					"workspace_id", req.WorkspaceID,
+					"task_id", activeTask.TaskID,
+					"error", tokenErr,
+					"sync_error", err,
+				)
+				http.Error(w, "failed to verify workspace GitHub App repository access: "+tokenErr.Error(), http.StatusBadGateway)
 				return
 			}
 			statusCode := http.StatusInternalServerError
@@ -829,20 +866,8 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 
 		var gitIdentity *repocache.GitIdentityConfig
-		effectiveGitMode := d.workspaceAgentGitIdentityMode(req.WorkspaceID)
-		if effectiveGitMode == "host" && activeTask.AgentGitIdentityMode == "bot" {
-			// When the workspace settings cache has not refreshed yet, honor the
-			// claim-time mode from the server.
-			d.mu.Lock()
-			wsCached := d.workspaces[req.WorkspaceID]
-			hasCachedSettings := wsCached != nil && len(wsCached.settings) > 0
-			d.mu.Unlock()
-			if !hasCachedSettings {
-				effectiveGitMode = "bot"
-			}
-		}
-		if effectiveGitMode == "bot" && d.client != nil {
-			tokenResp, tokenErr := d.client.IssueGitHubRepoToken(r.Context(), req.WorkspaceID, req.URL)
+		if managedToken != nil {
+			tokenResp, tokenErr := managedToken.get(r.Context(), req.URL)
 			if tokenErr != nil {
 				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token",
 					"workspace_id", req.WorkspaceID,
@@ -949,7 +974,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		if cache, ok := d.repoCache.(interface {
 			CreateWorktreeContext(context.Context, repocache.WorktreeParams) (*repocache.WorktreeResult, error)
 		}); ok {
-			result, err = cache.CreateWorktreeContext(r.Context(), params)
+			result, err = cache.CreateWorktreeContext(checkoutCtx, params)
 		} else {
 			result, err = d.repoCache.CreateWorktree(params)
 		}
