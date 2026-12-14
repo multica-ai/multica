@@ -11,6 +11,161 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelUnclaimedAssignmentTasks = `-- name: CancelUnclaimedAssignmentTasks :many
+
+UPDATE agent_task_queue
+SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
+    cancelled_by_type = $1,
+    cancelled_by_id = $2,
+    cancelled_by_name = $3
+WHERE issue_id = $4
+  AND agent_id = $5
+  AND status IN ('queued', 'deferred')
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND squad_id IS NULL
+  AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+`
+
+type CancelUnclaimedAssignmentTasksParams struct {
+	CancelledByType pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID   pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName pgtype.Text `json:"cancelled_by_name"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+}
+
+// An agent's "assignment lane" on an issue is the work it holds as the issue's
+// assignee: rows outside every comment thread that answer no comment, belong to
+// no wakeup and were not made for a squad. Comment runs answer a person, and
+// wakeups and squad stages carry their own binding, so the queries below leave
+// them alone. Only rows no
+// daemon has claimed yet (queued, or deferred waiting for the slot) change:
+// a claimed run already holds its brief and is never interrupted here
+// (MUL-4113, MUL-10597, MUL-10519).
+// The issue left the state these runs were queued for.
+func (q *Queries) CancelUnclaimedAssignmentTasks(ctx context.Context, arg CancelUnclaimedAssignmentTasksParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, cancelUnclaimedAssignmentTasks,
+		arg.CancelledByType,
+		arg.CancelledByID,
+		arg.CancelledByName,
+		arg.IssueID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getWorkflowDirectHandoffTask = `-- name: GetWorkflowDirectHandoffTask :one
+SELECT id FROM agent_task_queue
+WHERE issue_id = $1
+  AND agent_id = $2
+  AND squad_id IS NULL
+  AND context->>'workflow_handoff_revision' = $3::bigint::text
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetWorkflowDirectHandoffTaskParams struct {
+	IssueID       pgtype.UUID `json:"issue_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	IssueRevision int64       `json:"issue_revision"`
+}
+
+// A replay of the same status write is already covered, including after claim
+// or completion. A later visit to the same step has a different issue revision.
+func (q *Queries) GetWorkflowDirectHandoffTask(ctx context.Context, arg GetWorkflowDirectHandoffTaskParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getWorkflowDirectHandoffTask, arg.IssueID, arg.AgentID, arg.IssueRevision)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getWorkflowSquadHandoffTask = `-- name: GetWorkflowSquadHandoffTask :one
 SELECT id FROM agent_task_queue
 WHERE issue_id = $1
@@ -111,4 +266,127 @@ func (q *Queries) LockWorkflowSquadHandoff(ctx context.Context, issueID pgtype.U
 	var locked_at pgtype.Timestamptz
 	err := row.Scan(&locked_at)
 	return locked_at, err
+}
+
+const rebindUnclaimedAssignmentTasks = `-- name: RebindUnclaimedAssignmentTasks :many
+UPDATE agent_task_queue
+SET workflow_step = $1,
+    context = CASE
+        WHEN $2::bigint IS NULL THEN context
+        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+            'workflow_handoff_revision', $2::bigint
+        )
+    END
+WHERE issue_id = $3
+  AND agent_id = $4
+  AND status IN ('queued', 'deferred')
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND squad_id IS NULL
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+`
+
+type RebindUnclaimedAssignmentTasksParams struct {
+	WorkflowStep            pgtype.Text `json:"workflow_step"`
+	WorkflowHandoffRevision pgtype.Int8 `json:"workflow_handoff_revision"`
+	IssueID                 pgtype.UUID `json:"issue_id"`
+	AgentID                 pgtype.UUID `json:"agent_id"`
+}
+
+// Moves the runs to the step the issue is on now, so each acts where the issue
+// stands when it starts. A workflow handoff also stamps its issue revision,
+// which marks the write as covered if it is replayed.
+func (q *Queries) RebindUnclaimedAssignmentTasks(ctx context.Context, arg RebindUnclaimedAssignmentTasksParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, rebindUnclaimedAssignmentTasks,
+		arg.WorkflowStep,
+		arg.WorkflowHandoffRevision,
+		arg.IssueID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -38,6 +38,7 @@ const h = vi.hoisted(() => {
     /** The member and storage limit actions; undefined means not answered. */
     limitAction: "observe" as "off" | "observe" | "enforce" | undefined,
     startWorkspaceTrial: vi.fn(),
+    captureLaunchOfferAction: vi.fn(),
     push: vi.fn(),
     toast: vi.fn(),
     toastSuccess: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock("@multica/core/billing", async () => {
     ...actual,
     useWorkspaceTrial: () => h.trial,
     useStartWorkspaceTrial: () => ({ mutateAsync: h.startWorkspaceTrial, isPending: false }),
+    captureLaunchOfferAction: (...args: unknown[]) => h.captureLaunchOfferAction(...args),
   };
 });
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => h.flag }));
@@ -145,6 +147,7 @@ beforeEach(() => {
   h.launchDiscount = null;
   h.limitAction = "observe";
   h.startWorkspaceTrial.mockReset();
+  h.captureLaunchOfferAction.mockReset();
   h.push.mockReset();
   h.toast.mockReset();
   h.toastSuccess.mockReset();
@@ -438,6 +441,12 @@ describe("LaunchOfferDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "shown", workspaceId: "ws-1" }),
+    );
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "dismiss", workspaceId: "ws-1" }),
+    );
     unmount();
 
     useSessionPromptStore.setState({ prompted: false });
@@ -510,6 +519,9 @@ describe("LaunchOfferDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(h.startWorkspaceTrial).toHaveBeenCalledTimes(1);
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "start_trial", workspaceId: "ws-1" }),
+    );
     expect(h.toastSuccess).toHaveBeenCalledWith("Your 14-day Business trial has started");
   });
 
@@ -532,7 +544,10 @@ describe("LaunchOfferDialog", () => {
   it("opens Billing from View plans", () => {
     renderWithI18n(<WorkspaceTrialNotices />);
     fireEvent.click(screen.getByRole("button", { name: "View plans" }));
-    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&from=launch_offer");
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "view_plans", workspaceId: "ws-1" }),
+    );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
