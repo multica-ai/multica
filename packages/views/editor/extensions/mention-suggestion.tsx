@@ -228,6 +228,7 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
 // MentionList — the popup rendered inside the editor
 
 const MAX_ITEMS = 20;
+const RESERVED_AGENT_SLOTS = 5;
 const RESERVED_PROJECT_SLOTS = 5;
 const RESERVED_DOC_SLOTS = 5;
 /** Docs offered before anything is typed: the most recently updated. */
@@ -359,7 +360,12 @@ function truncateMentionItems(
   selectedKey: string | null,
 ): MentionItem[] {
   if (items.length <= MAX_ITEMS) return items;
+  // Reserve slots for runnable agents so large member rosters don't push
+  // mentionable agents past MAX_ITEMS before the user types a filter.
   const kept = new Set([
+    ...items
+      .filter((item) => item.type === "agent" && !item.disabledReason)
+      .slice(0, RESERVED_AGENT_SLOTS),
     ...items
       .filter((item) => item.type === "project" && !isDemotedCancelled(item, query))
       .slice(0, RESERVED_PROJECT_SLOTS),

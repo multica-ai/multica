@@ -1745,5 +1745,56 @@ describe("MentionList cancelled demotion", () => {
       });
       expect(rowLabels()).toEqual(["MUL-2", "MUL-1"]);
     });
+
+    it("reserves up to 5 agent slots when members exceed MAX_ITEMS", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 22 }, (_, n) => ({
+          id: `u-${n}`,
+          label: `Member ${String(n).padStart(2, "0")}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent ${n}`,
+          type: "agent" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      const visibleAgents = Array.from({ length: 6 }, (_, n) => `Agent ${n}`).filter(
+        (label) => screen.queryByText(label) !== null,
+      );
+      expect(visibleAgents).toEqual(["Agent 0", "Agent 1", "Agent 2", "Agent 3", "Agent 4"]);
+      expect(screen.queryByText("Agent 5")).not.toBeInTheDocument();
+    });
+
+    it("skips disabled agents when reserving agent slots past MAX_ITEMS", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 22 }, (_, n) => ({
+          id: `u-${n}`,
+          label: `Member ${String(n).padStart(2, "0")}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 3 }, (_, n) => ({
+          id: `a-disabled-${n}`,
+          label: `Offline Agent ${n}`,
+          type: "agent" as const,
+          disabledReason: "agent_runtime_required" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `a-live-${n}`,
+          label: `Live Agent ${n}`,
+          type: "agent" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      for (let n = 0; n < 5; n++) {
+        expect(screen.getByText(`Live Agent ${n}`)).toBeInTheDocument();
+      }
+      expect(screen.queryByText("Offline Agent 0")).not.toBeInTheDocument();
+    });
   });
 });
