@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -102,7 +104,42 @@ func runAgentMcpList(cmd *cobra.Command, args []string) error {
 	if err := client.GetJSON(ctx, agentMcpPath(agentID), &servers); err != nil {
 		return fmt.Errorf("list agent mcp servers: %w", err)
 	}
-	return printWorkspaceMcpServers(cmd, servers)
+	var agent struct {
+		RuntimeID string `json:"runtime_id"`
+	}
+	if err := client.GetJSON(ctx, "/api/agents/"+url.PathEscape(agentID), &agent); err != nil {
+		return fmt.Errorf("get agent: %w", err)
+	}
+
+	inherited, err := []runtimeLocalMcpServer{}, errors.New("agent has no runtime")
+	if agent.RuntimeID != "" {
+		inherited, err = listRuntimeMcpServers(client, agent.RuntimeID)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "inherited MCP servers not listed: %v\n", err)
+	}
+
+	if output, _ := cmd.Flags().GetString("output"); output == "json" {
+		items := make([]any, 0, len(servers)+len(inherited))
+		for _, s := range servers {
+			items = append(items, s)
+		}
+		for _, s := range inherited {
+			items = append(items, struct {
+				runtimeLocalMcpServer
+				Inherited bool `json:"inherited"`
+			}{s, true})
+		}
+		return cli.PrintJSON(os.Stdout, items)
+	}
+	if err := printWorkspaceMcpServers(cmd, servers); err != nil {
+		return err
+	}
+	if len(inherited) > 0 {
+		fmt.Fprintln(os.Stdout, "\nInherited from runtime:")
+		printRuntimeMcpTable(inherited)
+	}
+	return nil
 }
 
 func runAgentMcpAdd(cmd *cobra.Command, args []string) error {

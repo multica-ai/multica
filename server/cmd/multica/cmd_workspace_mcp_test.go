@@ -422,6 +422,10 @@ func TestRunAgentMcpRemoveDropsTheAssignment(t *testing.T) {
 
 func TestRunAgentMcpListNeverPrintsSecrets(t *testing.T) {
 	mcpTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/agents/"+testMcpAgentID {
+			_ = json.NewEncoder(w).Encode(map[string]any{"runtime_id": ""})
+			return
+		}
 		server := poisonedServerResponse("linear")
 		server["enabled"] = true
 		w.Header().Set("Content-Type", "application/json")
