@@ -9,8 +9,16 @@ const timezoneRef = vi.hoisted(() => ({ current: "UTC" }));
 vi.mock("./use-viewing-timezone", () => ({
   useViewingTimezone: () => timezoneRef.current,
 }));
+vi.mock("./timezone-select", () => ({
+  browserTimezone: () => "America/Los_Angeles",
+}));
 
-import { RelativeTime, formatExactTime, formatRelativeTime } from "./relative-time";
+import {
+  RelativeTime,
+  formatExactTime,
+  formatRelativeTime,
+  formattableTimeZone,
+} from "./relative-time";
 
 const labels = {
   justNow: () => "just now",
@@ -69,6 +77,15 @@ describe("formatExactTime", () => {
   });
 });
 
+describe("formattableTimeZone", () => {
+  it("keeps a zone Intl knows and falls back to the browser's otherwise", () => {
+    expect(formattableTimeZone("Asia/Tokyo")).toBe("Asia/Tokyo");
+    // Go's time.LoadLocation accepts "Local"; Intl throws a RangeError on it.
+    expect(formattableTimeZone("Local")).toBe("America/Los_Angeles");
+    expect(formattableTimeZone("Not/AZone")).toBe("America/Los_Angeles");
+  });
+});
+
 describe("RelativeTime", () => {
   afterEach(() => {
     cleanup();
@@ -101,5 +118,47 @@ describe("RelativeTime", () => {
     vi.setSystemTime(NOW);
     renderWithI18n(<RelativeTime value={ago(3 * HOUR)} />, { locale: "zh-Hans" });
     expect(screen.getByText("3 小时前")).toBeTruthy();
+  });
+
+  it("falls back to the browser zone for a zone Intl cannot format", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    timezoneRef.current = "Local";
+    renderWithI18n(
+      <>
+        <RelativeTime value={ago(5 * MIN)} />
+        {/* Older than a week, so the year check formats in the zone too. */}
+        <RelativeTime value="2025-12-12T01:39:00Z" />
+      </>,
+    );
+    expect(screen.getByText("5m ago")).toBeTruthy();
+    // 01:39 UTC on Dec 12 is still Dec 11 in Los Angeles.
+    const date = screen.getByText("Dec 11, 2025");
+    fireEvent.pointerEnter(date);
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.getByText("Dec 11, 2025, 5:39 PM")).toBeTruthy();
+  });
+
+  it("reads the clock fresh when it remounts after a short gap", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const value = ago(30_000);
+    const first = renderWithI18n(<RelativeTime value={value} />);
+    expect(screen.getByText("just now")).toBeTruthy();
+
+    // The last subscriber leaves before the first tick, so nothing ticks.
+    act(() => {
+      vi.advanceTimersByTime(50_000);
+    });
+    first.unmount();
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+
+    // 85s after the update: the reused snapshot would still say "just now".
+    renderWithI18n(<RelativeTime value={value} />);
+    expect(screen.getByText("1m ago")).toBeTruthy();
   });
 });

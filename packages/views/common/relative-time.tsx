@@ -1,5 +1,6 @@
 "use client";
 
+import { browserTimezone } from "./timezone-select";
 import { useViewingTimezone } from "./use-viewing-timezone";
 import { useMinuteNow } from "./use-now";
 import { DeferredTooltip } from "./deferred-tooltip";
@@ -14,6 +15,29 @@ type RelativeLabels = {
   hoursAgo: (count: number) => string;
   daysAgo: (count: number) => string;
 };
+
+const formattableZones = new Map<string, string>();
+
+/**
+ * The zone itself when this browser's Intl can format in it, else the
+ * browser's own zone. The server validates the preference with Go's tz
+ * database, which accepts names Intl throws a RangeError on ("Local", or a
+ * zone newer than a packaged desktop build's ICU data) — and a throw here
+ * would take down every table row, not just one label.
+ */
+export function formattableTimeZone(timeZone: string): string {
+  let resolved = formattableZones.get(timeZone);
+  if (resolved === undefined) {
+    try {
+      new Intl.DateTimeFormat(undefined, { timeZone });
+      resolved = timeZone;
+    } catch {
+      resolved = browserTimezone();
+    }
+    formattableZones.set(timeZone, resolved);
+  }
+  return resolved;
+}
 
 function yearIn(at: Date, locale: string, timeZone: string) {
   return new Intl.DateTimeFormat(locale, { year: "numeric", timeZone }).format(at);
@@ -63,7 +87,7 @@ export function formatExactTime(iso: string, locale: string, timeZone: string): 
 export function RelativeTime({ value, className }: { value: string; className?: string }) {
   const { t } = useT("common");
   const locale = useLocale();
-  const timeZone = useViewingTimezone();
+  const timeZone = formattableTimeZone(useViewingTimezone());
   const now = useMinuteNow();
   const label = formatRelativeTime(value, now, locale, timeZone, {
     justNow: () => t(($) => $.time.just_now),

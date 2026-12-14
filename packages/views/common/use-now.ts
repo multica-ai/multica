@@ -12,6 +12,10 @@ const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (timer === null) {
+    // The first subscriber after an idle stretch reads the clock fresh: the
+    // last snapshot may be up to a minute old, and the next tick is a full
+    // minute away. React re-reads the snapshot after subscribing.
+    now = Date.now();
     timer = setInterval(() => {
       now = Date.now();
       listeners.forEach((notify) => notify());
