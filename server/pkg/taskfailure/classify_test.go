@@ -734,6 +734,7 @@ func TestTokenQuotaRequestSize(t *testing.T) {
 		{"temporary TPM exhaustion", "Rate limit reached for gpt-4o on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000. Please try again in 2s.", ReasonAgentProviderCapacityOrRateLimit},
 		{"single request exceeds TPM allowance", oversized, ReasonAgentContextOverflow},
 		{"single request exceeds TPM allowance with HTTP wrapper", "API Error: 429 " + oversized, ReasonAgentContextOverflow},
+		{"single request exceeds TPM allowance with 403 quota wrapper", "API Error: 403 quota exceeded: " + oversized, ReasonAgentContextOverflow},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

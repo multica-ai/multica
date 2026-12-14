@@ -99,11 +99,13 @@ func isQuotaRejection403(lower string) bool {
 // "403 quota exceeded for tokens per minute" names a TPM / RPM window, not a
 // balance, and not bad credentials either. Disjoint from isQuotaRejection403
 // ("usage limit" keeps its quota precedence), and shared by Classify and
-// NormalizeDaemonReason so both paths land on the rate limit.
+// NormalizeDaemonReason so both paths land on the rate limit. A single request
+// larger than the whole TPM allowance is excluded: waiting for the next minute
+// cannot help, so it stays a resume-unsafe overflow.
 func isPerMinuteQuota403(lower string) bool {
 	return httpForbiddenCodeRe.MatchString(lower) && !strings.Contains(lower, "usage limit") &&
 		containsAny(lower, quotaRejection403Witnesses...) && isTokenRateLimit(lower) &&
-		!explicitContextOverflow(lower)
+		!explicitContextOverflow(lower) && !oversizedTPMRequest(lower)
 }
 
 // tpmLabelRe matches a standalone TPM (tokens per minute) label. RPM is left
