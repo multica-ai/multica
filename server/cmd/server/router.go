@@ -1434,10 +1434,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("telegram integration", "MULTICA_TELEGRAM_SECRET_KEY", err)
 	}
 
-	// QQ official bot integration (QQ 机器人开放平台). Events arrive on the
-	// public /api/webhooks/qq callback; replies go out through the v2 OpenAPI.
-	// Gated by MULTICA_QQ_SECRET_KEY (the at-rest AppSecret encryption key).
-	// When unset the handlers return 503 and no resolver set is registered.
+	// QQ official bot integration (QQ 机器人开放平台). Inbound events arrive on
+	// the outbound WebSocket gateway (no public callback required); replies go
+	// out through the v2 OpenAPI. Gated by MULTICA_QQ_SECRET_KEY (the at-rest
+	// AppSecret encryption key). When unset the handlers return 503 and no
+	// resolver set is registered.
 	if qqKey, err := secretbox.LoadKey("MULTICA_QQ_SECRET_KEY"); err == nil {
 		box, err := newSecretBox("MULTICA_QQ_SECRET_KEY", qqKey)
 		if err != nil {
@@ -1458,15 +1459,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Logger:   slog.Default(),
 			})
 			channelRouter.Register(qq.TypeQQ, qq.NewResolverSet(queries, pool, qqReplier))
+			qq.RegisterQQ(channelRegistry, qq.ChannelDeps{
+				Box:      box,
+				Logger:   slog.Default(),
+				APIBase:  qqAPIBase,
+				TokenURL: qqTokenURL,
+			})
 			qqOutbound := qq.NewOutbound(queries, box, qqAPIBase, qqTokenURL, slog.Default())
 			qqOutbound.Register(bus)
 			h.QQOutbound = qqOutbound
-			h.QQWebhook = qq.NewWebhookHandler(qq.WebhookConfig{
-				Queries: queries,
-				Box:     box,
-				Handler: channelRouter.Handle,
-				Logger:  slog.Default(),
-			})
 			installSvc, ierr := qq.NewInstallService(queries, pool, box, slog.Default())
 			if ierr != nil {
 				slog.Error("qq: InstallService init failed; install disabled", "error", ierr)
@@ -1478,7 +1479,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					Logger:     slog.Default(),
 				})
 			}
-			slog.Info("qq integration enabled (webhook callback and QR binding)")
+			slog.Info("qq integration enabled (WebSocket gateway and QR binding)")
 		}
 	} else {
 		logSecretboxGateDisabled("qq integration", "MULTICA_QQ_SECRET_KEY", err)
@@ -1859,10 +1860,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// only forward the bytes + the Stripe-Signature header; see
 	// HandleCloudBillingStripeWebhook for the rationale).
 	r.Post("/api/webhooks/stripe", h.HandleCloudBillingStripeWebhook)
-	// QQ official bot callback. No Multica auth: the platform signs the raw
-	// body with the installation's AppSecret (Ed25519), and the X-Bot-Appid
-	// header selects which installation's secret verifies it.
-	r.Post("/api/webhooks/qq", h.HandleQQWebhook)
 
 	// Composio OAuth callback (MUL-3843). NOT under the Auth group on purpose:
 	// Composio 302-redirects the user's browser here at the end of the OAuth

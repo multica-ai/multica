@@ -1,23 +1,22 @@
 ---
 title: QQ 官方機器人
-description: 使用 AppID、AppSecret 和 HTTPS 回呼位址，把 Multica 智慧體接入 QQ 官方機器人（QQ 機器人開放平台）。
+description: 透過掃碼或 AppID/AppSecret，用對外 WebSocket 把 Multica 智慧體接入 QQ 官方機器人（QQ 機器人開放平台）。
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Multica 透過 QQ 官方機器人開放平台（QQ 機器人開放平台）的 HTTPS 回呼接入。一個機器人對應一個 Multica 智慧體；需要多個 QQ 身分時，請分別建立機器人。
+Multica 透過 QQ 官方開放平台的 WebSocket 閘道接入。一個機器人對應一個 Multica 智慧體；需要多個 QQ 身分時，請分別建立機器人。
 
 <Callout type="info">
-此整合使用 QQ 官方開放平台（q.qq.com），不是第三方 QQ 用戶端。事件推送到公開的 `/api/webhooks/qq` 位址，回覆透過 v2 OpenAPI 傳送。
+此整合使用 QQ 官方開放平台（q.qq.com），不是第三方 QQ 用戶端。Multica 主動建立對外 WebSocket，因此不需要公網回呼位址或開放 inbound 連接埠。回覆透過 v2 OpenAPI 傳送。
 </Callout>
 
 ## 開始之前
 
 - 需要工作區 owner 或 admin 連接機器人。
-- 機器人需要公開的 HTTPS 回呼位址。QQ 只接受 **80、443、8080 或 8443** 連接埠，請在這些連接埠之一終止 TLS，再轉發到 Multica。
-- 在 [QQ 開放平台](https://q.qq.com/) 建立機器人，並複製 **AppID** 和 **AppSecret**。AppSecret 等同於密碼。
-- 如果伺服器透過代理存取 QQ，請確認可以存取 `https://api.sgroup.qq.com` 和 `https://bots.qq.com`。
+- 伺服器需要能存取 `https://q.qq.com`、`https://api.sgroup.qq.com` 和 `https://bots.qq.com`。不需要公網 IP。
+- 在 [QQ 開放平台](https://q.qq.com/) 建立機器人並複製 **AppID** 和 **AppSecret**，或直接使用下方掃碼流程。AppSecret 等同於密碼。
 
 ## 連接機器人
 
@@ -42,17 +41,17 @@ Multica 透過 QQ 官方機器人開放平台（QQ 機器人開放平台）的 H
 1. 在 Multica 中開啟 **設定 → 訊息通道**，選擇 **QQ**。
 2. 選擇智慧體，然後選擇 **掃碼連接**（推薦）或 **填寫 AppID 和 AppSecret**。
 3. 掃碼：用手機 QQ 掃碼並確認機器人；手動：填入 **AppID** 和 **AppSecret** 後點擊 **連接**。
-4. Multica 會向 QQ 開放平台驗證憑據、加密儲存密鑰，並顯示需要設定的回呼位址。
+4. Multica 會向 QQ 開放平台驗證憑據、加密儲存密鑰，並啟動一條受監管的 WebSocket 連線。
 
 </Step>
 <Step>
 
-### 設定回呼
+### 把事件推送切換為 WebSocket
 
-1. 複製 Multica 顯示的回呼位址，它以 `/api/webhooks/qq` 結尾。
-2. 在 QQ 管理端開啟機器人的 **Webhook / 事件訂閱** 設定，貼上該位址。
+1. 在 QQ 管理端開啟機器人的 **事件訂閱** 設定。
+2. 事件推送方式選擇 **WebSocket**（不要選 Webhook）。
 3. 訂閱 `C2C_MESSAGE_CREATE`（私聊訊息）和 `GROUP_AT_MESSAGE_CREATE`（群聊 @ 機器人）。
-4. 儲存。平台會發起回呼位址驗證，Multica 會自動完成簽章應答。
+4. 儲存。切換會立即生效，不需要填寫回呼位址。
 
 </Step>
 </Steps>
@@ -83,7 +82,7 @@ QQ v2 API 不支援編輯機器人訊息，因此智慧體的最終回覆會在�
 
 ## 自託管
 
-在開放連接入口前，需要設定一個 32 位元組加密密鑰：
+在開放連接入口前，需要設定一個 32 位元組加密金鑰：
 
 ```dotenv
 MULTICA_QQ_SECRET_KEY=<base64 編碼的 32 位元組密鑰>
@@ -91,11 +90,11 @@ MULTICA_QQ_SECRET_KEY=<base64 編碼的 32 位元組密鑰>
 
 可用 `openssl rand -base64 32` 產生。此密鑰用於加密儲存每個機器人的 AppSecret。請保持穩定：遺失或直接替換後，已有憑據無法解密，需要逐個重新連接機器人。如需不停機輪換，可將舊密鑰設定到 `MULTICA_QQ_SECRET_KEY_PREVIOUS`，並使用 `server/cmd/rekey_secrets` 重加密已儲存記錄，詳見[環境變數](/environment-variables#external-integrations)。
 
-請把 `MULTICA_PUBLIC_URL` 設定為公開的 API 位址，以便 Multica 顯示正確的回呼位址；也可以用 `MULTICA_QQ_WEBHOOK_URL` 明確覆寫。`MULTICA_QQ_API_BASE_URL` 和 `MULTICA_QQ_TOKEN_URL` 僅用於測試或代理情境。
+`MULTICA_QQ_API_BASE_URL`、`MULTICA_QQ_TOKEN_URL` 和 `MULTICA_QQ_PORTAL_BASE_URL` 僅用於測試或代理情境，正常部署留空即可。
 
 ## 常見問題
 
-- **機器人不回覆。** 檢查回呼位址是否為 HTTPS 且使用允許的連接埠，並確認兩個訊息事件都已訂閱。
-- **提示 invalid callback signature。** Multica 儲存的 AppSecret 與 QQ 管理端不一致。請在管理端重設密鑰，然後用新密鑰重新連接機器人。
+- **機器人不回覆。** 檢查 QQ 管理端的事件推送方式是否為 **WebSocket**，兩個訊息事件是否都已訂閱，以及後端能否存取 `api.sgroup.qq.com`。
+- **連線反覆中斷。** 檢查 Multica 中儲存的 AppSecret 是否與 QQ 管理端一致；必要時重設後重新連接。
 - **提示機器人已被連接。** 請先在另一個智慧體或工作區中斷它。
 - **群聊中沒有回覆。** 確認機器人已加入群聊，且傳送者 @ 了機器人。

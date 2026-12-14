@@ -33,7 +33,7 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Telegram 會把圖片、檔案、影片和音訊作為附件轉交給 AI 代理，並把 AI 代理生成的檔案發回聊天；這兩個方向都需要服務端配置物件儲存，未配置時媒體訊息仍像以前一樣收到不支援提示。貼紙等非檔案訊息會收到同樣的提示，不會轉交給 AI 代理。
 
-QQ 官方機器人支援用手機 QQ 掃碼連接，也可以手動填寫 AppID 和 AppSecret；連接後需要在 QQ 管理端設定 HTTPS 回呼位址。支援私聊和群聊 @ 機器人。QQ 私聊與每個群聊使用不同的 openid，因此 Multica 會為每種情境分別保留會話和帳號綁定。
+QQ 官方機器人支援用手機 QQ 掃碼連接，也可以手動填寫 AppID 和 AppSecret；連接後使用對外 WebSocket，不需要公網回呼位址。支援私聊和群聊 @ 機器人。QQ 私聊與每個群聊使用不同的 openid，因此 Multica 會為每種情境分別保留會話和帳號綁定。
 
 詳細步驟：
 

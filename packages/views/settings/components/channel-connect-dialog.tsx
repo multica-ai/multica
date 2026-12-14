@@ -354,7 +354,6 @@ function ChannelCredentials({
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [webhookURL, setWebhookURL] = useState<string | null>(null);
   const fields: {
     key: keyof typeof values;
     label: string;
@@ -462,12 +461,6 @@ function ChannelCredentials({
         queryKey: [channel, wsId, "installations"],
       });
       toast.success(t(($) => $.channels.connect_success));
-      if (channel === "qq" && "webhook_url" in installation) {
-        setWebhookURL(
-          installation.webhook_url || t(($) => $.qq.webhook_url_unavailable),
-        );
-        return;
-      }
       onClose();
     } catch (reason) {
       const code = errorCode(reason);
@@ -499,32 +492,6 @@ function ChannelCredentials({
       onBusyChange(false);
     }
   };
-
-  if (webhookURL) {
-    return (
-      <div className="space-y-4">
-        <p className="text-body">{t(($) => $.qq.webhook_title)}</p>
-        <p className="text-caption text-muted-foreground">
-          {t(($) => $.qq.webhook_description)}
-        </p>
-        <Input
-          readOnly
-          value={webhookURL}
-          aria-label={t(($) => $.qq.webhook_url_label)}
-          onFocus={(event) => event.currentTarget.select()}
-          className="font-mono text-caption"
-        />
-        <p className="text-caption text-muted-foreground">
-          {t(($) => $.qq.webhook_events)}
-        </p>
-        <DialogFooter>
-          <Button type="button" onClick={onClose}>
-            {t(($) => $.lark.install_close)}
-          </Button>
-        </DialogFooter>
-      </div>
-    );
-  }
 
   return (
     <form onSubmit={submit} className="grid gap-4" aria-busy={submitting}>

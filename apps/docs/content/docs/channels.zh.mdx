@@ -33,7 +33,7 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Telegram 会把图片、文件、视频和音频作为附件转交给智能体，并把智能体生成的文件发回聊天；这两个方向都需要服务端配置对象存储，未配置时媒体消息仍像以前一样收到不支持提示。贴纸等非文件消息会收到同样的提示，不会转交给智能体。
 
-QQ 官方机器人支持用手机 QQ 扫码连接，也可以手动填写 AppID 和 AppSecret；连接后需要在 QQ 管理端配置 HTTPS 回调地址。支持私聊和群聊 @ 机器人。QQ 私聊与每个群聊使用不同的 openid，因此 Multica 会为每种场景分别保留会话和账号绑定。
+QQ 官方机器人支持用手机 QQ 扫码连接，也可以手动填写 AppID 和 AppSecret；连接后使用出站 WebSocket，不需要公网回调地址。支持私聊和群聊 @ 机器人。QQ 私聊与每个群聊使用不同的 openid，因此 Multica 会为每种场景分别保留会话和账号绑定。
 
 详细步骤：
 

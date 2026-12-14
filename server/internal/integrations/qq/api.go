@@ -173,6 +173,20 @@ type BotMe struct {
 	Bot      bool   `json:"bot"`
 }
 
+// Gateway returns the WebSocket gateway URL for this bot.
+func (c *Client) Gateway(ctx context.Context) (string, error) {
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/gateway", nil, &out); err != nil {
+		return "", err
+	}
+	if out.URL == "" {
+		return "", ErrProtocol
+	}
+	return out.URL, nil
+}
+
 func (c *Client) Me(ctx context.Context) (BotMe, error) {
 	var me BotMe
 	if err := c.do(ctx, http.MethodGet, "/users/@me", nil, &me); err != nil {

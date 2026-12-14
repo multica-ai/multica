@@ -1,10 +1,9 @@
 // Package qq connects QQ's official bot platform (QQ 机器人开放平台) to
 // Multica channels.
 //
-// The adapter receives events through the platform's HTTPS callback (webhook)
-// and replies through the v2 OpenAPI. It uses AppID + AppSecret credentials
-// issued by q.qq.com; the secret is stored encrypted at rest and is also the
-// Ed25519 seed the callback signature is checked against.
+// The adapter receives events on the platform's outbound WebSocket gateway and
+// replies through the v2 OpenAPI. It uses AppID + AppSecret credentials issued
+// by q.qq.com; the secret is stored encrypted at rest.
 package qq
 
 import (
@@ -24,10 +23,6 @@ const (
 	DefaultAPIBase = "https://api.sgroup.qq.com"
 	// DefaultTokenURL issues the AccessToken used by every OpenAPI call.
 	DefaultTokenURL = "https://bots.qq.com/app/getAppAccessToken"
-
-	// MaxWebhookBodyBytes bounds a callback body. QQ events carry text and
-	// attachment URLs, not file bytes.
-	MaxWebhookBodyBytes = 1 << 20
 )
 
 var (

@@ -46,9 +46,10 @@ type rawEvent struct {
 	Message   messageEvent `json:"message"`
 }
 
-type callbackPayload struct {
+type gatewayPayload struct {
 	ID string          `json:"id"`
 	Op int             `json:"op"`
+	S  int64           `json:"s"`
 	T  string          `json:"t"`
 	D  json.RawMessage `json:"d"`
 }

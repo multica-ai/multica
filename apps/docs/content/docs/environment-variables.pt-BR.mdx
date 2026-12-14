@@ -235,8 +235,7 @@ Execute exatamente uma instância do collab: cada documento aberto vive na memó
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Chave de criptografia de segredo de smart-bot de 32 bytes codificada em Base64 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Chave de criptografia de token de bot de 32 bytes codificada em Base64 |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 para credenciais de bot e estado de QR do WeChat |
-| QQ | `MULTICA_QQ_SECRET_KEY` | Chave de criptografia AppSecret de 32 bytes codificada em base64; o mesmo segredo verifica os callbacks da plataforma |
-| QQ | `MULTICA_QQ_WEBHOOK_URL` | URL de callback HTTPS pública exibida no Multica; o padrão é `MULTICA_PUBLIC_URL` + `/api/webhooks/qq` |
+| QQ | `MULTICA_QQ_SECRET_KEY` | Chave de criptografia AppSecret de 32 bytes codificada em base64 |
 | QQ | `MULTICA_QQ_API_BASE_URL`, `MULTICA_QQ_TOKEN_URL` | Substituições opcionais dos hosts OpenAPI e token para testes ou proxy; deixe vazio em produção |
 | QQ | `MULTICA_QQ_PORTAL_BASE_URL` | Substituição opcional de `q.qq.com` para o fluxo de QR (testes ou proxy) |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` (agentes com **Restringir detalhes de ferramentas** ativado continuam omitindo os argumentos das ferramentas) |

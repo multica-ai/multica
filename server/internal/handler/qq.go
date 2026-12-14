@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -16,8 +15,7 @@ import (
 )
 
 // QQInstallationResponse is the wire shape for a QQ bot installation. The
-// encrypted AppSecret is intentionally absent; webhook_url is what the admin
-// pastes into the QQ Open Platform console.
+// encrypted AppSecret is intentionally absent.
 type QQInstallationResponse struct {
 	ID              string `json:"id"`
 	WorkspaceID     string `json:"workspace_id"`
@@ -26,7 +24,6 @@ type QQInstallationResponse struct {
 	BotName         string `json:"bot_name"`
 	InstallerUserID string `json:"installer_user_id"`
 	Status          string `json:"status"`
-	WebhookURL      string `json:"webhook_url"`
 	InstalledAt     string `json:"installed_at"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
@@ -42,28 +39,10 @@ func qqInstallationToResponse(row db.ChannelInstallation) QQInstallationResponse
 		BotName:         info.BotName,
 		InstallerUserID: uuidToString(row.InstallerUserID),
 		Status:          row.Status,
-		WebhookURL:      qqWebhookURL(),
 		InstalledAt:     row.InstalledAt.Time.UTC().Format(time.RFC3339),
 		CreatedAt:       row.CreatedAt.Time.UTC().Format(time.RFC3339),
 		UpdatedAt:       row.UpdatedAt.Time.UTC().Format(time.RFC3339),
 	}
-}
-
-// qqWebhookURL is the callback URL the operator must configure in the QQ bot
-// console. MULTICA_QQ_WEBHOOK_URL wins so deployments behind a dedicated
-// callback host can override it; otherwise use the API host.
-func qqWebhookURL() string {
-	if value := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_QQ_WEBHOOK_URL")), "/"); value != "" {
-		return value
-	}
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/")
-	if base == "" {
-		base = resolveFrontendAppURL()
-	}
-	if base == "" {
-		return ""
-	}
-	return base + "/api/webhooks/qq"
 }
 
 // ListQQInstallations (GET /api/workspaces/{id}/qq/installations) is
@@ -101,16 +80,6 @@ type RegisterQQBotRequest struct {
 	AppID     string `json:"app_id"`
 	AppSecret string `json:"app_secret"`
 	BotName   string `json:"bot_name,omitempty"`
-}
-
-// HandleQQWebhook is the public callback entry point. Configuring the at-rest
-// key is what enables it; without a handler the integration is off.
-func (h *Handler) HandleQQWebhook(w http.ResponseWriter, r *http.Request) {
-	if h.QQWebhook == nil {
-		writeFeatureDisabled(w, "qq_not_configured", "qq integration not enabled")
-		return
-	}
-	h.QQWebhook.ServeHTTP(w, r)
 }
 
 // BeginQQScan (POST /api/workspaces/{id}/qq/scan?agent_id=…) creates a
@@ -212,9 +181,6 @@ func (h *Handler) PollQQScan(w http.ResponseWriter, r *http.Request) {
 		h.publish(protocol.EventQQInstallationCreated, uuidToString(wsUUID), "user", userID, map[string]any{
 			"id": view.InstallationID,
 		})
-	}
-	if view.Status == "success" {
-		view.WebhookURL = qqWebhookURL()
 	}
 	writeJSON(w, http.StatusOK, view)
 }

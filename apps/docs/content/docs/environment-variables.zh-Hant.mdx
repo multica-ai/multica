@@ -231,8 +231,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | 企業微信 | `MULTICA_WECOM_SECRET_KEY` | base64 編碼的 32 位元組智慧機器人金鑰加密金鑰 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
 | 微信 | `MULTICA_WEIXIN_SECRET_KEY` | base64 編碼的 32 位元組金鑰，用於加密 iLink 憑據、登入狀態與回覆上下文；未設定時不開放微信連線 |
-| QQ | `MULTICA_QQ_SECRET_KEY` | base64 編碼的 32 位元組 AppSecret 加密金鑰；同一金鑰也用於驗證平台回呼簽章 |
-| QQ | `MULTICA_QQ_WEBHOOK_URL` | 在 Multica 中顯示的公開 HTTPS 回呼位址；預設使用 `MULTICA_PUBLIC_URL` + `/api/webhooks/qq` |
+| QQ | `MULTICA_QQ_SECRET_KEY` | base64 編碼的 32 位元組 AppSecret 加密金鑰 |
 | QQ | `MULTICA_QQ_API_BASE_URL`、`MULTICA_QQ_TOKEN_URL` | 可選的 OpenAPI 與 token 位址覆寫，供測試或代理使用；生產環境留空 |
 | QQ | `MULTICA_QQ_PORTAL_BASE_URL` | 可選的 `q.qq.com` 位址覆寫，用於掃碼綁定流程（測試或代理） |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |

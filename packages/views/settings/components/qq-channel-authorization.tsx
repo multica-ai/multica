@@ -14,7 +14,6 @@ import { QRCode } from "react-qr-code";
 import { RefreshCw } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { DialogFooter } from "@multica/ui/components/ui/dialog";
-import { Input } from "@multica/ui/components/ui/input";
 import { api, ApiError } from "@multica/core/api";
 import { qqKeys } from "@multica/core/qq";
 import { useT } from "../../i18n";
@@ -67,7 +66,6 @@ export function QQChannelAuthorization({
   );
   const [errorReason, setErrorReason] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [webhookURL, setWebhookURL] = useState<string | null>(null);
   const [beginning, setBeginning] = useState(false);
   const closedRef = useRef(false);
 
@@ -76,7 +74,6 @@ export function QQChannelAuthorization({
     setStatus("pending");
     setErrorReason(null);
     setErrorMessage(null);
-    setWebhookURL(null);
     setSession(null);
     try {
       const res = await api.beginQQScan(wsId, agentId);
@@ -126,7 +123,6 @@ export function QQChannelAuthorization({
         if (cancelled) return;
         if (res.status === "success") {
           setStatus("success");
-          setWebhookURL(res.webhook_url ?? "");
           await qc.invalidateQueries({ queryKey: qqKeys.installations(wsId) });
           toast.success(t(($) => $.channels.connect_success));
           return;
@@ -173,6 +169,12 @@ export function QQChannelAuthorization({
     };
   }, [session, status, wsId, agentId, qc, t]);
 
+  useEffect(() => {
+    if (status !== "success") return;
+    const timer = setTimeout(onClose, 800);
+    return () => clearTimeout(timer);
+  }, [status, onClose]);
+
   const errorText = isScanError(errorReason)
     ? {
         expired: t(($) => $.qq.scan_error_expired),
@@ -218,26 +220,9 @@ export function QQChannelAuthorization({
         ) : null}
 
         {status === "success" ? (
-          <div className="w-full space-y-3">
-            <p className="text-body font-medium text-center">
-              {t(($) => $.channels.connect_success)}
-            </p>
-            <p className="text-body">{t(($) => $.qq.webhook_title)}</p>
-            <p className="text-caption text-muted-foreground">
-              {t(($) => $.qq.webhook_description)}
-            </p>
-            <Input
-              readOnly
-              value={webhookURL ?? ""}
-              placeholder={t(($) => $.qq.webhook_url_unavailable)}
-              aria-label={t(($) => $.qq.webhook_url_label)}
-              onFocus={(event) => event.currentTarget.select()}
-              className="font-mono text-caption"
-            />
-            <p className="text-caption text-muted-foreground">
-              {t(($) => $.qq.webhook_events)}
-            </p>
-          </div>
+          <p className="text-body font-medium">
+            {t(($) => $.channels.connect_success)}
+          </p>
         ) : null}
 
         {status === "error" ? (

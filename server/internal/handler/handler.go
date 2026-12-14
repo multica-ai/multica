@@ -444,8 +444,6 @@ type Handler struct {
 	// QQBindingTokens mints/redeems the bind tokens behind the "link your QQ
 	// account" prompt.
 	QQBindingTokens *qq.BindingTokenService
-	// QQWebhook is the public /api/webhooks/qq callback handler.
-	QQWebhook *qq.WebhookHandler
 	// QQScan drives the official QR bind-task flow (scan to connect).
 	QQScan *qq.QrService
 	// QQOutbound delivers final answers through the QQ v2 OpenAPI.

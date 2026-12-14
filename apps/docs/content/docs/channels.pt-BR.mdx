@@ -33,7 +33,7 @@ Atualmente, o WeCom processa mensagens de texto. Mensagens de voz, imagem e arqu
 
 O Telegram envia fotos, arquivos, vídeos e áudios ao agente como anexos e devolve no chat os arquivos produzidos pelo agente quando o servidor tem armazenamento de objetos configurado; sem isso, mídias recebem a mesma resposta curta de conteúdo não suportado de antes. Figurinhas e outras mensagens que não são arquivos recebem essa resposta e não são encaminhadas ao agente.
 
-A plataforma oficial de bots do QQ conecta escaneando um QR code no QQ do celular ou informando AppID e AppSecret. Nos dois casos, configure a URL de callback HTTPS no console do QQ. Conversas privadas e menções @ em grupos são suportadas. Uma conversa privada do QQ e cada grupo usam openids diferentes, então o Multica mantém uma sessão e um vínculo de conta separados para cada escopo.
+A plataforma oficial de bots do QQ conecta escaneando um QR code no QQ do celular ou informando AppID e AppSecret, e usa um WebSocket de saída; nenhuma URL de callback pública é necessária. Conversas privadas e menções @ em grupos são suportadas. Uma conversa privada do QQ e cada grupo usam openids diferentes, então o Multica mantém uma sessão e um vínculo de conta separados para cada escopo.
 
 Guias passo a passo:
 

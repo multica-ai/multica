@@ -4955,7 +4955,6 @@ export const QQInstallationSchema = z.object({
   bot_name: z.string().default(""),
   installer_user_id: z.string().default(""),
   status: z.string().default("revoked"),
-  webhook_url: z.string().default(""),
   installed_at: z.string().default(""),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
@@ -4969,7 +4968,6 @@ export const EMPTY_QQ_INSTALLATION: QQInstallation = {
   bot_name: "",
   installer_user_id: "",
   status: "revoked",
-  webhook_url: "",
   installed_at: "",
   created_at: "",
   updated_at: "",
@@ -5015,7 +5013,6 @@ export const EMPTY_QQ_SCAN_SESSION: QQScanSession = {
 export const QQScanStatusSchema = z.object({
   status: z.string().default("pending"),
   installation_id: z.string().optional(),
-  webhook_url: z.string().optional(),
   error_reason: z.string().optional(),
   error_message: z.string().optional(),
 }).loose();

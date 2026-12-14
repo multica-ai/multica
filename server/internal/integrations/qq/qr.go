@@ -88,13 +88,10 @@ type QrSessionView struct {
 
 // QrStatusView is one poll result.
 type QrStatusView struct {
-	Status         string `json:"status"`
-	InstallationID string `json:"installation_id,omitempty"`
-	ErrorReason    string `json:"error_reason,omitempty"`
-	ErrorMessage   string `json:"error_message,omitempty"`
-	// WebhookURL is filled by the HTTP layer after a successful install; the
-	// service has no opinion about the deployment's public API origin.
-	WebhookURL      string `json:"webhook_url,omitempty"`
+	Status          string `json:"status"`
+	InstallationID  string `json:"installation_id,omitempty"`
+	ErrorReason     string `json:"error_reason,omitempty"`
+	ErrorMessage    string `json:"error_message,omitempty"`
 	NewInstallation bool   `json:"-"`
 }
 

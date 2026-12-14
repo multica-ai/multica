@@ -264,8 +264,8 @@ func (s *InstallService) GetInWorkspace(ctx context.Context, id, wsID pgtype.UUI
 	return inst, nil
 }
 
-// Revoke flips status to 'revoked'. The callback rows remain for audit and the
-// webhook handler drops events for an inactive installation.
+// Revoke flips status to 'revoked'. The row remains for audit and the
+// WebSocket supervisor stops connecting the inactive installation.
 func (s *InstallService) Revoke(ctx context.Context, id pgtype.UUID) error {
 	return s.q.SetChannelInstallationStatus(ctx, db.SetChannelInstallationStatusParams{
 		ID:     id,

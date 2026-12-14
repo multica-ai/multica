@@ -13,8 +13,6 @@ export interface QQInstallation {
   bot_name: string;
   installer_user_id: string;
   status: "active" | "revoked" | string;
-  /** Public callback URL to configure in the QQ console. */
-  webhook_url: string;
   installed_at: string;
   created_at: string;
   updated_at: string;
@@ -54,8 +52,6 @@ export interface QQScanSession {
 export interface QQScanStatus {
   status: "pending" | "success" | "error" | "expired" | string;
   installation_id?: string;
-  /** Callback URL to configure in the QQ console after a successful scan. */
-  webhook_url?: string;
   error_reason?: string;
   error_message?: string;
 }

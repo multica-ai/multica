@@ -1,23 +1,22 @@
 ---
 title: Bot oficial do QQ
-description: Conecte um agente do Multica a um bot oficial do QQ (plataforma aberta QQ) com AppID, AppSecret e um callback HTTPS.
+description: Conecte um agente do Multica a um bot oficial do QQ (plataforma aberta QQ) por QR code ou AppID/AppSecret via WebSocket de saída.
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-O Multica se conecta à plataforma oficial de bots do QQ pelo callback HTTPS do bot. Um bot corresponde a um agente do Multica: crie um bot separado para cada agente que precisa de sua própria identidade no QQ.
+O Multica se conecta à plataforma oficial de bots do QQ pelo gateway WebSocket. Um bot corresponde a um agente do Multica: crie um bot separado para cada agente que precisa de sua própria identidade no QQ.
 
 <Callout type="info">
-Esta integração usa a plataforma oficial do QQ (q.qq.com), não um cliente QQ de terceiros. Os eventos chegam ao endpoint público `/api/webhooks/qq` e as respostas usam a OpenAPI v2.
+Esta integração usa a plataforma oficial do QQ (q.qq.com), não um cliente QQ de terceiros. O Multica abre um WebSocket de saída para o QQ, então não é necessário URL de callback público nem porta de entrada. As respostas usam a OpenAPI v2.
 </Callout>
 
 ## Antes de começar
 
 - Um owner ou admin do workspace precisa conectar o bot.
-- O bot precisa de uma URL de callback HTTPS pública. O QQ só aceita as portas **80, 443, 8080 ou 8443**, então termine o TLS em uma delas e encaminhe para o Multica.
-- Crie o bot na [plataforma aberta do QQ](https://q.qq.com/) e copie o **AppID** e o **AppSecret**. Trate o AppSecret como uma senha.
-- Se o servidor acessar o QQ por proxy, ele precisa alcançar `https://api.sgroup.qq.com` e `https://bots.qq.com`.
+- O servidor precisa acessar `https://q.qq.com`, `https://api.sgroup.qq.com` e `https://bots.qq.com`. Nenhum IP público é necessário.
+- Crie o bot na [plataforma aberta do QQ](https://q.qq.com/) e copie **AppID** e **AppSecret**, ou use o fluxo de QR abaixo. Trate o AppSecret como uma senha.
 
 ## Conectar o bot
 
@@ -42,17 +41,17 @@ Nunca cole o AppSecret em uma tarefa, mensagem, log ou repositório. Se ele vaza
 1. No Multica, abra **Configurações → Canais** e escolha **QQ**.
 2. Selecione o agente e escolha **Escanear um QR code** (recomendado) ou **Informar AppID e AppSecret**.
 3. QR: escaneie com o QQ no celular e confirme o bot. Manual: cole **AppID** e **AppSecret** e clique em **Conectar**.
-4. O Multica valida as credenciais na plataforma do QQ, criptografa o segredo e mostra a URL de callback a usar.
+4. O Multica valida as credenciais na plataforma do QQ, criptografa o segredo e inicia uma conexão WebSocket supervisionada.
 
 </Step>
 <Step>
 
-### Configurar o callback
+### Mudar a entrega de eventos para WebSocket
 
-1. Copie a URL de callback mostrada pelo Multica. Ela termina em `/api/webhooks/qq`.
-2. No console do QQ, abra as configurações **Webhook / assinatura de eventos** do bot e cole a URL.
+1. No console do QQ, abra as configurações **Assinatura de eventos** do bot.
+2. Escolha **WebSocket** como método de entrega (não Webhook).
 3. Assine `C2C_MESSAGE_CREATE` (mensagens privadas) e `GROUP_AT_MESSAGE_CREATE` (menções @ em grupos).
-4. Salve. A plataforma envia uma requisição de validação; o Multica responde automaticamente.
+4. Salve. A mudança entra em vigor imediatamente; nenhuma URL de callback é necessária.
 
 </Step>
 </Steps>
@@ -91,11 +90,11 @@ MULTICA_QQ_SECRET_KEY=<chave de 32 bytes codificada em base64>
 
 Gere uma com `openssl rand -base64 32`. A chave criptografa o AppSecret de cada bot em repouso. Mantenha-a estável: perdê-la ou substituí-la diretamente torna as credenciais armazenadas ilegíveis e exige reconectar cada bot. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_QQ_SECRET_KEY_PREVIOUS` e recriptografe os registros com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
-Defina `MULTICA_PUBLIC_URL` para a origem pública da API para que o Multica mostre a URL de callback correta, ou use `MULTICA_QQ_WEBHOOK_URL` para substituí-la explicitamente. `MULTICA_QQ_API_BASE_URL` e `MULTICA_QQ_TOKEN_URL` são opções de teste ou proxy.
+`MULTICA_QQ_API_BASE_URL`, `MULTICA_QQ_TOKEN_URL` e `MULTICA_QQ_PORTAL_BASE_URL` são opções de teste ou proxy. Deixe vazias em produção.
 
 ## Solução de problemas
 
-- **O bot não responde.** Verifique se a URL de callback usa HTTPS em uma porta aceita e se os dois eventos de mensagem estão assinados.
-- **“invalid callback signature”.** O AppSecret armazenado no Multica difere do console do QQ. Redefina-o no console e reconecte o bot com o novo segredo.
+- **O bot não responde.** Verifique se o console do QQ usa **WebSocket**, se os dois eventos de mensagem estão assinados e se o backend consegue acessar `api.sgroup.qq.com`.
+- **A conexão cai repetidamente.** Verifique se o AppSecret salvo no Multica corresponde ao console do QQ; redefina e reconecte se necessário.
 - **“Este bot já está conectado”.** Desconecte-o primeiro do outro agente ou workspace.
 - **Sem resposta em um grupo.** Verifique se o bot foi adicionado ao grupo e se o remetente o mencionou com @.

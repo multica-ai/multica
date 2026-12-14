@@ -33,7 +33,7 @@ WeCom handles text messages today. Voice, image, and file messages get a short r
 
 Telegram passes photos, files, video, and audio to the agent as attachments, and sends files the agent produces back into the chat, when the server has object storage configured; without it, media gets the same short unsupported reply as before. Stickers and other non-file messages get that reply and are not passed to the agent.
 
-QQ's official bot platform connects by scanning a QR code in mobile QQ or by entering an AppID and AppSecret. Either way, configure the HTTPS callback URL in the QQ console. Private chats and group @-mentions are supported. A QQ private chat and each group use different openids, so Multica keeps a separate session and account binding for each scope.
+QQ's official bot platform connects by scanning a QR code in mobile QQ or by entering an AppID and AppSecret, then uses an outbound WebSocket; no public callback URL is needed. Private chats and group @-mentions are supported. A QQ private chat and each group use different openids, so Multica keeps a separate session and account binding for each scope.
 
 Step-by-step guides:
 
