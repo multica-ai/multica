@@ -14,8 +14,8 @@ import type { Project, ProjectVisibility } from "../types";
 // otherwise the creator, otherwise the longest-standing member. A lead may be
 // an agent or nobody, so the lead alone does not say who that is.
 //
-// Anyone may set the lead of a workspace-visible project, so leading one
-// grants nothing; making it private takes an owner/admin.
+// Leading a workspace-visible project grants no access management; making it
+// private takes an owner/admin.
 export function canManageProjectAccess(
   project: Pick<Project, "lead_type" | "lead_id" | "visibility">,
   userId: string | null | undefined,
@@ -31,17 +31,23 @@ export function canManageProjectAccess(
   return manager === userId;
 }
 
-// Changing the lead of a private project can change who manages its access,
-// so only access managers may; elsewhere the lead stays an ordinary field.
-// A guest edits no project, so it sets no lead either.
+// Mirrors the server (requireWorkspaceProjectLeadChange in project_lead.go).
+// The member who leads a project may switch its workflow, so the lead of an
+// existing project is not a field anyone may set: owners and admins change it,
+// and so does the member who leads it, to hand it on or step down. On a
+// private project the lead also decides who manages its access, so its access
+// managers change it. Whoever creates a project still picks its lead. A guest
+// edits no project, so it sets no lead either.
 export function canChangeProjectLead(
   project: Pick<Project, "lead_type" | "lead_id" | "visibility">,
   userId: string | null | undefined,
   role: string | null | undefined,
   managerId: string | null | undefined,
 ): boolean {
-  if (role === "guest") return false;
-  return project.visibility !== "private" || canManageProjectAccess(project, userId, role, managerId);
+  if (!userId || role === "guest") return false;
+  if (project.visibility === "private") return canManageProjectAccess(project, userId, role, managerId);
+  if (role === "owner" || role === "admin") return true;
+  return project.lead_type === "member" && project.lead_id === userId;
 }
 
 // The manager of a private project, for a caller whose role does not already

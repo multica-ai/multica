@@ -45,6 +45,7 @@ import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
+import { canChangeProjectLead } from "@multica/core/projects/access";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
 import { folderPathName } from "@multica/core/projects/folder-tree";
 import { useModalStore } from "@multica/core/modals";
@@ -592,6 +593,10 @@ export function ProjectsPage() {
       if (key === NO_FOLDER_KEY || folders.canFile) folders.moveProject(project.id, key === NO_FOLDER_KEY ? null : key);
       return;
     }
+    // The server refuses a lead change the viewer may not make; a private
+    // project's manager is only known to its lead picker, so it is left to
+    // the server there.
+    if (groupField === "lead" && project.visibility !== "private" && !canChangeProjectLead(project, currentUser?.id, role, null)) return;
     updateProject.mutate({ id: project.id, ...projectGroupUpdate(groupField, key) });
   };
 

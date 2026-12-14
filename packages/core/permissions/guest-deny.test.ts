@@ -27,7 +27,7 @@ const ownedAgent = {
 const mySkill = { id: "skl_1", created_by: ME } as Skill;
 const myRuntime = { id: "rt_1", owner_id: ME } as RuntimeDevice;
 const ledProject = { lead_type: "member", lead_id: ME, visibility: "private" } as const;
-const openProject = { lead_type: null, lead_id: null, visibility: "workspace" } as const;
+const openProject = { lead_type: "member", lead_id: ME, visibility: "workspace" } as const;
 
 type Case = [name: string, allowedAs: MemberRole, check: (role: MemberRole) => boolean];
 
@@ -38,7 +38,7 @@ const cases: Case[] = [
   ["canDeleteDoc (own agent's doc)", "member", (role) => canDeleteDoc({ createdByType: "agent", createdById: myAgent.id }, ME, role, agents)],
   ["canDeleteProject (own project)", "member", (role) => canDeleteProject({ creator_type: "member", creator_id: ME }, ME, role, agents)],
   ["canManageProjectAccess (lead of a private project)", "member", (role) => canManageProjectAccess(ledProject, ME, role, ME)],
-  ["canChangeProjectLead (workspace-visible project)", "member", (role) => canChangeProjectLead(openProject, ME, role, null)],
+  ["canChangeProjectLead (lead of a workspace-visible project)", "member", (role) => canChangeProjectLead(openProject, ME, role, null)],
   ["canChangeProjectLead (lead of a private project)", "member", (role) => canChangeProjectLead(ledProject, ME, role, ME)],
   ["canManageIssueView (own view)", "member", (role) => canManageIssueView({ owner_id: ME, visibility: "workspace" }, ME, role)],
   ["canEditAgent (own agent)", "member", (role) => rules.canEditAgent(myAgent, { userId: ME, role }).allowed],

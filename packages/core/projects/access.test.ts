@@ -43,8 +43,20 @@ describe("project access rules", () => {
     expect(canManageProjectAccess(open, "lead", "member", "lead")).toBe(false);
   });
 
+  it("keeps the lead of a workspace-visible project to admins and its member lead", () => {
+    const openAgentLed = { ...agentLed, visibility: "workspace" as const };
+    const openUnled = { ...unled, visibility: "workspace" as const };
+    expect(canChangeProjectLead(open, "lead", "member", null)).toBe(true);
+    expect(canChangeProjectLead(open, "someone", "member", null)).toBe(false);
+    expect(canChangeProjectLead(open, "someone", "admin", null)).toBe(true);
+    expect(canChangeProjectLead(open, "someone", "owner", null)).toBe(true);
+    expect(canChangeProjectLead(openUnled, "someone", "member", null)).toBe(false);
+    expect(canChangeProjectLead(openAgentLed, "agent", "member", null)).toBe(false);
+    expect(canChangeProjectLead(openAgentLed, "someone", "admin", null)).toBe(true);
+    expect(canChangeProjectLead(open, null, "owner", null)).toBe(false);
+  });
+
   it("keeps the lead of a private project to its access managers", () => {
-    expect(canChangeProjectLead(open, "someone", "member", null)).toBe(true);
     expect(canChangeProjectLead(agentLed, "someone", "member", "creator")).toBe(false);
     expect(canChangeProjectLead(agentLed, "creator", "member", "creator")).toBe(true);
     expect(canChangeProjectLead(agentLed, "owner", "owner", "creator")).toBe(true);

@@ -446,11 +446,21 @@ describe("ProjectDetail lead permissions", () => {
     expect(screen.queryByPlaceholderText("Assign lead...")).not.toBeInTheDocument();
   });
 
-  it("keeps the lead of a workspace project editable for ordinary members", async () => {
+  it("does not let ordinary members take the lead of an existing workspace project", async () => {
     mocks.role = "member";
     renderProjectDetail();
-    expect(screen.getByRole("button", { name: "No lead" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "No lead" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "No lead" }));
+    expect(screen.queryByPlaceholderText("Assign lead...")).not.toBeInTheDocument();
+  });
+
+  it("lets the member who leads a workspace project hand it on", async () => {
+    mocks.role = "member";
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, lead_type: "member", lead_id: "user-1" });
+    renderProjectDetail();
+    const lead = screen.getByRole("button", { name: /User One/ });
+    expect(lead).toBeEnabled();
+    await userEvent.click(lead);
     expect(screen.getByPlaceholderText("Assign lead...")).toBeInTheDocument();
   });
 });

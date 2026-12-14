@@ -151,6 +151,31 @@ it.each(["owner", "lead", "member"])("guards the lead picker for %s", async (vie
   }
 });
 
+it.each([
+  ["owner", true],
+  ["lead", true],
+  ["member", false],
+])("opens the lead picker of an existing workspace-visible project to admins and its lead only (%s)", async (viewer, allowed) => {
+  state.viewer = viewer;
+  const update = vi.fn();
+  const open = { ...project, visibility: "workspace" as const };
+  renderWithI18n(<QueryClientProvider client={qc}><ProjectLeadPicker project={open} handleUpdate={update} renderTrigger={() => <button type="button">Change lead</button>} /></QueryClientProvider>);
+  const trigger = screen.getByRole("button", { name: "Change lead" });
+  await waitFor(() => expect(qc.isFetching()).toBe(0));
+  if (allowed) {
+    await waitFor(() => expect(trigger).toBeEnabled());
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getByRole("button", { name: "Outside Person" }));
+    expect(update).toHaveBeenCalledWith({ lead_type: "member", lead_id: "outsider" });
+  } else {
+    expect(trigger).toBeDisabled();
+    await userEvent.click(trigger);
+    expect(screen.queryByPlaceholderText("Assign lead...")).not.toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+  }
+  expect(api.getProjectMembers).not.toHaveBeenCalled();
+});
+
 it("offers agents and no lead on a private project as on any other", async () => {
   api.listAgents.mockResolvedValue([{ id: "a1", name: "Build Agent", archived_at: null }]);
   const update = vi.fn();
