@@ -395,12 +395,59 @@ func TestCreateComment_NoAgentRouteSkipsSquadAndHumanHandoffs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			leaderTask := dbfx.Task(t, f.leaderID, testutil.Cols{
+				"runtime_id": f.leaderRuntime, "issue_id": f.issueID, "status": "completed",
+			})
+			dbfx.Exec(t, "UPDATE agent_task_queue SET delegated_from_task_id = $1 WHERE id = $2", leaderTask, f.memberATask)
 			got := postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": tc.content})
 			if got.NoAgentRoute || len(got.TriggerOutcomes) != 0 {
 				t.Fatalf("unexpected routing diagnostic %+v", got)
 			}
 			if n := f.queuedTasks(t, f.leaderID); n != tc.wantLeader {
 				t.Fatalf("leader runs = %d, want %d", n, tc.wantLeader)
+			}
+		})
+	}
+}
+
+func TestCreateComment_NoAgentRouteRequiresAnotherAgent(t *testing.T) {
+	for _, tc := range []string{"member mention", "self wakeup", "unrelated issue", "failure recovery"} {
+		t.Run(tc, func(t *testing.T) {
+			worker := dbfx.Agent(t, "Review worker", testRuntimeID)
+			issue := dbfx.Issue(t, "Review request")
+			cols := testutil.Cols{
+				"runtime_id": testRuntimeID, "issue_id": issue, "status": "running",
+				"originator_user_id": testUserID, "accountable_user_id": testUserID,
+			}
+			body := map[string]any{"content": "Review complete."}
+			switch tc {
+			case "member mention":
+				parent := dbfx.Comment(t, issue, agentMention("Reviewer", worker)+" review this")
+				cols["trigger_comment_id"] = parent
+				body["parent_id"] = parent
+			case "self wakeup":
+				cols["trigger_evidence_kind"] = "issue_wakeup"
+				cols["delegated_from_task_id"] = dbfx.Task(t, worker, testutil.Cols{
+					"runtime_id": testRuntimeID, "issue_id": issue, "status": "completed",
+				})
+			case "failure recovery":
+				failed := dbfx.Agent(t, "Failed worker", testRuntimeID)
+				cols["trigger_evidence_kind"] = "delegated_failure"
+				cols["delegated_from_task_id"] = dbfx.Task(t, failed, testutil.Cols{
+					"runtime_id": testRuntimeID, "issue_id": issue, "status": "failed",
+				})
+			case "unrelated issue":
+				other := dbfx.Agent(t, "Review coordinator", testRuntimeID)
+				cols["delegated_from_task_id"] = dbfx.Task(t, other, testutil.Cols{
+					"runtime_id": testRuntimeID, "issue_id": issue, "status": "completed",
+				})
+				issue = dbfx.Issue(t, "Another issue")
+			}
+			task := dbfx.Task(t, worker, cols)
+			dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", issue)
+			got := postAgentComment(t, issue, worker, task, body)
+			if got.NoAgentRoute || len(got.TriggerOutcomes) != 0 {
+				t.Fatalf("unexpected handoff diagnostic for %s: %+v", tc, got)
 			}
 		})
 	}

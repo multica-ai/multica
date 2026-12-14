@@ -1042,9 +1042,9 @@ func writeMentions(b *strings.Builder, docsEnabled bool, kind taskKind) {
 	// discussion runs get this section too, and there the people already
 	// notified are the discussion's earlier writers (NotifyDocComment). The
 	// issue brief separately covers requests for a concrete next action.
-	b.WriteString("A mention pulls someone into work they are not doing yet. Escalate to a human owner, hand another agent a concrete next step, or loop someone in because the user asked. For updates alone, followers already see your comment and completion notifications are platform-owned. Crediting a decision is prose about them, not work for them, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent starts a paid run whose only possible reply is another courtesy. Silence ends conversations.\n\n")
+	b.WriteString("A mention pulls someone into work they are not doing yet. Escalate to a human owner, hand another agent a concrete next step, or loop someone in because the user asked. For updates alone, followers already see your comment and completion notifications are platform-owned. Crediting a decision or citing someone's earlier point is prose about them, not work for them. The link form dispatches whoever it names, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent starts a paid run whose only possible reply is another courtesy. Silence ends conversations.\n\n")
 	if kind == kindIssue {
-		b.WriteString("Before posting, ask who needs to act next. A notification or thread reply alone does not restart the delegating agent. If another agent must act, use the mention link for that agent and name the next step unless a squad rule or wakeup already covers it. Check the dispatch result. A saved comment can leave a handoff stalled. If the result itself finishes the work, stop there.\n\n")
+		b.WriteString("Before posting, ask who needs to act next. A notification or thread reply alone does not restart the delegating agent. If another agent must act, use the mention link for that agent and name the next step unless a squad rule or wakeup already covers it. Check the dispatch result for intended handoffs. Saving a comment alone does not guarantee delivery. If the result itself finishes the work, stop there.\n\n")
 	}
 }
 

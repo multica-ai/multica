@@ -5489,7 +5489,9 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			// The reference fact (MUL-6528): @-as-attribution ("per @X's
 			// decision") read as a way to write a name and dispatched the
 			// agent being credited.
+			"citing someone's earlier point",
 			"prose about them, not work for them",
+			"link form dispatches whoever it names",
 			"so a reference stays plain text",
 			// The courtesy-loop fact (the incident class behind #1581/#6453).
 			"whose only possible reply is another courtesy",
@@ -5499,7 +5501,7 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			"thread reply alone does not restart the delegating agent",
 			"squad rule or wakeup",
 			"use the mention link",
-			"Check the dispatch result",
+			"Check the dispatch result for intended handoffs",
 			"result itself finishes the work",
 			"Silence ends conversations",
 		} {

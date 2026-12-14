@@ -162,13 +162,18 @@ Report a blocked handoff and its `reason_code`. The CLI prints
 `Mention not triggered` on stderr for blocked mentions. A squad leader
 may still have received the fallback.
 
-A malformed link can leave the target out of the list entirely. When
-`issue comment add` returns `no_agent_route: true`, the CLI also reports
-on stderr that the comment triggered no agent. An absent field proves
-nothing. Leave a finished report alone. If you missed an intended handoff,
-check for an existing wakeup first. If no rule covers the step, correct the mention
+A malformed link can leave the target out of the list entirely. For work
+delegated by another agent, `issue comment add` can return
+`no_agent_route: true` on the worker's issue. The CLI also reports on
+stderr that no mention or squad rule triggered an agent. An absent field
+proves nothing. Leave a finished report alone.
+
+Only investigate a missed handoff if someone still needs to act. Check
+whether a wakeup already covers the step. If needed, correct the mention
 on your saved comment with `issue comment update` (see `--help` for the
-revision check). Editing the body triggers routing again.
+revision check). Editing the body triggers routing again. Updates omit
+`no_agent_route`. Use `--output json` and check the corrected target in
+`trigger_outcomes`.
 
 - **A name where a UUID belongs.** `mention://member/Alice` is dead. The id
   group accepts only hex+dashes or `all`; the non-hex letters in a typical name
