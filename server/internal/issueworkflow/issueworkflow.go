@@ -561,6 +561,13 @@ func ValidateHandoff(s Step, def Definition) error {
 			return invalid("%q is not another status of this workflow", ref)
 		}
 	}
+	// A reference to a status the workflow does not list would send the
+	// agent somewhere it cannot go; the editor marks it for the author to fix.
+	for _, ref := range StepRefs(s.Instructions) {
+		if !def.Has(ref) {
+			return invalid("the instructions of %q reference %q, which is not a status of this workflow", s.StatusKey, ref)
+		}
+	}
 	return nil
 }
 
@@ -921,7 +928,7 @@ func Brief(in BriefInput) string {
 		case next != "":
 			fmt.Fprintf(&b, "Step done      → multica issue status %s %s%s\n", in.IssueIdentifier, next, handsOffTo(next))
 		case !terminal && step.RouteByInstructions && step.RoutesWork():
-			fmt.Fprintf(&b, "Step done      → multica issue status %s <status>, the one your step instructions name for the outcome\n", in.IssueIdentifier)
+			fmt.Fprintf(&b, "Step done      → multica issue status %s <status>. %s\n", in.IssueIdentifier, routeByInstructionsRule)
 		}
 	}
 	if step.BackStatusKey != "" {

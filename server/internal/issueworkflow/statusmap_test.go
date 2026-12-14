@@ -232,7 +232,7 @@ func TestStatusMapLeavesRoutingToTheInstructions(t *testing.T) {
 		"> Send blocking issues back to `in_progress`.\n> UI changes go to `qa` (QA); the rest to `done`.\n",
 		"- `in_review` — Delivered; awaiting review.   ← current\n" +
 			"    Hands off to Sentinel.\n" +
-			"    Routes: where the step instructions send the work; the statuses they name are suggestions, so pick any status on this map that fits where the issue stands.\n",
+			"    Routes: Follow the step instructions for this outcome. If they don't cover it, choose the listed status that best fits the issue. Referenced statuses are suggestions.\n",
 		"- `in_progress`\n    Hands off to Sentinel. Their step: Build it.\n    Routes: by its step instructions.\n",
 	} {
 		if !strings.Contains(brief, want) {
@@ -251,7 +251,7 @@ func TestStepCommandsLeaveRoutingToTheInstructions(t *testing.T) {
 	in := routedByInstructions()
 	in.StatusKey = "in_review"
 	brief := stepCommandsBrief(in)
-	want := "Step done      → multica issue status MUL-7 <status>, the one your step instructions name for the outcome\n"
+	want := "Step done      → multica issue status MUL-7 <status>. Follow the step instructions for this outcome. If they don't cover it, choose the listed status that best fits the issue. Referenced statuses are suggestions.\n"
 	if !strings.Contains(brief, want) {
 		t.Fatalf("brief is missing %q:\n%s", want, brief)
 	}
@@ -279,5 +279,61 @@ func TestNormalizeHandoffKeepsRoutingOnlyForAgents(t *testing.T) {
 	got, err := DecodeSteps(raw)
 	if err != nil || !got[0].RouteByInstructions || got[1].RouteByInstructions {
 		t.Fatalf("DecodeSteps(%s) = %+v, %v", raw, got, err)
+	}
+}
+
+// Only the handler who moves the issue on is told how to pick its next
+// status; an observer, a run whose step was moved, and a terminal status all
+// leave the status alone (MUL-11131).
+func TestStatusMapGivesTheRoutingRuleOnlyToWhoeverMovesTheIssue(t *testing.T) {
+	for name, edit := range map[string]func(*BriefInput){
+		"observer":   func(in *BriefInput) { in.Observer = true },
+		"step moved": func(in *BriefInput) { in.BoundStep = "in_progress" },
+		"terminal": func(in *BriefInput) {
+			in.EffectiveStatus = func(key string) string {
+				if key == "in_review" {
+					return "cancelled"
+				}
+				return key
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := routedByInstructions()
+			in.StatusKey = "in_review"
+			edit(&in)
+			brief := Brief(in)
+			if strings.Contains(brief, routeByInstructionsRule) {
+				t.Fatalf("brief tells a reader who must not move the issue how to route it:\n%s", brief)
+			}
+			if !strings.Contains(brief, "    Routes: by its step instructions.\n") {
+				t.Fatalf("brief is missing the step's routing:\n%s", brief)
+			}
+		})
+	}
+}
+
+func TestBriefMarksAReferenceTheWorkflowDropped(t *testing.T) {
+	in := routedByInstructions()
+	in.StatusKey = "in_review"
+	for i, s := range in.Workflow.Steps {
+		if s.StatusKey == "in_review" {
+			in.Workflow.Steps[i].Instructions = "UI changes go to {{status:design}}."
+		}
+	}
+	if brief := Brief(in); !strings.Contains(brief, "> UI changes go to `design` (not in this workflow, unavailable).\n") {
+		t.Fatalf("brief does not mark the dropped status:\n%s", brief)
+	}
+}
+
+func TestValidateHandoffRejectsAReferenceOutsideTheWorkflow(t *testing.T) {
+	def := routedByInstructions().Workflow
+	step := Step{StatusKey: "in_review", Handler: Handler{Type: HandlerAgent, ID: testAgentID}, Instructions: "Go to {{status:design}}."}
+	if err := ValidateHandoff(step, def); err == nil || !strings.Contains(err.Error(), `"design"`) {
+		t.Fatalf("ValidateHandoff = %v, want the dropped reference named", err)
+	}
+	step.Instructions = "Go to {{status:qa}}."
+	if err := ValidateHandoff(step, def); err != nil {
+		t.Fatalf("ValidateHandoff = %v, want a listed reference accepted", err)
 	}
 }

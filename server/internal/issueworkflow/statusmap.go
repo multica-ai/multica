@@ -109,11 +109,24 @@ func writeStatusMapEntry(b *strings.Builder, in BriefInput, s Step) {
 	switch {
 	case len(routes) > 0:
 		fmt.Fprintf(b, "    Routes: %s.\n", strings.Join(routes, ", "))
-	case s.RouteByInstructions && s.RoutesWork() && s.StatusKey == in.StatusKey:
-		b.WriteString("    Routes: where the step instructions send the work; the statuses they name are suggestions, so pick any status on this map that fits where the issue stands.\n")
+	case s.RouteByInstructions && s.RoutesWork() && s.StatusKey == in.StatusKey && in.movesIssue():
+		fmt.Fprintf(b, "    Routes: %s\n", routeByInstructionsRule)
 	case s.RouteByInstructions && s.RoutesWork():
 		b.WriteString("    Routes: by its step instructions.\n")
 	}
+}
+
+// routeByInstructionsRule is how the handler of a step that routes by its
+// instructions picks the next status. Instructions may name no status at all,
+// so it never asks them to (MUL-11131).
+const routeByInstructionsRule = "Follow the step instructions for this outcome. If they don't cover it, choose the listed status that best fits the issue. Referenced statuses are suggestions."
+
+// movesIssue reports whether the brief's reader is the one who moves the
+// issue on from its step: not an observer, not a run whose step someone else
+// moved, and not at a terminal status, which all leave the status alone.
+func (in BriefInput) movesIssue() bool {
+	stepMoved := in.BoundStep != "" && in.BoundStep != in.StatusKey
+	return !stepMoved && !in.Observer && !in.atTerminal()
 }
 
 // routedNext is where finished work at s goes: its author's choice, or for a
