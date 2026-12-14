@@ -570,8 +570,8 @@ export function childIssuesOptions(wsId: string, id: string) {
     // the parent is opened again, with no later event guaranteed to heal it.
     refetchOnMount: "always",
     // Pinned rather than inherited: readers take `isStale` to mean a realtime
-    // event marked the list outdated (see onIssueCreated), which holds only
-    // while nothing goes stale by age.
+    // event marked the list outdated (see outdated-child-lists.ts), which
+    // holds only while nothing goes stale by age.
     staleTime: Infinity,
   });
 }

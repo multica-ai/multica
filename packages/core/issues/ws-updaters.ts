@@ -24,6 +24,7 @@ import {
 import { cleanupDeletedIssueCaches } from "./delete-cache";
 import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
+import { markChildListOutdated } from "./outdated-child-lists";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
 import type {
   CommentIssueTouch,
@@ -498,27 +499,6 @@ export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, pr
         PROJECT_DETAIL_ISSUE_QUERIES.has(queryKey[4]),
     },
   ]);
-}
-
-/**
- * A sub-issue created elsewhere leaves its parent's loaded children list
- * behind until the coalesced refresh. Mark the list invalidated without
- * refetching it, so its readers can tell meanwhile that the count no longer
- * holds: the unsubscribe controls keep offering the sub-tree instead of
- * reading an empty list as "nothing below this issue", and stop quoting a
- * count that is already short (MUL-5714).
- *
- * A request already in flight began before this event, may miss the
- * sub-issue, and clears the mark when it lands, so mark the list again once
- * it has. The coalesced refresh answers both.
- */
-function markChildListOutdated(qc: QueryClient, childrenKey: QueryKey) {
-  const outdate = () => qc.invalidateQueries({ queryKey: childrenKey, refetchType: "none" });
-  void outdate();
-  if (qc.getQueryState(childrenKey)?.fetchStatus === "fetching") {
-    // cancelRefetch: false joins the request in flight instead of starting one.
-    void qc.refetchQueries({ queryKey: childrenKey }, { cancelRefetch: false }).then(outdate);
-  }
 }
 
 export function onIssueCreated(

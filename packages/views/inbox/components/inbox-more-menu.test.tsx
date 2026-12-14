@@ -4,7 +4,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
-import { onIssueCreated } from "@multica/core/issues/ws-updaters";
+import { issueKeys } from "@multica/core/issues/queries";
+import { onIssueCreated, onIssueUpdated } from "@multica/core/issues/ws-updaters";
 import { createQueryClient } from "@multica/core/query-client";
 import type { Agent, Issue, IssueSubscriber } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -116,6 +117,28 @@ describe("InboxMoreMenu", () => {
     expect(onConfirm).toHaveBeenCalledWith("subtree");
   });
 
+  it("keeps asking for the scope when the new sub-issue is edited before the refresh (#12686)", async () => {
+    const children: Partial<Issue>[] = [];
+    const { onConfirm, qc } = setup({ children });
+    await directItem();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(async () => {
+      const child = { id: "c1", workspace_id: "ws-1", parent_issue_id: ISSUE_ID, status: "todo" } as Issue;
+      children.push(child);
+      qc.setQueryData(issueKeys.detail("ws-1", child.id), child);
+      onIssueCreated(qc, "ws-1", child);
+      // The agent renames it at once. The update rewrites the parent's
+      // children list, which must not settle it as empty.
+      onIssueUpdated(qc, "ws-1", { id: child.id, title: "renamed", revision: 2 });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    fireEvent.keyDown(document.body, { key: "E", code: "KeyE", shiftKey: true });
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText("This issue and its sub-issues"));
+    expect(onConfirm).toHaveBeenCalledWith("subtree");
+  });
+
   it("stops quoting the sub-issue count while another client's sub-issue waits for the refresh (#12686)", async () => {
     const children: Partial<Issue>[] = [{ id: "c1" }];
     const { qc } = setup({ children });
@@ -131,6 +154,10 @@ describe("InboxMoreMenu", () => {
       const child = { id: "c2", workspace_id: "ws-1", parent_issue_id: ISSUE_ID, status: "todo" } as Issue;
       children.push(child);
       onIssueCreated(qc, "ws-1", child);
+      // An edit to the listed sub-issue patches the list in place; the count
+      // is still short until the refresh lands.
+      qc.setQueryData(issueKeys.detail("ws-1", "c1"), { id: "c1", parent_issue_id: ISSUE_ID } as Issue);
+      onIssueUpdated(qc, "ws-1", { id: "c1", title: "renamed", revision: 2 });
     });
     await screen.findByText("This issue and its sub-issues");
     expect(screen.queryByText("This issue and its 1 sub-issue")).toBeNull();
