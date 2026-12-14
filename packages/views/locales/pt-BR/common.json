@@ -6,6 +6,7 @@
     "incomplete": "As configurações de conexão estão incompletas. Peça ao seu administrador para configurar as URLs públicas deste servidor."
   },
   "avatar_upload": {
+    "workspace_images": "Avatares do espaço de trabalho",
     "change": "Alterar avatar",
     "remove": "Remover",
     "select_image": "Escolha um arquivo de imagem.",
