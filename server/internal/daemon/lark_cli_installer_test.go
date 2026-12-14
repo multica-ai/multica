@@ -165,6 +165,109 @@ func TestLarkCLIInstaller_FallbackMirrorAndSingleflight(t *testing.T) {
 	}
 }
 
+func TestLarkCLIInstaller_SlowWaiterReplayEndsWithTerminalStatus(t *testing.T) {
+	archiveBytes, archiveSHA := buildTestTarGz(t, map[string][]byte{
+		"lark-cli": []byte("#!/bin/sh\necho lark-cli 1.0.101\n"),
+	})
+
+	downloadStarted := make(chan struct{})
+	allowFinishDownload := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(downloadStarted)
+		<-allowFinishDownload
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(archiveBytes)
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	ins := &larkCLIInstaller{
+		goos:   "linux",
+		goarch: "amd64",
+		manifest: larkCLIManifest{
+			Version:       "1.0.101",
+			MinVersion:    "1.0.46",
+			NPMMirrorBase: srv.URL,
+			Artifacts: map[string]larkCLIManifestArtifact{
+				"linux/amd64": {
+					Archive: "lark-cli-1.0.101-linux-amd64.tar.gz",
+					SHA256:  archiveSHA,
+				},
+			},
+		},
+		cacheDir:    func() (string, error) { return cacheDir, nil },
+		httpClient:  srv.Client(),
+		probeBinary: func(context.Context, string) (string, error) { return "v1.0.101", nil },
+		lookPath:    func(string) (string, error) { return "", errors.New("not found") },
+		getenv:      func(string) string { return "" },
+		now:         time.Now,
+	}
+
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := ins.Ensure(context.Background(), nil, nil)
+		leaderDone <- err
+	}()
+
+	<-downloadStarted
+
+	// Waiter joins mid-download. Its first callback (replaying "downloading")
+	// deliberately blocks until after the leader has already finished and
+	// emitted "ready". Using an unsynchronized lastKey mirrors
+	// ensureLarkCLIAndReport so `go test -race` catches any concurrent invoke.
+	waiterFirstStarted := make(chan struct{})
+	releaseWaiterFirst := make(chan struct{})
+	var waiterSeq []string
+	var lastKey string
+	firstCall := true
+
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, err := ins.Ensure(context.Background(), func(st protocol.CLIToolStatus) {
+			key := st.Status + "|" + st.Step + "|" + st.Version + "|" + st.Error
+			if key == lastKey {
+				return
+			}
+			lastKey = key
+			if firstCall {
+				firstCall = false
+				close(waiterFirstStarted)
+				<-releaseWaiterFirst
+			}
+			waiterSeq = append(waiterSeq, st.Status)
+		}, nil)
+		waiterDone <- err
+	}()
+
+	<-waiterFirstStarted
+	// Let the leader finish completely while the waiter is still blocked inside
+	// its slow first report. A slow waiter must not block the leader.
+	close(allowFinishDownload)
+	select {
+	case err := <-leaderDone:
+		if err != nil {
+			t.Fatalf("leader failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow waiter blocked leader from finishing")
+	}
+
+	// Now unblock the waiter's slow first report and verify the final status is
+	// strictly "ready" (never overwritten by a late "downloading").
+	close(releaseWaiterFirst)
+	if err := <-waiterDone; err != nil {
+		t.Fatalf("waiter failed: %v", err)
+	}
+	if len(waiterSeq) == 0 || waiterSeq[len(waiterSeq)-1] != protocol.CLIToolStatusReady {
+		t.Fatalf("waiter status sequence = %v, want final status %q", waiterSeq, protocol.CLIToolStatusReady)
+	}
+	for i := 0; i < len(waiterSeq)-1; i++ {
+		if waiterSeq[i] == protocol.CLIToolStatusReady {
+			t.Fatalf("waiter saw status after ready: %v", waiterSeq)
+		}
+	}
+}
+
 func TestLarkCLIInstaller_RejectsChecksumMismatch(t *testing.T) {
 	badBytes, _ := buildTestTarGz(t, map[string][]byte{
 		"lark-cli": []byte("tampered"),

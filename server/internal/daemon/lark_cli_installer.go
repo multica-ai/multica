@@ -138,59 +138,80 @@ type larkCLIInstaller struct {
 }
 
 type larkCLIInflight struct {
-	done chan struct{}
-
 	mu               sync.Mutex
-	waiters          []*larkCLIWaiter
-	lastStatus       *protocol.CLIToolStatus
-	finalStatus      *protocol.CLIToolStatus
+	events           []protocol.CLIToolStatus
+	changed          chan struct{}
+	finished         bool
 	res              larkCLIResolution
 	err              error
 	canceledByLeader bool
 }
 
-type larkCLIWaiter struct {
-	cb func(protocol.CLIToolStatus)
-}
-
-func (c *larkCLIInflight) addWaiter(cb func(protocol.CLIToolStatus)) {
-	if cb == nil {
-		return
-	}
-	c.mu.Lock()
-	var replay *protocol.CLIToolStatus
-	if c.finalStatus != nil {
-		cp := *c.finalStatus
-		replay = &cp
-	} else {
-		c.waiters = append(c.waiters, &larkCLIWaiter{cb: cb})
-		if c.lastStatus != nil {
-			cp := *c.lastStatus
-			replay = &cp
-		}
-	}
-	c.mu.Unlock()
-	if replay != nil {
-		cb(*replay)
-	}
+func newLarkCLIInflight() *larkCLIInflight {
+	return &larkCLIInflight{changed: make(chan struct{})}
 }
 
 func (c *larkCLIInflight) emit(st protocol.CLIToolStatus) {
 	c.mu.Lock()
-	cp := st
-	c.lastStatus = &cp
-	isTerminal := st.Status == protocol.CLIToolStatusReady || st.Status == protocol.CLIToolStatusFailed
-	if isTerminal {
-		term := st
-		c.finalStatus = &term
-	}
-	targets := make([]func(protocol.CLIToolStatus), 0, len(c.waiters))
-	for _, w := range c.waiters {
-		targets = append(targets, w.cb)
+	c.events = append(c.events, st)
+	ch := c.changed
+	c.changed = make(chan struct{})
+	c.mu.Unlock()
+	close(ch)
+}
+
+func (c *larkCLIInflight) finish(res larkCLIResolution, err error, canceledByLeader bool) {
+	c.mu.Lock()
+	c.res = res
+	c.err = err
+	c.canceledByLeader = canceledByLeader
+	c.finished = true
+	ch := c.changed
+	c.mu.Unlock()
+	close(ch)
+}
+
+// wait drains progress updates sequentially on the caller's own goroutine so
+// onProgress is never invoked concurrently, no lock is held during callback
+// I/O, and the final status delivered to every waiter is guaranteed to be the
+// terminal state (ready/failed).
+func (c *larkCLIInflight) wait(ctx context.Context, onProgress func(protocol.CLIToolStatus)) (larkCLIResolution, error, bool) {
+	c.mu.Lock()
+	nextIdx := 0
+	if len(c.events) > 0 {
+		// Start from the latest snapshot so a late waiter never replays an
+		// already-superseded earlier step.
+		nextIdx = len(c.events) - 1
 	}
 	c.mu.Unlock()
-	for _, cb := range targets {
-		cb(st)
+
+	for {
+		c.mu.Lock()
+		if nextIdx < len(c.events) {
+			// Always coalesce to the newest emitted status so a slow reporter
+			// jumps straight to the latest progress or terminal state instead
+			// of reporting stale intermediate states out of order.
+			st := c.events[len(c.events)-1]
+			nextIdx = len(c.events)
+			c.mu.Unlock()
+			if onProgress != nil {
+				onProgress(st)
+			}
+			continue
+		}
+		if c.finished {
+			res, err, canceled := c.res, c.err, c.canceledByLeader
+			c.mu.Unlock()
+			return res, err, canceled
+		}
+		ch := c.changed
+		c.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return larkCLIResolution{}, ctx.Err(), false
+		}
 	}
 }
 
@@ -420,35 +441,30 @@ func (ins *larkCLIInstaller) Ensure(
 		if ins.inflight != nil {
 			call := ins.inflight
 			ins.mu.Unlock()
-			call.addWaiter(onProgress)
-			select {
-			case <-call.done:
-				if call.canceledByLeader && ctx.Err() == nil {
-					continue
-				}
-				return call.res, call.err
-			case <-ctx.Done():
-				return larkCLIResolution{}, ctx.Err()
+			res, err, canceledByLeader := call.wait(ctx, onProgress)
+			if canceledByLeader && ctx.Err() == nil {
+				continue
 			}
+			return res, err
 		}
-		call := &larkCLIInflight{done: make(chan struct{})}
-		call.addWaiter(onProgress)
+		call := newLarkCLIInflight()
 		ins.inflight = call
 		ins.mu.Unlock()
 
-		res, err := ins.downloadAndInstall(ctx, call.emit, logger)
-		call.res = res
-		call.err = err
-		if err != nil && ctx.Err() != nil {
-			call.canceledByLeader = true
+		leaderProgress := func(st protocol.CLIToolStatus) {
+			call.emit(st)
+			if onProgress != nil {
+				onProgress(st)
+			}
 		}
+		res, err := ins.downloadAndInstall(ctx, leaderProgress, logger)
 
 		ins.mu.Lock()
 		if ins.inflight == call {
 			ins.inflight = nil
 		}
 		ins.mu.Unlock()
-		close(call.done)
+		call.finish(res, err, err != nil && ctx.Err() != nil)
 		return res, err
 	}
 }
