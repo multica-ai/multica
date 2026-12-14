@@ -1707,7 +1707,7 @@
       "action_delete": "Delete workspace",
       "empty_title": "No local workspaces",
       "empty_desc": "Local task directories created on this device will appear here.",
-      "offline_notice": "Start the local daemon to clean up storage.",
+      "offline_notice": "Inicie o daemon local para limpar o armazenamento.",
       "loading": "Checking local storage...",
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Inicie o daemon local para verificar o armazenamento.",
