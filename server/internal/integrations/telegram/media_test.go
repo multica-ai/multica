@@ -710,6 +710,31 @@ func TestSendMediaPostsMultipart(t *testing.T) {
 	}
 }
 
+// Telegram drops the backslash of an escape it does not know, so a space
+// written as \u3000 reaches the recipient as "u3000" in the middle of the name.
+func TestSendMediaKeepsTheFilename(t *testing.T) {
+	var got multipartRecord
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = recordMultipart(t, r)
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":8,"chat":{"id":42,"type":"private"}}}`))
+	}))
+	defer srv.Close()
+	for _, name := range []string{
+		"report.pdf",
+		"報告書\u3000最終版.pdf",               // ideographic space
+		"Screenshot 3.04.05\u202fPM.png", // what macOS puts before AM and PM
+		"👩\u200d💻 notes.md",              // joined emoji
+		`the "final" one.pdf`,
+	} {
+		_, err := newBotAPI(srv.URL, "123:secret", srv.Client()).SendMedia(context.Background(), sendMediaParams{
+			ChatID: 42, Field: "document", Filename: name, ContentType: "application/pdf", Data: []byte("pdf"),
+		})
+		if err != nil || got.part != "document" || got.filename != name {
+			t.Errorf("part = %q, filename = %q, want %q (err %v)", got.part, got.filename, name, err)
+		}
+	}
+}
+
 // ---- attachment hop ----
 
 // attachmentOnlyQueries answers the one query the hop runs; everything else on
