@@ -63,9 +63,13 @@ Multica 會實時請求 Telegram 驗證 Bot，檢查是否存在與長輪詢衝�
 
 直接開啟 Bot 傳送文字，不需要 @。
 
+想指明是哪則訊息，直接回覆它。被回覆的訊息會隨你的文字一起傳給 AI 代理，即使它在 `/new` 或 `/clear` 之前。
+
 ### 群聊與 forum topic
 
 把 Bot 加入群後，@ 它，或直接回復它發過的訊息。被接受的訊息會保留在持續的 Multica 對話中：普通群聊各自延續一段對話，forum 的每個 topic 分別隔離。
+
+回覆 Bot 時，被回覆的訊息同樣會隨你的文字一起傳給 AI 代理，與私聊一致。
 
 <Accordions type="multiple">
 <Accordion title="沒有發給 Bot 的群訊息" id="unaddressed-group-messages">
@@ -94,8 +98,8 @@ Multica 會實時請求 Telegram 驗證 Bot，檢查是否存在與長輪詢衝�
 ### 命令
 
 - `/help` 查看可用命令，不觸發 AI 代理執行，也不改變當前 Chat。
-- `/new` 建立一個新的空 Multica Chat，並把該 Telegram 對話的後續訊息路由到新 Chat；`/new <訊息>` 會把訊息作為新 Chat 的第一輪。回覆其他成員並明確 @ Bot 時，被選中的引用內容仍會附在第一輪中。
-- `/clear` 保留當前 Multica Chat，把新的 AI 代理可見上下文應用到下一條非空訊息；`/clear <訊息>` 會把訊息作為上下文邊界後的第一輪，明確選擇的回覆引用仍會保留。
+- `/new` 建立一個新的空 Multica Chat，並把該 Telegram 對話的後續訊息路由到新 Chat；`/new <訊息>` 會把訊息作為新 Chat 的第一輪。作為發給 Bot 的回覆傳送時，被回覆的訊息會附在第一輪中，只發 `/new` 也會以那則訊息啟動 AI 代理；唯一例外是在群裡直接回覆 Bot 的文字訊息（沒有劃選其中的片段）時只發 `/new`，這時只建立空 Chat，不啟動 AI 代理。
+- `/clear` 保留當前 Multica Chat，把新的 AI 代理可見上下文應用到下一條非空訊息；`/clear <訊息>` 會把訊息作為上下文邊界後的第一輪，與 `/new` 相同，作為發給 Bot 的回覆傳送時會附上被回覆的訊息，只發 `/clear` 也會以它開始下一輪；在群裡直接回覆 Bot 的文字訊息（沒有劃選片段）時只發 `/clear` 除外。
 - `/issue <標題>` 建立 Multica 任務，後續行作為可選描述；不帶標題時返回用法提示。
 - 群聊支援 `/issue@your_bot` 這種 Telegram 命令字尾。
 - 轉發訊息中的命令不會執行，訊息會作為標明為轉發的上下文交給 AI 代理。
