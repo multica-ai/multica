@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.http.ResponseEntity;
@@ -36,6 +37,10 @@ class WorkspaceReads {
     }
 
     ResponseEntity<?> list(ReadContext ctx) {
+        return list(ctx, UnaryOperator.identity());
+    }
+
+    ResponseEntity<?> list(ReadContext ctx, UnaryOperator<String> avatar) {
         if (ctx.userId() == null) {
             return ResponseEntity.status(401).body(Map.of("error", "user not authenticated"));
         }
@@ -47,7 +52,7 @@ class WorkspaceReads {
                     """)
                     .param("userId", ctx.userId())
                     .param("workspaceId", ctx.workspaceId())
-                    .query((rs, row) -> workspace(rs, false, ReadContext.timestamp(rs.getTimestamp("pinned_at"))))
+                    .query((rs, row) -> workspace(rs, false, ReadContext.timestamp(rs.getTimestamp("pinned_at")), avatar))
                     .list();
             return ResponseEntity.ok(rows);
         } catch (DataAccessException e) {
@@ -56,6 +61,10 @@ class WorkspaceReads {
     }
 
     ResponseEntity<?> get(ReadContext ctx) {
+        return get(ctx, UnaryOperator.identity());
+    }
+
+    ResponseEntity<?> get(ReadContext ctx, UnaryOperator<String> avatar) {
         if (ctx.role() == null || !KNOWN_ROLES.contains(ctx.role())) {
             return notFound();
         }
@@ -63,7 +72,7 @@ class WorkspaceReads {
             var result = jdbc.sql(MEMBER_WORKSPACES + " AND w.id = :workspaceId")
                     .param("userId", ctx.userId())
                     .param("workspaceId", ctx.workspaceId())
-                    .query((rs, row) -> workspace(rs, "guest".equals(ctx.role()), null))
+                    .query((rs, row) -> workspace(rs, "guest".equals(ctx.role()), null, avatar))
                     .single();
             return ResponseEntity.ok(result);
         } catch (DataAccessException e) {
@@ -76,7 +85,8 @@ class WorkspaceReads {
         return ResponseEntity.status(404).body(Map.of("error", "workspace not found"));
     }
 
-    private Workspace workspace(ResultSet rs, boolean cappedAtGuest, String pinnedAt) throws SQLException {
+    private Workspace workspace(ResultSet rs, boolean cappedAtGuest, String pinnedAt,
+                                UnaryOperator<String> avatar) throws SQLException {
         // Respect both the upstream role cap and a membership downgrade since authorization.
         boolean guest = cappedAtGuest || "guest".equals(rs.getString("role"));
         JsonNode settings = parse(rs.getString("settings"), json.createObjectNode());
@@ -89,11 +99,10 @@ class WorkspaceReads {
             }
             settings = visible;
         }
-        // The authenticated Go handler resolves storage-backed avatar URLs before responding.
         return new Workspace(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("slug"),
                 rs.getString("description"), guest ? null : rs.getString("context"), settings,
                 guest ? json.createArrayNode() : parse(rs.getString("repos"), json.createArrayNode()),
-                rs.getString("issue_prefix"), rs.getString("avatar_url"),
+                rs.getString("issue_prefix"), avatar.apply(rs.getString("avatar_url")),
                 ReadContext.timestamp(rs.getTimestamp("created_at")),
                 ReadContext.timestamp(rs.getTimestamp("updated_at")), pinnedAt);
     }

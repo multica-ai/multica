@@ -1,5 +1,6 @@
 package ai.multica.server.config;
 
+import ai.multica.server.auth.NoSessionRequired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 
 @RestController
+@NoSessionRequired
 class PublicConfigController {
     private final Map<String, Object> response;
 

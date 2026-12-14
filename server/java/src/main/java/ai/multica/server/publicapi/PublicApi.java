@@ -3,17 +3,11 @@ package ai.multica.server.publicapi;
 import static ai.multica.server.publicapi.PublicRateLimiter.Route.CONTACT_SALES;
 import static ai.multica.server.publicapi.PublicRateLimiter.Route.STAR_READ;
 import static ai.multica.server.publicapi.PublicRateLimiter.Route.STAR_SPIN;
+import static ai.multica.server.RequestJson.read;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.cfg.CoercionAction;
-import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.type.LogicalType;
+import ai.multica.server.auth.NoSessionRequired;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -27,21 +21,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@NoSessionRequired
 class PublicApi {
     private static final Logger log = LoggerFactory.getLogger(PublicApi.class);
     private static final Pattern EDGE_SPACE = Pattern.compile("(?U)^\\s+|\\s+$");
-    // Decode only the first JSON value, matching the Go request handlers. In particular
-    // Jackson's default conversion of quoted integers and booleans is not allowed here.
-    private static final JsonMapper INPUT = JsonMapper.builder()
-            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-            .enable(MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES)
-            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
-            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT, DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-            .withCoercionConfig(LogicalType.Textual, config -> config
-                    .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
-                    .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
-                    .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
-            .build();
 
     private final PublicQueries queries;
     private final PublicRateLimiter limiter;
@@ -141,11 +124,6 @@ class PublicApi {
             log.warn("Contact sales submission failed ({})", e.getClass().getSimpleName());
             return error(500, "failed to submit inquiry");
         }
-    }
-
-    private static <T> T read(HttpServletRequest request, int limit, Class<T> type) throws IOException {
-        byte[] bytes = request.getInputStream().readNBytes(limit);
-        return INPUT.readValue(new String(bytes, StandardCharsets.UTF_8), type);
     }
 
     private static ResponseEntity<?> tooManyRequests(PublicRateLimiter.Route route) {

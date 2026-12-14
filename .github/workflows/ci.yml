@@ -593,7 +593,9 @@ jobs:
         env:
           MULTICA_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
           MULTICA_TEST_REDIS_URL: redis://localhost:6379/2
-        run: mvn -B -ntp -f server/java/pom.xml clean verify
+        run: |
+          mvn -B -ntp -f server/java/pom.xml clean verify
+          mvn -B -ntp -f server/java/pom.xml -Pee clean verify
 
       - name: Compare Go and Java handlers behind the API router
         env:
@@ -601,6 +603,7 @@ jobs:
           MULTICA_JAVA_PREFERENCE_WRITES: "true"
         run: |
           export MULTICA_JAVA_SECRET="$(openssl rand -hex 32)"
+          export JWT_SECRET="$(openssl rand -hex 32)"
           PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT

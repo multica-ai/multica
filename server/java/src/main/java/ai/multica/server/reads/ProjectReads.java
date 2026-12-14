@@ -133,7 +133,7 @@ class ProjectReads {
                 .param("hidden", new SqlArrayValue("uuid", hidden.toArray()));
     }
 
-    private static Row mapRow(ResultSet rs, int index) throws SQLException {
+    static Row mapRow(ResultSet rs, int index) throws SQLException {
         Timestamp created = rs.getTimestamp("created_at");
         Timestamp updated = rs.getTimestamp("updated_at");
         var fields = new Fields(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
@@ -154,7 +154,7 @@ class ProjectReads {
         return date == null ? null : date.toString();
     }
 
-    private List<Project> summarize(UUID workspace, List<Row> rows) {
+    List<Project> summarize(UUID workspace, List<Row> rows) {
         var result = new ArrayList<Project>(rows.size());
         if (!rows.isEmpty()) {
             UUID[] ids = rows.stream().map(r -> r.fields().id()).toArray(UUID[]::new);

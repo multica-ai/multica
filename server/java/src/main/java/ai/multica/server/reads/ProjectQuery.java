@@ -117,7 +117,7 @@ record ProjectQuery(boolean includeArchived, boolean archivedOnly, String search
     }
 
     // Go's %q quotes the value inside the error string before the response is encoded as JSON.
-    private static String quote(String value) {
+    static String quote(String value) {
         StringBuilder result = new StringBuilder("\"");
         value.codePoints().forEach(cp -> {
             switch (cp) {
@@ -145,7 +145,7 @@ record ProjectQuery(boolean includeArchived, boolean archivedOnly, String search
     }
 
     // Go lowercases each rune independently, including Greek sigma.
-    private static String lower(String value) {
+    static String lower(String value) {
         var result = new StringBuilder(value.length());
         value.codePoints().map(Character::toLowerCase).forEach(result::appendCodePoint);
         return result.toString();

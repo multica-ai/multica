@@ -1,6 +1,6 @@
 # Multica Java backend
 
-This is an incremental port of the open-source HTTP server to Java 21 and Spring Boot 3.3.13.
+This is an incremental port of the HTTP server to Java 21 and Spring Boot 3.3.13.
 The default server, its background jobs, the CLI, the daemon and the migration command still run in Go.
 Run the Java process on the same host, from the same checkout and with the same database, time zone and public configuration.
 Keep its port private. The public configuration advertises capabilities of the combined deployment.
@@ -18,13 +18,19 @@ export MULTICA_TEST_REDIS_URL=redis://127.0.0.1:6379/2
 mvn -B -ntp -f server/java/pom.xml clean verify
 ```
 
+For project folders, build the separate extension with `mvn -B -ntp -f server/java/pom.xml -Pee clean verify`.
+The extension jar is `server/bin/java-ee/multica-server.jar` and includes the [extension license](../ee/LICENSE).
+The default build in `server/bin/java` excludes this code and its queries.
+
 Without the two `MULTICA_TEST_*` variables, Maven skips the corresponding integration suites.
-The database tests use rollback transactions. The Redis test uses a unique counter and removes it.
+Database tests use rollback transactions or committed, isolated fixtures with explicit cleanup for multi-connection tests.
+Redis tests remove their own keys. SMTP and OAuth tests use local fixtures.
 The router comparison below creates fixtures in the test database. Never run it against a live deployment.
 
 ```sh
 (
   set -eu
+  export JWT_SECRET="$(openssl rand -hex 32)"
   export MULTICA_JAVA_SECRET="$(openssl rand -hex 32)"
   export MULTICA_TEST_JAVA_PORT=8081
   export MULTICA_JAVA_PREFERENCE_WRITES=true
@@ -59,6 +65,37 @@ Match `FRONTEND_ORIGIN`, `CORS_ALLOWED_ORIGINS`, `MULTICA_PUBLIC_URL`, `MULTICA_
 cookie settings, trusted proxies and feature flags with the Go server.
 Use JVM properties `-Dmultica.commit=...` and `-Dmultica.version=...` for build metadata.
 
+## Direct authentication and workspace APIs
+
+To compare direct requests, configure the same `JWT_SECRET`, `AUTH_TOKEN_TTL`, `COOKIE_DOMAIN`,
+`MULTICA_VERIFICATION_CODE_SECRET` and access and signup policies on both processes.
+Without a signing key, the direct login and authenticated endpoints return 503.
+For cookie writes echo a CSRF cookie in `X-CSRF-Token`. Bearer sessions and personal access tokens
+can use the routes below. Supply `X-Workspace-ID` on workspace requests without a workspace ID in the path.
+The delegated routes listed in the next section can also be called directly with these credentials.
+
+| Area | Additional direct routes |
+| --- | --- |
+| Login | POST `/auth/send-code`, `/auth/verify-code`, `/auth/google`, `/api/auth/refresh`, `/api/cli-token` |
+| Profile | GET and PATCH `/api/me`, onboarding, cloud waitlist, release notes and star prompt actions |
+| Personal access tokens | GET and POST `/api/tokens`, POST `/api/tokens/current/renew`, DELETE `/api/tokens/{id}` |
+| Inbox | List, count, summary, archive pages and facets, snoozed items, individual and bulk updates under `/api/inbox` |
+| Preferences and pins | `/api/issue-view-preferences`, auto-archive prompt, `/api/pins`, `/api/chat/pinned-agents`, workspace pin |
+| Organization | Label and issue view mutations, invitation decline and revocation, share link rotation and revocation |
+| Projects | Search, owner overview of private projects, activity, subscriptions, project resources and optional project folders |
+| Usage | Daily, agent and squad aggregates under `/api/dashboard/usage` for self-hosted instances |
+
+Verification messages use `SMTP_HOST` and the associated SMTP settings, or `RESEND_API_KEY`.
+With no mail provider, code requests return 503 unless a six-digit `MULTICA_DEV_VERIFICATION_CODE` is explicitly set
+in a local, development or test environment. Codes are never printed. A verification row must still be active.
+Google login uses `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI`.
+
+Keep production clients on Go during comparison. The direct listener has no live document flush,
+CloudFront cookie delivery or WebSocket fanout. Spring events stay local. Cloud seat release uses the existing
+Go worker. Machine credentials and other background services still require Go.
+Direct inbox summaries for workspace-bound personal tokens are restricted to their bound workspace.
+Dashboard usage is disabled on the Java listener when `MULTICA_CLOUD_URL` is set.
+
 ## Delegating authenticated requests
 
 Start both services with the same random 32-byte hex `MULTICA_JAVA_SECRET` from a secret store.
@@ -76,7 +113,7 @@ Never expose this endpoint through a reverse proxy. Client cookies and authoriza
 | GET | `/docs`, `/docs/{id}`, `/issue-statuses`, `/issue-workflows`, `/issue-workflows/{id}` |
 | GET, PUT, PATCH | `/notification-preferences` |
 
-Preference writes require `MULTICA_JAVA_PREFERENCE_WRITES=true` on **both** processes.
+Delegated preference writes require `MULTICA_JAVA_PREFERENCE_WRITES=true` on **both** processes.
 They use a unique signed nonce with an in-memory replay check on the local Java process.
 An unavailable backend returns 502. After an uncertain write, read back the stored preferences before retrying.
 Go can serve oversized reads, requests requiring a live document flush, and reads where project visibility changed.

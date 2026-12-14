@@ -1,5 +1,6 @@
 package ai.multica.server.reads;
 
+import ai.multica.server.auth.NoSessionRequired;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Receives only the scope established by the Go router. End-user credentials stay with that router. */
 @RestController
+@NoSessionRequired
 class DispatchController {
     private static final int MAX_REQUEST_BYTES = 4 * 1024 * 1024;
     private static final Set<String> ROLES = Set.of("owner", "admin", "member", "guest");

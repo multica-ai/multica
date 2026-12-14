@@ -85,10 +85,7 @@ class InvitationReads {
             return error(404, "invitation not found");
         }
         try {
-            // Go applies simple Unicode lowercase one code point at a time, including U+0130.
-            int[] email = userEmail(ctx.userId()).codePoints().map(Character::toLowerCase).toArray();
-            if (!new String(email, 0, email.length).equals(invitation.inviteeEmail())
-                    && !ctx.userId().equals(invitation.inviteeUserId())) {
+            if (!belongsTo(ctx.userId(), invitation.inviteeEmail(), invitation.inviteeUserId())) {
                 return error(403, "invitation does not belong to you");
             }
             return ResponseEntity.ok(invitation);
@@ -114,17 +111,26 @@ class InvitationReads {
                             AND m.user_id = ? AND m.role IN ('owner', 'admin')
                       )
                     ORDER BY l.created_at DESC
-                    """).params(ctx.workspaceId(), ctx.userId()).query((rs, row) -> new ShareLink(
-                            rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
-                            rs.getString("code"), rs.getObject("created_by", UUID.class), rs.getString("role"),
-                            ReadContext.timestamp(rs.getTimestamp("expires_at")), rs.getObject("max_uses", Integer.class),
-                            rs.getInt("use_count"), rs.getBoolean("is_active"),
-                            ReadContext.timestamp(rs.getTimestamp("created_at")),
-                            rs.getString("creator_name"), rs.getString("creator_email"))).list();
+                    """).params(ctx.workspaceId(), ctx.userId()).query((rs, row) ->
+                    mapShareLink(rs, rs.getString("creator_name"), rs.getString("creator_email"))).list();
             return ResponseEntity.ok(links);
         } catch (DataAccessException e) {
             return error(500, "failed to list share links");
         }
+    }
+
+    static ShareLink mapShareLink(ResultSet rs, String creatorName, String creatorEmail) throws SQLException {
+        return new ShareLink(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
+                rs.getString("code"), rs.getObject("created_by", UUID.class), rs.getString("role"),
+                ReadContext.timestamp(rs.getTimestamp("expires_at")), rs.getObject("max_uses", Integer.class),
+                rs.getInt("use_count"), rs.getBoolean("is_active"),
+                ReadContext.timestamp(rs.getTimestamp("created_at")), creatorName, creatorEmail);
+    }
+
+    boolean belongsTo(UUID userId, String inviteeEmail, UUID inviteeUserId) {
+        // Go applies simple Unicode lowercase one code point at a time, including U+0130.
+        int[] email = userEmail(userId).codePoints().map(Character::toLowerCase).toArray();
+        return new String(email, 0, email.length).equals(inviteeEmail) || userId.equals(inviteeUserId);
     }
 
     private String userEmail(UUID userId) {

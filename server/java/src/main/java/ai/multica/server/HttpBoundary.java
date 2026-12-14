@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Stream;
-import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.http.server.PathContainer;
@@ -37,9 +37,9 @@ class HttpBoundary extends OncePerRequestFilter {
             + "X-Active-Runs-Truncated, X-Agent-Tasks-Next-Cursor, X-Dashboard-History-Limit-Days";
     private final List<String> origins;
     private final String pluginHost;
-    private final RequestMappingHandlerMapping routes;
+    private final ObjectProvider<RequestMappingHandlerMapping> routes;
 
-    HttpBoundary(Environment env, @Lazy RequestMappingHandlerMapping routes) {
+    HttpBoundary(Environment env, ObjectProvider<RequestMappingHandlerMapping> routes) {
         this.routes = routes;
         String frontend = env.getProperty("FRONTEND_ORIGIN", "");
         String configured = env.getProperty("CORS_ALLOWED_ORIGINS", "");
@@ -97,7 +97,7 @@ class HttpBoundary extends OncePerRequestFilter {
     private boolean explicitMethod(HttpServletRequest request, HttpServletResponse response) {
         var path = PathContainer.parsePath(request.getRequestURI());
         var allowed = EnumSet.noneOf(RequestMethod.class);
-        for (var route : routes.getHandlerMethods().keySet()) {
+        for (var route : routes.getObject().getHandlerMethods().keySet()) {
             var patterns = route.getPathPatternsCondition();
             if (patterns != null && patterns.getPatterns().stream().anyMatch(pattern -> pattern.matches(path))) {
                 allowed.addAll(route.getMethodsCondition().getMethods());

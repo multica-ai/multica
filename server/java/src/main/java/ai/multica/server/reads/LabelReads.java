@@ -98,7 +98,7 @@ class LabelReads {
         }
     }
 
-    private static Label mapLabel(ResultSet rs, int row) throws SQLException {
+    static Label mapLabel(ResultSet rs, int row) throws SQLException {
         return new Label(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
                 rs.getString("resource_type"), rs.getString("name"), rs.getString("description"),
                 rs.getString("color"), rs.getLong("usage_count"),

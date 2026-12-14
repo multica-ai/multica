@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 class NotificationPreferences {
+    private enum Action { PUT, PATCH, RESOLVE_PROMPT }
     private static final Set<String> TOGGLES = Set.of(
             "assignments", "status_changes", "comments", "squad_handoffs", "chat_replies", "mentions",
             "reactions", "updates", "agent_activity", "new_issues", "system_notifications",
@@ -63,14 +64,18 @@ class NotificationPreferences {
     }
 
     ResponseEntity<?> put(ReadContext ctx, byte[] body) {
-        return update(ctx, body, false);
+        return update(ctx, body, Action.PUT);
     }
 
     ResponseEntity<?> patch(ReadContext ctx, byte[] body) {
-        return update(ctx, body, true);
+        return update(ctx, body, Action.PATCH);
     }
 
-    private ResponseEntity<?> update(ReadContext ctx, byte[] body, boolean patch) {
+    ResponseEntity<?> resolvePrompt(ReadContext ctx, byte[] body) {
+        return update(ctx, body, Action.RESOLVE_PROMPT);
+    }
+
+    private ResponseEntity<?> update(ReadContext ctx, byte[] body, Action action) {
         Map<String, String> preferences;
         try {
             preferences = decode(body);
@@ -99,12 +104,29 @@ class NotificationPreferences {
             }
         }
         // Legacy PUT clients leave enabled groups out. PATCH clients only send what changed.
-        if (!patch) {
+        if (action == Action.PUT) {
             MUTED_BY_DEFAULT.forEach(group -> preferences.putIfAbsent(group, "all"));
+        }
+        if (action == Action.RESOLVE_PROMPT) {
+            for (String group : preferences.keySet()) {
+                if (!group.startsWith("auto_archive_")) {
+                    return error(400, "invalid preference group: " + group);
+                }
+            }
         }
         try {
             String data = json.writeValueAsString(preferences);
-            return response(ctx, jdbc.queryForObject(UPSERT, String.class, data, ctx.workspaceId(), ctx.userId(), patch));
+            if (action == Action.RESOLVE_PROMPT) {
+                // One answer applies to all of this user's pending workspaces.
+                jdbc.update("""
+                        UPDATE notification_preference
+                        SET preferences = (preferences - 'auto_archive_prompt') || ?::jsonb, updated_at = now()
+                        WHERE user_id = ? AND preferences ->> 'auto_archive_prompt' IS NOT NULL
+                        """, data, ctx.userId());
+                return get(ctx);
+            }
+            return response(ctx, jdbc.queryForObject(UPSERT, String.class, data, ctx.workspaceId(), ctx.userId(),
+                    action == Action.PATCH));
         } catch (IOException e) {
             return error(500, "failed to marshal preferences");
         } catch (EmptyResultDataAccessException e) {

@@ -15,18 +15,20 @@ import org.springframework.stereotype.Service;
 
 @Service
 class IssueStatusReads {
-    private static final List<String> CATEGORIES = List.of(
+    static final List<String> CATEGORIES = List.of(
             "backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled");
+    private static final String ORDER = """
+            ORDER BY CASE s.category WHEN 'unstarted' THEN 0 WHEN 'started' THEN 1
+                        WHEN 'done' THEN 2 WHEN 'closed' THEN 3 ELSE 4 END,
+                     s.position, s.is_system DESC, array_position(?, s.key) NULLS LAST, s.key
+            """;
     private static final String LIST = """
             SELECT s.id, s.workspace_id, s.key, s.name, s.description, s.category, s.color, s.icon,
                    s.is_system, s.position, s.archived_at, s.created_at, s.updated_at
             FROM member m LEFT JOIN issue_status s ON s.workspace_id = m.workspace_id
               AND (? OR s.archived_at IS NULL)
             WHERE m.workspace_id = ? AND m.user_id = ?
-            ORDER BY CASE s.category WHEN 'unstarted' THEN 0 WHEN 'started' THEN 1
-                        WHEN 'done' THEN 2 WHEN 'closed' THEN 3 ELSE 4 END,
-                     s.position, s.is_system DESC, array_position(?, s.key) NULLS LAST, s.key
-            """;
+            """ + ORDER;
     private final JdbcTemplate jdbc;
 
     IssueStatusReads(JdbcTemplate jdbc) {
@@ -38,6 +40,12 @@ class IssueStatusReads {
             String createdAt, String updatedAt) {}
 
     record Page(List<String> categories, List<Status> statuses, int total) {}
+
+    List<String> activeKeys(UUID workspaceId) {
+        return jdbc.queryForList("""
+                SELECT s.key FROM issue_status s WHERE s.workspace_id = ? AND s.archived_at IS NULL
+                """ + ORDER, String.class, workspaceId, new SqlArrayValue("text", CATEGORIES.toArray()));
+    }
 
     ResponseEntity<?> list(ReadContext ctx, String includeArchived) {
         try {

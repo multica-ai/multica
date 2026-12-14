@@ -62,6 +62,22 @@
                     <include>*.up.sql</include>
                 </includes>
             </resource>
+            <resource>
+                <directory>../pkg/db/queries</directory>
+                <targetPath>queries</targetPath>
+                <includes>
+                    <include>inbox.sql</include>
+                    <include>inbox_archive.sql</include>
+                    <include>task_usage.sql</include>
+                    <include>project_subscriber.sql</include>
+                    <include>project_resource.sql</include>
+                    <include>project.sql</include>
+                    <include>project_owner_recovery.sql</include>
+                    <include>share_link.sql</include>
+                    <include>invitation.sql</include>
+                    <include>seat_capacity.sql</include>
+                </includes>
+            </resource>
         </resources>
         <plugins>
             <plugin>
@@ -70,4 +86,49 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>ee</id>
+            <build>
+                <directory>${project.basedir}/../bin/java-ee</directory>
+                <resources>
+                    <resource>
+                        <directory>../ee/projectfolder</directory>
+                        <targetPath>queries/projectfolder</targetPath>
+                        <includes><include>queries.sql</include></includes>
+                    </resource>
+                    <resource>
+                        <directory>../ee</directory>
+                        <targetPath>META-INF/ee</targetPath>
+                        <includes><include>LICENSE</include></includes>
+                    </resource>
+                </resources>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <version>3.4.0</version>
+                        <executions>
+                            <execution>
+                                <id>ee-sources</id>
+                                <phase>generate-sources</phase>
+                                <goals><goal>add-source</goal></goals>
+                                <configuration>
+                                    <sources><source>../ee/projectfolder/java/src/main/java</source></sources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>ee-test-sources</id>
+                                <phase>generate-test-sources</phase>
+                                <goals><goal>add-test-source</goal></goals>
+                                <configuration>
+                                    <sources><source>../ee/projectfolder/java/src/test/java</source></sources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

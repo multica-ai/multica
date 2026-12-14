@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -54,6 +55,10 @@ class MemberReads {
     record ProjectMembers(UUID managerId, List<ProjectMember> members, int total) {}
 
     ResponseEntity<?> list(ReadContext ctx) {
+        return list(ctx, UnaryOperator.identity());
+    }
+
+    ResponseEntity<?> list(ReadContext ctx, UnaryOperator<String> avatar) {
         var hidden = new HashSet<>(ctx.hiddenProjectIds());
         if (!hidden.isEmpty()) {
             // projectaccess.Unresolved is visible only when every project is visible.
@@ -68,7 +73,7 @@ class MemberReads {
                         return new Member(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
                                 rs.getObject("user_id", UUID.class), rs.getString("role"),
                                 ReadContext.timestamp(rs.getTimestamp("created_at")), rs.getString("name"),
-                                rs.getString("email"), rs.getString("avatar_url"),
+                                rs.getString("email"), avatar.apply(rs.getString("avatar_url")),
                                 projects == null ? List.of() : InvitationReads.visibleProjects(projects, hidden));
                     }).list();
             return ResponseEntity.ok(members);

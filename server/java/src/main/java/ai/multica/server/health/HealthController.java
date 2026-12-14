@@ -1,5 +1,6 @@
 package ai.multica.server.health;
 
+import ai.multica.server.auth.NoSessionRequired;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@NoSessionRequired
 class HealthController {
     private final ReadinessProbe probe;
     private final Liveness liveness;

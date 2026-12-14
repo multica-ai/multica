@@ -167,7 +167,7 @@ class IssueWorkflowReads {
         return groups;
     }
 
-    private List<Step> decode(String data) throws JsonProcessingException {
+    List<Step> decode(String data) throws JsonProcessingException {
         Step[] decoded = steps.readValue(data);
         Arrays.setAll(decoded, i -> decoded[i] == null ? new Step("", null, "", null, null) : decoded[i]);
         return Arrays.asList(decoded);

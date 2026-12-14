@@ -109,7 +109,7 @@ class IssueViewReads {
                 || (!UNRESOLVED.equals(view.scopeId()) && !hidden.contains(view.scopeId()));
     }
 
-    private static View mapView(ResultSet rs, int row) throws SQLException {
+    static View mapView(ResultSet rs, int row) throws SQLException {
         return new View(rs.getObject("id", UUID.class), rs.getObject("workspace_id", UUID.class),
                 rs.getObject("owner_id", UUID.class), rs.getString("name"), rs.getString("scope_type"),
                 rs.getObject("scope_id", UUID.class), rs.getString("scope_variant"), rs.getString("visibility"),
