@@ -11,6 +11,7 @@ import {
 
 const draft = (): AgentDraft => ({
   qoderAgentId: "agent_qca",
+  qoderEnvironmentId: "env_qca",
   name: "Release manager",
   description: "Ships carefully",
   instructions: "# Role\nShip.",

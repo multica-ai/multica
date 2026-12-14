@@ -8,6 +8,23 @@ import { QoderAgentTab } from "./qoder-agent-tab";
 vi.mock("../qoder-agent-select", () => ({
   QoderAgentSelect: ({ value }: { value: string }) => <span>{value}</span>,
 }));
+vi.mock("../qoder-environment-select", () => ({
+  QoderEnvironmentSelect: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+  }) => (
+    <button
+      type="button"
+      aria-label="Environment"
+      onClick={() => onChange(value === "env_b" ? "" : "env_b")}
+    >
+      {value || "default"}
+    </button>
+  ),
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 afterEach(cleanup);
@@ -58,6 +75,33 @@ it("removes the default repository when the URL is cleared", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save association" }));
   await waitFor(() =>
     expect(onSave).toHaveBeenCalledWith({
+      runtime_config: { qoder_agent_id: "agent_a" },
+    }),
+  );
+});
+
+it("saves and clears a Qoder environment override", async () => {
+  const onSave = mount({ qoder_agent_id: "agent_a", keep: true });
+  fireEvent.click(screen.getByRole("button", { name: "Environment" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save association" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({
+      runtime_config: {
+        keep: true,
+        qoder_agent_id: "agent_a",
+        qoder_environment_id: "env_b",
+      },
+    }),
+  );
+  cleanup();
+  const clear = mount({
+    qoder_agent_id: "agent_a",
+    qoder_environment_id: "env_b",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Environment" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save association" }));
+  await waitFor(() =>
+    expect(clear).toHaveBeenCalledWith({
       runtime_config: { qoder_agent_id: "agent_a" },
     }),
   );

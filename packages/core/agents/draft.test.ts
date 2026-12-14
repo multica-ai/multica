@@ -17,6 +17,7 @@ import {
 
 const draft = (): AgentDraft => ({
   qoderAgentId: "",
+  qoderEnvironmentId: "",
   name: "Old name",
   description: "Old description",
   instructions: "Old instructions",
@@ -363,6 +364,31 @@ it("persists a per-agent QCA binding and clears it on runtime change", () => {
   const current = { ...draft(), qoderAgentId: "agent_qca" };
   expect(buildCreateAgentRequest({ draft: current, runtimeId: current.runtimeId }).runtime_config).toEqual({ qoder_agent_id: "agent_qca" });
   expect(applyDraftRuntimeChange(current, "another-runtime").qoderAgentId).toBe("");
+});
+
+it("persists an optional Qoder environment override and clears it on runtime change", () => {
+  const current = {
+    ...draft(),
+    qoderAgentId: "agent_qca",
+    qoderEnvironmentId: "env_qca",
+  };
+  expect(
+    buildCreateAgentRequest({
+      draft: current,
+      runtimeId: "rt-qoder",
+      runtimeProvider: "qoder_cloud",
+    }).runtime_config,
+  ).toEqual({ qoder_agent_id: "agent_qca", qoder_environment_id: "env_qca" });
+  const changed = applyDraftRuntimeChange(current, "another-runtime");
+  expect(changed.qoderAgentId).toBe("");
+  expect(changed.qoderEnvironmentId).toBe("");
+  expect(
+    buildCreateAgentRequest({
+      draft: current,
+      runtimeId: "runtime-1",
+      runtimeProvider: "codex",
+    }),
+  ).not.toHaveProperty("runtime_config");
 });
 
 it("drops settings a Qoder runtime cannot run from a draft started elsewhere", () => {

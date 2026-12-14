@@ -95,3 +95,29 @@ export function parseQoderCatalog(data: unknown): QoderCatalogItem[] {
     { endpoint: "qoder/catalog" },
   ).items;
 }
+
+const environmentSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    archived_at: z.string().nullable().optional().catch(null),
+    type: z.enum(["cloud", "self_hosted"]).optional().catch(undefined),
+  })
+  .transform((v) => ({
+    id: v.id,
+    name: v.name,
+    archivedAt: v.archived_at ?? null,
+    type: v.type ?? "cloud",
+  }));
+const environmentCatalogSchema = z.object({
+  items: z.array(environmentSchema),
+});
+export type QoderEnvironmentItem = z.output<typeof environmentSchema>;
+export function parseQoderEnvironments(data: unknown): QoderEnvironmentItem[] {
+  return parseWithFallback(
+    data,
+    environmentCatalogSchema,
+    { items: [] },
+    { endpoint: "qoder/environments" },
+  ).items;
+}

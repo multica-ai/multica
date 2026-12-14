@@ -16,7 +16,10 @@ import {
   useWorkspaceActivityMap,
 } from "@multica/core/agents";
 import { useFeatureEnabled } from "@multica/core/config";
-import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
+import {
+  COMPOSIO_MCP_APPS_FLAG,
+  QODER_AGENT_ENVIRONMENT_FLAG,
+} from "@multica/core/feature-flags";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { providerDisplayName } from "@multica/core/runtimes";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -25,6 +28,7 @@ import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useLocale, useT } from "../../i18n";
 import { AgentAppsProperty } from "./agent-apps-property";
 import { AgentPresenceIndicator } from "./agent-presence-indicator";
+import { QoderEnvironmentSummary } from "./qoder-environment-select";
 import { CHIP_CLASS } from "./inspector/chip";
 import { ModelPicker } from "./inspector/model-picker";
 import { RuntimePicker } from "./inspector/runtime-picker";
@@ -86,6 +90,10 @@ export function AgentPropertiesPanel({
   } = useExecutionControls({ agent, runtime, runtimes, currentUserId, update });
 
   const appsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !qoderRuntime;
+  const qoderEnvironmentEnabled = useFeatureEnabled(
+    QODER_AGENT_ENVIRONMENT_FLAG,
+    false,
+  );
   const { byAgent: activityMap } = useWorkspaceActivityMap(wsId);
   const week = summarizeActivityWindow(activityMap.get(agent.id), 7);
 
@@ -151,13 +159,22 @@ export function AgentPropertiesPanel({
         {/* A Qoder agent's model lives on its agent in Qoder Cloud Agents; the
             bound agent id is what identifies it here. */}
         {qoderRuntime ? (
-          <ObjectProperty label={tr(($) => $.qoder.agent)}>
-            <Value>
-              <span className="truncate font-mono">
-                {qoderAgentId(agent.runtime_config) || "—"}
-              </span>
-            </Value>
-          </ObjectProperty>
+          <>
+            <ObjectProperty label={tr(($) => $.qoder.agent)}>
+              <Value>
+                <span className="truncate font-mono">
+                  {qoderAgentId(agent.runtime_config) || "—"}
+                </span>
+              </Value>
+            </ObjectProperty>
+            {qoderEnvironmentEnabled ? (
+              <ObjectProperty label={tr(($) => $.qoder.environment)}>
+                <Value>
+                  <QoderEnvironmentSummary agent={agent} />
+                </Value>
+              </ObjectProperty>
+            ) : null}
+          </>
         ) : (
           <>
             <ObjectProperty label={t(($) => $.inspector.prop_model)}>

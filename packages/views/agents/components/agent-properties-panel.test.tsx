@@ -2,10 +2,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { AgentActivity } from "@multica/core/agents";
 import { configStore } from "@multica/core/config";
-import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
+import {
+  COMPOSIO_MCP_APPS_FLAG,
+  QODER_AGENT_ENVIRONMENT_FLAG,
+} from "@multica/core/feature-flags";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 
@@ -25,6 +28,8 @@ const appsApi = vi.hoisted(() => ({
   listAgentApps: vi.fn(),
   getAppsOverview: vi.fn(),
   listAppCatalog: vi.fn(),
+  getQoderConnection: vi.fn(),
+  listQoderWorkspaceEnvironments: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -152,6 +157,13 @@ beforeEach(() => {
   activityRef.current = new Map();
   mockInitiateListModels.mockReset();
   configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: false });
+  appsApi.getQoderConnection.mockResolvedValue({
+    environmentId: "env_default",
+  });
+  appsApi.listQoderWorkspaceEnvironments.mockResolvedValue([
+    { id: "env_default", name: "Web", archivedAt: null, type: "cloud" },
+    { id: "env_override", name: "Build", archivedAt: null, type: "cloud" },
+  ]);
 });
 afterEach(cleanup);
 
@@ -224,6 +236,39 @@ describe("AgentPropertiesPanel", () => {
     expect(screen.getByText("Remote agent")).toBeInTheDocument();
     expect(screen.getByText("qa-42")).toBeInTheDocument();
     expect(mockInitiateListModels).not.toHaveBeenCalled();
+  });
+
+  it("shows the effective Qoder environment and its source", async () => {
+    configStore.getState().setFeatureFlags({
+      [COMPOSIO_MCP_APPS_FLAG]: false,
+      [QODER_AGENT_ENVIRONMENT_FLAG]: true,
+    });
+    renderPanel(qoder, {
+      agent: agentOn(qoder, {
+        runtime_config: {
+          qoder_agent_id: "qa-42",
+          qoder_environment_id: "env_override",
+        },
+      }),
+    });
+    await waitFor(() =>
+      expect(screen.getByText("Build")).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Agent override/)).toBeInTheDocument();
+  });
+
+  it("shows the connection default Qoder environment when the agent has no override", async () => {
+    configStore.getState().setFeatureFlags({
+      [COMPOSIO_MCP_APPS_FLAG]: false,
+      [QODER_AGENT_ENVIRONMENT_FLAG]: true,
+    });
+    renderPanel(qoder, {
+      agent: agentOn(qoder, { runtime_config: { qoder_agent_id: "qa-42" } }),
+    });
+    await waitFor(() =>
+      expect(screen.getByText("Web")).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Connection default/)).toBeInTheDocument();
   });
 
   it("opens the access form from the Access value", () => {

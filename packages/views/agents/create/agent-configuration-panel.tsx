@@ -33,6 +33,7 @@ import { ServiceTierSettingField } from "../components/inspector/service-tier-se
 import { ThinkingSettingField } from "../components/inspector/thinking-prop-row";
 import { ModelDropdown } from "../components/model-dropdown";
 import { QoderAgentSelect } from "../components/qoder-agent-select";
+import { QoderEnvironmentSelect } from "../components/qoder-environment-select";
 import { RuntimePicker } from "../components/runtime-picker";
 import { SkillMultiSelect } from "../components/skill-multi-select";
 import { ConversationStartersEditor } from "../components/conversation-starters-editor";
@@ -258,11 +259,18 @@ export function AgentConfigurationPanel({
               )}
             </div>
             {qoderRuntime ? (
-              <QoderAgentSelect
-                value={draft.qoderAgentId}
-                onChange={(value) => set("qoderAgentId", value)}
-                disabled={runtimeLocked}
-              />
+              <div className="space-y-4">
+                <QoderAgentSelect
+                  value={draft.qoderAgentId}
+                  onChange={(value) => set("qoderAgentId", value)}
+                  disabled={runtimeLocked}
+                />
+                <QoderEnvironmentSelect
+                  value={draft.qoderEnvironmentId}
+                  onChange={(value) => set("qoderEnvironmentId", value)}
+                  disabled={runtimeLocked}
+                />
+              </div>
             ) : (
               <ModelDropdown
                 runtimeId={selectedRuntime?.id ?? null}

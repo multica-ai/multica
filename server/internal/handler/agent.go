@@ -1679,6 +1679,9 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, err.Error())
 			return
 		}
+		if h.rejectUnavailableQoderEnvironment(w, r, uuidToString(wsUUID), raw, nil) {
+			return
+		}
 		overrides := qoderOverrides{skills: len(req.SkillIDs), customEnv: len(req.CustomEnv), customArgs: len(req.CustomArgs), mcpConfig: req.McpConfig, model: req.Model, thinkingLevel: req.ThinkingLevel, serviceTier: req.ServiceTier}
 		if err := overrides.validate(); err != nil {
 			writeError(w, 400, err.Error())
@@ -2382,11 +2385,16 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		if provider == "qoder_cloud" {
 			if runtimeChange {
 				raw := existing.RuntimeConfig
+				var previousRaw []byte
 				if req.RuntimeConfig != nil {
 					raw, _ = json.Marshal(req.RuntimeConfig)
+					previousRaw = existing.RuntimeConfig
 				}
 				if err := validateQoderAgentConfig(raw); err != nil {
 					writeError(w, 400, err.Error())
+					return
+				}
+				if h.rejectUnavailableQoderEnvironment(w, r, uuidToString(existing.WorkspaceID), raw, previousRaw) {
 					return
 				}
 			}

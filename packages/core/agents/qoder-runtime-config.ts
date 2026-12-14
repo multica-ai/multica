@@ -4,6 +4,15 @@ export function qoderAgentId(config: unknown): string {
   return typeof config.qoder_agent_id === "string" ? config.qoder_agent_id : "";
 }
 
+/** The Qoder environment override stored on an agent, or "" for the connection default. */
+export function qoderEnvironmentId(config: unknown): string {
+  if (!config || typeof config !== "object" || !("qoder_environment_id" in config))
+    return "";
+  return typeof config.qoder_environment_id === "string"
+    ? config.qoder_environment_id
+    : "";
+}
+
 export type QoderRepository = { url: string; ref: string };
 
 // The repository mounted when the issue's project binds none.

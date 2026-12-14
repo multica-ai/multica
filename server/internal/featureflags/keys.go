@@ -61,6 +61,11 @@ const (
 	// projectWorkflowsCompat keeps workflow UI available in installed desktop
 	// clients that still gate it on this config decision and default to false.
 	projectWorkflowsCompat = "project_workflows_v1"
+	// QoderAgentEnvironment lets a Multica agent bound to Qoder Cloud Agents
+	// choose its own Qoder environment instead of always using the workspace
+	// connection's default. Off by default so the change can be rolled back by
+	// ignoring saved overrides without rewriting agent configuration.
+	QoderAgentEnvironment = "qoder_agent_environment"
 	// docsCompat is no longer a release flag: Docs launched for everyone.
 	// Keep publishing the key as enabled so installed desktop clients, which
 	// gate the Docs space on this config decision and default to false, show
@@ -72,6 +77,7 @@ var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
+	QoderAgentEnvironment,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -84,6 +90,10 @@ func ComposioMCPAppsEnabled(ctx context.Context, flags *featureflag.Service) boo
 
 func PluginsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, PluginsV1, false)
+}
+
+func QoderAgentEnvironmentEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, QoderAgentEnvironment, false)
 }
 
 func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bool {

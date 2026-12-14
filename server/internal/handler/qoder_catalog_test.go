@@ -73,3 +73,58 @@ func TestQoderOverridesRejectedAtSave(t *testing.T) {
 		}
 	}
 }
+
+func TestQoderEnvironmentsKeepArchivedAndTypeAndRedactSecrets(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer private-token" {
+			t.Error("missing credential")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"env_cloud","name":"Web","type":"cloud","config":{"secret":"do-not-expose"},"metadata":{"token":"nope"}},{"id":"env_archived","name":"Old","type":"cloud","archived_at":"2026-01-01"},{"id":"env_self","name":"Worker","type":"self_hosted"}],"has_more":false}`))
+	}))
+	defer server.Close()
+	items, err := fetchQoderEnvironments(context.Background(), server.URL, "private-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || items[0].Type != "cloud" || items[1].ArchivedAt == nil || items[2].Type != "self_hosted" {
+		t.Fatalf("unexpected environments: %+v", items)
+	}
+	raw, _ := json.Marshal(items)
+	for _, secret := range []string{"secret", "config", "metadata", "token"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("provider secret %q leaked: %s", secret, raw)
+		}
+	}
+}
+
+func TestValidateQoderEnvironmentSelection(t *testing.T) {
+	archived := "2026-01-01"
+	items := []qoderEnvironmentItem{
+		{ID: "env_ok", Name: "Web", Type: "cloud"},
+		{ID: "env_old", Name: "Old", Type: "cloud", ArchivedAt: &archived},
+		{ID: "env_self", Name: "Self", Type: "self_hosted"},
+	}
+	if err := validateQoderEnvironmentSelection(items, "env_ok"); err != nil {
+		t.Fatalf("usable environment rejected: %v", err)
+	}
+	for _, id := range []string{"env_old", "env_self", "env_missing"} {
+		if err := validateQoderEnvironmentSelection(items, id); err == nil {
+			t.Errorf("environment %s accepted", id)
+		}
+	}
+}
+
+func TestQoderAgentConfigEnvironmentValidation(t *testing.T) {
+	if err := validateQoderAgentConfig([]byte(`{"qoder_agent_id":"agent_1","qoder_environment_id":"env_2"}`)); err != nil {
+		t.Fatalf("valid environment rejected: %v", err)
+	}
+	for _, raw := range []string{
+		`{"qoder_agent_id":"agent_1","qoder_environment_id":"agent_2"}`,
+		`{"qoder_agent_id":"agent_1","qoder_environment_id":"env_bad/id"}`,
+	} {
+		if err := validateQoderAgentConfig([]byte(raw)); err == nil {
+			t.Errorf("invalid environment accepted: %s", raw)
+		}
+	}
+}
