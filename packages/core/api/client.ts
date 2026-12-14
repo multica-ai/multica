@@ -372,6 +372,7 @@ import {
   AgentBuilderRuntimeSwitchSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
+  AgentAvatarSuggestionSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
   DashboardAgentRunTimeListSchema,
@@ -2494,6 +2495,23 @@ export class ApiClient {
 
   async getAgent(id: string): Promise<Agent> {
     return this.fetch(`/api/agents/${id}`);
+  }
+
+  async suggestAgentAvatar(): Promise<string | null> {
+    const path = "/api/agent-avatars/suggestion";
+    try {
+      const raw = await this.fetch<unknown>(path);
+      return parseWithFallback<{ avatar_url: string } | null>(
+        raw,
+        AgentAvatarSuggestionSchema,
+        null,
+        { endpoint: path },
+      )?.avatar_url ?? null;
+    } catch (err) {
+      // Older servers still assign their own default on create.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
   }
 
   async createAgent(data: CreateAgentRequest): Promise<Agent> {

@@ -633,7 +633,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"`description` is a catalog summary",
 				"`instructions` is the runtime behavior contract",
 				"`conversation_starters`",
-				"`avatar_url` → a random `emoji:<glyph>`",
+				"`avatar_url` → a generated pixel robot PNG",
 				"multica agent create --name <name> --runtime-id <runtime-id>",
 				"`model` is a first-class persisted column",
 				"custom_env",

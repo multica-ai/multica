@@ -3,6 +3,10 @@ SELECT * FROM agent
 WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user'
 ORDER BY created_at ASC;
 
+-- name: ListActiveAgentAvatars :many
+SELECT avatar_url FROM agent
+WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user';
+
 -- name: ListAllAgents :many
 SELECT * FROM agent
 WHERE workspace_id = $1 AND kind = 'user'

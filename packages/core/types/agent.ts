@@ -834,6 +834,7 @@ export type AgentPermissionScope = "private" | "workspace" | "members";
  * over edits the user made after it.
  */
 export interface StoredAgentDraft {
+  default_avatar_url?: string;
   qoder_agent_id?: string;
   name: string;
   description: string;
