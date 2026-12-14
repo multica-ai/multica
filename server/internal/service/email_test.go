@@ -81,6 +81,53 @@ func TestSMTPAuthWithFallback_FallsBackToLoginOnOffice365Style504(t *testing.T) 
 	}
 }
 
+func TestSMTPAuthWithFallback_FallsBackToLoginOnPlainMechanismNotSupported(t *testing.T) {
+	// Ferozo-style 504: PLAIN is refused without the Office 365 "5.7.4
+	// Unrecognized authentication type" wording. LOGIN is still advertised.
+	client := &fakeSMTPAuthClient{
+		authErrs: []error{
+			errors.New("504 \"PLAIN authentication mechanism not supported\""),
+			nil,
+		},
+		authLine: "LOGIN",
+	}
+	fallback, err := smtpAuthWithFallback(client, "smtp.ferozo.example", "user", "pass")
+	if !fallback {
+		t.Fatalf("expected fallback when PLAIN is refused as unsupported and LOGIN is advertised")
+	}
+	if err == nil {
+		t.Fatalf("expected original PLAIN auth error to be returned for reconnect path")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "authentication mechanism not supported") {
+		t.Fatalf("expected original Ferozo-style error, got %v", err)
+	}
+	if len(client.authCalls) != 1 {
+		t.Fatalf("expected 1 auth call before reconnect, got %d", len(client.authCalls))
+	}
+}
+
+func TestPlainAuthSuggestsLoginFallback(t *testing.T) {
+	cases := []struct {
+		name string
+		err  string
+		want bool
+	}{
+		{"office365", "504 5.7.4 Unrecognized authentication type", true},
+		{"ferozo", "504 \"PLAIN authentication mechanism not supported\"", true},
+		{"plain 504 short", "504 PLAIN not allowed", true},
+		{"bad password", "535 5.7.8 Authentication failed", false},
+		{"network", "connection reset by peer", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := plainAuthSuggestsLoginFallback(errors.New(tc.err))
+			if got != tc.want {
+				t.Fatalf("plainAuthSuggestsLoginFallback(%q)=%v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSMTPAuthWithFallback_DoesNotFallbackWithoutLoginSupport(t *testing.T) {
 	wantErr := errors.New("504 5.7.4 Unrecognized authentication type")
 	client := &fakeSMTPAuthClient{

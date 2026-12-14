@@ -107,14 +107,34 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 	}
 }
 
+// plainAuthSuggestsLoginFallback reports whether a failed PLAIN attempt is the
+// kind of rejection that means "try LOGIN next", rather than a bad password or
+// a network failure. Providers phrase the same 504 in several ways: Office 365
+// uses "504 5.7.4 Unrecognized authentication type", while others (for example
+// Ferozo) reply with '504 "PLAIN authentication mechanism not supported"'.
+func plainAuthSuggestsLoginFallback(err error) bool {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "unrecognized authentication type"):
+		return true
+	case strings.Contains(msg, "504 5.7.4"):
+		return true
+	case strings.Contains(msg, "authentication mechanism not supported"):
+		return true
+	case strings.Contains(msg, "504") && strings.Contains(msg, "plain"):
+		return true
+	default:
+		return false
+	}
+}
+
 func smtpAuthWithFallback(c smtpAuthClient, host, username, password string) (bool, error) {
 	plainErr := c.Auth(smtp.PlainAuth("", username, password, host))
 	if plainErr == nil {
 		return false, nil
 	}
 
-	msg := strings.ToLower(plainErr.Error())
-	if !strings.Contains(msg, "unrecognized authentication type") && !strings.Contains(msg, "504 5.7.4") {
+	if !plainAuthSuggestsLoginFallback(plainErr) {
 		return false, plainErr
 	}
 
