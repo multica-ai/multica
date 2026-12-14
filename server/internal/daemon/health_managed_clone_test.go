@@ -151,16 +151,19 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	// Warm cache: the refresh fetch and the checkout of a new file version
 	// authenticate too, in both the linked worktree and the isolated clone
 	// (Codex) checkout modes.
-	commitFile(t, seed, "README.md", "second version\n", "second")
-	mustGit(t, "-C", seed, "push", "-q", servedRepo, "main")
+	// Each mode gets a version of its own, so neither can reuse file contents
+	// the other already fetched into the shared cache.
 	var later []repocache.WorktreeResult
 	for i, mode := range []string{"", repoCheckoutModeIsolated} {
 		taskID := []string{"22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"}[i]
+		version := []string{"second", "third"}[i]
+		commitFile(t, seed, "README.md", version+" version\n", version)
+		mustGit(t, "-C", seed, "push", "-q", servedRepo, "main")
 		res := checkout(taskID, mode)
 		if res.FetchError != "" {
 			t.Fatalf("mode %q: cache refresh fetch failed: %s", mode, res.FetchError)
 		}
-		if got := readFile(res.Path, "README.md"); got != "second version\n" {
+		if got := readFile(res.Path, "README.md"); got != version+" version\n" {
 			t.Fatalf("mode %q: README.md = %q, want the new remote version", mode, got)
 		}
 		later = append(later, res)

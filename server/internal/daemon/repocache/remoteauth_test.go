@@ -91,11 +91,11 @@ func TestRemoteAuth_TokenDoesNotFollowRedirects(t *testing.T) {
 		http.Error(w, "nope", http.StatusNotFound)
 	}))
 	defer other.Close()
-	var origin *httptest.Server
-	origin = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/acme/demo.git/"):
-			http.Redirect(w, r, origin.URL+"/acme/other.git/"+strings.TrimPrefix(r.URL.Path, "/acme/demo.git/")+"?"+r.URL.RawQuery, http.StatusFound)
+			// Same host, another repository.
+			http.Redirect(w, r, "/acme/other.git/"+strings.TrimPrefix(r.URL.Path, "/acme/demo.git/")+"?"+r.URL.RawQuery, http.StatusFound)
 		case strings.HasPrefix(r.URL.Path, "/acme/cross.git/"):
 			http.Redirect(w, r, other.URL+r.URL.Path+"?"+r.URL.RawQuery, http.StatusFound)
 		default:
@@ -112,6 +112,8 @@ func TestRemoteAuth_TokenDoesNotFollowRedirects(t *testing.T) {
 			t.Fatalf("clone of redirecting remote %s unexpectedly succeeded", repo)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(leaked) != 0 {
 		t.Fatalf("token sent to a redirect target: %v", leaked)
 	}
