@@ -212,6 +212,33 @@ func buildCommentReplyInstructionsSlim(provider, issueID, triggerCommentID strin
 		"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
 }
 
+// BuildTopLevelCommentReplyInstructions formats a top-level reply command for
+// runs triggered by an internal platform signal (such as a top-level delegated
+// failure recovery outbox row) whose result must land as a new top-level
+// comment rather than nesting under the hidden signal comment (MUL-10854).
+func BuildTopLevelCommentReplyInstructions(issueID string, squadLeader bool) string {
+	if issueID == "" {
+		return ""
+	}
+	lead := "Post your reply as a new top-level comment — do NOT pass `--parent` from previous turns in this session.\n\n"
+	if squadLeader {
+		lead = "Unless your outcome is `no_action`, post your reply as a new top-level comment — do NOT pass `--parent` from previous turns in this session.\n\n"
+	}
+	post := fmt.Sprintf("multica issue comment add %s --content-file ./reply.md --output table", issueID)
+	if runtimeGOOS == "windows" {
+		return lead +
+			"Write the body file first — never pipe via `--content-stdin` (PowerShell drops non-ASCII; full rules: ## Comment Formatting above). Use the variant for the shell your command tool runs:\n\n" +
+			gatedReplyPost(post) +
+			"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n\n" +
+			"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
+	}
+	return lead +
+		"Write the body file first (rules: ## Comment Formatting above — MUL-2904 / #4182):\n\n" +
+		gatedReplyPost(post) +
+		"Keep the `&&`: as two separate statements a failed post is masked by the cleanup's success, and the body file is deleted.\n\n" +
+		"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
+}
+
 // BuildWakeupReplyInstructions is the delivery step of an issue wakeup run
 // whose rule was created from a comment (#8467 / #8807): the result goes back
 // to that original thread. It used to be a hand-written bash one-liner in

@@ -907,6 +907,49 @@ func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
 	}
 }
 
+func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
+	t.Parallel()
+	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected",
+		CLIBrand: "feishu", CLIAppID: "cli_abc",
+	}})
+	for _, want := range []string{
+		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
+		"\"$LARK_CLI_PATH\" skills list",
+		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
+		"apps_request_connection",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("missing %q in\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "${LARK_CLI_PATH:-lark-cli}") {
+		t.Errorf("must not fall back to unverified PATH lark-cli:\n%s", block)
+	}
+	if strings.Contains(block, "was not detected and could not be downloaded") {
+		t.Errorf("unexpected missing-binary note when binary is present:\n%s", block)
+	}
+	if !strings.Contains(block, "LARK_CLI_PATH") {
+		t.Errorf("expected LARK_CLI_PATH guidance in\n%s", block)
+	}
+
+	missingBlock := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected",
+		CLIBrand: "feishu", CLIAppID: "cli_abc", CLIBinaryMissing: true,
+	}})
+	if !strings.Contains(missingBlock, "multica daemon ensure-lark-cli") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
+		t.Errorf("missing binary guidance absent:\n%s", missingBlock)
+	}
+	if !strings.Contains(missingBlock, "Do NOT invoke an unverified `lark-cli` from `PATH`") {
+		t.Errorf("missing binary guidance must forbid unverified PATH fallback:\n%s", missingBlock)
+	}
+	if strings.Contains(missingBlock, "\"$LARK_CLI_PATH\" skills list") {
+		t.Errorf("missing binary block must not instruct invoking $LARK_CLI_PATH:\n%s", missingBlock)
+	}
+}
+
 func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 	t.Parallel()
 	for _, level := range []string{"write", "confirm_writes"} {
@@ -2696,7 +2739,9 @@ func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 			t.Fatalf("doc brief missing %q:\n%s", want, brief)
 		}
 	}
-	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting"} {
+	// "Read the doc and the whole discussion" lives only in the per-turn
+	// message, whose read steps carry the doc and discussion IDs.
+	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion", "thread reply alone does not restart"} {
 		if strings.Contains(brief, unwanted) {
 			t.Fatalf("doc brief must not contain %q", unwanted)
 		}

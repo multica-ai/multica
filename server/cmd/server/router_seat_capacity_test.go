@@ -7,7 +7,7 @@ import (
 )
 
 func TestSeatCapacityAssemblyUsesCloudURLAlone(t *testing.T) {
-	executor := seatCapacityExecutor("https://cloud.internal")
+	executor := seatCapacityExecutor("https://cloud.internal", "")
 	if executor == nil {
 		t.Fatal("Cloud-connected router assembled a nil capacity executor")
 	}

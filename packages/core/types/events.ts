@@ -5,7 +5,7 @@ import type { InboxItem } from "./inbox";
 import type { Comment, Reaction } from "./comment";
 import type { TimelineEntry } from "./activity";
 import type { Workspace, MemberWithUser, Invitation } from "./workspace";
-import type { Project } from "./project";
+import type { Project, ProjectResource } from "./project";
 import type { Label } from "./label";
 
 // WebSocket event types (matching Go server protocol/events.go)
@@ -79,6 +79,9 @@ export type WSEventType =
   | "project:created"
   | "project:updated"
   | "project:deleted"
+  | "project_resource:created"
+  | "project_resource:updated"
+  | "project_resource:deleted"
   | "squad:created"
   | "squad:updated"
   | "squad:deleted"
@@ -295,17 +298,26 @@ export interface InboxBatchArchivedPayload {
   trigger?: string;
 }
 
-export interface CommentCreatedPayload {
+/**
+ * The issue's `updated_at` / `last_activity_at` after a comment write, sent
+ * beside `issue_revision`. Absent from older servers.
+ */
+export interface CommentIssueTouch {
+  issue_updated_at?: string;
+  issue_last_activity_at?: string;
+}
+
+export interface CommentCreatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentUpdatedPayload {
+export interface CommentUpdatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentDeletedPayload {
+export interface CommentDeletedPayload extends CommentIssueTouch {
   comment_id: string;
   issue_id: string;
   issue_revision?: number;
@@ -431,6 +443,9 @@ export interface TaskRunningPayload {
 
 export interface TaskUsageUpdatedPayload {
   task_id: string;
+  issue_id?: string;
+  chat_session_id?: string;
+  doc_id?: string;
 }
 
 // task:waiting_local_directory fires when the daemon dequeues a task but
@@ -456,6 +471,8 @@ export interface TaskCompletedPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface TaskFailedPayload {
@@ -466,6 +483,8 @@ export interface TaskFailedPayload {
   status: string;
   failure_reason?: string;
   retry_pending?: boolean;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface TaskCancelledPayload {
@@ -474,6 +493,8 @@ export interface TaskCancelledPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface ReactionAddedPayload {
@@ -637,6 +658,21 @@ export interface ProjectDeletedPayload {
   project_id: string;
 }
 
+export interface ProjectResourceCreatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceUpdatedPayload {
+  project_id: string;
+  resource: ProjectResource;
+}
+
+export interface ProjectResourceDeletedPayload {
+  project_id: string;
+  resource_id: string;
+}
+
 export interface InvitationCreatedPayload {
   invitation: Invitation;
   workspace_name?: string;
@@ -751,6 +787,9 @@ export interface WSEventPayloadMap {
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
+  "project_resource:created": ProjectResourceCreatedPayload;
+  "project_resource:updated": ProjectResourceUpdatedPayload;
+  "project_resource:deleted": ProjectResourceDeletedPayload;
   "invitation:created": InvitationCreatedPayload;
   "invitation:accepted": InvitationAcceptedPayload;
   "invitation:declined": InvitationDeclinedPayload;

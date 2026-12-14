@@ -55,6 +55,19 @@ const concurrentRequestLimitWitness = "concurrent request limit"
 
 var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 
+// providerContentFilterRe requires a provider reason/code field rather than a
+// bare token, which could name a source file, a config key, or a different
+// filtering outcome. Codex reports a filtered Responses API stream as
+// "stream disconnected before completion: Incomplete response returned,
+// reason: content_filter" (GH #11978).
+var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
+
+// isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
+// new and old daemons land on the same reason.
+func isProviderContentFilter(lower string) bool {
+	return providerContentFilterRe.MatchString(lower)
+}
+
 // isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
 // old daemons land on the same reason.
 func isUsageLimit403(lower string) bool {
@@ -98,7 +111,7 @@ func explicitContextOverflow(lower string) bool {
 }
 
 // Classify maps a free-form error string from the agent runtime / CLI
-// to one of the 14 agent_error.* sub-reasons. Always returns a valid
+// to an agent_error.* sub-reason. Always returns a valid
 // Reason; falls back to ReasonAgentUnknown when no rule matches and for
 // empty input.
 //
@@ -170,6 +183,12 @@ func classifyAgentErrorText(lower string) Reason {
 	// the bare 403 auth rule, or valid credentials get blamed.
 	case isUsageLimit403(lower):
 		return ReasonAgentProviderQuotaLimit
+
+	// An explicit content-policy verdict is terminal even when the CLI wraps
+	// it in a stream-disconnection or process-exit error, so it must beat
+	// rule 7 (provider_network) and rule 13 (process_failure).
+	case isProviderContentFilter(lower):
+		return ReasonAgentProviderContentFilter
 
 	// 1a. Per-minute token or request quota (TPM / RPM). Rule 1's token +
 	//     limit clause matches this wording too, so the quota guard must come
@@ -329,7 +348,16 @@ func classifyAgentErrorText(lower string) Reason {
 	//    bare text, which used to land in agent_error.unknown (or
 	//    process_failure with the exit wrapper). See isBunFetchTransportFailure.
 	case isPiProviderNetworkError(lower), isCursorProviderNetworkError(lower),
-		isBunFetchTransportFailure(lower),
+		isBunFetchTransportFailure(lower), isAntigravityEligibilityEOF(lower),
+		// The Antigravity adapter's tag for a provider round trip agy gave up
+		// on partway through a turn: a transport cut, or the generic upstream
+		// NOT_FOUND (code 404) after a tool already finished (#12700). agy
+		// marks that 404 as not retryable and its texts match nothing else
+		// here, so these runs stopped as agent_error.unknown. The adapter tags
+		// only those exact provider texts, and the tag is a PREFIX of the
+		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
+		// evidence ahead of it.
+		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -668,6 +696,29 @@ func isBunFetchTransportFailure(lower string) bool {
 	return containsAny(lower, bunFetchTransportWitnesses...)
 }
 
+// agy checks eligibility before starting a turn. Restrict EOF to those
+// requests so a local tool or an incomplete model response cannot trigger a retry.
+var antigravityEligibilityEOFRe = regexp.MustCompile(`^eligibility check failed: (?:` +
+	`post "https://daily-cloudcode-pa\.googleapis\.com/v1internal:(?:loadcodeassist|fetchuserinfo)"|` +
+	`get "https://www\.googleapis\.com/oauth2/v2/userinfo"` +
+	`): (?:unexpected )?eof$`)
+
+func isAntigravityEligibilityEOF(lower string) bool {
+	// The structured result takes precedence. On a process exit the only
+	// provider diagnostic may be in the stderr tail attached by withAgentStderr.
+	msg, stderr, _ := strings.Cut(lower, "; agy stderr: ")
+	if strings.HasPrefix(msg, "agy exited with error: ") {
+		msg = stderr
+	}
+	return antigravityEligibilityEOFRe.MatchString(strings.TrimPrefix(msg, "error: "))
+}
+
+// AntigravityTransientFailurePrefix opens the error the Antigravity adapter
+// reports for a provider failure it judges transient (pkg/agent/antigravity.go).
+// Lowercase because Classify matches on lowercased text; the adapter writes it
+// verbatim.
+const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -705,11 +756,9 @@ var legacyOpencodeStreamEndedReasons = map[string]bool{
 	"agent_error":                     true,
 }
 
-// legacyBunFetchTransportReasons are the buckets a daemon predating
-// isBunFetchTransportFailure lands Bun's EPROTO / ECONNRESET text in: unknown
-// for the bare message, process_failure once the CLI's exit-status wrapper is
-// appended, and the pre-MUL-1949 coarse agent_error.
-var legacyBunFetchTransportReasons = map[string]bool{
+// Older daemons report Bun fetch and agy eligibility transport failures
+// as unknown, process_failure (wrapped exit), or the coarse agent_error.
+var legacyTransportReasons = map[string]bool{
 	string(ReasonAgentProcessFailure): true,
 	string(ReasonAgentUnknown):        true,
 	"agent_error":                     true,
@@ -734,6 +783,17 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	string(ReasonAgentProviderAuthOrAccess): true,
 	string(ReasonAgentUnknown):              true,
 	"agent_error":                           true,
+}
+
+// legacyContentFilterReasons are the buckets an older daemon lands a filtered
+// response in: provider_network from the stream-disconnection wrapper (which is
+// retryable, so the stale label replays the same blocked request),
+// process_failure from the exit-status wrapper, or the catchalls.
+var legacyContentFilterReasons = map[string]bool{
+	string(ReasonAgentProviderNetwork): true,
+	string(ReasonAgentProcessFailure):  true,
+	string(ReasonAgentUnknown):         true,
+	"agent_error":                      true,
 }
 
 // legacyTokenRateLimitReasons are the buckets an older daemon lands a
@@ -773,6 +833,12 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
+	}
+	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
+		return ReasonAgentProviderContentFilter
+	}
+	if legacyContentFilterReasons[reason] && isProviderContentFilter(strings.ToLower(rawError)) {
+		return ReasonAgentProviderContentFilter
 	}
 	// An older daemon whose rule 1 predates the quota guard reports a TPM or RPM
 	// rejection as context_overflow. Relabel it unless the text also names the
@@ -839,12 +905,10 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 			strings.HasPrefix(lowerError, codeartsStreamEndedPrefix)) {
 		return ReasonAgentProviderNetwork
 	}
-	// Same mixed-version gap for Bun's EPROTO / ECONNRESET wording. Classify
-	// must agree, so co-occurring auth, quota or capacity evidence keeps the
-	// more specific reason. A preparation-phase error that happens to carry
-	// the sentence (e.g. in a setup CLI's stderr) stays with the #7913
-	// upgrade below: no agent ever ran, so it is not a provider cut.
-	if legacyBunFetchTransportReasons[reason] && isBunFetchTransportFailure(lowerError) &&
+	// Keep more specific provider errors and environment preparation failures
+	// ahead of transport diagnostics in stderr.
+	if legacyTransportReasons[reason] &&
+		(isBunFetchTransportFailure(lowerError) || isAntigravityEligibilityEOF(lowerError)) &&
 		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork

@@ -79,6 +79,11 @@ describe("site map", () => {
     expect(liveMetadata("/about", metadata)).toBe(metadata);
   });
 
+  it("lists the released legal pages in the trust column", () => {
+    const trust = buildFooterGroups("/docs", nav).find((group) => group.title === nav.trust);
+    expect(trust?.links.map((link) => link.href)).toEqual(["/licensing", "/privacy", "/terms"]);
+  });
+
   it.each(["/docs", "/docs/zh", "/docs/ja"])("links documentation to the %s docs", (docsHref) => {
     const footerDocs = buildFooterGroups(docsHref, nav)
       .flatMap((group) => group.links)

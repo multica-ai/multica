@@ -25,6 +25,7 @@ import {
   useRef,
   useState,
   type ComponentPropsWithoutRef,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -58,6 +59,11 @@ export const RichTableSourceContext = createContext<RichTableSource>({ source: "
 
 /** Marks the frame's own controls, which the editor must leave to the browser. */
 export const RICH_TABLE_CHROME_ATTRIBUTE = "data-rich-table-chrome";
+/**
+ * Dispatched on a table frame, with a cell of its table as `detail`, to move
+ * keyboard focus to that cell's row handle. Cancelled when the frame did.
+ */
+export const RICH_TABLE_FOCUS_ACTIONS_EVENT = "rich-table:focus-actions";
 
 const RESIZE_DRAG_THRESHOLD = 4;
 const MIN_COLUMN_WIDTH = 64;
@@ -294,12 +300,104 @@ export interface RichTableFrameProps {
   model: RichTableModel;
   /** The table's Markdown, read when it is copied. */
   getMarkdown: () => string;
+  /** Editor-only actions for the row of the targeted cell. */
+  rowAction?: (cell: HTMLTableCellElement, options: RichTableActionOptions) => ReactNode;
+  /** Editor-only actions for the column of the targeted cell, on its header. */
+  columnAction?: (cell: HTMLTableCellElement, options: RichTableActionOptions) => ReactNode;
+  /** The cell holding the editor's caret; targeted when no cell is hovered. */
+  caretCell?: HTMLTableCellElement | null;
   /** Receives the `<table>`, for rows rendered outside React. */
   tableRef?: (table: HTMLTableElement | null) => void;
   children?: ReactNode;
 }
 
-export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children }: RichTableFrameProps) {
+export interface RichTableActionOptions {
+  onOpenChange: (open: boolean) => void;
+}
+
+// The frame sizes each handle's slot; the handle fills it.
+const ACTION_HANDLE_SIZE = 24;
+const ACTION_HANDLE_GAP = 4;
+const ACTION_SLOT_ATTRIBUTE = "data-rich-table-action";
+
+interface ActionAnchor {
+  cell: HTMLTableCellElement;
+  row: { left: number; top: number };
+  /** Null while too little of the cell is inside the table's visible width. */
+  column: { left: number; top: number } | null;
+}
+
+/** The left edge of the nearest ancestor that clips overflow, if any. */
+function clippingLeft(element: HTMLElement): number {
+  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (/hidden|clip|auto|scroll/.test(getComputedStyle(node).overflowX)) return node.getBoundingClientRect().left;
+  }
+  return -Infinity;
+}
+
+function measureActionAnchor(
+  root: HTMLElement,
+  wrapper: HTMLElement,
+  table: HTMLTableElement,
+  cell: HTMLTableCellElement,
+): ActionAnchor | null {
+  const row = cell.parentElement;
+  const header = table.rows[0];
+  if (!cell.isConnected || !(row instanceof HTMLTableRowElement) || !header || !table.contains(row)) {
+    return null;
+  }
+  const rootRect = root.getBoundingClientRect();
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  const headerRect = header.getBoundingClientRect();
+  const cellRect = cell.getBoundingClientRect();
+  // The row handle sits left of the table, or just inside its edge where the
+  // table has no room beside it (a comment box clips its padding).
+  const rowLeft = Math.max(
+    wrapperRect.left - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE,
+    clippingLeft(root) + ACTION_HANDLE_GAP / 2,
+  );
+  // The column handle sits on the header above the cell, inside the part of
+  // the cell the scroll box shows and clear of the next column's resize
+  // handle; a merged cell spans all of its columns.
+  const visibleLeft = Math.max(cellRect.left, wrapperRect.left);
+  const visibleRight = Math.min(cellRect.right, wrapperRect.right);
+  const handleRoom = Math.min(cellRect.width, ACTION_HANDLE_SIZE + ACTION_HANDLE_GAP);
+  return {
+    cell,
+    row: { left: rowLeft - rootRect.left, top: rowRect.top - rootRect.top + rowRect.height / 2 },
+    // Hidden while too little of the cell shows: the handle would sit over the
+    // neighbouring column and read as that column's.
+    column:
+      visibleRight - visibleLeft < handleRoom
+        ? null
+        : {
+            left: visibleRight - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE - rootRect.left,
+            top: headerRect.top - rootRect.top + ACTION_HANDLE_GAP,
+          },
+  };
+}
+
+function sameActionAnchor(a: ActionAnchor | null, b: ActionAnchor | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.cell === b.cell &&
+    a.row.left === b.row.left &&
+    a.row.top === b.row.top &&
+    a.column?.left === b.column?.left &&
+    a.column?.top === b.column?.top
+  );
+}
+
+export function RichTableFrame({
+  model,
+  getMarkdown,
+  rowAction,
+  columnAction,
+  caretCell = null,
+  tableRef: onTable,
+  children,
+}: RichTableFrameProps) {
   const { t } = useT("editor");
   const columnCount = model.headerText.length;
   const storageKey = useMemo(() => columnWidthKey(model), [model]);
@@ -308,8 +406,29 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const rowSlotRef = useRef<HTMLDivElement | null>(null);
+  const hasActions = rowAction !== undefined || columnAction !== undefined;
+  const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
+  // While a menu is open, or a handle has focus, its cell stays the target
+  // wherever the pointer or caret goes. Handles only keep focus from the
+  // keyboard: a menu closed with the pointer does not return focus to them.
+  const [menuCell, setMenuCell] = useState<HTMLTableCellElement | null>(null);
+  const [focusCell, setFocusCell] = useState<HTMLTableCellElement | null>(null);
+  // While Tab walks the table's own controls (toolbar, resize handles), the
+  // handles follow them for the cell the caret was last in, so Tab reaches
+  // them too: inside the table, Tab moves between cells.
+  const [chromeCell, setChromeCell] = useState<HTMLTableCellElement | null>(null);
+  const lastCaretCellRef = useRef<HTMLTableCellElement | null>(null);
+  useLayoutEffect(() => {
+    if (caretCell) lastCaretCellRef.current = caretCell;
+  }, [caretCell]);
+  const activeCell = hasActions ? (menuCell ?? focusCell ?? hoverCell ?? caretCell ?? chromeCell) : null;
+  const activeCellRef = useRef(activeCell);
+  // Kept after the target goes, so the handles fade out where they were.
+  const [actionAnchor, setActionAnchor] = useState<ActionAnchor | null>(null);
   const setTable = useCallback(
     (table: HTMLTableElement | null) => {
       tableRef.current = table;
@@ -387,6 +506,43 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
     return () => observer.disconnect();
   }, [syncEdges]);
 
+  // Measured when the target changes, not on every pointer move. Edits,
+  // resizing and horizontal scrolling move the target too.
+  const syncActionAnchor = useCallback(() => {
+    const root = rootRef.current;
+    const wrapper = wrapperRef.current;
+    const table = tableRef.current;
+    const cell = activeCellRef.current;
+    if (!root || !wrapper || !table || !cell) return;
+    const next = measureActionAnchor(root, wrapper, table, cell);
+    setActionAnchor((prev) => (sameActionAnchor(prev, next) ? prev : next));
+    if (!next) {
+      // The cell left the table: nothing holds it as the target any more.
+      setMenuCell((prev) => (prev === cell ? null : prev));
+      setFocusCell((prev) => (prev === cell ? null : prev));
+      setChromeCell((prev) => (prev === cell ? null : prev));
+    }
+  }, []);
+  useLayoutEffect(() => {
+    activeCellRef.current = activeCell;
+    syncActionAnchor();
+  }, [activeCell, syncActionAnchor, model, columnWidths]);
+
+  // The keyboard way in: target the given cell, then focus its row handle.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !hasActions) return;
+    const focusActions = (event: Event) => {
+      const cell = (event as CustomEvent<unknown>).detail;
+      if (!(cell instanceof HTMLTableCellElement) || !tableRef.current?.contains(cell)) return;
+      event.preventDefault();
+      flushSync(() => setFocusCell(cell));
+      rowSlotRef.current?.querySelector<HTMLElement>("button")?.focus();
+    };
+    root.addEventListener(RICH_TABLE_FOCUS_ACTIONS_EVENT, focusActions);
+    return () => root.removeEventListener(RICH_TABLE_FOCUS_ACTIONS_EVENT, focusActions);
+  }, [hasActions]);
+
   const [overflow, setOverflow] = useState({ start: false, end: false });
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -395,6 +551,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
       const start = wrapper.scrollLeft > 0;
       const end = wrapper.scrollLeft + wrapper.clientWidth < wrapper.scrollWidth - 1;
       setOverflow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+      syncActionAnchor();
     };
     sync();
     wrapper.addEventListener("scroll", sync, { passive: true });
@@ -405,7 +562,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
       wrapper.removeEventListener("scroll", sync);
       observer?.disconnect();
     };
-  }, []);
+  }, [syncActionAnchor]);
 
   const resize = useMemo(() => {
     const renderedWidths = (): number[] => {
@@ -510,8 +667,59 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
   const toolbarButton =
     "flex h-6 items-center justify-center gap-1 rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+  const trackHoverCell = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const cell = (event.target as Element).closest<HTMLTableCellElement>("th, td");
+    const next = cell && tableRef.current?.contains(cell) ? cell : null;
+    if (next) setHoverCell((prev) => (prev === next ? prev : next));
+  };
+  const actionOptions: RichTableActionOptions = {
+    onOpenChange: (open) => setMenuCell(open ? activeCellRef.current : null),
+  };
+  const actionsVisible = activeCell !== null && actionAnchor?.cell === activeCell;
+  // Focus on the frame's controls, not on the table's cells or on a portaled
+  // popup (a menu, the expanded dialog) whose React events bubble here.
+  const isChrome = (node: EventTarget | null): node is Node =>
+    node instanceof Node && !!rootRef.current?.contains(node) && !tableRef.current?.contains(node);
+  const trackChromeFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (!isChrome(event.target)) return;
+    const table = tableRef.current;
+    const last = lastCaretCellRef.current;
+    const cell = last && table?.contains(last) ? last : (table?.rows[1]?.cells[0] ?? table?.rows[0]?.cells[0] ?? null);
+    setChromeCell((prev) => prev ?? cell);
+  };
+  const trackChromeBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (isChrome(event.target) && !isChrome(event.relatedTarget)) setChromeCell(null);
+  };
+  const actionSlot = actionAnchor && {
+    ...chrome,
+    [ACTION_SLOT_ATTRIBUTE]: "",
+    inert: !actionsVisible,
+    // A handle's menu is portaled out of the slot, but React still bubbles its
+    // focus events here; only the handle itself counts.
+    onFocus: (event: ReactFocusEvent<HTMLDivElement>) => {
+      if (event.currentTarget.contains(event.target)) setFocusCell(actionAnchor.cell);
+    },
+    onBlur: (event: ReactFocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.target)) return;
+      const next = event.relatedTarget;
+      if (!(next instanceof Element && next.closest(`[${ACTION_SLOT_ATTRIBUTE}]`))) setFocusCell(null);
+    },
+  };
+  const actionHandleClass = cn(
+    "absolute z-20 flex size-6 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+    !actionsVisible && "pointer-events-none opacity-0",
+  );
+
   return (
-    <div className="rich-table group/table relative" data-resized={resized ? "" : undefined}>
+    <div
+      ref={rootRef}
+      className="rich-table group/table relative"
+      data-resized={resized ? "" : undefined}
+      onPointerMove={hasActions ? trackHoverCell : undefined}
+      onPointerLeave={hasActions ? () => setHoverCell(null) : undefined}
+      onFocus={hasActions ? trackChromeFocus : undefined}
+      onBlur={hasActions ? trackChromeBlur : undefined}
+    >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
           would make the space above the table taller than the space below. */}
@@ -596,7 +804,7 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
           aria-hidden
           data-overflow-shadow={overflow.start ? "start" : undefined}
           className={cn(
-            "pointer-events-none absolute inset-y-px left-px w-3 rounded-l-[var(--radius)] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-px left-px w-3 rounded-l-[var(--radius)] transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
             overflow.start ? "opacity-100" : "opacity-0",
           )}
           style={{ background: `linear-gradient(to right, ${SCROLL_SHADOW}, transparent)` }}
@@ -605,12 +813,27 @@ export function RichTableFrame({ model, getMarkdown, tableRef: onTable, children
           aria-hidden
           data-overflow-shadow={overflow.end ? "end" : undefined}
           className={cn(
-            "pointer-events-none absolute inset-y-px right-px w-3 rounded-r-[var(--radius)] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-px right-px w-3 rounded-r-[var(--radius)] transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
             overflow.end ? "opacity-100" : "opacity-0",
           )}
           style={{ background: `linear-gradient(to left, ${SCROLL_SHADOW}, transparent)` }}
         />
       </div>
+      {rowAction && actionAnchor && actionSlot && (
+        <div
+          {...actionSlot}
+          ref={rowSlotRef}
+          className={cn(actionHandleClass, "-translate-y-1/2")}
+          style={actionAnchor.row}
+        >
+          {rowAction(actionAnchor.cell, actionOptions)}
+        </div>
+      )}
+      {columnAction && actionAnchor?.column && actionSlot && (
+        <div {...actionSlot} className={actionHandleClass} style={actionAnchor.column}>
+          {columnAction(actionAnchor.cell, actionOptions)}
+        </div>
+      )}
       {expanded && (
         <RichTableDialog model={model} open={expanded} onOpenChange={setExpanded} getMarkdown={getMarkdown} />
       )}

@@ -324,6 +324,29 @@ Reviewer 回覆 **合併前需要修改**，列出兩組共五條具體發現—
 - **Reviewer**（已有）：審查每個 PR（唯讀）。
 - **Maya Lin（你）**：最終產品驗收與合併拍板。
 
+新工作區裡還沒有這兩個 Skill，先把它們建好，再去找 Multica helper。開啟 **團隊 → 資源 → Skills**，點擊右上角的 **+**，選擇 **手動建立**。填入下方的名稱與描述，點擊 **建立 skill**；在隨後開啟的 Skill 頁面裡，點擊 `SKILL.md` 區塊右上角的 **編輯**，貼上內容，再點擊 **儲存修改**。回到 **Skills** 列表，第二個 Skill 依樣操作。（其他新增方式見下一節。）
+
+**`tdd`** — 描述：`Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — 描述：`Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 在聊天裡把這套配置連同兩個 Skill（`tdd` 掛給 Engineer、`delivery-brief` 掛給 Lead，下一節說明）與小隊工作流程一次告訴 **Multica helper**，它透過 CLI 一步配置到位：
 
 ![Multica helper 一次完成 Website Team 小隊、Lead 與 Skill 綁定](/images/docs/tutorial-helper-create-squad.webp)

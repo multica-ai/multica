@@ -1,9 +1,11 @@
 export {
+  FIXED_CONFLICT_SHORTCUTS,
   SHORTCUT_ACTIONS,
   SHORTCUT_ACTION_BY_ID,
   createShortcutChord,
   createShortcutSequence,
   canStartShortcutSequence,
+  isFixedShortcutConflictId,
   shortcutFirstStep,
   shortcutFromEvent,
   shortcutChordEquals,
@@ -16,10 +18,13 @@ export {
   isReservedShortcut,
   isShortcutAllowedForAction,
   isShortcutModifierKey,
+  type FixedShortcutConflictId,
+  type FixedShortcutDefinition,
   type ShortcutActionDefinition,
   type ShortcutActionId,
   type ShortcutCategory,
   type ShortcutChord,
+  type ShortcutConflictId,
   type ShortcutModifiers,
 } from "./definitions";
 export {

@@ -39,7 +39,6 @@ export const chatKeys = {
   all: (wsId: string) => ["chat", wsId] as const,
   /** Full sessions list (active + archived); the dropdown splits locally. */
   sessions: (wsId: string) => [...chatKeys.all(wsId), "sessions"] as const,
-  session: (wsId: string, id: string) => [...chatKeys.all(wsId), "session", id] as const,
   messagesAll: () => ["chat", "messages"] as const,
   messages: (sessionId: string) => [...chatKeys.messagesAll(), sessionId] as const,
   messagesPageAll: () => ["chat", "messages-page"] as const,
@@ -136,15 +135,6 @@ export function chatPinnedAgentsOptions(wsId: string) {
   return queryOptions({
     queryKey: chatKeys.pinnedAgents(wsId),
     queryFn: () => api.listChatPinnedAgents({ workspaceId: wsId }),
-    staleTime: Infinity,
-  });
-}
-
-export function chatSessionOptions(wsId: string, id: string) {
-  return queryOptions({
-    queryKey: chatKeys.session(wsId, id),
-    queryFn: () => api.getChatSession(id),
-    enabled: !!id,
     staleTime: Infinity,
   });
 }

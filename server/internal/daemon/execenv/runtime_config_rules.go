@@ -37,11 +37,11 @@ const (
 	// antigravityRuleFileMarker follows the frontmatter of every file the
 	// daemon writes; cleanup only deletes files that carry it.
 	antigravityRuleFileMarker = "<!-- MULTICA-RUNTIME rule file (auto-managed; do not edit) -->"
-	// antigravityGitExcludePattern matches the rule files at any depth, since a
-	// local directory resource can be a subdirectory of the repository, and
-	// under any directory name, since .agents/rules can be a link to another
-	// directory of the repository that git sees the files in.
-	antigravityGitExcludePattern = "**/" + antigravityRuleFilePrefix + "*.md"
+	// AntigravityRuleFilesGitExcludePattern matches the rule files at any
+	// depth, since a local directory resource can be a subdirectory of the
+	// repository, and under any directory name, since .agents/rules can be a
+	// link to another directory of the repository that git sees the files in.
+	AntigravityRuleFilesGitExcludePattern = "**/" + antigravityRuleFilePrefix + "*.md"
 )
 
 // antigravityRuleDescriptions is what agy shows for each file. It is the only
@@ -305,8 +305,9 @@ func splitBriefSections(text string) []string {
 	return sections
 }
 
-// ExcludeRuntimeRuleFilesFromGit keeps the rule files out of the agent's
-// commits when the workdir is the user's repository. It adds a
+// ExcludeRuntimeFilesFromGit keeps files the daemon places in the workdir —
+// the rule files, a steering hooks file — out of the agent's commits when the
+// workdir is the user's repository. patterns are gitignore patterns. It adds a
 // core.excludesFile to agentEnv through GIT_CONFIG_COUNT (git 2.31+), so only
 // git run by the agent sees it. A .gitignore or .git/info/exclude would also
 // hide the files from agy's own file viewer, which honors git ignore files but
@@ -315,7 +316,7 @@ func splitBriefSections(text string) []string {
 //
 // The override replaces whatever core.excludesFile the user configured, so the
 // new file, written under envRoot, starts with that file's patterns.
-func ExcludeRuntimeRuleFilesFromGit(agentEnv map[string]string, workDir, envRoot string) error {
+func ExcludeRuntimeFilesFromGit(agentEnv map[string]string, workDir, envRoot string, patterns ...string) error {
 	env := os.Environ()
 	for k, v := range agentEnv {
 		env = append(env, k+"="+v)
@@ -331,7 +332,9 @@ func ExcludeRuntimeRuleFilesFromGit(agentEnv map[string]string, workDir, envRoot
 			content.WriteString("\n")
 		}
 	}
-	content.WriteString(antigravityGitExcludePattern + "\n")
+	for _, pattern := range patterns {
+		content.WriteString(pattern + "\n")
+	}
 	path := filepath.Join(envRoot, "multica-git-excludes")
 	if err := os.WriteFile(path, []byte(content.String()), 0o644); err != nil {
 		return fmt.Errorf("write git excludes file: %w", err)

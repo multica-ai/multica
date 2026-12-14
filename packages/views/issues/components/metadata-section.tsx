@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Copy, Maximize2, Minimize2, X } from "@multica/ui/icons";
+import { useEffect, useRef, useState } from "react";
+import { Maximize2, Minimize2, X } from "@multica/ui/icons";
 import { toast } from "sonner";
 import type { IssueMetadata } from "@multica/core/types";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@multica/ui/components/ui/dialog";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -15,16 +16,27 @@ export function MetadataSection({ metadata }: { metadata: IssueMetadata }) {
   const { t } = useT("issues");
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const count = Object.keys(metadata).length;
   if (count === 0) return null;
 
   const copy = async () => {
     const ok = await copyText(JSON.stringify(metadata, null, 2));
-    if (ok) toast.success(t(($) => $.comment.copied_toast));
-    else toast.error(t(($) => $.detail.metadata_copy_failed));
+    if (ok) {
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+      toast.success(t(($) => $.comment.copied_toast));
+    } else {
+      toast.error(t(($) => $.detail.metadata_copy_failed));
+    }
   };
   const copyButton = () => (
-    <IconButton size="icon-xs" label={t(($) => $.detail.metadata_copy)} onClick={() => void copy()}><Copy /></IconButton>
+    <IconButton size="icon-xs" label={t(($) => $.detail.metadata_copy)} onClick={() => void copy()}>
+      <CopyCheckIcon copied={copied} />
+    </IconButton>
   );
 
   return (
