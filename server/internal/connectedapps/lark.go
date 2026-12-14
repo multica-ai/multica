@@ -1327,7 +1327,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 
 	targetURL := targetBase + rawPath
 	var upstreamResp LarkProxyResponse
-	err = s.withLarkToken(r.Context(), acct, conn.AuthVersion, func(uat string) (LarkProxyResponse, error) {
+	tokenRejected, err := s.withLarkToken(r.Context(), acct, conn.AuthVersion, func(uat string) (LarkProxyResponse, error) {
 		hdr := forwardHeaders.Clone()
 		hdr.Set("Authorization", "Bearer "+uat)
 		return s.lark.upstream.ForwardProxy(r.Context(), rawMethod, targetURL, hdr, body)
@@ -1365,7 +1365,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		} else {
 			call.err = fmt.Sprintf("missing Feishu / Lark scope (%d)", code)
 		}
-	} else if IsLarkTokenExpiredError(upstreamResp.StatusCode, upstreamResp.Body) {
+	} else if tokenRejected {
 		call.outcome = "error"
 		call.err = "upstream rejected the access token"
 	} else if upstreamResp.StatusCode >= 400 {
@@ -1385,29 +1385,32 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 
 // withLarkToken runs fn with an access token of authorization version
 // authVersion, refreshing and retrying once if upstream rejects the token.
-// It never switches to another version's tokens mid-request.
-func (s *Service) withLarkToken(ctx context.Context, acct account, authVersion int64, fn func(token string) (LarkProxyResponse, error), out *LarkProxyResponse) error {
+// It never switches to another version's tokens mid-request. tokenRejected
+// reports that the response stored in out still carries a token error, so
+// callers need not parse the body again.
+func (s *Service) withLarkToken(ctx context.Context, acct account, authVersion int64, fn func(token string) (LarkProxyResponse, error), out *LarkProxyResponse) (tokenRejected bool, err error) {
 	tok, _, err := s.larkAccessToken(ctx, acct.connectionID, authVersion, "")
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err := fn(tok)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !IsLarkTokenExpiredError(resp.StatusCode, resp.Body) {
 		*out = resp
-		return nil
+		return false, nil
 	}
 	tok, row, err := s.larkAccessToken(ctx, acct.connectionID, authVersion, tok)
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err = fn(tok)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if IsLarkTokenExpiredError(resp.StatusCode, resp.Body) {
+	tokenRejected = IsLarkTokenExpiredError(resp.StatusCode, resp.Body)
+	if tokenRejected {
 		// Expire only the authorization this request used. If the account
 		// was disconnected and reconnected, or authorized again, during the
 		// retry, the newer tokens stay and this one response carries the
@@ -1416,14 +1419,14 @@ func (s *Service) withLarkToken(ctx context.Context, acct account, authVersion i
 			ID: row.ID, AuthVersion: row.AuthVersion, AccessToken: row.AccessToken,
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
 		if n > 0 {
-			return ErrAccountMissing
+			return false, ErrAccountMissing
 		}
 	}
 	*out = resp
-	return nil
+	return tokenRejected, nil
 }
 
 func writeLarkProxyError(w http.ResponseWriter, status int, subtype, message string) {
