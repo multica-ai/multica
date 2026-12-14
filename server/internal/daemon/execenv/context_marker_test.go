@@ -192,10 +192,9 @@ func TestTaskContextMarkerProjectID(t *testing.T) {
 			TaskID:         "c1d2e3f4-a5b6-7890-abcd-ef1234567890",
 			AgentName:      "Project Agent",
 			Task: TaskContextForEnv{
-				AgentID:         "agent-1",
-				IssueID:         "issue-1",
-				ProjectID:       "  proj-1  ",
-				CommentThreadID: "thread-1",
+				AgentID:   "agent-1",
+				IssueID:   "issue-1",
+				ProjectID: "  proj-1  ",
 			},
 		}, testLogger())
 		if err != nil {
@@ -214,8 +213,8 @@ func TestTaskContextMarkerProjectID(t *testing.T) {
 		if got, ok := m["project_id"]; !ok || got != "proj-1" {
 			t.Fatalf("initial marker project_id = (%v, %v), want (\"proj-1\", true)", got, ok)
 		}
-		if got := m["comment_thread_id"]; got != "thread-1" {
-			t.Fatalf("initial marker comment_thread_id = %v, want thread-1", got)
+		if _, exists := m["comment_thread_id"]; exists {
+			t.Fatal("project context must not restore thread-scoped marker fields")
 		}
 
 		// Reusing the workdir with a different project updates project_id.
@@ -223,10 +222,9 @@ func TestTaskContextMarkerProjectID(t *testing.T) {
 			WorkspacesRoot: root,
 			WorkDir:        env.WorkDir,
 			Task: TaskContextForEnv{
-				AgentID:         "agent-1",
-				IssueID:         "issue-1",
-				ProjectID:       "proj-2",
-				CommentThreadID: "thread-1",
+				AgentID:   "agent-1",
+				IssueID:   "issue-1",
+				ProjectID: "proj-2",
 			},
 		}, testLogger())
 		if reused == nil {
@@ -242,9 +240,8 @@ func TestTaskContextMarkerProjectID(t *testing.T) {
 			WorkspacesRoot: root,
 			WorkDir:        env.WorkDir,
 			Task: TaskContextForEnv{
-				AgentID:         "agent-1",
-				IssueID:         "issue-1",
-				CommentThreadID: "thread-1",
+				AgentID: "agent-1",
+				IssueID: "issue-1",
 			},
 		}, testLogger())
 		if reused == nil {
@@ -254,8 +251,8 @@ func TestTaskContextMarkerProjectID(t *testing.T) {
 		if val, exists := m["project_id"]; exists {
 			t.Fatalf("cleared marker still contains project_id=%v", val)
 		}
-		if got := m["comment_thread_id"]; got != "thread-1" {
-			t.Fatalf("after clearing project_id, comment_thread_id = %v, want thread-1", got)
+		if _, exists := m["comment_thread_id"]; exists {
+			t.Fatal("clearing project context must not restore thread-scoped marker fields")
 		}
 	})
 

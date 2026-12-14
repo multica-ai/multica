@@ -1,9 +1,8 @@
 # Mentions and delegation
 
-What a mention link DOES. WHETHER to mention at all — loop avoidance, staying
-silent on acknowledgements — is in your runtime brief's Mentions section; follow
-that and do not re-derive it here.
+Use your runtime brief's Mentions section to decide who needs to act next.
 
+- [Choosing the next agent](#choosing-the-next-agent)
 - [A mention link is built from a real UUID](#a-mention-link-is-built-from-a-real-uuid)
 - [Step 1 — look up the UUID](#step-1--look-up-the-uuid)
 - [Step 2 — the four types and what each enqueues](#step-2--the-four-types-and-what-each-enqueues)
@@ -13,6 +12,14 @@ that and do not re-derive it here.
 - [Who the invoke gate judges](#who-the-invoke-gate-judges)
 - [Steering another agent's running turn](#steering-another-agents-running-turn)
 - [Incorrect to correct](#incorrect-to-correct)
+
+## Choosing the next agent
+
+Suppose the tests passed and no squad rule or wakeup covers the next step.
+
+- If the coordinator needs to decide whether to ship, mention the coordinator, e.g. `[@Lead](mention://agent/<lead-id>) Tests passed. Should we ship?`
+- If the release agent already owns the next step, mention the release agent, e.g. `[@Release](mention://agent/<release-id>) Tests passed. Publish the build.`
+- If the report completes the request, post it without an agent mention. Skip courtesy replies.
 
 ## A mention link is built from a real UUID
 
@@ -148,13 +155,25 @@ above.
 
 ## What does NOT happen
 
-None of these start a fresh run, and none produce an error response — but they
-are three different things, and the response tells you which. A mention that
-never parsed is a truly silent no-op. One that parsed and was refused comes back
-in `trigger_outcomes` as `status: "blocked"` with a `reason_code`. One whose
-target has a queued task in the same comment thread can come back `coalesced`.
-A claim race can return `deferred`: the input is recorded for a follow-up run,
-not injected into an already running prompt. Different threads queue independently. Read that array after posting; `multica issue comment add` also prints `Mention not triggered: …` on stderr for each blocked mention.
+Saving an issue comment does not confirm delivery. Check the intended
+target in `trigger_outcomes` when using JSON. Implicit squad routes have
+no entry. A queued, coalesced, deferred or steered input needs no repeat.
+Report a blocked handoff and its `reason_code`. The CLI prints
+`Mention not triggered` on stderr for blocked mentions. A squad leader
+may still have received the fallback.
+
+A malformed link can leave the target out of the list entirely. For work
+delegated by another agent, `issue comment add` can return
+`no_agent_route: true` on the worker's issue. The CLI also reports on
+stderr that no mention or squad rule triggered an agent. An absent field
+proves nothing. Leave a finished report alone.
+
+Only investigate a missed handoff if someone still needs to act. Check
+whether a wakeup already covers the step. If needed, correct the mention
+on your saved comment with `issue comment update` (see `--help` for the
+revision check). Editing the body triggers routing again. Updates omit
+`no_agent_route`. Use `--output json` and check the corrected target in
+`trigger_outcomes`.
 
 - **A name where a UUID belongs.** `mention://member/Alice` is dead. The id
   group accepts only hex+dashes or `all`; the non-hex letters in a typical name

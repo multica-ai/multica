@@ -64,6 +64,7 @@ import {
 } from "../../common/menu-primitives";
 import type { UseIssueActionsResult } from "./use-issue-actions";
 import { InboxRestoreMenuItem } from "./inbox-restore";
+import { IssueSnoozeMenuItem } from "./issue-snooze-menu";
 import { PluginHookMenuItems, PluginModalMenuItems } from "../../plugins";
 import { useLocale, useT } from "../../i18n";
 
@@ -425,6 +426,7 @@ export function IssueActionsMenuItems({
         )}
         {isPinned ? t(($) => $.actions.unpin_from_sidebar) : t(($) => $.actions.pin_to_sidebar)}
       </P.Item>
+      <IssueSnoozeMenuItem issue={issue} primitives={P} onClose={onClose} />
       {onShowInSidebar && (
         <P.Item onClick={onShowInSidebar}>
           <LocateFixed className="h-3.5 w-3.5" />

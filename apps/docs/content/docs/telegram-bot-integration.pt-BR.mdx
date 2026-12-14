@@ -120,7 +120,9 @@ As respostas finais são entregues de forma assíncrona por uma fila em processo
 
 Responder a uma mensagem que contém uma foto, arquivo, vídeo, mensagem de voz ou áudio (em um chat privado ou, ao se dirigir ao bot, em um grupo, independentemente de quem a enviou) cita essa mensagem antes da sua instrução e anexa o arquivo dela, permitindo apontar o agente para uma foto ou vídeo anterior.
 
-O Telegram permite que um bot baixe arquivos de até 20 MB. Quando um arquivo não pode ser obtido (grande demais ou falha no download), o bot avisa você e o agente vê apenas um marcador.
+Um álbum (várias fotos ou arquivos enviados juntos) chega ao agente como uma única mensagem com todos os arquivos, com a legenda como texto da mensagem. O bot espera cerca de um segundo depois que o último item do álbum chega antes de repassá-lo. Em um grupo, o álbum se dirige ao bot quando a legenda menciona o bot com @ ou quando responde a uma das mensagens do bot, e `/issue` enviado com um álbum anexa todos os arquivos à tarefa; um item que o Telegram só entrega depois que a tarefa foi criada não é anexado, e o bot avisa você. Com o Group Privacy ativado, o Telegram pode entregar só o item que tem a legenda, e então o agente vê apenas esse arquivo.
+
+O Telegram permite que um bot baixe arquivos de até 20 MB. Quando um arquivo não pode ser obtido (grande demais, falha no download ou demora demais), o bot avisa você e o agente vê apenas um marcador no lugar dele; os arquivos da mesma mensagem que foram obtidos continuam chegando ao agente.
 
 Os arquivos produzidos pelo agente são enviados de volta como mensagens separadas: fotos de até 10 MB aparecem inline e todo o restante até 50 MB chega como arquivo. Se não for possível confirmar a entrega de um arquivo, o bot informa isso e o arquivo continua anexado à resposta no Multica.
 

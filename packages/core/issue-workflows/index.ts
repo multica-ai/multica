@@ -10,6 +10,7 @@ export {
   statusAcceptsHandoff,
   workflowMiddleKeys,
   workflowNextStatus,
+  routesByInstructions,
   WORKFLOW_HEAD_STATUSES,
   WORKFLOW_TAIL_STATUSES,
   WORKFLOW_OPTIONAL_STATUSES,

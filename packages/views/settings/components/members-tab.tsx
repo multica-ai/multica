@@ -76,6 +76,7 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import {
+  capturePaywallSeen,
   clearUpgradeInvitesFor,
   guestLimitKeys,
   guestLimitOptions,
@@ -662,6 +663,48 @@ export function MembersTab() {
   const inviteCanUpgrade = inviteLimited && canUpgradeForInvite;
   // A guest takes a guest slot instead.
   const inviteGuestFull = inviteRole === "guest" && isGuestLimitFull(guestLimit);
+  const memberLimitPaywallRef = useRef(false);
+  const guestLimitPaywallRef = useRef(false);
+  const hasEnforcedMemberLimit = enforcedMemberLimit !== null;
+  const hasEnforcedGuestLimit = enforcedGuestLimit !== null;
+  const humanMemberCount = members.filter((m) => m.role !== "guest").length;
+  useEffect(() => {
+    if (!inviteOpen) {
+      memberLimitPaywallRef.current = false;
+      guestLimitPaywallRef.current = false;
+      return;
+    }
+    if (inviteFull && hasEnforcedMemberLimit && !memberLimitPaywallRef.current) {
+      memberLimitPaywallRef.current = true;
+      capturePaywallSeen({
+        workspaceId: wsId,
+        gate: "members",
+        mode: "enforce",
+        state: "reached",
+        humanMembers: humanMemberCount,
+        triggerSource: "member_limit",
+      });
+    }
+    if (inviteGuestFull && hasEnforcedGuestLimit && !guestLimitPaywallRef.current) {
+      guestLimitPaywallRef.current = true;
+      capturePaywallSeen({
+        workspaceId: wsId,
+        gate: "guest_count",
+        mode: "enforce",
+        state: "reached",
+        humanMembers: humanMemberCount,
+        triggerSource: "guest_limit",
+      });
+    }
+  }, [
+    hasEnforcedGuestLimit,
+    hasEnforcedMemberLimit,
+    humanMemberCount,
+    inviteFull,
+    inviteGuestFull,
+    inviteOpen,
+    wsId,
+  ]);
   const inviteUsage =
     inviteRole === "guest" && enforcedGuestLimit
       ? t(($) => $.members.guest_limit_usage, enforcedGuestLimit)
@@ -1510,7 +1553,7 @@ export function MembersTab() {
               </div>
             </fieldset>
             {inviteRole === "guest" && guestAccess.state === "unavailable" ? (
-              <PaidFeatureNotice state="unavailable" />
+              <PaidFeatureNotice state="unavailable" feature="guests" workspaceId={wsId} />
             ) : inviteRole === "guest" ? (
               <GuestProjectsField
                 id="invite-guest-projects"

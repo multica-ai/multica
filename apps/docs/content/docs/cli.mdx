@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-If you only need to sign in again without overwriting other configuration, run `multica login`. On a machine without a browser, create a personal access token in the web settings first, then enter it with:
+If you only need to sign in again without overwriting other configuration, run `multica login`.
+
+On a machine without a browser, such as an SSH session, a container, or a cloud VM, add `--remote` (`multica setup` accepts it too):
+
+```bash
+multica login --remote
+```
+
+The CLI prints a URL. Open it in a browser on any device, sign in, and approve; the page then shows a one-time code. Paste that code into the terminal to finish. The code works once, expires after 5 minutes, and only completes the sign-in for the CLI that printed the URL.
+
+You can also create a personal access token in the web settings first, then enter it with:
 
 ```bash
 multica login --token
@@ -147,6 +157,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Bare `@Name` in comment prose is plain text. The CLI warns on stderr without resolving names, changing the comment or failing the command. To mention an agent, member or squad, use the canonical link with its type and ID, such as `[@Name](mention://agent/<id>)`. Code, links, email addresses and package/path tokens are excluded from this diagnostic.
 
+For work delegated by another agent, `issue comment add` can return `no_agent_route: true` on the worker’s issue. The CLI also reports on stderr that no mention or squad rule triggered an agent. Check the link and existing wakeups only if someone still needs to act. Direct replies to human requests and self-scheduled wakeups stay quiet. Older servers omit this field.
+
 If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, rerunning the same command is safe: the CLI sends an idempotency key derived from the run, issue, parent, content and attachments, and the server returns the saved comment instead of posting it again. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
 
 If an open issue with the same title (case-insensitive, extra spaces ignored) already exists under the same project and parent, `issue create` refuses and points to that issue. To create another one anyway, add `--allow-duplicate`. To mark an issue as a duplicate of another, run `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -188,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### Timeline
 
-`issue get` shows an issue as it is now. `issue timeline` lists, in order, the changes to status, priority, assignee, title, and dates and the run outcomes, interleaved with comments, which answers questions like "when did it move to in_review" or "how long has it been stuck in this status":
+`issue get` shows an issue as it is now. `issue timeline` lists, in order, the changes to status, priority, assignee, title, dates, and relations, wakeup events, and manual run interventions, interleaved with comments — answering questions like "when did it move to in_review" or "how long has it been stuck in this status" (use `issue runs` to inspect run history and outcomes):
 
 ```bash
 multica issue timeline MUL-123 --action status_changed
@@ -549,7 +561,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `member list/add/remove` | List, add, or remove the members of a private project. Only `owner`/`admin` members on the list and the project's access manager can add or remove; agents cannot change access | `add <project-id> <member>...`, `remove <project-id> <member>`; a member is a name, email, or user ID |
 | | `workflow get/set <project-id>` | Show the project's effective workflow, or switch it | `set <project-id> <workflow\|default>`: `--map old=new` (repeatable), `--dry-run` prints the status migration plan; the switch neither reassigns issues nor starts runs. Admins and the project lead only |
 | `workflow` | `list/get/create/update/delete` | Manage workflows; `get` and other commands accept an ID, ID prefix, exact name, or `default`. Statuses a workflow declares are workspace catalog entries, edited with `issue-status` | `create` / `update`: `--name`, `--description`, `--steps-file` (JSON array of steps; replaces all steps); `update`: `--map old=new` (repeatable), `--dry-run`. Edits and deletes are limited to the workflow owner and workspace admins; a workflow still used by a project cannot be deleted |
-| | `handoff set <workflow> <status-key>` | Set one step's handler, instructions, and next/back status; unchanged fields are kept | `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad name or UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | Set one step's handler, instructions, and next/back status; unchanged fields are kept | `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad name or UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` (the agent picks the next status from the instructions; clears next/back), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | Manage the workspace status catalog — the statuses every workflow picks from. To change an issue's current status, use `issue status` | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`; `update`: `--name`, `--description`, `--color`, `--icon` (empty resets to the category default), `--position`; `list`: `--include-archived`. Mutations require workspace owner/admin |
 | `label` | `list/get/create/update/delete` | Manage workspace labels | `list`: `--resource-type` (`issue` or `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type` (`issue` or `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | Manage workspace custom properties | `create`: `--name`, `--type` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option` (repeatable, select types only); `list`: `--include-archived`; the type cannot be changed after creation |
@@ -593,8 +605,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `unread <id>...` | Mark notifications unread | |
 | | `archive [<id>...]` | Archive notifications, the whole issue for each; or in bulk | `--all`, `--read`, `--completed` (each needs `--yes`) |
 | | `unarchive <id>...` | Restore archived notifications | |
-| | `snooze <id>...` | Take each notification's issue out of the inbox until a time | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
-| | `unsnooze <id>...` | Bring snoozed issues back now | |
+| | `snooze [<id>...]` | Snooze each notification's issue, or any visible issue via `--issue`, until a time | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `unsnooze [<id>...]` | Bring snoozed issues back now, or cancel standalone snooze reminders with `--discard` | `--issue`, `--discard` |
 
 ### Runtime
 
@@ -618,8 +630,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Check auth status; `logout` only deletes the locally saved token and does not revoke it on the server | |
 | `user` | `profile get/update` | View or update the current user's profile | |
-| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value) |
-| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device) |
+| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download or upload attachments | `download`: `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
 | `update` | — | Update the CLI to the latest version | |

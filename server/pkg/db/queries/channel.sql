@@ -1030,6 +1030,25 @@ WHERE installation_id = $1
   AND claim_token = $3
   AND processed_at IS NULL;
 
+-- name: ListChannelInboundDedupMessageIDs :many
+-- Which of the given message ids already hold a dedup row: processed, or
+-- claimed within the 60 seconds before ClaimChannelInboundDedup may reclaim
+-- it. Telegram reads it before handing an album on, so a replayed album only
+-- passes on the items not handed on before; a stale claim left by a crash
+-- before its commit is not counted, so that item is handed on again.
+SELECT message_id FROM channel_inbound_message_dedup
+WHERE installation_id = @installation_id
+  AND message_id = ANY(@message_ids::text[])
+  AND (processed_at IS NOT NULL OR received_at >= now() - INTERVAL '60 seconds');
+
+-- name: RecordChannelInboundDedupProcessed :exec
+-- Records message ids as processed without a claim: the items of a Telegram
+-- album that reached the engine as part of one message. Existing rows are
+-- left as they are.
+INSERT INTO channel_inbound_message_dedup (installation_id, message_id, processed_at)
+SELECT @installation_id, unnest(@message_ids::text[]), now()
+ON CONFLICT (installation_id, message_id) DO NOTHING;
+
 -- name: PurgeChannelInboundDedup :exec
 -- Vacuum job: remove dedup rows older than the supplied cutoff (e.g. 24h).
 DELETE FROM channel_inbound_message_dedup

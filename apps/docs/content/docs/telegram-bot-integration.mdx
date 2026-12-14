@@ -120,7 +120,9 @@ Final replies are delivered asynchronously by an in-process queue. Normally, one
 
 Replying to a message that carries a photo, file, video, voice note, or audio (in a private chat or, when addressing the Bot, in a group, whoever sent it) quotes that message ahead of your instruction and attaches its file, so you can point the agent at an earlier photo or video.
 
-Telegram lets a Bot download files up to 20 MB. When a file can't be fetched (too large, or the download fails), the Bot tells you so, and the agent sees only a placeholder.
+An album (several photos or files sent together) reaches the agent as one message carrying every file, with the caption as the message text. The Bot waits about a second after the album's last item arrives before passing it on. In a group, the album addresses the Bot when its caption @-mentions the Bot or it replies to one of the Bot's messages, and `/issue` sent with an album attaches every file to the issue; an item Telegram delivers only after the issue was created is not attached, and the Bot says so. With Group Privacy enabled, Telegram may deliver only the item that carries the caption, and the agent then sees only that file.
+
+Telegram lets a Bot download files up to 20 MB. When a file can't be fetched (too large, the download fails, or it takes too long), the Bot tells you so, and the agent sees only a placeholder for it; the files of the same message that were fetched still reach the agent.
 
 Files the agent produces are sent back as separate messages: photos up to 10 MB render inline, and everything else up to 50 MB arrives as a file. If a file can't be confirmed delivered, the Bot says so and the file stays attached to the reply in Multica.
 

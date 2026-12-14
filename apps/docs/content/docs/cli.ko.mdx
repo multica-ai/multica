@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-다른 설정을 덮어쓰지 않고 로그인만 다시 하려면 `multica login`을 실행합니다. 브라우저가 없는 환경에서는 Web 설정에서 개인 액세스 토큰을 먼저 만든 뒤 다음을 입력합니다.
+다른 설정을 덮어쓰지 않고 로그인만 다시 하려면 `multica login`을 실행합니다.
+
+SSH 세션, 컨테이너, 클라우드 VM처럼 브라우저가 없는 머신에서는 `--remote`를 붙입니다(`multica setup`에서도 사용할 수 있습니다).
+
+```bash
+multica login --remote
+```
+
+CLI가 URL을 출력합니다. 아무 기기의 브라우저에서 이 URL을 열고 로그인한 뒤 승인하면 페이지에 일회용 코드가 표시됩니다. 이 코드를 터미널에 붙여넣으면 로그인이 완료됩니다. 코드는 한 번만 사용할 수 있고 5분 후 만료되며, URL을 출력한 CLI의 로그인에만 사용할 수 있습니다.
+
+Web 설정에서 개인 액세스 토큰을 먼저 만든 뒤 다음을 입력할 수도 있습니다.
 
 ```bash
 multica login --token
@@ -147,6 +157,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 댓글 본문의 단독 `@이름`은 일반 텍스트입니다. CLI는 이름을 확인하거나 댓글을 변경하거나 명령을 실패 처리하지 않고 stderr에 경고를 표시합니다. 에이전트, 멤버 또는 스쿼드를 멘션하려면 `[@이름](mention://agent/<id>)`처럼 대상 유형과 ID가 포함된 정식 링크를 사용하세요. 코드, 링크, 이메일 주소, 패키지 이름과 경로는 이 진단에서 제외됩니다.
 
+다른 에이전트가 위임한 태스크에서 `issue comment add`를 실행하면 `no_agent_route: true`가 반환될 수 있습니다. CLI는 멘션이나 스쿼드 규칙으로 실행된 에이전트가 없다는 안내를 표준 오류에도 출력합니다. 작업을 넘기려던 경우에만 멘션 링크와 기존 깨우기 규칙을 확인하세요. 사람이 보낸 요청에 직접 답하거나 스스로 설정한 깨우기로 실행된 경우에는 이 안내가 표시되지 않습니다. 이전 버전의 서버는 이 필드를 생략합니다.
+
 `issue comment add`가 시간 초과되거나 연결이 끊겨도 댓글은 이미 저장되었을 수 있습니다. 에이전트 실행 안에서는 같은 명령을 그대로 다시 실행해도 안전합니다. CLI가 실행, 이슈, 상위 댓글, 내용, 첨부 파일로 멱등 키를 만들고, 서버는 저장된 댓글을 돌려줄 뿐 다시 게시하지 않습니다. 그 밖의 경우에는 시도할 때마다 같은 `--idempotency-key <key>`를 넘기면 같은 보호를 받습니다. 이전 버전 서버는 이 키를 무시합니다.
 
 같은 프로젝트, 같은 상위 태스크 아래에 제목이 같은(대소문자와 여분의 공백은 구분하지 않음) 닫히지 않은 태스크가 이미 있으면 `issue create`는 생성을 거부하고 그 태스크를 알려 줍니다. 그래도 만들려면 `--allow-duplicate`를 붙이세요. 한 태스크를 다른 태스크의 중복으로 표시하려면 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`을 실행합니다.
@@ -188,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### 타임라인
 
-`issue get`은 태스크의 현재 상태를 보여 줍니다. `issue timeline`은 상태, 우선순위, 담당자, 제목, 날짜 변경과 실행 결과를 시간순으로 나열하고 댓글도 섞어 보여 줍니다. "언제 in_review로 바뀌었나", "지금 상태에 얼마나 머물러 있나"를 확인할 때 씁니다.
+`issue get`은 태스크의 현재 상태를 보여 줍니다. `issue timeline`은 상태, 우선순위, 담당자, 제목, 날짜 및 관계 변경, 웨이크업 이벤트, 수동 실행 조작을 시간순으로 나열하고 댓글도 섞어 보여 줍니다. "언제 in_review로 바뀌었나", "지금 상태에 얼마나 머물러 있나"를 확인할 때 씁니다(실행 이력과 결과는 `issue runs`로 확인합니다).
 
 ```bash
 multica issue timeline MUL-123 --action status_changed
@@ -532,7 +544,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `member list/add/remove` | 비공개 프로젝트의 멤버 조회, 추가, 제거. 추가와 제거는 목록에 있는 `owner`/`admin`과 프로젝트의 접근 관리자만 가능하며, 에이전트는 접근 권한을 바꿀 수 없음 | `add <project-id> <member>...`, `remove <project-id> <member>`; 멤버는 이름, 이메일 또는 사용자 ID |
 | | `workflow get/set <project-id>` | 프로젝트에 적용된 워크플로 확인 또는 전환 | `set <project-id> <workflow\|default>`: `--map old=new`(반복 가능), `--dry-run`으로 상태 이전 계획 출력. 전환해도 태스크가 재할당되거나 실행이 시작되지 않음. 관리자와 프로젝트 리드만 가능 |
 | `workflow` | `list/get/create/update/delete` | 워크플로 관리. `get` 등은 ID, ID 접두사, 정확한 이름 또는 `default` 허용. 워크플로가 선언하는 상태는 워크스페이스 카탈로그 항목이며 `issue-status`로 편집 | `create` / `update`: `--name`, `--description`, `--steps-file`(단계 JSON 배열, 전체 교체). `update`: `--map old=new`(반복 가능), `--dry-run`. 편집·삭제는 워크플로 소유자와 워크스페이스 관리자만 가능하며, 프로젝트가 사용 중인 워크플로는 삭제 불가 |
-| | `handoff set <workflow> <status-key>` | 한 단계의 처리자, 지침, 다음/되돌리기 상태 설정(지정하지 않은 항목 유지) | `--handler`(`none`, `project_lead`, `creator`, 또는 멤버/에이전트/스쿼드 이름이나 UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | 한 단계의 처리자, 지침, 다음/되돌리기 상태 설정(지정하지 않은 항목 유지) | `--handler`(`none`, `project_lead`, `creator`, 또는 멤버/에이전트/스쿼드 이름이나 UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions`(에이전트가 지침에 따라 다음 상태를 선택, next/back은 비움), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | 모든 워크플로가 사용하는 워크스페이스 상태 카탈로그 관리. 태스크의 현재 상태 변경은 `issue status` 사용 | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`. `update`: `--name`, `--description`, `--color`, `--icon`(빈 값이면 분류 기본값으로 재설정), `--position`. `list`: `--include-archived`. 변경은 워크스페이스 owner/admin 전용 |
 | `label` | `list/get/create/update/delete` | 워크스페이스 라벨 관리 | `list`: `--resource-type`(`issue` 또는 `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type`(`issue` 또는 `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | 워크스페이스 사용자 지정 속성 관리 | `create`: `--name`, `--type`(`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option`(반복 가능, select 유형만). `list`: `--include-archived`. 유형은 생성 후 변경 불가 |
@@ -576,8 +588,8 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `unread <id>...` | 알림을 읽지 않음으로 표시 | |
 | | `archive [<id>...]` | 알림 보관(각 알림의 태스크 전체에 적용). 또는 일괄 보관 | `--all`, `--read`, `--completed` (모두 `--yes` 필요) |
 | | `unarchive <id>...` | 보관한 알림 복원 | |
-| | `snooze <id>...` | 알림의 태스크를 지정한 시간까지 인박스에서 빼기 | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
-| | `unsnooze <id>...` | 다시 알림 중인 태스크를 지금 되돌리기 | |
+| | `snooze [<id>...]` | 알림의 태스크 또는 `--issue`로 지정한 태스크를 지정 시각까지 미루기 | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `unsnooze [<id>...]` | 미뤄둔 태스크를 지금 되돌리기(`--discard`로 단독 알림 취소) | `--issue`, `--discard` |
 
 ### Runtime
 
@@ -601,8 +613,8 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 인증 상태 확인. `logout`은 로컬에 저장된 token만 삭제하고 서버 token은 취소하지 않음 | |
 | `user` | `profile get/update` | 현재 사용자 profile 확인 또는 업데이트 | |
-| `login` | — | 브라우저에서 로그인하고 모든 워크스페이스 자동 설정 | `--token`(값을 함께 쓰지 않으면 터미널에서 대화형 입력) |
-| `setup` | `cloud`(기본), `self-host` | 서비스 주소 저장, 로그인 완료, 데몬 시작 | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | 브라우저에서 로그인하고 모든 워크스페이스 자동 설정 | `--token`(값을 함께 쓰지 않으면 터미널에서 대화형 입력), `--remote`(다른 기기의 브라우저에서 승인한 뒤 코드를 붙여넣어 로그인) |
+| `setup` | `cloud`(기본), `self-host` | 서비스 주소 저장, 로그인 완료, 데몬 시작 | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | 첨부 파일 다운로드 또는 업로드 | `download`: `--output-dir`. `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | 현재 profile의 로컬 설정 확인 또는 변경 | 우선순위: 명령줄 flag > 환경 변수 > `config.json` > 내장 기본값. 빈 문자열로 설정하면 삭제 |
 | `update` | — | CLI를 최신 버전으로 업데이트 | |

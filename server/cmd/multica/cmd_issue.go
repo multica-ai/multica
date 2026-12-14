@@ -3210,6 +3210,9 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
 		reportBlockedMentions(os.Stderr, steerTargets, result)
+		if result["no_agent_route"] == true {
+			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
+		}
 	}
 
 	output, _ := cmd.Flags().GetString("output")

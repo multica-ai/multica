@@ -111,19 +111,19 @@
       "unit_price_year_monthly": "사용자 좌석당 월 {{price}}, 연간 결제",
       "unit_price_year": "사용자 좌석당 연 {{price}}",
       "launch_discount_badge": "{{percent}}% 할인",
-      "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{percent}}% 할인",
-      "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{percent}}% 할인",
+      "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{discount}}",
+      "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{discount}}",
       "price_at_checkout": "결제 시 활성 사용자 멤버와 대기 중인 초대 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
       "recommended": "추천",
       "features": {
         "pro_members": "멤버 수 무제한",
-        "pro_guests": "멤버당 게스트 최대 5명",
         "pro_autopilots": "멤버당 매월 자동화 실행 1,000회",
         "pro_app_calls": "멤버당 매월 앱 호출 500회",
         "pro_storage": "멤버당 첨부 파일 저장 공간 10GB",
         "pro_dashboard": "90일 분석 기록",
         "business_everything": "Pro의 모든 기능",
         "business_access": "비공개 프로젝트와 멤버별 접근 권한",
+        "business_guests": "무료 게스트 최대 50명",
         "business_apps": "팀 앱 계정",
         "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
         "business_app_calls": "멤버당 매월 앱 호출 1,500회",
@@ -372,7 +372,7 @@
       },
       "guests": {
         "name": "게스트",
-        "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Pro 또는 Business가 필요합니다."
+        "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Business가 필요합니다."
       },
       "toggle": "체험 종료 후 안내"
     }
@@ -387,8 +387,8 @@
     "unchanged_body": "이 워크스페이스는 이전과 똑같이 쓸 수 있습니다.",
     "enforced_title": "Free 한도가 적용됩니다",
     "enforced_body": "한도를 넘으면 업그레이드해야 더 추가할 수 있습니다.",
-    "discount_title_first_year": "첫해 {{percent}}% 할인",
-    "discount_title_yearly": "{{percent}}% 할인",
+    "discount_title_first_year": "첫해 {{discount}}",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "연간 결제, {{date}} 전까지.",
     "view_plans": "요금제 보기",
     "later": "나중에",

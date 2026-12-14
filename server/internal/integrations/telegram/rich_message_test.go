@@ -34,7 +34,7 @@ func receiveRichMessage(t *testing.T, message string) (received []channel.Inboun
 			return nil
 		},
 	}
-	updates, err := ch.api.GetUpdates(context.Background(), 0)
+	updates, err := ch.api.GetUpdates(context.Background(), 0, longPollTimeoutSecs)
 	if err != nil {
 		t.Fatal(err)
 	}

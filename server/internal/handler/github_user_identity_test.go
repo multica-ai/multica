@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -206,6 +207,12 @@ func TestGitHubBotIdentity_UsesBotUserIDNotAppID(t *testing.T) {
 
 func TestCreateRepositoriesInstallationToken_MultiRepo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			// Installation permissions are unreadable here; the mint still
+			// proceeds and asks for every optional permission.
+			http.NotFound(w, r)
+			return
+		}
 		var req struct {
 			Repositories []string `json:"repositories"`
 		}
@@ -229,47 +236,107 @@ func TestCreateRepositoriesInstallationToken_MultiRepo(t *testing.T) {
 	githubAPIBase = srv.URL
 	t.Cleanup(func() { githubAPIBase = prevBase })
 
-	tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"})
+	tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"}, managedAgentTokenOptionalPermissions)
 	if err != nil || tok != "ghs_multi_repo_token" {
 		t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
 	}
 }
 
-func TestCreateRepositoriesInstallationToken_FallsBackWithoutIssuesWrite(t *testing.T) {
-	var requested []map[string]string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Permissions map[string]string `json:"permissions"`
+// The multi-repository path passes on the optional permissions the
+// installation grants, falls back to core plus issues write when the
+// installation cannot be read, and retries with the core set when GitHub
+// still refuses the request as ungranted.
+func TestCreateRepositoriesInstallationToken_RequestsGrantedPermissions(t *testing.T) {
+	core := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	with := func(extra map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range core {
+			out[k] = v
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		requested = append(requested, req.Permissions)
-		w.Header().Set("Content-Type", "application/json")
-		if req.Permissions["issues"] != "" {
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			_ = json.NewEncoder(w).Encode(map[string]any{"message": "The permissions requested are not granted to this installation."})
-			return
+		for k, v := range extra {
+			out[k] = v
 		}
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"token": "ghs_core_only",
-			"repositories": []map[string]any{
-				{"name": "multica", "owner": map[string]any{"login": "multica-ai"}},
-				{"name": "multica-cloud", "owner": map[string]any{"login": "multica-ai"}},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	prevBase := githubAPIBase
-	githubAPIBase = srv.URL
-	t.Cleanup(func() { githubAPIBase = prevBase })
-
-	tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"})
-	if err != nil || tok != "ghs_core_only" {
-		t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
+		return out
 	}
-	if len(requested) != 2 || requested[0]["issues"] != "write" || requested[1]["issues"] != "" {
-		t.Fatalf("expected issues-write attempt then core retry, got %v", requested)
+	for _, tc := range []struct {
+		name         string
+		installGet   int // status for GET /app/installations/101
+		granted      map[string]string
+		refuseIssues bool
+		want         []map[string]string
+	}{
+		{
+			name:       "checks and actions granted, issues not",
+			installGet: http.StatusOK,
+			granted:    with(map[string]string{"actions": "read", "checks": "read", "statuses": "read"}),
+			want:       []map[string]string{with(map[string]string{"actions": "read", "checks": "read", "statuses": "read"})},
+		},
+		{
+			name:       "actions write passed on",
+			installGet: http.StatusOK,
+			granted:    with(map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"}),
+			want:       []map[string]string{with(map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"})},
+		},
+		{
+			name:       "everything but actions",
+			installGet: http.StatusOK,
+			granted:    with(map[string]string{"issues": "write", "checks": "read", "statuses": "read"}),
+			want:       []map[string]string{with(map[string]string{"issues": "write", "checks": "read", "statuses": "read"})},
+		},
+		{
+			name:       "installation unreadable, issues granted",
+			installGet: http.StatusInternalServerError,
+			want:       []map[string]string{with(map[string]string{"issues": "write"})},
+		},
+		{
+			name:         "installation unreadable, issues refused",
+			installGet:   http.StatusInternalServerError,
+			refuseIssues: true,
+			want:         []map[string]string{with(map[string]string{"issues": "write"}), core},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requested []map[string]string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet && r.URL.Path == "/app/installations/101" {
+					w.WriteHeader(tc.installGet)
+					_ = json.NewEncoder(w).Encode(map[string]any{"permissions": tc.granted})
+					return
+				}
+				var req struct {
+					Permissions map[string]string `json:"permissions"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				requested = append(requested, req.Permissions)
+				if tc.refuseIssues && req.Permissions["issues"] != "" {
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					_ = json.NewEncoder(w).Encode(map[string]any{"message": "The permissions requested are not granted to this installation."})
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"token": "ghs_multi",
+					"repositories": []map[string]any{
+						{"name": "multica", "owner": map[string]any{"login": "multica-ai"}},
+						{"name": "multica-cloud", "owner": map[string]any{"login": "multica-ai"}},
+					},
+				})
+			}))
+			defer srv.Close()
+
+			prevBase := githubAPIBase
+			githubAPIBase = srv.URL
+			t.Cleanup(func() { githubAPIBase = prevBase })
+
+			tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"}, managedAgentTokenOptionalPermissions)
+			if err != nil || tok != "ghs_multi" {
+				t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
+			}
+			if !reflect.DeepEqual(requested, tc.want) {
+				t.Fatalf("token requests: got %v want %v", requested, tc.want)
+			}
+		})
 	}
 }
 

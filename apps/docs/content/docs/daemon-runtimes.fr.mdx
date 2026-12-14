@@ -187,7 +187,7 @@ La colonne `MODE` du tableau par exécution indique les exécutions sur place av
 
 ### Répertoires des exécutions
 
-Chaque exécution a un répertoire sous la racine des espaces de travail (par défaut `~/multica_workspaces`) contenant le code récupéré, les sorties et les journaux ; les exécutions suivantes dans le même fil de commentaires (ou la file d'assignation) le réutilisent, tandis que des fils distincts d'une même tâche reçoivent chacun leur propre répertoire pour pouvoir s'exécuter en parallèle.
+Chaque exécution a un répertoire sous la racine des espaces de travail (par défaut `~/multica_workspaces`) contenant le code récupéré, les sorties et les journaux ; les exécutions suivantes sur la même tâche le réutilisent.
 
 Le tableau décrit la suppression complète des répertoires gérés par Multica. Les exécutions sur place dans le répertoire local d’un projet conservent leur répertoire de suivi distinct, comme expliqué ci-dessous.
 
@@ -287,7 +287,7 @@ Le tableau liste les variables que les runtimes personnalisés peuvent utiliser 
 
 Le serveur détermine l'auteur des requêtes effectuées avec `MULTICA_TOKEN` ; les écritures telles que les commentaires de tâche sont attribuées à l'agent assigné et à l'exécution en cours. Pour tout savoir sur le rattachement du jeton, ses permissions, l'attribution, sa durée de vie maximale de 24 heures et son nettoyage, consultez [Jetons temporaires pour les exécutions d'agents](/auth-tokens#jetons-temporaires-pour-les-exécutions-dagents).
 
-Le daemon écrit également un marqueur de contexte non secret dans `.multica/daemon_task_context.json` à l'intérieur du répertoire de travail de l'exécution, contenant `managed_by`, `agent_id`, `issue_id`, `project_id`, `comment_thread_id`, `chat_session_id` et `doc_id` (en omettant les champs vides). Les processus enfants en bac à sable qui retirent les variables d'environnement `MULTICA_*` peuvent lire `project_id` depuis ce marqueur ; son absence indique que l'exécution n'appartient à aucun projet.
+Le daemon écrit également un marqueur de contexte non secret dans `.multica/daemon_task_context.json` à l'intérieur du répertoire de travail de l'exécution, contenant `managed_by`, `agent_id`, `issue_id`, `project_id`, `chat_session_id` et `doc_id` (en omettant les champs vides). Les processus enfants en bac à sable qui retirent les variables d'environnement `MULTICA_*` peuvent lire `project_id` depuis ce marqueur ; son absence indique que l'exécution n'appartient à aucun projet.
 
 <Callout type="info">
 Les runtimes intégrés **Codex** et **Claude Code** réutilisent par défaut des processus chauds entre les tours suivants d'une même conversation. Lors des exécutions en pool chaud, les variables propres à chaque tâche (`MULTICA_TOKEN`, `MULTICA_TASK_ID`, `MULTICA_PROJECT_ID`, `MULTICA_TASK_CONFIG_ROOT`, `MULTICA_TASK_SLOT`) sont transmises au CLI `multica` du daemon via un fichier de surcharge privé par tour plutôt que figées dans l'environnement statique du processus persistant ; elles ne sont donc pas garanties dans l'environnement du processus fournisseur ni dans les scripts enfants arbitraires. Les exécutions dans un répertoire local en mode worktree et les commandes de profil de runtime personnalisé démarrent un nouveau processus qui reçoit toutes les variables de la tâche directement dans son environnement. Définissez `MULTICA_WARM_POOL=0` sur le daemon si un workflow Codex ou Claude Code intégré nécessite l'ancien comportement direct par variables d'environnement.

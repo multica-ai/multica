@@ -80,7 +80,8 @@ Handle notifications by the IDs the list shows:
 multica inbox read <id>...                      # unread <id>... reverses it
 multica inbox read --issue MUL-123              # every notification on one issue
 multica inbox archive <id>...                   # unarchive <id>... restores
-multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... ends it
+multica inbox snooze <id>... --until tomorrow            # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... ends it
+multica inbox snooze --issue MUL-123 --until tomorrow    # snooze any visible issue; unsnooze --issue MUL-123 --discard cancels a standalone reminder
 ```
 
 As in the app, reading, archiving or snoozing a notification on an issue applies to the whole issue, while marking one unread changes only that notification. A failure on one ID doesn't stop the others; the command reports which failed and exits non-zero.
@@ -121,14 +122,14 @@ The **Archived** tab lists the archived notifications. More records load as you 
 
 ## Snooze an issue
 
-Snooze takes an issue out of your inbox until a time you pick, then brings it back on top, unread. Snooze from **Snooze** in the issue header (or press `H`), from the button beside Archive when you hover a row, or from a row's hover card. Pick **1 hour**, **3 hours**, **1 day**, **3 days** or **1 week**, or **Pick a date and time…** for any time within a year. A day or more keeps the current time of day, except that one chosen between 22:00 and 6:00 comes back at 9:00. The confirmation lets you undo (`Z`); undoing a change of time puts back the previous one.
+Snooze takes an issue out of your inbox until a time you pick, then brings it back on top, unread — and works on any visible issue even when it has no active inbox notification. Snooze from **Snooze** in the inbox issue header (or press `H`), from the **⋯** menu on an issue page, from the right-click menu in lists, boards, or the sidebar, from `⌘K`, from the button beside Archive when you hover an inbox row, or from a row's hover card. Pick **1 hour**, **3 hours**, **1 day**, **3 days** or **1 week**, or **Pick a date and time…** for any time within a year. A day or more keeps the current time of day, except that one chosen between 22:00 and 6:00 comes back at 9:00. The confirmation lets you undo (`Z`); undoing a change of time puts back the previous one, and undoing a brand-new reminder removes it cleanly without leaving it in the inbox.
 
 While an issue is snoozed:
 
 - new notifications on it wait with it and don't count toward the unread badge. When it comes back, the row says **Snooze ended** and how many updates arrived meanwhile;
 - it comes back early when someone mentions you by name, it is assigned to you, a run fails, all its sub-issues finish, or all its blockers end. `@all` mentions don't wake it;
 - **Mark all as read** and the archive-all actions leave it alone. Archiving it ends the snooze, and so does completing the issue yourself while **Archive issues you handle** counts completing (it does by default);
-- opening the issue's own page doesn't read it or end the snooze. Open it from the **Snoozed** tab and the header shows when it comes back. Click that time to bring it back now (`H`) or pick another time.
+- opening the issue's own page doesn't read it or end the snooze; while snoozed, the header shows a pill with when it comes back. Click that time to reschedule, bring it back now (`H`), or **Cancel snooze** (on a standalone reminder with no real notifications, which removes it without moving it into the inbox).
 
 Snooze is personal: it only changes your own inbox. Everything you've snoozed is on the **Snoozed** tab, where the button on each row brings it back now.
 

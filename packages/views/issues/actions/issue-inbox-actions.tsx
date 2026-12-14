@@ -14,7 +14,7 @@ import {
   useInboxSelectionStore,
   type LastInboxCleared,
 } from "@multica/core/inbox/selection-store";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, Issue } from "@multica/core/types";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -31,7 +31,7 @@ import {
 import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
 import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
-import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
+import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import { useAutoArchiveCause } from "../../inbox/components/use-auto-archive-cause";
@@ -63,6 +63,7 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const markRead = useMarkInboxRead();
   const markUnread = useMarkInboxUnread();
   const { snooze, unsnooze } = useInboxSnooze();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = item ? undefined : findSnoozedInboxIssue(snoozedList, issueId);
 
@@ -170,8 +171,9 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
     snoozed,
     next,
     restore,
-    snooze,
     unsnooze,
+    snoozeIssue,
+    unsnoozeIssue,
     archiveItem,
     unsubscribeItem,
     snoozeItem,
@@ -213,8 +215,9 @@ export function IssueInboxBar({
     snoozed,
     next,
     restore,
-    snooze,
     unsnooze,
+    snoozeIssue,
+    unsnoozeIssue,
     archiveItem,
     unsubscribeItem,
     snoozeItem,
@@ -253,8 +256,19 @@ export function IssueInboxBar({
           until={new Date(snoozed.snoozed_until)}
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
-          onSnooze={(until) => snooze({ id: snoozed.item_id }, until)}
+          onSnooze={(until) =>
+            snoozeIssue(
+              {
+                id: issueId,
+                identifier: snoozed.issue_identifier,
+                title: snoozed.issue_title,
+                status: snoozed.issue_status,
+              },
+              until,
+            )
+          }
           onUnsnooze={() => unsnooze(snoozed.item_id, issueId)}
+          onCancel={snoozed.standalone ? () => unsnoozeIssue(issueId, { discard: true }) : undefined}
           next={settled ? next : null}
           onNext={moveOn}
         />
@@ -377,6 +391,34 @@ export function IssueInboxGuestMoreMenu({
 }
 
 /**
+ * Non-inbox issue header status pill: renders nothing unless this issue is
+ * currently snoozed for the viewer, in which case it shows the return time and
+ * opens the snooze menu to cancel, bring back now, or reschedule (MUL-11141).
+ */
+export function IssueSnoozeBar({ issue }: { issue: Issue }) {
+  const wsId = useWorkspaceId();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+  const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
+  const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
+  const [open, setOpen] = useState(false);
+
+  if (!snoozed) return null;
+
+  return (
+    <SnoozedBar
+      until={new Date(snoozed.snoozed_until)}
+      open={open}
+      onOpenChange={setOpen}
+      onSnooze={(until) => snoozeIssue(issue, until)}
+      onUnsnooze={() => unsnoozeIssue(issue.id)}
+      onCancel={snoozed.standalone ? () => unsnoozeIssue(issue.id, { discard: true }) : undefined}
+      next={null}
+      onNext={() => {}}
+    />
+  );
+}
+
+/**
  * A snoozed issue's header controls: when it comes back, which opens the way
  * to bring it back now or change the time, then the way on.
  */
@@ -386,6 +428,7 @@ function SnoozedBar({
   onOpenChange,
   onSnooze,
   onUnsnooze,
+  onCancel,
   next,
   onNext,
 }: {
@@ -394,6 +437,7 @@ function SnoozedBar({
   onOpenChange: (open: boolean) => void;
   onSnooze: (until: Date) => void;
   onUnsnooze: () => void;
+  onCancel?: () => void;
   /** Set while the section keeps the row it snoozed in place. */
   next: InboxItem | null;
   onNext: () => void;
@@ -409,6 +453,7 @@ function SnoozedBar({
         snoozed
         onSnooze={onSnooze}
         onUnsnooze={onUnsnooze}
+        onCancel={onCancel}
         side="bottom"
         trigger={<InboxBarButton icon={<AlarmClock />} label={label} />}
       />

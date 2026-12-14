@@ -261,8 +261,10 @@ issue inside a workflow needs none of them.
   workflow with `uses_default: true` when the project has none set.
 - One step: `multica workflow handoff set <workflow> <status-key>` with
   `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad),
-  `--instructions` / `--instructions-file`, `--next`, `--back`. Flags you do
-  not pass keep their current value. The change applies to every project on
+  `--instructions` / `--instructions-file`, `--next`, `--back`, or
+  `--route-by-instructions` to let the agent pick the next status from the
+  instructions, which reference a status as `{{status:<key>}}` (it clears
+  next and back). Flags you do not pass keep their current value. The change applies to every project on
   that workflow; `--copy-for-project <project-id>` saves it on a copy only that
   project uses.
 - Whole workflow: `multica workflow create|update --steps-file <json>`

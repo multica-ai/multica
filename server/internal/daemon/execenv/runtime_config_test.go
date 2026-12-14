@@ -916,7 +916,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
-		"lark-cli skills list",
+		"\"$LARK_CLI_PATH\" skills list",
 		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
 		"apps_request_connection",
 	} {
@@ -924,8 +924,14 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, block)
 		}
 	}
-	if strings.Contains(block, "was not detected on this runtime host") {
+	if strings.Contains(block, "${LARK_CLI_PATH:-lark-cli}") {
+		t.Errorf("must not fall back to unverified PATH lark-cli:\n%s", block)
+	}
+	if strings.Contains(block, "was not detected and could not be downloaded") {
 		t.Errorf("unexpected missing-binary note when binary is present:\n%s", block)
+	}
+	if !strings.Contains(block, "LARK_CLI_PATH") {
+		t.Errorf("expected LARK_CLI_PATH guidance in\n%s", block)
 	}
 
 	missingBlock := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
@@ -933,8 +939,14 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 		AccountScope: "personal", Level: "write", AccountStatus: "connected",
 		CLIBrand: "feishu", CLIAppID: "cli_abc", CLIBinaryMissing: true,
 	}})
-	if !strings.Contains(missingBlock, "-tags authsidecar") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
+	if !strings.Contains(missingBlock, "multica daemon ensure-lark-cli") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
 		t.Errorf("missing binary guidance absent:\n%s", missingBlock)
+	}
+	if !strings.Contains(missingBlock, "Do NOT invoke an unverified `lark-cli` from `PATH`") {
+		t.Errorf("missing binary guidance must forbid unverified PATH fallback:\n%s", missingBlock)
+	}
+	if strings.Contains(missingBlock, "\"$LARK_CLI_PATH\" skills list") {
+		t.Errorf("missing binary block must not instruct invoking $LARK_CLI_PATH:\n%s", missingBlock)
 	}
 }
 
@@ -2729,7 +2741,7 @@ func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 	}
 	// "Read the doc and the whole discussion" lives only in the per-turn
 	// message, whose read steps carry the doc and discussion IDs.
-	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion"} {
+	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion", "thread reply alone does not restart"} {
 		if strings.Contains(brief, unwanted) {
 			t.Fatalf("doc brief must not contain %q", unwanted)
 		}

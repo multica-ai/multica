@@ -121,7 +121,8 @@
     "app_action_result": "应用操作结果",
     "doc_comment": "文档有新评论",
     "doc_mentioned": "在文档中提到了你",
-    "blockers_done": "等待的任务已结束"
+    "blockers_done": "等待的任务已结束",
+    "issue_snoozed": "延后提醒"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -232,7 +233,9 @@
     "failed": "延后失败",
     "unsnooze_failed": "恢复失败",
     "view_empty": "没有延后的事项",
-    "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。"
+    "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。",
+    "cancel": "取消延后",
+    "toast_cancelled": "已取消延后"
   },
   "auto_archive_prompt": {
     "title": "处理完的通知，可以自动归档",
