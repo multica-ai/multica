@@ -58,6 +58,10 @@ var cliLoginCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 const invalidCLILoginCodeMessage = "invalid or expired code"
 
+// cliLoginRequestBodyLimit caps both request bodies: they carry a 43-character
+// challenge, or a 32-character code and a verifier of at most 128 characters.
+const cliLoginRequestBodyLimit = 4 << 10
+
 type CreateCLILoginCodeRequest struct {
 	CodeChallenge string `json:"code_challenge"`
 }
@@ -81,7 +85,7 @@ func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CreateCLILoginCodeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, cliLoginRequestBodyLimit)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -109,7 +113,7 @@ func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge: challenge,
 		TtlSeconds:    cliLoginCodeTTL.Seconds(),
 	}); err != nil {
-		slog.Warn("cli-login-code: failed to store code", append(logger.RequestAttrs(r), "error", err, "user_id", userID)...)
+		slog.Warn("cli-login-code: failed to store code", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to generate code")
 		return
 	}
@@ -126,7 +130,7 @@ func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
 // rate-limited per IP at the router.
 func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	var req ExchangeCLILoginCodeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, cliLoginRequestBodyLimit)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -158,6 +162,12 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to load user")
+		return
+	}
+	// The same gate as every other sign-in: an email taken off the access
+	// allowlist after the code was minted cannot finish the login.
+	if !auth.IsEmailAccessAllowed(user.Email) {
+		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
 		return
 	}
 

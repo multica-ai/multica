@@ -219,3 +219,46 @@ func TestPKCES256ChallengeFromVerifier_RFC7636Vector(t *testing.T) {
 		t.Fatalf("isPKCES256Challenge rejected a valid S256 challenge")
 	}
 }
+
+// An email taken off the access allowlist after its code was minted cannot
+// finish the login: the exchange applies the same gate as every sign-in.
+func TestCLILoginCode_RejectsEmailOffAccessAllowlist(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no database connection")
+	}
+	cleanupCLILoginCodes(t)
+	verifier, challenge := newTestPKCEPair(t)
+	minted := mintCLILoginCode(t, challenge)
+
+	allowlist, err := auth.ParseAccessAllowlist("*@allowed.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(allowlist)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+
+	w := exchangeCLILoginCode(minted.Code, verifier)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("exchange status = %d, want 403 (body: %s)", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), `"token"`) {
+		t.Fatalf("rejected exchange leaked a token: %s", w.Body.String())
+	}
+}
+
+func TestCLILoginCode_RejectsOversizedBodies(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no database connection")
+	}
+	cleanupCLILoginCodes(t)
+	huge := strings.Repeat("a", cliLoginRequestBodyLimit)
+
+	w := httptest.NewRecorder()
+	testHandler.CreateCLILoginCode(w, newRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": huge}))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid request body") {
+		t.Fatalf("oversized mint status = %d, want 400 invalid request body (body: %s)", w.Code, w.Body.String())
+	}
+	if w := exchangeCLILoginCode(huge, huge); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid request body") {
+		t.Fatalf("oversized exchange status = %d, want 400 invalid request body (body: %s)", w.Code, w.Body.String())
+	}
+}
