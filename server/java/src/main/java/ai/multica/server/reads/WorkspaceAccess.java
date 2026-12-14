@@ -24,11 +24,13 @@ class WorkspaceAccess {
             "workspace", "workspace-members", "workspace-invitations", "share-links", "workspace-pin", "revoke-invitation");
     private static final Set<String> PROJECT_READS = Set.of(
             "workspace-members", "workspace-invitations", "labels", "project-members", "project-progress",
-            "issue-unread", "issue-subscriptions", "projects", "project", "issue-views", "issue-view",
+            "issue-unread", "issue-subscriptions", "issue-details", "issue-subscribers",
+            "projects", "project", "issue-views", "issue-view",
             "issue-workflows", "issue-workflow", "inbox", "issue-view-preferences", "dashboard-usage", "pins",
             "doc-versions", "workflow-write", "project-folders", "project-subscription", "project-resources", "project-activity");
     private static final Set<String> GUEST_READS = Set.of(
-            "workspace", "workspace-members", "issue-unread", "issue-subscriptions", "projects", "project",
+            "workspace", "workspace-members", "issue-unread", "issue-subscriptions", "issue-details", "issue-subscribers",
+            "projects", "project",
             "project-progress", "labels", "issue-statuses", "issue-workflows", "preferences",
             "inbox", "inbox-summary", "issue-view-preferences", "pins", "project-subscription", "project-resources", "project-activity");
     private static final Pattern GUEST_CAPABILITY = Pattern.compile(
@@ -197,7 +199,7 @@ class WorkspaceAccess {
             case "GET" -> GUEST_READS.contains(operation);
             case "PATCH" -> "patch-preferences".equals(operation);
             case "PUT" -> Set.of("put-preferences", "issue-view-preferences", "pins", "project-subscription").contains(operation);
-            case "POST" -> Set.of("auto-archive-prompt", "pins", "inbox").contains(operation);
+            case "POST" -> Set.of("auto-archive-prompt", "pins", "inbox", "issue-subscribers").contains(operation);
             case "DELETE" -> Set.of("pins", "inbox", "project-subscription").contains(operation);
             default -> false;
         };

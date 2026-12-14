@@ -99,6 +99,11 @@
                     <include>share_link.sql</include>
                     <include>invitation.sql</include>
                     <include>seat_capacity.sql</include>
+                    <include>issue.sql</include>
+                    <include>issue_label.sql</include>
+                    <include>subscriber.sql</include>
+                    <include>issue_unread.sql</include>
+                    <include>notification_preference.sql</include>
                     <include>issue_status.sql</include>
                     <include>issue_blocker.sql</include>
                     <include>issue_workflow.sql</include>

@@ -25,7 +25,8 @@ The default build in `server/bin/java` excludes this code and its queries.
 Without the two `MULTICA_TEST_*` variables, Maven skips the corresponding integration suites.
 Database tests use rollback transactions or committed, isolated fixtures with explicit cleanup for multi-connection tests.
 Redis tests remove their own keys. SMTP, Resend and OAuth tests use local fixtures.
-During the router comparison the Go tests bind the mail port on loopback to capture the code in memory.
+Reserve an additional disposable loopback Redis database for the router comparison. It leaves a bounded test stream.
+The Go tests bind the mail port on loopback to capture the code in memory.
 The router comparison below creates fixtures in the test database. Never run it against a live deployment.
 
 ```sh
@@ -36,7 +37,9 @@ The router comparison below creates fixtures in the test database. Never run it 
   export MULTICA_VERIFICATION_CODE_SECRET="$(openssl rand -hex 32)"
   export MULTICA_TEST_JAVA_PORT=8081
   export MULTICA_TEST_MAIL_PORT=8082
+  export MULTICA_TEST_JAVA_RELAY_REDIS_URL=redis://127.0.0.1:6379/3
   export MULTICA_JAVA_PREFERENCE_WRITES=true
+  REDIS_URL="$MULTICA_TEST_JAVA_RELAY_REDIS_URL" MULTICA_JAVA_REALTIME_RELAY=true REALTIME_RELAY_SHARDS=1 \
   SMTP_HOST="" RESEND_API_KEY=local-test RESEND_BASE_URL="http://127.0.0.1:$MULTICA_TEST_MAIL_PORT/" \
     PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
   pid=$!
@@ -87,6 +90,7 @@ The delegated routes listed in the next section can also be called directly with
 | Preferences and pins | `/api/issue-view-preferences`, auto-archive prompt, `/api/pins`, `/api/chat/pinned-agents`, workspace pin |
 | Organization | Label and issue view mutations, invitation decline and revocation, share link rotation and revocation |
 | Projects | Search, owner overview of private projects, activity, subscriptions, project resources and optional project folders |
+| Issues | Metadata, labels, children, child progress, duplicates, subscribers, subscribe, unsubscribe, subtree opt-out, undo, read and unread |
 | Issue statuses | Create, update, reorder and archive under `/api/issue-statuses` |
 | Workflows | Create, update, delete, handoffs and brief under `/api/issue-workflows`, switch via POST `/api/projects/{id}/workflow` |
 | Documents | Search, version history and detail, comments and task runs under `/api/docs` |
@@ -108,9 +112,26 @@ Task tokens cannot delete notifications. Unmarked routes refuse them. Keep daemo
 
 Keep production clients on Go during comparison. Direct document reads see stored snapshots.
 Route agent reads and requests with `flush=true` through Go when collaboration is active.
-Spring events stay local. WebSocket fanout, daemon notifications and cloud seat release still depend on Go.
+WebSocket connections, daemon notifications and cloud seat release still depend on Go.
 Direct inbox summaries for workspace-bound personal tokens are restricted to their bound workspace.
 Dashboard usage is disabled on the Java listener when `MULTICA_CLOUD_URL` is set.
+
+## Private realtime updates
+
+Events are local by default. To send selected updates to an existing Go WebSocket server, set
+`MULTICA_JAVA_REALTIME_RELAY=true` and supply `REDIS_URL`. Both services must use the same Redis database,
+`REALTIME_RELAY_MODE=sharded`, shard count (`REALTIME_RELAY_SHARDS`, default 8), stream length and retention settings.
+The listener rejects an empty Redis URL or a different relay mode on startup. The comparison uses a single shard
+so test markers on the same stream can verify recipient order.
+
+- Pin changes and issue view preferences reach only the member's connections in the current workspace.
+- Issue read state and inbox read, archive, snooze and delete actions reach the recipient's connections across workspaces.
+- The Java publisher validates the actor, recipient and payload, then appends after commit.
+  A failed append logs a warning. It does not repeat the write or reverse the database change.
+- Go handles replay, connection membership checks and delivery. Other events, including subscriber changes,
+  new inbox notifications and project activity, still require the Go write path for live updates.
+
+Unset `MULTICA_JAVA_REALTIME_RELAY` to stop publishing from Java.
 
 ## Delegating authenticated requests
 

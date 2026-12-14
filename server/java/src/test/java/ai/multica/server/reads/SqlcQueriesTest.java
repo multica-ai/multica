@@ -26,6 +26,19 @@ class SqlcQueriesTest {
     }
 
     @Test
+    void stripsOnlyCommentsAfterTheStatementTerminator() {
+        var source = new SqlcQueries("""
+                -- name: One :one
+                SELECT ';', $$;$$, "a;b" /* ; */; -- trailing ; $2
+                /* more context */
+                -- name: Two :one
+                SELECT 1; /* comment */ SELECT 2; /* comment */
+                """);
+        assertThat(source.statement("One")).isEqualTo("SELECT ';', $$;$$, \"a;b\" /* ; */;");
+        assertThatThrownBy(() -> source.statement("Two")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void readsTheBundledSqlcSources() {
         var list = SqlcQueries.load("inbox.sql").statement("ListInboxItems", "workspace_id", "recipient_type", "recipient_id");
         assertThat(list).contains("i.workspace_id = :workspace_id", ":hidden_project_ids::uuid[]", "LIMIT :row_limit");

@@ -15,7 +15,8 @@ final class SqlcQueries {
     private static final Pattern TOKEN = Pattern.compile(
             "(?s)--[^\\r\\n]*|/\\*.*?\\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\""
             + "|(\\$(?:[A-Za-z_]\\w*)?\\$).*?\\1"
-            + "|\\bsqlc\\.(n?arg|embed)\\(\\s*'?(\\w+)'?\\s*\\)|\\$(\\d+)");
+            + "|\\bsqlc\\.(n?arg|embed)\\(\\s*'?(\\w+)'?\\s*\\)|\\$(\\d+)|;");
+    private static final Pattern TRAILING = Pattern.compile("(?s)(?:\\s++|--[^\\r\\n]*+|/\\*.*?\\*/)*+");
     private final Map<String, String> statements = new HashMap<>();
 
     static SqlcQueries load(String file) {
@@ -53,6 +54,18 @@ final class SqlcQueries {
         String source = statements.get(name);
         if (source == null) {
             throw new IllegalArgumentException("Missing SQL statement " + name);
+        }
+        // pgJDBC can treat a trailing comment after the terminator as a second result.
+        // Inspect only unquoted semicolons and reject a second executable statement.
+        var tokens = TOKEN.matcher(source);
+        while (tokens.find()) {
+            if (";".equals(tokens.group())) {
+                if (!TRAILING.matcher(source).region(tokens.end(), source.length()).matches()) {
+                    throw new IllegalArgumentException("Multiple SQL statements in " + name);
+                }
+                source = source.substring(0, tokens.end());
+                break;
+            }
         }
         return TOKEN.matcher(source).replaceAll(token -> {
             if (token.group(2) != null) {

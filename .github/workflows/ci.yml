@@ -616,11 +616,13 @@ jobs:
         env:
           MULTICA_TEST_JAVA_PORT: "18081"
           MULTICA_TEST_MAIL_PORT: "18082"
+          MULTICA_TEST_JAVA_RELAY_REDIS_URL: redis://127.0.0.1:6379/3
           MULTICA_JAVA_PREFERENCE_WRITES: "true"
         run: |
           export MULTICA_JAVA_SECRET="$(openssl rand -hex 32)"
           export JWT_SECRET="$(openssl rand -hex 32)"
           export MULTICA_VERIFICATION_CODE_SECRET="$(openssl rand -hex 32)"
+          REDIS_URL="$MULTICA_TEST_JAVA_RELAY_REDIS_URL" MULTICA_JAVA_REALTIME_RELAY=true REALTIME_RELAY_SHARDS=1 \
           SMTP_HOST="" RESEND_API_KEY=local-test RESEND_BASE_URL="http://127.0.0.1:$MULTICA_TEST_MAIL_PORT/" \
             PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
           pid=$!

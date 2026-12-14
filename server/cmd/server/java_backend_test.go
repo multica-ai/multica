@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func readRouter(t *testing.T, port, key string) http.Handler {
@@ -238,6 +239,25 @@ func TestJavaBackendParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	issueID := seedIssue(t, ctx)
+	issuePath := "/api/issues/" + issueID.String()
+	fx := workspaceFixture(t)
+	child := fx.Issue(t, "Completed child", testutil.Cols{
+		"parent_issue_id": issueID.String(), "project_id": projectID, "status": "done",
+	})
+	duplicate := fx.Issue(t, "Duplicate", testutil.Cols{
+		"duplicate_of_issue_id": issueID.String(), "project_id": projectID, "status": "cancelled",
+	})
+	hiddenIssue := fx.Issue(t, "Private child", testutil.Cols{
+		"parent_issue_id": issueID.String(), "project_id": hiddenID,
+	})
+	if _, err := testPool.Exec(ctx, "INSERT INTO issue_to_label(issue_id,label_id) VALUES ($1,$3),($2,$3)", child, issueID, labelID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), "DELETE FROM issue_to_label WHERE label_id=$1", labelID); err != nil {
+			t.Error(err)
+		}
+	})
 	if _, err := testPool.Exec(ctx, "UPDATE issue SET project_id=$1 WHERE id=$2 AND workspace_id=$3", projectID, issueID, testWorkspaceID); err != nil {
 		t.Fatal(err)
 	}
@@ -289,6 +309,10 @@ func TestJavaBackendParity(t *testing.T) {
 		"/api/workspaces/" + testWorkspaceID + "/share-links", "/api/invitations", "/api/invitations/" + inviteID,
 		"/api/invitations/invalid", "/api/invitations/" + uuid.NewString(),
 		"/api/issues/unread", "/api/issues/unread?cursor=bad", "/api/issues/subscribed",
+		issuePath + "/metadata", issuePath + "/labels", issuePath + "/children", issuePath + "/duplicates",
+		issuePath + "/subscribers", "/api/issues/" + duplicate + "/duplicates", "/api/issues/" + hiddenIssue + "/metadata",
+		"/api/issues/children", "/api/issues/children?parent_ids=bad", "/api/issues/children?parent_ids=" + issueID.String(),
+		"/api/issues/child-progress", "/api/issues/invalid/children", "/api/issues/" + uuid.NewString() + "/labels",
 		"/api/issue-views", "/api/issue-views?scope_type=all", "/api/issue-views?scope_type=workspace",
 		"/api/issue-views/" + viewID, "/api/issue-views/invalid", "/api/issue-views/" + uuid.NewString(),
 		"/api/projects/private", "/api/projects/search", "/api/projects/search?q=Demo", "/api/projects/search?q=50%25", "/api/projects/search?q=Unicode+Demo", "/api/projects/search?q=Restricted", "/api/projects/search?q=Demo&offset=1",
@@ -372,6 +396,8 @@ func TestJavaBackendParity(t *testing.T) {
 			"/api/docs/" + docID + "/comments", "/api/docs/" + docID + "/task-runs",
 			"/api/me", "/api/workspaces", "/api/docs", "/api/docs?scope=private", "/api/docs/" + docID,
 			"/api/issue-views?scope_type=all", "/api/issue-views/" + viewID, "/api/issues/unread", "/api/issues/subscribed",
+			issuePath + "/metadata", issuePath + "/labels", issuePath + "/children", issuePath + "/duplicates",
+			issuePath + "/subscribers", "/api/issues/" + hiddenIssue + "/metadata", "/api/issues/child-progress",
 			"/api/notification-preferences", "/api/issue-view-preferences?scope_type=workspace",
 			"/api/inbox", "/api/inbox/unread-summary", "/api/pins", "/api/chat/pinned-agents",
 			"/api/labels", "/api/labels/" + labelID, "/api/labels?workspace_id=" + testWorkspaceID + "&workspace_id=" + uuid.NewString(),
@@ -405,6 +431,33 @@ func TestJavaBackendParity(t *testing.T) {
 		for _, router := range []http.Handler{original, direct} {
 			if rec := authenticatedRead(router, "/api/labels", token); rec.Code != 401 {
 				t.Fatalf("terminal task got %d", rec.Code)
+			}
+		}
+	})
+
+	t.Run("issue-subscriptions", func(t *testing.T) {
+		for i, step := range []struct {
+			action string
+			status int
+		}{
+			{"read", 200}, {"unread", 200}, {"unread", 200}, {"read", 200},
+			{"unsubscribe", 200}, {"unsubscribe/undo", 200}, {"unsubscribe/undo", 409},
+			{"unsubscribe", 200}, {"unsubscribe/undo", 200}, {"subscribe", 200},
+			{"unsubscribe/subtree", 200}, {"subscribe", 200},
+		} {
+			writer := []http.Handler{direct, original}[i%2]
+			rec := authenticatedRequest(writer, "POST", issuePath+"/"+step.action, testToken, "{}")
+			if rec.Code != step.status {
+				t.Fatalf("step %d %s got %d, want %d", i, step.action, rec.Code, step.status)
+			}
+			for _, path := range []string{issuePath + "/subscribers", "/api/issues/subscribed", "/api/issues/unread"} {
+				a := authenticatedRead(original, path, testToken)
+				b := authenticatedRead(direct, path, testToken)
+				var want, got any
+				if a.Code != 200 || b.Code != 200 || json.Unmarshal(a.Body.Bytes(), &want) != nil ||
+					json.Unmarshal(b.Body.Bytes(), &got) != nil || !reflect.DeepEqual(want, got) {
+					t.Fatalf("issue state mismatch at step %d for %s (Go %d, Java %d)", i, path, a.Code, b.Code)
+				}
 			}
 		}
 	})
