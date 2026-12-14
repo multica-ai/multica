@@ -307,3 +307,23 @@ func TestConnectVCSRejectsMetadataInstanceURL(t *testing.T) {
 		})
 	}
 }
+
+// A host that does not resolve is unreachable, not a rejected address: the
+// response matches what the token check reports for an unreachable instance.
+func TestConnectVCSUnresolvedInstanceHostIsUnreachable(t *testing.T) {
+	withVCSBox(t)
+	t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+
+	req := vcsHandlerRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/vcs/connections", map[string]any{
+		"provider":     "forgejo",
+		"instance_url": "https://multica-unresolved-instance.invalid",
+		"access_token": "test-token",
+	}, "")
+	var resp struct {
+		Error string `json:"error"`
+	}
+	testutil.Call(t, testHandler.ConnectVCS, req).Want(http.StatusBadGateway).JSON(&resp)
+	if resp.Error != "could not reach the provider instance" {
+		t.Fatalf("error = %q", resp.Error)
+	}
+}

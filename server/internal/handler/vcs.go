@@ -194,7 +194,18 @@ func (h *Handler) ConnectVCS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := vcs.ValidateInstanceURL(r.Context(), instanceURL, nil); err != nil {
-		writeError(w, http.StatusBadRequest, "instance_url is not a permitted provider address")
+		if errors.Is(err, vcs.ErrForbiddenInstance) {
+			writeError(w, http.StatusBadRequest, "instance_url is not a permitted provider address")
+			return
+		}
+		// The host did not resolve. Report it the way the token check reports
+		// an instance it cannot reach, instead of as a rejected address.
+		slog.Warn("vcs: connect instance host lookup failed",
+			"workspace_id", workspaceID,
+			"provider", provider.Kind(),
+			"host", parsed.Host,
+			"err", err)
+		writeError(w, http.StatusBadGateway, vcsValidationFailureMessage(err))
 		return
 	}
 

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -116,5 +117,56 @@ func TestIsForbiddenInstanceAddress(t *testing.T) {
 		if isForbiddenInstanceAddress(addr) {
 			t.Fatalf("isForbiddenInstanceAddress(%s) = true, want false", raw)
 		}
+	}
+}
+
+func TestValidateInstanceURLUnresolvedHostIsNotForbidden(t *testing.T) {
+	t.Parallel()
+
+	err := ValidateInstanceURL(context.Background(), "https://missing.example", staticResolver{})
+	if err == nil {
+		t.Fatal("expected lookup error")
+	}
+	if errors.Is(err, ErrForbiddenInstance) {
+		t.Fatalf("unresolved host reported as forbidden: %v", err)
+	}
+}
+
+// A proxy on loopback must not make every provider request fail the dial
+// check. The instance host is still checked before the request goes to the
+// proxy.
+func TestInstanceHTTPClientWorksThroughLoopbackProxy(t *testing.T) {
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		_, _ = w.Write([]byte("via proxy"))
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatalf("parse proxy URL: %v", err)
+	}
+
+	client := newInstanceHTTPClient()
+	client.Transport.(*instanceTransport).base.Proxy = http.ProxyURL(proxyURL)
+
+	resp, err := client.Get("http://provider.example/api/v4/user")
+	if err != nil {
+		t.Fatalf("request through loopback proxy: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "via proxy" || proxied.Load() != 1 {
+		t.Fatalf("status = %d, body = %q, proxied = %d", resp.StatusCode, body, proxied.Load())
+	}
+
+	for _, raw := range []string{"http://127.0.0.1:3000/", "http://169.254.169.254/", "http://localhost:3000/"} {
+		_, err := client.Get(raw)
+		if !errors.Is(err, ErrForbiddenInstance) {
+			t.Fatalf("GET %s through proxy: err = %v, want ErrForbiddenInstance", raw, err)
+		}
+	}
+	if proxied.Load() != 1 {
+		t.Fatalf("forbidden instance reached the proxy: proxied = %d", proxied.Load())
 	}
 }

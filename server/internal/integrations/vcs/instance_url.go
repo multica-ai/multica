@@ -53,6 +53,10 @@ func OverrideInstanceAddressPolicyForTest(fn func(netip.Addr) bool) func() {
 // ValidateInstanceURL checks that a ConnectVCS instance URL is an absolute
 // http(s) URL whose host is safe to request from the Multica server (GH #9439).
 // userinfo is rejected so a token cannot be smuggled in the URL.
+//
+// A host that cannot be resolved is not forbidden: the lookup error is
+// returned as-is, so the caller reports it like any other unreachable
+// instance instead of as a rejected address.
 func ValidateInstanceURL(ctx context.Context, raw string, resolver Resolver) error {
 	parsed, err := url.Parse(NormalizeInstanceURL(raw))
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
@@ -141,10 +145,71 @@ func isForbiddenInstanceAddress(address netip.Addr) bool {
 	return false
 }
 
+// proxyDialKey marks a dial that connects to the configured proxy rather than
+// to the instance itself.
+type proxyDialKey struct{}
+
+// instanceTransport checks the instance address of every request. When the
+// request goes directly to the instance, the transport's DialContext resolves
+// the host and dials only a permitted address, which also covers DNS changes
+// between the check and the connection. When the request goes through a proxy,
+// the dial connects to the proxy (often on 127.0.0.1), so the proxy itself is
+// dialed unchecked and the instance host is validated here instead; the proxy
+// resolves the host on its side.
+type instanceTransport struct {
+	base *http.Transport
+}
+
+func (t *instanceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxy := t.base.Proxy
+	if proxy == nil {
+		proxy = http.ProxyFromEnvironment
+	}
+	proxyURL, err := proxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL != nil {
+		if err := validateInstanceRequestURL(req.Context(), req.URL); err != nil {
+			return nil, err
+		}
+		req = req.Clone(context.WithValue(req.Context(), proxyDialKey{}, true))
+	}
+	return t.base.RoundTrip(req)
+}
+
+func validateInstanceRequestURL(ctx context.Context, u *url.URL) error {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || isForbiddenInstanceHostname(host) {
+		return ErrForbiddenInstance
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !instanceAddressPermitted(ip.Unmap()) {
+			return ErrForbiddenInstance
+		}
+		return nil
+	}
+	addresses, err := lookupInstanceAddresses(ctx, host, nil)
+	if err != nil {
+		// Leave resolution failures to the proxy and report them as a normal
+		// request failure, as a direct request would.
+		return nil
+	}
+	for _, address := range addresses {
+		if !instanceAddressPermitted(address) {
+			return ErrForbiddenInstance
+		}
+	}
+	return nil
+}
+
 func newInstanceHTTPClient() *http.Client {
 	dialer := &net.Dialer{Timeout: instanceRequestTimeout, KeepAlive: 30 * time.Second}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if proxied, _ := ctx.Value(proxyDialKey{}).(bool); proxied {
+			return dialer.DialContext(ctx, network, address)
+		}
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, err
@@ -172,7 +237,7 @@ func newInstanceHTTPClient() *http.Client {
 	}
 	return &http.Client{
 		Timeout:       instanceRequestTimeout,
-		Transport:     transport,
+		Transport:     &instanceTransport{base: transport},
 		CheckRedirect: checkInstanceRedirect,
 	}
 }
