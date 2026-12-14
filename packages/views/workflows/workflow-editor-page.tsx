@@ -325,6 +325,23 @@ export function WorkflowEditorPage({
     selectedColumn && "status_key" in selectedColumn
       ? { status_key: selectedColumn.status_key, ...(draft.handoffs[selectedColumn.id] ?? NO_HANDOFF) }
       : null;
+  // What the save writes for a step's handoff, which the brief preview shows
+  // too: the parts its handler uses, with next and back dropped when they
+  // name a status the draft no longer lists.
+  const listedTargets = new Set(targetKeys);
+  const savedPart = (raw: Handoff | undefined): Handoff | undefined => {
+    if (!raw) return undefined;
+    const h = savedHandoff(raw);
+    return {
+      ...h,
+      next_status_key: h.next_status_key && listedTargets.has(h.next_status_key) ? h.next_status_key : undefined,
+      back_status_key: h.back_status_key && listedTargets.has(h.back_status_key) ? h.back_status_key : undefined,
+    };
+  };
+  // The server can render only statuses that exist, so a draft that creates
+  // one previews after the save, when the preview matches what runs.
+  const createsStatuses = draft.middle.some((c) => "new_name" in c);
+  const previewSteps = targetKeys.map((status_key) => ({ status_key, ...(savedPart(draft.handoffs[status_key]) ?? NO_HANDOFF) }));
   const patchHandoff = (id: string, patch: Partial<Handoff>) =>
     setDraft((d) => ({ ...d, handoffs: { ...d.handoffs, [id]: { ...(d.handoffs[id] ?? NO_HANDOFF), ...patch } } }));
 
@@ -347,16 +364,14 @@ export function WorkflowEditorPage({
   };
 
   const save = async (mapping?: Record<string, string>) => {
-    const listed = new Set(targetKeys);
     const steps: IssueWorkflowStepInput[] = columns.map((c) => {
-      const raw = draft.handoffs[c.id];
-      const h = raw && savedHandoff(raw);
+      const h = savedPart(draft.handoffs[c.id]);
       const handoff = hasHandoff(h)
         ? {
             ...(h.handler.type !== "none" ? { handler: h.handler, instructions: h.instructions } : {}),
             ...(h.route_by_instructions !== undefined ? { route_by_instructions: h.route_by_instructions } : {}),
-            ...(h.next_status_key && listed.has(h.next_status_key) ? { next_status_key: h.next_status_key } : {}),
-            ...(h.back_status_key && listed.has(h.back_status_key) ? { back_status_key: h.back_status_key } : {}),
+            ...(h.next_status_key ? { next_status_key: h.next_status_key } : {}),
+            ...(h.back_status_key ? { back_status_key: h.back_status_key } : {}),
           }
         : {};
       return "status_key" in c
@@ -671,15 +686,16 @@ export function WorkflowEditorPage({
           onReplaceStatus={(key) => replaceStatus(current, key)}
           onRemove={canEdit && middleIds.has(current.id) ? () => removeColumn(current) : undefined}
           onPatch={(patch) => patchHandoff(current.id, patch)}
-          onPreview={saved && "status_key" in current ? () => setPreviewOpen(true) : undefined}
+          onPreview={saved && "status_key" in current && !createsStatuses ? () => setPreviewOpen(true) : undefined}
+          previewNote={saved && createsStatuses ? t(($) => $.workflows.editor.preview_needs_save) : undefined}
         />
         {saved && selectedStep && (
           <BriefPreviewDialog
             open={previewOpen}
             onOpenChange={setPreviewOpen}
             workflowId={saved.id}
-            step={selectedStep}
-            draftSteps={flow.steps}
+            step={{ status_key: selectedStep.status_key, ...(savedPart(draft.handoffs[selectedStep.status_key]) ?? NO_HANDOFF) }}
+            draftSteps={previewSteps}
           />
         )}
       </div>
@@ -886,6 +902,7 @@ function StepDetail({
   onRemove,
   onPatch,
   onPreview,
+  previewNote,
   defaultNextLabel,
 }: {
   column: DraftColumn;
@@ -899,6 +916,8 @@ function StepDetail({
   onRemove?: () => void;
   onPatch: (patch: Partial<Handoff>) => void;
   onPreview?: () => void;
+  /** Why the brief cannot be previewed yet, shown in its place. */
+  previewNote?: string;
   /** The default next status's label, resolved over the whole draft. */
   defaultNextLabel: string;
 }) {
@@ -988,6 +1007,7 @@ function StepDetail({
             canEdit={canEdit}
             onPatch={onPatch}
             onPreview={onPreview}
+            previewNote={previewNote}
             defaultNextLabel={defaultNextLabel}
           />
         ) : (

@@ -1806,7 +1806,8 @@
       "card_by_instructions": "按说明判断",
       "removed_referenced": "已移除\"{{status}}\"。{{steps}}的说明仍引用它，已标出。",
       "change_status": "更换\"{{status}}\"的状态",
-      "broken_refs": "{{steps}}的说明引用了已不在此工作流中的步骤。改好标红的引用后才能保存。"
+      "broken_refs": "{{steps}}的说明引用了已不在此工作流中的步骤。改好标红的引用后才能保存。",
+      "preview_needs_save": "新状态保存后才会创建，保存后再预览智能体收到的说明。"
     },
     "mapping": {
       "title": "将任务移入\"{{name}}\"",

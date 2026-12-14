@@ -1879,7 +1879,8 @@
       "card_by_instructions": "by instructions",
       "removed_referenced": "{{status}} removed. The instructions of {{steps}} still reference it and are marked.",
       "change_status": "Change the status of {{status}}",
-      "broken_refs": "The instructions of {{steps}} reference a step this workflow no longer has. Fix the marked references to save."
+      "broken_refs": "The instructions of {{steps}} reference a step this workflow no longer has. Fix the marked references to save.",
+      "preview_needs_save": "Save first to preview the agent’s brief: the new statuses don’t exist until then."
     },
     "mapping": {
       "title": "Move issues into {{name}}",

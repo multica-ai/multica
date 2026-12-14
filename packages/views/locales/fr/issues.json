@@ -1879,7 +1879,8 @@
       "card_by_instructions": "selon les instructions",
       "removed_referenced": "{{status}} retiré. Les instructions de {{steps}} le citent encore et sont signalées.",
       "change_status": "Changer le statut de {{status}}",
-      "broken_refs": "Les instructions de {{steps}} citent une étape que ce workflow n’a plus. Corrigez les références signalées pour enregistrer."
+      "broken_refs": "Les instructions de {{steps}} citent une étape que ce workflow n’a plus. Corrigez les références signalées pour enregistrer.",
+      "preview_needs_save": "Enregistrez d’abord pour prévisualiser les instructions de l’agent : les nouveaux statuts n’existent qu’après."
     },
     "mapping": {
       "title": "Déplacer les tâches vers {{name}}",

@@ -1879,7 +1879,8 @@
       "card_by_instructions": "pelas instruções",
       "removed_referenced": "{{status}} removido. As instruções de {{steps}} ainda o citam e foram marcadas.",
       "change_status": "Trocar o status de {{status}}",
-      "broken_refs": "As instruções de {{steps}} citam uma etapa que este fluxo não tem mais. Corrija as referências marcadas para salvar."
+      "broken_refs": "As instruções de {{steps}} citam uma etapa que este fluxo não tem mais. Corrija as referências marcadas para salvar.",
+      "preview_needs_save": "Salve antes para pré-visualizar as instruções do agente: os novos status só existem depois disso."
     },
     "mapping": {
       "title": "Mover tarefas para {{name}}",

@@ -1872,7 +1872,8 @@
       "card_by_instructions": "según las instrucciones",
       "removed_referenced": "Se quitó {{status}}. Las instrucciones de {{steps}} aún lo citan y quedan marcadas.",
       "change_status": "Cambiar el estado de {{status}}",
-      "broken_refs": "Las instrucciones de {{steps}} citan un paso que este flujo ya no tiene. Corrige las referencias marcadas para guardar."
+      "broken_refs": "Las instrucciones de {{steps}} citan un paso que este flujo ya no tiene. Corrige las referencias marcadas para guardar.",
+      "preview_needs_save": "Guarda primero para previsualizar las instrucciones del agente: los estados nuevos no existen hasta entonces."
     },
     "mapping": {
       "title": "Mover tareas a {{name}}",

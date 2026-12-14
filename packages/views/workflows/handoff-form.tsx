@@ -297,6 +297,7 @@ export function HandoffFields({
   canEdit,
   onPatch,
   onPreview,
+  previewNote,
   defaultNextLabel,
 }: {
   step: IssueWorkflowStep;
@@ -305,6 +306,8 @@ export function HandoffFields({
   canEdit: boolean;
   onPatch: (patch: Partial<IssueWorkflowStep>) => void;
   onPreview?: () => void;
+  /** Shown instead of the preview link when the brief cannot be previewed yet. */
+  previewNote?: string;
   /**
    * The default next status's label ("" for none), when it is resolved
    * against more columns than `workflow` lists — the editor's unsaved ones.
@@ -433,6 +436,9 @@ export function HandoffFields({
           <Eye aria-hidden className="size-3.5" />
           {t(($) => $.workflows.editor.preview_brief)}
         </button>
+      )}
+      {agent && !onPreview && previewNote && (
+        <p className="text-caption leading-5 text-muted-foreground">{previewNote}</p>
       )}
     </div>
   );
