@@ -37,7 +37,15 @@ type familyQueue interface {
 	PromoteFamilyTask(context.Context, pgtype.UUID) (db.AgentTaskQueue, error)
 }
 
-func activeOrchestrator(ctx context.Context, q familyQueue, issue db.Issue, agentID pgtype.UUID) (db.ListIssueFamilyRunsRow, error) {
+type stagePromoterKey struct{}
+
+// WithStagePromoter identifies the run moving a staged child out of backlog.
+// Admission checks its current role and status under the family lock.
+func WithStagePromoter(ctx context.Context, taskID pgtype.UUID) context.Context {
+	return context.WithValue(ctx, stagePromoterKey{}, taskID)
+}
+
+func activeOrchestrator(ctx context.Context, q familyQueue, issue db.Issue, agentID, promoterID pgtype.UUID) (db.ListIssueFamilyRunsRow, error) {
 	root := issue.ID
 	if issue.ParentIssueID.Valid {
 		root = issue.ParentIssueID
@@ -50,6 +58,12 @@ func activeOrchestrator(ctx context.Context, q familyQueue, issue db.Issue, agen
 		return db.ListIssueFamilyRunsRow{}, err
 	}
 	for _, run := range runs {
+		// A parent wakeup starts the next stage by promoting its children.
+		// Joining that work back into the promoting run would swallow it.
+		if run.ID == promoterID && run.IssueID == issue.ParentIssueID && run.Status == "running" &&
+			run.Wakeup && run.IsLeaderTask && run.SquadID == issue.AssigneeID {
+			continue
+		}
 		if run.IssueID != issue.ID && orchestrationRun(run) {
 			return run, nil
 		}
@@ -70,7 +84,11 @@ func planFamilyWait(ctx context.Context, q familyQueue, issue db.Issue, trigger 
 	if !orchestrationRun(trigger) {
 		return nil, nil
 	}
-	target, err := activeOrchestrator(ctx, q, issue, trigger.AgentID)
+	var promoterID pgtype.UUID
+	if issue.ParentIssueID.Valid && issue.Stage.Valid && trigger.IsLeaderTask && !trigger.Wakeup && !trigger.TriggerCommentID.Valid {
+		promoterID, _ = ctx.Value(stagePromoterKey{}).(pgtype.UUID)
+	}
+	target, err := activeOrchestrator(ctx, q, issue, trigger.AgentID, promoterID)
 	if err != nil || !target.ID.Valid {
 		return nil, err
 	}
@@ -128,7 +146,7 @@ func (s *TaskService) publishIssueTask(ctx context.Context, issue db.Issue, task
 // blocker finished. The normal pending-slot constraint still applies.
 func promoteFamilyTask(ctx context.Context, q familyQueue, row db.ListReadyFamilyTasksRow) (db.AgentTaskQueue, error) {
 	issue := db.Issue{ID: row.IssueID, WorkspaceID: row.WorkspaceID, ParentIssueID: row.ParentIssueID}
-	active, err := activeOrchestrator(ctx, q, issue, row.AgentID)
+	active, err := activeOrchestrator(ctx, q, issue, row.AgentID, pgtype.UUID{})
 	if err != nil || active.ID.Valid {
 		return db.AgentTaskQueue{}, err
 	}

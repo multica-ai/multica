@@ -19,7 +19,8 @@ func TestIssueFamilyWakeupDrainDB(t *testing.T) {
 	f.Cleanup(t, "DELETE FROM issue_child_event WHERE parent_id=$1", parent)
 	childRun := f.Task(t, agent, testutil.Cols{
 		"issue_id": child, "runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')"),
-		"is_leader_task": true, "squad_id": squad, "originator_user_id": f.UserID, "status": "running",
+		"is_leader_task": true, "squad_id": squad, "status": "running",
+		"originator_user_id": f.UserID, "accountable_user_id": f.UserID,
 	})
 	watch := wakeCreate(t, f, s, parent, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"task.deferred"}, Instruction: "Observe deferrals"})
 	w := wakeCreate(t, f, s, parent, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Check the build"})

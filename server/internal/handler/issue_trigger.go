@@ -138,7 +138,13 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 			slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
 		}
 	case willRun:
-		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote)
+		ctx := r.Context()
+		if actorType == "agent" && trigger.Source == service.RunSourceStatus && trigger.AssigneeType == "squad" && issue.Stage.Valid {
+			if taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID")); err == nil {
+				ctx = service.WithStagePromoter(ctx, taskID)
+			}
+		}
+		status, reason = h.dispatchIssueRun(ctx, issue, trigger, actorType, actorID, handoffNote)
 		if reason == ReasonInvocationNotAllowed {
 			if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
 				slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)

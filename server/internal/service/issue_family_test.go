@@ -147,6 +147,54 @@ func TestIssueFamilyOrchestration(t *testing.T) {
 	}
 }
 
+func TestIssueFamilyStagePromotionByLeaderRetry(t *testing.T) {
+	original := familyLeader(1, 0)
+	original.Wakeup, original.Status = true, "failed"
+	retry := original
+	retry.ID, retry.Status, retry.CanSteer = testUUID(91), "running", false
+	child := familyLeader(2, 1)
+	issue := familyIssue(child)
+	issue.Stage = pgtype.Int4{Int32: 2, Valid: true}
+	assignment := child
+	assignment.TriggerCommentID = pgtype.UUID{}
+	wakeup := assignment
+	wakeup.Wakeup = true
+	sibling := familyLeader(3, 1)
+
+	for _, tc := range []struct {
+		name     string
+		promoter pgtype.UUID
+		trigger  db.ListIssueFamilyRunsRow
+		runs     []db.ListIssueFamilyRunsRow
+		wantWait pgtype.UUID
+	}{
+		{"retry starts next stage", retry.ID, assignment, []db.ListIssueFamilyRunsRow{original, retry}, pgtype.UUID{}},
+		{"unrelated assignment", pgtype.UUID{}, assignment, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
+		{"other attempt", original.ID, assignment, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
+		{"worker reply", retry.ID, child, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
+		{"child wakeup", retry.ID, wakeup, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
+		{"another active sibling", retry.ID, assignment, []db.ListIssueFamilyRunsRow{retry, sibling}, sibling.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := WithStagePromoter(t.Context(), tc.promoter)
+			raw, err := planFamilyWait(ctx, &familyStore{runs: tc.runs}, issue, tc.trigger, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantWait.Valid {
+				if raw != nil {
+					t.Fatalf("stage promotion should queue its own leader task, got %s", raw)
+				}
+				return
+			}
+			var wait familyWait
+			if err := json.Unmarshal(raw, &wait); err != nil || wait.TaskID != tc.wantWait {
+				t.Fatalf("got %s (%v), want wait on %v", raw, err, tc.wantWait)
+			}
+		})
+	}
+}
+
 func TestIssueFamilyDeferredPromotion(t *testing.T) {
 	for _, pair := range [][2]db.ListIssueFamilyRunsRow{
 		{familyLeader(1, 0), familyLeader(2, 1)},

@@ -15,7 +15,8 @@ func TestIssueFamilySteerClaimAndAck(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
 	squad := dbfx.Squad(t, "Release", f.agentID)
 	dbfx.Exec(t, "UPDATE issue SET assignee_type='squad', assignee_id=$2 WHERE id=$1", f.issueID, squad)
-	dbfx.Exec(t, "UPDATE agent_task_queue SET is_leader_task=true, squad_id=$2, originator_user_id=$3 WHERE id=$1", f.taskID, squad, testUserID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET is_leader_task=true, squad_id=$2,
+		originator_user_id=$3, accountable_user_id=$3 WHERE id=$1`, f.taskID, squad, testUserID)
 	child := dbfx.Issue(t, "Release notes", testutil.Cols{
 		"parent_issue_id": f.issueID, "assignee_type": "squad", "assignee_id": squad,
 	})
