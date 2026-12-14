@@ -1205,3 +1205,57 @@ func TestMergeRuntimeAndAgentMcpConfigClaudeHonorsAgentCustomEnv(t *testing.T) {
 		t.Fatalf("daemon environment: servers = %v, want [daemon]", got)
 	}
 }
+
+func TestLoadClaudePluginMcpServersResolvesPluginRoot(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "prevue@prevue", "prevue", true)
+	manifest := `{"name":"prevue","mcpServers":{"prevue":{"command":"sh","args":["${CLAUDE_PLUGIN_ROOT}/bin/prevue-mcp"],"env":{"HOME_DIR":"${CLAUDE_PLUGIN_ROOT}"}}}}`
+	if err := os.WriteFile(filepath.Join(installPath, ".claude-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The Codex-style file Prevue also ships; plugin.json wins on the name.
+	codexStyle := `{"mcpServers":{"prevue":{"command":"sh","args":["./bin/prevue-mcp"],"cwd":"."}}}`
+	if err := os.WriteFile(filepath.Join(installPath, ".mcp.json"), []byte(codexStyle), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	servers := loadClaudePluginMcpServerConfigs(filepath.Join(home, ".claude"))
+	entry, ok := servers["prevue"].(map[string]any)
+	if !ok {
+		t.Fatalf("servers = %#v", servers)
+	}
+	want := filepath.Join(installPath, "bin", "prevue-mcp")
+	if got := entry["args"].([]any)[0]; got != want {
+		t.Fatalf("args[0] = %#v, want %q", got, want)
+	}
+	if got := entry["env"].(map[string]any)["HOME_DIR"]; got != installPath {
+		t.Fatalf("env HOME_DIR = %#v, want %q", got, installPath)
+	}
+	if _, hasCwd := entry["cwd"]; hasCwd {
+		t.Fatalf("inline plugin.json entry should win over .mcp.json: %#v", entry)
+	}
+}
+
+func TestLoadClaudePluginMcpServersAnchorsRelativeCwdAndArgs(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "tool@fixture", "tool", true)
+	config := `{"mcpServers":{"tool":{"command":"./bin/tool","args":["../shared/x.py","--flag","plain"],"cwd":"server"}}}`
+	if err := os.WriteFile(filepath.Join(installPath, "mcp.json"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	entry := loadClaudePluginMcpServerConfigs(filepath.Join(home, ".claude"))["tool"].(map[string]any)
+	cwd := filepath.Join(installPath, "server")
+	if entry["cwd"] != cwd {
+		t.Fatalf("cwd = %#v, want %q", entry["cwd"], cwd)
+	}
+	if entry["command"] != filepath.Join(cwd, "bin", "tool") {
+		t.Fatalf("command = %#v", entry["command"])
+	}
+	args := entry["args"].([]any)
+	if args[0] != filepath.Join(installPath, "shared", "x.py") || args[1] != "--flag" || args[2] != "plain" {
+		t.Fatalf("args = %#v", args)
+	}
+}
