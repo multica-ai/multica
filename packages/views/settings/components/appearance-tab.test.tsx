@@ -499,11 +499,20 @@ describe("AppearanceTab", () => {
     render(<AppearanceTab />, { wrapper: Wrapper });
 
     const font = screen.getByRole("textbox", { name: "Heading font" });
+    // Focus first: jsdom ignores blur() on an unfocused element, so without
+    // this the test would pass even if Enter tried to commit.
+    act(() => font.focus());
     fireEvent.change(font, { target: { value: '"Source Han Serif", serif' } });
     fireEvent.keyDown(font, { key: "Enter", ...eventInit });
 
+    expect(font).toHaveFocus();
     expect(state().themeOptions.paper?.["h1-font"]).toBeUndefined();
     expect(font).toHaveValue('"Source Han Serif", serif');
+
+    fireEvent.keyDown(font, { key: "Enter", isComposing: false, keyCode: 13 });
+
+    expect(font).not.toHaveFocus();
+    expect(state().themeOptions.paper?.["h1-font"]).toBe('"Source Han Serif", serif');
   });
 
   it("resets to the defaults, and only once something changed", async () => {
