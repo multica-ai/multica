@@ -1499,7 +1499,7 @@
     "app_secret_label": "AppSecret",
     "scan_option_title": "扫码连接（推荐）",
     "byo_option_title": "填写 AppID 和 AppSecret",
-    "scan_starting": "正在生成二维码…",
+    "scan_starting": "正在生成二维码...",
     "scan_instructions": "用手机 QQ 扫码并确认要连接的机器人。",
     "scan_open_link": "在浏览器或 QQ 中打开二维码链接",
     "scan_error_expired": "二维码已过期，请重新生成。",

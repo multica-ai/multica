@@ -1510,7 +1510,7 @@
     "app_secret_label": "AppSecret",
     "scan_option_title": "Escanear um QR code (recomendado)",
     "byo_option_title": "Informar AppID e AppSecret",
-    "scan_starting": "Preparando o QR code…",
+    "scan_starting": "Preparando o QR code...",
     "scan_instructions": "Escaneie com o QQ no celular e confirme o bot a conectar.",
     "scan_open_link": "Abrir o link do QR no navegador ou no QQ",
     "scan_error_expired": "O QR code expirou. Gere um novo.",

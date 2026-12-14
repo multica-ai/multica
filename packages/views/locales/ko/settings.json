@@ -1335,7 +1335,7 @@
     "app_secret_label": "AppSecret",
     "scan_option_title": "QR 코드로 연결(권장)",
     "byo_option_title": "AppID와 AppSecret 입력",
-    "scan_starting": "QR 코드를 준비하는 중…",
+    "scan_starting": "QR 코드를 준비하는 중...",
     "scan_instructions": "휴대폰 QQ로 스캔하고 연결할 봇을 확인하세요.",
     "scan_open_link": "브라우저나 QQ에서 QR 링크 열기",
     "scan_error_expired": "QR 코드가 만료되었습니다. 새로 생성하세요.",

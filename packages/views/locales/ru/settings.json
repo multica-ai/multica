@@ -1532,7 +1532,7 @@
     "app_secret_label": "AppSecret",
     "scan_option_title": "Сканировать QR-код (рекомендуется)",
     "byo_option_title": "Ввести AppID и AppSecret",
-    "scan_starting": "Подготовка QR-кода…",
+    "scan_starting": "Подготовка QR-кода...",
     "scan_instructions": "Отсканируйте QR-код в мобильном QQ и подтвердите бота для подключения.",
     "scan_open_link": "Открыть ссылку QR в браузере или QQ",
     "scan_error_expired": "Срок действия QR-кода истёк. Создайте новый.",

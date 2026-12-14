@@ -1499,7 +1499,7 @@
     "app_secret_label": "AppSecret",
     "scan_option_title": "QR コードで接続（推奨）",
     "byo_option_title": "AppID と AppSecret を入力",
-    "scan_starting": "QR コードを準備しています…",
+    "scan_starting": "QR コードを準備しています...",
     "scan_instructions": "スマートフォンの QQ でスキャンし、接続するボットを確認してください。",
     "scan_open_link": "QR リンクをブラウザまたは QQ で開く",
     "scan_error_expired": "QR コードの有効期限が切れました。再生成してください。",

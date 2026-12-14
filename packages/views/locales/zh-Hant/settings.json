@@ -1499,7 +1499,7 @@
     "app_secret_label": "AppSecret",
     "scan_option_title": "掃碼連接（推薦）",
     "byo_option_title": "填寫 AppID 和 AppSecret",
-    "scan_starting": "正在產生 QR Code…",
+    "scan_starting": "正在產生 QR Code...",
     "scan_instructions": "用手機 QQ 掃碼並確認要連接的機器人。",
     "scan_open_link": "在瀏覽器或 QQ 中開啟 QR Code 連結",
     "scan_error_expired": "QR Code 已過期，請重新產生。",
