@@ -352,8 +352,9 @@ type DaemonRegisterRequest struct {
 	// and tasks keep working without manual intervention.
 	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
 	DeviceName      string   `json:"device_name"`
-	CLIVersion      string   `json:"cli_version"` // multica CLI version
-	LaunchedBy      string   `json:"launched_by"` // "desktop" when spawned by the Electron app
+	CLIVersion      string                            `json:"cli_version"` // multica CLI version
+	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
+	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
 	Runtimes        []struct {
 		Name        string `json:"name"`
 		RuntimeMode string `json:"runtime_mode,omitempty"`
@@ -830,12 +831,16 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		// live request — the resource-save gate and the UI — decide from the
 		// same signal the claim path uses, instead of re-deriving it from a
 		// version string (MUL-5707).
-		metadata, _ := json.Marshal(map[string]any{
+		metaMap := map[string]any{
 			"version":      runtime.Version,
 			"cli_version":  req.CLIVersion,
 			"launched_by":  req.LaunchedBy,
 			"capabilities": requestClientCapabilities(r),
-		})
+		}
+		if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
+			metaMap["cli_tools"] = cleanTools
+		}
+		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
 		var inserted bool
@@ -1078,7 +1083,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				// worktree gates read the newest row. Omitting them made a failed
 				// profile look, for that window, like a daemon that advertises
 				// nothing (and now like a capability-blind server).
-				metadata, _ := json.Marshal(map[string]any{
+				metaMap := map[string]any{
 					"version":                            "",
 					"cli_version":                        req.CLIVersion,
 					"launched_by":                        req.LaunchedBy,
@@ -1086,7 +1091,11 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					"runtime_profile_registration_error": true,
 					"runtime_profile_failure_reason":     reason,
 					"command_name":                       resolvedCommandName,
-				})
+				}
+				if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
+					metaMap["cli_tools"] = cleanTools
+				}
+				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,
 					DaemonID:        strToText(req.DaemonID),

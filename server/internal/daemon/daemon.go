@@ -530,8 +530,9 @@ type Daemon struct {
 	client     *Client
 	repoCache  repoCacheBackend
 	skillCache *SkillBundleCache
-	warmPool   *agent.WarmSessionPool
-	logger     *slog.Logger
+	warmPool         *agent.WarmSessionPool
+	larkCLIInstaller *larkCLIInstaller
+	logger           *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -3198,6 +3199,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		"failed_profiles":   failedProfiles,
 	}
@@ -3243,6 +3245,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		// Deliberately empty: this call carries no profiles, so it must not
 		// report profile failures either.
@@ -5187,6 +5190,12 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 	if kind == protocol.PendingWorkKindEnvironmentCommand {
 		if ctx := d.recoveryContext(); ctx.Err() == nil {
 			d.environments.claimCommands(ctx, runtimeID)
+		}
+		return
+	}
+	if kind == protocol.PendingWorkKindLarkCLIEnsure {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			go d.ensureLarkCLIAndReport(ctx, runtimeID)
 		}
 		return
 	}
@@ -9123,10 +9132,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if pluginHookServer != nil {
 		defer pluginHookServer.Close()
 	}
-	// Task-scoped Lark/Feishu auth sidecar for native CLI apps (MUL-11014).
+	// Task-scoped Lark/Feishu auth sidecar for native CLI apps (MUL-11014 / MUL-11177).
 	// Degrades softly on startup failure so unrelated task work can proceed.
 	larkSidecar, larkSidecarErr := startTaskLarkSidecar(
 		ctx, task.ID, task.ConnectedApps, task.AppsGatewayToken, d.cfg.ServerBaseURL, nil, taskLog,
+		larkSidecarOptions{
+			Installer: d.larkInstaller(),
+			OnProgress: func(st protocol.CLIToolStatus) {
+				d.reportLarkCLIStatus(ctx, task.RuntimeID, st)
+			},
+		},
 	)
 	if larkSidecarErr != nil {
 		taskLog.Warn("lark auth sidecar unavailable", "error", larkSidecarErr)
@@ -9930,10 +9945,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
 	// Inject Lark auth sidecar env vars AFTER custom_env so agent settings
-	// cannot override the loopback proxy address or ephemeral HMAC key.
+	// cannot override the loopback proxy address, ephemeral CA, or token.
 	if larkSidecar != nil {
 		for k, v := range larkSidecar.EnvVars() {
 			agentEnv[k] = v
+		}
+		// Codex's shell_environment_policy strips any env var containing
+		// KEY/SECRET/TOKEN unless explicitly authorized here.
+		for _, secretKey := range []string{"LARKSUITE_CLI_USER_ACCESS_TOKEN", "LARKSUITE_CLI_PROXY_KEY"} {
+			if agentEnv[secretKey] != "" {
+				daemonManagedEnvKeys = append(daemonManagedEnvKeys, secretKey)
+			}
 		}
 		if larkBin := agentEnv["LARK_CLI_PATH"]; larkBin != "" {
 			binDir := filepath.Dir(larkBin)
@@ -9974,7 +9996,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshSessionRoot
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
-	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand, env.LocalWorktree != nil)
+	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand, env.LocalWorktree != nil, larkSidecar != nil)
 	codexShellEnv := agentEnv
 	if provider == "codex" && taskWarmPool != nil {
 		// Ensure Codex's managed shell_environment_policy allowlist permits
@@ -12482,8 +12504,12 @@ func codexShellAuthorizedCustomEnvNames(customEnv map[string]string) []string {
 // Windows does not: the unlink of the process's cwd fails with a sharing
 // violation, `git worktree remove --force` errors out, the removal fallback
 // fails too, and the task is failed after its delivery already succeeded.
-func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, worktreeMode bool) *agent.WarmSessionPool {
-	if usesCustomProfileCommand || worktreeMode {
+// Tasks with a per-task loopback sidecar (e.g. Lark Proxy-Plugin TLS proxy)
+// also launch cold: the loopback address, ephemeral CA file, and placeholder
+// token are bound to one task's lifetime and closed when that task ends, so a
+// warm pooled provider process would carry dead proxy settings into Turn 2.
+func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, worktreeMode, hasPerTaskSidecar bool) *agent.WarmSessionPool {
+	if usesCustomProfileCommand || worktreeMode || hasPerTaskSidecar {
 		return nil
 	}
 	return pool
