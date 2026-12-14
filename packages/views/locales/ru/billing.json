@@ -38,7 +38,8 @@
       "continue_to_stripe": "Перейти в Stripe",
       "check_status": "Проверить статус",
       "billing_and_invoices": "Оплата и счета",
-      "compare_plans": "Сравнить тарифы"
+      "compare_plans": "Сравнить тарифы",
+      "compare_all_plans": "Сравнить все тарифы"
     },
     "errors": {
       "action_title": "Не удалось выполнить действие с биллингом",

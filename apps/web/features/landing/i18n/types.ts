@@ -79,6 +79,8 @@ export type SiteDict = {
   };
   header: {
     home: string;
+    navigation: string;
+    docs: string;
     /** `{count}` is the formatted star count. */
     githubStars: string;
     logIn: string;

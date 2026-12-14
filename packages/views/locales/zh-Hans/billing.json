@@ -38,7 +38,8 @@
       "continue_to_stripe": "前往 Stripe",
       "check_status": "检查状态",
       "billing_and_invoices": "账单与发票",
-      "compare_plans": "对比套餐"
+      "compare_plans": "对比套餐",
+      "compare_all_plans": "对比全部套餐"
     },
     "errors": {
       "action_title": "账单操作失败",

@@ -38,7 +38,8 @@
       "continue_to_stripe": "前往 Stripe",
       "check_status": "檢查狀態",
       "billing_and_invoices": "帳單與發票",
-      "compare_plans": "比較方案"
+      "compare_plans": "比較方案",
+      "compare_all_plans": "比較所有方案"
     },
     "errors": {
       "action_title": "帳單操作失敗",

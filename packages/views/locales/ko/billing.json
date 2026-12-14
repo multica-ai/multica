@@ -38,7 +38,8 @@
       "continue_to_stripe": "Stripe로 이동",
       "check_status": "상태 확인",
       "billing_and_invoices": "청구 및 인보이스",
-      "compare_plans": "요금제 비교"
+      "compare_plans": "요금제 비교",
+      "compare_all_plans": "모든 플랜 비교"
     },
     "errors": {
       "action_title": "결제 작업 실패",

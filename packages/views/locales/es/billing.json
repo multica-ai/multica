@@ -38,7 +38,8 @@
       "continue_to_stripe": "Continuar a Stripe",
       "check_status": "Comprobar estado",
       "billing_and_invoices": "Facturación y facturas",
-      "compare_plans": "Comparar planes"
+      "compare_plans": "Comparar planes",
+      "compare_all_plans": "Comparar todos los planes"
     },
     "errors": {
       "action_title": "La acción de facturación falló",
