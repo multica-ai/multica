@@ -183,6 +183,7 @@ type Cache struct {
 	// worktree admin dirs) don't tolerate parallel mutations on the same
 	// repo. Separate repos are independent and run concurrently.
 	repoLocks    sync.Map // barePath -> *repoLock
+	cloneLocks   sync.Map // bareDirName(remote URL) -> *repoLock, across workspaces
 	caMu         sync.Mutex
 	partialClone atomic.Bool
 }
@@ -400,9 +401,8 @@ func (c *Cache) CancelMaintenance() {
 // if a repo is temporarily removed and re-added).
 //
 // Per-repo mutation serializes against CreateWorktree on the same bare path
-// via lockForRepo. Different repos run sequentially within a single Sync call
-// but concurrent Sync calls (different workspaces, or the same workspace
-// re-synced while checkouts are running) do not block each other.
+// via lockForRepo. Across workspaces, only initial clones of the same remote
+// serialize; fetches and clones of different remotes can proceed concurrently.
 func (c *Cache) Sync(workspaceID string, repos []RepoInfo) error {
 	return c.SyncContext(context.Background(), workspaceID, repos)
 }
@@ -446,7 +446,14 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 				}
 			}
 		} else {
-			// Not cached — bare clone.
+			// Keep each workspace's origin and objects separate while giving
+			// one initial clone at a time the bandwidth to finish.
+			value, _ := c.cloneLocks.LoadOrStore(bareDirName(repo.URL), newRepoLock())
+			cloneLock := value.(*repoLock)
+			if err := cloneLock.LockContext(ctx); err != nil {
+				unlock()
+				return err
+			}
 			c.logger.Info("repo cache: cloning", "url", repo.URL, "path", barePath, "partial_clone", c.partialClone.Load())
 			if err := gitCloneBareWithOptionsContext(ctx, repo.URL, barePath, c.partialClone.Load(), c.logger); err != nil {
 				c.logger.Error("repo cache: clone failed", "url", repo.URL, "error", err)
@@ -454,6 +461,7 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 					firstErr = err
 				}
 			}
+			cloneLock.Unlock()
 		}
 		unlock()
 	}
