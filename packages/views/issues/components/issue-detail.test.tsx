@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, InboxItem, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { onIssueCreated } from "@multica/core/issues/ws-updaters";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
@@ -775,13 +776,14 @@ function createTestQueryClient() {
 
 function renderIssueDetail(issueId = "issue-1") {
   const queryClient = createTestQueryClient();
-  return render(
+  const result = render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
         <IssueDetail issueId={issueId} />
       </QueryClientProvider>
     </I18nProvider>,
   );
+  return { ...result, queryClient };
 }
 
 /**
@@ -4721,6 +4723,26 @@ describe("IssueDetail (shared)", () => {
         ),
       );
       expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    // Another client adds the first sub-issue. The children refetch waits for
+    // the coalesced window (#12686), but the loaded empty list must not keep
+    // answering "no sub-issues" meanwhile: the direct button would leave just
+    // this issue without offering the sub-tree.
+    it("offers the scope menu as soon as another client adds the first sub-issue", async () => {
+      const { queryClient } = renderIssueDetail();
+      await findDirectUnsubscribeButton();
+
+      const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1" };
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      act(() => {
+        onIssueCreated(queryClient, "ws-1", child);
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu"),
+      );
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(1);
     });
 
     // The scope choice, pinned. RemoveIssueSubscriber writes

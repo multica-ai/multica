@@ -474,24 +474,51 @@ function findIssueInFlatCaches(
 /**
  * An issue created in or deleted from a project changes what the project
  * pages read from the server: the issue and done counters of the list and of
- * the detail, the progress breakdown, the owner's overview. The project's
- * members and subscription do not depend on its issues and are left alone.
+ * the detail, the progress breakdown and the activity feed. The project's
+ * members, subscription and resources and the owner's private overview do not
+ * depend on its issues and are left alone.
  *
  * These are server-owned projections, so they take the coalesced window: every
  * open tab receives every `issue:created` of the workspace, and an agent
  * adding several issues in a row used to refetch every project query once per
- * issue.
+ * issue. Pass `projectId` when the event names the project so only that
+ * project's detail is refreshed; a deletion does not, so it refreshes every
+ * project's detail.
  */
-export function refreshProjectIssueProjections(qc: QueryClient, wsId: string) {
+const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "progress", "activity"]);
+
+export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, projectId?: string) {
   markForCoalescedRefresh(qc, wsId, [
+    { queryKey: projectKeys.list(wsId) },
     {
       queryKey: projectKeys.all(wsId),
       predicate: ({ queryKey }) =>
-        queryKey[2] === "list" ||
-        queryKey[2] === "private-overview" ||
-        (queryKey[2] === "detail" && queryKey[4] !== "members" && queryKey[4] !== "subscription"),
+        queryKey[2] === "detail" &&
+        (projectId === undefined || queryKey[3] === projectId) &&
+        PROJECT_DETAIL_ISSUE_QUERIES.has(queryKey[4]),
     },
   ]);
+}
+
+/**
+ * Put a created sub-issue into its parent's loaded children list at once. The
+ * list still waits for the coalesced refetch to settle order and fields, but
+ * whether the parent HAS sub-issues must not lag: the unsubscribe controls
+ * read an empty, settled children list as "nothing below this issue" and skip
+ * the subtree choice (MUL-5714). A request already in flight may have begun
+ * before this issue existed and would land a list without it, so the patch is
+ * applied again once that request settles (joining it, not starting another).
+ */
+function addCreatedChildToParent(qc: QueryClient, wsId: string, parentId: string, child: Issue) {
+  const key = issueKeys.children(wsId, parentId);
+  const add = () =>
+    qc.setQueryData<Issue[]>(key, (old) =>
+      old && !old.some((c) => c.id === child.id) ? [...old, child] : old,
+    );
+  add();
+  if (qc.getQueryState(key)?.fetchStatus === "fetching") {
+    void qc.refetchQueries({ queryKey: key, exact: true }, { cancelRefetch: false }).then(add);
+  }
 }
 
 export function onIssueCreated(
@@ -514,7 +541,7 @@ export function onIssueCreated(
   }
   refreshIssueTableQueries(qc, wsId);
   if (issue.project_id) {
-    refreshProjectIssueProjections(qc, wsId);
+    refreshProjectIssueProjections(qc, wsId, issue.project_id);
   }
   // Refresh every Project Gantt cache that might be observing this issue.
   // We mark the whole prefix rather than the issue's own project because a
@@ -526,6 +553,7 @@ export function onIssueCreated(
     { queryKey: issueKeys.projectGanttAll(wsId) },
   ];
   if (issue.parent_issue_id) {
+    addCreatedChildToParent(qc, wsId, issue.parent_issue_id, issue);
     marks.push(
       { queryKey: issueKeys.children(wsId, issue.parent_issue_id) },
       { queryKey: issueKeys.childProgress(wsId) },

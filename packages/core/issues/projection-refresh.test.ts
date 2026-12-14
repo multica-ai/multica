@@ -98,13 +98,19 @@ describe("coalesced refresh of issue projections", () => {
     expect(facets.fn).toHaveBeenCalledTimes(3);
   });
 
-  it("refetches the project counters once for a burst of created issues and leaves members and subscription alone", async () => {
+  it("refetches the project counters once for a burst of created issues and leaves the rest alone", async () => {
     const projectId = "project-1";
     const list = observe(projectKeys.list(WS_ID), { projects: [] }, async () => ({ projects: [] }));
     const detail = observe(projectKeys.detail(WS_ID, projectId), {}, async () => ({}));
     const progress = observe(projectKeys.progress(WS_ID, projectId), {}, async () => ({}));
+    const activity = observe([...projectKeys.activity(WS_ID, projectId), 30], {}, async () => ({}));
+    // Not about the project's issues, or about another project.
     const members = observe(projectKeys.members(WS_ID, projectId), [], async () => []);
     const subscription = observe(projectKeys.subscription(WS_ID, projectId), {}, async () => ({}));
+    const resources = observe([...projectKeys.detail(WS_ID, projectId), "resources"], [], async () => []);
+    const overview = observe(projectKeys.privateOverview(WS_ID), { projects: [] }, async () => ({ projects: [] }));
+    const otherDetail = observe(projectKeys.detail(WS_ID, "project-2"), {}, async () => ({}));
+    const otherProgress = observe(projectKeys.progress(WS_ID, "project-2"), {}, async () => ({}));
     // An agent adds nine issues to the project, one every 100 ms. Before
     // coalescing, each issue refetched every project query.
     for (let i = 0; i < 9; i++) {
@@ -113,15 +119,18 @@ describe("coalesced refresh of issue projections", () => {
     }
     expect(list.fn).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
-    expect(list.fn).toHaveBeenCalledTimes(1);
-    expect(detail.fn).toHaveBeenCalledTimes(1);
-    expect(progress.fn).toHaveBeenCalledTimes(1);
-    expect(members.fn).not.toHaveBeenCalled();
-    expect(subscription.fn).not.toHaveBeenCalled();
+    for (const refreshed of [list, detail, progress, activity]) expect(refreshed.fn).toHaveBeenCalledTimes(1);
+    for (const untouched of [members, subscription, resources, overview, otherDetail, otherProgress]) {
+      expect(untouched.fn).not.toHaveBeenCalled();
+    }
   });
 
   it("refetches the project counters once when issues are deleted in a burst", async () => {
     const list = observe(projectKeys.list(WS_ID), { projects: [] }, async () => ({ projects: [] }));
+    // A deletion does not name its project, so every project's counters go.
+    const progress = observe(projectKeys.progress(WS_ID, "project-2"), {}, async () => ({}));
+    const members = observe(projectKeys.members(WS_ID, "project-2"), [], async () => []);
+    const overview = observe(projectKeys.privateOverview(WS_ID), { projects: [] }, async () => ({ projects: [] }));
     for (let i = 0; i < 5; i++) {
       onIssueDeleted(qc, WS_ID, `deleted-${i}`);
       await vi.advanceTimersByTimeAsync(100);
@@ -129,6 +138,46 @@ describe("coalesced refresh of issue projections", () => {
     expect(list.fn).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     expect(list.fn).toHaveBeenCalledTimes(1);
+    expect(progress.fn).toHaveBeenCalledTimes(1);
+    expect(members.fn).not.toHaveBeenCalled();
+    expect(overview.fn).not.toHaveBeenCalled();
+  });
+
+  it("shows a burst of remote sub-issues under the parent at once and refetches its children once", async () => {
+    const server: Issue[] = [];
+    const children = observe(issueKeys.children(WS_ID, "parent"), [] as Issue[], async () => [...server]);
+    for (let i = 0; i < 9; i++) {
+      const child = { ...issue(`child-${i}`), parent_issue_id: "parent" };
+      server.push(child);
+      onIssueCreated(qc, WS_ID, child);
+      // The parent has sub-issues as soon as the first one arrives: the
+      // unsubscribe controls read a settled empty list as "none" (MUL-5714).
+      expect(qc.getQueryData<Issue[]>(issueKeys.children(WS_ID, "parent"))).toHaveLength(i + 1);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(children.fn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(children.fn).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<Issue[]>(issueKeys.children(WS_ID, "parent"))).toHaveLength(9);
+  });
+
+  it("keeps a remote sub-issue when a children request from before it lands with an empty list", async () => {
+    let answer: ((issues: Issue[]) => void) | undefined;
+    const children = observe(issueKeys.children(WS_ID, "parent"), [] as Issue[], async () => [] as Issue[]);
+    children.fn.mockImplementationOnce(() => new Promise<Issue[]>((resolve) => (answer = resolve)));
+    void children.observer.refetch();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(qc.getQueryState(issueKeys.children(WS_ID, "parent"))?.fetchStatus).toBe("fetching");
+
+    onIssueCreated(qc, WS_ID, { ...issue("child-1"), parent_issue_id: "parent" });
+    // The request began before the sub-issue existed.
+    answer!([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(qc.getQueryState(issueKeys.children(WS_ID, "parent"))?.fetchStatus).toBe("idle");
+    expect(qc.getQueryData<Issue[]>(issueKeys.children(WS_ID, "parent"))?.map((c) => c.id)).toEqual(["child-1"]);
+    // Joined, not repeated: no extra request before the window.
+    expect(children.fn).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes a single remote write one window later", async () => {
