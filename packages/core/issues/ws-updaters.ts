@@ -500,6 +500,27 @@ export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, pr
   ]);
 }
 
+/**
+ * A sub-issue created elsewhere leaves its parent's loaded children list
+ * behind until the coalesced refresh. Mark the list invalidated without
+ * refetching it, so its readers can tell meanwhile that the count no longer
+ * holds: the unsubscribe controls keep offering the sub-tree instead of
+ * reading an empty list as "nothing below this issue", and stop quoting a
+ * count that is already short (MUL-5714).
+ *
+ * A request already in flight began before this event, may miss the
+ * sub-issue, and clears the mark when it lands, so mark the list again once
+ * it has. The coalesced refresh answers both.
+ */
+function markChildListOutdated(qc: QueryClient, childrenKey: QueryKey) {
+  const outdate = () => qc.invalidateQueries({ queryKey: childrenKey, refetchType: "none" });
+  void outdate();
+  if (qc.getQueryState(childrenKey)?.fetchStatus === "fetching") {
+    // cancelRefetch: false joins the request in flight instead of starting one.
+    void qc.refetchQueries({ queryKey: childrenKey }, { cancelRefetch: false }).then(outdate);
+  }
+}
+
 export function onIssueCreated(
   qc: QueryClient,
   wsId: string,
@@ -533,17 +554,8 @@ export function onIssueCreated(
   ];
   if (issue.parent_issue_id) {
     const childrenKey = issueKeys.children(wsId, issue.parent_issue_id);
-    // A loaded, empty children list must not wait for the window: the
-    // unsubscribe controls read it as "nothing below this issue" and skip the
-    // subtree choice (MUL-5714). Refetching it at once keeps the count unknown
-    // until the first sub-issue lands; a list that already has sub-issues
-    // offers the choice anyway and coalesces.
-    if (qc.getQueryData<Issue[]>(childrenKey)?.length === 0) {
-      qc.invalidateQueries({ queryKey: childrenKey });
-    } else {
-      marks.push({ queryKey: childrenKey });
-    }
-    marks.push({ queryKey: issueKeys.childProgress(wsId) });
+    markChildListOutdated(qc, childrenKey);
+    marks.push({ queryKey: childrenKey }, { queryKey: issueKeys.childProgress(wsId) });
   }
   // Like the projections above, these are server-owned, and every open tab
   // receives every `issue:created` of the workspace: an agent adding several

@@ -112,8 +112,29 @@ describe("InboxMoreMenu", () => {
     });
     fireEvent.keyDown(document.body, { key: "E", code: "KeyE", shiftKey: true });
     expect(onConfirm).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByText("This issue and its 1 sub-issue"));
+    fireEvent.click(await screen.findByText("This issue and its sub-issues"));
     expect(onConfirm).toHaveBeenCalledWith("subtree");
+  });
+
+  it("stops quoting the sub-issue count while another client's sub-issue waits for the refresh (#12686)", async () => {
+    const children: Partial<Issue>[] = [{ id: "c1" }];
+    const { qc } = setup({ children });
+    await waitFor(() => {
+      fireEvent.keyDown(document.body, { key: "E", code: "KeyE", shiftKey: true });
+      expect(screen.getByRole("menu")).toBeInTheDocument();
+    });
+    await screen.findByText("This issue and its 1 sub-issue");
+    // An agent adds a second sub-issue while the menu is open. The children
+    // refetch waits for the coalesced window; until it lands the menu must not
+    // claim the sub-tree is one issue.
+    act(() => {
+      const child = { id: "c2", workspace_id: "ws-1", parent_issue_id: ISSUE_ID, status: "todo" } as Issue;
+      children.push(child);
+      onIssueCreated(qc, "ws-1", child);
+    });
+    await screen.findByText("This issue and its sub-issues");
+    expect(screen.queryByText("This issue and its 1 sub-issue")).toBeNull();
+    await screen.findByText("This issue and its 2 sub-issues", undefined, { timeout: 3000 });
   });
 
   it.each([

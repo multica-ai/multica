@@ -143,25 +143,54 @@ describe("coalesced refresh of issue projections", () => {
     expect(overview.fn).not.toHaveBeenCalled();
   });
 
-  it("refetches an empty children list at once on its first sub-issue and coalesces the rest of the burst", async () => {
+  it("refetches a parent's children once for a burst of sub-issues, however slow the server", async () => {
     const key = issueKeys.children(WS_ID, "parent");
     const server: Issue[] = [];
-    const children = observe(key, [] as Issue[], async () => [...server]);
+    const children = observe(key, [] as Issue[], async () => {
+      const snapshot = [...server];
+      await new Promise((r) => setTimeout(r, 250));
+      return snapshot;
+    });
     for (let i = 0; i < 9; i++) {
       const child = { ...issue(`child-${i}`), parent_issue_id: "parent" };
       server.push(child);
       onIssueCreated(qc, WS_ID, child);
-      if (i === 0) {
-        // The unsubscribe controls read a settled empty list as "no
-        // sub-issues" (MUL-5714), so the first one does not wait.
-        expect(qc.getQueryState(key)?.fetchStatus).toBe("fetching");
-      }
+      // Nothing is requested yet, but the loaded empty list no longer reads
+      // as "no sub-issues": the unsubscribe controls treat a stale list as
+      // an unknown count and keep the sub-tree choice (MUL-5714).
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(children.observer.getCurrentResult().isStale).toBe(true);
       await vi.advanceTimersByTimeAsync(100);
     }
+    expect(children.fn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 250);
     expect(children.fn).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<Issue[]>(key)).toHaveLength(9);
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+
+  it("keeps the children list stale when a request from before the sub-issue lands", async () => {
+    const key = issueKeys.children(WS_ID, "parent");
+    const server: Issue[] = [];
+    const children = observe(key, [] as Issue[], async () => {
+      const snapshot = [...server];
+      await new Promise((r) => setTimeout(r, 250));
+      return snapshot;
+    });
+    void qc.refetchQueries({ queryKey: key });
+    const child = { ...issue("child-0"), parent_issue_id: "parent" };
+    server.push(child);
+    onIssueCreated(qc, WS_ID, child);
+    await vi.advanceTimersByTimeAsync(300);
+    // The older request is left to land rather than restarted, and its empty
+    // answer does not settle the count.
+    expect(children.fn).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<Issue[]>(key)).toEqual([]);
+    expect(children.observer.getCurrentResult().isStale).toBe(true);
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     expect(children.fn).toHaveBeenCalledTimes(2);
-    expect(qc.getQueryData<Issue[]>(key)).toHaveLength(9);
+    expect(qc.getQueryData<Issue[]>(key)).toHaveLength(1);
+    expect(children.observer.getCurrentResult().isStale).toBe(false);
   });
 
   it("waits for the window when the parent's children list already has sub-issues", async () => {
@@ -170,6 +199,7 @@ describe("coalesced refresh of issue projections", () => {
     onIssueCreated(qc, WS_ID, { ...issue("child-1"), parent_issue_id: "parent" });
     await vi.advanceTimersByTimeAsync(0);
     expect(children.fn).not.toHaveBeenCalled();
+    expect(children.observer.getCurrentResult().isStale).toBe(true);
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     expect(children.fn).toHaveBeenCalledTimes(1);
   });
