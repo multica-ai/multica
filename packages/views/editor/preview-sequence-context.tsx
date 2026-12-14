@@ -38,6 +38,7 @@ import {
   createContext,
   use,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -50,6 +51,7 @@ import {
   type ImageSequenceBlock,
   type ImageSequenceItem,
 } from "@multica/core/attachments/image-sequence";
+import type { Attachment } from "@multica/core/types";
 import { useT } from "../i18n";
 import {
   AttachmentPreviewModal,
@@ -58,6 +60,7 @@ import {
   type PreviewLocateAction,
   type PreviewSource,
 } from "./attachment-preview-modal";
+import type { PreviewDock } from "./preview-dock";
 import { canOpenPreview, getPreviewKind } from "./utils/preview";
 
 /**
@@ -101,12 +104,14 @@ export interface PreviewSequenceControls {
 }
 
 interface PreviewSequenceApi {
+  /** File currently visible beside its source. */
+  activeKey?: string;
   /**
    * Open the shared viewer at `key` — the attachment id, or the URL as written
    * in the body for references that don't resolve to a record.
    *
-   * Returns false when no provider is mounted or the key is not part of this
-   * surface's sequence, so callers can fall back to a single-file preview.
+   * Returns false when the surface cannot handle this key. A resolved link
+   * outside the sequence may still open by itself in the same dock.
    */
   openAt: (key: string, options?: OpenAtOptions) => boolean;
 }
@@ -118,6 +123,9 @@ export interface OpenAtOptions {
    * it failed, instead of skipping to the next loadable image.
    */
   stayOnError?: boolean;
+  /** Fresh metadata for a pasted link outside the page's own sequence. */
+  linkedAttachment?: Attachment;
+  editing?: boolean;
 }
 
 const NO_SEQUENCE: PreviewSequenceApi = { openAt: () => false };
@@ -146,13 +154,18 @@ function toPreviewSource(item: ImageSequenceItem): PreviewSource {
   };
 }
 
+function previewKind(item: ImageSequenceItem) {
+  if (item.imageByConstruction && !item.attachment) return "image";
+  return getPreviewKind(item.attachment?.content_type ?? "", item.filename || item.url);
+}
+
 function isImageItem(item: ImageSequenceItem): boolean {
-  if (item.imageByConstruction) return true;
-  const contentType = item.attachment?.content_type ?? "";
-  return getPreviewKind(contentType, item.filename || item.url) === "image";
+  return previewKind(item) === "image";
 }
 
 interface Session {
+  dockHost?: HTMLElement | null;
+  linked?: boolean;
   /** Snapshot taken at open time — see the freeze note in the file header. */
   items: ImageSequenceItem[];
   index: number;
@@ -162,6 +175,10 @@ interface Session {
 
 export function PreviewSequenceProvider({
   items,
+  dock,
+  scope,
+  editableBlockId,
+  fullscreen,
   describeItem,
   onOpenOverview,
   onOpened,
@@ -169,6 +186,12 @@ export function PreviewSequenceProvider({
   children,
 }: {
   items: ReadonlyArray<ImageSequenceItem>;
+  dock?: PreviewDock;
+  scope?: string;
+  /** The issue description is an always-on editor, even while reading. */
+  editableBlockId?: string;
+  /** The surface is already in an overview or following a deliverable link. */
+  fullscreen?: boolean;
   describeItem?: (
     item: ImageSequenceItem,
     controls: PreviewSequenceControls,
@@ -211,16 +234,43 @@ export function PreviewSequenceProvider({
   // reader was already going.
   const directionRef = useRef<1 | -1>(1);
 
+  const startDock = fullscreen ? undefined : dock?.start;
+  const closeDock = dock?.close;
+  // Chat keys the list by conversation; Issue can switch records in place.
+  useEffect(() => () => closeDock?.(), [scope, closeDock]);
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    setSession(null);
+    setOpen(false);
+  }
+
   const api = useMemo<PreviewSequenceApi>(
     () => ({
       openAt: (key: string, options?: OpenAtOptions) => {
-        const snapshot = [...itemsRef.current];
+        // A pasted link can resolve to a file from another page. It may
+        // borrow this dock, but never the page's version or origin actions.
+        const linked = options?.linkedAttachment;
+        if (linked && !startDock) return false;
+        const snapshot = linked
+          ? collectPreviewSequence([{ attachments: [linked] }])
+          : [...itemsRef.current];
         const index = indexOfImageKey(snapshot, key);
         if (index < 0) return false;
+        const item = snapshot[index]!;
+        const kind = previewKind(item);
+        const reading = !options?.editing || (!!editableBlockId && item.blockId === editableBlockId);
+        const dockHost = reading && (kind === "image" || kind === "markdown" || kind === "pdf")
+          ? startDock?.()
+          : null;
+        if (linked && !dockHost) return false;
         directionRef.current = 1;
         brokenRef.current = new Set();
         setBroken(brokenRef.current);
+        if (!dockHost) closeDock?.();
         setSession({
+          dockHost,
+          linked: !!linked,
           items: snapshot,
           index,
           pinnedKey: options?.stayOnError ? key : undefined,
@@ -230,7 +280,7 @@ export function PreviewSequenceProvider({
         return true;
       },
     }),
-    [],
+    [startDock, closeDock, editableBlockId],
   );
 
   const step = useCallback(
@@ -280,6 +330,10 @@ export function PreviewSequenceProvider({
   }, [session, step, t]);
 
   const current = session ? session.items[session.index] : undefined;
+  const activeKey = session?.dockHost && dock?.active && !dock.collapsed && !dock.details
+    ? current?.key
+    : undefined;
+  const value = useMemo(() => activeKey ? { ...api, activeKey } : api, [api, activeKey]);
   const prevIndex = session ? step(session, session.index, -1, broken) : -1;
   const nextIndex = session ? step(session, session.index, 1, broken) : -1;
 
@@ -298,7 +352,7 @@ export function PreviewSequenceProvider({
   );
 
   const details =
-    session && current && describeItem
+    session && !session.linked && current && describeItem
       ? describeItem(current, { items: session.items, goTo, close: () => setOpen(false) })
       : undefined;
   const locate = details?.locate;
@@ -307,9 +361,12 @@ export function PreviewSequenceProvider({
     session && current ? (
       <AttachmentPreviewModal
         source={toPreviewSource(current)}
+        dock={session.dockHost && dock?.active ? dock : undefined}
+        dockHost={dock?.active ? session.dockHost : null}
         open={open}
         onClose={() => setOpen(false)}
         onExitComplete={() => {
+          if (session.dockHost) closeDock?.();
           setSession(null);
           onClosed?.();
         }}
@@ -334,7 +391,7 @@ export function PreviewSequenceProvider({
         }
         copyLink={details?.copyLink}
         onOpenOverview={
-          onOpenOverview
+          onOpenOverview && !session.linked
             ? () => {
                 setOpen(false);
                 onOpenOverview(current.key);
@@ -355,7 +412,7 @@ export function PreviewSequenceProvider({
     ) : null;
 
   return (
-    <PreviewSequenceContext.Provider value={api}>
+    <PreviewSequenceContext.Provider value={value}>
       {children}
       {modal}
       {/* Warm the immediate image neighbours while a preview is open, so

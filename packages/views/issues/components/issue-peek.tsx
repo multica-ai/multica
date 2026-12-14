@@ -31,11 +31,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { prefetchIssuePage } from "@multica/core/issues/queries";
 import { useIsGuest } from "@multica/core/permissions";
-import {
-  DOCKED_PEEK_WIDTH,
-  clampDockedPeekWidth,
-  useIssueOpeningStore,
-} from "@multica/core/issues/stores/issue-opening-store";
+import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import {
   createShortcutChord,
   isEditableShortcutTarget,
@@ -43,6 +39,8 @@ import {
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { AppLink } from "../../navigation";
+import { ChatPreviewDockContext, usePreviewDock } from "../../editor/preview-dock";
+import { DockDivider, MIN_CONTENT_WIDTH } from "../../layout/dock-divider";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -69,12 +67,8 @@ const NEXT_KEY = createShortcutChord("J");
 const PREV_KEY = createShortcutChord("K");
 const CLOSE_KEY = createShortcutChord("Escape");
 
-/** Room the content keeps beside a docked panel. */
-const DOCK_MIN_CONTENT = 360;
-/** Narrower than this, a docked host floats its panel instead. */
-const DOCK_MIN_HOST = DOCKED_PEEK_WIDTH.min + DOCK_MIN_CONTENT;
 /** The docked width as rendered: never more than leaves the content its room. */
-const DOCK_WIDTH = `min(var(--issue-peek-dock-width), calc(100% - ${DOCK_MIN_CONTENT}px))`;
+const DOCK_WIDTH = `min(var(--issue-peek-dock-width), calc(100% - ${MIN_CONTENT_WIDTH}px))`;
 
 type Step = "prevId" | "nextId" | "leftId" | "rightId";
 // Vim keys work wherever focus is not in a text field; the arrows mirror them
@@ -121,39 +115,32 @@ export function IssuePeekHost({
   // Where the next opening grows from; consumed by the panel as it mounts.
   const originRef = useRef<IssuePeekOrigin | null>(null);
 
+  const dock = usePreviewDock(!!peekId, layout === "dock");
+  const peekHidden = dock.collapsed || (dock.active && !dock.details);
+  const hiddenRef = useRef(peekHidden);
+  hiddenRef.current = peekHidden;
+  const { hostRef, showDetails } = dock;
   const actions = useMemo<IssuePeekActions>(
     () => ({
       open: (issueId, options) => {
         originRef.current = options?.origin ?? null;
+        showDetails();
         setPeekId(issueId);
       },
       toggle: (issueId, options) => {
         originRef.current = options?.origin ?? null;
-        setPeekId((current) => (current === issueId ? null : issueId));
+        showDetails();
+        const visible = !hiddenRef.current;
+        setPeekId((current) => (visible && current === issueId ? null : issueId));
       },
       close: () => setPeekId(null),
       publishColumns: setColumns,
     }),
-    [],
+    [showDetails],
   );
   const openId = peekId;
   // A dock needs room for both columns; in a narrower host the panel floats.
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [tooNarrowToDock, setTooNarrowToDock] = useState(false);
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (layout !== "dock" || !host) return;
-    const measure = () => {
-      const width = host.getBoundingClientRect().width;
-      setTooNarrowToDock(width > 0 && width < DOCK_MIN_HOST);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, [layout]);
-  const docked = layout === "dock" && !tooNarrowToDock;
+  const docked = layout === "dock" && !dock.narrow;
   const takeOrigin = useCallback(() => {
     const origin = originRef.current;
     originRef.current = null;
@@ -167,6 +154,7 @@ export function IssuePeekHost({
   // neither the panel nor the issue inside it.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const dockWidth = dragWidth ?? storedWidth;
+  const reserved = dock.active ? dock.width : openId ? DOCK_WIDTH : 0;
   const position = useMemo(() => locateInColumns(columns, openId), [columns, openId]);
 
   // Keep the latest columns and last known neighbours for the open issue so
@@ -245,7 +233,7 @@ export function IssuePeekHost({
               docked
                 ? ({
                     "--issue-peek-dock-width": `${dockWidth}px`,
-                    "--issue-peek-dock-render-width": DOCK_WIDTH,
+                    "--issue-peek-dock-render-width": dock.active ? dock.width : DOCK_WIDTH,
                   } as CSSProperties)
                 : undefined
             }
@@ -262,15 +250,17 @@ export function IssuePeekHost({
               hoveredCardRef.current = null;
             }}
           >
-            {docked ? (
+            {layout === "dock" ? (
               // The content gives up the panel's width, easing along with the
               // panel's entry; it follows the divider without easing.
               <div
                 data-resizing={dragWidth !== null ? "" : undefined}
-                className="flex min-h-0 min-w-0 flex-1 flex-col transition-[margin] duration-200 ease-ui-out motion-reduce:transition-none data-[resizing]:transition-none"
-                style={{ marginRight: openId ? DOCK_WIDTH : 0 }}
+                className="flex min-h-0 min-w-0 flex-1 flex-col group-data-[preview-resizing]/peek:transition-none transition-[margin] duration-200 ease-ui-out motion-reduce:transition-none data-[resizing]:transition-none"
+                style={{ marginRight: docked && !dock.collapsed ? reserved : 0 }}
               >
-                {children}
+                <ChatPreviewDockContext.Provider value={dock}>
+                  {children}
+                </ChatPreviewDockContext.Provider>
               </div>
             ) : (
               children
@@ -285,6 +275,8 @@ export function IssuePeekHost({
                   issueId={openId}
                   onDelete={handleDelete}
                   takeOrigin={takeOrigin}
+                  hidden={peekHidden}
+                  tabbed={dock.active}
                   docked={docked}
                   onDockDrag={setDragWidth}
                   scopeLabel={scopeLabel}
@@ -307,6 +299,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
   onDelete,
   takeOrigin,
   docked,
+  hidden,
+  tabbed,
   onDockDrag,
   scopeLabel,
 }: {
@@ -315,6 +309,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
   takeOrigin: () => IssuePeekOrigin | null;
   /** Docks beside the content (see IssuePeekHost) instead of floating. */
   docked: boolean;
+  hidden: boolean;
+  tabbed: boolean;
   onDockDrag: (width: number | null) => void;
   scopeLabel?: string;
 }) {
@@ -336,6 +332,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       ref={panelRef}
       aria-label={t(($) => $.peek.panel_label)}
       data-issue-peek=""
+      inert={hidden}
       className={cn(
         "absolute z-30 flex flex-col",
         docked
@@ -354,6 +351,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
         // controls would move the window instead of taking the click.
         "[-webkit-app-region:no-drag]",
         !isPresent && "pointer-events-none",
+        hidden && "invisible",
+        tabbed && "pt-12",
       )}
       // Slides in from the edge it is anchored to, unless it grows out of
       // where it was asked for (useGrowFromOrigin owns the transform then);
@@ -375,8 +374,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
         transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
       }}
     >
-      {isPresent && <IssuePeekFollow issueId={issueId} panelRef={panelRef} />}
-      {docked && isPresent && <DockDivider panelRef={panelRef} onDrag={onDockDrag} />}
+      {isPresent && !hidden && <IssuePeekFollow issueId={issueId} panelRef={panelRef} />}
+      {docked && !tabbed && isPresent && <PeekDivider panelRef={panelRef} onDrag={onDockDrag} />}
       <WindowTitleBarProvider value={null}>
         <ErrorBoundary
           resetKeys={[issueId]}
@@ -407,6 +406,16 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
     </motion.aside>
   );
 });
+
+function PeekDivider({ panelRef, onDrag }: {
+  panelRef: RefObject<HTMLElement | null>;
+  onDrag: (width: number | null) => void;
+}) {
+  const { t } = useT("issues");
+  const width = useIssueOpeningStore((state) => state.dockedPeekWidth);
+  const commit = useIssueOpeningStore((state) => state.setDockedPeekWidth);
+  return <DockDivider panelRef={panelRef} label={t(($) => $.peek.resize)} width={width} onDrag={onDrag} onCommit={commit} />;
+}
 
 /** The panel's keyboard (Esc, J / K / H / L, arrows), neighbour prefetch, and keeping the peeked issue in view. */
 function IssuePeekFollow({
@@ -729,68 +738,3 @@ function useGrowFromOrigin(panelRef: RefObject<HTMLElement | null>, origin: Issu
 
 /** The hover card's corner radius, which the growing panel starts from. */
 const ORIGIN_RADIUS = 8;
-
-const DOCK_DIVIDER_STEP = 16;
-
-/**
- * The docked panel's left edge, dragged (or moved with the arrow keys) to set
- * its width. The width follows the pointer without easing and is saved on
- * release; the content always keeps `DOCK_MIN_CONTENT`.
- */
-function DockDivider({
-  panelRef,
-  onDrag,
-}: {
-  panelRef: RefObject<HTMLElement | null>;
-  onDrag: (width: number | null) => void;
-}) {
-  const { t } = useT("issues");
-  const width = useIssueOpeningStore((state) => state.dockedPeekWidth);
-  const setDockedPeekWidth = useIssueOpeningStore((state) => state.setDockedPeekWidth);
-  const fit = (next: number) => {
-    const host = panelRef.current?.parentElement?.getBoundingClientRect().width ?? 0;
-    return clampDockedPeekWidth(host > 0 ? Math.min(next, host - DOCK_MIN_CONTENT) : next);
-  };
-
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t(($) => $.peek.resize)}
-      aria-valuenow={width}
-      tabIndex={0}
-      className="group/divider absolute inset-y-0 -left-1.5 z-10 w-3 cursor-col-resize touch-none outline-none"
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        const handle = event.currentTarget;
-        handle.setPointerCapture(event.pointerId);
-        const startX = event.clientX;
-        const startWidth = width;
-        let latest = startWidth;
-        const onMove = (move: PointerEvent) => {
-          latest = fit(startWidth + startX - move.clientX);
-          onDrag(latest);
-        };
-        const onUp = () => {
-          handle.removeEventListener("pointermove", onMove);
-          handle.removeEventListener("pointerup", onUp);
-          handle.removeEventListener("pointercancel", onUp);
-          setDockedPeekWidth(latest);
-          onDrag(null);
-        };
-        handle.addEventListener("pointermove", onMove);
-        handle.addEventListener("pointerup", onUp);
-        handle.addEventListener("pointercancel", onUp);
-      }}
-      onKeyDown={(event) => {
-        const step = event.key === "ArrowLeft" ? DOCK_DIVIDER_STEP : event.key === "ArrowRight" ? -DOCK_DIVIDER_STEP : 0;
-        if (!step) return;
-        event.preventDefault();
-        setDockedPeekWidth(fit(width + step));
-      }}
-    >
-      <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover/divider:bg-brand/50 group-focus-visible/divider:bg-brand group-active/divider:bg-brand" />
-    </div>
-  );
-}

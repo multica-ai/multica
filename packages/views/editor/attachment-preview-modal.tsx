@@ -48,6 +48,7 @@ import {
   ListTree,
   Loader2,
   Maximize2,
+  Minimize2,
   MessageSquareText,
   Monitor,
   PanelRight,
@@ -89,6 +90,8 @@ import {
   UI_EASE_OUT,
   UI_MOTION_DURATION,
 } from "@multica/ui/lib/motion";
+import { DockDivider } from "../layout/dock-divider";
+import { PreviewDockTitle, type PreviewDock } from "./preview-dock";
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { openExternal } from "../platform";
@@ -274,6 +277,8 @@ export interface PreviewInfoPanel {
 }
 
 interface AttachmentPreviewModalProps {
+  dock?: PreviewDock;
+  dockHost?: HTMLElement | null;
   source: PreviewSource;
   open: boolean;
   onClose: () => void;
@@ -471,6 +476,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export function AttachmentPreviewModal({
+  dock,
+  dockHost,
   source,
   open,
   onClose,
@@ -484,6 +491,10 @@ export function AttachmentPreviewModal({
   copyLink,
   onOpenOverview,
 }: AttachmentPreviewModalProps & { onExitComplete?: () => void }) {
+  const { t } = useT("editor");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const inline = !!dock && !dock.fullscreen;
+  const hidden = dock?.collapsed || dock?.details;
   const download = useDownloadAttachment();
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
   const shouldReduceMotion = useReducedMotion();
@@ -515,16 +526,25 @@ export function AttachmentPreviewModal({
   // macOS desktop: hide the traffic lights while the viewer is up — its top
   // bar starts at the window's top-left corner, where they would sit on the
   // file name. No-op on web and other platforms.
-  useImmersiveMode(open);
+  useImmersiveMode(open && !inline);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || hidden) return;
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      // The conversation and its editor stay interactive beside a preview.
+      if (inline && e.target instanceof Element) {
+        if (isTypingTarget(e.target)) return;
+        if (e.target !== document.body && !panelRef.current?.contains(e.target)) return;
+        if (e.key !== "Escape" && e.target.closest('[role="tablist"], [role="separator"]')) return;
+      }
       // A menu opened from the chrome (the version switcher) owns its keys:
       // Escape closes the menu, not the viewer, and arrows move its focus.
       if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       if (e.key === "Escape") {
-        onClose();
+        e.preventDefault();
+        if (dock?.fullscreen && !dock.narrow) dock.setExpanded(false);
+        else onClose();
         return;
       }
       // Arrow navigation only when this preview is part of a sequence. The
@@ -558,7 +578,7 @@ export function AttachmentPreviewModal({
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [open, onClose, onPrev, onNext, onOpenOverview, onToggleInfo]);
+  }, [open, onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline, hidden]);
 
   const kind = state.kind;
 
@@ -620,30 +640,39 @@ export function AttachmentPreviewModal({
           // Blurred as well as dimmed: at any opacity that still reads as a
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
-          className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl"
+          ref={panelRef}
+          className={cn(
+            "flex flex-col",
+            inline
+              ? "absolute inset-y-0 right-0 z-30 border-l border-border"
+              : "fixed inset-0 z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
+            inline && (dock.details ? "pointer-events-none" : "bg-background"),
+            dock?.collapsed && "pointer-events-none",
+          )}
           // Only a click that lands on the backdrop itself closes. A pan that
           // starts on the zoom canvas and releases out here retargets its
           // click through pointer capture, but this makes the intent explicit
           // instead of relying on that.
           onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
+            if (!inline && e.target === e.currentTarget) onClose();
           }}
-          role="dialog"
-          aria-modal="true"
+          role={inline ? "region" : "dialog"}
+          aria-modal={inline ? undefined : true}
           aria-label={state.filename}
-          style={NO_DRAG}
-          initial={{ opacity: 0 }}
+          inert={dock?.collapsed}
+          style={inline ? { ...NO_DRAG, width: dock.width } : NO_DRAG}
+          initial={{ opacity: shouldReduceMotion ? 1 : 0 }}
           animate={{
-            opacity: 1,
+            opacity: dock?.collapsed ? 0 : 1,
             transition: {
-              duration: UI_MOTION_DURATION.fast,
+              duration: shouldReduceMotion ? 0 : UI_MOTION_DURATION.fast,
               ease: UI_EASE_OUT,
             },
           }}
           exit={{
             opacity: 0,
             transition: {
-              duration: UI_MOTION_DURATION.fast,
+              duration: shouldReduceMotion ? 0 : UI_MOTION_DURATION.fast,
               ease: UI_EASE_OUT,
             },
           }}
@@ -659,7 +688,17 @@ export function AttachmentPreviewModal({
               Zoom still resets per image — `natural` passes through null on
               every swap, so the canvas re-fits even across a run of
               same-resolution screenshots. */}
+          {inline && (
+            <DockDivider
+              label={t(($) => $.attachment.resize_preview)}
+              panelRef={panelRef}
+              width={dock.pixels}
+              onDrag={dock.drag}
+              onCommit={dock.setWidth}
+            />
+          )}
           <PreviewPanel
+            dock={dock}
             surface="viewer"
             kind={kind}
             source={source}
@@ -681,7 +720,9 @@ export function AttachmentPreviewModal({
         </motion.div>
       )}
     </AnimatePresence>,
-    document.body,
+    // Keep the same DOM (especially the PDF iframe) across full-window,
+    // tab and visibility changes. Only the positioning mode changes.
+    dockHost ?? document.body,
   );
 }
 
@@ -751,6 +792,7 @@ function useStructuredParse(state: PreviewState, enabled: boolean) {
 // `surface` is where it is mounted: the viewer overlay, or the "open in new
 // tab" page, which has no close, no sequence and no window drag region.
 function PreviewPanel({
+  dock,
   surface,
   kind,
   source,
@@ -774,6 +816,7 @@ function PreviewPanel({
   currentImageMetadata,
 }: {
   currentImageMetadata?: Attachment;
+  dock?: PreviewDock;
   surface: "viewer" | "page";
   kind: PreviewKind | null;
   source: PreviewSource;
@@ -962,8 +1005,9 @@ function PreviewPanel({
 
   // The stage's own padding — the gutters around the content — counts as
   // backdrop: clicking there closes, clicking the content never does.
+  const inline = !!dock && !dock.fullscreen;
   const closeOnBackdrop = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose?.();
+    if (!inline && e.target === e.currentTarget) onClose?.();
   };
 
   const wrapButton = (enabled: boolean) => (
@@ -998,41 +1042,57 @@ function PreviewPanel({
   return (
     <>
       <header
-        className="dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground"
-        style={surface === "viewer" ? DRAG : undefined}
+        className={cn(
+          "@container grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center pr-2 text-foreground",
+          inline ? "pointer-events-auto h-12 gap-1 border-b bg-background pl-2" : "dark h-14 gap-4 pl-3",
+        )}
+        style={!inline && surface === "viewer" ? DRAG : undefined}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          {onBack && (
-            <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
-              <ArrowLeft className="size-4" />
-            </ChromeButton>
-          )}
-          <span className="hidden size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground @3xl:flex">
-            <KindIcon className="size-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2" style={titleAccessory ? NO_DRAG : undefined}>
-              {kind === "html" && !htmlSource ? (
-                <HtmlPreviewAddress
-                  filename={state.filename}
-                  address={htmlLocation.address}
-                  onNavigate={htmlLocation.navigate}
-                  style={NO_DRAG}
-                />
-              ) : (
-                <p className="truncate text-body font-medium">{state.filename}</p>
-              )}
-              {titleAccessory}
-            </div>
-            {meta.length > 0 && (
-              <p className="truncate text-caption text-muted-foreground tabular-nums">
-                {meta.join(" · ")}
-              </p>
+        {inline ? (
+          <PreviewDockTitle
+            dock={dock}
+            filename={state.filename}
+            icon={<KindIcon className="size-4 shrink-0" />}
+            accessory={titleAccessory}
+          />
+        ) : (
+          <div className="flex min-w-0 items-center gap-2.5">
+            {onBack && (
+              <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
+                <ArrowLeft className="size-4" />
+              </ChromeButton>
             )}
+            <span className="hidden size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground @3xl:flex">
+              <KindIcon className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2" style={titleAccessory ? NO_DRAG : undefined}>
+                {kind === "html" && !htmlSource ? (
+                  <HtmlPreviewAddress
+                    filename={state.filename}
+                    address={htmlLocation.address}
+                    onNavigate={htmlLocation.navigate}
+                    style={NO_DRAG}
+                  />
+                ) : (
+                  <p className="truncate text-body font-medium">{state.filename}</p>
+                )}
+                {titleAccessory}
+              </div>
+              {meta.length > 0 && (
+                <p className="truncate text-caption text-muted-foreground tabular-nums">
+                  {meta.join(" · ")}
+                </p>
+              )}
+            </div>
           </div>
-        </div>
+        )}
         <div
-          className="flex items-center justify-self-end gap-0.5"
+          className={cn(
+            "flex items-center justify-self-end gap-0.5",
+            inline && "[&_button]:size-8 [&_div.size-11]:size-8",
+            dock?.details && "[&>:not(:last-child)]:hidden",
+          )}
           style={NO_DRAG}
         >
           {/* Standalone preview keeps the original gate — no controls until
@@ -1041,7 +1101,7 @@ function PreviewPanel({
               (disabled while un-measured) instead: `natural` passes through
               null on every swap, and controls that vanish and reappear shift
               the buttons to their right on every navigation. */}
-          {showZoomControls && (
+          {showZoomControls && !inline && (
             <>
               <ZoomControls className="hidden @3xl:flex" canvas={canvas} disabled={!natural} />
               <ChromeDivider />
@@ -1114,7 +1174,7 @@ function PreviewPanel({
             </>
           )}
           {locate && (
-            <ChromeButton className="hidden @3xl:flex" label={locate.label} onClick={locate.onSelect}>
+            <ChromeButton className={inline ? "hidden @md:flex" : "hidden @3xl:flex"} label={locate.label} onClick={locate.onSelect}>
               <MessageSquareText className="size-4" />
             </ChromeButton>
           )}
@@ -1201,7 +1261,7 @@ function PreviewPanel({
                 />
                 <DropdownMenuContent
                   align="end"
-                  className="dark w-72 max-w-[calc(100vw-1rem)] [&_[role^=menuitem]]:min-h-11"
+                  className={cn("w-72 max-w-[calc(100vw-1rem)] [&_[role^=menuitem]]:min-h-11", !inline && "dark")}
                 >
                   {kind === "html" && (
                     <DropdownMenuGroup>
@@ -1321,6 +1381,14 @@ function PreviewPanel({
               <PanelRight className="size-4" />
             </ChromeButton>
           )}
+          {dock && !dock.narrow && (
+            <ChromeButton
+              label={inline ? t(($) => $.code_block.fullscreen) : t(($) => $.attachment.back_to_split)}
+              onClick={() => dock.setExpanded(inline)}
+            >
+              {inline ? <Maximize2 className="size-4" /> : <Minimize2 className="size-4" />}
+            </ChromeButton>
+          )}
           {onClose && (
             <>
               <ChromeDivider />
@@ -1331,12 +1399,17 @@ function PreviewPanel({
           )}
         </div>
       </header>
-      <div className="flex min-h-0 flex-1">
+      {inline && !dock.details && kind === "html" && !htmlSource && (
+        <div className="flex items-center border-b px-3 py-1">
+          <HtmlPreviewAddress filename={state.filename} address={htmlLocation.address} onNavigate={htmlLocation.navigate} style={NO_DRAG} />
+        </div>
+      )}
+      <div className={cn("relative flex min-h-0 flex-1", dock?.details && "invisible")} inert={dock?.details}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <motion.div
-            className="min-h-0 flex-1 px-4"
+            className={cn("min-h-0 flex-1", !inline ? "px-4" : kind === "image" ? "bg-muted/40 px-4" : undefined)}
             onClick={closeOnBackdrop}
-            initial={{ transform: reduceMotion ? "scale(1)" : "scale(0.97)" }}
+            initial={{ transform: reduceMotion || inline ? "scale(1)" : "scale(0.97)" }}
             animate={{
               transform: "scale(1)",
               transition: {
@@ -1365,7 +1438,11 @@ function PreviewPanel({
                 kind={kind}
                 source={source}
                 state={state}
-                streamUrl={streamUrl}
+                // A thumbnail rail consumes most of a narrow PDF. Set the
+                // initial view once; a resize must never reload the document.
+                streamUrl={dock && kind === "pdf" && streamUrl && !streamUrl.includes("#")
+                  ? `${streamUrl}#navpanes=0&view=FitH`
+                  : streamUrl}
                 streamFailed={streamed.failed}
                 onStreamError={streamed.refreshIfExpired}
                 view={view}
@@ -1375,13 +1452,22 @@ function PreviewPanel({
               />
             )}
           </motion.div>
-          {sequence && <SequencePager sequence={sequence} />}
+          {inline ? (
+            <div className="flex h-11 shrink-0 items-center justify-between gap-1 border-t px-2">
+              {sequence && <SequencePager sequence={sequence} inline />}
+              {showZoomControls ? (
+                <ZoomControls canvas={canvas} disabled={!natural} />
+              ) : (
+                <span className="truncate px-2 text-caption text-muted-foreground">{meta.join(" · ")}</span>
+              )}
+            </div>
+          ) : sequence && <SequencePager sequence={sequence} />}
         </div>
         {info?.open && (
           // A column beside the stage rather than a layer over it: the file
           // re-fits into what is left instead of hiding under the panel.
           <aside
-            className="dark w-80 max-w-[45vw] shrink-0 overflow-y-auto border-l border-border bg-background/40 text-foreground"
+            className={cn("shrink-0 overflow-y-auto border-l border-border text-foreground", inline ? "absolute inset-0 bg-background" : "dark w-80 max-w-[45vw] bg-background/40")}
             aria-label={t(($) => $.attachment.info)}
           >
             {info.content}
@@ -1394,8 +1480,7 @@ function PreviewPanel({
 
 // Chrome controls
 
-// Top-bar icon button. Sits inside the `dark` header, so the semantic tokens
-// resolve to the dark set whatever the app theme is.
+// The dock follows the app theme. Full-window chrome always uses dark tokens.
 function ChromeButton({
   className,
   label,
@@ -1502,10 +1587,10 @@ function ChromeDivider() {
 // Prev / next with the position between them, centered under the stage. The
 // strip is not backdrop: a click that misses a button must not close the
 // viewer. The counter's min width keeps the buttons still as digits change.
-function SequencePager({ sequence }: { sequence: PreviewSequence }) {
+function SequencePager({ sequence, inline }: { sequence: PreviewSequence; inline?: boolean }) {
   const { t } = useT("editor");
   return (
-    <div className="dark flex h-12 shrink-0 items-center justify-center gap-1 text-foreground">
+    <div className={cn("flex shrink-0 items-center justify-center gap-1 text-foreground", !inline && "dark h-12")}>
       <SequenceButton
         side="prev"
         label={t(($) => $.attachment.previous)}

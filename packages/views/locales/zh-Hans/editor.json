@@ -58,6 +58,9 @@
     "zoom_actual": "实际大小"
   },
   "attachment": {
+    "issue_details": "任务详情",
+    "back_to_split": "返回分屏",
+    "resize_preview": "调整预览宽度",
     "download_failed": "下载链接获取失败，请稍后重试。",
     "preparing_download": "准备文件中...",
     "download_ready": "{{filename}} 已准备好",

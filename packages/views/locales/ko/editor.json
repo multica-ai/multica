@@ -58,6 +58,9 @@
     "zoom_actual": "실제 크기"
   },
   "attachment": {
+    "issue_details": "태스크 세부 정보",
+    "back_to_split": "분할 보기로 돌아가기",
+    "resize_preview": "미리보기 너비 조절",
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
     "preparing_download": "파일 준비 중...",
     "download_ready": "{{filename}} 준비 완료",

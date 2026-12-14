@@ -65,7 +65,11 @@ const STRINGS: Record<string, Record<string, string>> = {
     zoom_fit: "Fit to view",
     zoom_actual: "Actual size",
   },
+  code_block: { fullscreen: "Fullscreen" },
   attachment: {
+    issue_details: "Issue details",
+    resize_preview: "Resize preview",
+    back_to_split: "Back to split view",
     close: "Close",
     preview_unsupported: "This file type can't be previewed.",
     open_in_new_tab: "Open in new tab",
@@ -95,6 +99,7 @@ import {
   collectPreviewSequence,
   usePreviewSequence,
 } from "./preview-sequence-context";
+import { usePreviewDock } from "./preview-dock";
 import { Attachment as InlineAttachment } from "./attachment";
 import { AttachmentDownloadProvider } from "./attachment-download-context";
 
@@ -180,6 +185,139 @@ beforeEach(() => {
   // Navigation tests use successful metadata; retry behavior belongs to the
   // streamed-media tests, rather than delaying keyboard and paging assertions.
   getAttachmentMock.mockImplementation(async (id: string) => imageAttachment(Number(id[0])));
+});
+
+function DockedSurface({ scope = "a", files = THREE, fullscreen = false, details = true }: {
+  scope?: string;
+  files?: Attachment[];
+  fullscreen?: boolean;
+  details?: boolean;
+}) {
+  const dock = usePreviewDock(details);
+  return (
+    <PreviewSequenceProvider dock={dock} scope={scope} items={sequenceOf(files)} fullscreen={fullscreen}>
+      <div ref={dock.hostRef} data-testid="surface">
+        <Opener openKey={files[0]!.id} />
+        <button type="button" onClick={dock.toggle}>Toggle sidebar</button>
+        <textarea aria-label="Draft" />
+      </div>
+    </PreviewSequenceProvider>
+  );
+}
+
+function openDock(width = 1000) {
+  Object.defineProperty(screen.getByTestId("surface"), "clientWidth", { configurable: true, value: width });
+  fireEvent.click(screen.getByText("open"));
+}
+
+describe("Attachment dock", () => {
+  it("opens a resolved link alone without borrowing issue metadata", () => {
+    const metadata = vi.fn();
+    function LinkedSurface() {
+      const dock = usePreviewDock(true);
+      return (
+        <PreviewSequenceProvider dock={dock} items={sequenceOf(THREE)} describeItem={metadata}>
+          <div ref={dock.hostRef} data-testid="surface"><LinkedOpener /></div>
+        </PreviewSequenceProvider>
+      );
+    }
+    function LinkedOpener() {
+      const { openAt } = usePreviewSequence();
+      const file = imageAttachment(4);
+      return <button onClick={() => openAt(file.id, { linkedAttachment: file, stayOnError: true })}>open</button>;
+    }
+    render(<LinkedSurface />);
+    openDock();
+    expect(screen.getByRole("region", { name: "shot-4.png" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(metadata).not.toHaveBeenCalled();
+  });
+
+  it("keeps the viewer, file and tab when the entire sidebar is toggled", () => {
+    render(<DockedSurface />);
+    openDock();
+    const viewer = screen.getByRole("region", { name: "shot-1.png" });
+    const toggle = screen.getByText("Toggle sidebar");
+    fireEvent.click(nextButton());
+    const file = screen.getByRole("tab", { name: "shot-2.png" });
+    const details = screen.getByRole("tab", { name: "Issue details" });
+    fireEvent.click(details);
+    fireEvent.click(toggle);
+    expect(viewer).toHaveAttribute("inert");
+    fireEvent.click(toggle);
+    expect(viewer).not.toHaveAttribute("inert");
+    expect(details).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(file);
+    fireEvent.click(toggle);
+    fireEvent.keyDown(document, { key: "ArrowRight" });
+    fireEvent.click(toggle);
+    expect(file).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "shot-2.png" })).toBe(viewer);
+  });
+
+  it("keeps editing keys in the draft and lets the divider own its arrows", () => {
+    render(<DockedSurface />);
+    openDock();
+    for (const key of ["ArrowRight", "Escape"]) fireEvent.keyDown(screen.getByRole("textbox"), { key });
+    const divider = screen.getByRole("separator");
+    fireEvent.keyDown(divider, { key: "ArrowLeft" });
+    expect(divider).toHaveAttribute("aria-valuenow", "536");
+    expectCounter("1 / 3");
+    fireEvent.keyDown(nextButton(), { key: "ArrowRight" });
+    expectCounter("2 / 3");
+  });
+
+  it("returns to the same PDF frame with Escape, then closes to the original layout", async () => {
+    render(<DockedSurface files={[fileAttachment(1, "spec.pdf", "application/pdf")]} details={false} />);
+    openDock(740);
+    expect(screen.queryByText("Issue details")).toBeNull();
+    const frame = await screen.findByTitle("spec.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    expect(screen.getByRole("dialog")).toContainElement(frame);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("region")).toContainElement(frame);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+  });
+
+  it("chooses the display mode on open, including when paging across kinds", () => {
+    const files = [
+      fileAttachment(1, "summary.md", "text/markdown"),
+      fileAttachment(2, "notes.txt", "text/plain"),
+    ];
+    render(<DockedSurface files={files} />);
+    openDock();
+    fireEvent.click(nextButton());
+    expect(screen.getByRole("region")).toHaveAttribute("aria-label", "notes.txt");
+  });
+
+  it.each([
+    ["narrow", 739, THREE, false],
+    ["overview", 1000, THREE, true],
+    ["plain text", 1000, [fileAttachment(1, "notes.txt", "text/plain")], false],
+  ] as const)("uses the ordinary modal for %s", (_, width, files, fullscreen) => {
+    render(<DockedSurface files={[...files]} fullscreen={fullscreen} />);
+    openDock(width);
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("discards the old issue's viewer when the surrounding issue changes in place", () => {
+    function Surface() {
+      const [scope, setScope] = useState("a");
+      return (
+        <>
+          <button type="button" onClick={() => setScope("b")}>Switch</button>
+          <DockedSurface scope={scope} />
+        </>
+      );
+    }
+    render(<Surface />);
+    openDock();
+    fireEvent.click(screen.getByText("Switch"));
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });
 
 describe("PreviewSequenceProvider", () => {

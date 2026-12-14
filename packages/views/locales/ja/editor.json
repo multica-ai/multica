@@ -58,6 +58,9 @@
     "zoom_actual": "実際のサイズ"
   },
   "attachment": {
+    "issue_details": "タスクの詳細",
+    "back_to_split": "分割表示に戻る",
+    "resize_preview": "プレビューの幅を調整",
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
     "preparing_download": "ファイルを準備中…",
     "download_ready": "{{filename}} の準備ができました",

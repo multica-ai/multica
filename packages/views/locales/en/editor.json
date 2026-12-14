@@ -58,6 +58,9 @@
     "zoom_actual": "Actual size"
   },
   "attachment": {
+    "issue_details": "Issue details",
+    "back_to_split": "Back to split view",
+    "resize_preview": "Resize preview",
     "download_failed": "Couldn't fetch a download link. Try again in a moment.",
     "preparing_download": "Preparing file...",
     "download_ready": "{{filename}} is ready",
