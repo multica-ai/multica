@@ -347,7 +347,7 @@ func TestCreateComment_AgentHandoffRoute(t *testing.T) {
 			})
 			task := dbfx.Task(t, worker, testutil.Cols{
 				"runtime_id": testRuntimeID, "issue_id": issue, "status": "running",
-				"trigger_comment_id": parent, "delegated_from_task_id": source,
+				"trigger_comment_id": parent, "trigger_evidence_kind": "comment", "delegated_from_task_id": source,
 				"originator_user_id": testUserID, "accountable_user_id": testUserID,
 			})
 			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issue)
@@ -411,7 +411,7 @@ func TestCreateComment_NoAgentRouteSkipsSquadAndHumanHandoffs(t *testing.T) {
 }
 
 func TestCreateComment_NoAgentRouteRequiresAnotherAgent(t *testing.T) {
-	for _, tc := range []string{"member mention", "self wakeup", "unrelated issue", "failure recovery"} {
+	for _, tc := range []string{"member mention", "self wakeup", "unrelated issue", "failure recovery", "agent-created issue"} {
 		t.Run(tc, func(t *testing.T) {
 			worker := dbfx.Agent(t, "Review worker", testRuntimeID)
 			issue := dbfx.Issue(t, "Review request")
@@ -436,8 +436,17 @@ func TestCreateComment_NoAgentRouteRequiresAnotherAgent(t *testing.T) {
 				cols["delegated_from_task_id"] = dbfx.Task(t, failed, testutil.Cols{
 					"runtime_id": testRuntimeID, "issue_id": issue, "status": "failed",
 				})
+			case "agent-created issue":
+				// Also covers quick-create: the issue's origin task belongs
+				// to another agent, but the handoff is the assignment.
+				creator := dbfx.Agent(t, "Issue creator", testRuntimeID)
+				cols["trigger_evidence_kind"] = "issue_assignment"
+				cols["delegated_from_task_id"] = dbfx.Task(t, creator, testutil.Cols{
+					"runtime_id": testRuntimeID, "issue_id": dbfx.Issue(t, "Parent issue"), "status": "completed",
+				})
 			case "unrelated issue":
 				other := dbfx.Agent(t, "Review coordinator", testRuntimeID)
+				cols["trigger_evidence_kind"] = "comment"
 				cols["delegated_from_task_id"] = dbfx.Task(t, other, testutil.Cols{
 					"runtime_id": testRuntimeID, "issue_id": issue, "status": "completed",
 				})
@@ -450,5 +459,28 @@ func TestCreateComment_NoAgentRouteRequiresAnotherAgent(t *testing.T) {
 				t.Fatalf("unexpected handoff diagnostic for %s: %+v", tc, got)
 			}
 		})
+	}
+}
+
+// The gate reads trigger_evidence_kind, so pin that a run started by a real
+// agent mention still carries "comment" and keeps the hint.
+func TestCreateComment_NoAgentRouteFollowsRealMentionDispatch(t *testing.T) {
+	coordinator := dbfx.Agent(t, "Dispatch coordinator", testRuntimeID)
+	worker := dbfx.Agent(t, "Dispatch tester", testRuntimeID)
+	issue := dbfx.Issue(t, "Dispatch regression", testutil.Cols{
+		"status": "in_progress", "assignee_type": "agent", "assignee_id": coordinator,
+	})
+	source := dbfx.Task(t, coordinator, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": issue, "status": "running",
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issue)
+	dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", issue)
+	handoff := postAgentComment(t, issue, coordinator, source, map[string]any{"content": agentMention("Dispatch tester", worker) + " run the tests"})
+	var task string
+	dbfx.QueryRow(t, `UPDATE agent_task_queue SET status = 'running' WHERE issue_id = $1 AND agent_id = $2 RETURNING id::text`, issue, worker).Scan(&task)
+	got := postAgentComment(t, issue, worker, task, map[string]any{"content": "All tests passed.", "parent_id": handoff.ID})
+	if !got.NoAgentRoute {
+		t.Fatalf("mention-dispatched worker lost the hint: %+v", got)
 	}
 }

@@ -1882,9 +1882,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			// Assignment-triggered tasks (no TriggerCommentID) are also
 			// unaffected.
 			if task.IssueID.Valid && uuidToString(task.IssueID) == uuidToString(issue.ID) {
-				// Only a report on the worker's own issue can be a missed
-				// handoff. Recovery runs point back to the failed worker.
-				if !task.TriggerEvidenceKind.Valid || task.TriggerEvidenceKind.String != string(attribution.EvidenceDelegatedFailure) {
+				// Only a report on the worker's own issue, from a run another
+				// agent's comment started, can be a missed handoff. Assigned
+				// issues (agent- or quick-created), recovery runs and wakeups
+				// hand back through status, recovery or the wakeup itself.
+				if task.TriggerEvidenceKind.String == string(attribution.EvidenceComment) {
 					delegatedFromTaskID = task.DelegatedFromTaskID
 				}
 				if task.TriggerCommentID.Valid {
