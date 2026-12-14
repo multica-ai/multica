@@ -569,8 +569,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `unread <id>...` | 將通知標為未讀 | |
 | | `archive [<id>...]` | 封存通知（作用於所在任務的全部通知）；或批次封存 | `--all`、`--read`、`--completed`（皆需 `--yes`） |
 | | `unarchive <id>...` | 還原已封存的通知 | |
-| | `snooze <id>...` | 讓通知所在任務暫時離開收件箱，直到指定時間 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`） |
-| | `unsnooze <id>...` | 讓稍後提醒的任務立即回到收件箱 | |
+| | `snooze [<id>...]` | 延後通知所在任務，或用 `--issue` 直接延後任意可見任務直到指定時間 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `unsnooze [<id>...]` | 讓延後的任務立即回到收件箱，或加 `--discard` 取消純延後提醒 | `--issue`、`--discard` |
 
 ### Runtime
 

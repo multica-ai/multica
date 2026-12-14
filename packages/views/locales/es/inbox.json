@@ -123,7 +123,8 @@
     "app_action_result": "Resultado de la acción de la aplicación",
     "doc_comment": "Nuevo comentario en un documento",
     "doc_mentioned": "Te mencionaron en un documento",
-    "blockers_done": "Las tareas en espera terminaron"
+    "blockers_done": "Las tareas en espera terminaron",
+    "issue_snoozed": "Recordatorio pospuesto"
   },
   "labels": {
     "set_status_to": "Establecer estado en",
@@ -238,7 +239,9 @@
     "failed": "No se pudo posponer",
     "unsnooze_failed": "No se pudo recuperar",
     "view_empty": "Nada pospuesto",
-    "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver."
+    "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver.",
+    "cancel": "Cancelar aplazamiento",
+    "toast_cancelled": "Aplazamiento cancelado"
   },
   "auto_archive_prompt": {
     "title": "Archiva las notificaciones cuando ya las has gestionado",

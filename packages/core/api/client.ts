@@ -568,6 +568,9 @@ import {
   InboxDeleteSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
+  SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
+  UnsnoozeInboxIssueSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -3854,10 +3857,63 @@ export class ApiClient {
     return this.fetch(`/api/inbox/${id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
   }
 
-  // End the snooze on the item's issue. `read` restores it as read: undoing a
-  // snooze puts back the state it had.
-  async unsnoozeInbox(id: string, options: { read?: boolean } = {}): Promise<{ issue_id: string }> {
-    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify({ read: options.read ?? false }) });
+  // End the snooze on the item's issue. `read` restores it as read; `discard`
+  // removes a standalone snooze reminder without moving it into the inbox.
+  async unsnoozeInbox(
+    id: string,
+    options: { read?: boolean; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count?: number; discarded?: number }> {
+    const body: { read: boolean; discard?: boolean } = { read: options.read ?? false };
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxItemSchema,
+      { issue_id: "", count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/{id}/unsnooze" },
+    );
+  }
+
+  // Snooze any visible issue until `until` (an ISO time), even when the caller
+  // has no active inbox notification on it (MUL-11141).
+  async snoozeInboxIssue(
+    issueId: string,
+    until: string,
+  ): Promise<{ issue_id: string; item_id: string; snoozed_until: string; count: number; created: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/snooze`, {
+      method: "POST",
+      body: JSON.stringify({ until }),
+    });
+    return parseWithFallback(
+      raw,
+      SnoozeInboxIssueSchema,
+      { issue_id: issueId, item_id: "", snoozed_until: until, count: 0, created: false },
+      { endpoint: "POST /api/inbox/issues/{issueId}/snooze" },
+    );
+  }
+
+  // End or discard the caller's snooze on an issue by issue ID (MUL-11141).
+  async unsnoozeInboxIssue(
+    issueId: string,
+    options: { read?: boolean; readItemId?: string; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count: number; discarded: number }> {
+    const body: { read?: boolean; read_item_id?: string; discard?: boolean } = {};
+    if (options.read) body.read = true;
+    if (options.readItemId) body.read_item_id = options.readItemId;
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxIssueSchema,
+      { issue_id: issueId, count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/issues/{issueId}/unsnooze" },
+    );
   }
 
   // Cross-workspace unread summary: one entry per workspace the user belongs

@@ -586,8 +586,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `unread <id>...` | Marcar notificações como não lidas | |
 | | `archive [<id>...]` | Arquivar notificações (toda a tarefa para cada uma) ou em massa | `--all`, `--read`, `--completed` (cada um exige `--yes`) |
 | | `unarchive <id>...` | Restaurar notificações arquivadas | |
-| | `snooze <id>...` | Tirar a tarefa de cada notificação da caixa de entrada até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
-| | `unsnooze <id>...` | Trazer tarefas adiadas de volta agora | |
+| | `snooze [<id>...]` | Adiar a tarefa de cada notificação ou qualquer tarefa visível com `--issue` até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `unsnooze [<id>...]` | Trazer tarefas adiadas de volta agora, ou cancelar lembretes avulsos com `--discard` | `--issue`, `--discard` |
 
 ### Runtime
 

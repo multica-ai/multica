@@ -586,8 +586,8 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `unread <id>...` | Marquer des notifications comme non lues | |
 | | `archive [<id>...]` | Archiver des notifications, toute la tâche pour chacune ; ou en lot | `--all`, `--read`, `--completed` (chacun exige `--yes`) |
 | | `unarchive <id>...` | Restaurer des notifications archivées | |
-| | `snooze <id>...` | Retirer la tâche de chaque notification de la boîte de réception jusqu'à une date | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
-| | `unsnooze <id>...` | Faire revenir maintenant des tâches reportées | |
+| | `snooze [<id>...]` | Reporter la tâche d'une notification ou n'importe quelle tâche visible via `--issue` jusqu'à une date | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `unsnooze [<id>...]` | Faire revenir maintenant des tâches reportées, ou annuler un report autonome avec `--discard` | `--issue`, `--discard` |
 
 ### Runtime
 

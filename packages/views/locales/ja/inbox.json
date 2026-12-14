@@ -121,7 +121,8 @@
     "app_action_result": "アプリ操作の結果",
     "doc_comment": "ドキュメントへの新しいコメント",
     "doc_mentioned": "ドキュメントでメンションされました",
-    "blockers_done": "待機中のタスクが終了しました"
+    "blockers_done": "待機中のタスクが終了しました",
+    "issue_snoozed": "スヌーズリマインダー"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -232,7 +233,9 @@
     "failed": "スヌーズできませんでした",
     "unsnooze_failed": "戻せませんでした",
     "view_empty": "スヌーズ中の項目はありません",
-    "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。"
+    "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。",
+    "cancel": "スヌーズをキャンセル",
+    "toast_cancelled": "スヌーズをキャンセルしました"
   },
   "auto_archive_prompt": {
     "title": "対応済みの通知を自動でアーカイブ",

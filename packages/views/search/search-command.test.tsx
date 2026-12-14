@@ -1258,6 +1258,7 @@ describe("SearchCommand", () => {
         "command:context-issue:issue-copy-link",
         "command:context-issue:issue-subscribe",
         "command:context-issue:issue-pin",
+        "command:context-issue:issue-snooze",
         "command:context-issue:issue-copy-identifier",
         "command:context-issue:issue-fold-comments",
         "command:context-issue:issue-unfold-comments",
