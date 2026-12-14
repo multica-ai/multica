@@ -60,7 +60,8 @@ func (h *Handler) reconcileUnclaimedRuns(ctx context.Context, prev, issue db.Iss
 // queued or reused a run already moved them in its transaction; this covers a
 // handoff that admitted none (suppressed, declined or refused). Nothing is
 // admitted after it, so a daemon claiming a run meanwhile cannot double the
-// step.
+// step, and the move only applies while the issue still sits at that step, so
+// a newer write that moved it on keeps its runs.
 func (h *Handler) followHandoffStep(ctx context.Context, prev, issue db.Issue) {
 	if h.TaskService == nil || prev.AssigneeType.String != "agent" || !prev.AssigneeID.Valid {
 		return
