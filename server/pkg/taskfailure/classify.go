@@ -95,6 +95,21 @@ func isQuotaRejection403(lower string) bool {
 		containsAny(lower, quotaRejection403Witnesses...) && !isTokenRateLimit(lower)
 }
 
+// isPerMinuteQuota403 is the per-minute half of the same 403 witnesses:
+// "403 quota exceeded for tokens per minute" names a TPM / RPM window, not a
+// balance, and not bad credentials either. Disjoint from isQuotaRejection403
+// ("usage limit" keeps its quota precedence), and shared by Classify and
+// NormalizeDaemonReason so both paths land on the rate limit.
+func isPerMinuteQuota403(lower string) bool {
+	return httpForbiddenCodeRe.MatchString(lower) && !strings.Contains(lower, "usage limit") &&
+		containsAny(lower, quotaRejection403Witnesses...) && isTokenRateLimit(lower) &&
+		!explicitContextOverflow(lower)
+}
+
+// tpmLabelRe matches a standalone TPM (tokens per minute) label. RPM is left
+// out on purpose: a requests-per-minute limit says nothing about input size.
+var tpmLabelRe = regexp.MustCompile(`(^|[^0-9a-z])tpm([^0-9a-z]|$)`)
+
 // tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
 // rejection: TPM (tokens per minute) and RPM (requests per minute).
 var tokenRateLimitRe = regexp.MustCompile(`(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)`)
@@ -137,7 +152,7 @@ var inputTokensExceedLimitRe = regexp.MustCompile(`(^|[^a-z])(input|prompt)[ _-]
 // and retiring the session for it would discard a healthy conversation.
 func oversizedTPMRequest(lower string) bool {
 	return strings.Contains(lower, "request too large") &&
-		(strings.Contains(lower, "tokens per min") || tokenRateLimitRe.MatchString(lower))
+		(strings.Contains(lower, "tokens per min") || tpmLabelRe.MatchString(lower))
 }
 
 // isTokenWindowOverflow reports an explicit token-window overflow: the "token
@@ -248,6 +263,8 @@ func classifyAgentErrorText(lower string) Reason {
 	// the bare 403 auth rule, or valid credentials get blamed.
 	case isQuotaRejection403(lower):
 		return ReasonAgentProviderQuotaLimit
+	case isPerMinuteQuota403(lower):
+		return ReasonAgentProviderCapacityOrRateLimit
 
 	// An explicit content-policy verdict is terminal even when the CLI wraps
 	// it in a stream-disconnection or process-exit error, so it must beat
@@ -893,6 +910,9 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	if legacyUsageLimit403Reasons[reason] && isQuotaRejection403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
+	}
+	if legacyUsageLimit403Reasons[reason] && isPerMinuteQuota403(strings.ToLower(rawError)) {
+		return ReasonAgentProviderCapacityOrRateLimit
 	}
 	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
 		return ReasonAgentProviderContentFilter
