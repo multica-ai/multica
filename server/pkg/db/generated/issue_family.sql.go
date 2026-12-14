@@ -182,7 +182,7 @@ FROM issue root
 JOIN issue i ON i.workspace_id = root.workspace_id AND (i.id = root.id OR i.parent_issue_id = root.id)
 JOIN agent_task_queue t ON t.issue_id = i.id
 WHERE root.workspace_id = $1 AND root.id = $2
-  AND t.agent_id = $3 AND t.status IN ('queued', 'dispatched', 'running')
+  AND t.agent_id = $3 AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
 ORDER BY (t.status = 'running') DESC, t.created_at, t.id
 `
 

@@ -1,27 +1,59 @@
 package service
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Exercise the real capture trigger, wakeup dispatch and both runtime promoters.
 func TestIssueFamilyWakeupDrainDB(t *testing.T) {
+	testIssueFamilyWakeupDrain(t, "running")
+}
+
+func TestIssueFamilyWaitingOwnerAdmission(t *testing.T) {
+	for _, status := range []string{"dispatched", "waiting_local_directory"} {
+		t.Run(status, func(t *testing.T) {
+			testIssueFamilyWakeupDrain(t, status)
+		})
+	}
+}
+
+// Exercise the real capture trigger, wakeup dispatch and both runtime promoters.
+func testIssueFamilyWakeupDrain(t *testing.T, ownerStatus string) {
+	t.Helper()
 	f, s, parent, agent := wakeFixture(t)
 	ctx := t.Context()
+	f.Exec(t, "UPDATE agent SET max_concurrent_tasks=3 WHERE id=$1", agent)
 	squad := f.Squad(t, "Review", agent)
 	child := f.Issue(t, "Child", testutil.Cols{"parent_issue_id": parent, "assignee_type": "squad", "assignee_id": squad})
 	f.Exec(t, "UPDATE issue SET assignee_type='agent', assignee_id=$2 WHERE id=$1", parent, agent)
 	f.Cleanup(t, "DELETE FROM issue_child_event WHERE parent_id=$1", parent)
+	initial := ownerStatus
+	if ownerStatus == "waiting_local_directory" {
+		initial = "dispatched"
+	}
 	childRun := f.Task(t, agent, testutil.Cols{
 		"issue_id": child, "runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')"),
-		"is_leader_task": true, "squad_id": squad, "status": "running",
+		"is_leader_task": true, "squad_id": squad, "status": initial, "dispatched_at": testutil.Raw("now()"),
 		"originator_user_id": f.UserID, "accountable_user_id": f.UserID,
 	})
+	childID := parseTestUUID(t, childRun)
+	if ownerStatus == "waiting_local_directory" {
+		if _, err := s.Tasks.MarkTaskWaitingLocalDirectory(ctx, childID, "Waiting for the project directory"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := f.q.ListIssueFamilyRuns(ctx, db.ListIssueFamilyRunsParams{
+		WorkspaceID: parseTestUUID(t, f.WorkspaceID), RootID: parent, AgentID: parseTestUUID(t, agent),
+	})
+	if err != nil || len(runs) != 1 || runs[0].ID != childID || runs[0].Status != ownerStatus {
+		t.Fatalf("expected child owner in %s, got %+v, err=%v", ownerStatus, runs, err)
+	}
 	watch := wakeCreate(t, f, s, parent, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"task.deferred"}, Instruction: "Observe deferrals"})
 	w := wakeCreate(t, f, s, parent, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Check the build"})
 	comment := f.Comment(t, util.UUIDToString(parent), "build finished")
@@ -31,8 +63,12 @@ func TestIssueFamilyWakeupDrainDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait, err := f.q.GetAgentTask(ctx, rule.LastTaskID)
-	if err != nil || wait.Status != "deferred" || wait.IssueID != parent || !strings.Contains(wait.HandoffNote.String, comment) {
+	if err != nil || wait.Status != "deferred" || wait.FireAt.Valid || wait.IssueID != parent || !strings.Contains(wait.HandoffNote.String, comment) {
 		t.Fatalf("deferred wakeup: %+v %v", wait, err)
+	}
+	var blocker familyWait
+	if err := json.Unmarshal(wait.Context, &blocker); err != nil || blocker.TaskID != childID || blocker.Steer != "" {
+		t.Fatalf("expected deferral to child without steering, got %s, err=%v", wait.Context, err)
 	}
 	if got := f.Count(t, `SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND event_type='task.deferred' AND payload->>'task_id'=$2`, watch.ID, util.UUIDToString(wait.ID)); got != 1 {
 		t.Fatalf("task.deferred receipts = %d", got)

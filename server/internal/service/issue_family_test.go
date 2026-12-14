@@ -22,20 +22,37 @@ type familyStore struct {
 	missing bool
 }
 
+// Read the active states from the generated query so the fake cannot admit
+// a run that ListIssueFamilyRuns would filter out.
+type familyRunQuery struct {
+	noRowsDBTX
+	statuses string
+}
+
+func (q *familyRunQuery) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	_, list, _ := strings.Cut(sql, "t.status IN (")
+	q.statuses, _, _ = strings.Cut(list, ")")
+	return &sliceRows{}, nil
+}
+
 func (s *familyStore) LockIssueRunFamily(_ context.Context, p db.LockIssueRunFamilyParams) error {
 	s.locked = p
 	return nil
 }
 
-func (s *familyStore) ListIssueFamilyRuns(_ context.Context, p db.ListIssueFamilyRunsParams) ([]db.ListIssueFamilyRunsRow, error) {
+func (s *familyStore) ListIssueFamilyRuns(ctx context.Context, p db.ListIssueFamilyRunsParams) ([]db.ListIssueFamilyRunsRow, error) {
 	if s.locked.RootID != p.RootID || s.locked.AgentID != p.AgentID {
 		panic("family read before admission lock")
+	}
+	var query familyRunQuery
+	if _, err := db.New(&query).ListIssueFamilyRuns(ctx, p); err != nil {
+		return nil, err
 	}
 	var out []db.ListIssueFamilyRunsRow
 	for _, run := range s.runs {
 		if !s.missing && run.AgentID == p.AgentID && run.WorkspaceID == p.WorkspaceID &&
 			(run.IssueID == p.RootID || run.ParentIssueID == p.RootID) &&
-			(run.Status == "queued" || run.Status == "dispatched" || run.Status == "running") {
+			strings.Contains(query.statuses, "'"+run.Status+"'") {
 			out = append(out, run)
 		}
 	}
@@ -94,6 +111,8 @@ func TestIssueFamilyOrchestration(t *testing.T) {
 	noSteer.CanSteer = false
 	queued, dispatched := parent, sibling
 	queued.Status, dispatched.Status = "queued", "dispatched"
+	waiting, siblingWake := child, sibling
+	waiting.Status, siblingWake.Wakeup = "waiting_local_directory", true
 	for _, tc := range []struct {
 		name          string
 		trigger, host db.ListIssueFamilyRunsRow
@@ -106,6 +125,10 @@ func TestIssueFamilyOrchestration(t *testing.T) {
 		{"sibling joins sibling", child, sibling, "steer"},
 		{"queued parent", child, queued, "defer"},
 		{"dispatched sibling", child, dispatched, "defer"},
+		{"parent wake waits for directory owner", wake, waiting, "defer"},
+		{"sibling wake waits for directory owner", siblingWake, waiting, "defer"},
+		{"executor bypasses directory owner", familyDirect(sibling), waiting, "independent"},
+		{"waiting executor does not block parent", wake, familyDirect(waiting), "independent"},
 		{"non-steerable child", parent, noSteer, "defer"},
 		{"different originator", parent, otherMember, "defer"},
 		{"different project", parent, otherProject, "defer"},
@@ -136,7 +159,11 @@ func TestIssueFamilyOrchestration(t *testing.T) {
 				return
 			}
 			var wait familyWait
-			if err := json.Unmarshal(raw, &wait); err != nil || wait.TaskID != tc.host.ID || (wait.Steer == "pending") != (tc.want == "steer") {
+			wantSteer := ""
+			if tc.want == "steer" {
+				wantSteer = "pending"
+			}
+			if err := json.Unmarshal(raw, &wait); err != nil || wait.TaskID != tc.host.ID || wait.Steer != wantSteer {
 				t.Fatalf("got %s (%v), want %s on %v", raw, err, tc.want, tc.host.ID)
 			}
 		})
@@ -152,6 +179,8 @@ func TestIssueFamilyStagePromotionByLeaderRetry(t *testing.T) {
 	original.Wakeup, original.Status = true, "failed"
 	retry := original
 	retry.ID, retry.Status, retry.CanSteer = testUUID(91), "running", false
+	waiting := retry
+	waiting.Status = "waiting_local_directory"
 	child := familyLeader(2, 1)
 	issue := familyIssue(child)
 	issue.Stage = pgtype.Int4{Int32: 2, Valid: true}
@@ -169,6 +198,7 @@ func TestIssueFamilyStagePromotionByLeaderRetry(t *testing.T) {
 		wantWait pgtype.UUID
 	}{
 		{"retry starts next stage", retry.ID, assignment, []db.ListIssueFamilyRunsRow{original, retry}, pgtype.UUID{}},
+		{"waiting leader cannot start next stage", waiting.ID, assignment, []db.ListIssueFamilyRunsRow{waiting}, waiting.ID},
 		{"unrelated assignment", pgtype.UUID{}, assignment, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
 		{"other attempt", original.ID, assignment, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
 		{"worker reply", retry.ID, child, []db.ListIssueFamilyRunsRow{retry}, retry.ID},
@@ -224,6 +254,12 @@ func TestIssueFamilyDeferredPromotion(t *testing.T) {
 		row := db.ListReadyFamilyTasksRow{ID: trigger.ID, AgentID: trigger.AgentID, IssueID: issue.ID, ParentIssueID: issue.ParentIssueID, WorkspaceID: issue.WorkspaceID}
 		if next, err := promoteFamilyTask(t.Context(), store, row); err != nil || next.ID.Valid {
 			t.Fatalf("promoted while blocked: %v %v", next.ID, err)
+		}
+		// The original blocker finished, but a different run now owns the family.
+		store.runs[0].ID = testUUID(99)
+		store.runs[0].Status = "waiting_local_directory"
+		if next, err := promoteFamilyTask(t.Context(), store, row); err != nil || next.ID.Valid {
+			t.Fatalf("promoted past a directory waiter: %v %v", next.ID, err)
 		}
 		store.runs[0].Status = "completed"
 		next, err := promoteFamilyTask(t.Context(), store, row)
