@@ -811,6 +811,11 @@ func TestClassifyTokenWindowNeedsExplicitWording(t *testing.T) {
 		{"token limit phrase", "Your request exceeded model token limit: 262144", ReasonAgentContextOverflow},
 		{"token_limit field", `{"error":"token_limit_exceeded"}`, ReasonAgentContextOverflow},
 		{"tokens limit phrase", "input exceeds the tokens limit of the model", ReasonAgentContextOverflow},
+		{"gateway prompt token count over limit", "API Error: 400 prompt token count of 210000 exceeds the limit of 200000", ReasonAgentContextOverflow},
+		{"deepseek input token over limit with quota code", `{"error":{"message":"Input token exceed the limit","type":"invalid_request_error","code":"quota_limit_reached"}}`, ReasonAgentContextOverflow},
+		{"monthly quota limit stays quota", `{"error":{"message":"monthly quota limit reached","code":"quota_limit_reached"}}`, ReasonAgentProviderQuotaLimit},
+		{"413 byte limit from token slug is not overflow", "API Error: 413 acmetokenproxy: Request too large (max 32 MB)", ReasonAgentUnknown},
+		{"403 per-minute quota stays rate limit", "API Error: 403 quota exceeded for tokens per minute limit", ReasonAgentProviderCapacityOrRateLimit},
 		{"anthropic context limit", "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000, decrease input length or `max_tokens` and try again", ReasonAgentContextOverflow},
 	}
 	for _, tc := range cases {
@@ -838,9 +843,17 @@ func TestNormalizeDaemonReasonUpgradesTokenSubstringQuota(t *testing.T) {
 			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want %q", raw, got, ReasonAgentProviderQuotaLimit)
 		}
 	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "API Error: 403 quota exceeded for tokens per minute limit"); got != ReasonAgentProviderCapacityOrRateLimit {
+		t.Errorf("NormalizeDaemonReason(context_overflow, 403 per-minute quota) = %q, want %q", got, ReasonAgentProviderCapacityOrRateLimit)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderAuthOrAccess), "API Error: 403 quota exceeded for tokens per minute limit"); got == ReasonAgentProviderQuotaLimit {
+		t.Errorf("NormalizeDaemonReason(auth, 403 per-minute quota) relabelled to quota")
+	}
 	for _, raw := range []string{
 		"you exceeded the token limit",
 		"token limit reached; check your quota",
+		"API Error: 400 prompt token count of 210000 exceeds the limit of 200000",
+		`{"error":{"message":"Input token exceed the limit","type":"invalid_request_error","code":"quota_limit_reached"}}`,
 		"prompt is too long: 210000 tokens > 200000 maximum",
 	} {
 		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentContextOverflow {

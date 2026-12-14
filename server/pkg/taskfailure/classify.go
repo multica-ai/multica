@@ -74,8 +74,11 @@ func isProviderContentFilter(lower string) bool {
 // credentials. "quota exceeded" is matched as a phrase rather than bare
 // "quota": a 403 can mention a quota project while being a real access
 // failure.
+//
+// Except for "usage limit", which has always beaten the per-minute guard, a
+// witness yields to explicit per-minute wording: "403 quota exceeded for
+// tokens per minute limit" is a rate limit to wait out, not a balance to top up.
 var quotaRejection403Witnesses = []string{
-	"usage limit",
 	"quota exceeded",
 	"exceeded your current quota",
 	"insufficient balance",
@@ -85,7 +88,11 @@ var quotaRejection403Witnesses = []string{
 // isQuotaRejection403 is shared by Classify and NormalizeDaemonReason so new
 // and old daemons land on the same reason.
 func isQuotaRejection403(lower string) bool {
-	return httpForbiddenCodeRe.MatchString(lower) && containsAny(lower, quotaRejection403Witnesses...)
+	if !httpForbiddenCodeRe.MatchString(lower) {
+		return false
+	}
+	return strings.Contains(lower, "usage limit") ||
+		containsAny(lower, quotaRejection403Witnesses...) && !isTokenRateLimit(lower)
 }
 
 // tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
@@ -117,9 +124,26 @@ func isTokenQuotaRejection(lower string) bool {
 // never counts (GH #12737).
 var tokenWindowRe = regexp.MustCompile(`(^|[^a-z])tokens?[ _-]limit`)
 
+// inputTokensExceedLimitRe matches a provider saying the input or prompt
+// token count is over the limit: "prompt token count of 210000 exceeds the
+// limit of 200000" (Claude Code gateways) and "Input token exceed the limit"
+// (DeepSeek, which may add an unrelated quota_limit_reached code).
+var inputTokensExceedLimitRe = regexp.MustCompile(`(^|[^a-z])(input|prompt)[ _-]tokens?([ _-]count)?( of [0-9]+)? exceeds? (the )?limit`)
+
+// oversizedTPMRequest reports OpenAI's "Request too large ... on tokens per
+// min (TPM)" for a single request bigger than the whole per-minute allowance.
+// It needs the TPM evidence, not just "token" somewhere: a gateway slug such
+// as "acmetokenproxy" in "413 Request too large (max 32 MB)" is a byte limit,
+// and retiring the session for it would discard a healthy conversation.
+func oversizedTPMRequest(lower string) bool {
+	return strings.Contains(lower, "request too large") &&
+		(strings.Contains(lower, "tokens per min") || tokenRateLimitRe.MatchString(lower))
+}
+
 // isTokenWindowOverflow reports an explicit token-window overflow: the "token
-// limit" phrase, or OpenAI's "Request too large ... tokens" for a single
-// request bigger than the whole allowance, which cannot succeed on retry.
+// limit" phrase, an input or prompt token count over the limit, or OpenAI's
+// TPM "Request too large" for a single request bigger than the whole
+// allowance, which cannot succeed on retry.
 //
 // It replaces the old rule of "token" and "limit" appearing anywhere in the
 // text. That rule claimed every quota, rate, and access rejection that happened
@@ -128,7 +152,8 @@ var tokenWindowRe = regexp.MustCompile(`(^|[^a-z])tokens?[ _-]limit`)
 // wording needed another guard in front of it.
 func isTokenWindowOverflow(lower string) bool {
 	return tokenWindowRe.MatchString(lower) ||
-		strings.Contains(lower, "request too large") && strings.Contains(lower, "token")
+		inputTokensExceedLimitRe.MatchString(lower) ||
+		oversizedTPMRequest(lower)
 }
 
 // explicitContextOverflow reports wording that names the context window or the
