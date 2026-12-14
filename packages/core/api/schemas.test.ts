@@ -2716,6 +2716,13 @@ describe("task usage credits", () => {
     expect(parsed.usage).toHaveLength(1);
     expect(parsed.usage?.[0]?.credits_micros).toBeUndefined();
   });
+
+  it("keeps string comment_thread_id and degrades malformed values to undefined", () => {
+    const valid = AgentTaskSchema.parse({ id: "run", comment_thread_id: "thread-1" });
+    expect(valid.comment_thread_id).toBe("thread-1");
+    const malformed = AgentTaskSchema.parse({ id: "run", comment_thread_id: 12345 });
+    expect(malformed.comment_thread_id).toBeUndefined();
+  });
 });
 
 

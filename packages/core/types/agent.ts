@@ -392,6 +392,8 @@ export interface AgentTask {
   attempt?: number;
   /** Set when an issue comment triggered this task (@mention or assignee comment). */
   trigger_comment_id?: string;
+  /** Root comment ID (or wakeup ID) scoping this task's concurrent execution lane (MUL-11008). */
+  comment_thread_id?: string;
   /**
    * Earlier comment IDs folded into this run before it was claimed. This does
    * not include `trigger_comment_id`, which remains the run's newest trigger.

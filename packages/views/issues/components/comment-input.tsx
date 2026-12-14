@@ -9,9 +9,11 @@ import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useUploadGate, useComposerSubmit } from "../../editor";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import { Button } from "@multica/ui/components/ui/button";
+import { isTopLevelLaneTask } from "@multica/core/issues/run-steering";
 import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useCommentDraftFlush } from "../hooks/use-comment-draft-flush";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
@@ -67,10 +69,10 @@ interface CommentInputProps {
   annotationComposer?: AnnotationComposerSlot;
 }
 
-// A top-level comment belongs to no thread, so it takes a running turn by
-// default only when that turn has no thread of its own (an assignment run).
+// A top-level comment starts a new thread lane (MUL-11008), so it only shares
+// steer/restart state with an assignment-level run (or top-level wakeup run).
 function steerTopLevelByDefault(task: AgentTask): boolean {
-  return !task.trigger_comment_id;
+  return isTopLevelLaneTask(task);
 }
 
 function CommentInput({
@@ -122,6 +124,7 @@ function CommentInput({
     agents: triggerPreview.agents,
     allowSteer: true,
     steerByDefault: steerTopLevelByDefault,
+    taskFilter: isTopLevelLaneTask,
     resetKey: issueId,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
@@ -168,19 +171,7 @@ function CommentInput({
       editorRef.current?.adoptContent?.(next);
     }
   }, [content, lazy, persistedDraft]);
-  useEffect(() => {
-    const flush = () => {
-      const md = editorRef.current?.getMarkdown();
-      if (md && md.trim().length > 0) setDraft(draftKey, md);
-    };
-    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pagehide", flush);
-    };
-  }, [draftKey, setDraft]);
+  useCommentDraftFlush(draftKey, editorRef);
 
   // Await-then-render send (MUL-5181): the shared hook reads the markdown,
   // guards empty/in-flight, re-checks the upload gate, locks + spins via

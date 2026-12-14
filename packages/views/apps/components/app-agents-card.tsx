@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@multica/ui/components/ui/select";
 import { Switch } from "@multica/ui/components/ui/switch";
+import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { canEditAgent, useCurrentMember } from "@multica/core/permissions";
 import { useUpdateAgentApps } from "@multica/core/connected-apps";
@@ -54,7 +55,7 @@ export function AppAgentsCard({
       ) : live.length === 0 ? (
         <ObjectSectionEmpty description={t(($) => $.connected_apps.app_page.agents_empty)} />
       ) : (
-        <ObjectSectionCard>
+        <ObjectSectionCard className="@container">
           {live.map((agent) => (
             <AgentAppRow
               key={agent.id}
@@ -93,6 +94,7 @@ function AgentAppRow({
   const update = useUpdateAgentApps(agent.id);
   const teamAccess = useTeamAppAccess(overview);
   const paidFeatureError = usePaidFeatureErrorMessage();
+  const isCLI = entry?.provider === "multica_cli" || slug === "feishu";
   const current = overview.agent_apps.find((a) => a.agent_id === agent.id && a.toolkit_slug === slug);
   const teamLocked = current?.account_scope === "team" && !overview.can_manage;
   const disabled = !canEdit || update.isPending || teamLocked;
@@ -126,44 +128,54 @@ function AgentAppRow({
   return (
     <div className="flex items-center gap-3 px-3 py-2" title={teamLocked ? t(($) => $.connected_apps.app_page.team_admin_only) : undefined}>
       <ActorAvatar actorType="agent" actorId={agent.id} size="sm" />
-      <span className="w-36 min-w-0 shrink-0 truncate text-body font-medium">{agent.name}</span>
-      <div className="min-w-0 flex-1">
-        {current ? (
-          <Select
-            items={sourceItems}
-            value={current.account_scope}
-            onValueChange={(value) => value && value !== current.account_scope && save(value as AppAccountScope)}
-            disabled={disabled}
-          >
-            <SelectTrigger
-              size="sm"
-              className="max-w-full"
-              aria-label={t(($) => $.connected_apps.app_page.source_label, { agent: agent.name, app: appName })}
+      <div className={isCLI ? "flex min-w-0 flex-1 flex-col gap-0.5 @lg:flex-row @lg:items-center @lg:gap-3" : "contents"}>
+        <span className={cn("min-w-0 truncate text-body font-medium", isCLI ? "@lg:w-28" : "w-36 shrink-0")}>
+          {agent.name}
+        </span>
+        <div className="min-w-0 flex-1">
+          {current && isCLI ? (
+            <span className="text-caption text-muted-foreground">{sourceItems[current.account_scope]}</span>
+          ) : current ? (
+            <Select
+              items={sourceItems}
+              value={current.account_scope}
+              onValueChange={(value) => value && value !== current.account_scope && save(value as AppAccountScope)}
+              disabled={disabled}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="team" disabled={!overview.can_manage || !teamAccess.canAdd}>
-                {sourceItems.team}
-              </SelectItem>
-              <SelectItem value="personal" disabled={teamLocked}>
-                {sourceItems.personal}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        ) : (
-          <span className="text-caption text-muted-foreground">
-            {t(($) => $.connected_apps.app_page.not_using, { app: appName })}
-          </span>
-        )}
+              <SelectTrigger
+                size="sm"
+                className="max-w-full"
+                aria-label={t(($) => $.connected_apps.app_page.source_label, { agent: agent.name, app: appName })}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="team" disabled={!overview.can_manage || !teamAccess.canAdd}>
+                  {sourceItems.team}
+                </SelectItem>
+                <SelectItem value="personal" disabled={teamLocked}>
+                  {sourceItems.personal}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="text-caption text-muted-foreground">
+              {t(($) => $.connected_apps.app_page.not_using, { app: appName })}
+            </span>
+          )}
+        </div>
       </div>
       {status && readiness && (
-        <AppStatusLabel status={status} label={readiness} className="hidden max-w-48 shrink-0 text-caption md:inline-flex" />
+        <AppStatusLabel
+          status={status}
+          label={readiness}
+          className={cn("hidden max-w-48 shrink-0 text-caption", isCLI ? "@lg:inline-flex" : "md:inline-flex")}
+        />
       )}
       <Switch
         checked={!!current}
         disabled={disabled}
-        onCheckedChange={(on) => save(on ? scopeForNewApp(overview, slug, entry?.recommended_scope, teamAccess.canAdd) : null)}
+        onCheckedChange={(on) => save(on ? scopeForNewApp(overview, slug, entry?.recommended_scope, teamAccess.canAdd && !isCLI) : null)}
         aria-label={t(($) => $.connected_apps.app_page.enable, { agent: agent.name, app: appName })}
       />
     </div>

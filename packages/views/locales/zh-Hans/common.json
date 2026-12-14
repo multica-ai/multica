@@ -120,7 +120,7 @@
   },
   "sharecrm_bind": {
     "page_title": "关联纷享销客账号",
-    "redeeming": "正在关联账号…",
+    "redeeming": "正在关联账号...",
     "needs_auth_description": "需要登录 Multica 才能完成关联。链接中的 token 会将你的纷享销客账号绑定到当前登录的 Multica 用户。",
     "sign_in": "登录",
     "done_title": "已关联。",

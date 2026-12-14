@@ -15,7 +15,7 @@ import (
 // actually lost. See the constants in execenv for the full reasoning; the
 // question is whether the conversation is still READABLE, not whether it is a
 // chat — an issue's comments, a Slack channel's history, and a web chat's /
-// Feishu's / WeCom's / DingTalk's / ShareCRM's chat_message transcript all are (MUL-5722).
+// Feishu's / WeCom's / DingTalk's / Telegram's / WeChat's / ShareCRM's chat_message transcript all are (MUL-5722).
 func sessionContinuityNoticeFor(task Task) string {
 	if task.ChatSessionID == "" {
 		return execenv.SessionContinuityNoticeIssue
@@ -24,7 +24,7 @@ func sessionContinuityNoticeFor(task Task) string {
 		return execenv.SessionContinuityNoticeChannelHistory
 	}
 	// Every other chat session that persists a transcript (web chat, Feishu,
-	// WeCom, DingTalk, ShareCRM) reads it back via `multica chat history`; Slack alone
+	// WeCom, DingTalk, Telegram, WeChat, ShareCRM) reads it back via `multica chat history`; Slack alone
 	// reads the live channel. Only a surface that never stored a transcript
 	// falls through to Unrecoverable — see SurfacePersistsTranscript.
 	if execenv.SurfacePersistsTranscript(task.ChatChannelType) {
@@ -89,7 +89,60 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+	b.WriteString(buildActiveSiblingRunsBlock(task))
 	return b.String()
+}
+
+// buildActiveSiblingRunsBlock tells an issue run which other runs are currently
+// in flight on the same issue across sibling threads or agents (MUL-11008).
+// Kept in perTurnContextBlocks so it never invalidates the static brief's
+// prompt cache prefix.
+func buildActiveSiblingRunsBlock(task Task) string {
+	if task.IssueID == "" || task.ChatSessionID != "" || len(task.ActiveSiblingRuns) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Concurrent Runs On This Issue\n\n")
+	b.WriteString("Other run(s) are currently active on this issue. Avoid duplicating their work or contradicting them without checking their thread first:\n")
+	for _, run := range task.ActiveSiblingRuns {
+		who := strings.TrimSpace(run.AgentName)
+		if who == "" {
+			who = "Agent"
+		}
+		if run.AgentID != "" && run.AgentID == task.AgentID {
+			who += " (same agent)"
+		}
+		lane := "assignment run"
+		switch {
+		case run.WakeupID != "" && run.CommentThreadID != "":
+			lane = fmt.Sprintf("wakeup run in thread `%s`", run.CommentThreadID)
+		case run.WakeupID != "":
+			lane = "wakeup run"
+		case run.CommentThreadID != "":
+			lane = fmt.Sprintf("thread `%s`", run.CommentThreadID)
+		}
+		status := run.Status
+		if status == "" {
+			status = "active"
+		}
+		summary := sanitizeSiblingRunSummary(run.TriggerSummary)
+		if summary != "" {
+			fmt.Fprintf(&b, "- **%s** · %s (%s): %s\n", who, lane, status, summary)
+		} else {
+			fmt.Fprintf(&b, "- **%s** · %s (%s)\n", who, lane, status)
+		}
+	}
+	return b.String()
+}
+
+func sanitizeSiblingRunSummary(s string) string {
+	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	const maxRunes = 200
+	runes := []rune(s)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes-1]) + "…"
+	}
+	return s
 }
 
 // buildParentIssueBlock points a sub-issue's run at its parent. The sub-issue's

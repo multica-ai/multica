@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 GitHub を接続すると、Multica はタスク番号を使って pull request を自動的に紐づけます。タスクの詳細画面から、PR の状態、変更規模、CI の結果、マージ競合を直接確認できます。
 
-**ランタイムホストの Git ID**（互換）モードでは、GitHub 連携はインストール時に許可されたリポジトリの読み取りのみを行います。**マネージド Bot ID** を有効にすると、GitHub App はリポジトリ単位の短命トークンを発行し、Multica Bot としてブランチのプッシュと pull request の作成も行います。
+**ランタイムホストの Git ID**（互換）モードでは、GitHub 連携はインストール時に許可されたリポジトリの読み取りのみを行います。**マネージド Bot ID** を有効にすると、GitHub App はリポジトリ単位の短命トークンを発行し、Multica Bot としてブランチのプッシュと pull request の作成を行うほか、インストールで **Issues: Read and write** が許可されていれば GitHub issue へのコメントやクローズも行えます。
 
 セルフホスト版 Multica では、セルフホストの Forgejo、Gitea、GitLab インスタンスも同時に接続できます。PR の自動紐づけ、マージ時のステータス変更、CI 表示を同じように利用できます。**設定 → コード**から設定してください。詳しくは[セルフホスト Git ホスティング](/vcs-integration)を参照してください。Multica Cloud にはこの項目はありません。
 
@@ -156,7 +156,9 @@ Repository permissions:
 | 権限 | レベル |
 |---|---|
 | Metadata | Read-only |
-| Pull requests | Read-only |
+| Contents | Read and write（**マネージド Bot ID** で必須。読み取り専用の PR 紐づけと CI スナップショットのみなら不要） |
+| Pull requests | Read and write（**マネージド Bot ID** で必須。PR 紐づけと CI スナップショットのみなら Read-only で十分） |
+| Issues | 任意。Read and write。**マネージド Bot ID** のエージェントが GitHub issue にコメントしたりクローズしたりできるようにします（未許可の場合は Contents と Pull requests のみへ自動フォールバックします） |
 | Checks | Read-only。CI の状態表示に使用 |
 | Commit statuses | Read-only。legacy status 形式の CI 集計に使用 |
 | Actions | 任意。Read-only。同じコミットで同じワークフローの新しい実行に置き換えられた、キャンセル済みの実行を CI 状態から除外するために使用 |
@@ -166,7 +168,7 @@ Repository permissions:
 - **Pull request**
 - **Check suite**、**Check run**、**Status**。CI とマージ可能性を更新するために使用します。
 
-PR スナップショットは Pull requests、Checks、Commit statuses の REST API から取得します。Contents 権限は不要です。任意の Actions 権限を付与すると、そのコミットのワークフロー実行も読み取ります。付与しない場合、同じワークフローの新しい実行が成功しても、キャンセルされた古い実行は失敗として数えられます。webhook・CI イベント・定期スイープによる更新は、Multica のタスクに紐づいた PR と、チャットのウェイクアップがチェックの終了を待っている PR だけを読み取るため、それ以外の PR が多いインストールでは API レート制限の消費がそれに応じて少なくなります。
+PR スナップショットの取得だけなら Pull requests、Checks、Commit statuses の REST API を使い、Contents 権限は不要です。**マネージド Bot ID** を使う場合は Contents と Pull requests の書き込み権限が必要です（Issues の書き込み権限は任意）。任意の Actions 権限を付与すると、そのコミットのワークフロー実行も読み取ります。付与しない場合、同じワークフローの新しい実行が成功しても、キャンセルされた古い実行は失敗として数えられます。webhook・CI イベント・定期スイープによる更新は、Multica のタスクに紐づいた PR と、チャットのウェイクアップがチェックの終了を待っている PR だけを読み取るため、それ以外の PR が多いインストールでは API レート制限の消費がそれに応じて少なくなります。
 
 <Callout type="warning">
 必要なのは **Webhook secret** であり、OAuth Client secret ではありません。GitHub と Multica に入力した Webhook secret が異なる場合、GitHub delivery は `401 invalid signature` を返します。
