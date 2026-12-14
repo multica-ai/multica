@@ -39,6 +39,30 @@ export function isFirstYearDiscount(discount: WorkspaceLaunchDiscount): boolean 
 }
 
 /**
+ * Formats a percent-off launch discount in the locale's natural notation:
+ * Chinese expresses 30% off as "7 折" (10 - percent/10) when clean to one
+ * decimal place; other locales use their translated badge template.
+ */
+export function formatLaunchDiscountLabel(
+  percentOff: number,
+  locale: string,
+  fallback: string,
+): string {
+  if (
+    locale.toLowerCase().startsWith("zh") &&
+    Number.isFinite(percentOff) &&
+    percentOff > 0 &&
+    percentOff < 100
+  ) {
+    const zheTenths = Math.round((100 - percentOff) * 10);
+    if (Math.abs((100 - percentOff) * 10 - zheTenths) < 1e-6 && zheTenths % 10 === 0) {
+      return `${zheTenths / 100} 折`;
+    }
+  }
+  return fallback;
+}
+
+/**
  * The discount window's last moment is exclusive, so "before" the local date
  * of `endsAt` is never later than the real end, whatever the time zone.
  */
@@ -154,11 +178,18 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
     });
   }
   if (showDiscount && discount) {
+    const discountLabel = formatLaunchDiscountLabel(
+      discount.percentOff,
+      locale,
+      t(($) => $.workspace.upgrade.launch_discount_badge, {
+        percent: discount.percentOff,
+      }),
+    );
     rows.push({
       icon: Gift,
       title: isFirstYearDiscount(discount)
-        ? t(($) => $.launch.discount_title_first_year, { percent: discount.percentOff })
-        : t(($) => $.launch.discount_title_yearly, { percent: discount.percentOff }),
+        ? t(($) => $.launch.discount_title_first_year, { discount: discountLabel })
+        : t(($) => $.launch.discount_title_yearly, { discount: discountLabel }),
       body: t(($) => $.launch.discount_body, { date: formatDiscountEnd(discount, locale) }),
     });
   }
