@@ -3574,6 +3574,7 @@ export const SnoozedInboxListSchema = z.array(
       snoozed_until: z.string(),
       snoozed_at: z.string(),
       updates: z.number().int().nonnegative(),
+      standalone: z.boolean().optional().catch(false),
     })
     .loose(),
 );

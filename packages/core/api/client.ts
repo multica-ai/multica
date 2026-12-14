@@ -3830,10 +3830,41 @@ export class ApiClient {
     return this.fetch(`/api/inbox/${id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
   }
 
-  // End the snooze on the item's issue. `read` restores it as read: undoing a
-  // snooze puts back the state it had.
-  async unsnoozeInbox(id: string, options: { read?: boolean } = {}): Promise<{ issue_id: string }> {
-    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify({ read: options.read ?? false }) });
+  // End the snooze on the item's issue. `read` restores it as read; `discard`
+  // removes a standalone snooze reminder without moving it into the inbox.
+  async unsnoozeInbox(
+    id: string,
+    options: { read?: boolean; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count?: number; discarded?: number }> {
+    const body: { read: boolean; discard?: boolean } = { read: options.read ?? false };
+    if (options.discard) body.discard = true;
+    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify(body) });
+  }
+
+  // Snooze any visible issue until `until` (an ISO time), even when the caller
+  // has no active inbox notification on it (MUL-11141).
+  async snoozeInboxIssue(
+    issueId: string,
+    until: string,
+  ): Promise<{ issue_id: string; item_id: string; snoozed_until: string; count: number; created: boolean }> {
+    return this.fetch(`/api/inbox/issues/${issueId}/snooze`, {
+      method: "POST",
+      body: JSON.stringify({ until }),
+    });
+  }
+
+  // End or discard the caller's snooze on an issue by issue ID (MUL-11141).
+  async unsnoozeInboxIssue(
+    issueId: string,
+    options: { read?: boolean; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count: number; discarded: number }> {
+    const body: { read?: boolean; discard?: boolean } = {};
+    if (options.read) body.read = true;
+    if (options.discard) body.discard = true;
+    return this.fetch(`/api/inbox/issues/${issueId}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 
   // Cross-workspace unread summary: one entry per workspace the user belongs

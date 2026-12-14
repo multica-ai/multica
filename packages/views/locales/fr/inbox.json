@@ -123,7 +123,8 @@
     "app_action_result": "Résultat d'action d'app",
     "doc_comment": "Nouveau commentaire sur un document",
     "doc_mentioned": "Mentionné dans un document",
-    "blockers_done": "Les tâches attendues sont terminées"
+    "blockers_done": "Les tâches attendues sont terminées",
+    "issue_snoozed": "Rappel reporté"
   },
   "labels": {
     "set_status_to": "Statut défini sur",
@@ -238,7 +239,9 @@
     "failed": "Impossible de reporter",
     "unsnooze_failed": "Impossible de faire revenir",
     "view_empty": "Rien de reporté",
-    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour."
+    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
+    "cancel": "Annuler le report",
+    "toast_cancelled": "Report annulé"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",

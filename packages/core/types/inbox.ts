@@ -5,6 +5,8 @@ export type InboxSeverity = "action_required" | "attention" | "info";
 export type InboxItemType =
   | "issue_assigned"
   | "issue_subscribed"
+  // Personal snooze reminder created from outside the inbox (MUL-11141).
+  | "issue_snoozed"
   // A new issue in a project the recipient subscribes to.
   | "issue_created"
   | "unassigned"
@@ -134,6 +136,8 @@ export interface SnoozedInboxIssue {
   snoozed_at: string;
   /** Notifications that arrived on the issue while it was snoozed. */
   updates: number;
+  /** True when the snooze is a standalone reminder with no real inbox notifications. */
+  standalone?: boolean;
 }
 
 

@@ -431,6 +431,72 @@ WHERE item.workspace_id = target.workspace_id
   AND item.archived = false
 RETURNING item.*;
 
+-- name: SnoozeInboxByIssue :many
+-- Issue-level snooze when starting from an issue rather than an inbox row
+-- (MUL-11141). Mirrors SnoozeInboxGroup for every active row the recipient
+-- already has on the issue; returns 0 rows when the issue has none, so the
+-- caller can create a standalone reminder row instead.
+WITH newest AS (
+    SELECT n.id
+    FROM inbox_item n
+    WHERE n.workspace_id = sqlc.arg('workspace_id')
+      AND n.recipient_type = sqlc.arg('recipient_type')
+      AND n.recipient_id = sqlc.arg('recipient_id')
+      AND n.issue_id = sqlc.arg('issue_id')
+      AND n.archived = false
+    ORDER BY n.created_at DESC, n.id DESC
+    LIMIT 1
+)
+UPDATE inbox_item item
+SET snoozed_until = sqlc.arg('snoozed_until')::timestamptz,
+    snoozed_at = CASE WHEN item.snoozed_until > now() AND item.snoozed_at IS NOT NULL THEN item.snoozed_at ELSE now() END,
+    read = CASE WHEN item.id = (SELECT id FROM newest) THEN false ELSE item.read END,
+    returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN sqlc.arg('snoozed_until')::timestamptz END
+WHERE item.workspace_id = sqlc.arg('workspace_id')
+  AND item.recipient_type = sqlc.arg('recipient_type')
+  AND item.recipient_id = sqlc.arg('recipient_id')
+  AND item.issue_id = sqlc.arg('issue_id')
+  AND item.archived = false
+RETURNING item.*;
+
+-- name: CreateSnoozedInboxItem :one
+-- Inserts a standalone personal snooze reminder for an issue that currently has
+-- no active inbox rows for the caller (MUL-11141). Guarded by NOT EXISTS so
+-- concurrent snooze requests cannot insert duplicates; a caller receiving
+-- pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
+-- keeps the initial updates-while-snoozed count at 0.
+INSERT INTO inbox_item (
+    workspace_id, recipient_type, recipient_id,
+    type, severity, issue_id, title,
+    actor_type, read, archived,
+    created_at, snoozed_until, snoozed_at, returned_at
+)
+SELECT sqlc.arg('workspace_id'), 'member', sqlc.arg('recipient_id'),
+       'issue_snoozed', 'info', sqlc.arg('issue_id'), sqlc.arg('title'),
+       'system', false, false,
+       now(), sqlc.arg('snoozed_until')::timestamptz, now(), sqlc.arg('snoozed_until')::timestamptz
+WHERE NOT EXISTS (
+    SELECT 1 FROM inbox_item active
+    WHERE active.workspace_id = sqlc.arg('workspace_id')
+      AND active.recipient_type = 'member'
+      AND active.recipient_id = sqlc.arg('recipient_id')
+      AND active.issue_id = sqlc.arg('issue_id')
+      AND active.archived = false
+)
+RETURNING *;
+
+-- name: DeleteSnoozedReminderByIssue :execrows
+-- Removes active standalone snooze reminder row(s) on an issue when the caller
+-- cancels or undoes a non-inbox snooze (MUL-11141), leaving any real inbox
+-- notifications untouched.
+DELETE FROM inbox_item
+WHERE workspace_id = $1
+  AND recipient_type = $2
+  AND recipient_id = $3
+  AND issue_id = $4
+  AND archived = false
+  AND type = 'issue_snoozed';
+
 -- name: UnsnoozeInboxGroup :many
 -- Ends a snooze on one issue: back in the inbox now. Also clears the time a
 -- snooze that already ran out left on the rows. The issue's newest row ranks
@@ -460,6 +526,7 @@ SELECT g.issue_id::uuid AS issue_id,
        g.snoozed_until::timestamptz AS snoozed_until,
        g.snoozed_at::timestamptz AS snoozed_at,
        g.updates::bigint AS updates,
+       g.standalone::boolean AS standalone,
        iss.number AS issue_number,
        iss.title AS issue_title,
        iss.status AS issue_status
@@ -467,7 +534,8 @@ FROM (
     SELECT i.issue_id,
            max(i.snoozed_until) AS snoozed_until,
            min(i.snoozed_at) AS snoozed_at,
-           count(*) FILTER (WHERE i.snoozed_at IS NOT NULL AND i.created_at > i.snoozed_at) AS updates
+           count(*) FILTER (WHERE i.snoozed_at IS NOT NULL AND i.created_at > i.snoozed_at) AS updates,
+           bool_and(i.type = 'issue_snoozed') AS standalone
     FROM inbox_item i
     WHERE i.workspace_id = sqlc.arg('workspace_id')
       AND i.recipient_type = 'member'

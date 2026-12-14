@@ -7,10 +7,17 @@ import { api } from "@multica/core/api";
 import { inboxKeys } from "@multica/core/inbox/queries";
 import type { SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
-import { useInboxSnooze } from "./use-inbox-snooze";
+import { useInboxSnooze, useIssueSnooze } from "./use-inbox-snooze";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
-vi.mock("@multica/core/api", () => ({ api: { snoozeInbox: vi.fn(), unsnoozeInbox: vi.fn() } }));
+vi.mock("@multica/core/api", () => ({
+  api: {
+    snoozeInbox: vi.fn(),
+    unsnoozeInbox: vi.fn(),
+    snoozeInboxIssue: vi.fn(),
+    unsnoozeInboxIssue: vi.fn(),
+  },
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const earlier = new Date("2026-11-20T09:00:00Z");
@@ -66,6 +73,14 @@ describe("useInboxSnooze", () => {
     vi.clearAllMocks();
     vi.mocked(api.snoozeInbox).mockResolvedValue({ issue_id: "i1", snoozed_until: later.toISOString() });
     vi.mocked(api.unsnoozeInbox).mockResolvedValue({ issue_id: "i1" });
+    vi.mocked(api.snoozeInboxIssue).mockResolvedValue({
+      issue_id: "i1",
+      item_id: "n-new",
+      snoozed_until: later.toISOString(),
+      count: 1,
+      created: true,
+    });
+    vi.mocked(api.unsnoozeInboxIssue).mockResolvedValue({ issue_id: "i1", count: 0, discarded: 1 });
   });
   afterEach(() => vi.useRealTimers());
 
@@ -126,5 +141,48 @@ describe("useInboxSnooze", () => {
 
     expect(api.snoozeInbox).toHaveBeenLastCalledWith("n1", earlier.toISOString());
     expect(api.unsnoozeInbox).not.toHaveBeenCalled();
+  });
+
+  it("discards a newly created standalone issue snooze on Undo", async () => {
+    function IssueSnoozer() {
+      const { snoozeIssue } = useIssueSnooze();
+      return (
+        <button type="button" onClick={() => snoozeIssue({ id: "i1", identifier: "MUL-1", title: "Task" }, later)}>
+          Snooze issue
+        </button>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient()}>
+        <IssueSnoozer />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Snooze issue"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await undoFromToast();
+
+    expect(api.unsnoozeInboxIssue).toHaveBeenCalledWith("i1", { read: undefined, discard: true });
+  });
+
+  it("restores previous time when undoing a rescheduled issue snooze", async () => {
+    function IssueSnoozer() {
+      const { snoozeIssue } = useIssueSnooze();
+      return (
+        <button type="button" onClick={() => snoozeIssue({ id: "i1" }, later)}>
+          Snooze issue
+        </button>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient([snoozedEntry])}>
+        <IssueSnoozer />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText("Snooze issue"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await undoFromToast();
+
+    expect(api.snoozeInboxIssue).toHaveBeenLastCalledWith("i1", earlier.toISOString());
+    expect(api.unsnoozeInboxIssue).not.toHaveBeenCalled();
   });
 });

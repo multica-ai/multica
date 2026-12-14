@@ -4,8 +4,17 @@ import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { cachedInboxSnoozedUntil, useSnoozeInbox, useUnsnoozeInbox } from "@multica/core/inbox/mutations";
+import {
+  cachedInboxSnoozedUntil,
+  cachedIssueSnoozedUntil,
+  useSnoozeInbox,
+  useSnoozeInboxIssue,
+  useUnsnoozeInbox,
+  useUnsnoozeInboxIssue,
+} from "@multica/core/inbox/mutations";
+import { inboxKeys } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
+import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { useLocale, useT } from "../../i18n";
 import { formatSnoozeTime } from "./inbox-snooze-time";
 import { toastInboxUndo } from "./inbox-undo-toast";
@@ -13,7 +22,8 @@ import { toastInboxUndo } from "./inbox-undo-toast";
 /**
  * Snooze and bring back, with the toasts every surface shows alike. A snooze
  * can be undone from its toast: a first snooze returns the issue as read or
- * unread as it was before, a change of time puts back the previous time.
+ * unread as it was before (or removes a standalone non-inbox snooze cleanly),
+ * and a change of time puts back the previous time.
  *
  * Snoozing the open notification leaves its row (`useLeaveInboxRow`); an
  * undo, a failed snooze or bringing it back returns the row, so a row the user
@@ -77,10 +87,11 @@ export function useInboxSnooze() {
 
   /** `key` is the row of the issue coming back, which snoozing it may have left. */
   const unsnooze = useCallback(
-    (itemId: string, key: string) => {
+    (itemId: string, key: string, options?: { discard?: boolean }) => {
+      const discard = options?.discard === true;
       returnRow(key);
-      unsnoozeAsync({ id: itemId }).then(
-        () => toast.success(t(($) => $.snooze.toast_unsnoozed)),
+      unsnoozeAsync(discard ? { id: itemId, discard: true } : { id: itemId }).then(
+        () => toast.success(discard ? t(($) => $.snooze.toast_cancelled) : t(($) => $.snooze.toast_unsnoozed)),
         failed(t(($) => $.snooze.unsnooze_failed)),
       );
     },
@@ -88,4 +99,100 @@ export function useInboxSnooze() {
   );
 
   return { snooze, unsnooze };
+}
+
+/**
+ * Issue-level snooze and cancel/bring-back for non-inbox surfaces (issue menu,
+ * context menu, snoozed header pill, ⌘K, H) (MUL-11141).
+ */
+export function useIssueSnooze() {
+  const { t } = useT("inbox");
+  const locale = useLocale();
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const { mutateAsync: snoozeIssueAsync } = useSnoozeInboxIssue();
+  const { mutateAsync: unsnoozeIssueAsync } = useUnsnoozeInboxIssue();
+
+  const returnRow = useCallback(
+    (key: string) => {
+      const store = useInboxSelectionStore.getState();
+      store.returnRow(wsId, key);
+      store.clearLastCleared(wsId, key);
+    },
+    [wsId],
+  );
+
+  const failed = useCallback(
+    (fallback: string) => (err: unknown) => {
+      toast.error(err instanceof Error && err.message ? err.message : fallback);
+    },
+    [],
+  );
+
+  const snoozeIssue = useCallback(
+    (
+      issue: {
+        id: string;
+        identifier?: string | null;
+        title?: string | null;
+        status?: SnoozedInboxIssue["issue_status"];
+      },
+      until: Date,
+    ) => {
+      const previous = cachedIssueSnoozedUntil(qc, wsId, issue.id);
+      const activeItem = qc
+        .getQueryData<InboxItem[]>(inboxKeys.list(wsId))
+        ?.find((item) => item.issue_id === issue.id && !item.archived);
+      const wasRead = activeItem?.read === true;
+      snoozeIssueAsync({
+        issueId: issue.id,
+        until,
+        issueIdentifier: issue.identifier,
+        issueTitle: issue.title,
+        issueStatus: issue.status,
+      }).then(
+        (res) =>
+          toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
+            label: t(($) => $.snooze.undo),
+            undo: () => {
+              returnRow(issue.id);
+              if (previous && previous.getTime() > Date.now()) {
+                snoozeIssueAsync({
+                  issueId: issue.id,
+                  until: previous,
+                  issueIdentifier: issue.identifier,
+                  issueTitle: issue.title,
+                  issueStatus: issue.status,
+                }).catch(failed(t(($) => $.snooze.failed)));
+              } else if (res.created) {
+                unsnoozeIssueAsync({ issueId: issue.id, discard: true }).catch(
+                  failed(t(($) => $.snooze.unsnooze_failed)),
+                );
+              } else {
+                unsnoozeIssueAsync({ issueId: issue.id, read: wasRead }).catch(
+                  failed(t(($) => $.snooze.unsnooze_failed)),
+                );
+              }
+            },
+          }),
+        failed(t(($) => $.snooze.failed)),
+      );
+    },
+    [qc, wsId, snoozeIssueAsync, unsnoozeIssueAsync, returnRow, failed, t, locale],
+  );
+
+  /** End or discard a snooze by issue ID. */
+  const unsnoozeIssue = useCallback(
+    (issueId: string, options?: { discard?: boolean }) => {
+      const discard = options?.discard === true;
+      returnRow(issueId);
+      unsnoozeIssueAsync(discard ? { issueId, discard: true } : { issueId }).then(
+        () => toast.success(discard ? t(($) => $.snooze.toast_cancelled) : t(($) => $.snooze.toast_unsnoozed)),
+        failed(t(($) => $.snooze.unsnooze_failed)),
+      );
+    },
+    [unsnoozeIssueAsync, returnRow, failed, t],
+  );
+
+  return { snoozeIssue, unsnoozeIssue };
 }

@@ -347,10 +347,159 @@ func TestWakesSnooze(t *testing.T) {
 		{"new_comment", `{}`, false},
 		{"status_changed", `{}`, false},
 		{"reaction_added", `{}`, false},
+		{"issue_snoozed", `{}`, false},
 	}
 	for _, c := range cases {
 		if got := inbox.WakesSnooze(c.notifType, []byte(c.details)); got != c.want {
 			t.Errorf("WakesSnooze(%s, %s) = %v, want %v", c.notifType, c.details, got, c.want)
 		}
+	}
+}
+
+func (f snoozeFixture) snoozeIssue(t *testing.T, issueID string, until time.Time) *testutil.Response {
+	t.Helper()
+	req := testutil.WithHeaders(
+		testutil.JSONRequest(http.MethodPost, "/api/inbox/issues/"+issueID+"/snooze", map[string]any{"until": until.UTC().Format(time.RFC3339)}),
+		"X-User-ID", testUserID,
+		"X-Workspace-ID", f.workspaceID,
+	)
+	return testutil.Call(t, inboxWorkspaceHandler(testHandler.SnoozeInboxIssue), withURLParam(req, "issueId", issueID))
+}
+
+func (f snoozeFixture) unsnoozeIssue(t *testing.T, issueID string, body map[string]any) *testutil.Response {
+	t.Helper()
+	req := testutil.WithHeaders(
+		testutil.JSONRequest(http.MethodPost, "/api/inbox/issues/"+issueID+"/unsnooze", body),
+		"X-User-ID", testUserID,
+		"X-Workspace-ID", f.workspaceID,
+	)
+	return testutil.Call(t, inboxWorkspaceHandler(testHandler.UnsnoozeInboxIssue), withURLParam(req, "issueId", issueID))
+}
+
+func TestSnoozeInboxIssueCreatesStandaloneReminderAndResurfaces(t *testing.T) {
+	f := newSnoozeFixture(t)
+	now := time.Now()
+	until := now.Add(24 * time.Hour).Truncate(time.Second)
+
+	var resp struct {
+		IssueID      string `json:"issue_id"`
+		ItemID       string `json:"item_id"`
+		SnoozedUntil string `json:"snoozed_until"`
+		Count        int    `json:"count"`
+		Created      bool   `json:"created"`
+	}
+	f.snoozeIssue(t, f.issueID, until).Want(http.StatusOK).JSON(&resp)
+	if !resp.Created || resp.Count != 1 || resp.ItemID == "" || resp.IssueID != f.issueID {
+		t.Fatalf("standalone snooze response = %+v, want created=true count=1", resp)
+	}
+
+	// Hidden from live inbox and unread count while snoozed; listed in Snoozed as standalone.
+	if ids := inboxIssueIDs(f.list(t)); ids[f.issueID] != 0 {
+		t.Fatalf("listed issues while snoozed = %v, want 0 for snoozed issue", ids)
+	}
+	if got := f.unreadCount(t); got != 0 {
+		t.Fatalf("unread count while snoozed = %d, want 0", got)
+	}
+	rows := f.snoozed(t)
+	if len(rows) != 1 || rows[0].IssueID != f.issueID || !rows[0].Standalone || rows[0].Updates != 0 {
+		t.Fatalf("snoozed = %+v, want 1 standalone row with 0 updates", rows)
+	}
+
+	// Rescheduling updates the existing reminder in place without creating a second row.
+	later := until.Add(24 * time.Hour)
+	var resp2 struct {
+		Count   int  `json:"count"`
+		Created bool `json:"created"`
+	}
+	f.snoozeIssue(t, f.issueID, later).Want(http.StatusOK).JSON(&resp2)
+	if resp2.Created || resp2.Count != 1 {
+		t.Fatalf("reschedule response = %+v, want created=false count=1", resp2)
+	}
+	if got := dbfx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id = $1 AND issue_id = $2", f.workspaceID, f.issueID); got != 1 {
+		t.Fatalf("row count after reschedule = %d, want 1", got)
+	}
+
+	// When the snooze expires, the reminder surfaces unread in the main inbox.
+	dbfx.Exec(t, `UPDATE inbox_item SET snoozed_until = now() - interval '1 minute' WHERE issue_id = $1`, f.issueID)
+	items := f.list(t)
+	if len(items) != 1 || items[0].Type != "issue_snoozed" || items[0].Read {
+		t.Fatalf("returned items = %+v, want 1 unread issue_snoozed row", items)
+	}
+	if got := f.unreadCount(t); got != 1 {
+		t.Fatalf("unread count after wake = %d, want 1", got)
+	}
+}
+
+func TestUnsnoozeInboxIssueDiscardVsBringBack(t *testing.T) {
+	f := newSnoozeFixture(t)
+	until := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+
+	// Pure standalone snooze + discard deletes it cleanly without polluting the inbox.
+	f.snoozeIssue(t, f.issueID, until).Want(http.StatusOK)
+	var discarded struct {
+		Count     int `json:"count"`
+		Discarded int `json:"discarded"`
+	}
+	f.unsnoozeIssue(t, f.issueID, map[string]any{"discard": true}).Want(http.StatusOK).JSON(&discarded)
+	if discarded.Discarded != 1 || discarded.Count != 0 {
+		t.Fatalf("discard response = %+v, want discarded=1 count=0", discarded)
+	}
+	if got := len(f.snoozed(t)); got != 0 {
+		t.Fatalf("snoozed after discard = %d, want 0", got)
+	}
+	if got := len(f.list(t)); got != 0 {
+		t.Fatalf("inbox after discard = %d, want 0", got)
+	}
+
+	// Standalone snooze + real comment joins -> standalone becomes false, and discard preserves the real comment.
+	f.snoozeIssue(t, f.issueID, until).Want(http.StatusOK)
+	if _, inserted, err := inbox.Deliver(context.Background(), testHandler.Queries, nil, inbox.Notification{Params: db.CreateInboxItemParams{
+		WorkspaceID:   parseUUID(f.workspaceID),
+		RecipientType: "member",
+		RecipientID:   parseUUID(testUserID),
+		Type:          "new_comment",
+		Severity:      "info",
+		IssueID:       parseUUID(f.issueID),
+		Title:         "Snoozed issue",
+		Details:       []byte(`{}`),
+	}, IgnorePreferences: true}); err != nil || !inserted {
+		t.Fatalf("deliver comment into snooze: inserted=%v err=%v", inserted, err)
+	}
+	rows := f.snoozed(t)
+	if len(rows) != 1 || rows[0].Standalone || rows[0].Updates != 1 {
+		t.Fatalf("snoozed after real comment joined = %+v, want standalone=false updates=1", rows)
+	}
+	f.unsnoozeIssue(t, f.issueID, map[string]any{"discard": true}).Want(http.StatusOK).JSON(&discarded)
+	if discarded.Discarded != 1 || discarded.Count != 1 {
+		t.Fatalf("discard with real comment = %+v, want discarded=1 count=1", discarded)
+	}
+	items := f.list(t)
+	if len(items) != 1 || items[0].Type != "new_comment" {
+		t.Fatalf("inbox after discard with real comment = %+v, want only the real comment", items)
+	}
+
+	// Standalone snooze without discard moves it into the inbox immediately.
+	f.snoozeIssue(t, f.otherIssue, until).Want(http.StatusOK)
+	f.unsnoozeIssue(t, f.otherIssue, map[string]any{}).Want(http.StatusOK)
+	if ids := inboxIssueIDs(f.list(t)); ids[f.otherIssue] != 1 {
+		t.Fatalf("inbox after bring-back = %v, want otherIssue in inbox", ids)
+	}
+}
+
+func TestSnoozeInboxIssueRejectsHiddenPrivateProject(t *testing.T) {
+	f := newSnoozeFixture(t)
+	privateProj := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": f.workspaceID,
+		"title":        "Private Secret",
+		"visibility":   "private",
+	})
+	hiddenIssue := dbfx.Issue(t, "Hidden secret issue", testutil.Cols{
+		"workspace_id": f.workspaceID,
+		"project_id":   privateProj,
+	})
+
+	f.snoozeIssue(t, hiddenIssue, time.Now().Add(time.Hour)).Want(http.StatusNotFound)
+	if got := dbfx.Count(t, "SELECT count(*) FROM inbox_item WHERE workspace_id = $1 AND issue_id = $2", f.workspaceID, hiddenIssue); got != 0 {
+		t.Fatalf("snoozing hidden private project issue wrote %d rows, want 0", got)
 	}
 }

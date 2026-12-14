@@ -22,7 +22,7 @@ import {
 import { renderWithI18n } from "../../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../../navigation";
 import { takeInboxUndo } from "../../../inbox/components/inbox-undo-toast";
-import { IssueInboxBar, IssueInboxMoreMenuItems } from "../issue-inbox-actions";
+import { IssueInboxBar, IssueInboxMoreMenuItems, IssueSnoozeBar } from "../issue-inbox-actions";
 
 const state = vi.hoisted(() => ({
   archiveInbox: vi.fn(),
@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
   markUnread: vi.fn(() => Promise.resolve()),
   snooze: vi.fn(() => Promise.resolve()),
   unsnooze: vi.fn(() => Promise.resolve()),
+  snoozeIssue: vi.fn(() => Promise.resolve({ issue_id: "issue-1", item_id: "n-new", snoozed_until: "", count: 1, created: true })),
+  unsnoozeIssue: vi.fn(() => Promise.resolve({ issue_id: "issue-1", count: 0, discarded: 1 })),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
@@ -54,7 +56,10 @@ vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   useMarkInboxUnread: () => ({ mutateAsync: state.markUnread }),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
   useUnsnoozeInbox: () => ({ mutateAsync: state.unsnooze }),
+  useSnoozeInboxIssue: () => ({ mutateAsync: state.snoozeIssue }),
+  useUnsnoozeInboxIssue: () => ({ mutateAsync: state.unsnoozeIssue }),
   cachedInboxSnoozedUntil: () => null,
+  cachedIssueSnoozedUntil: () => null,
 }));
 
 function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
@@ -769,5 +774,49 @@ describe("IssueInboxBar once an action is undone", () => {
 
     expect(await screen.findByText("Agent triggered · Returns to Inbox on new activity")).toBeInTheDocument();
     expect(nav.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("IssueSnoozeBar (non-inbox issue header)", () => {
+  const sampleIssue = {
+    id: "issue-1",
+    identifier: "MUL-1",
+    title: "Standalone task",
+    status: "todo",
+  } as Issue;
+
+  function renderBar(snoozed: SnoozedInboxIssue[] = []) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
+    return renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueSnoozeBar issue={sampleIssue} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("renders nothing when the issue is not snoozed", () => {
+    const { container } = renderBar([]);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows the return-time pill and Cancel snooze for a standalone snooze", async () => {
+    const until = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    renderBar([{ issue_id: "issue-1", item_id: "n-1", snoozed_until: until, snoozed_at: SNOOZED_AT, updates: 0, standalone: true }]);
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    const cancelItem = await screen.findByRole("menuitem", { name: "Cancel snooze" });
+    expect(screen.getByRole("menuitem", { name: "Bring back now" })).toBeInTheDocument();
+    fireEvent.click(cancelItem);
+    expect(state.unsnoozeIssue).toHaveBeenCalledWith({ issueId: "issue-1", discard: true });
+  });
+
+  it("omits Cancel snooze when the snooze holds real inbox notifications", async () => {
+    const until = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    renderBar([{ issue_id: "issue-1", item_id: "n-1", snoozed_until: until, snoozed_at: SNOOZED_AT, updates: 1, standalone: false }]);
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    const bringBack = await screen.findByRole("menuitem", { name: "Bring back now" });
+    expect(screen.queryByRole("menuitem", { name: "Cancel snooze" })).toBeNull();
+    fireEvent.click(bringBack);
+    expect(state.unsnoozeIssue).toHaveBeenCalledWith({ issueId: "issue-1" });
   });
 });
