@@ -13,7 +13,8 @@ import (
 
 // reconcileVersionServer fakes the three endpoints a reconnect reconcile reads.
 // The listing carries the versions (with an ETag, like the real handler), and
-// failRepos / failProfiles make the next N re-reads fail.
+// failRepos / failProfiles make the next N re-reads fail; failProfileCall
+// fails only that (1-based) runtime-profiles request.
 type reconcileVersionServer struct {
 	workspaceID string
 
@@ -21,9 +22,11 @@ type reconcileVersionServer struct {
 	configVersion   string
 	profilesVersion string
 	settings        string
+	profiles        []RuntimeProfile
 	failList        int
 	failRepos       int
 	failProfiles    int
+	failProfileCall int32
 
 	listCalls    atomic.Int32
 	repoCalls    atomic.Int32
@@ -75,12 +78,18 @@ func (s *reconcileVersionServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		s.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{WorkspaceID: s.workspaceID, Settings: json.RawMessage(settings)})
 	case "/api/daemon/workspaces/" + s.workspaceID + "/runtime-profiles":
-		s.profileCalls.Add(1)
-		if s.take(&s.failProfiles) {
+		call := s.profileCalls.Add(1)
+		s.mu.Lock()
+		failThisCall := call == s.failProfileCall
+		profiles := s.profiles
+		s.mu.Unlock()
+		if s.take(&s.failProfiles) || failThisCall {
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(RuntimeProfilesResponse{WorkspaceID: s.workspaceID})
+		_ = json.NewEncoder(w).Encode(RuntimeProfilesResponse{WorkspaceID: s.workspaceID, RuntimeProfiles: profiles})
+	case "/api/daemon/deregister":
+		w.WriteHeader(http.StatusOK)
 	default:
 		http.NotFound(w, r)
 	}
@@ -196,6 +205,39 @@ func TestSyncWorkspacesReconcileRereadsProfilesChangedByNotification(t *testing.
 	_ = d.syncWorkspacesFromAPI(context.Background(), true)
 	if got := fake.profileCalls.Load(); got < 2 {
 		t.Fatalf("reconcile after notification fetched runtime-profiles %d times in total, want a re-read", got)
+	}
+}
+
+// A drift re-register whose own profile fetch fails still returns nil, but
+// keeps the previous profileSetSig so the next refresh retries. The reconcile
+// must not record the version then, or every later reconnect would skip that
+// retry and the drift would never converge.
+func TestSyncWorkspacesReconcileDoesNotRecordUnconvergedDrift(t *testing.T) {
+	t.Parallel()
+	d, fake := newReconcileVersionFixture(t, "cfg-1", "prof-2")
+	fake.set(func(s *reconcileVersionServer) {
+		s.profiles = []RuntimeProfile{{ID: "p-1", ProtocolFamily: "codex", CommandName: "missing-codex", Enabled: true}}
+		// Call 1 is the reconcile's fetch (sees drift), call 2 the re-register's.
+		s.failProfileCall = 2
+	})
+
+	// Drive the reconcile step alone: the full sync would follow the
+	// re-register's convergence to zero runtimes with its own recovery.
+	ctx := context.Background()
+	d.reconcileTrackedWorkspace(ctx, ctx, WorkspaceInfo{ID: fake.workspaceID, ConfigVersion: "cfg-1", RuntimeProfilesVersion: "prof-2"})
+	if got := fake.profileCalls.Load(); got != 2 {
+		t.Fatalf("runtime-profiles fetched %d times, want the reconcile's and the re-register's", got)
+	}
+
+	d.mu.Lock()
+	ws := d.workspaces[fake.workspaceID]
+	sig, recorded := ws.profileSetSig, ws.reconciledProfilesVersion
+	d.mu.Unlock()
+	if sig != profileSetSignature(nil) {
+		t.Fatalf("profileSetSig moved to %q although the re-register's fetch failed", sig)
+	}
+	if recorded == "prof-2" {
+		t.Fatal("reconcile recorded the profiles version although the drift did not converge; later reconnects would skip the retry")
 	}
 }
 
