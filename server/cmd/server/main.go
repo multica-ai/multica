@@ -619,7 +619,7 @@ func main() {
 	// so subscribers must be written first within the same synchronous event dispatch.
 	registerSubscriberListeners(bus, pool)
 	registerActivityListeners(bus, queries)
-	registerNotificationListeners(bus, queries)
+	registerNotificationListeners(bus, pool)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
 	registerIssueUnreadListeners(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
@@ -897,6 +897,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.SearchIndexChangePruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register search index change prune job", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
+		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.IssueWakeupJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register issue wakeups", "error", err)
 	}
@@ -921,6 +924,13 @@ func main() {
 		return h.RunAccountDeletionCleanup(ctx, pgtype.UUID{})
 	})); err != nil {
 		slog.Error("scheduler: register account deletion cleanup", "error", err)
+	}
+	// MUL-10967: settles agent turns that ended without a completion event or
+	// passed the max-silence window; one replica per bucket.
+	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
+		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
+	})); err != nil {
+		slog.Error("scheduler: register issue notify sweep", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

@@ -3,6 +3,8 @@ import { createRef, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { issueKeys, PAGINATED_CATEGORIES } from "@multica/core/issues/queries";
+import { useRecentIssuesStore } from "@multica/core/issues/stores";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { projectKeys } from "@multica/core/projects/queries";
 import { docKeys } from "@multica/core/docs";
 import { statusCategoryOfKey } from "@multica/core/issues";
@@ -95,6 +97,7 @@ vi.mock("../../common/actor-avatar", () => ({
 
 import {
   createMentionSuggestion,
+  matchDocMentions,
   MentionList,
   type MentionListRef,
   type MentionItem,
@@ -400,7 +403,7 @@ describe("createMentionSuggestion", () => {
     const headings = Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
       (el) => el.textContent,
     );
-    expect(headings).toEqual(["Issues", "Projects"]);
+    expect(headings).toEqual(["Projects", "Issues"]);
     expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 20 }));
     expect(searchProjectsMock).toHaveBeenCalledWith(
       expect.objectContaining({ q: "road", limit: 8, include_archived: true }),
@@ -1578,6 +1581,169 @@ describe("MentionList cancelled demotion", () => {
       });
       expect(rowLabels()).toEqual(["MUL-92", "MUL-91"]);
       expect(headings()).toContain("Cancelled");
+    });
+  });
+
+  describe("doc prioritization and dynamic ranking (MUL-11002)", () => {
+    const headings = () =>
+      Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
+        (el) => el.textContent ?? "",
+      );
+
+    const rowLabels = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .map((b) => b.querySelector("span.font-medium")?.textContent ?? "")
+        .filter((label) => label !== "");
+
+    beforeEach(() => {
+      useRecentIssuesStore.setState({ byWorkspace: {} });
+      useRecentVisitsStore.setState({ byWorkspace: {} });
+    });
+
+    it("orders empty-query groups as Users → Docs → Projects → Issues", () => {
+      const items: MentionItem[] = [
+        { id: "i-1", label: "MUL-1", description: "Bug", type: "issue", status: "todo" },
+        { id: "p-1", label: "Roadmap", type: "project" },
+        { id: "d-1", label: "Release Runbook", type: "doc" },
+        { id: "u-1", label: "Alice", type: "member" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Members", "Docs", "Projects", "Issues"]);
+    });
+
+    it("ranks Docs ahead of Projects and Issues on tied query scores", () => {
+      const items: MentionItem[] = [
+        { id: "i-1", label: "MUL-1", description: "Fix alpha bug", type: "issue", status: "todo" },
+        { id: "p-1", label: "Team alpha plan", type: "project" },
+        { id: "d-1", label: "Guide alpha spec", type: "doc" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alpha" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Docs", "Projects", "Issues"]);
+    });
+
+    it("hoists Issues above Docs when the query directly targets an issue identifier", () => {
+      const items: MentionItem[] = [
+        { id: "d-1", label: "Notes for MUL-42 rollout", type: "doc" },
+        { id: "i-42", label: "MUL-42", description: "Search ranking", type: "issue", status: "in_progress" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="MUL-42" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Issues", "Docs"]);
+    });
+
+    it("lifts matched Docs into Search results ahead of non-direct server issues in chat context mode", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-10", title: "Fix arch bug", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const items: MentionItem[] = [
+        { id: "d-arch", label: "Architecture overview", type: "doc" },
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="arch" command={vi.fn()} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("MUL-10")).toBeInTheDocument();
+      });
+      expect(headings()).toEqual(["Search results"]);
+      expect(rowLabels()).toEqual(["Architecture overview", "MUL-10"]);
+    });
+
+    it("places ranked searchIssues results ahead of unranked cached list issues", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-fresh", identifier: "MUL-99", title: "Recent search fix", status: "done" },
+        ],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const cachedItems: MentionItem[] = [
+        { id: "i-stale", label: "MUL-1", description: "Old cached search backlog", type: "issue", status: "backlog" },
+      ];
+
+      render(<I18nWrapper><MentionList items={cachedItems} query="search" command={vi.fn()} /></I18nWrapper>);
+
+      await waitFor(() => {
+        expect(screen.getByText("MUL-99")).toBeInTheDocument();
+      });
+      expect(rowLabels()).toEqual(["MUL-99", "MUL-1"]);
+    });
+
+    it("ranks docs by match quality, recent visit bonus, mention recency, and updatedAt", () => {
+      const docs = [
+        { id: "d-sub-old", title: "My release checklist", updatedAt: "2026-10-01T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-sub-visited", title: "Team release notes", updatedAt: "2026-10-02T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-prefix", title: "Release guide", updatedAt: "2026-09-01T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-exact", title: "Release", updatedAt: "2026-08-01T00:00:00Z", visibility: "workspace" as const },
+      ];
+
+      const matched = matchDocMentions(docs, "release", {
+        recentDocIds: new Set(["d-sub-visited"]),
+      });
+      expect(matched.map((d) => d.id)).toEqual([
+        "d-exact",
+        "d-prefix",
+        "d-sub-visited",
+        "d-sub-old",
+      ]);
+    });
+
+    it("reserves 5 doc slots and pins exact doc titles above MAX_ITEMS truncation", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 20 }, (_, n) => ({
+          id: `i-${n}`,
+          label: `MUL-${n + 1}`,
+          description: `Guide ${n}`,
+          type: "issue" as const,
+          status: "todo" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `d-${n}`,
+          label: n === 5 ? "Guide" : `Guide doc ${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="Guide" command={vi.fn()} /></I18nWrapper>);
+
+      expect(screen.getByText("Guide")).toBeInTheDocument();
+      const docCount = ["Guide", "Guide doc 0", "Guide doc 1", "Guide doc 2", "Guide doc 3"].filter(
+        (label) => screen.queryByText(label) !== null,
+      ).length;
+      expect(docCount).toBe(5);
+    });
+
+    it("boosts recently visited live issues within their match tier in MentionList", async () => {
+      useRecentIssuesStore.setState({
+        byWorkspace: { "ws-1": [{ id: "i-2", visitedAt: Date.now() }] },
+      });
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-1", identifier: "MUL-1", title: "Fix ranking bug", status: "todo", match_source: "title" },
+          { id: "i-2", identifier: "MUL-2", title: "Tune ranking weights", status: "todo", match_source: "title" },
+        ],
+        total: 2,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      render(<I18nWrapper><MentionList items={[]} query="ranking" command={vi.fn()} /></I18nWrapper>);
+
+      await waitFor(() => {
+        expect(screen.getByText("MUL-2")).toBeInTheDocument();
+      });
+      expect(rowLabels()).toEqual(["MUL-2", "MUL-1"]);
     });
   });
 });

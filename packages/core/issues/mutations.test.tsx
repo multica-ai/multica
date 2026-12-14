@@ -28,6 +28,7 @@ import {
   type IssueSortParam,
 } from "./queries";
 import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
+import { usePendingCommentsStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
 import { inboxKeys, inboxListOptions } from "../inbox/queries";
 import {
@@ -2059,5 +2060,162 @@ describe("useToggleIssueReaction — 0ms optimistic updates & rollback", () => {
         r2,
       ]);
     });
+  });
+});
+
+describe("useCreateComment — optimistic pending comments, steer receipts & unmount safety", () => {
+  const ISSUE_ID = "issue-comment-opt-1";
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    usePendingCommentsStore.getState().reset();
+  });
+
+  afterEach(() => {
+    qc.clear();
+    usePendingCommentsStore.getState().reset();
+  });
+
+  it("enqueues a pending comment immediately, preserves steer receipts when WS arrives early, and clears on settle even after unmount", async () => {
+    let resolveCreate!: (comment: Comment) => void;
+    const createComment = vi.fn(
+      () =>
+        new Promise<Comment>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    setApiInstance({ createComment } as unknown as ApiClient);
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), []);
+
+    const { result, unmount } = renderHook(() => useCreateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({
+        content: "Steer this run",
+        steerTaskIds: ["task-1"],
+        authorId: "user-1",
+      });
+    });
+
+    const pendingList = usePendingCommentsStore.getState().byIssue[ISSUE_ID] ?? [];
+    expect(pendingList).toHaveLength(1);
+    expect(pendingList[0]?.status).toBe("pending");
+    expect(pendingList[0]?.content).toBe("Steer this run");
+
+    // Simulate WS comment:created arriving BEFORE HTTP response (without supplements)
+    const wsComment: Comment = {
+      id: "comment-server-1",
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "Steer this run",
+      type: "comment",
+      parent_id: null,
+      reactions: [],
+      attachments: [],
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+      created_at: "2026-08-20T00:00:01Z",
+      updated_at: "2026-08-20T00:00:01Z",
+    };
+    usePendingCommentsStore.getState().matchIncomingComment(ISSUE_ID, wsComment);
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [
+      {
+        type: "comment",
+        id: wsComment.id,
+        actor_type: wsComment.author_type,
+        actor_id: wsComment.author_id,
+        content: wsComment.content,
+        parent_id: null,
+        created_at: wsComment.created_at,
+        updated_at: wsComment.updated_at,
+        reactions: [],
+        attachments: [],
+      },
+    ]);
+
+    // Unmount caller before HTTP resolves
+    await waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
+    unmount();
+
+    await act(async () => {
+      resolveCreate({
+        ...wsComment,
+        supplements: [
+          {
+            task_id: "task-1",
+            agent_id: "agent-1",
+            status: "pending",
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]).toBeUndefined(),
+    );
+    const timeline = qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID)) ?? [];
+    expect(timeline).toHaveLength(1);
+    expect(timeline[0]?.supplements).toHaveLength(1);
+    expect(timeline[0]?.supplements?.[0]?.task_id).toBe("task-1");
+  });
+
+  it("marks pending comment failed on error and retries in-place with the same clientId", async () => {
+    const createComment = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({
+        id: "comment-retried-1",
+        issue_id: ISSUE_ID,
+        author_type: "member",
+        author_id: "user-1",
+        content: "Retry me",
+        type: "comment",
+        parent_id: null,
+        reactions: [],
+        attachments: [],
+        created_at: "2026-08-20T00:01:00Z",
+        updated_at: "2026-08-20T00:01:00Z",
+      });
+    setApiInstance({ createComment } as unknown as ApiClient);
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), []);
+
+    const { result } = renderHook(() => useCreateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+
+    act(() => {
+      result.current.mutate({ content: "Retry me", authorId: "user-1" });
+    });
+
+    await waitFor(() =>
+      expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]?.[0]?.status).toBe("failed"),
+    );
+    const failed = usePendingCommentsStore.getState().byIssue[ISSUE_ID]![0]!;
+    expect(failed.errorMessage).toBe("timeout");
+    expect(failed.content).toBe("Retry me");
+
+    // Retry in-place using the same clientId
+    act(() => {
+      result.current.mutate({
+        content: failed.content,
+        clientId: failed.clientId,
+        authorId: "user-1",
+      });
+    });
+
+    await waitFor(() =>
+      expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]).toBeUndefined(),
+    );
+    expect(
+      qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.map((e) => e.id),
+    ).toEqual(["comment-retried-1"]);
   });
 });

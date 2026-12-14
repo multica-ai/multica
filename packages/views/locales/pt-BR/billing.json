@@ -36,7 +36,9 @@
       "add_seats": "Adicionar assentos",
       "cancel": "Cancelar",
       "continue_to_stripe": "Continuar para o Stripe",
-      "check_status": "Verificar status"
+      "check_status": "Verificar status",
+      "billing_and_invoices": "Cobrança e faturas",
+      "compare_plans": "Comparar planos"
     },
     "errors": {
       "action_title": "Falha na ação de faturamento",
@@ -94,7 +96,11 @@
       "plan_change_confirming": "Mudando para {{plan}}. Aguardando a confirmação do Stripe; assentos e plano não podem ser alterados até lá.",
       "plan_change_unresolved": "Não foi possível confirmar a mudança para {{plan}}. Entre em contato com o suporte para resolver; assentos e plano não podem ser alterados até lá.",
       "plan_change_state_confirming": "Confirmando",
-      "plan_change_state_unresolved": "Requer suporte"
+      "plan_change_state_unresolved": "Requer suporte",
+      "title_with_seats": "Assinatura e assentos",
+      "renews_on": "Renova em {{date}}",
+      "ends_on": "Termina em {{date}}",
+      "dashboard_history_meta": "Histórico de análises: {{days}} dias"
     },
     "upgrade": {
       "title": "Fazer upgrade",
@@ -106,19 +112,19 @@
       "unit_price_year_monthly": "{{price}} por assento humano / mês, cobrado anualmente",
       "unit_price_year": "{{price}} por assento humano / ano",
       "launch_discount_badge": "{{percent}}% de desconto",
-      "launch_discount_first_year": "{{percent}}% de desconto no primeiro ano ao assinar o plano anual antes de {{date}}",
-      "launch_discount_yearly": "{{percent}}% de desconto ao assinar o plano anual antes de {{date}}",
+      "launch_discount_first_year": "{{discount}} no primeiro ano ao assinar o plano anual antes de {{date}}",
+      "launch_discount_yearly": "{{discount}} ao assinar o plano anual antes de {{date}}",
       "price_at_checkout": "Os membros humanos ativos e os convites pendentes são contabilizados no checkout. O Stripe mostra o valor final por assento e o total antes de você pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Membros ilimitados",
-        "pro_guests": "Até 5 convidados por membro",
         "pro_autopilots": "1.000 execuções de automação por membro por mês",
         "pro_app_calls": "500 chamadas de aplicativos por membro por mês",
         "pro_storage": "10 GB de armazenamento de anexos por membro",
         "pro_dashboard": "90 dias de histórico de análises",
         "business_everything": "Tudo o que está incluído no Pro",
         "business_access": "Projetos privados e acesso por membro",
+        "business_guests": "Até 50 convidados grátis",
         "business_apps": "Contas de aplicativos da equipe",
         "business_autopilots": "3.000 execuções de automação por membro por mês",
         "business_app_calls": "1.500 chamadas de aplicativos por membro por mês",
@@ -129,7 +135,7 @@
     "management": {
       "title": "Gerenciamento da assinatura",
       "description": "Formas de pagamento, faturas e cancelamento.",
-      "portal": "Portal de faturamento do Stripe",
+      "portal": "Cobrança e faturas",
       "portal_unavailable": "Nenhum Portal de faturamento do Stripe está disponível para este espaço de trabalho."
     },
     "limits": {
@@ -165,7 +171,10 @@
       "addon_buy": "Comprar · {{price}} / {{runs}} execuções",
       "addon_buy_fallback": "Comprar mais execuções",
       "dashboard_history": "Histórico de análises",
-      "dashboard_history_days": "Últimos {{days}} dias"
+      "dashboard_history_days": "Últimos {{days}} dias",
+      "app_calls_by_member_toggle": "Por membro ({{count}})",
+      "app_calls_total": "{{total}} no total",
+      "addon_buy_compact": "Comprar · {{price}}"
     },
     "seats": {
       "title": "Assentos",
@@ -192,7 +201,11 @@
       "members_over_capacity_description": "Este espaço de trabalho tem {{actual}} membros, mas apenas {{purchased}} assentos comprados. Adicione assentos suficientes ou remova membros antes de enviar mais convites.",
       "occupancy_over_capacity_description": "Este espaço de trabalho ocupa {{occupied}} de {{purchased}} assentos comprados ({{members}} membros e {{reserved}} convites pendentes). Adicione assentos, remova um membro ou revogue um convite pendente antes de convidar outra pessoa.",
       "updated": "Compra de assentos enviada",
-      "available_help": "Como os assentos disponíveis são calculados"
+      "available_help": "Como os assentos disponíveis são calculados",
+      "agents_free": "Agentes não ocupam assentos.",
+      "occupied_summary": "{{occupied}} / {{purchased}} usados",
+      "pending_short": "{{count}} pendentes",
+      "available_short": "{{count}} disponíveis"
     },
     "seat_purchase": {
       "title": "Adicionar assentos",
@@ -267,6 +280,12 @@
       "role_member": "membro",
       "send": "Enviar convite",
       "discard": "Descartar"
+    },
+    "compare": {
+      "title": "Comparar planos",
+      "description": "Agentes e runtimes são ilimitados em todos os planos e nunca ocupam um assento.",
+      "current_badge": "Plano atual",
+      "active_plan": "Plano atual"
     }
   },
   "return_page": {
@@ -365,8 +384,9 @@
       },
       "guests": {
         "name": "Convidados",
-        "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Pro ou Business."
-      }
+        "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Business."
+      },
+      "toggle": "O que acontece após o teste?"
     }
   },
   "launch": {
@@ -380,8 +400,8 @@
     "unchanged_body": "Este espaço de trabalho funciona como antes.",
     "enforced_title": "Os limites do Free se aplicam",
     "enforced_body": "Ao passar de um limite, faça upgrade para adicionar mais.",
-    "discount_title_first_year": "{{percent}}% de desconto no primeiro ano",
-    "discount_title_yearly": "{{percent}}% de desconto",
+    "discount_title_first_year": "{{discount}} no primeiro ano",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "Nos planos anuais, antes de {{date}}.",
     "view_plans": "Ver planos",
     "later": "Mais tarde",

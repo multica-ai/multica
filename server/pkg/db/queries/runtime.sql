@@ -260,8 +260,11 @@ SET status = 'online', last_seen_at = now(), updated_at = now()
 WHERE id = $1 AND status <> 'online';
 
 -- name: SetAgentRuntimeOffline :exec
+-- The daemon is telling us it is going away, so it was seen just now. Every
+-- offline transition stamps last_seen_at: reconnect grace and runtime GC age
+-- offline rows by last_seen_at, and must not inherit an older value (MUL-10946).
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = $1;
 
 -- name: SetAgentRuntimeOfflineWithReason :exec
@@ -277,6 +280,7 @@ WHERE id = $1;
 UPDATE agent_runtime
 SET status = 'offline',
     metadata = metadata || jsonb_build_object('offline_reason', @offline_reason::jsonb),
+    last_seen_at = now(),
     updated_at = now()
 WHERE id = $1;
 
@@ -314,9 +318,9 @@ RETURNING id, workspace_id, owner_id, daemon_id, provider;
 -- medium network partition must not terminate a daemon process that is still
 -- running locally; a real daemon restart is recovered separately through
 -- RecoverOrphanedTasksForRuntime. Bounded per tick so a large recovery backlog
--- cannot monopolise the sweeper transaction. last_seen_at is normally set by
--- the first heartbeat; updated_at is only the fallback for a never-heartbeated
--- runtime, and a forced-offline write starts its grace from that update.
+-- cannot monopolise the sweeper transaction. Every offline transition stamps
+-- last_seen_at, so the grace counts from the last moment the runtime was known
+-- alive; updated_at is only the fallback for a legacy row that never reported.
 WITH victims AS (
   SELECT task.id
   FROM agent_task_queue task
@@ -349,9 +353,10 @@ ORDER BY created_at ASC;
 -- sweeper cannot demote a runtime that just heartbeated): this variant is
 -- used by intentional revocation paths — e.g. removing a workspace member —
 -- where the caller has already decided the runtime should be offline
--- regardless of recent liveness.
+-- regardless of recent liveness. The row was online until this write, so
+-- last_seen_at is stamped now: reconnect grace and GC count from here.
 UPDATE agent_runtime
-SET status = 'offline', updated_at = now()
+SET status = 'offline', last_seen_at = now(), updated_at = now()
 WHERE id = ANY(@runtime_ids::uuid[]) AND status = 'online'
 RETURNING id, workspace_id, owner_id, daemon_id, provider;
 

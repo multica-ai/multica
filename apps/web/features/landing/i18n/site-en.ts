@@ -44,11 +44,23 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogDescription:
         "Free to self-host inside your organization. Offering Multica to others as a hosted service needs a commercial license.",
     },
+    pricing: {
+      title: "Pricing",
+      description: "Free for small teams, Pro and Business per member, and Enterprise for security and self-hosting. Agents are unlimited on every plan.",
+      ogTitle: "Pricing — Multica",
+      ogDescription: "Pay for your team. Run as many agents as you like.",
+    },
     privacy: {
       title: "Privacy Policy",
       description: "How Multica collects, uses, and protects personal information on multica.ai and Multica Cloud.",
       ogTitle: "Privacy Policy — Multica",
       ogDescription: "How Multica collects, uses, and protects personal information.",
+    },
+    terms: {
+      title: "Terms of Service",
+      description: "The terms that govern your use of the hosted Multica service at multica.ai.",
+      ogTitle: "Terms of Service — Multica",
+      ogDescription: "The terms for using the hosted Multica service.",
     },
   },
   site: {
@@ -72,6 +84,7 @@ export const enSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       security: "Security",
       licensing: "Licensing",
       privacy: "Privacy",
+      terms: "Terms",
     },
     header: {
       home: "Multica home",

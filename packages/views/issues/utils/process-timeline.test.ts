@@ -3,12 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isQuietRun, type CommentRun } from "../components/comment-runs";
 import {
-  ACTIVITY_FILTER_VISIBLE_LIMIT,
   buildActivityOnlyStream,
   groupTimelineWithProcess,
   PROCESS_GROUP_FOLD_MIN,
   resolveProcessGroupDisplay,
-  sliceActivityStream,
   summarizeProcessGroup,
   TRAILING_PROCESS_VISIBLE_LIMIT,
   trailingProcessGroupId,
@@ -54,7 +52,7 @@ function makeActivity(
   };
 }
 
-function makeComment(id: string): TimelineEntry {
+function makeComment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEntry {
   return {
     id,
     type: "comment",
@@ -62,6 +60,7 @@ function makeComment(id: string): TimelineEntry {
     actor_id: "user-1",
     content: "Hello",
     created_at: "2026-12-02T01:00:00Z",
+    ...overrides,
   };
 }
 
@@ -357,32 +356,26 @@ describe("buildActivityOnlyStream", () => {
       { kind: "quiet-stretch", id: "run-fold:r1" },
     ]);
   });
-});
 
-describe("sliceActivityStream", () => {
-  it("shows all rows with no cap when total rows <= ACTIVITY_FILTER_VISIBLE_LIMIT", () => {
+  it("interleaves projected comments chronologically and splits quiet-run stretches around comments", () => {
+    const c1 = makeComment("c1", { created_at: "2026-01-17T00:05:00Z" });
+    const c2 = makeComment("c2", { parent_id: "c1", created_at: "2026-01-17T00:15:00Z" });
     const rows = buildActivityOnlyStream(
-      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT }, (_, i) => actEvent(`a${i}`)),
-    );
-    const result = sliceActivityStream(rows, false);
-    expect(result.hiddenOlderCount).toBe(0);
-    expect(result.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
-  });
-
-  it("caps long streams to the most recent ACTIVITY_FILTER_VISIBLE_LIMIT rows until showOlder is true", () => {
-    const rows = buildActivityOnlyStream(
-      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT + 5 }, (_, i) => actEvent(`a${i}`)),
-    );
-    const capped = sliceActivityStream(rows, false);
-    expect(capped.hiddenOlderCount).toBe(5);
-    expect(capped.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
-    expect(capped.visibleRows[0]?.id).toBe("a5");
-    expect(capped.visibleRows[capped.visibleRows.length - 1]?.id).toBe(
-      `a${ACTIVITY_FILTER_VISIBLE_LIMIT + 4}`,
+      [
+        actEvent("a1", { created_at: "2026-01-17T00:00:00Z" }),
+        quietEvent("r1", { completed_at: "2026-01-17T00:10:00Z", created_at: "2026-01-17T00:10:00Z" }),
+        quietEvent("r2", { completed_at: "2026-01-17T00:20:00Z", created_at: "2026-01-17T00:20:00Z" }),
+        quietEvent("r3", { completed_at: "2026-01-17T00:25:00Z", created_at: "2026-01-17T00:25:00Z" }),
+      ],
+      [c2, c1],
     );
 
-    const expanded = sliceActivityStream(rows, true);
-    expect(expanded.hiddenOlderCount).toBe(0);
-    expect(expanded.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT + 5);
+    expect(rows.map((r) => ({ kind: r.kind, id: r.id }))).toEqual([
+      { kind: "event", id: "a1" },
+      { kind: "comment", id: "c1" },
+      { kind: "event", id: "run-fold:r1" },
+      { kind: "comment", id: "c2" },
+      { kind: "quiet-stretch", id: "run-fold:r2" },
+    ]);
   });
 });

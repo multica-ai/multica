@@ -706,7 +706,7 @@ export function RichTableFrame({
     },
   };
   const actionHandleClass = cn(
-    "absolute z-20 flex size-6 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+    "absolute z-20 flex size-6 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
     !actionsVisible && "pointer-events-none opacity-0",
   );
 
@@ -804,7 +804,7 @@ export function RichTableFrame({
           aria-hidden
           data-overflow-shadow={overflow.start ? "start" : undefined}
           className={cn(
-            "pointer-events-none absolute inset-y-px left-px w-3 rounded-l-[var(--radius)] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-px left-px w-3 rounded-l-[var(--radius)] transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
             overflow.start ? "opacity-100" : "opacity-0",
           )}
           style={{ background: `linear-gradient(to right, ${SCROLL_SHADOW}, transparent)` }}
@@ -813,7 +813,7 @@ export function RichTableFrame({
           aria-hidden
           data-overflow-shadow={overflow.end ? "end" : undefined}
           className={cn(
-            "pointer-events-none absolute inset-y-px right-px w-3 rounded-r-[var(--radius)] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-px right-px w-3 rounded-r-[var(--radius)] transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
             overflow.end ? "opacity-100" : "opacity-0",
           )}
           style={{ background: `linear-gradient(to left, ${SCROLL_SHADOW}, transparent)` }}

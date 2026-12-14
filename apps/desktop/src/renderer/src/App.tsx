@@ -41,6 +41,7 @@ import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
 import { DesktopAuthSessionBridge } from "./platform/auth-session-bridge";
 import { WorkspaceWindowBridge } from "./platform/workspace-window-bridge";
+import { AppConnectDeepLinkBridge } from "./platform/app-connect-deep-link-bridge";
 import { IssueDeepLinkBridge } from "./platform/issue-deep-link-bridge";
 import {
   launchWorkspaceSlug,
@@ -488,7 +489,7 @@ function BlockingRuntimeConfigError({
   const copy = DESKTOP_EMERGENCY_COPY[resolveDesktopEmergencyLocale(locale)];
   return (
     <div className="flex h-screen items-center justify-center bg-background p-8 text-foreground">
-      <div className="max-w-xl rounded-lg border bg-card p-6 shadow-sm">
+      <div className="max-w-xl rounded-lg border bg-card p-6 shadow-surface">
         <h1 className="text-title font-semibold">{copy.configTitle}</h1>
         <p className="mt-3 text-body text-muted-foreground">
           {copy.configDescriptionBefore}
@@ -630,6 +631,7 @@ export default function App() {
             localeAdapter={localeAdapter}
           >
             <DesktopAuthSessionBridge />
+            <AppConnectDeepLinkBridge />
             <NativeContextMenu />
             {windowContext.kind === "main" && <DiagnosticRouteReporter />}
             {windowContext.kind === "main" && <WorkspaceWindowBridge />}

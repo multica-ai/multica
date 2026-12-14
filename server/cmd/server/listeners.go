@@ -39,7 +39,7 @@ var internalOnlyPayloadKeys = map[string][]string{
 	// The live-session keys feed activity folding and mention dedup.
 	// prev_duplicate_of_identifier names a deleted original for the activity
 	// log, which can no longer look it up or tell who could see it.
-	protocol.EventIssueUpdated: {"prev_description", "prev_title", "description_live_editors", "description_seen_mentions", "prev_duplicate_of_identifier"},
+	protocol.EventIssueUpdated: {"prev_description", "prev_title", "description_live_editors", "description_seen_mentions", "prev_duplicate_of_identifier", "prev_project_id", "prev_stage", "blockers_added", "blockers_removed"},
 	// task:failed error text is consumed synchronously by channel outbounds.
 	// It may contain provider/runtime detail that belongs in the originating
 	// chat transcript, not in the workspace-wide realtime fanout.

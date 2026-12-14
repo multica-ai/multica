@@ -300,5 +300,20 @@
   "toggle": {
     "expand": "Expandir desplegable",
     "collapse": "Contraer desplegable"
+  },
+  "inline_create_issue": {
+    "trigger": "Crear incidencia",
+    "dialog_label": "Crear incidencia",
+    "title_label": "Título de la incidencia",
+    "title_placeholder": "Título de la incidencia...",
+    "full_form": "Formulario completo",
+    "cancel": "Cancelar",
+    "submit": "Crear incidencia",
+    "submitting": "Creando...",
+    "retry": "Reintentar",
+    "long_selection_hint": "La selección larga se reemplazará por un chip. Usa Formulario completo para conservar el texto en la descripción.",
+    "created_from_doc": "Creada desde el documento {{doc}}.",
+    "create_failed": "No se pudo crear la incidencia. Inténtalo de nuevo.",
+    "create_failed_with_reason": "No se pudo crear la incidencia: {{reason}}"
   }
 }

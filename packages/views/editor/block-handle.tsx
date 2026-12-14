@@ -283,7 +283,7 @@ export function BlockHandle({
           className={cn(
             "absolute z-10",
             shouldGlide &&
-              "transition-[top,left] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "transition-[top,left] duration-150 ease-ui-out motion-reduce:transition-none",
           )}
           style={{
             top: position.top,
@@ -296,7 +296,7 @@ export function BlockHandle({
             className={cn(
               "absolute left-0 flex items-center gap-0.5",
               shouldGlide &&
-                "transition-[top] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                "transition-[top] duration-150 ease-ui-out motion-reduce:transition-none",
             )}
             style={{ top: position.buttonTop, height: HANDLE_HEIGHT }}
           >

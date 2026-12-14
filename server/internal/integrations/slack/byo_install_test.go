@@ -339,3 +339,132 @@ func TestRegisterBYO_AppTokenNotLive(t *testing.T) {
 		t.Error("an invalid app token must not persist an installation")
 	}
 }
+
+func TestRegisterBYO_ReChecksPermissionInsideTransaction(t *testing.T) {
+	const (
+		wsID       = "11111111-1111-1111-1111-111111111111"
+		agentID    = "22222222-2222-2222-2222-222222222222"
+		otherOwner = "99999999-9999-9999-9999-999999999999"
+	)
+
+	cases := []struct {
+		name      string
+		onVerify  func(q *fakeInstallQueries)
+		wantError error
+	}{
+		{
+			name: "member removed during slack verification",
+			onVerify: func(q *fakeInstallQueries) {
+				q.memberMissing = true
+			},
+			wantError: ErrAgentNotFound,
+		},
+		{
+			name: "agent ownership changed during slack verification",
+			onVerify: func(q *fakeInstallQueries) {
+				q.memberRole = "member"
+				q.agentOwnerID = mustUUID(t, otherOwner)
+			},
+			wantError: ErrPermissionDenied,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &fakeInstallQueries{
+				memberRole:   "member",
+				agentOwnerID: mustUUID(t, "33333333-3333-3333-3333-333333333333"),
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/auth.test":
+					// Simulate permission changing while Slack API verification is in flight.
+					tc.onVerify(q)
+					_, _ = w.Write([]byte(`{"ok":true,"team_id":"T999","user_id":"UBOTBYO","bot_id":"B0BOT"}`))
+				case "/bots.info":
+					_, _ = w.Write([]byte(`{"ok":true,"bot":{"id":"B0BOT","app_id":"A0BCXGVCS7R","user_id":"UBOTBYO"}}`))
+				case "/apps.connections.open":
+					_, _ = w.Write([]byte(`{"ok":true,"url":"wss://example.test/link"}`))
+				}
+			}))
+			defer srv.Close()
+
+			tx := &fakeTx{}
+			svc, err := newInstallService(q, &fakeTxStarter{tx: tx}, testBox(t), nil)
+			if err != nil {
+				t.Fatalf("newInstallService: %v", err)
+			}
+			svc.apiURL = srv.URL + "/"
+
+			_, err = svc.RegisterBYO(context.Background(), byoParams(wsID, agentID))
+			if err != tc.wantError {
+				t.Fatalf("RegisterBYO err = %v, want %v", err, tc.wantError)
+			}
+			if q.upsertCalled {
+				t.Error("upsert must not run after permission was lost")
+			}
+			if tx.committed {
+				t.Error("transaction must not commit after permission was lost")
+			}
+		})
+	}
+}
+
+func TestRegisterBYO_SwappingAppOrTeamCutsBindingsWhileRotationKeepsThem(t *testing.T) {
+	const (
+		wsID    = "11111111-1111-1111-1111-111111111111"
+		agentID = "22222222-2222-2222-2222-222222222222"
+		instID  = "44444444-4444-4444-4444-444444444444"
+	)
+
+	cases := []struct {
+		name        string
+		prevConfig  string
+		wantCleared bool
+	}{
+		{
+			name:        "token rotation for same app and slack team preserves bindings",
+			prevConfig:  `{"app_id":"A0BCXGVCS7R","team_id":"T999","bot_user_id":"UBOTBYO"}`,
+			wantCleared: false,
+		},
+		{
+			name:        "swapping to different slack app cuts old bindings",
+			prevConfig:  `{"app_id":"A0OLDAPP111","team_id":"T999","bot_user_id":"UOLD"}`,
+			wantCleared: true,
+		},
+		{
+			name:        "swapping to different slack workspace team cuts old bindings",
+			prevConfig:  `{"app_id":"A0BCXGVCS7R","team_id":"TOLDTEAM","bot_user_id":"UOLD"}`,
+			wantCleared: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := authTestServer(t, true)
+			defer srv.Close()
+
+			existing := &db.ChannelInstallation{
+				ID:          mustUUID(t, instID),
+				WorkspaceID: mustUUID(t, wsID),
+				AgentID:     mustUUID(t, agentID),
+				ChannelType: string(TypeSlack),
+				Config:      []byte(tc.prevConfig),
+			}
+			q := &fakeInstallQueries{existing: existing}
+			svc := newTestInstallService(t, q)
+			svc.apiURL = srv.URL + "/"
+
+			if _, err := svc.RegisterBYO(context.Background(), byoParams(wsID, agentID)); err != nil {
+				t.Fatalf("RegisterBYO: %v", err)
+			}
+			if q.clearedBotRows != tc.wantCleared {
+				t.Fatalf("clearedBotRows = %v, want %v", q.clearedBotRows, tc.wantCleared)
+			}
+			if tc.wantCleared && q.clearedBotRowsID != existing.ID {
+				t.Errorf("clearedBotRowsID = %v, want %v", q.clearedBotRowsID, existing.ID)
+			}
+		})
+	}
+}

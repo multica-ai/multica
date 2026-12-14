@@ -15,14 +15,6 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// MaxPinnedCommentsPerIssue keeps "pinned" meaning "the few things to read
-// first". The issue page lists every pin in one block above the timeline.
-const MaxPinnedCommentsPerIssue = 3
-
-const pinnedCommentLimitCode = "pinned_comment_limit"
-
-var errPinnedCommentLimit = errors.New("pinned comment limit reached")
-
 // PinComment pins a comment to its issue. Any comment (root or reply) may be
 // pinned; re-pinning is a no-op that keeps the original pinner.
 func (h *Handler) PinComment(w http.ResponseWriter, r *http.Request) {
@@ -39,25 +31,6 @@ func (h *Handler) PinComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.Comment, error) {
-		// The issue lock serializes concurrent pins on one issue, so the count
-		// below cannot be raced past the limit.
-		if _, err := q.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{
-			ID:          comment.IssueID,
-			WorkspaceID: comment.WorkspaceID,
-		}); err != nil {
-			return db.Comment{}, err
-		}
-		others, err := q.CountOtherPinnedCommentsForIssue(r.Context(), db.CountOtherPinnedCommentsForIssueParams{
-			IssueID:     comment.IssueID,
-			WorkspaceID: comment.WorkspaceID,
-			CommentID:   comment.ID,
-		})
-		if err != nil {
-			return db.Comment{}, err
-		}
-		if others >= MaxPinnedCommentsPerIssue {
-			return db.Comment{}, errPinnedCommentLimit
-		}
 		return q.PinComment(r.Context(), db.PinCommentParams{
 			ID:           comment.ID,
 			PinnedByType: pgtype.Text{String: actorType, Valid: true},
@@ -65,11 +38,8 @@ func (h *Handler) PinComment(w http.ResponseWriter, r *http.Request) {
 		})
 	})
 	switch {
-	case errors.Is(err, errPinnedCommentLimit):
-		writeErrorCode(w, http.StatusConflict, pinnedCommentLimitCode, "an issue can have at most 3 pinned comments")
-		return
 	case errors.Is(err, pgx.ErrNoRows):
-		// The issue or the comment was deleted after it was loaded.
+		// The comment was deleted after it was loaded.
 		writeError(w, http.StatusNotFound, "comment not found")
 		return
 	case err != nil:

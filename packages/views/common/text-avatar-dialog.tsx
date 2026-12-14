@@ -207,7 +207,7 @@ export function TextAvatarDialog({
             {t(($) => $.avatar_crop.cancel)}
           </Button>
           <Button onClick={handleSave} disabled={!canSave} aria-busy={pending}>
-            {pending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {pending && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
             {busy
               ? t(($) => $.avatar_crop.uploading)
               : t(($) => $.avatar_crop.apply)}

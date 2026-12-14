@@ -166,8 +166,8 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 // is just discounted on subsequent reads), so cacheWrite mirrors input there.
 // OpenAI historically did the same, but its GPT-5.6+ generation bills cache
 // writes at 1.25× input, so those rows carry a distinct cacheWrite.
-// Cache reads generally get a 90% discount. GPT-6.2 Sol, GPT-6.1 Sol, and
-// GPT-6.1 Terra get 95%.
+// Cache reads generally get a 90% discount. GPT-6.3 Astra, GPT-6.2 Astra,
+// GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra get 95%.
 //
 // The resolver matches exact keys after stripping a trailing date snapshot
 // (see `resolvePricing` below). It deliberately does NOT do startsWith
@@ -239,8 +239,12 @@ const MODEL_PRICING: Record<
   //    = 1.25x input (see the header note above). Mirror
   //    server/internal/metrics/pricing.go.
   "gpt-6-astra":        { input: 10,   output: 50,   cacheRead: 1.00,  cacheWrite: 12.50 },
-  // GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra cache reads cost 0.05x input.
-  // GPT-6 Sol cache reads cost 0.1x input.
+  // GPT-6.3 Astra and GPT-6.2 Astra share $8 / $40 with the 30-minute cache
+  // write rate. GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, and
+  // GPT-6.1 Terra cache reads cost 0.05x input. GPT-6 Sol cache reads cost
+  // 0.1x input.
+  "gpt-6.3-astra":      { input: 8,    output: 40,   cacheRead: 0.40,  cacheWrite: 10.00 },
+  "gpt-6.2-astra":      { input: 8,    output: 40,   cacheRead: 0.40,  cacheWrite: 10.00 },
   "gpt-6.1-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
   "gpt-6.2-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
   "gpt-6.1-terra":      { input: 1,    output: 5,    cacheRead: 0.05,  cacheWrite: 1.25 },
@@ -341,9 +345,10 @@ const MODEL_PRICING: Record<
   // -- MiniMax (platform.minimax.io/docs/pricing/overview). M3 uses the
   //    standard tier: rollups aggregate requests, so >512K inputs cannot be
   //    identified and long requests may be underestimated. Cache writes mirror
-  //    input for M3 and M3.1-Flash. MiniMax reports mixed-case ids
+  //    input for M3, M3.1-Flash, and M4. MiniMax reports mixed-case ids
   //    (`MiniMax-M3`); `canonicalCandidates` lowercases `minimax-*`.
   //    Mirror pricing.go. --
+  "minimax-m4":             { input: 0.80, output: 3.10, cacheRead: 0.05,  cacheWrite: 0.80 },
   "minimax-m3":             { input: 0.30, output: 1.20, cacheRead: 0.06,  cacheWrite: 0.30 },
   "minimax-m3.1-flash":     { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 },
   "minimax-m2.7":           { input: 0.30, output: 1.20, cacheRead: 0.06,  cacheWrite: 0.375 },
@@ -871,8 +876,8 @@ export function collectUnmappedModels(rows: readonly Priceable[]): string[] {
   return Array.from(set).toSorted();
 }
 
-// Anything carrying per-model token totals can be priced — RuntimeUsage,
-// RuntimeUsageByAgent, RuntimeUsageByHour all share this shape on purpose
+// Anything carrying per-model token totals can be priced — RuntimeUsage and
+// RuntimeUsageByAgent share this shape on purpose
 // (the back-end keeps the model dimension specifically so the client can
 // run this calculation for any aggregation axis).
 // `provider` is optional so callers with provider-less rows (and existing

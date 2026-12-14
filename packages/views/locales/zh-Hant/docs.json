@@ -25,7 +25,13 @@
     "destination": "目標位置",
     "root": "知識庫（最上層）",
     "current": "目前",
-    "confirm": "移動"
+    "confirm": "移動",
+    "workspace_root": "工作區（頂層）",
+    "private_root": "僅自己（頂層）",
+    "confirm_publish": "移動並發布到工作區",
+    "confirm_private": "移至僅自己",
+    "hint_publish": "移動後將對工作區所有成員可見並可編輯。",
+    "hint_private": "移動後將僅自己可見，其他線上協作者將立即中斷連線。"
   },
   "delete": {
     "title": "刪除這份文件？",
@@ -48,7 +54,11 @@
     "show_count": "顯示文件數量",
     "collapse_all": "全部摺疊",
     "expand_all": "全部展開",
-    "folder_name_placeholder": "資料夾名稱..."
+    "folder_name_placeholder": "資料夾名稱...",
+    "section_workspace": "工作區",
+    "section_private": "僅自己",
+    "private_empty": "僅自己可見的私密文件",
+    "new_in_section": "在「{{section}}」中新增"
   },
   "editor": {
     "placeholder": "開始寫，或輸入 / 叫出命令...",
@@ -156,5 +166,27 @@
       "change": "維運手冊 · 新增 4 個步驟",
       "from_comment": "來自評論"
     }
+  },
+  "visibility": {
+    "workspace": "工作區",
+    "private": "僅自己",
+    "private_title": "僅自己可見",
+    "private_description": "僅你本人與你授權執行的智能體可檢視、評論與編輯此文件。",
+    "publish_to_workspace": "發布到工作區",
+    "publish_destination": "發布到工作區位置",
+    "publish_confirm_button": "發布到工作區",
+    "publish_confirm_into": "發布到「{{folder}}」",
+    "publish_note": "發布後工作區所有成員皆可檢視與編輯，原文件連結與版本歷史將完整保留。",
+    "publish_dialog_title": "將「{{title}}」發布到工作區？",
+    "publish_folder_dialog_title": "將資料夾「{{title}}」發布到工作區？",
+    "publish_folder_note": "此資料夾及其中所有文件都將對工作區所有成員可見並可編輯。",
+    "make_private": "移至僅自己",
+    "make_private_title": "將「{{title}}」轉為僅自己可見？",
+    "make_private_description": "轉為私密後僅你本人可檢視與編輯，其他正在協作的成員將立即中斷連線。",
+    "make_private_folder_title": "將資料夾「{{title}}」轉為僅自己可見？",
+    "make_private_folder_description": "此資料夾及其中所有文件都將轉為僅自己可見，其他正在協作的成員將立即中斷連線。",
+    "make_private_confirm": "移至僅自己",
+    "published_toast": "已發布到工作區",
+    "made_private_toast": "已轉為僅自己可見"
   }
 }

@@ -49,6 +49,9 @@ import {
   InboxItemListSchema,
   InboxUnreadSummarySchema,
   SnoozedInboxListSchema,
+  SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
+  UnsnoozeInboxIssueSchema,
   IssueTriggerPreviewSchema,
   ListIssuesResponseSchema,
   ListPropertiesResponseSchema,
@@ -56,7 +59,6 @@ import {
   RuntimeModelListRequestSchema,
   SearchProjectsResponseSchema,
   RuntimeUsageByAgentListSchema,
-  RuntimeUsageByHourListSchema,
   RuntimeUsageListSchema,
   SendChatMessageResponseSchema,
   SquadBriefsResponseSchema,
@@ -336,6 +338,41 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
       total: 1,
     });
     expect(malformed.issues[0]?.source_context).toBeUndefined();
+  });
+
+  it("parses detail-only autopilot_origin and drops malformed payloads safely", () => {
+    const valid = ListIssuesResponseSchema.parse({
+      issues: [{
+        ...baseIssue,
+        autopilot_origin: {
+          autopilot_id: "ap-1",
+          autopilot_title: "PR risk patrol",
+          trigger_source: "webhook",
+          triggered_at: "2026-12-09T09:00:00Z",
+          webhook_event: "pull_request.opened",
+        },
+      }],
+      total: 1,
+    });
+    expect(valid.issues[0]?.autopilot_origin).toEqual({
+      autopilot_id: "ap-1",
+      autopilot_title: "PR risk patrol",
+      trigger_source: "webhook",
+      triggered_at: "2026-12-09T09:00:00Z",
+      webhook_event: "pull_request.opened",
+    });
+
+    const absent = ListIssuesResponseSchema.parse({
+      issues: [baseIssue],
+      total: 1,
+    });
+    expect("autopilot_origin" in (absent.issues[0] ?? {})).toBe(false);
+
+    const malformed = ListIssuesResponseSchema.parse({
+      issues: [{ ...baseIssue, autopilot_origin: { autopilot_id: 123 } }],
+      total: 1,
+    });
+    expect(malformed.issues[0]?.autopilot_origin).toBeUndefined();
   });
   it("accepts null activity during backfill and rejects malformed activity", () => {
     const parsed = ListIssuesResponseSchema.parse({
@@ -1368,7 +1405,6 @@ describe("dashboard + runtime usage schema drift", () => {
   it("coerces missing fields on every runtime usage schema", () => {
     expect(RuntimeUsageListSchema.parse([{ date: "2026-05-19" }])[0]?.input_tokens).toBe(0);
     expect(RuntimeUsageByAgentListSchema.parse([{ model: "x" }])[0]?.agent_id).toBe("");
-    expect(RuntimeUsageByHourListSchema.parse([{ hour: 9 }])[0]?.model).toBe("");
   });
 
   it("defaults a missing provider to \"\" so an older server's rows still price by bare model", () => {
@@ -1642,6 +1678,140 @@ describe("SnoozedInboxListSchema", () => {
       [null, null],
       ["Fix login", "in_review"],
     ]);
+  });
+});
+
+describe("SnoozeInboxIssueSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/issues/{issueId}/snooze" };
+  const fallback = {
+    issue_id: "issue-1",
+    item_id: "",
+    snoozed_until: "2026-06-16T08:00:00Z",
+    count: 0,
+    created: false,
+  };
+
+  it("parses a valid standalone snooze response and tolerates extra fields", () => {
+    const parsed = parseWithFallback(
+      {
+        issue_id: "issue-1",
+        item_id: "inbox-9",
+        snoozed_until: "2026-06-16T08:00:00Z",
+        count: 1,
+        created: true,
+        extra_field: "ignored",
+      },
+      SnoozeInboxIssueSchema,
+      fallback,
+      ENDPOINT,
+    );
+    expect(parsed).toMatchObject({
+      issue_id: "issue-1",
+      item_id: "inbox-9",
+      count: 1,
+      created: true,
+    });
+  });
+
+  it("falls back to created=false when created is missing or non-boolean so Undo never discards by mistake", () => {
+    const missingCreated = parseWithFallback(
+      {
+        issue_id: "issue-1",
+        item_id: "inbox-9",
+        snoozed_until: "2026-06-16T08:00:00Z",
+        count: 1,
+      },
+      SnoozeInboxIssueSchema,
+      fallback,
+      ENDPOINT,
+    );
+    expect(missingCreated).toBe(fallback);
+    expect(missingCreated.created).toBe(false);
+
+    const wrongCreatedType = parseWithFallback(
+      {
+        issue_id: "issue-1",
+        item_id: "inbox-9",
+        snoozed_until: "2026-06-16T08:00:00Z",
+        count: 1,
+        created: "true",
+      },
+      SnoozeInboxIssueSchema,
+      fallback,
+      ENDPOINT,
+    );
+    expect(wrongCreatedType).toBe(fallback);
+    expect(wrongCreatedType.created).toBe(false);
+  });
+});
+
+describe("UnsnoozeInboxItemSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/{id}/unsnooze" };
+  const fallback = { issue_id: "", count: 0, discarded: 0 };
+
+  it("parses valid item unsnooze counts and tolerates older servers that omit counts", () => {
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: 1, discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1", count: 1, discarded: 0 });
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1" },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1" });
+  });
+
+  it("falls back to zero counts when count or discarded is non-numeric or issue_id is missing", () => {
+    expect(
+      parseWithFallback(
+        { count: "0", discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: "0", discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
+  });
+});
+
+describe("UnsnoozeInboxIssueSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/issues/{issueId}/unsnooze" };
+  const fallback = { issue_id: "issue-1", count: 0, discarded: 0 };
+
+  it("parses valid counts and falls back to zero counts on malformed payloads", () => {
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: 0, discarded: 1 },
+        UnsnoozeInboxIssueSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1", count: 0, discarded: 1 });
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: "bad", discarded: 1 },
+        UnsnoozeInboxIssueSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
   });
 });
 

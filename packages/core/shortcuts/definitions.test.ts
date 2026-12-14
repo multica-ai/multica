@@ -299,8 +299,19 @@ describe("keyboard shortcut definitions", () => {
     );
   });
 
+  it("reserves Cmd/Ctrl+T and Cmd/Ctrl+Shift+T on both web and desktop (new/reopen tab)", () => {
+    for (const shift of [false, true]) {
+      const chord = createShortcutChord("T", { primary: true, shift });
+      expect(isReservedShortcut(chord, "macos", "web")).toBe(true);
+      expect(isReservedShortcut(chord, "windows", "web")).toBe(true);
+      expect(isReservedShortcut(chord, "macos", "desktop")).toBe(true);
+      expect(isReservedShortcut(chord, "windows", "desktop")).toBe(true);
+      expect(isReservedShortcut(chord, "linux", "desktop")).toBe(true);
+    }
+  });
+
   it("reserves browser-owned accelerators on web but frees the bare chords on desktop", () => {
-    for (const key of ["P", "L", "T", "N", "D", "U"]) {
+    for (const key of ["P", "L", "N", "D", "U"]) {
       const chord = createShortcutChord(key, { primary: true });
       expect(isReservedShortcut(chord, "macos", "web")).toBe(true);
       expect(isReservedShortcut(chord, "windows", "web")).toBe(true);

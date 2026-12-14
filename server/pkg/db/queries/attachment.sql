@@ -373,3 +373,8 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 SELECT COALESCE(SUM(size_bytes), 0)::bigint AS used_bytes
 FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id);
+
+-- name: ListAttachmentsByComment :many
+SELECT * FROM attachment
+WHERE comment_id = $1 AND workspace_id = $2
+ORDER BY created_at ASC;

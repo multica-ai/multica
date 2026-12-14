@@ -300,5 +300,20 @@
   "toggle": {
     "expand": "Déplier la section",
     "collapse": "Replier la section"
+  },
+  "inline_create_issue": {
+    "trigger": "Créer un ticket",
+    "dialog_label": "Créer un ticket",
+    "title_label": "Titre du ticket",
+    "title_placeholder": "Titre du ticket...",
+    "full_form": "Formulaire complet",
+    "cancel": "Annuler",
+    "submit": "Créer un ticket",
+    "submitting": "Création...",
+    "retry": "Réessayer",
+    "long_selection_hint": "Une sélection longue sera remplacée par une puce. Utilisez Formulaire complet pour conserver le texte dans la description.",
+    "created_from_doc": "Créé depuis le document {{doc}}.",
+    "create_failed": "Impossible de créer le ticket. Veuillez réessayer.",
+    "create_failed_with_reason": "Impossible de créer le ticket : {{reason}}"
   }
 }
