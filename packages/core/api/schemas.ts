@@ -251,15 +251,6 @@ export const PluginInvocationListSchema = z.object({
 }).loose();
 
 /**
- * Returned once, by the request that minted it. There is no read endpoint for
- * either value, so a client that discards this cannot recover it.
- */
-export const PluginTokenIssueSchema = z.object({
-  token: z.string().default(""),
-  signing_secret: z.string().default(""),
-}).loose();
-
-/**
  * Discovered tools for one `mcp`-transport hook.
  *
  * Defaults matter here in the usual direction: an unparseable response yields
@@ -731,6 +722,7 @@ const IssueWorkflowStepSchema = z.object({
   instructions: z.string().default(""),
   next_status_key: z.string().optional(),
   back_status_key: z.string().optional(),
+  route_by_instructions: z.boolean().optional(),
 }).loose();
 
 export const IssueWorkflowSchema = z.object({
@@ -1377,6 +1369,28 @@ export const EMPTY_REFRESH_SESSION_RESPONSE: RefreshSessionResponse = {
   expires_at: "",
   renewed: false,
   check_again_in_seconds: 0,
+};
+
+/**
+ * One-time code for `multica login --remote` (POST /api/cli-login-code). The
+ * signed-in browser shows it once and the user pastes it into the CLI, which
+ * redeems it together with the PKCE verifier only that CLI holds.
+ */
+export interface CliLoginCodeResponse {
+  code: string;
+  expires_in: number;
+}
+
+export const CliLoginCodeResponseSchema = z.object({
+  code: z.string().default(""),
+  expires_in: z.number().int().nonnegative().default(0),
+}).loose();
+
+// Fail closed: without a code there is nothing to show, and the caller reports
+// an error instead of rendering an empty code.
+export const EMPTY_CLI_LOGIN_CODE_RESPONSE: CliLoginCodeResponse = {
+  code: "",
+  expires_in: 0,
 };
 
 export const AppConfigSchema = z.object({
@@ -2380,19 +2394,6 @@ const RuntimeUsageByAgentSchema = z.object({
 
 export const RuntimeUsageByAgentListSchema = z.array(RuntimeUsageByAgentSchema);
 
-const RuntimeUsageByHourSchema = z.object({
-  hour: z.number().default(0),
-  model: z.string().default(""),
-  input_tokens: z.number().default(0),
-  output_tokens: z.number().default(0),
-  cache_read_tokens: z.number().default(0),
-  cache_write_tokens: z.number().default(0),
-  ...CostSplitShape,
-  task_count: z.number().default(0),
-}).loose();
-
-export const RuntimeUsageByHourListSchema = z.array(RuntimeUsageByHourSchema);
-
 // Runtime rate limits (`GET /api/runtimes/:id/rate-limits`). Unknown window
 // kinds and statuses from a newer server degrade to "other" / "" instead of
 // failing the whole response, and a malformed window is dropped on its own.
@@ -2557,7 +2558,6 @@ export const AgentTaskSchema = z.object({
   parent_task_id: z.string().optional(),
   attempt: z.number().optional(),
   trigger_comment_id: z.string().optional(),
-  comment_thread_id: z.string().optional().catch(undefined),
   // Coverage is additive display metadata. A mixed-version or partially
   // upgraded server must not make one malformed optional field erase the
   // entire execution log, so degrade that field to "absent" independently.
@@ -2916,6 +2916,11 @@ export const EMPTY_AGENT_BUILDER_SESSION: AgentBuilderSession = {
   runtime_id: "",
 };
 
+const generatedAvatarPath = z.string().regex(/^\/api\/agent-avatars\/v[1-9]\d*\/(?:0|[1-9]\d*)\.png$/);
+export const AgentAvatarSuggestionSchema = z.object({
+  avatar_url: generatedAvatarPath,
+});
+
 /**
  * The stored configuration of a creation conversation. Every field falls back
  * to empty on its own: a draft written by a newer build (or truncated in
@@ -2935,6 +2940,7 @@ export const StoredAgentDraftSchema = z.object({
     )
     .catch([]),
   avatar_url: z.string().nullable().catch(null),
+  default_avatar_url: generatedAvatarPath.optional().catch(undefined),
   model: z.string().catch(""),
   thinking_level: z.string().catch(""),
   service_tier: z.string().catch(""),
@@ -3595,6 +3601,7 @@ export const SnoozedInboxListSchema = z.array(
       snoozed_until: z.string(),
       snoozed_at: z.string(),
       updates: z.number().int().nonnegative(),
+      standalone: z.boolean().optional().catch(false),
     })
     .loose(),
 );
@@ -3629,6 +3636,43 @@ export const ArchivedInboxFacetsSchema = z.object({
 
 export const EMPTY_INBOX_ITEMS: InboxItem[] = [];
 export const EMPTY_SNOOZED_INBOX: SnoozedInboxIssue[] = [];
+
+// Snoozing an issue directly (`/api/inbox/issues/{issueId}/snooze` POST,
+// MUL-11141). `created` decides whether Undo discards the reminder or restores
+// it to the inbox; any missing or malformed field fails schema validation so
+// `parseWithFallback` falls back to `created: false` and never deletes by mistake.
+export const SnoozeInboxIssueSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    item_id: z.string().min(1),
+    snoozed_until: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    created: z.boolean(),
+  })
+  .loose();
+
+// Unsnoozing or discarding a snoozed notification (`/api/inbox/{id}/unsnooze`
+// POST, MUL-9333 / MUL-11141). Older servers returned only `{ issue_id }`, so
+// omitted counts remain optional while malformed counts (e.g. strings) fail
+// schema validation and fall back to zero counts so the UI never reports a
+// false success.
+export const UnsnoozeInboxItemSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    count: z.number().int().nonnegative().optional(),
+    discarded: z.number().int().nonnegative().optional(),
+  })
+  .loose();
+
+// Unsnoozing or discarding a snoozed issue (`/api/inbox/issues/{issueId}/unsnooze`
+// POST, MUL-11141).
+export const UnsnoozeInboxIssueSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    discarded: z.number().int().nonnegative(),
+  })
+  .loose();
 
 // Billing schemas (cloud-billing proxy surface)
 //
@@ -5310,6 +5354,14 @@ const AppActionClassSchema = z.enum(["read", "write", "send", "delete", "share"]
 const AppActionPolicySchema = z.enum(["allow", "confirm", "block"]).catch("confirm");
 const AppCatalogModeSchema = z.enum(["all", "curated", "custom"]).catch("curated");
 
+const AppConnectionMetadataSchema = z.object({
+  brand: z.string().optional().catch(undefined),
+  app_id: z.string().optional().catch(undefined),
+  account_name: z.string().optional().catch(undefined),
+  granted_domains: z.array(z.string()).optional().catch(undefined),
+  granted_scopes: z.array(z.string()).optional().catch(undefined),
+}).loose();
+
 const AppConnectionSchema = z.object({
   id: z.string(),
   toolkit_slug: z.string(),
@@ -5318,6 +5370,7 @@ const AppConnectionSchema = z.object({
   connected_at: z.string().default(""),
   last_used_at: appNullableString,
   actions_blocked: z.boolean().default(false).catch(false),
+  metadata: AppConnectionMetadataSchema.optional().catch(undefined),
 }).loose();
 
 const AgentAppSchema = z.object({
@@ -5363,6 +5416,7 @@ const AppCatalogEntrySchema = z.object({
   recommended_scope: AppAccountScopeSchema.optional(),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
+  provider: z.string().optional().catch(undefined),
 }).loose();
 
 export const AppCatalogResponseSchema = z.object({
@@ -5461,6 +5515,73 @@ export const IssueAppCallsResponseSchema = z.object({
 }).loose();
 
 export const AppConnectInitSchema = z.object({ redirect_url: z.string().min(1) }).loose();
+
+export const LarkDomainPresetSchema = z.object({
+  key: z.string().min(1),
+  recommended: z.boolean().catch(false),
+  scopes: z.array(z.string()).catch([]),
+}).loose();
+
+export const LarkDomainsResponseSchema = z.object({
+  domains: z.array(LarkDomainPresetSchema).catch([]),
+  existing_app: z.object({
+    brand: z.string().catch("feishu"),
+    app_id: z.string().min(1),
+    status: z.string().catch("active"),
+    account_name: z.string().optional().catch(undefined),
+    granted_domains: z.array(z.string()).optional().catch(undefined),
+  }).loose().nullable().optional().transform((v) => v ?? null),
+}).loose();
+
+export const EMPTY_LARK_DOMAINS_RESPONSE = {
+  domains: [],
+  existing_app: null,
+};
+
+export const LarkRegisterBeginResponseSchema = z.object({
+  session_token: z.string().min(1),
+  verification_url: z.string().min(1),
+  user_code: z.string().optional().catch(undefined),
+  expires_in: z.number().catch(300),
+  interval: z.number().catch(5),
+  brand: z.string().catch("feishu"),
+}).loose();
+
+export const LarkRegisterPollResponseSchema = z.object({
+  status: z.enum(["pending", "ready", "expired", "denied", "error"]),
+  brand: z.string().optional().catch(undefined),
+  app_id: z.string().optional().catch(undefined),
+  session_token: z.string().optional().catch(undefined),
+  interval: z.number().optional().catch(undefined),
+  message: z.string().optional().catch(undefined),
+}).loose();
+
+export const LarkManualAppResponseSchema = z.object({
+  status: z.string().min(1),
+  app_id: z.string().min(1),
+  brand: z.string().min(1),
+}).loose();
+
+export const LarkAuthBeginResponseSchema = z.object({
+  session_token: z.string().min(1),
+  verification_url: z.string().min(1),
+  user_code: z.string().optional().catch(undefined),
+  expires_in: z.number().catch(300),
+  interval: z.number().catch(5),
+  brand: z.string().catch("feishu"),
+  app_id: z.string().min(1),
+}).loose();
+
+export const LarkAuthPollResponseSchema = z.object({
+  status: z.enum(["pending", "connected", "expired", "denied", "error"]),
+  brand: z.string().optional().catch(undefined),
+  app_id: z.string().optional().catch(undefined),
+  account_name: z.string().optional().catch(undefined),
+  granted_scopes: z.array(z.string()).optional().catch(undefined),
+  granted_domains: z.array(z.string()).optional().catch(undefined),
+  interval: z.number().optional().catch(undefined),
+  message: z.string().optional().catch(undefined),
+}).loose();
 
 export const EMPTY_APPS_OVERVIEW: AppsOverview = {
   catalog_mode: "curated",

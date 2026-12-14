@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 連線 GitHub 後，Multica 根據任務編號自動關聯 pull request。任務詳情中可直接檢視 PR 狀態、改動規模、CI 結果和合並衝突。
 
-在**沿用執行節點本機身分**（相容）模式下，GitHub 整合僅讀取安裝時授權的倉庫；啟用**託管 Bot 身分**後，GitHub App 還會簽發單倉短效憑證，用於以 Multica Bot 身分推送分支與建立 pull request。
+在**沿用執行節點本機身分**（相容）模式下，GitHub 整合僅讀取安裝時授權的倉庫；啟用**託管 Bot 身分**後，GitHub App 還會簽發倉庫級短效憑證，用於以 Multica Bot 身分推送分支、建立 pull request，並在安裝授予 **Issues: Read and write** 時評論或關閉 GitHub issue。
 
 自部署的 Multica 還可以並行連線自託管的 Forgejo、Gitea 或 GitLab 例項，獲得同樣的 PR 自動關聯、合併後改狀態和 CI 展示，入口在 **設定 → 程式碼**，詳見[自託管 Git 程式碼託管](/vcs-integration)。Multica Cloud 不提供該入口。
 
@@ -158,17 +158,19 @@ Repository permissions：
 | 權限 | 級別 |
 |---|---|
 | Metadata | Read-only |
-| Pull requests | Read-only |
-| Checks | Read-only；用於顯示 CI 狀態 |
-| Commit statuses | Read-only；用於彙總 legacy status 形式的 CI |
-| Actions | 可選，Read-only；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態 |
+| Contents | Read and write（**託管 Bot 身分**必需；僅使用唯讀 PR 關聯和 CI 快照時不需要） |
+| Pull requests | Read and write（**託管 Bot 身分**必需；僅使用 PR 關聯和 CI 快照時 Read-only 即可） |
+| Issues | 選用。授予 Read and write 後，使用**託管 Bot 身分**的 AI 代理可以在 GitHub issue 留言或將其關閉。只有安裝授予了該權限，AI 代理權杖才會包含它。 |
+| Checks | Read-only；用於顯示 CI 狀態。也會傳給**託管 Bot 身分**的 AI 代理權杖，讓 AI 代理讀取 check run |
+| Commit statuses | Read-only；用於彙總 legacy status 形式的 CI。也會傳給**託管 Bot 身分**的 AI 代理權杖 |
+| Actions | 可選，Read-only 或 Read and write；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌；授予 Read and write 後，AI 代理還能重新執行或取消工作流執行 |
 
 訂閱以下事件：
 
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用於觸發 CI 與可合併性重新整理。
 
-PR 快照透過 Pull requests、Checks 和 Commit statuses 的 REST API 獲取，不需要 Contents 權限。授予可選的 Actions 權限後，還會讀取該提交的工作流執行記錄；未授予時，即使同一工作流的新執行已通過，被取消的舊執行仍按失敗計算。由 webhook、CI 事件和定期掃描觸發的更新只讀取關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR，因此其他 PR 較多的安裝，其 API 速率限制消耗也會相應減少。
+僅取得 PR 快照時透過 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 權限；啟用**託管 Bot 身分**則需要 Contents 與 Pull requests 的寫入權限（Issues 寫入權限可選）。授予可選的 Actions 權限後，還會讀取該提交的工作流執行記錄；未授予時，即使同一工作流的新執行已通過，被取消的舊執行仍按失敗計算。由 webhook、CI 事件和定期掃描觸發的更新只讀取關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR，因此其他 PR 較多的安裝，其 API 速率限制消耗也會相應減少。
 
 <Callout type="warning">
 這裡需要的是 **Webhook secret**，不是 OAuth Client secret。兩邊填寫的 Webhook secret 不一致時，GitHub delivery 會返回 `401 invalid signature`。

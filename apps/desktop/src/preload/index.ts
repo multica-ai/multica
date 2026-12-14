@@ -4,6 +4,7 @@ import type { RuntimeConfigResult } from "../shared/runtime-config";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
   UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
@@ -50,6 +51,7 @@ import type {
   StorageCleanRequest,
   StorageCleanResult,
   StorageFetchResult,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import {
   VOICE_HISTORY_AUDIO_CHANNEL,
@@ -592,12 +594,20 @@ const daemonAPI = {
     ipcRenderer.invoke("daemon:get-storage", opts),
   cleanStorage: (req: StorageCleanRequest): Promise<StorageCleanResult> =>
     ipcRenderer.invoke("daemon:clean-storage", req),
-  revealStoragePath: (targetPath: string): Promise<{ ok: boolean; error?: string }> =>
+  revealStoragePath: (targetPath: string): Promise<StorageRevealResult> =>
     ipcRenderer.invoke("daemon:reveal-storage-path", targetPath),
 };
 
 const updaterAPI = {
   getDownloadState: (): Promise<UpdaterDownloadState> => ipcRenderer.invoke("updater:get-download-state"),
+  getPromptState: (): Promise<UpdatePromptState> => ipcRenderer.invoke("updater:get-prompt-state"),
+  onPromptState: (callback: (state: UpdatePromptState) => void) => {
+    const handler = (_: unknown, state: UpdatePromptState) => callback(state);
+    ipcRenderer.on("updater:prompt-state", handler);
+    return () => ipcRenderer.removeListener("updater:prompt-state", handler);
+  },
+  dismissPrompt: (version: string): Promise<void> =>
+    ipcRenderer.invoke("updater:dismiss-prompt", version),
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => {
     const handler = (_: unknown, state: UpdaterDownloadState) => callback(state);
     ipcRenderer.on("updater:download-state", handler);

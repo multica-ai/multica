@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { useMemo } from "react";
 import {
   createMemoryRouter,
   RouterProvider,
@@ -19,13 +19,12 @@ import { DragStrip, WindowTitleBarProvider } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
 import type { IssueWindowContext } from "../../../shared/issue-window";
 import { DesktopAuthRecoveryPage } from "../pages/auth-recovery";
+// Static, as in routes.tsx: a lazy page would suspend on every window open and
+// hold the issue back for React's 300ms Suspense reveal throttle.
+import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { DocumentTitleSync } from "./document-title-sync";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
-
-const IssueDetailPage = lazy(() =>
-  import("../pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })),
-);
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -91,9 +90,7 @@ function IssueWindowRoute() {
         <WorkspacePresencePrefetch />
         <VoiceWorkspaceWords />
         <IssueWindowFrame pageOwnsTitleBar>
-          <Suspense fallback={null}>
-            <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
-          </Suspense>
+          <IssueDetailPage onDelete={() => window.desktopAPI.closeWindow()} />
         </IssueWindowFrame>
         <ModalRegistry />
       </IssueWindowNavigationProvider>

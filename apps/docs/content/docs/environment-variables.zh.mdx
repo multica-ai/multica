@@ -47,7 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 应用默认 | 日志级别 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到终止信号后，开始优雅退出前等待多久 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 运行时离线后可重新连接且不终止在途运行的宽限时间；低于 `150s` 时按 `150s` 处理 |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 为每个工作区维护本地搜索索引；设为 `off` 可切回由服务端搜索 |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 为每个工作区维护本地搜索索引。评论总量超过 16 MiB 的任务只索引任务本身，本地搜索搜不到这些评论里的内容。设为 `off` 可切回由服务端搜索 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在数据统计页开启 365 天时间范围；如果整年统计查询对数据库压力过大可设为 `off` |
 
 在 Kubernetes 中设置 shutdown hold 时，`terminationGracePeriodSeconds` 要大于 hold 与实际退出所需时间之和。
@@ -229,6 +229,7 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | GitHub | `GITHUB_APP_ID` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
 | 飞书 | `MULTICA_LARK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
+| 飞书 | `MULTICA_LARK_WS_PROXY_URL` | 可选，仅用于 Bot WebSocket 握手的固定 HTTP CONNECT 代理地址。不设置时握手使用标准的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 变量；其他飞书 HTTP 请求始终使用这些标准变量 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 编码的 32 字节 token 加密密钥 |
 | 钉钉 | `MULTICA_DINGTALK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
 | 企业微信 | `MULTICA_WECOM_SECRET_KEY` | base64 编码的 32 字节智能机器人密钥加密密钥 |

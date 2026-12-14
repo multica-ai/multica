@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Once GitHub is connected, Multica automatically links pull requests based on issue identifiers. Issue detail shows PR state, change size, CI results, and merge conflicts in place.
 
-In **Runtime host Git identity** (compatibility) mode, the GitHub integration only reads the repositories authorized at install time. When **Managed Bot identity** is enabled, the GitHub App also issues short-lived single-repository tokens to push branches and open pull requests as the Multica bot.
+In **Runtime host Git identity** (compatibility) mode, the GitHub integration only reads the repositories authorized at install time. When **Managed Bot identity** is enabled, the GitHub App also issues short-lived repository-scoped tokens to push branches, open pull requests, and — when the installation grants **Issues: Read and write** — comment on or close GitHub issues as the Multica bot.
 
 Self-hosted Multica can also connect self-hosted Forgejo, Gitea, or GitLab instances in parallel, with the same PR auto-linking, merge-driven status changes, and CI display. The entry point is **Settings → Code**; see [Self-hosted Git hosting](/vcs-integration). Multica Cloud does not offer this entry point.
 
@@ -158,17 +158,19 @@ Repository permissions:
 | Permission | Level |
 |---|---|
 | Metadata | Read-only |
-| Pull requests | Read-only |
-| Checks | Read-only; used to show CI status |
-| Commit statuses | Read-only; used to aggregate legacy-status CI |
-| Actions | Optional, read-only; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit |
+| Contents | Read and write (required for **Managed Bot identity**; not required for read-only PR linking and CI snapshots) |
+| Pull requests | Read and write (required for **Managed Bot identity**; Read-only suffices for PR linking and CI snapshots) |
+| Issues | Optional. Read and write lets agents using **Managed Bot identity** comment on and close GitHub issues. Agent tokens include it only when the installation grants it. |
+| Checks | Read-only; used to show CI status. Also passed on to **Managed Bot identity** agent tokens so agents can read check runs |
+| Commit statuses | Read-only; used to aggregate legacy-status CI. Also passed on to **Managed Bot identity** agent tokens |
+| Actions | Optional, read-only or read and write; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit. Also lets **Managed Bot identity** agents read workflow runs and their logs; with Read and write, they can also re-run and cancel workflow runs |
 
 Subscribe to these events:
 
 - **Pull request**;
 - **Check suite**, **Check run**, and **Status**, which trigger CI and mergeability refreshes.
 
-PR snapshots use the Pull requests, Checks, and Commit statuses REST APIs. Contents access is not required. With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes. Refreshes triggered by webhooks, CI events, and the periodic sweep read only PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks, so an installation with many other PRs spends correspondingly less of its API rate limit.
+PR snapshots alone use the Pull requests, Checks, and Commit statuses REST APIs and do not require Contents access; **Managed Bot identity** requires Contents and Pull requests write (with Issues write optional). With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes. Refreshes triggered by webhooks, CI events, and the periodic sweep read only PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks, so an installation with many other PRs spends correspondingly less of its API rate limit.
 
 <Callout type="warning">
 This is the **Webhook secret**, not the OAuth Client secret. If the two sides have different webhook secrets, GitHub deliveries return `401 invalid signature`.

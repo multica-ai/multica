@@ -57,6 +57,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"chat_session":                       workspaceDelete,
 	"chat_submission_receipt":            workspaceDelete,
 	"chat_wakeup":                        workspaceDelete,
+	"cli_login_code":                     workspaceDeleteKeep, // Account-scoped one-time login codes; account deletion removes them.
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
@@ -185,6 +186,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"weixin_account_state":               workspaceDelete,
 	"workspace_composio_connection":      workspaceDelete,
 	"remote_app_connection":              workspaceDelete, // team rows (owner_id = workspace) and personal rows made in the workspace
+	"lark_app_connection":                workspaceDelete, // team rows (owner_id = workspace) and personal rows made in the workspace
 	"remote_app_oauth_client":            workspaceDeleteKeep,
 	"agent_app":                          workspaceDelete,
 	"app_action_rule":                    workspaceDelete,

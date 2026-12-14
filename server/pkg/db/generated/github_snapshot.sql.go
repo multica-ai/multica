@@ -232,6 +232,9 @@ type ListConflictWatchedGitHubPRNumbersInRepoParams struct {
 // Open/draft PRs in one repository that an enabled "wake on merge conflict"
 // rule watches. A merge into the repository can make them conflicting without
 // an event of their own, so the merge webhook re-fetches them.
+// The issue_wakeup predicate must stay identical to the partial index
+// idx_issue_wakeup_pr_conflicts_issue (migration 820), otherwise every merge
+// walks all enabled wakeup rules.
 func (q *Queries) ListConflictWatchedGitHubPRNumbersInRepo(ctx context.Context, arg ListConflictWatchedGitHubPRNumbersInRepoParams) ([]int32, error) {
 	rows, err := q.db.Query(ctx, listConflictWatchedGitHubPRNumbersInRepo,
 		arg.InstallationID,
@@ -529,6 +532,8 @@ type ListStaleConflictWatchedGitHubPRsRow struct {
 // comes from the enabled rules, whose count is capped. Like the undecided
 // sweep, an address cursor rotates the bounded batch, so addresses whose
 // fetches keep failing (their snapshot never gets newer) cannot pin it.
+// The issue_wakeup predicate must stay identical to the partial index
+// idx_issue_wakeup_pr_conflicts_issue (migration 820).
 func (q *Queries) ListStaleConflictWatchedGitHubPRs(ctx context.Context, arg ListStaleConflictWatchedGitHubPRsParams) ([]ListStaleConflictWatchedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleConflictWatchedGitHubPRs,
 		arg.AfterInstallationID,

@@ -13,8 +13,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useModalStore } from "@multica/core/modals";
-import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
@@ -118,6 +116,7 @@ import {
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
 import { inboxListLoad, useFilteredInboxRows } from "./use-filtered-inbox-rows";
@@ -1304,19 +1303,11 @@ export function InboxPage() {
             size="sm"
             variant={detailItem.type === "quick_create_failed" ? "outline" : undefined}
             onClick={() => {
-              // Seed the legacy advanced form with the original prompt so the
-              // user can recover their input in the full editor instead of
-              // retyping. The agent picker hint becomes the assignee
-              // candidate (still editable).
-              const prompt = detailItem.details?.original_prompt ?? "";
-              const agentId = detailItem.details?.agent_id;
-              useIssueDraftStore.getState().setManual({
-                description: prompt,
-                ...(agentId
-                  ? { assigneeType: "agent" as const, assigneeId: agentId }
-                  : {}),
-              });
-              useModalStore.getState().open("create-issue");
+              // Open the full form in an isolated draft seeded with the
+              // original request (prompt, agent or squad, project, parent,
+              // priority, due date, attachments) so recovery neither loses
+              // those fields nor overwrites an unsent draft (#12639).
+              void openQuickCreateFullForm(detailItem);
             }}
           >
             {t(($) => $.detail.edit_advanced)}

@@ -47,7 +47,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `LOG_LEVEL` | valeur par défaut de l'application | Niveau de journalisation |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Délai d'attente, après un signal d'arrêt, avant le début de l'arrêt propre |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Durée pendant laquelle un runtime hors ligne peut se reconnecter avant que ses exécutions en cours n'échouent ; les valeurs inférieures à `150s` sont relevées à ce plancher |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Le Web et le Desktop maintiennent un index de recherche local par espace de travail ; définissez `off` pour renvoyer les recherches vers le serveur |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Le Web et le Desktop maintiennent un index de recherche local par espace de travail. Une tâche dont les commentaires dépassent 16 Mio au total est indexée sans eux : la recherche locale ne trouve pas le texte de ces commentaires. Définissez `off` pour renvoyer les recherches vers le serveur |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Active la plage de 365 jours sur la page Statistiques ; définissez `off` si les requêtes annuelles sont trop lentes pour votre base de données |
 
 Lorsque vous définissez un délai de maintien avant arrêt sur Kubernetes, `terminationGracePeriodSeconds` doit dépasser ce délai plus le temps nécessaire à l'arrêt proprement dit.
@@ -229,6 +229,7 @@ Exécutez une seule instance de collab : chaque document ouvert vit dans la mém
 | GitHub | `GITHUB_APP_ID` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | Facultatif. URL d'un proxy HTTP CONNECT fixe, utilisée uniquement pour la poignée de main WebSocket du bot. Si elle n'est pas définie, la poignée de main suit les variables standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que les autres requêtes HTTP Lark utilisent toujours |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Clé de chiffrement des jetons de 32 octets, encodée en Base64 |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Clé de chiffrement du secret smart-bot de 32 octets, encodée en Base64 |

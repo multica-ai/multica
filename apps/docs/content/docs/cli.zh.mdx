@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-如果只需要重新登录，不想覆盖其他配置，运行 `multica login`。没有浏览器的环境可以先在 Web 设置中创建个人访问令牌，再输入：
+如果只需要重新登录，不想覆盖其他配置，运行 `multica login`。
+
+在没有浏览器的机器上（例如 SSH 会话、容器或云主机），加上 `--remote`（`multica setup` 同样支持）：
+
+```bash
+multica login --remote
+```
+
+CLI 会打印一个 URL。在任意设备的浏览器中打开它，登录并授权，页面会显示一个一次性登录码。把登录码粘贴回终端即可完成登录。登录码只能使用一次，5 分钟后失效，并且只能完成打印该 URL 的那个 CLI 的登录。
+
+也可以先在 Web 设置中创建个人访问令牌，再输入：
 
 ```bash
 multica login --token
@@ -147,6 +157,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 评论正文中单独的 `@名称` 是纯文本。CLI 会在 stderr 输出警告，但不会解析名称、修改评论或让命令失败。要提及智能体、成员或小队，请使用包含目标类型和 ID 的规范链接，例如 `[@名称](mention://agent/<id>)`。代码、链接、电子邮件地址以及包名或路径不在此诊断范围内。
 
+如果这次运行由另一个智能体委派，在当前任务下执行 `issue comment add` 时可能收到 `no_agent_route: true`。CLI 也会在 stderr 提示，提及和小队规则都没有触发智能体。只有需要交接时，才要检查提及链接和已有的唤醒规则。用户直接发起的请求和智能体为自己设置的唤醒都不会触发这条提示。旧版服务器会省略此字段。
+
 如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容和附件生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
 
 同一项目、同一父任务下已有标题相同（不区分大小写，忽略多余空格）且未关闭的任务时，`issue create` 会拒绝创建并给出那个任务。确实要再建一个，加 `--allow-duplicate`；要把一个任务标为另一个的重复，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
@@ -188,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### 时间线
 
-`issue get` 给出任务现在的状态；`issue timeline` 按时间顺序列出状态、优先级、负责人、标题、日期的改动和运行结果，并混排评论，用来回答"什么时候进入 in_review""卡在当前状态多久了"：
+`issue get` 给出任务现在的状态；`issue timeline` 按时间顺序列出状态、优先级、负责人、标题、日期与关联关系的改动、唤醒事件和人工运行干预，并混排评论，用来回答"什么时候进入 in_review""卡在当前状态多久了"（查看运行历史与结果请使用 `issue runs`）：
 
 ```bash
 multica issue timeline MUL-123 --action status_changed
@@ -364,6 +376,8 @@ multica autopilot create --title "每周销售周报" --agent "运营助手" \
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Shanghai
 ```
 
+`project create --workflow <id|name|default>` 在创建时选择工作流，支持 ID 前缀或完整名称。省略此选项或传入 `default` 时使用工作区默认工作流。引用无效或有歧义时，不会创建项目。
+
 - `--lead` 接受成员或智能体的名称。`--default-branch-hint` 只告诉智能体仓库的默认分支，不会切换分支。
 - 工作区的 `--context` 会提供给工作区里的每个智能体。`--slug` 创建后不能修改；`--issue-prefix` 会转成大写，修改它会给所有现有任务重新编号，外部引用里的旧编号随之失效。
 - `--issue-title-template` 只替换 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 会被拒绝。定时触发器的 `--timezone` 默认 UTC。
@@ -519,7 +533,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `usage <issue-id>` | 查看聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原智能体和触发上下文，重跑指定运行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消进行中或排队中的运行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单） |
+| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单） |
 | | `list` | 列出和筛选项目 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次读取项目详情、进度、资源、运行中智能体和近期活动 | `--output`（默认 `json`，可选 `table`） |
 | | `progress <id>` | 查看项目进度、每周趋势、完成预测与分组分布 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -530,7 +544,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `member list/add/remove` | 查看、添加或移除私有项目的成员。只有名单里的 `owner`/`admin` 和项目的访问管理者能添加或移除；智能体不能修改访问权限 | `add <project-id> <member>...`、`remove <project-id> <member>`；成员可以是名称、邮箱或用户 ID |
 | | `workflow get/set <project-id>` | 查看项目当前生效的工作流，或切换工作流 | `set <project-id> <workflow\|default>`：`--map old=new`（可重复），`--dry-run` 打印状态迁移计划；切换不会重新分配任务，也不会启动运行。仅管理员和项目负责人可操作 |
 | `workflow` | `list/get/create/update/delete` | 管理工作流；`get` 等命令接受 ID、ID 前缀、完整名称或 `default`。工作流声明的状态属于工作区状态目录，用 `issue-status` 修改 | `create` / `update`：`--name`、`--description`、`--steps-file`（步骤的 JSON 数组，整体替换）；`update`：`--map old=new`（可重复）、`--dry-run`。编辑和删除仅限工作流所有者和工作区管理员；仍被项目使用的工作流不能删除 |
-| | `handoff set <workflow> <status-key>` | 设置单个步骤的处理人、说明和下一步/退回状态，未指定的字段保持不变 | `--handler`（`none`、`project_lead`、`creator`，或成员/智能体/小队的名称或 UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | 设置单个步骤的处理人、说明和下一步/退回状态，未指定的字段保持不变 | `--handler`（`none`、`project_lead`、`creator`，或成员/智能体/小队的名称或 UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（由智能体按说明选择下一个状态，并清空 next/back）、`--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | 管理工作区状态目录，即所有工作流共用的状态。修改任务当前状态请用 `issue status` | `create`：`--name`、`--category`、`--color`、`--key`、`--icon`；`update`：`--name`、`--description`、`--color`、`--icon`（空值恢复为分类默认图标）、`--position`；`list`：`--include-archived`。变更需要工作区所有者或管理员权限 |
 | `label` | `list/get/create/update/delete` | 管理工作区标签 | `list`：`--resource-type`（`issue` 或 `skill`）、`--full-id`；`create`：`--name`、`--color`、`--resource-type`（`issue` 或 `skill`）、`--description` |
 | `property` | `list/get/create/update/archive/unarchive` | 管理工作区自定义属性 | `create`：`--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（可重复，仅 select 类型）；`list`：`--include-archived`；类型创建后不可修改 |
@@ -574,8 +588,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `unread <id>...` | 将通知标为未读 | |
 | | `archive [<id>...]` | 归档通知（作用于所在任务的全部通知）；或批量归档 | `--all`、`--read`、`--completed`（均需 `--yes`） |
 | | `unarchive <id>...` | 恢复已归档的通知 | |
-| | `snooze <id>...` | 让通知所在任务暂时离开收件箱，直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`） |
-| | `unsnooze <id>...` | 让稍后提醒的任务立即回到收件箱 | |
+| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `unsnooze [<id>...]` | 让延后的任务立即回到收件箱，或加 `--discard` 取消纯延后提醒 | `--issue`、`--discard` |
 
 ### Runtime
 
@@ -599,8 +613,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 查看认证状态；`logout` 只删除本地保存的令牌，不吊销服务端令牌 | |
 | `user` | `profile get/update` | 查看或更新当前用户资料 | |
-| `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入） |
-| `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
+| `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入）；`--remote`（在另一台设备的浏览器中授权，粘贴登录码完成登录） |
+| `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下载或上传附件 | `download`：`--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |

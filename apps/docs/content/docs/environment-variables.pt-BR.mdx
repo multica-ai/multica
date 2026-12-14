@@ -47,7 +47,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho; defina como `off` para os clientes buscarem pelo servidor |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho. Uma tarefa cujos comentários somam mais de 16 MiB é indexada sem eles, então a busca local não encontra o texto desses comentários. Defina como `off` para os clientes buscarem pelo servidor |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
 
 Ao configurar uma espera de desligamento no Kubernetes, `terminationGracePeriodSeconds` deve exceder o tempo de espera somado ao tempo que o desligamento real precisa.
@@ -229,6 +229,7 @@ Execute exatamente uma instância do collab: cada documento aberto vive na memó
 | GitHub | `GITHUB_APP_ID` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | Opcional. URL de um proxy HTTP CONNECT fixo usada apenas no handshake WebSocket do bot. Se não for definida, o handshake segue as variáveis padrão `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que as demais requisições HTTP do Lark sempre usam |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Chave de criptografia de tokens de 32 bytes codificada em Base64 |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Chave de criptografia de segredo de smart-bot de 32 bytes codificada em Base64 |

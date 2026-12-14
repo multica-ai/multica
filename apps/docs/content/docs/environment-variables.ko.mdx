@@ -47,7 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 앱 기본값 | 로그 수준 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 종료 신호를 받은 뒤 graceful shutdown을 시작하기 전 대기 시간 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 오프라인 런타임이 진행 중인 실행을 실패시키지 않고 재연결할 수 있는 유예 시간. `150s` 미만은 `150s`로 조정됨 |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Web과 Desktop이 워크스페이스별 로컬 검색 인덱스를 유지합니다. `off`로 설정하면 클라이언트가 다시 서버를 통해 검색합니다 |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web과 Desktop이 워크스페이스별 로컬 검색 인덱스를 유지합니다. 댓글 합계가 16 MiB를 넘는 태스크는 댓글 없이 인덱싱되므로, 로컬 검색으로는 해당 댓글의 내용을 찾을 수 없습니다. `off`로 설정하면 클라이언트가 다시 서버를 통해 검색합니다 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 분석 페이지에서 365일 범위를 활성화합니다. 1년 단위 대시보드 쿼리가 데이터베이스에 너무 느리면 `off`로 설정하세요 |
 
 Kubernetes에서 shutdown hold를 설정하면 `terminationGracePeriodSeconds`가 hold와 실제 종료에 필요한 시간의 합보다 커야 합니다.
@@ -229,6 +229,7 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 | GitHub | `GITHUB_APP_ID` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
 | Feishu | `MULTICA_LARK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
+| Feishu | `MULTICA_LARK_WS_PROXY_URL` | 선택 사항. Bot의 WebSocket 핸드셰이크에만 사용하는 고정 HTTP CONNECT 프록시 URL입니다. 설정하지 않으면 핸드셰이크는 표준 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 변수를 따르며, 그 밖의 Feishu HTTP 요청은 항상 이 표준 변수를 사용합니다 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64로 인코딩한 32바이트 token 암호화 키 |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | base64로 인코딩한 32바이트 스마트 봇 시크릿 암호화 키 |

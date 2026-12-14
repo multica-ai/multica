@@ -253,6 +253,13 @@ export function formatActivity(
       const note = squadHandoffNote(details);
       return note ? `${text} · ${note}` : text;
     }
+    case "wakeup_checkin": {
+      const n = entry.coalesced_count ?? 1;
+      const note = details.note ?? "";
+      return n > 1
+        ? t("issues:activity.wakeup_checkin_coalesced", { count: n, note })
+        : t("issues:activity.wakeup_checkin", { note });
+    }
     default:
       return entry.action ?? "";
   }

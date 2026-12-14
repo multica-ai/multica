@@ -294,8 +294,8 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 make dev
 ```
 
-`make dev` 会自己认出你在主 checkout 还是 worktree 里，然后创建 env 文件、装依赖、初始化数据库、
-跑迁移，最后把所有服务拉起来。
+`make dev` 会识别主 checkout 和 worktree，按需创建环境文件、安装依赖，准备数据库并运行迁移，
+然后启动 API 和 Web 应用。要在文档中实时协作编辑，请用 [`make up`](CONTRIBUTING.md#environments) 启动开发环境，它还会启动协作服务。
 
 完整的开发流程、worktree 支持、测试和问题排查见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 iOS 客户端在 [`apps/mobile/`](apps/mobile/)，怎么编译装到自己的设备上见它的

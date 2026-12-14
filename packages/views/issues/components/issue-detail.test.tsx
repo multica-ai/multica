@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, InboxItem, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { onIssueCreated, onIssueUpdated } from "@multica/core/issues/ws-updaters";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
@@ -775,13 +776,14 @@ function createTestQueryClient() {
 
 function renderIssueDetail(issueId = "issue-1") {
   const queryClient = createTestQueryClient();
-  return render(
+  const result = render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
         <IssueDetail issueId={issueId} />
       </QueryClientProvider>
     </I18nProvider>,
   );
+  return { ...result, queryClient };
 }
 
 /**
@@ -1003,9 +1005,16 @@ describe("IssueDetail (shared)", () => {
       ...root, id: "image-reply", parent_id: root.id, content: "Deep image explanation", attachments: [image],
     }]);
     mockApiObj.listTasksByIssue.mockResolvedValue([]);
+    // A role query over the whole issue page recomputes jsdom styles and
+    // accessible names for every button after each render (~100ms a query
+    // locally), so find the rail button by its label and scope the dialog's.
+    const showInComments = async () => {
+      fireEvent.click(await screen.findByLabelText("View 1 deliverable"));
+      const overview = await screen.findByRole("dialog", { name: /deliverables$/ });
+      fireEvent.click(within(overview).getByRole("button", { name: "Show in comments" }));
+    };
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "View 1 deliverable" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
+    await showInComments();
     await waitFor(() => expect(hasHighlightedCommentBackground(
       document.getElementById("comment-image-reply"),
     )).toBe(true));
@@ -1014,10 +1023,11 @@ describe("IssueDetail (shared)", () => {
     expect(document.querySelectorAll('[id^="comment-history-"]').length).toBeLessThanOrEqual(8);
     expect(mockApiObj.listComments).not.toHaveBeenCalled();
     const jumps = scrollIntoViewIndexSpy.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "View 1 deliverable" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
+    await showInComments();
     await waitFor(() => expect(scrollIntoViewIndexSpy.mock.calls.length).toBeGreaterThan(jumps));
-  });
+    // Mounting the full page over a 121-entry timeline ran up to 4s on loaded
+    // CI shards, against the default 5s budget; nothing here times that work.
+  }, 15_000);
 
   it("finds text in comments the timeline has not mounted, without mounting the history (MUL-9538)", async () => {
     mockVirtualWindow.enabled = true;
@@ -1974,6 +1984,42 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(within(run as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
     expect(within(run as HTMLElement).getByRole("button", { name: "Open full log" })).toBe(logButton);
     fireEvent.click(within(run as HTMLElement).getByRole("button", { name: "Open full log" }));
+    await screen.findByRole("dialog");
+    expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
+  });
+
+  it("opens a run's log from its earlier comment without making that comment the run's jump target", async () => {
+    const taskId = "5b3f9e2d-8a0c-4f3b-8d2e-23456789abcd";
+    const task: AgentTask = {
+      id: taskId, agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+      status: "completed", priority: 0, created_at: "2026-01-16T00:00:00Z",
+      started_at: "2026-01-16T00:00:00Z", dispatched_at: "2026-01-16T00:00:00Z", completed_at: "2026-01-16T00:03:00Z",
+      result: null, error: null, trigger_comment_id: "comment-1", delivered_comment_ids: ["comment-1"],
+    };
+    const root = mockTimeline[0]!;
+    const early: TimelineEntry = { ...mockTimeline[1]!, id: "run-early", parent_id: root.id, source_task_id: taskId,
+      content: "Found the cause.", created_at: "2026-01-16T00:01:00Z" };
+    const late: TimelineEntry = { ...mockTimeline[1]!, id: "run-late", parent_id: root.id, source_task_id: taskId,
+      content: "Fix is ready.", created_at: "2026-01-16T00:02:00Z" };
+    mockApiObj.listTimeline.mockResolvedValue([root, early, late]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+    mockApiObj.listTaskMessages.mockResolvedValue([]);
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={createTestQueryClient()}>
+          <IssueDetail issueId="issue-1" defaultSidebarOpen={false} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await screen.findByText(late.content!);
+    const earlyRow = container.querySelector("#comment-run-early") as HTMLElement;
+    const lateRow = container.querySelector("#comment-run-late") as HTMLElement;
+    await waitFor(() => expect(within(lateRow).getByRole("button", { name: "Open full log" })).toBeInTheDocument());
+    const earlyLog = within(earlyRow).getByRole("button", { name: "Open full log" });
+    expect(container.querySelectorAll(`[data-run-id="${taskId}"]`)).toHaveLength(1);
+    expect(lateRow.querySelector(`[data-run-id="${taskId}"]`)).not.toBeNull();
+    expect(mockApiObj.listTaskMessages).not.toHaveBeenCalledWith(taskId);
+    fireEvent.click(earlyLog);
     await screen.findByRole("dialog");
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
@@ -3677,6 +3723,69 @@ describe("IssueDetail (shared)", () => {
       });
     });
 
+    describe("desktop Inbox landing", () => {
+      beforeEach(() => {
+        vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      function renderCachedLanding(description: string, children: Issue[] = []) {
+        const queryClient = createTestQueryClient();
+        const issue = { ...mockIssue, description };
+        mockApiObj.getIssue.mockResolvedValue(issue);
+        mockApiObj.listChildIssues.mockResolvedValue({ issues: children });
+        queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), issue);
+        queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
+        queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
+        queryClient.setQueryData(issueKeys.children("ws-1", "issue-1"), children);
+        return render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+      }
+
+      it.each(["", "Add JWT auth to the backend"])(
+        "keeps the editor, composer and sidebar mounted through the jump (description: %j)",
+        async (description) => {
+          const { container } = renderCachedLanding(description);
+          const editor = screen.getByTestId("rich-text-editor");
+          const composer = screen.getByTestId("comment-composer-shell");
+          const properties = container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!;
+          expect(editor).toHaveValue(description);
+          expect(properties).toBeInTheDocument();
+          expect(within(properties).getByText("Priority")).toBeInTheDocument();
+          expect(within(properties).getByText("Due date")).toBeInTheDocument();
+
+          await waitFor(() => expect(
+            hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+          ).toBe(true));
+          await waitFor(() => expect(contentEditorMounts.count).toBe(1));
+          expect(screen.getByTestId("rich-text-editor")).toBe(editor);
+          expect(screen.getByTestId("comment-composer-shell")).toBe(composer);
+          expect(properties).toBeInTheDocument();
+        },
+      );
+
+      it("renders visible sub-issues before the first paint when the timeline fits", () => {
+        const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+        const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 36));
+        try {
+          const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", title: "Visible child" };
+          const { container } = renderCachedLanding("", [child]);
+          const section = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
+          expect(within(section).getByText("Visible child")).toBeInTheDocument();
+        } finally {
+          height.mockRestore();
+          bounds.mockRestore();
+        }
+      });
+    });
+
     it("holds the composer back until a landing on cached data puts its target on screen (MUL-9538)", async () => {
       const queryClient = createTestQueryClient();
       queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
@@ -4616,6 +4725,46 @@ describe("IssueDetail (shared)", () => {
       expect(screen.queryByRole("menu")).toBeNull();
     });
 
+    // Another client adds the first sub-issue. Most refetches wait for the
+    // coalesced window (#12686), but the loaded empty list must not keep
+    // answering "no sub-issues" meanwhile: the direct button would leave just
+    // this issue without offering the sub-tree.
+    it("offers the scope menu as soon as another client adds the first sub-issue", async () => {
+      const { queryClient } = renderIssueDetail();
+      await findDirectUnsubscribeButton();
+
+      const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1" };
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      act(() => {
+        onIssueCreated(queryClient, "ws-1", child);
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu"),
+      );
+    });
+
+    it("keeps the scope menu when the first sub-issue is edited before the refresh", async () => {
+      const { queryClient } = renderIssueDetail();
+      await findDirectUnsubscribeButton();
+
+      const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", revision: 1 };
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      act(() => {
+        queryClient.setQueryData(issueKeys.detail("ws-1", child.id), child);
+        onIssueCreated(queryClient, "ws-1", child);
+        // The update rewrites the parent's empty children list in place,
+        // which must not settle it as "no sub-issues".
+        onIssueUpdated(queryClient, "ws-1", { id: child.id, title: "renamed", revision: 2 });
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu");
+    });
+
     // The scope choice, pinned. RemoveIssueSubscriber writes
     // opt_out_scope='issue'; the subtree route writes 'subtree', which also
     // blocks FUTURE children from re-subscribing the user. Collapsing the menu
@@ -5383,15 +5532,15 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(container.querySelector("#comment-c-reply")).not.toBeNull());
   });
 
-  it("caps long Activity filter streams to the 20 most recent rows with a single top reveal toggle", async () => {
-    const entries: TimelineEntry[] = [
+  function longActivityTimeline(): TimelineEntry[] {
+    return [
       {
         type: "comment", id: "c-anchor", actor_type: "member", actor_id: "user-1",
         content: "Opening comment", parent_id: null,
         created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
       },
-      // 23 alternating activities so 2-minute coalescing never merges consecutive entries.
-      ...Array.from({ length: 23 }, (_, i): TimelineEntry => ({
+      // Alternate actions so coalescing preserves all 55 events.
+      ...Array.from({ length: 55 }, (_, i): TimelineEntry => ({
         type: "activity",
         id: `act-${i + 1}`,
         actor_type: "member",
@@ -5406,21 +5555,53 @@ describe("IssueDetail (shared)", () => {
         created_at: new Date(Date.UTC(2026, 0, 17, 1, i, 0)).toISOString(),
       })),
     ];
-    mockApiObj.listTimeline.mockResolvedValue(entries);
+  }
 
+  it("shows the full Activity history as individual virtual rows and preserves the All tail fold", async () => {
+    mockApiObj.listTimeline.mockResolvedValue(longActivityTimeline());
     const { container } = renderIssueDetail();
-    await screen.findByText("Opening comment");
-
-    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
-    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
-
-    // 1 comment + 23 activities = 24 rows; the latest 20 render by default and the oldest 4 hide behind one top button.
-    const revealButton = screen.getByRole("button", { name: /Show 4 more activities/i });
-    expect(screen.queryByText(/created this issue/i)).not.toBeInTheDocument();
-
-    fireEvent.click(revealButton);
-    await waitFor(() => expect(screen.getByText(/created this issue/i)).toBeInTheDocument());
+    await screen.findByText("Show 51 more activities");
+    fireEvent.click(screen.getByRole("tab", { name: /Activity\s*56/i }));
     expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
+    const rows = container.querySelectorAll("[data-activity-stream] [data-item-index]");
+    expect(rows).toHaveLength(56);
+    expect(rows[0]).toHaveTextContent(/commented: Opening comment/i);
+    expect(rows[1]).toHaveTextContent(/created this issue/i);
+    expect(rows[55]).toHaveTextContent(/changed priority/i);
+    fireEvent.click(screen.getByRole("tab", { name: /^All$/i }));
+    expect(screen.getByText("Show 51 more activities")).toBeInTheDocument();
+  });
+
+  it.each([1, 2])("lands on an offscreen Activity row with %i quiet run(s)", async (count) => {
+    mockVirtualWindow.enabled = true;
+    mockApiObj.listTimeline.mockResolvedValue(longActivityTimeline());
+    // Two runs between act-30 and act-31 share a row. Link to the last run
+    // so neither the All group index nor the first run's ID is sufficient.
+    const runs = Array.from({ length: count }, (_, i): AgentTask => ({
+      id: `quiet-${i}`, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "completed", priority: 0, result: null, error: null, delivered_comment_ids: [],
+      created_at: "2026-01-17T01:29:01Z", started_at: null, dispatched_at: null,
+      completed_at: `2026-01-17T01:29:${10 + i}Z`,
+    }));
+    mockApiObj.listTasksByIssue.mockResolvedValue(runs);
+    const client = createTestQueryClient();
+    const ui = (highlightCommentId?: string) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={client}>
+          <IssueDetail issueId="issue-1" highlightCommentId={highlightCommentId} />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const { container, rerender } = render(ui());
+    const activity = await screen.findByRole("tab", { name: new RegExp(`Activity\\s*${56 + count}`) });
+    fireEvent.click(activity);
+    expect(container.querySelectorAll("[data-item-index]")).toHaveLength(8);
+    expect(container.querySelector("[data-quiet-run-row]")).toBeNull();
+    const target = runs[count - 1]!.id;
+    rerender(ui(target));
+    await waitFor(() => expect(container.querySelector(`#comment-${target}`)).toHaveClass(highlightedCommentBackgroundClass));
+    expect(activity).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector(`#comment-${target}`)?.closest("[data-item-index]")).toHaveAttribute("data-item-index", "31");
   });
 
   it("folds autopilot-generated descriptions by default and expands locally without saving", async () => {

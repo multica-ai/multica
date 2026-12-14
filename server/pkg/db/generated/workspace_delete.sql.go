@@ -616,6 +616,10 @@ deleted_remote_app_connections AS (
     DELETE FROM remote_app_connection
     WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
 ),
+deleted_lark_app_connections AS (
+    DELETE FROM lark_app_connection
+    WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
+),
 deleted_personal_composio_connections AS (
     DELETE FROM user_composio_connection WHERE workspace_id = $1
 ),

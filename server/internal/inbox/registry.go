@@ -50,6 +50,9 @@ var typeGroups = map[string]string{
 	"issue_created":      GroupNewIssues,
 
 	"issue_subscribed":         "",
+	// Personal snooze reminder created when snoozing an issue that is not
+	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
+	"issue_snoozed":            "",
 	"quick_create_done":        "",
 	"quick_create_failed":      "",
 	"quick_create_unconfirmed": "",

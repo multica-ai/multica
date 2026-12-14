@@ -100,6 +100,8 @@
     "duplicate_removed": "取消了 {{identifier}} 对这个任务的重复标记",
     "tasks_completed_other": "完成了 {{count}} 次运行",
     "tasks_failed_other": "有 {{count}} 次运行失败",
+    "wakeup_checkin": "静默检查：{{note}}",
+    "wakeup_checkin_coalesced_other": "静默检查 {{count}} 次 · 最近一次：{{note}}",
     "squad_action_with_reason": "评估后执行操作：{{reason}}",
     "squad_action": "评估后执行操作",
     "squad_no_action_with_reason": "评估结果：无需操作（{{reason}}）",

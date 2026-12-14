@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Depois que o GitHub é conectado, o Multica vincula pull requests automaticamente com base nos identificadores das tarefas. Os detalhes da tarefa mostram o estado do PR, o tamanho das alterações, os resultados de CI e conflitos de merge no próprio lugar.
 
-No modo **Identidade Git da máquina local** (compatibilidade), a integração com o GitHub apenas lê os repositórios autorizados na instalação. Quando **Identidade Bot gerenciada** está ativada, o GitHub App também emite tokens de curta duração por repositório para fazer push de branches e abrir pull requests como o bot Multica.
+No modo **Identidade Git da máquina local** (compatibilidade), a integração com o GitHub apenas lê os repositórios autorizados na instalação. Quando **Identidade Bot gerenciada** está ativada, o GitHub App também emite tokens de curta duração com escopo de repositório para fazer push de branches, abrir pull requests e — quando a instalação concede **Issues: Read and write** — comentar ou fechar issues do GitHub como o bot Multica.
 
 O Multica auto-hospedado também pode conectar instâncias auto-hospedadas do Forgejo, Gitea ou GitLab em paralelo, com o mesmo vínculo automático de PRs, mudanças de status acionadas por merge e exibição de CI. O ponto de entrada é **Configurações → Código**; consulte [Provedores Git auto-hospedados](/vcs-integration). O Multica Cloud não oferece esse ponto de entrada.
 
@@ -158,17 +158,19 @@ Permissões de repositório:
 | Permissão | Nível |
 |---|---|
 | Metadata | Somente leitura (Read-only) |
-| Pull requests | Somente leitura (Read-only) |
-| Checks | Somente leitura (Read-only); usada para exibir o status de CI |
-| Commit statuses | Somente leitura (Read-only); usada para agregar CI de status legado |
-| Actions | Opcional, somente leitura (Read-only); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit |
+| Contents | Leitura e escrita (Read and write; obrigatória para **Identidade Bot gerenciada**; não é necessária apenas para vínculo de PRs e snapshots de CI) |
+| Pull requests | Leitura e escrita (Read and write; obrigatória para **Identidade Bot gerenciada**; somente leitura basta para vínculo de PRs e snapshots de CI) |
+| Issues | Opcional. A permissão de leitura e escrita (Read and write) permite que agentes com **Identidade Bot gerenciada** comentem e fechem issues do GitHub. Os tokens dos agentes só a incluem quando a instalação a concede. |
+| Checks | Somente leitura (Read-only); usada para exibir o status de CI. Também é repassada aos tokens dos agentes com **Identidade Bot gerenciada**, para que leiam os check runs |
+| Commit statuses | Somente leitura (Read-only); usada para agregar CI de status legado. Também é repassada aos tokens dos agentes com **Identidade Bot gerenciada** |
+| Actions | Opcional, somente leitura (Read-only) ou leitura e escrita (Read and write); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit. Também permite que agentes com **Identidade Bot gerenciada** leiam as execuções de workflow e seus logs; com Read and write, eles também podem executar novamente e cancelar execuções de workflow |
 
 Assine os seguintes eventos:
 
 - **Pull request**;
 - **Check suite**, **Check run** e **Status**, que acionam atualizações de CI e de capacidade de merge.
 
-Os snapshots de PR usam as APIs REST de Pull requests, Checks e Commit statuses. Acesso a Contents não é necessário. Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa. Atualizações acionadas por webhooks, eventos de CI e a varredura periódica leem apenas PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks, de modo que uma instalação com muitos outros PRs consome proporcionalmente menos do seu limite de API.
+Snapshots de PR por si sós usam as APIs REST de Pull requests, Checks e Commit statuses e não exigem acesso a Contents; a **Identidade Bot gerenciada** requer permissão de escrita em Contents e Pull requests (com escrita em Issues como opcional). Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa. Atualizações acionadas por webhooks, eventos de CI e a varredura periódica leem apenas PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks, de modo que uma instalação com muitos outros PRs consome proporcionalmente menos do seu limite de API.
 
 <Callout type="warning">
 Este é o **Webhook secret**, não o OAuth Client secret. Se os dois lados tiverem segredos de webhook diferentes, as entregas do GitHub retornam `401 invalid signature`.

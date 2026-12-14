@@ -47,7 +47,7 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `LOG_LEVEL` | application default | Log level |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | How long to wait after a termination signal before graceful shutdown begins |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | How long an offline runtime may reconnect before its in-flight runs fail; values below `150s` are clamped |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Web and Desktop keep a local search index per workspace; set to `off` to make clients search through the server instead |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web and Desktop keep a local search index per workspace. An issue whose comments total more than 16 MiB is indexed without them, so local search does not match text in those comments. Set to `off` to make clients search through the server instead |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Enables the 365-day range on the Analytics page; set to `off` if year-long dashboard queries are too slow for your database |
 
 When setting a shutdown hold on Kubernetes, `terminationGracePeriodSeconds` must exceed the hold plus the time the actual shutdown needs.
@@ -229,6 +229,7 @@ Run exactly one collab instance: each open doc lives in that process's memory. K
 | GitHub | `GITHUB_APP_ID` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | Optional fixed HTTP CONNECT proxy URL used only for the Bot's WebSocket handshake. When unset, the handshake follows the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables, which all other Lark HTTP requests always use |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Base64-encoded 32-byte token encryption key |
 | DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
 | WeCom | `MULTICA_WECOM_SECRET_KEY` | Base64-encoded 32-byte smart-bot secret encryption key |

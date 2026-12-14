@@ -66,6 +66,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
+import { isProjectArchived } from "@multica/core/projects";
 import { stepHandlerActor, useStepHandlerLabel } from "../workflows/step-handler";
 import { useIssueDraftStore, type IssueCreateDraft } from "@multica/core/issues/stores/draft-store";
 import { useCreateModeStore } from "@multica/core/issues/stores/create-mode-store";
@@ -375,6 +376,19 @@ export function ManualCreatePanel({
     });
   };
   const updateProject = (id?: string) => { setProjectId(id); setShared({ projectId: id }); };
+  // Stale-id sweep, same as the agent panel: once the project list has
+  // loaded, a project that is gone or archived takes no new issues, and the
+  // picker would show it as "No project" while the create still sends it.
+  // Clear it, and the draft's copy too so the next open does not re-seed it.
+  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(projectListOptions(wsId));
+  useEffect(() => {
+    if (!projectsLoaded || projectId === undefined) return;
+    if (projects.some((p) => p.id === projectId && !isProjectArchived(p))) return;
+    setProjectId(undefined);
+    if (useIssueDraftStore.getState().draft.shared.projectId === projectId) {
+      setShared({ projectId: undefined });
+    }
+  }, [projectsLoaded, projects, projectId, setShared]);
   const updateParent = (id?: string) => {
     setParentIssueId(id);
     setStage(null);

@@ -114,19 +114,19 @@
       "unit_price_year_monthly": "{{price}} за место (человека) в месяц при оплате за год",
       "unit_price_year": "{{price}} за место (человека) в год",
       "launch_discount_badge": "−{{percent}}%",
-      "launch_discount_first_year": "−{{percent}}% на первый год при годовой подписке до {{date}}",
-      "launch_discount_yearly": "−{{percent}}% при годовой подписке до {{date}}",
+      "launch_discount_first_year": "{{discount}} на первый год при годовой подписке до {{date}}",
+      "launch_discount_yearly": "{{discount}} при годовой подписке до {{date}}",
       "price_at_checkout": "При оформлении заказа подсчитываются активные участники-люди и ожидающие приглашения. Перед оплатой Stripe покажет итоговую цену за место и общую сумму.",
       "recommended": "Рекомендуем",
       "features": {
         "pro_members": "Неограниченное число участников",
-        "pro_guests": "До 5 гостей на участника",
         "pro_autopilots": "1 000 запусков автоматизации на участника в месяц",
         "pro_app_calls": "500 вызовов приложений на участника в месяц",
         "pro_storage": "10 ГБ для вложений на участника",
         "pro_dashboard": "90 дней истории аналитики",
         "business_everything": "Всё, что есть в Pro",
         "business_access": "Приватные проекты и доступ по участникам",
+        "business_guests": "До 50 бесплатных гостей",
         "business_apps": "Командные аккаунты приложений",
         "business_autopilots": "3 000 запусков автоматизации на участника в месяц",
         "business_app_calls": "1 500 вызовов приложений на участника в месяц",
@@ -408,7 +408,7 @@
       },
       "guests": {
         "name": "Гости",
-        "after": "Текущие гости сохраняют доступ после пробного периода. Для приглашения новых гостей нужен Pro или Business."
+        "after": "Текущие гости сохраняют доступ после пробного периода. Для приглашения новых гостей нужен Business."
       },
       "toggle": "Что будет после окончания пробного периода?"
     }
@@ -426,8 +426,8 @@
     "unchanged_body": "Рабочее пространство работает как раньше.",
     "enforced_title": "Действуют лимиты Free",
     "enforced_body": "После превышения лимита перейдите на платный тариф, чтобы добавить больше.",
-    "discount_title_first_year": "−{{percent}}% на первый год",
-    "discount_title_yearly": "−{{percent}}%",
+    "discount_title_first_year": "{{discount}} на первый год",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "Для годовых тарифов, до {{date}}.",
     "view_plans": "Посмотреть тарифы",
     "later": "Позже",

@@ -144,6 +144,8 @@ LIMIT sqlc.arg('max_rows');
 -- comes from the enabled rules, whose count is capped. Like the undecided
 -- sweep, an address cursor rotates the bounded batch, so addresses whose
 -- fetches keep failing (their snapshot never gets newer) cannot pin it.
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_conflicts_issue (migration 820).
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
@@ -254,6 +256,9 @@ LIMIT 1;
 -- Open/draft PRs in one repository that an enabled "wake on merge conflict"
 -- rule watches. A merge into the repository can make them conflicting without
 -- an event of their own, so the merge webhook re-fetches them.
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_conflicts_issue (migration 820), otherwise every merge
+-- walks all enabled wakeup rules.
 SELECT DISTINCT pr.pr_number
 FROM issue_wakeup AS w
 JOIN issue_pull_request AS ipr ON ipr.issue_id = w.issue_id

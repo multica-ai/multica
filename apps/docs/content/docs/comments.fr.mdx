@@ -18,6 +18,8 @@ Un bloc de code `html` ou `mermaid` s’affiche directement sous forme de graphi
 
 Répondre à un commentaire crée un fil de discussion. Les réponses peuvent s'imbriquer davantage, mais elles restent toutes sous la même discussion de premier niveau.
 
+Cliquez sur l'icône **Ouvrir le journal complet** dans l'en-tête d'un commentaire de l'agent pour consulter la transcription de l'[exécution](/tasks) correspondante. Si l'agent publie plusieurs commentaires au cours de cette exécution, les commentaires et réponses précédents donnent accès au même journal.
+
 Les commentaires publiés depuis un client externe via [Multica MCP](/multica-mcp) affichent un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie. Tous les lecteurs voient le badge et l'infobulle ; l'auteur du commentaire (hors invité) peut aussi cliquer dessus pour ouvrir l'entrée correspondante dans **Paramètres → Multica MCP → Journaux**.
 
 Dès qu'une tâche compte au moins deux fils, sa page sur Web et Desktop affiche une colonne de repères à droite : un repère long par fil, un court par réponse. Survolez-la pour ouvrir le plan de tous les fils, et cliquez sur une entrée pour aller au commentaire, y compris dans un fil résolu replié.
@@ -117,6 +119,7 @@ Tapez `@` et choisissez une cible dans la liste :
 | **Membre** | Reçoit une notification de mention dans la boîte de réception ; une @mention dans un commentaire ne crée pas d'abonnement. |
 | **Agent** | Crée une exécution pour cet agent ; les agents n'ont pas de boîte de réception. |
 | **Squad** | Déclenche le chef du squad ; les membres du squad ne sont pas notifiés. |
+| **Document** | Insère un lien vers un [document d'espace de travail](/workspace-docs) (les documents privés **Moi uniquement** sont exclus des suggestions `@`) — aucune notification, aucun déclenchement d'agent. |
 | **Tâche** | Insère un lien vers une autre tâche — aucune notification, aucun déclenchement d'agent. |
 | **Projet** | Insère un lien vers un projet — aucune notification, aucun déclenchement d'agent. |
 | **@all** | Notifie tous les membres de l'espace de travail ; la mention elle-même ne lance aucun agent. Le commentaire d'un agent worker revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation, sauf si un agent ou un squad est explicitement mentionné. |

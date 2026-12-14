@@ -202,6 +202,8 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	var lines strings.Builder
 	gateway := ""
 	remote := false
+	hasCLI := false
+	hasMissingCLIBinary := false
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
 		toolkitSlug := sanitizeBriefCodeToken(app.ToolkitSlug)
@@ -227,6 +229,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
+		if app.Provider == "multica_cli" {
+			hasCLI = true
+			if app.CLIBinaryMissing {
+				hasMissingCLIBinary = true
+			}
+			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
+			continue
+		}
 		fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`\n", name, toolkitSlug, serverName)
 	}
 	if lines.Len() == 0 {
@@ -234,7 +244,11 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	}
 	b.WriteString("## Connected Apps\n\n")
 	b.WriteString(lines.String())
-	b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
+	if gateway != "" || remote || !hasCLI {
+		b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
+	} else {
+		b.WriteString("\n")
+	}
 	if gateway != "" {
 		fmt.Fprintf(&b, "On `%s`, find tools with `apps_search_tools`, read the schema with `apps_get_tool`, then call `apps_run_tool`. "+
 			"Allowed calls run immediately and return their result. Never work around a blocked call. "+
@@ -243,6 +257,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	if remote {
 		b.WriteString("Call the tools of an app on its own MCP server directly. " +
 			"For a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
+	}
+	if hasCLI {
+		b.WriteString("For CLI apps (`lark-cli`), run the CLI directly in your shell — Multica pre-configures sidecar authentication and enforces workspace policies automatically (inspect built-in usage guides with `lark-cli skills list` / `lark-cli skills read <skill>`). " +
+			"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`. " +
+			"If the account shows `not connected`, sign-in expired, or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+		if hasMissingCLIBinary {
+			b.WriteString("Note: `lark-cli` was not detected on this runtime host. If `lark-cli` is unavailable or exits because it was not built with `-tags authsidecar`, inform the user to install a `-tags authsidecar` build of `lark-cli` (or set `MULTICA_LARK_CLI_PATH`).\n")
+		}
 	}
 	b.WriteString("\n")
 	return b.String()
@@ -991,7 +1013,7 @@ func writeTraecliSkills(b *strings.Builder, skills []SkillContextForEnv) {
 }
 
 // writeMentions emits the @mention side-effects section (compressed).
-func writeMentions(b *strings.Builder, docsEnabled bool) {
+func writeMentions(b *strings.Builder, docsEnabled bool, kind taskKind) {
 	b.WriteString("## Mentions\n\n")
 	b.WriteString("Mention links are **side-effecting actions**:\n\n")
 	b.WriteString("- `[MUL-123](mention://issue/<issue-id>)` — clickable link (no side effect)\n")
@@ -1008,9 +1030,8 @@ func writeMentions(b *strings.Builder, docsEnabled bool) {
 	// semantics — it reads like a free social gesture but is a spawn/notify
 	// operation — so what this paragraph must supply is the facts that
 	// invalidate the human-@-culture prior (cc-for-visibility, thanks-@X),
-	// not a rule. Every real incident was an agent acting on a false need:
-	// notifying followers who already see the comment (completion wakes are
-	// platform-owned too), courtesy (a thank-you run whose only reply is
+	// not a rule. Avoid mentions just for visibility (followers already see
+	// the comment), courtesy (a thank-you run whose only reply is
 	// another thank-you run), or reference — the @-form used merely to write
 	// someone's name (MUL-6528: an agent attributing a product decision to
 	// "@Steve Jobs" in prose enqueued a run for the agent it was crediting).
@@ -1020,8 +1041,11 @@ func writeMentions(b *strings.Builder, docsEnabled bool) {
 	// (Elon's review catch on #7245). It does not say "of the issue": doc
 	// discussion runs get this section too, and there the people already
 	// notified are the discussion's earlier writers (NotifyDocComment). The
-	// cost asymmetry line is what breaks the ambiguous middle.
-	b.WriteString("A mention pulls someone into work they are not doing yet: escalate to a human owner, hand another agent a concrete new sub-task, loop someone in because the user asked. It is not needed merely to notify — followers already see your comment, and completion notifications are platform-owned. Nor is it how a name is written — crediting a decision or citing someone's earlier point is prose about them, not work for them; the link form dispatches whoever it names, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent enqueues a paid run whose only possible reply is another courtesy; a missed mention costs one follow-up ask, a stray one costs a run. Silence ends conversations.\n\n")
+	// issue brief separately covers requests for a concrete next action.
+	b.WriteString("A mention pulls someone into work they are not doing yet. Escalate to a human owner, hand another agent a concrete next step, or loop someone in because the user asked. For updates alone, followers already see your comment and completion notifications are platform-owned. Crediting a decision or citing someone's earlier point is prose about them, not work for them. The link form dispatches whoever it names, so a reference stays plain text. A thank-you / sign-off / FYI mention of another agent starts a paid run whose only possible reply is another courtesy. Silence ends conversations.\n\n")
+	if kind == kindIssue {
+		b.WriteString("Before posting, ask who needs to act next. A notification or thread reply alone does not restart the delegating agent. If another agent must act, use the mention link for that agent and name the next step unless a squad rule or wakeup already covers it. Check the dispatch result for intended handoffs. Saving a comment alone does not guarantee delivery. If the result itself finishes the work, stop there.\n\n")
+	}
 }
 
 // writeAttachments emits the Attachments pointer.
@@ -1290,12 +1314,11 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	// that sidecar is gone (MUL-6984) and the brief is the single index.
 	writeSkills(&b, provider, ctx)
 
-	if taskKind == kindIssue {
-		writeMentions(&b, ctx.DocsEnabled)
-		writeAttachments(&b)
+	if taskKind == kindIssue || taskKind == kindDocComment {
+		writeMentions(&b, ctx.DocsEnabled, taskKind)
 	}
-	if taskKind == kindDocComment {
-		writeMentions(&b, ctx.DocsEnabled)
+	if taskKind == kindIssue {
+		writeAttachments(&b)
 	}
 
 	writeAlwaysUseCLI(&b)

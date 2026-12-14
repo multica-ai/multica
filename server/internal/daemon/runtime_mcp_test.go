@@ -710,8 +710,8 @@ func TestOpencodeNativeMcpServers(t *testing.T) {
 	}
 }
 
-// Both OpenCode layouts must yield actual server names before task-local merging.
-func TestLoadRuntimeMcpServerConfigsOpencode(t *testing.T) {
+// Both OpenCode layouts must yield actual server names.
+func TestReadRuntimeMcpServersOpencode(t *testing.T) {
 	cases := []struct {
 		name   string
 		config string
@@ -739,16 +739,14 @@ func TestLoadRuntimeMcpServerConfigsOpencode(t *testing.T) {
 			if err := os.MkdirAll(opencodeDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(opencodeDir, "opencode.json"), []byte(tc.config), 0o600); err != nil {
+			path := filepath.Join(opencodeDir, "opencode.json")
+			if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
-			servers, supported, err := loadRuntimeMcpServerConfigs("opencode", "", nil)
+			servers, err := readRuntimeMcpServers("opencode", "", path, "mcp", "json")
 			if err != nil {
 				t.Fatal(err)
-			}
-			if !supported {
-				t.Fatal("opencode reported unsupported")
 			}
 			if _, misparsed := servers["servers"]; misparsed {
 				t.Fatalf("config was mis-parsed as a literal %q server: %#v", "servers", servers)
@@ -765,68 +763,71 @@ func TestLoadRuntimeMcpServerConfigsOpencode(t *testing.T) {
 	}
 }
 
-func TestMergeRuntimeAndAgentMcpConfigOpencodeDisabledServers(t *testing.T) {
-	cases := []struct {
-		name        string
-		agentConfig string
-		want        []string
-	}{
-		{
-			name:        "disabled runtime servers never reach the task",
-			agentConfig: `{"mcpServers":{"managed":{"command":"managed-mcp"}}}`,
-			want:        []string{"local-on", "remote-on", "managed"},
-		},
-		{
-			name:        "explicit agent entry still wins a same-name collision",
-			agentConfig: `{"mcpServers":{"local-off":{"command":"managed-override"}}}`,
-			want:        []string{"local-on", "remote-on", "local-off"},
-		},
+func TestListRuntimeLocalMcpServersOpencodeDisabledServers(t *testing.T) {
+	writeOpencodeRuntimeConfig(t, `{"servers":{
+		"local-off":{"type":"local","command":["disabled-local"],"disabled":true},
+		"remote-off":{"type":"remote","url":"https://disabled.example.invalid/mcp","disabled":true},
+		"local-on":{"type":"local","command":["enabled-local"]},
+		"remote-on":{"type":"remote","url":"https://enabled.example.invalid/mcp","disabled":false}
+	}}`)
+
+	inventory, supported, err := listRuntimeLocalMcpServers("opencode", "2.2.0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			writeOpencodeRuntimeConfig(t, `{"servers":{
-				"local-off":{"type":"local","command":["disabled-local"],"disabled":true},
-				"remote-off":{"type":"remote","url":"https://disabled.example.invalid/mcp","disabled":true},
-				"local-on":{"type":"local","command":["enabled-local"]},
-				"remote-on":{"type":"remote","url":"https://enabled.example.invalid/mcp","disabled":false}
-			}}`)
+	if !supported || len(inventory) != 4 {
+		t.Fatalf("supported=%v inventory=%#v", supported, inventory)
+	}
+	for _, server := range inventory {
+		wantEnabled := server.Name == "local-on" || server.Name == "remote-on"
+		if server.Enabled != wantEnabled {
+			t.Errorf("inventory server %q enabled=%v, want %v", server.Name, server.Enabled, wantEnabled)
+		}
+	}
+}
 
-			inventory, supported, err := listRuntimeLocalMcpServers("opencode", "2.2.0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !supported || len(inventory) != 4 {
-				t.Fatalf("supported=%v inventory=%#v", supported, inventory)
-			}
-			for _, server := range inventory {
-				wantEnabled := server.Name == "local-on" || server.Name == "remote-on"
-				if server.Enabled != wantEnabled {
-					t.Errorf("inventory server %q enabled=%v, want %v", server.Name, server.Enabled, wantEnabled)
-				}
-			}
+// OpenCode loads its own global config on every launch, so the task-local
+// merge must hand the agent's config through untouched. The fixture is a
+// valid OpenCode 2.x user config whose entries the OpenCode adapter's
+// schema rejects (object timeout, snake_case oauth, disabled): copying them
+// into the task config failed every task of an agent with a managed server
+// (GH #12568).
+func TestMergeRuntimeAndAgentMcpConfigOpencodeLeavesUserServersToOpenCode(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	dir := filepath.Join(configHome, "opencode")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "opencode.jsonc"), []byte(`{"mcp":{"servers":{
+		// Valid OpenCode 2.x entries.
+		"jobs":{"type":"remote","url":"https://jobs.example.invalid/mcp","timeout":{"catalog":30000,"execution":30000}},
+		"chat":{"type":"remote","url":"https://chat.example.invalid/mcp","oauth":{"client_id":"fixture","client_secret":"fixture","redirect_uri":"http://localhost:3118/mcp/oauth/callback"}},
+		"tool":{"type":"local","command":["fixture"],"disabled":false},
+	}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", "2.2.0", json.RawMessage(tc.agentConfig), nil)
+	for _, version := range []string{"opencode v2.5.1", "1.19.4", ""} {
+		for _, agentConfig := range []string{
+			`{"mcpServers":{"managed":{"url":"https://managed.example.invalid/mcp"}}}`,
+			`{"mcp":{"private":{"type":"local","command":["private-server"]}}}`,
+			`{"mcpServers":{}}`,
+		} {
+			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", version, json.RawMessage(agentConfig), nil)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("version %q: %v", version, err)
 			}
-			var document struct {
-				Servers map[string]map[string]any `json:"mcpServers"`
+			if string(merged) != agentConfig {
+				t.Fatalf("version %q: opencode merge must be a passthrough, got %s", version, merged)
 			}
-			if err := json.Unmarshal(merged, &document); err != nil {
-				t.Fatal(err)
-			}
-			if len(document.Servers) != len(tc.want) {
-				t.Fatalf("task servers=%s, want only %v", merged, tc.want)
-			}
-			for _, name := range tc.want {
-				if _, ok := document.Servers[name]; !ok {
-					t.Errorf("task server %q missing: %s", name, merged)
-				}
-			}
-			if entry, ok := document.Servers["local-off"]; ok && entry["command"] != "managed-override" {
-				t.Fatalf("agent override lost: %#v", entry)
-			}
-		})
+		}
+	}
+
+	inventory, supported, err := listRuntimeLocalMcpServers("opencode", "opencode v2.5.1")
+	if err != nil || !supported || len(inventory) != 3 {
+		t.Fatalf("user servers must stay in the inventory: supported=%v inventory=%+v err=%v", supported, inventory, err)
 	}
 }
 
@@ -921,7 +922,6 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 		overlay        string
 		wantURL        string
 		wantKey        string
-		wantOffInTask  bool
 		wantOffEnabled bool
 	}{
 		{
@@ -934,7 +934,7 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 				"off":{"enabled":false},
 				"added":{"type":"local","command":["fixture"]},
 			}}`,
-			wantURL: "https://overlay.example/mcp", wantKey: "fixture", wantOffInTask: true,
+			wantURL: "https://overlay.example/mcp", wantKey: "fixture",
 		},
 		{
 			name:       "v2 replaces named servers",
@@ -959,7 +959,7 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 				"ignored":{"enabled":true},
 				"added":{"type":"local","command":["fixture"]},
 			}}`,
-			wantURL: "https://overlay.example/mcp", wantOffInTask: true, wantOffEnabled: true,
+			wantURL: "https://overlay.example/mcp", wantOffEnabled: true,
 		},
 		{
 			name:       "v2 JSONC alone skips legacy overrides and disables typed legacy servers",
@@ -980,7 +980,7 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 				"off":{"type":"local","command":["fixture"],"enabled":false},
 				"added":{"type":"local","command":["fixture"]},
 			}}`,
-			wantURL: "https://overlay.example/mcp", wantOffInTask: true,
+			wantURL: "https://overlay.example/mcp",
 		},
 	}
 	for _, tc := range tests {
@@ -1007,22 +1007,12 @@ func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
 				t.Fatalf("inventory did not reflect the JSONC layer: %+v", inventory)
 			}
 
-			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", tc.cliVersion, json.RawMessage(`{"mcpServers":{"managed":{"command":"managed-server"}}}`), nil)
+			servers, err := readRuntimeMcpServers("opencode", tc.cliVersion, filepath.Join(dir, "opencode.json"), "mcp", "json")
 			if err != nil {
 				t.Fatal(err)
 			}
-			var taskConfig struct {
-				Servers map[string]any `json:"mcpServers"`
-			}
-			if err := json.Unmarshal(merged, &taskConfig); err != nil {
-				t.Fatal(err)
-			}
-			servers := taskConfig.Servers
-			if servers["managed"] == nil || servers["added"] == nil || servers["ignored"] != nil {
-				t.Fatalf("unexpected task servers: %+v", servers)
-			}
-			if _, hasOff := servers["off"]; hasOff != tc.wantOffInTask {
-				t.Fatalf("task config contains server \"off\": %v, want %v", hasOff, tc.wantOffInTask)
+			if servers["added"] == nil || servers["ignored"] != nil {
+				t.Fatalf("unexpected servers: %+v", servers)
 			}
 			keep, ok := servers["keep"].(map[string]any)
 			if !ok || keep["url"] != tc.wantURL {
