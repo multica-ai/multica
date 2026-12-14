@@ -160,10 +160,10 @@ Repository permissions：
 | Metadata | Read-only |
 | Contents | Read and write（**托管 Bot 身份**必需；仅使用只读 PR 关联和 CI 快照时不需要） |
 | Pull requests | Read and write（**托管 Bot 身份**必需；仅使用 PR 关联和 CI 快照时 Read-only 即可） |
-| Issues | 可选。授予 Read and write 后，使用**托管 Bot 身份**的智能体可以评论或关闭 GitHub issue。未授予时，Multica 会去掉 Issues 写权限后重新申请令牌。 |
-| Checks | Read-only；用于显示 CI 状态 |
-| Commit statuses | Read-only；用于汇总 legacy status 形式的 CI |
-| Actions | 可选，Read-only；同一提交上，被同一工作流的新运行取代的已取消运行不再计入 CI 状态 |
+| Issues | 可选。授予 Read and write 后，使用**托管 Bot 身份**的智能体可以评论或关闭 GitHub issue。只有安装授予了该权限，智能体令牌才会包含它。 |
+| Checks | Read-only；用于显示 CI 状态。也会传给**托管 Bot 身份**的智能体令牌，让智能体读取 check run |
+| Commit statuses | Read-only；用于汇总 legacy status 形式的 CI。也会传给**托管 Bot 身份**的智能体令牌 |
+| Actions | 可选，Read-only；同一提交上，被同一工作流的新运行取代的已取消运行不再计入 CI 状态。也让**托管 Bot 身份**的智能体能读取工作流运行和日志 |
 
 订阅以下事件：
 

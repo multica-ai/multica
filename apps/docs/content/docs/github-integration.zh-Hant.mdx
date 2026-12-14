@@ -160,10 +160,10 @@ Repository permissions：
 | Metadata | Read-only |
 | Contents | Read and write（**託管 Bot 身分**必需；僅使用唯讀 PR 關聯和 CI 快照時不需要） |
 | Pull requests | Read and write（**託管 Bot 身分**必需；僅使用 PR 關聯和 CI 快照時 Read-only 即可） |
-| Issues | 選用。授予 Read and write 後，使用**託管 Bot 身分**的 AI 代理可以在 GitHub issue 留言或將其關閉。未授予時，Multica 會移除 Issues 寫入權限後重新申請權杖。 |
-| Checks | Read-only；用於顯示 CI 狀態 |
-| Commit statuses | Read-only；用於彙總 legacy status 形式的 CI |
-| Actions | 可選，Read-only；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態 |
+| Issues | 選用。授予 Read and write 後，使用**託管 Bot 身分**的 AI 代理可以在 GitHub issue 留言或將其關閉。只有安裝授予了該權限，AI 代理權杖才會包含它。 |
+| Checks | Read-only；用於顯示 CI 狀態。也會傳給**託管 Bot 身分**的 AI 代理權杖，讓 AI 代理讀取 check run |
+| Commit statuses | Read-only；用於彙總 legacy status 形式的 CI。也會傳給**託管 Bot 身分**的 AI 代理權杖 |
+| Actions | 可選，Read-only；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌 |
 
 訂閱以下事件：
 

@@ -985,6 +985,13 @@ func revokeGitHubInstallationToken(client *http.Client, token string) {
 // to anything else is refused. qoderruntime.ErrGitHubAppNotCovered reports
 // that no bound installation authorizes the repository.
 func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, owner, repo string) (string, int64, error) {
+	return h.issueRepositoryToken(ctx, workspaceID, owner, repo, qoderTokenOptionalPermissions)
+}
+
+// issueRepositoryToken backs issueQoderRepositoryToken and the Managed Bot
+// single-repository path; optional names the permissions passed on when the
+// installation grants them.
+func (h *Handler) issueRepositoryToken(ctx context.Context, workspaceID, owner, repo string, optional map[string]string) (string, int64, error) {
 	ws, err := parseStrictUUID(workspaceID)
 	if err != nil {
 		return "", 0, qoderruntime.ErrGitHubAppNotCovered
@@ -1004,7 +1011,7 @@ func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, ow
 		if !strings.EqualFold(installation.AccountLogin, owner) {
 			continue
 		}
-		token, err := createRepositoryInstallationToken(ctx, appJWT, installation.InstallationID, owner, repo)
+		token, err := createRepositoryInstallationToken(ctx, appJWT, installation.InstallationID, owner, repo, optional)
 		if err == nil {
 			return token, installation.InstallationID, nil
 		}
@@ -1029,20 +1036,104 @@ var errGitHubRepositoryNotCovered = errors.New("github app installation does not
 // operator-actionable configuration gap, not a missing repository.
 var errGitHubAppPermissionsNotGranted = errors.New("github app installation has not granted the requested permissions")
 
-// Repository tokens carry what agent work needs: clone, push branches, open
-// pull requests, and comment on or close issues. Issues write is optional —
-// an installation that never granted it gets the core set instead of losing
-// managed credentials altogether.
+// Repository tokens carry what agent work needs. The core set — clone, push
+// branches, open pull requests — is required. Each caller names an optional
+// set that is passed on only when the installation grants it: issues write
+// lets agents comment on and close issues, and the CI reads (workflow runs and
+// logs, check runs, commit statuses) let Managed Bot agents see why their pull
+// request's checks failed. The Qoder bridge keeps the issues-only set.
 var (
 	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
-	repositoryTokenPermissionsWithIssues = map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
+	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "read", "checks": "read", "statuses": "read"}
 )
 
-// mintWithOptionalIssuesWrite requests a token with issues write first and,
-// when GitHub refuses that set as ungranted, retries with the core set. A
-// refusal of the core set still surfaces errGitHubAppPermissionsNotGranted.
-func mintWithOptionalIssuesWrite(mint func(permissions map[string]string) (string, error)) (string, error) {
-	token, err := mint(repositoryTokenPermissionsWithIssues)
+// installationPermissionsTimeout bounds the installation read so a slow reply
+// still leaves the caller's deadline (the daemon allows 5s for the whole
+// token request) to mint the token itself.
+var installationPermissionsTimeout = 2 * time.Second
+
+// githubPermissionRank orders GitHub permission levels so a granted level can
+// be compared with the level a token asks for.
+func githubPermissionRank(level string) int {
+	switch level {
+	case "read":
+		return 1
+	case "write":
+		return 2
+	case "admin":
+		return 3
+	}
+	return 0
+}
+
+// repositoryTokenPermissionsFor returns the core set plus every permission in
+// optional that the installation grants at or above the needed level. A nil
+// granted map (the installation could not be read) adds only issues write, as
+// before installations were read, and relies on the not-granted fallback.
+func repositoryTokenPermissionsFor(optional, granted map[string]string) map[string]string {
+	permissions := make(map[string]string, len(repositoryTokenPermissions)+len(optional))
+	for name, level := range repositoryTokenPermissions {
+		permissions[name] = level
+	}
+	for name, level := range optional {
+		if granted == nil {
+			if name == "issues" {
+				permissions[name] = level
+			}
+			continue
+		}
+		if githubPermissionRank(granted[name]) >= githubPermissionRank(level) {
+			permissions[name] = level
+		}
+	}
+	return permissions
+}
+
+// fetchInstallationPermissions reads the permissions the installation owner
+// has accepted, via GET /app/installations/{id} with the App JWT.
+func fetchInstallationPermissions(ctx context.Context, appJWT string, installationID int64) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, installationPermissionsTimeout)
+	defer cancel()
+	endpoint := fmt.Sprintf("%s/app/installations/%d", strings.TrimRight(githubAPIBase, "/"), installationID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	setGitHubAPIHeaders(req, appJWT)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("read installation: github status %d", res.StatusCode)
+	}
+	var payload struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, githubAPIResponseLimit)).Decode(&payload); err != nil {
+		return nil, fmt.Errorf("decode installation: %w", err)
+	}
+	if payload.Permissions == nil {
+		payload.Permissions = map[string]string{}
+	}
+	return payload.Permissions, nil
+}
+
+// mintWithGrantedPermissions requests a token with the core set plus the
+// optional permissions the installation grants. If the installation cannot be
+// read in time, it asks for the core set plus issues write. When GitHub still
+// refuses the set as ungranted (for example permissions changed in between),
+// it retries once with the core set. A refusal of the core set still surfaces
+// errGitHubAppPermissionsNotGranted.
+func mintWithGrantedPermissions(ctx context.Context, appJWT string, installationID int64, optional map[string]string, mint func(permissions map[string]string) (string, error)) (string, error) {
+	granted, err := fetchInstallationPermissions(ctx, appJWT, installationID)
+	if err != nil {
+		slog.WarnContext(ctx, "github: read installation permissions failed; requesting core permissions with issues write", "error", err)
+		granted = nil
+	}
+	token, err := mint(repositoryTokenPermissionsFor(optional, granted))
 	if errors.Is(err, errGitHubAppPermissionsNotGranted) {
 		return mint(repositoryTokenPermissions)
 	}
@@ -1051,11 +1142,11 @@ func mintWithOptionalIssuesWrite(mint func(permissions map[string]string) (strin
 
 // createRepositoryInstallationToken creates a 1-hour installation access
 // token locked to a single repository with repositoryTokenPermissions, plus
-// issues write when the installation grants it. The request names the
-// repository explicitly, and the response must confirm exactly that
+// the permissions in optional that the installation grants. The request names
+// the repository explicitly, and the response must confirm exactly that
 // repository; anything wider is discarded.
-func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string) (string, error) {
-	return mintWithOptionalIssuesWrite(func(permissions map[string]string) (string, error) {
+func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, optional map[string]string) (string, error) {
+	return mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
 		return requestRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo, permissions)
 	})
 }
