@@ -2969,8 +2969,8 @@ RETURNING a.*;
 -- nothing server-side may key off it.
 --
 -- Archived rows are included (an active row wins): an archived Mika still holds
--- the workspace's slot and her name, so callers must see it to refuse a second
--- one rather than insert past it.
+-- the workspace's slot, so callers must see it to refuse a second one rather
+-- than insert past it.
 SELECT * FROM agent
 WHERE workspace_id = $1 AND system_key = $2
 ORDER BY (archived_at IS NOT NULL) ASC, created_at ASC, id ASC
