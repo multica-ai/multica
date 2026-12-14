@@ -90,9 +90,12 @@ ORDER BY w.updated_at,w.id LIMIT @row_limit;
 -- name: ListDueWakeups :many
 -- Scheduler lane 2: schedules, deadlines and condition checks that are due,
 -- oldest updated_at first (dispatch moves a rule to the back). A pass reads
--- this once (MUL-11136). The order is picked from (updated_at, id) alone,
--- through the due and expiry indexes, and only the picked rules are read in
--- full, so the sort stays small and the scan never walks the whole table.
+-- this once (MUL-11136). The order is picked from (updated_at, id) alone and
+-- only the picked rules are read in full, so the sort stays small however many
+-- rules are due. How the due rules are found is up to the planner: a bitmap
+-- scan of the due and expiry indexes when its estimate is close, but rules
+-- turned off long ago keep their past next_fire_at and expires_at, which can
+-- inflate the estimate into a scan of the whole due index or of the table.
 WITH due AS (
  SELECT id, updated_at FROM issue_wakeup
  WHERE enabled AND ((next_fire_at<=now() AND (kind<>'event' OR condition IS NOT NULL)) OR expires_at<=now())
