@@ -127,6 +127,11 @@ export class WorkspaceIndex {
   private loadedCursor: string | null = null;
   private lastSyncOkAt: number | null = null;
   private lastErrorAt: number | null = null;
+  /**
+   * Until when a declined workspace is not measured again. The stored meta
+   * says the same; this copy holds the wait when storing it failed.
+   */
+  private declinedUntil: number | null = null;
   private failures = 0;
   private running: Promise<void> | null = null;
   private rerun = false;
@@ -255,7 +260,14 @@ export class WorkspaceIndex {
           this.setState("too_large");
           return;
         }
-        if (meta.timedOutAt !== undefined && this.options.now() - meta.timedOutAt < this.timedOutRecheckDelay(meta)) {
+        if (
+          meta.timedOutAt !== undefined &&
+          this.options.now() - meta.timedOutAt < this.timedOutRecheckDelay(meta.timeoutStreak ?? 1)
+        ) {
+          this.setState("too_large");
+          return;
+        }
+        if (this.declinedUntil !== null && this.options.now() < this.declinedUntil) {
           this.setState("too_large");
           return;
         }
@@ -359,6 +371,7 @@ export class WorkspaceIndex {
 
   /** Drops the copy and serves nothing until the workspace is measured again. */
   private async declineTooLarge(): Promise<void> {
+    this.declinedUntil = this.options.now() + this.options.tooLargeRecheckMs;
     await this.store.reset({ ...emptyIndexMeta(), tooLargeAt: this.options.now() }).catch(() => undefined);
     this.forgetLoaded();
     this.setState("too_large");
@@ -372,6 +385,7 @@ export class WorkspaceIndex {
   private async declineTimedOut(): Promise<void> {
     const previous = await this.store.readMeta().catch(() => null);
     const timeoutStreak = (previous?.timeoutStreak ?? 0) + 1;
+    this.declinedUntil = this.options.now() + this.timedOutRecheckDelay(timeoutStreak);
     await this.store
       .reset({ ...emptyIndexMeta(), timedOutAt: this.options.now(), timeoutStreak })
       .catch(() => undefined);
@@ -379,8 +393,8 @@ export class WorkspaceIndex {
     this.setState("too_large");
   }
 
-  private timedOutRecheckDelay(meta: IndexMeta): number {
-    const streak = Math.max(meta.timeoutStreak ?? 1, 1);
+  private timedOutRecheckDelay(timeoutStreak: number): number {
+    const streak = Math.max(timeoutStreak, 1);
     return Math.min(this.options.timedOutRecheckMs * 2 ** (streak - 1), this.options.tooLargeRecheckMs);
   }
 

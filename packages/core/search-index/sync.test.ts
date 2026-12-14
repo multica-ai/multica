@@ -174,6 +174,29 @@ describe("WorkspaceIndex", () => {
     expect(store.meta?.timeoutStreak).toBeUndefined();
   });
 
+  it.each(["search_index_too_large", "search_index_timed_out"])(
+    "keeps waiting after a %s decline when storing it fails",
+    async (code) => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: issueRecord(1, "Unstorable") });
+      const store = new MemoryIndexStore();
+      const { index } = makeIndex(server, store);
+      // Storage fills up: the decline cannot be written, so only memory holds the wait.
+      const reset = store.reset.bind(store);
+      store.reset = async (meta) => {
+        if (meta.tooLargeAt !== null || meta.timedOutAt !== undefined) throw new Error("QuotaExceededError");
+        return reset(meta);
+      };
+      server.failNext.manifest = new IndexFetchError("too large", 404, code);
+      await started(index);
+      await index.sync();
+      await index.sync();
+
+      expect(index.currentState).toBe("too_large");
+      expect(server.calls).toEqual(["manifest"]);
+    },
+  );
+
   it("rebuilds from a fresh manifest when the cursor expired", async () => {
     const server = new FakeServer();
     server.apply({ kind: "issue", record: issueRecord(1, "Before pruning") });
