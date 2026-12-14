@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -43,15 +44,40 @@ func withQoderGitHubApp(t *testing.T, handler http.HandlerFunc) int64 {
 	return installationID
 }
 
+// installationPermissionsStub answers GET /app/installations/909090 with the
+// given permissions; a nil map answers 500 so the installation is unreadable.
+func installationPermissionsStub(t *testing.T, w http.ResponseWriter, r *http.Request, granted map[string]string) bool {
+	t.Helper()
+	if r.Method != http.MethodGet || r.URL.Path != "/app/installations/909090" {
+		return false
+	}
+	if auth := r.Header.Get("Authorization"); !strings.HasPrefix(auth, "Bearer ") {
+		t.Errorf("installation read without App JWT: %q", auth)
+	}
+	if granted == nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": 909090, "permissions": granted})
+	return true
+}
+
 // The issued installation token request must name exactly one repository and
-// the minimal permission set, and the response must confirm that repository;
-// the returned token never reaches anything wider.
+// the permission set agents need, and the response must confirm that
+// repository; the returned token never reaches anything wider.
 func TestIssueQoderRepositoryTokenSingleRepositoryScope(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
+	granted := map[string]string{
+		"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read",
+		"actions": "read", "checks": "read", "statuses": "read", "administration": "write", "workflows": "write",
+	}
 	var requestBodies []map[string]any
 	installationID := withQoderGitHubApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if installationPermissionsStub(t, w, r, granted) {
+			return
+		}
 		if r.URL.Path != "/app/installations/909090/access_tokens" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
@@ -81,7 +107,12 @@ func TestIssueQoderRepositoryTokenSingleRepositoryScope(t *testing.T) {
 	if len(requestBodies) != 1 {
 		t.Fatalf("expected one token request, got %d", len(requestBodies))
 	}
-	want := map[string]any{"repositories": []any{"app"}, "permissions": map[string]any{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}}
+	// Permissions the installation grants but agents do not need
+	// (administration, workflows) are never requested.
+	want := map[string]any{"repositories": []any{"app"}, "permissions": map[string]any{
+		"actions": "read", "checks": "read", "contents": "write", "issues": "write",
+		"metadata": "read", "pull_requests": "write", "statuses": "read",
+	}}
 	raw, _ := json.Marshal(requestBodies[0])
 	rawWant, _ := json.Marshal(want)
 	if string(raw) != string(rawWant) {
@@ -89,14 +120,95 @@ func TestIssueQoderRepositoryTokenSingleRepositoryScope(t *testing.T) {
 	}
 }
 
-// An installation that never granted issues write still gets a token with
-// the core permission set rather than losing managed credentials.
-func TestIssueQoderRepositoryTokenFallsBackWithoutIssuesWrite(t *testing.T) {
+// Each optional permission is passed on exactly when the installation grants
+// it at the needed level, independently of the others, in a single mint.
+func TestIssueQoderRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	core := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	cases := []struct {
+		name    string
+		granted map[string]string
+		want    map[string]string
+	}{
+		{
+			name:    "CI reads without issues",
+			granted: map[string]string{"actions": "read", "checks": "read", "statuses": "read"},
+			want:    map[string]string{"actions": "read", "checks": "read", "statuses": "read"},
+		},
+		{
+			name:    "issues write without CI reads",
+			granted: map[string]string{"issues": "write"},
+			want:    map[string]string{"issues": "write"},
+		},
+		{
+			name:    "issues read only and checks write",
+			granted: map[string]string{"issues": "read", "checks": "write"},
+			want:    map[string]string{"checks": "read"},
+		},
+		{
+			name:    "core only",
+			granted: map[string]string{},
+			want:    map[string]string{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			granted := map[string]string{}
+			for k, v := range core {
+				granted[k] = v
+			}
+			for k, v := range tc.granted {
+				granted[k] = v
+			}
+			var requested []map[string]string
+			withQoderGitHubApp(t, func(w http.ResponseWriter, r *http.Request) {
+				if installationPermissionsStub(t, w, r, granted) {
+					return
+				}
+				var body struct {
+					Permissions map[string]string `json:"permissions"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				requested = append(requested, body.Permissions)
+				writeJSON(w, http.StatusCreated, map[string]any{
+					"token":        "ghs_granted",
+					"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
+				})
+			})
+			token, _, err := testHandler.issueQoderRepositoryToken(context.Background(), testWorkspaceID, "acme", "app")
+			if err != nil || token != "ghs_granted" {
+				t.Fatalf("issueQoderRepositoryToken = (%q, %v)", token, err)
+			}
+			want := map[string]string{}
+			for k, v := range core {
+				want[k] = v
+			}
+			for k, v := range tc.want {
+				want[k] = v
+			}
+			if len(requested) != 1 || !reflect.DeepEqual(requested[0], want) {
+				t.Fatalf("expected one mint with %v, got %v", want, requested)
+			}
+		})
+	}
+}
+
+// When the installation cannot be read, the mint asks for every optional
+// permission; if GitHub refuses that as ungranted, the core set still yields
+// a token rather than losing managed credentials.
+func TestIssueQoderRepositoryTokenFallsBackToCoreWhenOptionalRefused(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	var requested []map[string]any
 	withQoderGitHubApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if installationPermissionsStub(t, w, r, nil) {
+			return
+		}
 		var body struct {
 			Permissions map[string]any `json:"permissions"`
 		}
@@ -119,10 +231,15 @@ func TestIssueQoderRepositoryTokenFallsBackWithoutIssuesWrite(t *testing.T) {
 		t.Fatalf("issueQoderRepositoryToken = (%q, %v)", token, err)
 	}
 	if len(requested) != 2 {
-		t.Fatalf("expected issues-write attempt then core retry, got %v", requested)
+		t.Fatalf("expected all-optional attempt then core retry, got %v", requested)
 	}
-	if _, ok := requested[1]["issues"]; ok {
-		t.Fatalf("retry still requested issues: %v", requested[1])
+	for _, name := range []string{"issues", "actions", "checks", "statuses"} {
+		if _, ok := requested[0][name]; !ok {
+			t.Fatalf("first attempt missing %s: %v", name, requested[0])
+		}
+	}
+	if len(requested[1]) != 3 {
+		t.Fatalf("retry is not the core set: %v", requested[1])
 	}
 }
 

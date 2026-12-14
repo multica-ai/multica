@@ -450,7 +450,7 @@ func createRepositoriesInstallationToken(ctx context.Context, appJWT string, ins
 	if len(repos) == 1 {
 		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0])
 	}
-	return mintWithOptionalIssuesWrite(func(permissions map[string]string) (string, error) {
+	return mintWithGrantedPermissions(ctx, appJWT, installationID, func(permissions map[string]string) (string, error) {
 		return requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
 	})
 }
