@@ -928,8 +928,17 @@ func TestPatcherResendsRefusedCardAsText(t *testing.T) {
 		err      error
 		wantText bool
 	}{
-		{"content refused", &APIError{Op: "send markdown card", Code: 230099, Msg: "Failed to create card content"}, true},
+		{"too many tables", &APIError{Op: "send markdown card", Code: 230099, Msg: "Failed to create card content, ext=ErrCode: 11310; ErrMsg: card table number over limit; ErrorValue: table;"}, true},
 		{"refused with HTTP 400", &larkAPIStatusError{StatusCode: 400, Code: 230099}, true},
+		{"card too large", &APIError{Code: 230025}, true},
+		{"card too large with HTTP 400", &larkAPIStatusError{StatusCode: 400, Code: 230025}, true},
+		{"request timeout", &larkAPIStatusError{StatusCode: 408}, false},
+		{"unclassified bad request", &larkAPIStatusError{StatusCode: 400}, false},
+		{"rate limited with HTTP 400", &larkAPIStatusError{StatusCode: 400, Code: 230020}, false},
+		{"rate limited", &larkAPIStatusError{StatusCode: 429, Code: 230020}, false},
+		{"audit failed", &APIError{Code: 230028}, false},
+		{"still sending", &APIError{Code: 230049}, false},
+		{"server error", &larkAPIStatusError{StatusCode: 503, Code: 230099}, false},
 		{"response lost", errThreadReplyTransport, false},
 		{"token invalid", &APIError{Op: "send markdown card", Code: codeTenantTokenInvalid}, false},
 	} {

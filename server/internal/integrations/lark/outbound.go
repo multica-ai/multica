@@ -766,11 +766,19 @@ func sendWithReplyFallback(log *slog.Logger, op string, target ReplyTarget, send
 	return fmt.Errorf("%s: %w", op, err)
 }
 
-// cardContentRefused reports that Lark explicitly refused a card, so a resend
-// in another shape cannot duplicate it. Token and reply-target errors are
-// left to their own handling; resending as text would not fix either.
+// Only retry refusals that a different message format can resolve. A 4xx
+// alone does not distinguish a malformed card from a timeout or rate limit.
 func cardContentRefused(err error) bool {
-	return definiteMediaRefusal(err) && !isTokenError(larkErrorCode(err)) && !isThreadReplyUnsupported(err)
+	var status *larkAPIStatusError
+	if errors.As(err, &status) && status.StatusCode != 400 {
+		return false
+	}
+	switch larkErrorCode(err) {
+	case 230099, 230025: // Card creation failed, or message body too large.
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Patcher) installationCredentials(inst Installation) (InstallationCredentials, error) {
