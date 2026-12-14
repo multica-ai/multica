@@ -5493,8 +5493,14 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			"so a reference stays plain text",
 			// The courtesy-loop fact (the incident class behind #1581/#6453).
 			"whose only possible reply is another courtesy",
-			// The asymmetry that breaks ambiguous cases toward not mentioning.
-			"a missed mention costs one follow-up ask, a stray one costs a run",
+			// A missed handoff may stall indefinitely. Keep the courtesy
+			// guard above and pin the decision and delivery checks instead.
+			"who needs to act next",
+			"thread reply alone does not restart the delegating agent",
+			"squad rule or wakeup",
+			"use the mention link",
+			"Check the dispatch result",
+			"result itself finishes the work",
 			"Silence ends conversations",
 		} {
 			if !strings.Contains(s, want) {
@@ -5504,7 +5510,7 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 		// Neither the bare prescription (MUL-6417) nor the overreach that
 		// replaced it may come back: "never how someone finds out" was false
 		// for non-followers and suppressed legitimate human escalation.
-		for _, banned := range []string{"Default: NO mention", "never how someone finds out"} {
+		for _, banned := range []string{"Default: NO mention", "never how someone finds out", "a missed mention costs one follow-up ask"} {
 			if strings.Contains(s, banned) {
 				t.Errorf("Mentions section carries retired wording %q\n---\n%s", banned, s)
 			}
