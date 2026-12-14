@@ -836,8 +836,10 @@ func TestSendAttachmentsPicksMethodByContentType(t *testing.T) {
 		attachmentRow(2, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
 		attachmentRow(3, "https://cdn.example/k/clip.mp4", "clip.mp4", "video/mp4", 3),
 		attachmentRow(4, "https://cdn.example/k/notes", "notes", "text/plain", 3),
+		attachmentRow(5, "https://cdn.example/k/demo.gif", "demo.gif", "image/gif", 3),
 	}}, map[string][]byte{
 		"k/shot": []byte("png"), "k/report.pdf": []byte("pdf"), "k/clip.mp4": []byte("mp4"), "k/notes": []byte("txt"),
+		"k/demo.gif": []byte("gif"),
 	})
 
 	o.deliverAttachments(context.Background(), attachmentReply(target))
@@ -847,6 +849,7 @@ func TestSendAttachmentsPicksMethodByContentType(t *testing.T) {
 		{"sendDocument", "document", "report.pdf"},
 		{"sendVideo", "video", "clip.mp4"},
 		{"sendDocument", "document", "notes.txt"},
+		{"sendAnimation", "animation", "demo.gif"},
 	}
 	if len(bot.sends) != len(want) {
 		t.Fatalf("sends = %+v", bot.sends)
@@ -1117,6 +1120,9 @@ func TestOutboundMediaHelpers(t *testing.T) {
 		{"image/png; charset=binary", 10, "photo"},
 		{"image/svg+xml", 10, "document"},
 		{"image/png", maxOutboundPhotoBytes + 1, "document"},
+		// Telegram keeps one still frame of a GIF sent as a photo.
+		{"image/gif", 10, "animation"},
+		{"image/gif", maxOutboundPhotoBytes + 1, "animation"},
 		{"video/mp4", 10, "video"},
 		{"video/quicktime", 10, "document"},
 		{"audio/mpeg", 10, "audio"},
