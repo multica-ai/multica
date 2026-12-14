@@ -68,27 +68,37 @@ func TestDowngradeExcessMarkdownTables(t *testing.T) {
 	}
 }
 
-// Both the first send and the image patch build their body here, so the limit
-// holds for a card that gains images after it went out.
-func TestMarkdownCardJSONAppliesTableLimit(t *testing.T) {
-	for _, tables := range []int{larkCardMaxTables, larkCardMaxTables + 1} {
-		body, err := markdownCardJSON(strings.Repeat(testTable+"\n", tables)+"![chart](img_fake)", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var card struct {
-			Body struct{ Elements []struct{ Content string } }
-		}
-		if err := json.Unmarshal([]byte(body), &card); err != nil {
-			t.Fatal(err)
-		}
-		content := card.Body.Elements[0].Content
-		want := tables
-		if tables > larkCardMaxTables {
-			want = 0
-		}
-		if got := countMarkdownTables(content); got != want || !strings.Contains(content, "![chart](img_fake)") {
-			t.Fatalf("%d tables: card has %d native tables, want %d:\n%s", tables, got, want, content)
+func TestMarkdownCardContentAppliesTableLimit(t *testing.T) {
+	// The report in #12635 had thirteen tables and one fenced code block.
+	const code = "```go\nfunc f() {}\n```"
+	const chart = "![chart](https://example.com/chart.png)"
+	for _, tables := range []int{4, 5, 13} {
+		report := strings.Repeat("## Section\n\n"+testTable+"\n", tables) + code + "\n\n" + chart
+		for _, tc := range []struct {
+			images []uploadedCardImage
+			want   string
+		}{
+			{nil, "[chart](https://example.com/chart.png)"},
+			{[]uploadedCardImage{{id: "a1", url: "https://example.com/chart.png", key: "img_fake"}}, "![chart](img_fake)"},
+		} {
+			body, err := markdownCardContent(report, "", tc.images)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var card struct {
+				Body struct{ Elements []struct{ Content string } }
+			}
+			if err := json.Unmarshal([]byte(body), &card); err != nil {
+				t.Fatal(err)
+			}
+			content := card.Body.Elements[0].Content
+			want := tables
+			if tables > larkCardMaxTables {
+				want = 0
+			}
+			if got := countMarkdownTables(content); got != want || !strings.HasSuffix(content, code+"\n\n"+tc.want) {
+				t.Fatalf("%d tables: card has %d native tables, want %d:\n%s", tables, got, want, content)
+			}
 		}
 	}
 }
