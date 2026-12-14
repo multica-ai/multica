@@ -357,4 +357,93 @@ describe("useInboxSnooze", () => {
     expect(api.snoozeInboxIssue).toHaveBeenLastCalledWith("i1", earlier.toISOString());
     expect(api.unsnoozeInboxIssue).not.toHaveBeenCalled();
   });
+
+  it("matches undo scope by issueId even when item-level snooze omits issue_id", async () => {
+    vi.mocked(api.unsnoozeInbox).mockResolvedValue({ issue_id: "i1", count: 1, discarded: 0 });
+    function Controls() {
+      const { snooze, unsnooze } = useInboxSnooze();
+      return (
+        <>
+          <button type="button" onClick={() => snooze({ id: "n1" }, later)}>
+            Reschedule item
+          </button>
+          <button type="button" onClick={() => unsnooze("n1", "i1")}>
+            Bring back item
+          </button>
+        </>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient([snoozedEntry])}>
+        <Controls />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByText("Reschedule item"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByText("Bring back item"));
+    await waitFor(() => expect(api.unsnoozeInbox).toHaveBeenCalledTimes(1));
+    expect(toast.dismiss).toHaveBeenCalledWith("toast-id");
+
+    // Pressing Z after bringing the item back must NOT re-snooze it.
+    fireEvent.keyDown(document, { key: "z" });
+    expect(api.snoozeInbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not register a stale Undo toast when a slow reschedule resolves after Cancel snooze", async () => {
+    let resolveReschedule!: (value: {
+      issue_id: string;
+      item_id: string;
+      snoozed_until: string;
+      count: number;
+      created: boolean;
+    }) => void;
+    vi.mocked(api.snoozeInboxIssue).mockImplementation(
+      () => new Promise((resolve) => (resolveReschedule = resolve)),
+    );
+    vi.mocked(api.unsnoozeInboxIssue).mockResolvedValue({ issue_id: "i1", count: 0, discarded: 1 });
+
+    function Controls() {
+      const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+      return (
+        <>
+          <button type="button" onClick={() => snoozeIssue({ id: "i1" }, later)}>
+            Reschedule issue
+          </button>
+          <button type="button" onClick={() => unsnoozeIssue("i1", { discard: true })}>
+            Cancel issue
+          </button>
+        </>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient([snoozedEntry])}>
+        <Controls />
+      </QueryClientProvider>,
+    );
+
+    // 1. Start a slow reschedule.
+    fireEvent.click(screen.getByText("Reschedule issue"));
+    await waitFor(() => expect(api.snoozeInboxIssue).toHaveBeenCalledTimes(1));
+
+    // 2. Click Cancel before the reschedule resolves.
+    fireEvent.click(screen.getByText("Cancel issue"));
+
+    // 3. The earlier reschedule now resolves late -> must NOT register an Undo toast.
+    await act(async () =>
+      resolveReschedule({
+        issue_id: "i1",
+        item_id: "n1",
+        snoozed_until: later.toISOString(),
+        count: 1,
+        created: false,
+      }),
+    );
+    await waitFor(() => expect(api.unsnoozeInboxIssue).toHaveBeenCalledTimes(1));
+
+    // Pressing Z must NOT resurrect the cancelled reminder.
+    fireEvent.keyDown(document, { key: "z" });
+    expect(api.snoozeInboxIssue).toHaveBeenCalledTimes(1);
+  });
 });

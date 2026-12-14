@@ -694,6 +694,55 @@ describe("IssueInboxBar", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /^Bring back now/ }));
     expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" });
   });
+
+  it("reschedules and cancels a snoozed inbox reminder by issueId and clears its undo toast on H", async () => {
+    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    state.snoozeIssue.mockResolvedValue({
+      issue_id: "issue-1",
+      item_id: "n-1",
+      snoozed_until: until,
+      count: 1,
+      created: false,
+    });
+    setup({
+      rows: [ROWS[1]!],
+      snoozed: [
+        {
+          issue_id: "issue-1",
+          issue_identifier: "MUL-1",
+          issue_title: "Standalone task",
+          issue_status: "todo",
+          item_id: "n-1",
+          snoozed_until: until,
+          snoozed_at: SNOOZED_AT,
+          updates: 0,
+          standalone: true,
+        },
+      ],
+    });
+
+    // Reschedule from the Snoozed inbox header -> uses issue-level endpoint so a
+    // preceding cancel deleting n-1 cannot cause a 404.
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^3 hours/ }));
+    await waitFor(() =>
+      expect(state.snoozeIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ issueId: "issue-1", issueIdentifier: "MUL-1" }),
+      ),
+    );
+    expect(state.snooze).not.toHaveBeenCalled();
+
+    // Press H to bring back -> dismisses the reschedule Undo toast so Z does not re-snooze.
+    fireEvent.keyDown(document, { key: "h", code: "KeyH" });
+    await waitFor(() => expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" }));
+    fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    expect(state.snoozeIssue).toHaveBeenCalledTimes(1);
+
+    // Cancel snooze uses issue-level discard.
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel snooze" }));
+    expect(state.unsnoozeIssue).toHaveBeenCalledWith({ issueId: "issue-1", discard: true });
+  });
 });
 
 describe("IssueInboxBar once an action is undone", () => {

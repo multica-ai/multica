@@ -21,6 +21,21 @@ import { dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 
 const snoozeUndoScope = (wsId: string, key: string) => `snooze:${wsId}:${key}`;
 
+// Per-(workspace, issue) sequence counter so a late response from an earlier
+// snooze/unsnooze request that has already been superseded by a newer action
+// on the same issue never registers a stale Undo toast (MUL-11141).
+const snoozeActionSeq = new Map<string, number>();
+
+function nextSnoozeActionSeq(scope: string): number {
+  const seq = (snoozeActionSeq.get(scope) ?? 0) + 1;
+  snoozeActionSeq.set(scope, seq);
+  return seq;
+}
+
+function isLatestSnoozeAction(scope: string, seq: number): boolean {
+  return snoozeActionSeq.get(scope) === seq;
+}
+
 function validNonNegativeCount(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
@@ -67,8 +82,17 @@ export function useInboxSnooze() {
     (item: { id: string; issue_id?: string | null; read?: boolean }, until: Date) => {
       const wasRead = item.read === true;
       const previous = cachedInboxSnoozedUntil(qc, wsId, item.id);
-      const key = item.issue_id ?? item.id;
+      const resolvedIssueId =
+        item.issue_id ??
+        qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId))?.find((entry) => entry.item_id === item.id)
+          ?.issue_id ??
+        qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((entry) => entry.id === item.id)?.issue_id ??
+        null;
+      const key = resolvedIssueId ?? item.id;
+      const scope = snoozeUndoScope(wsId, key);
+      const seq = nextSnoozeActionSeq(scope);
       const undo = () => {
+        nextSnoozeActionSeq(scope);
         returnRow(key);
         if (previous && previous.getTime() > Date.now()) {
           snoozeAsync({ id: item.id, until: previous }).catch(failed(t(($) => $.snooze.failed)));
@@ -77,14 +101,16 @@ export function useInboxSnooze() {
         }
       };
       snoozeAsync({ id: item.id, until }).then(
-        () =>
+        () => {
+          if (!isLatestSnoozeAction(scope, seq)) return;
           toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
             label: t(($) => $.snooze.undo),
             undo,
-            scope: snoozeUndoScope(wsId, key),
-          }),
+            scope,
+          });
+        },
         (err: unknown) => {
-          returnRow(key);
+          if (isLatestSnoozeAction(scope, seq)) returnRow(key);
           failed(t(($) => $.snooze.failed))(err);
         },
       );
@@ -96,10 +122,13 @@ export function useInboxSnooze() {
   const unsnooze = useCallback(
     (itemId: string, key: string, options?: { discard?: boolean }) => {
       const discard = options?.discard === true;
-      dismissInboxUndo(snoozeUndoScope(wsId, key));
+      const scope = snoozeUndoScope(wsId, key);
+      const seq = nextSnoozeActionSeq(scope);
+      dismissInboxUndo(scope);
       returnRow(key);
       unsnoozeAsync(discard ? { id: itemId, discard: true } : { id: itemId }).then(
         (res) => {
+          if (!isLatestSnoozeAction(scope, seq)) return;
           const hasCounts = res != null && (res.count !== undefined || res.discarded !== undefined);
           if (hasCounts) {
             const discardedCount = res.discarded === undefined ? 0 : validNonNegativeCount(res.discarded);
@@ -168,6 +197,8 @@ export function useIssueSnooze() {
         ?.find((item) => item.issue_id === issue.id && !item.archived);
       const wasRead = activeItem?.read === true;
       const readItemId = wasRead ? activeItem?.id : undefined;
+      const scope = snoozeUndoScope(wsId, issue.id);
+      const seq = nextSnoozeActionSeq(scope);
       snoozeIssueAsync({
         issueId: issue.id,
         until,
@@ -175,11 +206,13 @@ export function useIssueSnooze() {
         issueTitle: issue.title,
         issueStatus: issue.status,
       }).then(
-        (res) =>
+        (res) => {
+          if (!isLatestSnoozeAction(scope, seq)) return;
           toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
             label: t(($) => $.snooze.undo),
-            scope: snoozeUndoScope(wsId, issue.id),
+            scope,
             undo: () => {
+              nextSnoozeActionSeq(scope);
               returnRow(issue.id);
               if (res.created) {
                 unsnoozeIssueAsync({ issueId: issue.id, discard: true }).catch(
@@ -199,7 +232,8 @@ export function useIssueSnooze() {
                 );
               }
             },
-          }),
+          });
+        },
         failed(t(($) => $.snooze.failed)),
       );
     },
@@ -210,10 +244,13 @@ export function useIssueSnooze() {
   const unsnoozeIssue = useCallback(
     (issueId: string, options?: { discard?: boolean }) => {
       const discard = options?.discard === true;
-      dismissInboxUndo(snoozeUndoScope(wsId, issueId));
+      const scope = snoozeUndoScope(wsId, issueId);
+      const seq = nextSnoozeActionSeq(scope);
+      dismissInboxUndo(scope);
       returnRow(issueId);
       unsnoozeIssueAsync(discard ? { issueId, discard: true } : { issueId }).then(
         (res) => {
+          if (!isLatestSnoozeAction(scope, seq)) return;
           const discardedCount = res?.discarded === undefined ? 0 : validNonNegativeCount(res.discarded);
           const unsnoozedCount = res?.count === undefined ? 0 : validNonNegativeCount(res.count);
           if (discardedCount === null || unsnoozedCount === null) return;

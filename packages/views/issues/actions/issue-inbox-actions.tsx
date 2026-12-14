@@ -63,6 +63,7 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const markRead = useMarkInboxRead();
   const markUnread = useMarkInboxUnread();
   const { snooze, unsnooze } = useInboxSnooze();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = item ? undefined : findSnoozedInboxIssue(snoozedList, issueId);
 
@@ -170,8 +171,9 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
     snoozed,
     next,
     restore,
-    snooze,
     unsnooze,
+    snoozeIssue,
+    unsnoozeIssue,
     archiveItem,
     unsubscribeItem,
     snoozeItem,
@@ -213,8 +215,9 @@ export function IssueInboxBar({
     snoozed,
     next,
     restore,
-    snooze,
     unsnooze,
+    snoozeIssue,
+    unsnoozeIssue,
     archiveItem,
     unsubscribeItem,
     snoozeItem,
@@ -253,9 +256,19 @@ export function IssueInboxBar({
           until={new Date(snoozed.snoozed_until)}
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
-          onSnooze={(until) => snooze({ id: snoozed.item_id }, until)}
+          onSnooze={(until) =>
+            snoozeIssue(
+              {
+                id: issueId,
+                identifier: snoozed.issue_identifier,
+                title: snoozed.issue_title,
+                status: snoozed.issue_status,
+              },
+              until,
+            )
+          }
           onUnsnooze={() => unsnooze(snoozed.item_id, issueId)}
-          onCancel={snoozed.standalone ? () => unsnooze(snoozed.item_id, issueId, { discard: true }) : undefined}
+          onCancel={snoozed.standalone ? () => unsnoozeIssue(issueId, { discard: true }) : undefined}
           next={settled ? next : null}
           onNext={moveOn}
         />
