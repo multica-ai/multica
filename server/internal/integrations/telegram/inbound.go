@@ -191,7 +191,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 			body = leadWithPlaceholder(media.Placeholder, text)
 		}
 		commandText = "Forwarded message: " + body
-		forceFresh, startChat = false, false
+		forceFresh, startChat, bareControl = false, false, false
 		own = "<forwarded_message>\n" + body + "\n</forwarded_message>"
 		agentText = own
 	}
@@ -199,9 +199,10 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	// sent it, as long as the reply addresses the bot at all. The bot's own
 	// answers and earlier private messages are no exception: the agent cannot
 	// tell which of them "this" means, and after /new or /clear it no longer
-	// has them. Only a bare /new or /clear leaves the bot's message out: in a
-	// group replying to the bot is how a member addresses it, and the command
-	// alone must not start a run.
+	// has them. Only a bare /new or /clear in reply to the bot's text in a
+	// group leaves it out: there replying to the bot is how a member addresses
+	// it, and the command alone must not start a run. A private chat needs no
+	// reply to address the bot, so a reply there always selects the message.
 	quoted, quotedChatID := m.ReplyToMessage, m.Chat.ID
 	external := m.ExternalReply != nil && addressed
 	if external {
@@ -212,7 +213,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if quoted != nil && addressed {
 		quotedMedia = mediaFromMessage(quoted)
 	}
-	quotesMessage := quoted != nil && addressed && (external || quotedMedia != nil || !bareControl || !repliedToBot)
+	quotesMessage := quoted != nil && addressed && (external || quotedMedia != nil || !(bareControl && chatType == channel.ChatTypeGroup && repliedToBot))
 	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
 	hasSelectedContext := quotesMessage || quotesPart
 	if quotesPart {

@@ -54,8 +54,15 @@ func TestInboundReplyCarriesWhatTheSenderQuoted(t *testing.T) {
 			selected: true,
 		},
 		{
-			name:    "bare /new in reply to the bot only starts a chat",
-			message: `{` + private + `,"text":"/new",` + botReply + `}`,
+			name:     "bare /new in reply to the bot in a private chat starts from its message",
+			message:  `{` + private + `,"text":"/new",` + botReply + `}`,
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>",
+			command:  "/new",
+			selected: true,
+		},
+		{
+			name:    "bare /new in reply to the bot in a group only starts a chat",
+			message: `{` + group + `,"text":"/new",` + botReply + `}`,
 			command: "/new",
 		},
 		{
