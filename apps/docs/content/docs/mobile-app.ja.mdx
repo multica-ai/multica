@@ -3,108 +3,18 @@ title: モバイルアプリ (iOS)
 description: ソースコードから Multica を iPhone にインストールし、Cloud またはセルフホストインスタンスに接続します。
 ---
 
-import { Callout } from "fumadocs-ui/components/callout";
-import { Step, Steps } from "fumadocs-ui/components/steps";
+## iPhone または iPad 用に Multica をビルドする
 
-Multica の iOS クライアントはまだ App Store にありません。Mac で公開されているソースリポジトリから Release 版をビルドし、自分の iPhone にインストールできます。Android クライアントはまだ提供されていません。
+SwiftUI クライアントは iOS 17 以降に対応しています。メールの確認コードでログインすると、受信トレイの確認、返信、タスクの作成と割り当て、実行状況の確認ができます。実行に追加したメッセージはタスクのコメントにも表示されます。
 
-インストールしたアプリはデフォルトで Multica Cloud に接続し、既存のアカウントでそのままサインインできます。ワークスペース、タスク、コメント、実行履歴はすべてサーバー側に保存されるため、Web や Desktop から同期する必要はありません。
+Xcode 16 以降を搭載した Mac でリポジトリを複製し、プロジェクトを開きます。
 
-## 事前準備
-
-必要なもの:
-
-- Xcode をインストールした Mac。
-- **Xcode → Settings → Accounts** でサインイン済みの Apple ID。
-- USB で接続した iPhone。
-- iPhone の **設定 → プライバシーとセキュリティ** でデベロッパモードを有効にしておくこと。
-- Node.js、pnpm、Git。
-
-Xcode や実機の開発環境がまだ設定されていない場合は、先に Expo の [iOS デバイスの環境セットアップ](https://docs.expo.dev/get-started/set-up-your-environment/)を完了してください。
-
-## iPhone へのインストール
-
-<Steps>
-<Step>
-リポジトリをクローンして依存関係をインストールします:
-
-```bash
+```sh
 git clone https://github.com/multica-ai/multica.git
 cd multica
-pnpm install
-```
-</Step>
-<Step>
-リポジトリのルートから実行します:
-
-```bash
-pnpm ios:mobile:device:prod:release
+open apps/mobile/Multica.xcodeproj
 ```
 
-これは Metro に依存しない Release 版をビルドし、接続中の iPhone にインストールします。初回ビルドは iOS の依存関係をダウンロードして React Native をコンパイルするため時間がかかりますが、以降は Xcode のキャッシュを再利用します。
-</Step>
-<Step>
-iPhone でアプリを開きます。起動がブロックされた場合は、**設定 → 一般 → VPN とデバイス管理** で対応する開発者証明書を信頼してください。
-</Step>
-</Steps>
+Multica スキームとシミュレータを選択し、⌘R を押します。実機の場合は Xcode で Apple ID にサインインし、端末のデベロッパモードを有効にして Mac に接続し、実行先に選びます。**Signing & Capabilities** でチームと固有のバンドル ID を設定します。デバッガなしで起動するには Release 構成を使用します。
 
-## 無料署名の 7 日制限
-
-無料の Apple ID で署名したアプリは 7 日間しか使えません。期限が切れたら、iPhone を Mac に接続し直し、同じビルドコマンドをもう一度実行すれば再署名できます。
-
-Apple Developer Program アカウントで署名すると有効期間が長くなり、TestFlight や正式な配布にも使えます。どちらの署名でも、再インストールや再署名によってサーバー側のデータが失われることはありません。
-
-## 署名の失敗
-
-Xcode が `No matching provisioning profiles found` と報告する場合、デフォルトの bundle identifier があなたの Apple ID に属していない可能性があります。自分が管理する逆ドメイン名に切り替えて再ビルドしてください:
-
-```bash
-export EXPO_BUNDLE_IDENTIFIER_PROD=com.yourname.multica
-pnpm ios:mobile:device:prod:release
-```
-
-この値はあなたの Apple Developer team で利用できれば十分で、Multica のアカウントやワークスペースには影響しません。
-
-## 更新
-
-自分でインストールした iOS ビルドは自動更新されません。最新のコードを取得し、依存関係を更新して再ビルドします:
-
-```bash
-git pull --ff-only
-pnpm install
-pnpm ios:mobile:device:prod:release
-```
-
-## セルフホストインスタンスへの接続
-
-Release ビルドは API アドレスをアプリに埋め込みます。`apps/mobile/.env.production` は公開されている multica.ai のデフォルト値とともにコミットされているため、新しくクローンした状態でも本番ビルドができます。
-
-セルフホストインスタンスに接続するには:
-
-<Steps>
-<Step>
-`apps/mobile/.env.production.example` を `apps/mobile/.env.production.local` としてコピーし、コピーにアドレスを書きます:
-
-```dotenv
-EXPO_PUBLIC_API_URL=https://api.example.com
-EXPO_PUBLIC_WEB_URL=https://app.example.com
-```
-
-`.local` ファイルはコミット済みのデフォルトをキーごとに上書きし、gitignore されるため、個人の API アドレスがリポジトリに入ることはありません。`EXPO_PUBLIC_API_URL` は必須です。`EXPO_PUBLIC_WEB_URL` は "Copy link" や "Open on web" などの入口に使われます。両方を設定してください。書かなかったキーには multica.ai のデフォルト値が使われるため、これらの入口がセルフホストインスタンスではなく multica.ai を開きます。
-</Step>
-<Step>
-ビルドコマンド `pnpm ios:mobile:device:prod:release` を再実行します。iPhone がこの API アドレスに到達できる必要があります。LAN のアドレスを使う場合は `localhost` と書かないでください。iPhone 上では iPhone 自身を指します。
-</Step>
-</Steps>
-
-<Callout type="warning">
-`.env.production` を直接編集すると、現在のチェックアウトの本番設定が変わります。個人の値は gitignore された `.env.production.local` に書いてください。
-</Callout>
-
-モバイルの開発、Simulator の使用、staging への接続については、リポジトリの [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) を参照してください。
-
-## 次のステップ
-
-- [クイックスタート](/cloud-quickstart) — 初回の実行を完了する。
-- [デスクトップアプリ](/desktop-app) — デスクトップタブと内蔵デーモン。
-- [トラブルシューティング](/troubleshooting) — 接続と実行の問題の診断。
+既定の接続先は Multica Cloud です。セルフホストの場合はターゲットのビルド設定 `MULTICA_API_HOST` に HTTPS のホスト名のみを指定して再ビルドします。旧版のローカル下書きは更新前に保存し、更新後に再度ログインしてください。サーバーのデータはワークスペースに残ります。

@@ -261,7 +261,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 ## アーキテクチャ
 
 ```
-   Web (browser)        Desktop (Electron)        iPhone · iPad (Expo)
+   Web (browser)        Desktop (Electron)        iPhone · iPad (SwiftUI)
          │                      │                          │
          ▼                      │                          │
   ┌──────────────┐              │                          │
@@ -287,7 +287,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | --- | --- |
 | Web | Next.js 16 (App Router) |
 | デスクトップ | Electron。Web の UI パッケージを共有 |
-| モバイル | Expo / React Native（iPhone と iPad） |
+| モバイル | SwiftUI（iPhone と iPad） |
 | バックエンド | Go（Chi router、sqlc、gorilla/websocket） |
 | データベース | PostgreSQL 17（`pgcrypto` + `pg_trgm`） |
 | エージェントランタイム | [対応する任意のエージェント CLI](#対応するエージェント-cli) を実行するローカルデーモン |

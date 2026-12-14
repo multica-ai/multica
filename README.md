@@ -267,7 +267,7 @@ and [Português (Brasil)](https://multica.ai/docs/pt-BR).
 ## Architecture
 
 ```
-   Web (browser)        Desktop (Electron)        iPhone · iPad (Expo)
+   Web (browser)        Desktop (Electron)        iPhone · iPad (SwiftUI)
          │                      │                          │
          ▼                      │                          │
   ┌──────────────┐              │                          │
@@ -293,7 +293,7 @@ and [Português (Brasil)](https://multica.ai/docs/pt-BR).
 | --- | --- |
 | Web | Next.js 16 (App Router) |
 | Desktop | Electron, sharing the web UI packages |
-| Mobile | Expo / React Native (iPhone and iPad) |
+| Mobile | SwiftUI (iPhone and iPad) |
 | Backend | Go (Chi router, sqlc, gorilla/websocket) |
 | Database | PostgreSQL 17 (`pgcrypto` + `pg_trgm`) |
 | Agent runtime | Local daemon executing any [supported agent CLI](#supported-agent-clis-31) |

@@ -11,7 +11,7 @@ Multica is a task management platform where people and agents collaborate on iss
 
 ## Package Boundaries
 
-Dependency direction is `views -> core + ui` (`core` and `ui` stay independent); `apps/web` and `apps/desktop` own framework/Electron wiring; `apps/mobile` is independent and imports only types and pure utility subpaths from `@multica/core`. ESLint enforces the `packages/core`, `packages/ui`, `packages/views`, and `apps/mobile` import/store/storage rules.
+Dependency direction is `views -> core + ui` (`core` and `ui` stay independent); `apps/web` and `apps/desktop` own framework/Electron wiring; `apps/mobile` is an independent SwiftUI client of the HTTP API. ESLint enforces the JavaScript package boundaries.
 
 - Extract logic shared by web and desktop into `packages/core` or `packages/views`; inject platform UI through props/slots and wire shared features into both web routes and the desktop router/overlay.
 - Keep `apps/docs/content/docs/developers/conventions*.mdx` (all locales) in sync when changing package boundaries.
@@ -25,7 +25,7 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
 - Go backend: `make test` (or `cd server && go test ./internal/migrations ./cmd/migrate` for migrations)
 - Combined: `make check`; E2E: `pnpm exec playwright test`
-- Mobile: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test`
+- Mobile: follow the simulator and Release checks in `apps/mobile/README.md`.
 
 ## Non-Enforceable Invariants
 

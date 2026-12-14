@@ -3,108 +3,18 @@ title: 모바일 앱(iOS)
 description: 소스에서 Multica를 빌드해 iPhone에 설치하고 Cloud 또는 자체 호스팅 인스턴스에 연결합니다.
 ---
 
-import { Callout } from "fumadocs-ui/components/callout";
-import { Step, Steps } from "fumadocs-ui/components/steps";
+## iPhone 또는 iPad용 Multica 빌드
 
-Multica iOS 클라이언트는 아직 App Store에 출시되지 않았습니다. Mac에서 공개 소스 저장소의 Release 버전을 빌드해 자신의 iPhone에 설치할 수 있습니다. Android 클라이언트는 아직 제공하지 않습니다.
+SwiftUI 클라이언트에는 iOS 17 이상이 필요합니다. 이메일 인증 코드로 로그인하면 받은 편지함을 확인하고 토론에 답하거나 작업을 만들고 할당하며 개별 실행을 확인할 수 있습니다. 실행에 추가한 메시지는 작업 토론에도 표시됩니다.
 
-설치된 앱은 기본적으로 Multica Cloud에 연결되며 기존 계정으로 로그인하면 됩니다. 워크스페이스, 태스크, 댓글, 실행 기록은 모두 서버에 저장되므로 Web이나 Desktop에서 동기화할 필요가 없습니다.
+Xcode 16 이상이 설치된 Mac에서 저장소를 복제하고 프로젝트를 엽니다.
 
-## 준비 사항
-
-다음 항목이 필요합니다.
-
-- Xcode가 설치된 Mac
-- **Xcode → Settings → Accounts**에서 로그인한 Apple ID
-- USB로 연결된 iPhone
-- iPhone의 **설정 → 개인정보 보호 및 보안**에서 활성화한 개발자 모드
-- Node.js, pnpm, Git
-
-Xcode 또는 실제 기기 개발 환경이 설정되지 않았다면 먼저 Expo의 [iOS Device 환경 설정](https://docs.expo.dev/get-started/set-up-your-environment/)을 완료하세요.
-
-## iPhone에 설치
-
-<Steps>
-<Step>
-저장소를 clone하고 의존성을 설치합니다.
-
-```bash
+```sh
 git clone https://github.com/multica-ai/multica.git
 cd multica
-pnpm install
-```
-</Step>
-<Step>
-저장소 루트에서 다음 명령을 실행합니다.
-
-```bash
-pnpm ios:mobile:device:prod:release
+open apps/mobile/Multica.xcodeproj
 ```
 
-Metro에 의존하지 않는 Release 버전을 빌드해 연결된 iPhone에 설치합니다. 처음 빌드할 때는 iOS 의존성을 내려받고 React Native를 컴파일하며 이후에는 Xcode 캐시를 재사용합니다.
-</Step>
-<Step>
-iPhone에서 앱을 엽니다. 실행이 차단되면 **설정 → 일반 → VPN 및 기기 관리**에서 해당 개발자 인증서를 신뢰하도록 설정하세요.
-</Step>
-</Steps>
+Multica 스킴과 시뮬레이터를 선택하고 ⌘R을 누릅니다. 실제 기기에서는 Xcode에 Apple ID로 로그인하고 기기에서 개발자 모드를 켠 후 Mac에 연결하여 실행 대상으로 선택합니다. **Signing & Capabilities**에서 팀과 고유한 번들 ID를 선택합니다. 디버거 없이 실행하려면 Release 구성을 사용하세요.
 
-## 무료 서명의 7일 제한
-
-무료 Apple ID로 서명한 앱은 7일 동안만 사용할 수 있습니다. 만료되면 iPhone을 Mac에 다시 연결하고 같은 빌드 명령을 실행해 서명을 갱신하세요.
-
-Apple Developer Program 계정으로 서명하면 유효 기간이 더 길고 TestFlight와 정식 배포에도 사용할 수 있습니다. 어떤 서명을 사용하더라도 재설치나 서명 갱신으로 서버 데이터가 사라지지 않습니다.
-
-## 서명 실패
-
-Xcode에 `No matching provisioning profiles found`가 표시되면 기본 bundle identifier가 Apple ID에 속하지 않을 수 있습니다. 자신이 제어하는 역방향 도메인으로 바꾼 뒤 다시 빌드하세요.
-
-```bash
-export EXPO_BUNDLE_IDENTIFIER_PROD=com.yourname.multica
-pnpm ios:mobile:device:prod:release
-```
-
-이 값은 자신의 Apple Developer team에서 사용할 수 있기만 하면 되며 Multica 계정이나 워크스페이스에는 영향을 주지 않습니다.
-
-## 업데이트
-
-직접 설치한 iOS 버전은 자동으로 업데이트되지 않습니다. 최신 코드를 pull하고 의존성을 업데이트한 뒤 다시 빌드하세요.
-
-```bash
-git pull --ff-only
-pnpm install
-pnpm ios:mobile:device:prod:release
-```
-
-## 자체 호스팅 인스턴스 연결
-
-Release 빌드는 API 주소를 앱에 포함합니다. `apps/mobile/.env.production`은 공개 multica.ai 기본값과 함께 커밋되어 있어 새로 클론한 상태에서도 프로덕션 빌드가 가능합니다.
-
-자체 호스팅 인스턴스에 연결하려면 다음과 같이 합니다.
-
-<Steps>
-<Step>
-`apps/mobile/.env.production.example`을 `apps/mobile/.env.production.local`로 복사하고 복사본에 주소를 적습니다.
-
-```dotenv
-EXPO_PUBLIC_API_URL=https://api.example.com
-EXPO_PUBLIC_WEB_URL=https://app.example.com
-```
-
-`.local` 파일은 커밋된 기본값을 키 단위로 덮어쓰며 gitignore되므로 개인 API 주소가 저장소에 들어가지 않습니다. `EXPO_PUBLIC_API_URL`은 필수입니다. `EXPO_PUBLIC_WEB_URL`은 "Copy link", "Open on web" 같은 메뉴에 사용됩니다. 두 값을 모두 설정하세요. 적지 않은 키는 multica.ai 기본값을 그대로 쓰므로 이 메뉴가 자체 호스팅 인스턴스 대신 multica.ai를 엽니다.
-</Step>
-<Step>
-빌드 명령 `pnpm ios:mobile:device:prod:release`를 다시 실행합니다. iPhone에서 이 API 주소에 접근할 수 있어야 합니다. 로컬 네트워크 주소를 사용할 때는 `localhost`를 쓰지 마세요. iPhone에서는 휴대전화 자체를 가리킵니다.
-</Step>
-</Steps>
-
-<Callout type="warning">
-`.env.production`을 직접 수정하면 현재 checkout의 프로덕션 설정이 바뀝니다. 개인 값은 gitignore된 `.env.production.local`에 두세요.
-</Callout>
-
-모바일 개발, Simulator 사용, staging 연결 방법은 저장소의 [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md)를 참고하세요.
-
-## 다음 단계
-
-- [빠른 시작](/cloud-quickstart) — 첫 실행을 완료합니다.
-- [Desktop 앱](/desktop-app) — 데스크톱 탭과 내장 데몬을 알아봅니다.
-- [문제 해결](/troubleshooting) — 연결 및 실행 문제를 해결합니다.
+기본 연결 대상은 Multica Cloud입니다. 자체 호스팅을 사용한다면 대상의 `MULTICA_API_HOST` 빌드 설정에 프로토콜과 경로를 제외한 HTTPS 호스트 이름을 입력하고 다시 빌드하세요. 이전 버전에서 업그레이드하기 전에 로컬 초안을 저장하고 다시 로그인하세요. 서버 데이터는 워크스페이스에 유지됩니다.

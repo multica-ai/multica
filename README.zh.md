@@ -251,7 +251,7 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 ## 架构
 
 ```
-   Web（浏览器）        桌面端（Electron）        iPhone · iPad（Expo）
+   Web（浏览器）        桌面端（Electron）        iPhone · iPad（SwiftUI）
          │                      │                          │
          ▼                      │                          │
   ┌──────────────┐              │                          │
@@ -277,7 +277,7 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 | --- | --- |
 | Web | Next.js 16 (App Router) |
 | 桌面端 | Electron，复用 Web 的 UI 包 |
-| 移动端 | Expo / React Native（iPhone 与 iPad） |
+| 移动端 | SwiftUI（iPhone 与 iPad） |
 | 后端 | Go (Chi router, sqlc, gorilla/websocket) |
 | 数据库 | PostgreSQL 17（`pgcrypto` + `pg_trgm`） |
 | 智能体运行时 | 本地守护进程拉起任意一种[受支持的智能体 CLI](#支持的智能体-cli) |

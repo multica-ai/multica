@@ -41,10 +41,6 @@ coverage
 /apps/*
 !/apps/web/
 !/apps/collab/
-!/apps/mobile
-/apps/mobile/*
-!/apps/mobile/patches
-!/apps/mobile/patches/**
 
 # Repository-only tooling
 /.github/

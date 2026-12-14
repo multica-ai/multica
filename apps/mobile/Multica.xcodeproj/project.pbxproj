@@ -1,0 +1,610 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		04CF9BEE0154826794D319B0 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57622DC5DEDA6EAAFB77A350 /* Models.swift */; };
+		45F3037AA2DF5F0B4427E4AE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 356C8A1047EA0268843F00B8 /* Foundation.framework */; };
+		539235CE525BC981D6F5A02A /* Detail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49BB7F37147CB05F39882FF5 /* Detail.swift */; };
+		5C51CCD6FEE067E7A87C8A4F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 356C8A1047EA0268843F00B8 /* Foundation.framework */; };
+		5F0D15E05E2ED1516D13802B /* Contracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AFCC33F1DF3A1C049A208F5 /* Contracts.swift */; };
+		6126EC4F6C1140B91281DCC2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5366402A467EC19C54684024 /* Assets.xcassets */; };
+		6644D945F7E6E1B3A954F3BB /* RunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90F29903EE892E1EAAAD18B /* RunView.swift */; };
+		915C6AB63F1405448A77AD6D /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50587429F30A6054EA5E64A6 /* Session.swift */; };
+		94C9B5BD718830628F462D9A /* Discussion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C8D575DF935DC18664B3749 /* Discussion.swift */; };
+		D1C125E7B3B04A03721CAB6F /* MulticaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF7339854DCE8BEF6170B0B7 /* MulticaApp.swift */; };
+		D2D0B2103C9F57807106427D /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 356C8A1047EA0268843F00B8 /* Foundation.framework */; };
+		DB543AE9007F32B79B896A3C /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90630E2AE4D1C2CBB04C730 /* Client.swift */; };
+		E203C0492565450558546C25 /* Flows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96737452D24A02C3A26068C5 /* Flows.swift */; };
+		EDD51C933820C8900E11D319 /* Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6068CE5581F6CFD2899AE2 /* Home.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		15BAB5707026AF6799343BED /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2AC523CCD9C995F9016E2C25 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EE215E8A615B16342C8BB05A;
+			remoteInfo = Multica;
+		};
+		8A3B450E49608B93A5B8BE3D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2AC523CCD9C995F9016E2C25 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EE215E8A615B16342C8BB05A;
+			remoteInfo = Multica;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		01EEC13A59DE0E8DBA8F4225 /* Multica.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Multica.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0AFCC33F1DF3A1C049A208F5 /* Contracts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Contracts.swift; sourceTree = "<group>"; };
+		2B6068CE5581F6CFD2899AE2 /* Home.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Home.swift; sourceTree = "<group>"; };
+		356C8A1047EA0268843F00B8 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		49B7A73EAB70A4B7C1D472C7 /* MulticaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MulticaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		49BB7F37147CB05F39882FF5 /* Detail.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Detail.swift; sourceTree = "<group>"; };
+		50587429F30A6054EA5E64A6 /* Session.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		5366402A467EC19C54684024 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		56D8504D231C0F4B33639CAC /* MulticaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MulticaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		57622DC5DEDA6EAAFB77A350 /* Models.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		6C8D575DF935DC18664B3749 /* Discussion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Discussion.swift; sourceTree = "<group>"; };
+		96737452D24A02C3A26068C5 /* Flows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Flows.swift; sourceTree = "<group>"; };
+		A90F29903EE892E1EAAAD18B /* RunView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RunView.swift; sourceTree = "<group>"; };
+		AF7339854DCE8BEF6170B0B7 /* MulticaApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MulticaApp.swift; sourceTree = "<group>"; };
+		F90630E2AE4D1C2CBB04C730 /* Client.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1BA940C09F0D2E248325D258 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5C51CCD6FEE067E7A87C8A4F /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		31A0B3DDC1E9922AEC848C69 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				45F3037AA2DF5F0B4427E4AE /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		622E92AA39295AC8C51E447B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D2D0B2103C9F57807106427D /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		13D8B74DE4873F44513DF6C0 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				01EEC13A59DE0E8DBA8F4225 /* Multica.app */,
+				56D8504D231C0F4B33639CAC /* MulticaTests.xctest */,
+				49B7A73EAB70A4B7C1D472C7 /* MulticaUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		906373EF8723B2C547E4FC7B /* MulticaUITests */ = {
+			isa = PBXGroup;
+			children = (
+				96737452D24A02C3A26068C5 /* Flows.swift */,
+			);
+			name = MulticaUITests;
+			path = MulticaUITests;
+			sourceTree = "<group>";
+		};
+		9D3E4324CAB07DE42A6EE288 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				356C8A1047EA0268843F00B8 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		BA5B86925464E3765A73D36A /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				9D3E4324CAB07DE42A6EE288 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		D515A41E1FD21A2D45849CD9 /* MulticaTests */ = {
+			isa = PBXGroup;
+			children = (
+				0AFCC33F1DF3A1C049A208F5 /* Contracts.swift */,
+			);
+			name = MulticaTests;
+			path = MulticaTests;
+			sourceTree = "<group>";
+		};
+		DEFF5EAE64ED12D49251E504 = {
+			isa = PBXGroup;
+			children = (
+				13D8B74DE4873F44513DF6C0 /* Products */,
+				BA5B86925464E3765A73D36A /* Frameworks */,
+				E78E4CA37A8702CC824E53BE /* Multica */,
+				D515A41E1FD21A2D45849CD9 /* MulticaTests */,
+				906373EF8723B2C547E4FC7B /* MulticaUITests */,
+			);
+			sourceTree = "<group>";
+		};
+		E78E4CA37A8702CC824E53BE /* Multica */ = {
+			isa = PBXGroup;
+			children = (
+				F90630E2AE4D1C2CBB04C730 /* Client.swift */,
+				49BB7F37147CB05F39882FF5 /* Detail.swift */,
+				6C8D575DF935DC18664B3749 /* Discussion.swift */,
+				2B6068CE5581F6CFD2899AE2 /* Home.swift */,
+				57622DC5DEDA6EAAFB77A350 /* Models.swift */,
+				AF7339854DCE8BEF6170B0B7 /* MulticaApp.swift */,
+				A90F29903EE892E1EAAAD18B /* RunView.swift */,
+				50587429F30A6054EA5E64A6 /* Session.swift */,
+				5366402A467EC19C54684024 /* Assets.xcassets */,
+			);
+			name = Multica;
+			path = Multica;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5DD2B338AA5D8F06CA4D9FDA /* MulticaTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4530B29C02AFFA2511FA76C1 /* Build configuration list for PBXNativeTarget "MulticaTests" */;
+			buildPhases = (
+				AF5E869D02AF11B73F5B6940 /* Sources */,
+				622E92AA39295AC8C51E447B /* Frameworks */,
+				274956CAD36EF8FFB2F08DC0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				235451DC74CB855FB23D45FA /* PBXTargetDependency */,
+			);
+			name = MulticaTests;
+			productName = MulticaTests;
+			productReference = 56D8504D231C0F4B33639CAC /* MulticaTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		CA2D0932F8284F539B679E0F /* MulticaUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 55AFAE1720F16942B52645ED /* Build configuration list for PBXNativeTarget "MulticaUITests" */;
+			buildPhases = (
+				4216BEE62E1ADCC804AE99D1 /* Sources */,
+				31A0B3DDC1E9922AEC848C69 /* Frameworks */,
+				D3781E8C49682D8FCDEA5076 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C4CD4257BC91792CA8E12721 /* PBXTargetDependency */,
+			);
+			name = MulticaUITests;
+			productName = MulticaUITests;
+			productReference = 49B7A73EAB70A4B7C1D472C7 /* MulticaUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		EE215E8A615B16342C8BB05A /* Multica */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3D001BCEFE69D0A2999C7A99 /* Build configuration list for PBXNativeTarget "Multica" */;
+			buildPhases = (
+				C6073B7AD7BEA9C9A3CF94EC /* Sources */,
+				1BA940C09F0D2E248325D258 /* Frameworks */,
+				1C14F9E9F224DB65EACB3A22 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Multica;
+			productName = Multica;
+			productReference = 01EEC13A59DE0E8DBA8F4225 /* Multica.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2AC523CCD9C995F9016E2C25 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 6109568F43AE54C8E9BC3653 /* Build configuration list for PBXProject "Multica" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = DEFF5EAE64ED12D49251E504;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 13D8B74DE4873F44513DF6C0 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE215E8A615B16342C8BB05A /* Multica */,
+				5DD2B338AA5D8F06CA4D9FDA /* MulticaTests */,
+				CA2D0932F8284F539B679E0F /* MulticaUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1C14F9E9F224DB65EACB3A22 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6126EC4F6C1140B91281DCC2 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		274956CAD36EF8FFB2F08DC0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D3781E8C49682D8FCDEA5076 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4216BEE62E1ADCC804AE99D1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E203C0492565450558546C25 /* Flows.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AF5E869D02AF11B73F5B6940 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5F0D15E05E2ED1516D13802B /* Contracts.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C6073B7AD7BEA9C9A3CF94EC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DB543AE9007F32B79B896A3C /* Client.swift in Sources */,
+				539235CE525BC981D6F5A02A /* Detail.swift in Sources */,
+				94C9B5BD718830628F462D9A /* Discussion.swift in Sources */,
+				EDD51C933820C8900E11D319 /* Home.swift in Sources */,
+				04CF9BEE0154826794D319B0 /* Models.swift in Sources */,
+				D1C125E7B3B04A03721CAB6F /* MulticaApp.swift in Sources */,
+				6644D945F7E6E1B3A954F3BB /* RunView.swift in Sources */,
+				915C6AB63F1405448A77AD6D /* Session.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		235451DC74CB855FB23D45FA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Multica;
+			target = EE215E8A615B16342C8BB05A /* Multica */;
+			targetProxy = 8A3B450E49608B93A5B8BE3D /* PBXContainerItemProxy */;
+		};
+		C4CD4257BC91792CA8E12721 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Multica;
+			target = EE215E8A615B16342C8BB05A /* Multica */;
+			targetProxy = 15BAB5707026AF6799343BED /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0C00E51A79D13C523454F6C2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Multica;
+				INFOPLIST_FILE = Multica/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				MULTICA_API_HOST = api.multica.ai;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.multica.mobile.dev;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1FF57BD32DDCBE8B1439B937 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.multica.mobile.dev.MulticaTests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Multica.app/Multica";
+			};
+			name = Debug;
+		};
+		24CD7B8D5DC39553BC3ABCA3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.multica.mobile.MulticaUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Multica;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		3631DF9FB77F6A04E831CE68 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		56EBEE46F9D0D91EF307E34F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.multica.mobile.dev.MulticaUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Multica;
+			};
+			name = Debug;
+		};
+		797D919427E69BA357F72FBA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Multica;
+				INFOPLIST_FILE = Multica/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				MULTICA_API_HOST = api.multica.ai;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.multica.mobile;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A393EDCC3B3CEA9D39399AB6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		B854B6D85234AF1ABDF00614 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.multica.mobile.MulticaTests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Multica.app/Multica";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3D001BCEFE69D0A2999C7A99 /* Build configuration list for PBXNativeTarget "Multica" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				797D919427E69BA357F72FBA /* Release */,
+				0C00E51A79D13C523454F6C2 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4530B29C02AFFA2511FA76C1 /* Build configuration list for PBXNativeTarget "MulticaTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B854B6D85234AF1ABDF00614 /* Release */,
+				1FF57BD32DDCBE8B1439B937 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		55AFAE1720F16942B52645ED /* Build configuration list for PBXNativeTarget "MulticaUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				24CD7B8D5DC39553BC3ABCA3 /* Release */,
+				56EBEE46F9D0D91EF307E34F /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6109568F43AE54C8E9BC3653 /* Build configuration list for PBXProject "Multica" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3631DF9FB77F6A04E831CE68 /* Debug */,
+				A393EDCC3B3CEA9D39399AB6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2AC523CCD9C995F9016E2C25 /* Project object */;
+}

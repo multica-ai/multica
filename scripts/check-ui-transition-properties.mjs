@@ -15,8 +15,7 @@
  * `transition-[width]` next to a static `-translate-x-1/2`, is left alone.
  *
  * Classes that land on one element are grouped as described in
- * `ui-class-groups.mjs`. apps/mobile is skipped: NativeWind runs Tailwind v3,
- * where these utilities do go through `transform`.
+ * `ui-class-groups.mjs`.
  *
  * Run: node scripts/check-ui-transition-properties.mjs
  */
