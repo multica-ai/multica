@@ -107,7 +107,7 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 
 Multica 使用 `tomcat acp`，通过 `AGENTS.md` 注入任务说明，通过 `.agents/skills/` 注入 skill，并通过 ACP 传入智能体的 MCP 配置。模型和档位设置确认成功后才发送提示词。取消会关闭本任务的转发进程并等待清理，不会停止 Tomcat 共享服务。清理未确认时会报错，不会自动启动下一轮。本适配器不支持执行中追加消息或 `max_turns`。
 
-真实二进制验收使用 macOS x86_64 和本地模拟模型。Linux、Windows 尚未进行真实运行验证；CI 编译或模拟协议测试不等于在这些平台运行过 Tomcat。
+在 Windows 上，Multica 启动 `tomcat acp` 时会过滤 `=C:` 等隐藏的盘符变量，无需修改系统环境。Tomcat CLI 0.2.24 已在 Windows x64 上通过一项只读任务验证。使用本地模拟模型的完整验收仅覆盖 macOS x86_64，Linux 尚未用真实 CLI 验证。
 
 </Accordion>
 <Accordion title="Factory Droid" id="droid">

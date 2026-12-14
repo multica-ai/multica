@@ -85,6 +85,8 @@ En dessous de la version minimale, le daemon n'enregistre pas le runtime corresp
 | ZeroClaw | 0.8.0 |
 | ZCode | 0.16.0 |
 
+Sous Windows, Multica exclut les variables de lecteur masquées comme `=C:` au lancement de `tomcat acp`. Vous n'avez pas à modifier l'environnement système. Le CLI Tomcat 0.2.24 a exécuté une tâche en lecture seule sous Windows x64. Seul macOS x86_64 a fait l'objet de tests complets avec un modèle de test local. Le CLI réel n'a pas été testé sous Linux.
+
 Quelques outils demandent une configuration en plus de la connexion :
 
 <Accordions type="multiple">

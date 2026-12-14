@@ -107,7 +107,7 @@ Select the Tomcat runtime when creating an agent. `MULTICA_TOMCAT_PATH` override
 
 Multica runs `tomcat acp`, injects instructions through `AGENTS.md` and skills through `.agents/skills/`, and forwards the agent's MCP configuration over ACP. Model and thinking changes must be confirmed before the prompt is sent. Cancellation closes the task's forwarder and waits for cleanup; it does not stop Tomcat's shared service. Unconfirmed cleanup is reported as a failure, not as permission to start another run. Live message supplements and `max_turns` are not implemented by this adapter.
 
-Real-binary acceptance uses macOS x86_64 with a local model fixture. Linux and Windows are not real-runtime validated; CI compilation or fake-provider tests are not equivalent to running Tomcat on those platforms.
+On Windows, Multica omits hidden drive entries such as `=C:` when starting `tomcat acp`. You don't need to change your system environment. Tomcat CLI 0.2.24 passed a read-only task on Windows x64. Full acceptance with a local model fixture covers macOS x86_64 only; Linux hasn't been tested with the real CLI.
 
 </Accordion>
 <Accordion title="Factory Droid" id="droid">
