@@ -145,3 +145,52 @@ func TestPiCleanupRecheckOnStart(t *testing.T) {
 	next.ID = "later"
 	start(next, "omp", false) // the accepted check was retired
 }
+
+func TestPiCleanupRechecksConcurrentFailures(t *testing.T) {
+	client := NewClient("https://daemon.test")
+	d := &Daemon{client: client}
+	task := startTestClaim()
+	task.AgentID = "agent"
+	firstExited := false
+	d.rememberPiCleanup(task, "pi", func(context.Context) bool { return firstExited })
+	task.ID = "task-2"
+	d.rememberPiCleanup(task, "pi", func(context.Context) bool { return true })
+
+	var got map[string]bool
+	client.client.Transport = startTaskTransport(func(r *http.Request) (*http.Response, error) {
+		var body struct {
+			First *protocol.PiCleanupConfirmation  `json:"confirmed_pi_cleanup"`
+			More  []protocol.PiCleanupConfirmation `json:"additional_pi_cleanups"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		got = make(map[string]bool)
+		if body.First != nil {
+			got[body.First.TaskID] = true
+		}
+		for _, c := range body.More {
+			got[c.TaskID] = true
+		}
+		code := http.StatusOK
+		if !firstExited {
+			code = http.StatusConflict
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
+	})
+	start := func(id string) error {
+		task.ID = id
+		_, err := d.startTask(t.Context(), task, "pi", protocol.DaemonCapabilityPiProcessCleanupV1)
+		return err
+	}
+	if err := start("blocked"); !errors.Is(err, errStartClaimRejected) || len(got) != 1 || !got["task-2"] {
+		t.Fatalf("live first process: confirmations=%v err=%v", got, err)
+	}
+	firstExited = true
+	if err := start("recovered"); err != nil || len(got) != 2 || !got["task-1"] || !got["task-2"] {
+		t.Fatalf("both processes exited: confirmations=%v err=%v", got, err)
+	}
+	if err := start("later"); err != nil || len(got) != 0 {
+		t.Fatalf("accepted checks should be retired: confirmations=%v err=%v", got, err)
+	}
+}

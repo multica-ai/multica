@@ -275,3 +275,35 @@ func TestProcessCleanupDelayedExit(t *testing.T) {
 	confirmation["task_id"], confirmation["dispatched_at"] = handoff, generation
 	start(confirmation, http.StatusConflict) // no identities at handoff
 }
+
+func TestProcessCleanupConcurrentFailures(t *testing.T) {
+	runtime := dbfx.Runtime(t, "concurrent cleanup", testutil.Cols{"provider": "pi"})
+	agentID := dbfx.Agent(t, "concurrent cleanup", runtime, testutil.Cols{"max_concurrent_tasks": 2})
+	generation := time.Now().UTC().Truncate(time.Microsecond)
+	prior := generation.Add(-time.Minute)
+	fail := func(name string) map[string]any {
+		t.Helper()
+		id := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtime, "issue_id": dbfx.Issue(t, name), "status": "failed",
+			"dispatched_at": prior, "started_at": prior.Add(time.Second), "completed_at": prior.Add(time.Second * 2),
+			"failure_reason": "cleanup_unconfirmed",
+			"result":         `{"process_cleanup_capability":"pi-process-cleanup-v1","pi_recheck_provider":"pi"}`,
+		})
+		return map[string]any{"task_id": id, "provider": "pi", "dispatched_at": prior}
+	}
+	first, second := fail("first"), fail("second")
+	start := func(more []map[string]any, want int) {
+		t.Helper()
+		id := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtime, "issue_id": dbfx.Issue(t, "next"), "status": "dispatched", "dispatched_at": generation,
+		})
+		req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+id+"/start", map[string]any{
+			"runtime_id": runtime, "dispatched_at": generation, "capabilities": []string{"pi-process-cleanup-v1"},
+			"confirmed_pi_cleanup": second, "additional_pi_cleanups": more,
+		}), "taskId", id)
+		testutil.Call(t, testHandler.StartTask, req).Want(want)
+	}
+	start(nil, http.StatusConflict)
+	start([]map[string]any{second}, http.StatusConflict) // replaying B cannot release A
+	start([]map[string]any{first}, http.StatusOK)
+}

@@ -579,8 +579,11 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 		"capabilities":  capabilities,
 		"dispatched_at": task.DispatchedAt,
 	}
-	if task.confirmedPiCleanup != nil {
-		body["confirmed_pi_cleanup"] = task.confirmedPiCleanup
+	if checks := task.confirmedPiCleanups; len(checks) > 0 {
+		body["confirmed_pi_cleanup"] = checks[0]
+		if len(checks) > 1 {
+			body["additional_pi_cleanups"] = checks[1:]
+		}
 	}
 	err := c.postJSONWithRetry(ctx, path, body, decodeResponse, startTaskRetrySchedule)
 	var reqErr *requestError

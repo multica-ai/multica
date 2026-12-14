@@ -274,6 +274,10 @@ type TaskFailRequest struct {
 	PiRecheckProvider string `json:"pi_recheck_provider,omitempty"`
 }
 
+// MaxPiCleanupConfirmations bounds the writes per start and covers a full
+// agent at the maximum supported concurrency.
+const MaxPiCleanupConfirmations = 50
+
 // PiCleanupConfirmation identifies the exact earlier claim whose retained
 // processes the daemon has since verified exited. Process identities stay local.
 type PiCleanupConfirmation struct {

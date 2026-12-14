@@ -771,7 +771,7 @@ type Daemon struct {
 	// Sticky for this process: a finished task can leave independent processes
 	// behind even after activeTasks reaches zero.
 	cleanupUnconfirmed atomic.Bool
-	piCleanupChecks    sync.Map // piCleanupScope -> *piCleanupCheck
+	piCleanupChecks    sync.Map // protocol.PiCleanupConfirmation -> *piCleanupCheck
 	// runningTasks counts live provider execution sessions, beginning only after
 	// backend.Execute returns. It can briefly lag the server-side running state,
 	// which starts during preparation before provider launch. resourceWaitTasks
