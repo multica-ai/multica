@@ -252,16 +252,8 @@ WITH active_issue AS MATERIALIZED (
       AND ($4::uuid IS NULL OR i.issue_id = $4::uuid
            OR (i.issue_id IS NULL AND i.id = $4::uuid))
       AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
-), anchor AS (
-    -- Each group's newest notification with a comment. base already holds
-    -- every archived row of the selected groups, so this replaces a probe per
-    -- returned row that walked the recipient's archive in created_at order.
-    SELECT DISTINCT ON (group_id) group_id, comment_id
-    FROM base
-    WHERE issue_id IS NOT NULL AND comment_id IS NOT NULL
-    ORDER BY group_id, created_at DESC, id DESC
 ), newest AS (
-    SELECT DISTINCT ON (group_id) base.id, base.issue_id, base.group_id, base.created_at, base.read, base.type, base.comment_id, base.type_group, base.actor
+    SELECT DISTINCT ON (group_id) id, issue_id, group_id, created_at, read
     FROM base
     WHERE (cardinality($5::text[]) = 0
            OR (type_group = ANY($5::text[])) <> ('type' = ANY($6::text[])))
@@ -271,7 +263,7 @@ WITH active_issue AS MATERIALIZED (
       AND ($9::timestamptz IS NULL OR created_at >= $9::timestamptz)
     ORDER BY group_id, created_at DESC, id DESC
 ), projected AS (
-    SELECT newest.id, newest.created_at, newest.read,
+    SELECT newest.id, newest.issue_id, newest.created_at, newest.read,
            iss.id AS issue_ref, iss.status AS issue_status, iss.priority AS issue_priority,
            COALESCE(iss.project_id::text, 'none') AS project_key,
            CASE WHEN iss.assignee_id IS NULL THEN 'none'
@@ -282,8 +274,8 @@ WITH active_issue AS MATERIALIZED (
     FROM newest
     LEFT JOIN issue iss ON iss.id = newest.issue_id
       AND iss.workspace_id = $1::uuid
-), selected AS (
-    SELECT projected.id, projected.created_at, projected.issue_status, projected.issue_priority
+), selected AS MATERIALIZED (
+    SELECT projected.id, projected.issue_id, projected.created_at, projected.issue_status, projected.issue_priority
     FROM projected
     WHERE (cardinality($10::text[]) = 0 OR (issue_ref IS NOT NULL
            AND (issue_status = ANY($10::text[])) <> ('status' = ANY($6::text[]))))
@@ -310,6 +302,17 @@ WITH active_issue AS MATERIALIZED (
            (created_at, id) < ($18::timestamptz, $19::uuid))
     ORDER BY created_at DESC, id DESC
     LIMIT $20::int
+), anchor AS MATERIALIZED (
+    -- Each selected group's newest notification with a comment, from base,
+    -- which holds every archived row of those groups. This replaces a probe
+    -- per returned row that walked the recipient's archive in created_at
+    -- order. Only this page's groups are sorted; ANY(ARRAY(...)) keeps that
+    -- one filtered scan where IN (...) can plan as a rescanning semi join.
+    SELECT DISTINCT ON (base.group_id) base.group_id, base.comment_id
+    FROM base
+    WHERE base.comment_id IS NOT NULL
+      AND base.group_id = ANY(ARRAY(SELECT selected.issue_id FROM selected WHERE selected.issue_id IS NOT NULL))
+    ORDER BY base.group_id, base.created_at DESC, base.id DESC
 )
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, selected.issue_status, selected.issue_priority,
        iss.title AS issue_title,
