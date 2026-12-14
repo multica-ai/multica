@@ -1493,8 +1493,10 @@ func sameResolvedPath(a, b string) bool {
 	return clean(a) == clean(b)
 }
 
-// localCloneArgs builds the `git clone --local` invocation that seeds a fresh
-// isolated checkout from the shared bare cache.
+// localCloneArgs seeds a fresh isolated checkout from the shared bare cache.
+// Git uses its local optimization automatically for a filesystem path. Leaving
+// --local implicit lets Git copy objects when a hard link fails across devices
+// and still hardlink on the same filesystem.
 //
 // On Windows the clone also passes --no-hardlinks. A local clone hardlinks
 // .git/objects whenever it can, but an NTFS hard link only exists within a
@@ -1504,7 +1506,7 @@ func sameResolvedPath(a, b string) bool {
 // sandbox makes writable — from re-permissioning the daemon-owned cache's
 // object files. The cost is extra disk and a slower first checkout on Windows.
 func localCloneArgs(goos, barePath, checkoutPath string) []string {
-	args := []string{"clone", "--local", "--no-checkout", "--no-tags"}
+	args := []string{"clone", "--no-checkout", "--no-tags"}
 	if goos == "windows" {
 		args = append(args, "--no-hardlinks")
 	}
@@ -1526,7 +1528,7 @@ func createIsolatedCheckoutContext(ctx context.Context, barePath, repoURL, check
 		// Do not remove checkoutPath here. A different repository with the
 		// same basename could have won the path race after our pre-check; Git
 		// then fails safely, and deleting the path would destroy its checkout.
-		return "", fmt.Errorf("git clone --local: %s: %w", strings.TrimSpace(string(out)), err)
+		return "", fmt.Errorf("git clone from cache: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	cleanup := true
 	defer func() {
@@ -1536,7 +1538,7 @@ func createIsolatedCheckoutContext(ctx context.Context, barePath, repoURL, check
 	}()
 
 	// The origin swap has to happen before the first checkout when the cache
-	// is a partial clone. `git clone --local` hardlinks the objects it can see
+	// is a partial clone. A local clone links or copies the available objects
 	// and does NOT inherit the promisor configuration, so a blobless cache
 	// yields a checkout whose blobs are unreachable — and git reports that as
 	// success with every file "deleted" rather than as an error. Pointing
@@ -1559,7 +1561,7 @@ func createIsolatedCheckoutContext(ctx context.Context, barePath, repoURL, check
 	}
 	// A shallow bare cache can have a freshly fetched base commit reachable
 	// only from refs/remotes/origin/* while its copied refs/heads/* remain
-	// stale. Git ignores --local for a shallow source and the initial clone can
+	// stale. Git skips the local optimization for a shallow source and the clone can
 	// therefore omit baseCommit even though it exists in the cache. Import the
 	// cache refs and selected base before trying to check it out.
 	if err := syncIsolatedCheckoutRefsContext(ctx, barePath, checkoutPath, baseRef); err != nil {
