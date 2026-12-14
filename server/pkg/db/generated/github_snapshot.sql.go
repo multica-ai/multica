@@ -567,16 +567,22 @@ func (q *Queries) ListStaleConflictWatchedGitHubPRs(ctx context.Context, arg Lis
 }
 
 const listStaleUndecidedGitHubPRs = `-- name: ListStaleUndecidedGitHubPRs :many
-WITH candidates AS (
-    SELECT installation_id, repo_owner, repo_name, pr_number
+WITH linked_open AS MATERIALIZED (
+    SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number,
+           pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
+           pr.api_mergeable, pr.checks_rollup_state
     FROM github_pull_request AS pr
-    WHERE state IN ('open', 'draft')
+    WHERE pr.state IN ('open', 'draft')
       AND EXISTS (
           SELECT 1
           FROM issue_pull_request AS ipr
           WHERE ipr.pull_request_id = pr.id
       )
-      AND (
+),
+candidates AS (
+    SELECT installation_id, repo_owner, repo_name, pr_number
+    FROM linked_open AS pr
+    WHERE (
           snapshot_fetched_at IS NULL
           OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
           OR snapshot_fetched_at < $6
@@ -636,6 +642,11 @@ type ListStaleUndecidedGitHubPRsRow struct {
 // The caller advances an address cursor after each bounded batch. Rows after
 // the cursor sort first, followed by a wrap to the start, so even perpetually
 // failing addresses cannot pin the same first LIMIT rows forever.
+// linked_open is MATERIALIZED so the snapshot checks below, including the
+// per-PR check-run probe, run only on issue-linked open/draft rows (MUL-11199).
+// Inlined, the planner charged that probe to every row of the table, judged a
+// scan too expensive, and instead fetched every linked PR by primary key,
+// most of them merged or closed.
 func (q *Queries) ListStaleUndecidedGitHubPRs(ctx context.Context, arg ListStaleUndecidedGitHubPRsParams) ([]ListStaleUndecidedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleUndecidedGitHubPRs,
 		arg.AfterInstallationID,
