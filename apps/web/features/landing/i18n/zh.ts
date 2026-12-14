@@ -296,12 +296,11 @@ export function createZhDict(): LandingDict {
       {
         version: "0.15.1",
         date: "2026-12-14",
-        title: "搜索全面提速、工作流步骤按说明流转、同一智能体多讨论串并行",
+        title: "搜索全面提速、工作流步骤按说明流转，以及一批 Telegram 修复",
         changes: [],
         features: [
           "工作流步骤可选「按说明判断」，由智能体按步骤说明决定 Issue 的下一步。",
           "在步骤说明里输入 # 即可引用其他步骤，引用会随重命名更新，步骤被删除时会标出。",
-          "同一个智能体可在同一 Issue 的不同讨论串里同时工作，各自保留上下文。",
           "在已启用 Connected Apps 的工作区，可扫码连接个人飞书或 Lark 账号；团队账号即将支持。",
           "同一次运行发出的每条评论都可「打开完整日志」，不再只有最后一条。",
           "CLI 新增 project create --workflow 和 workflow handoff set --route-by-instructions。",
