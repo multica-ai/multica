@@ -3738,3 +3738,28 @@ func TestParseCIEventTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
+	cases := []struct {
+		identifier string
+		want       int32
+		wantOK     bool
+	}{
+		{"MUL-42", 42, true},
+		{"mul-2147483647", 2147483647, true},
+		// 2^32+1 would wrap to 1 and 2^31 to a negative number.
+		{"MUL-4294967297", 0, false},
+		{"MUL-2147483648", 0, false},
+		{"MUL-99999999999999999999", 0, false},
+		{"ABC-1", 0, false},
+		{"MUL-0", 0, false},
+		{"MUL-", 0, false},
+		{"MUL-+5", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := issueNumberForPrefix(tc.identifier, "MUL")
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("issueNumberForPrefix(%q) = (%d, %v), want (%d, %v)", tc.identifier, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}

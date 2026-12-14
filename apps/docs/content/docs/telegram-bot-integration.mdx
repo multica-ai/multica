@@ -63,9 +63,13 @@ Only current workspace members can use the Bot. Membership is checked again for 
 
 Open the Bot and send text directly. No @-mention is required.
 
+Reply to an earlier message to point the agent at it. The message you reply to is included with your text, even if it is from before `/new` or `/clear`.
+
 ### Groups and forum topics
 
 Add the Bot to a group, then either @-mention it or reply directly to one of its messages. Accepted messages remain in the continued Multica conversation: each ordinary group has its own chat, and forum topics are isolated into separate chats.
+
+When you reply to the Bot, the message you reply to is included with your text, as in a private chat.
 
 <Accordions type="multiple">
 <Accordion title="Group messages not addressed to the Bot" id="unaddressed-group-messages">
@@ -94,8 +98,8 @@ When a reply that addresses the Bot quotes a message carrying a photo or file, t
 ### Commands
 
 - `/help` lists the available commands without starting an agent run or changing the current Chat.
-- `/new` creates a new empty Multica Chat and routes later messages in the Telegram conversation to it. `/new <message>` creates the Chat with that message as its first turn. In an explicitly mentioned reply to another person, the selected quote remains attached to that first turn.
-- `/clear` keeps the current Multica Chat and applies a fresh agent-visible context to the next non-empty message. `/clear <message>` uses that message as the first turn after the context boundary; an explicitly selected reply quote remains attached.
+- `/new` creates a new empty Multica Chat and routes later messages in the Telegram conversation to it. `/new <message>` creates the Chat with that message as its first turn. Sent as a reply that addresses the Bot, it attaches the replied-to message to that first turn, and a bare `/new` starts the agent on that message. Only a bare `/new` replying to the Bot's text message in a group, with no passage selected in it, creates the empty Chat without a turn.
+- `/clear` keeps the current Multica Chat and applies a fresh agent-visible context to the next non-empty message. `/clear <message>` uses that message as the first turn after the context boundary; as with `/new`, a reply that addresses the Bot attaches the replied-to message, and a bare `/clear` starts the next turn on it, except in reply to the Bot's text message in a group with no passage selected.
 - `/issue <title>` creates a Multica issue; following lines are used as its optional description. `/issue` without a title returns usage guidance.
 - Telegram command suffixes such as `/issue@your_bot` are supported in groups.
 - A command inside a forwarded message is not run. The message reaches the agent as context marked as forwarded.

@@ -170,7 +170,8 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	msgType := classifyMessage(m)
 
 	mentioned := mentionsBot(m, botUsername)
-	addressed := chatType == channel.ChatTypeP2P || mentioned || repliesToBot(m, botID) || followUp
+	repliedToBot := repliesToBot(m, botID)
+	addressed := chatType == channel.ChatTypeP2P || mentioned || repliedToBot || followUp
 
 	cleaned := normalizeText(text, botUsername)
 	if m.Text == "" && m.Caption == "" && m.RichMessage.text != "" {
@@ -183,8 +184,10 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	commandText := cleaned
 	forceFresh := false
 	startChat := false
+	bareControl := false
 	if control, ok := engine.ParseControlCommand(cleaned); ok {
 		cleaned = control.Body
+		bareControl = cleaned == ""
 		forceFresh = control.Kind == engine.ControlCommandFreshSession
 		startChat = control.Kind == engine.ControlCommandNewChat
 	}
@@ -199,13 +202,22 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	}
 	own, media, mediaAt := filesAbove(items, m, cleaned, itemText)
 	agentText := own
+	if len(media) > 0 {
+		bareControl = false
+		// A file without a caption is still the sender's own message. Left
+		// empty, Router would fall back to the enriched text and name the Chat
+		// after the quote ahead of the file instead of the file itself.
+		if commandText == "" {
+			commandText = own
+		}
+	}
 	// Forwarded text is content the sender selected, not typed. CommandText
 	// leads with a label so a command inside it is never run as theirs.
 	forwarded := m.ForwardOrigin != nil
 	if forwarded {
 		body, _, bodyMediaAt := filesAbove(items, m, text, messageText)
 		commandText = "Forwarded message: " + body
-		forceFresh, startChat = false, false
+		forceFresh, startChat, bareControl = false, false, false
 		const open = "<forwarded_message>\n"
 		own = open + body + "\n</forwarded_message>"
 		agentText = own
@@ -213,15 +225,16 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 			mediaAt[i] = len(open) + bodyMediaAt[i]
 		}
 	}
-	// A quoted file is selected context in every chat and whoever sent it, as
-	// long as the reply addresses the bot at all: which of several files a
-	// reply means can only be read off the quote, and the file is one getFile
-	// away. A quoted text is selected context only for a group member who
-	// replied and mentioned the bot: in a private chat the earlier text is
-	// already part of the one continuous session, and the bot's own text is
-	// its own reply. Two things are in no session and always selected context:
-	// a message from another chat or topic, and the passage the sender picked
-	// out of the message they reply to.
+	// The message a reply answers is selected context in every chat and whoever
+	// sent it, as long as the reply addresses the bot at all. The bot's own
+	// answers and earlier private messages are no exception: the agent cannot
+	// tell which of them "this" means, and after /new or /clear it no longer
+	// has them. Only a bare /new or /clear in reply to the bot's text in a
+	// group leaves it out: there replying to the bot is how a member addresses
+	// it, and the command alone must not start a run; a passage picked out of
+	// that text is still the sender's selection and starts one. A private chat
+	// needs no reply to address the bot, so a reply there always selects the
+	// message.
 	quoted, quotedChatID := m.ReplyToMessage, m.Chat.ID
 	external := m.ExternalReply != nil && addressed
 	if external {
@@ -232,8 +245,7 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	if quoted != nil && addressed {
 		quotedMedia = mediaFromMessage(quoted)
 	}
-	quotedHuman := m.ReplyToMessage != nil && m.ReplyToMessage.From != nil && !m.ReplyToMessage.From.IsBot
-	quotesMessage := external || (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesMessage := quoted != nil && addressed && (external || quotedMedia != nil || !(bareControl && chatType == channel.ChatTypeGroup && repliedToBot))
 	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
 	hasSelectedContext := quotesMessage || quotesPart
 	if quotesPart {
