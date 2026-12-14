@@ -19,6 +19,12 @@ import { useLocale, useT } from "../../i18n";
 import { formatSnoozeTime } from "./inbox-snooze-time";
 import { dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 
+const snoozeUndoScope = (wsId: string, key: string) => `snooze:${wsId}:${key}`;
+
+function validNonNegativeCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 /**
  * Snooze and bring back, with the toasts every surface shows alike. A snooze
  * can be undone from its toast: a first snooze returns the issue as read or
@@ -75,6 +81,7 @@ export function useInboxSnooze() {
           toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
             label: t(($) => $.snooze.undo),
             undo,
+            scope: snoozeUndoScope(wsId, key),
           }),
         (err: unknown) => {
           returnRow(key);
@@ -89,14 +96,15 @@ export function useInboxSnooze() {
   const unsnooze = useCallback(
     (itemId: string, key: string, options?: { discard?: boolean }) => {
       const discard = options?.discard === true;
-      dismissInboxUndo();
+      dismissInboxUndo(snoozeUndoScope(wsId, key));
       returnRow(key);
       unsnoozeAsync(discard ? { id: itemId, discard: true } : { id: itemId }).then(
         (res) => {
-          const hasCounts = res && (res.count !== undefined || res.discarded !== undefined);
+          const hasCounts = res != null && (res.count !== undefined || res.discarded !== undefined);
           if (hasCounts) {
-            const discardedCount = res.discarded ?? 0;
-            const unsnoozedCount = res.count ?? 0;
+            const discardedCount = res.discarded === undefined ? 0 : validNonNegativeCount(res.discarded);
+            const unsnoozedCount = res.count === undefined ? 0 : validNonNegativeCount(res.count);
+            if (discardedCount === null || unsnoozedCount === null) return;
             if (discardedCount === 0 && unsnoozedCount === 0) return;
             toast.success(
               discard && discardedCount > 0 && unsnoozedCount === 0
@@ -110,7 +118,7 @@ export function useInboxSnooze() {
         failed(t(($) => $.snooze.unsnooze_failed)),
       );
     },
-    [unsnoozeAsync, returnRow, failed, t],
+    [wsId, unsnoozeAsync, returnRow, failed, t],
   );
 
   return { snooze, unsnooze };
@@ -170,9 +178,14 @@ export function useIssueSnooze() {
         (res) =>
           toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
             label: t(($) => $.snooze.undo),
+            scope: snoozeUndoScope(wsId, issue.id),
             undo: () => {
               returnRow(issue.id);
-              if (previous && previous.getTime() > Date.now()) {
+              if (res.created) {
+                unsnoozeIssueAsync({ issueId: issue.id, discard: true }).catch(
+                  failed(t(($) => $.snooze.unsnooze_failed)),
+                );
+              } else if (previous && previous.getTime() > Date.now()) {
                 snoozeIssueAsync({
                   issueId: issue.id,
                   until: previous,
@@ -180,10 +193,6 @@ export function useIssueSnooze() {
                   issueTitle: issue.title,
                   issueStatus: issue.status,
                 }).catch(failed(t(($) => $.snooze.failed)));
-              } else if (res.created) {
-                unsnoozeIssueAsync({ issueId: issue.id, discard: true }).catch(
-                  failed(t(($) => $.snooze.unsnooze_failed)),
-                );
               } else {
                 unsnoozeIssueAsync({ issueId: issue.id, read: wasRead, readItemId }).catch(
                   failed(t(($) => $.snooze.unsnooze_failed)),
@@ -201,12 +210,13 @@ export function useIssueSnooze() {
   const unsnoozeIssue = useCallback(
     (issueId: string, options?: { discard?: boolean }) => {
       const discard = options?.discard === true;
-      dismissInboxUndo();
+      dismissInboxUndo(snoozeUndoScope(wsId, issueId));
       returnRow(issueId);
       unsnoozeIssueAsync(discard ? { issueId, discard: true } : { issueId }).then(
         (res) => {
-          const discardedCount = res?.discarded ?? 0;
-          const unsnoozedCount = res?.count ?? 0;
+          const discardedCount = res?.discarded === undefined ? 0 : validNonNegativeCount(res.discarded);
+          const unsnoozedCount = res?.count === undefined ? 0 : validNonNegativeCount(res.count);
+          if (discardedCount === null || unsnoozedCount === null) return;
           if (discardedCount === 0 && unsnoozedCount === 0) return;
           toast.success(
             discard && discardedCount > 0 && unsnoozedCount === 0
@@ -217,7 +227,7 @@ export function useIssueSnooze() {
         failed(t(($) => $.snooze.unsnooze_failed)),
       );
     },
-    [unsnoozeIssueAsync, returnRow, failed, t],
+    [wsId, unsnoozeIssueAsync, returnRow, failed, t],
   );
 
   return { snoozeIssue, unsnoozeIssue };

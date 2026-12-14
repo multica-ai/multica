@@ -50,6 +50,7 @@ import {
   InboxUnreadSummarySchema,
   SnoozedInboxListSchema,
   SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
   UnsnoozeInboxIssueSchema,
   IssueTriggerPreviewSchema,
   ListIssuesResponseSchema,
@@ -1741,6 +1742,51 @@ describe("SnoozeInboxIssueSchema", () => {
     );
     expect(wrongCreatedType).toBe(fallback);
     expect(wrongCreatedType.created).toBe(false);
+  });
+});
+
+describe("UnsnoozeInboxItemSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/{id}/unsnooze" };
+  const fallback = { issue_id: "", count: 0, discarded: 0 };
+
+  it("parses valid item unsnooze counts and tolerates older servers that omit counts", () => {
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: 1, discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1", count: 1, discarded: 0 });
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1" },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1" });
+  });
+
+  it("falls back to zero counts when count or discarded is non-numeric or issue_id is missing", () => {
+    expect(
+      parseWithFallback(
+        { count: "0", discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: "0", discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
   });
 });
 

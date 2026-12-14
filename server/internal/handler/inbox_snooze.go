@@ -168,6 +168,11 @@ func (h *Handler) SnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// beforeCreateSnoozedItemHook is nil in production; tests set it to inject a
+// concurrent inbox.Deliver between SnoozeInboxByIssue returning 0 rows and
+// CreateSnoozedInboxItem running its NOT EXISTS guard (MUL-11141).
+var beforeCreateSnoozedItemHook func(ctx context.Context)
+
 // SnoozeInboxIssue snoozes any visible issue for the caller until a future
 // time (MUL-11141). When the caller already has active inbox rows on the issue
 // they are snoozed as a group (mirroring SnoozeInboxItem); otherwise a
@@ -255,6 +260,9 @@ func (h *Handler) SnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 	if len(rows) > 0 {
 		itemID = uuidToString(newestInboxRow(rows).ID)
 	} else {
+		if beforeCreateSnoozedItemHook != nil {
+			beforeCreateSnoozedItemHook(r.Context())
+		}
 		row, err := qtx.CreateSnoozedInboxItem(r.Context(), db.CreateSnoozedInboxItemParams{
 			WorkspaceID:  wsUUID,
 			RecipientID:  recipientUUID,
@@ -262,13 +270,33 @@ func (h *Handler) SnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 			Title:        issue.Title,
 			SnoozedUntil: untilParam,
 		})
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Another transaction (e.g. inbox.Deliver, which runs outside the
+			// snooze advisory lock) inserted an active row after our initial
+			// SnoozeInboxByIssue returned 0 rows. Retry updating those real
+			// rows inside the same transaction and return the real item ID
+			// with created=false.
+			retryRows, retryErr := qtx.SnoozeInboxByIssue(r.Context(), db.SnoozeInboxByIssueParams{
+				WorkspaceID:   wsUUID,
+				RecipientType: "member",
+				RecipientID:   recipientUUID,
+				IssueID:       issueUUID,
+				SnoozedUntil:  untilParam,
+			})
+			if retryErr != nil || len(retryRows) == 0 {
+				writeError(w, http.StatusInternalServerError, "failed to snooze")
+				return
+			}
+			itemID = uuidToString(newestInboxRow(retryRows).ID)
+			count = len(retryRows)
+		} else if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to snooze")
 			return
+		} else {
+			itemID = uuidToString(row.ID)
+			created = true
+			count = 1
 		}
-		itemID = uuidToString(row.ID)
-		created = true
-		count = 1
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {

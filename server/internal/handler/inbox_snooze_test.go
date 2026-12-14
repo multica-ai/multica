@@ -644,3 +644,58 @@ func TestDiscardDoesNotDeleteReturnedOrExpiredReminder(t *testing.T) {
 		t.Fatalf("naturally expired reminder was deleted by discard: inbox=%v", ids)
 	}
 }
+
+func TestSnoozeInboxIssueRetriesWhenNotificationArrivesConcurrently(t *testing.T) {
+	f := newSnoozeFixture(t)
+	until := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+
+	var deliveredID string
+	var hookOnce sync.Once
+	beforeCreateSnoozedItemHook = func(ctx context.Context) {
+		hookOnce.Do(func() {
+			// Deliver a real comment on a separate DB connection right after
+			// SnoozeInboxByIssue returned 0 rows and before CreateSnoozedInboxItem
+			// runs its NOT EXISTS guard.
+			row, inserted, err := inbox.Deliver(ctx, testHandler.Queries, nil, inbox.Notification{
+				Params: db.CreateInboxItemParams{
+					WorkspaceID:   parseUUID(f.workspaceID),
+					RecipientType: "member",
+					RecipientID:   parseUUID(testUserID),
+					Type:          "new_comment",
+					Severity:      "info",
+					IssueID:       parseUUID(f.issueID),
+					Title:         "Snoozed issue",
+					Details:       []byte(`{}`),
+				},
+				IgnorePreferences: true,
+			})
+			if err != nil || !inserted {
+				t.Errorf("concurrent inbox.Deliver failed: inserted=%v err=%v", inserted, err)
+				return
+			}
+			deliveredID = uuidToString(row.ID)
+		})
+	}
+	t.Cleanup(func() { beforeCreateSnoozedItemHook = nil })
+
+	var resp struct {
+		IssueID string `json:"issue_id"`
+		ItemID  string `json:"item_id"`
+		Count   int    `json:"count"`
+		Created bool   `json:"created"`
+	}
+	f.snoozeIssue(t, f.issueID, until).Want(http.StatusOK).JSON(&resp)
+	if deliveredID == "" {
+		t.Fatal("hook did not deliver concurrent comment")
+	}
+	if resp.Created || resp.Count != 1 || resp.ItemID != deliveredID {
+		t.Fatalf("snooze response = %+v, want created=false count=1 item_id=%s", resp, deliveredID)
+	}
+	if ids := inboxIssueIDs(f.list(t)); ids[f.issueID] != 0 {
+		t.Fatalf("inbox still lists snoozed issue: %v", ids)
+	}
+	rows := f.snoozed(t)
+	if len(rows) != 1 || rows[0].IssueID != f.issueID || rows[0].ItemID != deliveredID || rows[0].Standalone {
+		t.Fatalf("snoozed = %+v, want 1 non-standalone row for delivered comment %s", rows, deliveredID)
+	}
+}

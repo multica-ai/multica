@@ -568,6 +568,7 @@ import {
   InboxItemListSchema,
   SnoozedInboxListSchema,
   SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
   UnsnoozeInboxIssueSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
@@ -3840,7 +3841,16 @@ export class ApiClient {
   ): Promise<{ issue_id: string; count?: number; discarded?: number }> {
     const body: { read: boolean; discard?: boolean } = { read: options.read ?? false };
     if (options.discard) body.discard = true;
-    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify(body) });
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxItemSchema,
+      { issue_id: "", count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/{id}/unsnooze" },
+    );
   }
 
   // Snooze any visible issue until `until` (an ISO time), even when the caller

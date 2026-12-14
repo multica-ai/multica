@@ -7,7 +7,7 @@ import { api } from "@multica/core/api";
 import { inboxKeys } from "@multica/core/inbox/queries";
 import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
-import { dismissInboxUndo } from "./inbox-undo-toast";
+import { dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 import { useInboxSnooze, useIssueSnooze } from "./use-inbox-snooze";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
@@ -278,7 +278,65 @@ describe("useInboxSnooze", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it("preserves an unrelated archive undo toast when bringing back another issue", async () => {
+    const undoArchiveA = vi.fn();
+    vi.mocked(api.unsnoozeInbox).mockResolvedValue({ issue_id: "i2", count: 1, discarded: 0 });
+    function BringBackB() {
+      const { unsnooze } = useInboxSnooze();
+      return (
+        <button type="button" onClick={() => unsnooze("n2", "i2")}>
+          Bring back B
+        </button>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient()}>
+        <BringBackB />
+      </QueryClientProvider>,
+    );
+
+    toastInboxUndo("Archived A", { label: "Undo", undo: undoArchiveA });
+    fireEvent.click(screen.getByText("Bring back B"));
+    await waitFor(() => expect(api.unsnoozeInbox).toHaveBeenCalledWith("n2", { read: undefined }));
+    expect(toast.dismiss).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "z" });
+    expect(undoArchiveA).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show a success toast when item-level unsnooze returns malformed counts", async () => {
+    vi.mocked(api.unsnoozeInbox).mockResolvedValue({
+      issue_id: "i1",
+      count: "0" as unknown as number,
+      discarded: 0,
+    });
+    function SidebarBringBack() {
+      const { unsnooze } = useInboxSnooze();
+      return (
+        <button type="button" onClick={() => unsnooze("n1", "i1")}>
+          Bring back
+        </button>
+      );
+    }
+    renderWithI18n(
+      <QueryClientProvider client={queryClient()}>
+        <SidebarBringBack />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByText("Bring back"));
+    await waitFor(() => expect(api.unsnoozeInbox).toHaveBeenCalledTimes(1));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it("restores previous time when undoing a rescheduled issue snooze", async () => {
+    vi.mocked(api.snoozeInboxIssue).mockResolvedValue({
+      issue_id: "i1",
+      item_id: "n1",
+      snoozed_until: later.toISOString(),
+      count: 1,
+      created: false,
+    });
     function IssueSnoozer() {
       const { snoozeIssue } = useIssueSnooze();
       return (

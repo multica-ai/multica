@@ -3624,6 +3624,19 @@ export const SnoozeInboxIssueSchema = z
   })
   .loose();
 
+// Unsnoozing or discarding a snoozed notification (`/api/inbox/{id}/unsnooze`
+// POST, MUL-9333 / MUL-11141). Older servers returned only `{ issue_id }`, so
+// omitted counts remain optional while malformed counts (e.g. strings) fail
+// schema validation and fall back to zero counts so the UI never reports a
+// false success.
+export const UnsnoozeInboxItemSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    count: z.number().int().nonnegative().optional(),
+    discarded: z.number().int().nonnegative().optional(),
+  })
+  .loose();
+
 // Unsnoozing or discarding a snoozed issue (`/api/inbox/issues/{issueId}/unsnooze`
 // POST, MUL-11141).
 export const UnsnoozeInboxIssueSchema = z

@@ -19,6 +19,7 @@ import {
   useMarkIssueInboxRead,
   useSnoozeInboxIssue,
   useUnarchiveInbox,
+  useUnsnoozeInboxIssue,
   undoUnsubscribeArchiveInbox,
   useUnsubscribeArchiveInbox,
 } from "./mutations";
@@ -927,5 +928,92 @@ describe("useSnoozeInboxIssue", () => {
       }),
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  });
+
+  it("waits for a slow cancel to finish before removing the reminder and serializes a subsequent snooze on the same issue", async () => {
+    const qc = createQueryClient();
+    const callOrder: string[] = [];
+    let resolveCancel!: (value: { issue_id: string; count: number; discarded: number }) => void;
+    let resolveResnooze!: (value: {
+      issue_id: string;
+      item_id: string;
+      snoozed_until: string;
+      count: number;
+      created: boolean;
+    }) => void;
+
+    const unsnoozeInboxIssue = vi.fn(() => {
+      callOrder.push("unsnooze");
+      return new Promise<{ issue_id: string; count: number; discarded: number }>((resolve) => {
+        resolveCancel = resolve;
+      });
+    });
+    const snoozeInboxIssue = vi.fn(() => {
+      callOrder.push("snooze");
+      return new Promise<{
+        issue_id: string;
+        item_id: string;
+        snoozed_until: string;
+        count: number;
+        created: boolean;
+      }>((resolve) => {
+        resolveResnooze = resolve;
+      });
+    });
+    setApiInstance({ unsnoozeInboxIssue, snoozeInboxIssue } as unknown as ApiClient);
+
+    qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID), [
+      {
+        issue_id: "issue-1",
+        item_id: "old-item",
+        snoozed_until: "2026-06-17T09:00:00Z",
+        snoozed_at: "2026-06-15T08:00:00Z",
+        updates: 0,
+        standalone: true,
+      },
+    ]);
+
+    const { result: cancelHook } = renderHook(() => useUnsnoozeInboxIssue(), {
+      wrapper: createWrapper(qc),
+    });
+    const { result: snoozeHook } = renderHook(() => useSnoozeInboxIssue(), {
+      wrapper: createWrapper(qc),
+    });
+
+    // 1. Trigger a slow Cancel snooze — entry stays in cache until confirmed.
+    act(() => cancelHook.current.mutate({ issueId: "issue-1", discard: true }));
+    await waitFor(() => expect(unsnoozeInboxIssue).toHaveBeenCalledTimes(1));
+    expect(qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))).toHaveLength(1);
+
+    // 2. While Cancel is still in flight, re-snooze for 3 hours — it must wait for Cancel.
+    const nextUntil = new Date("2026-06-15T11:00:00Z");
+    act(() => snoozeHook.current.mutate({ issueId: "issue-1", until: nextUntil }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(snoozeInboxIssue).not.toHaveBeenCalled();
+
+    // 3. Release the slow Cancel -> only now does the new snooze fire on the network.
+    await act(async () => resolveCancel({ issue_id: "issue-1", count: 0, discarded: 1 }));
+    await waitFor(() => expect(snoozeInboxIssue).toHaveBeenCalledTimes(1));
+    expect(callOrder).toEqual(["unsnooze", "snooze"]);
+
+    // 4. New snooze resolves -> final cache reflects the latest 3-hour reminder with its real item_id.
+    await act(async () =>
+      resolveResnooze({
+        issue_id: "issue-1",
+        item_id: "new-item-3h",
+        snoozed_until: nextUntil.toISOString(),
+        count: 1,
+        created: true,
+      }),
+    );
+    await waitFor(() => expect(snoozeHook.current.isSuccess).toBe(true));
+    expect(qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID))).toEqual([
+      expect.objectContaining({
+        issue_id: "issue-1",
+        item_id: "new-item-3h",
+        snoozed_until: nextUntil.toISOString(),
+        standalone: true,
+      }),
+    ]);
   });
 });
